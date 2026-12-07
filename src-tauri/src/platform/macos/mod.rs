@@ -27,6 +27,7 @@ mod ssh_server;
 mod terminal;
 mod helper_link;
 mod language_model;
+mod speakers;
 mod transcriber;
 mod user_session;
 mod verification;
@@ -61,6 +62,7 @@ pub fn system() -> System {
         floating_window: meeting_window::adapter(),
         screen_cover: screen_cover::adapter(),
         transcriber: transcriber::adapter(),
+        speakers: speakers::adapter(),
         language_model: language_model::adapter(),
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),

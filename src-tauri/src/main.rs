@@ -319,6 +319,7 @@ fn main() {
                     system.meeting_audio.clone(),
                     system.meeting_screen.clone(),
                     system.transcriber.clone(),
+                    system.speakers.clone(),
                     system.language_model.clone(),
                     system.secrets.clone(),
                     directory.join("models"),

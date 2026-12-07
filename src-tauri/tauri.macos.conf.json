@@ -13,7 +13,8 @@
       "binaries/activity-helper",
       "binaries/meeting-capture-helper",
       "binaries/meetings-models",
-      "binaries/meetings-llm"
+      "binaries/meetings-llm",
+      "binaries/meetings-speakers"
     ],
     "macOS": {
       "minimumSystemVersion": "12.0",

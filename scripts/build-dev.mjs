@@ -41,7 +41,7 @@ signMeetingHelpers(app, identity);
 
 // The checks: a valid signature, and every Meetings helper under a name of its own.
 execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });
-for (const helper of ["meeting-capture-helper", "meetings-models", "meetings-llm"]) {
+for (const helper of ["meeting-capture-helper", "meetings-models", "meetings-llm", "meetings-speakers"]) {
   // `codesign -dv` writes its details to the error stream.
   const { stderr } = spawnSync("codesign", ["-dv", path.join(app, "Contents/MacOS", helper)], { encoding: "utf8" });
   if (!/^Identifier=\S+\.dev$/m.test(stderr)) fail(`${helper} is not signed under a name of its own.`);

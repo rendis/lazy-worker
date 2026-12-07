@@ -152,6 +152,7 @@ impl Meetings {
         audio: Arc<dyn platform::MeetingAudio>,
         screen: Arc<dyn platform::MeetingScreen>,
         transcriber: Arc<dyn platform::Transcriber>,
+        speakers: Arc<dyn platform::Speakers>,
         language_model: Arc<dyn platform::LanguageModel>,
         secrets: Arc<dyn platform::SecretStore>,
         models: std::path::PathBuf,
@@ -162,6 +163,8 @@ impl Meetings {
         let enrolling = models.clone();
         let voice = voice::Enrollment::new(audio.clone(), transcriber.clone(), vault.clone(), Arc::new(move || enrolling.open()));
         let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
+        let speaker_files = models.clone();
+        transcription.set_speakers(speakers, Arc::new(move || speaker_files.open_speakers()));
         recorder.set_consumer(transcription.consumer());
         let naming = naming::Naming::new(vault.clone());
         transcription.set_naming(naming.clone());
@@ -680,7 +683,7 @@ mod tests {
     fn meetings(support: Support) -> Meetings {
         let system = fake::system();
         let vault = Vault::new(crate::test_support::temp_root().join("lw-meetings-unused"), system.secrets.clone(), system.verification, system.session_activity);
-        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.meeting_screen, system.transcriber, system.language_model, system.secrets, crate::test_support::temp_root().join("lw-meetings-models-unused"))
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.meeting_screen, system.transcriber, system.speakers, system.language_model, system.secrets, crate::test_support::temp_root().join("lw-meetings-models-unused"))
     }
 
     #[test]

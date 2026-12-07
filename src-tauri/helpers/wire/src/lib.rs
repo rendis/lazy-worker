@@ -16,6 +16,7 @@ use std::io::{self, Read, Write};
 
 pub mod language;
 pub mod llm;
+pub mod speakers;
 
 pub const SAMPLE_RATE: u32 = 16_000;
 /// The longest chunk of audio a request may hold. Whisper reads 30 s windows; longer audio breaks it.

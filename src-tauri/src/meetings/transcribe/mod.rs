@@ -15,9 +15,13 @@
 //!   time goes to glances), so the final text never waits for more than one.
 //! - the model helper (`platform::Transcriber`): Whisper writes the chunk down in the language of the setting, and for
 //!   the meeting channel it also separates the voices of the chunk and measures each (`voices`).
-//! - `voices`: gives a voice a name that holds for the whole meeting (`v1`, `v2`, ...) with pyannote's published clustering,
-//!   merges voices that converge, and runs one final pass over every embedding when the recording ends, so the final
-//!   transcript fixes the live labels. The microphone is always `you`.
+//! - `speakers`: who speaks when in the meeting channel, over all of the meeting (offline diarization in a helper of its
+//!   own, run again from time to time and when the recording ends). Each run relabels the phrases so far, and a new
+//!   phrase takes the speaker that sounds most like it. Its voices are `v1`, `v2`, ... for the whole meeting.
+//! - `voices`: the voices of one chunk, measured by the model helper. Before the first diarization, and on a device
+//!   without the speaker models, they name the voices with pyannote's published clustering, and one final pass over every
+//!   embedding fixes the live labels when the recording ends. They are the voiceprints of the meeting either way. The
+//!   microphone is `you` unless a voice there is clearly someone else.
 //! - Each phrase becomes a `Segment` with an id that never changes (1, 2, 3, ... in the order that the writer finishes
 //!   them) and times on the meeting clock. It is appended to the vault at once, then announced to the webview as an
 //!   `Event` (text for the live view, shown as text only). No log, title or notification ever holds it.
@@ -28,6 +32,7 @@
 //! segments are in the order of the writer, and the vault returns them sorted by time.
 
 pub mod chunker;
+pub mod speakers;
 pub mod voices;
 
 use super::{
@@ -37,9 +42,10 @@ use super::{
     settings::Settings,
     vault::{Segment, Vault, Voiceprint},
 };
-use crate::platform::{Code, Heard, Language, Listening, ModelFiles, Transcriber};
+use crate::platform::{Code, Heard, Language, Listening, ModelFiles, Speakers, Transcriber};
 use super::{diagnostics, glossary};
 use chunker::{Chunk, Chunker};
+use speakers::{Diarist, Feed, Refresh, SpeakerFiles};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -127,6 +133,8 @@ pub struct Transcription {
     /// Where the names of the voices live (S7): a merged voice speaks as the one it joined, and a voice that sounds like a
     /// known one takes its name.
     naming: Mutex<Option<Arc<Naming>>>,
+    /// Who speaks when in the meeting channel, and the files of its models. None keeps the voices of the transcriber.
+    speakers: Mutex<Option<(Arc<dyn Speakers>, SpeakerFiles)>>,
 }
 
 impl Transcription {
@@ -139,7 +147,12 @@ impl Transcription {
             events: Mutex::new(Arc::new(|_| {})),
             warn: Mutex::new(Arc::new(|_| {})),
             naming: Mutex::new(None),
+            speakers: Mutex::new(None),
         })
+    }
+
+    pub fn set_speakers(&self, speakers: Arc<dyn Speakers>, files: SpeakerFiles) {
+        *self.speakers.lock().unwrap() = Some((speakers, files));
     }
 
     pub fn set_naming(&self, naming: Arc<Naming>) {
@@ -172,6 +185,8 @@ impl Transcription {
         let language = (self.settings.lock().unwrap().clone())().language();
         let meeting = meeting.to_owned();
         let events = self.events.lock().unwrap().clone();
+        let diarist = self.speakers.lock().unwrap().clone().map(|(speakers, files)| Diarist::start(speakers, files));
+        let feed = diarist.as_ref().map(Diarist::feed);
         {
             let (this, meeting, events, pace) = (self.clone(), meeting.clone(), events.clone(), pace.clone());
             // The writer holds the vault open until the last chunk is written, also after the recording stopped.
@@ -180,17 +195,17 @@ impl Transcription {
                 .name("meeting-writer".into())
                 .spawn(move || {
                     let _guard = guard;
-                    this.write(&meeting, language, waiting, &events, &pace);
+                    this.write(&meeting, language, waiting, &events, &pace, diarist);
                     events(Event::State { meeting, state: "done" });
                 })
                 .ok();
         }
-        thread::Builder::new().name("meeting-reader".into()).spawn(move || read(&incoming, &work, &meeting, &events, &pace)).ok();
+        thread::Builder::new().name("meeting-reader".into()).spawn(move || read(&incoming, &work, &meeting, &events, &pace, feed.as_ref())).ok();
         signals
     }
 
     /// Writes the chunks down until the reader ends. Starts the helper first, which takes seconds.
-    fn write(&self, meeting: &str, language: Language, waiting: Receiver<Job>, events: &Events, pace: &Pace) {
+    fn write(&self, meeting: &str, language: Language, waiting: Receiver<Job>, events: &Events, pace: &Pace, diarist: Option<Diarist>) {
         events(Event::State { meeting: meeting.to_owned(), state: "loading" });
         let warn = self.warn.lock().unwrap().clone();
         let mut session = match self.open() {
@@ -247,6 +262,10 @@ impl Transcription {
                     continue;
                 }
             };
+            // A new diarization of the meeting channel relabels what was said so far.
+            if let Some(refresh) = diarist.as_ref().and_then(Diarist::latest) {
+                self.apply(meeting, &mut ledger, &refresh, events);
+            }
             // A short phrase waits a little for the next one of its speaker; one that waited long enough goes now.
             let due = ledger.release(chunk.start_ms);
             self.keep(meeting, &mut ledger, due, events, &warn);
@@ -267,7 +286,11 @@ impl Transcription {
             match heard {
                 Ok(heard) => {
                     failures = 0;
-                    let segments = ledger.segments(speaker, &chunk, heard);
+                    let named = match (&diarist, speaker) {
+                        (Some(diarist), Speaker::Others) if !heard.phrases.is_empty() => self.who(meeting, &mut ledger, diarist, &chunk, &heard, events),
+                        _ => Vec::new(),
+                    };
+                    let segments = ledger.segments_named(speaker, &chunk, heard, &named);
                     self.keep(meeting, &mut ledger, segments, events, &warn);
                     // The final text of this phrase takes the place of its provisional text (after it, so no gap shows).
                     clear(meeting, speaker, &mut shown, events);
@@ -296,7 +319,106 @@ impl Transcription {
         }
         let rest = ledger.flush();
         self.keep(meeting, &mut ledger, rest, events, &warn);
-        self.finish(meeting, &mut ledger, events);
+        // The last diarization covers all of the meeting: it is the final transcript. Without one the voices of the
+        // transcriber decide, unless a diarization already named them.
+        match diarist.and_then(Diarist::finish) {
+            Some(turns) => {
+                let generation = ledger.generation + 1;
+                self.apply(meeting, &mut ledger, &Refresh { generation, turns }, events);
+            }
+            None if !ledger.diarized => self.finish(meeting, &mut ledger, events),
+            None => {}
+        }
+    }
+
+    /// The speakers of the phrases of a chunk of the meeting channel, by the last diarization: one entry per phrase, None
+    /// where it has no answer. The diarization that answered is applied first when the writer has not seen it yet.
+    fn who(&self, meeting: &str, ledger: &mut Ledger, diarist: &Diarist, chunk: &Chunk, heard: &Heard, events: &Events) -> Vec<Option<String>> {
+        let length = audio_ms(&chunk.samples);
+        let spans: Vec<(u64, u64)> = heard
+            .phrases
+            .iter()
+            .map(|phrase| {
+                let start = phrase.start_ms.min(length);
+                (chunk.start_ms + start, chunk.start_ms + phrase.end_ms.clamp(start, length))
+            })
+            .collect();
+        let Some((generation, speakers)) = diarist.who(&spans) else { return Vec::new() };
+        if generation != ledger.generation {
+            if let Some(refresh) = diarist.latest() {
+                self.apply(meeting, ledger, &refresh, events);
+            }
+        }
+        if generation != ledger.generation {
+            return Vec::new();
+        }
+        let naming = self.naming.lock().unwrap().clone();
+        speakers
+            .into_iter()
+            .map(|speaker| {
+                let id = ledger.voice_of(speaker?)?;
+                Some(naming.as_ref().map_or(id.clone(), |naming| naming.alias(meeting, &id)))
+            })
+            .collect()
+    }
+
+    /// A diarization of the meeting channel: its speakers take the voices of the meeting one to one, by what each voice
+    /// said, and every phrase of the channel takes the voice of the speaker that covers it most. A phrase that the person
+    /// moved to another voice, or that is theirs ("you"), stays. The voiceprints follow the new labels.
+    fn apply(&self, meeting: &str, ledger: &mut Ledger, refresh: &Refresh, events: &Events) {
+        let mut speakers: Vec<u32> = refresh.turns.iter().map(|turn| turn.speaker).collect();
+        speakers.sort_unstable();
+        speakers.dedup();
+        let mut weights: Vec<(u32, String, u64)> = Vec::new();
+        let mut covered: Vec<(u64, u32)> = Vec::new();
+        for (id, written) in &ledger.written {
+            let Some(span) = written.others.filter(|_| written.label.as_deref() != Some(YOU)) else { continue };
+            let Some(speaker) = speakers::speaker_of(&refresh.turns, span.0, span.1) else { continue };
+            covered.push((*id, speaker));
+            if let Some(label) = &written.label {
+                let ms = span.1.saturating_sub(span.0).max(1);
+                match weights.iter_mut().find(|(s, l, _)| *s == speaker && l == label) {
+                    Some(entry) => entry.2 += ms,
+                    None => weights.push((speaker, label.clone(), ms)),
+                }
+            }
+        }
+        ledger.voices = speakers::assign(&speakers, &weights).into_iter().collect();
+        ledger.diarized = true;
+        ledger.generation = refresh.generation;
+        let naming = self.naming.lock().unwrap().clone();
+        let mut targets: HashMap<u64, String> = HashMap::new();
+        // In the order of the meeting, so a new voice gets the next number where it first speaks.
+        covered.sort_unstable();
+        for (id, speaker) in covered {
+            if let Some(voice) = ledger.voice_of(speaker) {
+                targets.insert(id, naming.as_ref().map_or(voice.clone(), |naming| naming.alias(meeting, &voice)));
+            }
+        }
+        let written = &ledger.written;
+        let changed = self.relabel(meeting, |segment| {
+            let entry = written.get(&segment.id)?;
+            // Only what this pass wrote: a segment whose speaker the person changed is theirs.
+            if segment.speaker != entry.label {
+                return None;
+            }
+            targets.get(&segment.id).cloned()
+        });
+        for segment in &changed {
+            if let Some(written) = ledger.written.get_mut(&segment.id) {
+                written.label = segment.speaker.clone();
+            }
+        }
+        if !changed.is_empty() {
+            events(Event::Segments { meeting: meeting.to_owned(), segments: changed });
+        }
+        diagnostics::note(format_args!("speakers applied={} speakers={} phrases={}", refresh.generation, speakers.len(), targets.len()));
+        for (id, (print, speech_ms)) in ledger.prints() {
+            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: id.clone(), name: None, embedding: print.clone() });
+            if let Some(naming) = &naming {
+                naming.voice_heard(meeting, &id, &print, speech_ms);
+            }
+        }
     }
 
     fn open(&self) -> Result<Box<dyn Listening>, Code> {
@@ -430,6 +552,15 @@ struct Ledger {
     held: [Option<Draft>; 2],
     /// The voices that the person enrolled ("you"). A sound that matches one is that voice, on any channel.
     enrolled: Vec<voices::Enrolled>,
+    /// A diarization of the meeting channel has named its voices: from then on it names them, not the voices of the
+    /// transcriber.
+    diarized: bool,
+    /// The diarization that `voices` comes from.
+    generation: u64,
+    /// The voice of the meeting of each speaker of that diarization; None for a speaker that has none yet.
+    voices: HashMap<u32, Option<String>>,
+    /// The voice that spoke last in the meeting channel, once it is diarized.
+    last_others: Option<String>,
 }
 
 /// How a segment came to be: the live voice and the measured sound behind it, and the speaker as it was written.
@@ -437,6 +568,10 @@ struct Written {
     live: Option<String>,
     observation: Option<usize>,
     label: Option<String>,
+    /// For a phrase of the meeting channel: when it was said, on the meeting clock.
+    others: Option<(u64, u64)>,
+    /// How the voice of the phrase sounds (unit), for the voiceprints.
+    print: Option<Vec<f32>>,
 }
 
 /// A phrase before it has an id: it may still join the next one.
@@ -447,6 +582,8 @@ struct Draft {
     live: Option<String>,
     observation: Option<usize>,
     text: String,
+    others: bool,
+    print: Option<Vec<f32>>,
 }
 
 /// A phrase of fewer words than this ("sí", "ok, bueno") is joined to the next phrase of the same speaker.
@@ -479,17 +616,72 @@ fn words(text: &str) -> Vec<String> {
 impl Ledger {
     /// The voice that spoke last in the meeting channel: who a provisional phrase of it most likely belongs to.
     fn last_voice(&self) -> Option<String> {
+        if self.diarized {
+            return self.last_others.clone();
+        }
         self.book.last().map(|index| self.book.id(self.book.resolve(index)).to_owned())
+    }
+
+    /// The voice of the meeting of a speaker of the last diarization. A speaker that had none gets a new one.
+    fn voice_of(&mut self, speaker: u32) -> Option<String> {
+        let slot = self.voices.get_mut(&speaker)?;
+        if slot.is_none() {
+            *slot = Some(self.book.fresh_id());
+        }
+        slot.clone()
+    }
+
+    /// The voiceprint of each voice of the meeting channel: the mean sound of its phrases, weighted by their length, and
+    /// how long it spoke.
+    fn prints(&self) -> HashMap<String, (Vec<f32>, u64)> {
+        let mut sums: HashMap<String, (Vec<f32>, u64)> = HashMap::new();
+        for written in self.written.values() {
+            let (Some((start, end)), Some(label), Some(print)) = (written.others, &written.label, &written.print) else { continue };
+            if label == YOU {
+                continue;
+            }
+            let ms = end.saturating_sub(start).max(1);
+            let entry = sums.entry(label.clone()).or_insert_with(|| (vec![0.0; print.len()], 0));
+            if entry.0.len() != print.len() {
+                continue;
+            }
+            for (sum, x) in entry.0.iter_mut().zip(print) {
+                *sum += x * ms as f32;
+            }
+            entry.1 += ms;
+        }
+        sums.into_iter().filter_map(|(label, (sum, ms))| Some((label, (unit(&sum)?, ms)))).collect()
+    }
+
+    /// The voice of the meeting channel whose print is nearest a sound.
+    fn nearest(&self, sound: &[f32]) -> Option<String> {
+        let sound = unit(sound)?;
+        self.prints()
+            .into_iter()
+            .filter(|(_, (print, _))| print.len() == sound.len())
+            .map(|(label, (print, _))| (label, print.iter().zip(&sound).map(|(a, b)| a * b).sum::<f32>()))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(label, _)| label)
     }
 
     /// The segments of one chunk. A phrase is the same text as the one before it in the chunk only when the model looped.
     /// A phrase that is too short to read on a line of its own joins the next phrase of its speaker, inside the chunk, or
     /// waits at the end of it for the next chunk (`release` and `flush` let it go).
+    #[cfg(test)]
     fn segments(&mut self, speaker: Speaker, chunk: &Chunk, heard: Heard) -> Vec<Segment> {
+        self.segments_named(speaker, chunk, heard, &[])
+    }
+
+    /// The segments of one chunk (`segments`), where `named` holds the voice that the diarization gives each phrase of
+    /// the meeting channel, if any.
+    fn segments_named(&mut self, speaker: Speaker, chunk: &Chunk, heard: Heard, named: &[Option<String>]) -> Vec<Segment> {
         let length = chunk.samples.len() as u64 * 1000 / crate::platform::SAMPLE_RATE as u64;
         let mut local: HashMap<u32, Option<voices::Pick>> = HashMap::new();
         // The voices of the chunk that sound like the person's enrolled voice.
         let mut mine: HashSet<u32> = HashSet::new();
+        // How each voice of the chunk sounds, for the voiceprints.
+        let mut sounds: HashMap<u32, Vec<f32>> = HashMap::new();
+        let diarized = self.diarized && speaker == Speaker::Others;
         // The meeting channel always has its voices measured. The microphone does when a voice is enrolled: it may hold
         // several people of a room, and the enrolled one is "you".
         if speaker == Speaker::Others || !self.enrolled.is_empty() {
@@ -508,6 +700,11 @@ impl Ledger {
                     mine.insert(voice.id);
                     continue;
                 }
+                sounds.extend(unit(&voice.embedding).map(|print| (voice.id, print)));
+                if diarized {
+                    // The diarization names the voices of the meeting channel; the sound only keeps its print.
+                    continue;
+                }
                 let pick = self.book.pick(&voice.embedding, voice.speech_ms);
                 if pick.is_some_and(|pick| pick.new) {
                     self.new_voices.extend(pick.map(|pick| pick.index));
@@ -521,14 +718,22 @@ impl Ledger {
             }
         }
         let mut drafts: Vec<Draft> = Vec::new();
-        for phrase in heard.phrases {
+        for (at, phrase) in heard.phrases.into_iter().enumerate() {
             let text = phrase.text.trim().to_owned();
             if text.is_empty() || drafts.last().is_some_and(|last| last.text == text) {
                 continue;
             }
             let pick = phrase.voice.and_then(|id| local.get(&id).copied().flatten());
+            let sound = phrase.voice.and_then(|id| sounds.get(&id).cloned());
             let (live, observation) = match speaker {
                 _ if phrase.voice.is_some_and(|id| mine.contains(&id)) => (Some(YOU.to_owned()), None),
+                // The diarization names the phrase; between two of them, the voice whose print it sounds like most, or
+                // who spoke last.
+                Speaker::Others if diarized => {
+                    let voice = named.get(at).cloned().flatten().or_else(|| sound.as_deref().and_then(|sound| self.nearest(sound))).or_else(|| self.last_others.clone());
+                    self.last_others.clone_from(&voice);
+                    (voice, None)
+                }
                 // The microphone is "you" unless the chunk measured another voice in the room.
                 Speaker::You => match pick {
                     Some(pick) => (Some(self.book.id(self.book.resolve(pick.index)).to_owned()), pick.observation),
@@ -546,7 +751,8 @@ impl Ledger {
                 Speaker::Others => self.heard.push(Said { start_ms, end_ms, words: words(&text).into_iter().collect() }),
                 Speaker::You => {}
             }
-            drafts.push(Draft { start_ms, end_ms, speaker: live.clone(), live, observation, text });
+            let others = speaker == Speaker::Others;
+            drafts.push(Draft { start_ms, end_ms, speaker: live.clone(), live, observation, text, others, print: sound.filter(|_| others) });
         }
         if let Some(latest) = self.heard.iter().map(|said| said.end_ms).max() {
             self.heard.retain(|said| said.end_ms + ECHO_MEMORY_MS >= latest);
@@ -571,6 +777,7 @@ impl Ledger {
                     start_ms: short.start_ms,
                     text: format!("{} {}", short.text, draft.text),
                     observation: draft.observation.or(short.observation),
+                    print: draft.print.or(short.print),
                     ..draft
                 },
                 Some(short) => {
@@ -612,7 +819,8 @@ impl Ledger {
             .into_iter()
             .map(|draft| {
                 self.next_id += 1;
-                self.written.insert(self.next_id, Written { live: draft.live, observation: draft.observation, label: draft.speaker.clone() });
+                let others = draft.others.then_some((draft.start_ms, draft.end_ms));
+                self.written.insert(self.next_id, Written { live: draft.live, observation: draft.observation, label: draft.speaker.clone(), others, print: draft.print });
                 Segment { id: self.next_id, start_ms: draft.start_ms, end_ms: draft.end_ms, speaker: draft.speaker, text: draft.text }
             })
             .collect()
@@ -629,6 +837,12 @@ impl Ledger {
     }
 }
 
+/// A sound scaled to length 1, or None for silence or a broken measure.
+fn unit(embedding: &[f32]) -> Option<Vec<f32>> {
+    let length = embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
+    (length > 1e-6 && embedding.iter().all(|x| x.is_finite())).then(|| embedding.iter().map(|x| x / length).collect())
+}
+
 /// How long some 16 kHz samples last.
 fn audio_ms(samples: &[f32]) -> u64 {
     samples.len() as u64 * 1000 / crate::platform::SAMPLE_RATE as u64
@@ -642,7 +856,7 @@ fn channel(speaker: Speaker) -> usize {
 }
 
 /// Feeds the chunkers from the signals of the recording until it ends. It never blocks on the writer.
-fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, events: &Events, pace: &Pace) {
+fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, events: &Events, pace: &Pace, feed: Option<&Feed>) {
     let mut said_behind = false;
     let mut chunkers = [Chunker::default(), Chunker::default()];
     let speakers = [Speaker::You, Speaker::Others];
@@ -663,6 +877,9 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
     while let Ok(signal) = signals.recv() {
         match signal {
             Signal::Audio(Frame { speaker, start_ms, samples }) => {
+                if let (Speaker::Others, Some(feed)) = (speaker, feed) {
+                    feed.hear(start_ms, &samples);
+                }
                 let at = channel(speaker);
                 for chunk in chunkers[at].push(start_ms, &samples) {
                     hand(Job::Final(speaker, chunk, Instant::now()), true);

@@ -462,7 +462,7 @@ for (const { arch, triple } of targets) {
       fail(`${name} for ${arch} does not target macOS 12.0.`);
     }
   }
-  // The Meetings helpers hold exactly their own entitlements: the sandbox for the two model helpers, the microphone for the capture
+  // The Meetings helpers hold exactly their own entitlements: the sandbox for the three model helpers, the microphone for the capture
   // helper. Neither loosens the hardened runtime. They target macOS 14.2, and Intel gets stubs of the model helpers.
   for (const helper of meetingHelpers) {
     const binary = path.join(app, "Contents/MacOS", helper.name);
