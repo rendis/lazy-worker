@@ -325,7 +325,7 @@ export type MeetingsState = {
   supported: boolean;
   reason: "processor" | "systemVersion" | "system" | null;
   detecting: boolean;
-  recording: { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean } | null;
+  recording: { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean; title?: string | null; suggestedTitle?: string | null } | null;
   models: { transcription: MeetingsModelState; voices: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState; screens: MeetingsModelState };
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */

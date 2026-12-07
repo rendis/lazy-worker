@@ -146,7 +146,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   // "To the newest": shown while the person reads back, so new lines never pull them down.
   const endControl = iconButton({ icon: "arrow-down", label: t("liveToEnd"), class: "live-end" });
   track(() => endControl.setLabel(t("liveToEnd")));
-  const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
+  const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 44 }, () => h("span"))), h("span", {}));
   // A warning that has a place to go: System Settings, where the person allows the microphone or the audio of the meeting.
   const audioSettings = actionButton({ icon: "external-link", label: "", class: "live-audio-settings", attributes: { hidden: true } });
   bind(audioSettings.querySelector("span")!, "meetingsAudioSettings");

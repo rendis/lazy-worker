@@ -77,7 +77,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   const dot = h("span", { class: "float-dot", "aria-hidden": "true" });
   const timer = h("time", { class: "float-time" });
-  const waveform = h("span", { class: "float-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span")));
+  const waveform = h("span", { class: "float-wave", "aria-hidden": "true" }, ...Array.from({ length: 12 }, () => h("span")));
   // A paused recording says so in words beside the timer, in the bar and in the pill.
   const pausedWord = h("span", {}, t("livePausedListening"));
   const pausedBadge = h("span", { class: "float-paused-badge", hidden: true }, icon("pause"), pausedWord);

@@ -193,7 +193,9 @@ button { font: inherit; color: inherit; }
 .float[data-size="minimal"] .float-wave { display: inline-flex; }
 .float[data-size="minimal"][data-hover] .float-wave { opacity: 0; }
 /* The bars follow the level of the recording (`drawLevel` sets `--level`): flat in silence, up with a voice. */
-.float-wave span { width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .7; transform-origin: center; transform: scaleY(var(--level, .12)); transition: transform 90ms linear; }
+.float-wave span { width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .4; transform-origin: center; transform: scaleY(var(--level, .1)); transition: transform 90ms linear, background-color var(--motion-fast) ease, opacity var(--motion-fast) ease; }
+.float-wave span[data-who="you"] { background: var(--speaker-you); opacity: .9; }
+.float-wave span[data-who="others"] { background: var(--accent, var(--speaker-1)); opacity: .9; }
 .float[data-paused="true"] .float-wave span, .float[data-ended="true"] .float-wave span { transform: scaleY(.12); }
 .float-pill-actions { position: absolute; inset-block: 0; inset-inline-end: 8px; display: none; align-items: center; gap: 2px; }
 .float[data-size="minimal"] .float-pill-actions { display: flex; }

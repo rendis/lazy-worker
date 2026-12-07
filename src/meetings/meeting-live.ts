@@ -53,24 +53,35 @@ export function speakerName(speaker: string | null, translate: (key: Message) =>
 
 // --- Time -------------------------------------------------------------------------------------------------------------
 
-/** `m:ss`, or `h:mm:ss` from one hour, for a clock that counts up. Its longest text is `99:59:59`. */
 /** How loud each channel of a recording is now, from 0 to 1 (`Level` in meetings/recorder.rs). */
 export type Level = { you: number; others: number };
 
-/** The shape of a waveform: the middle bars move most. */
-const WAVE_SHAPE = [0.45, 0.7, 0.9, 1, 0.9, 0.7, 0.45];
+/** The level of one moment: below this a channel is silence. */
+const WAVE_QUIET = 0.04;
+/** The bars of each waveform, newest last: a level and who made it. */
+const waveHistory = new WeakMap<HTMLElement, { level: number; who: "you" | "others" | "" }[]>();
 
-/** Sets the bars of a waveform (`span` children) from the level: the louder channel, shaped, with a little life of its
-    own, so silence is a flat line and a voice makes it rise. The bars glide through a short CSS transition. */
+/**
+ * The waveform as a strip of the last moments (`meeting-level`, about ten a second): each level enters at the right and
+ * moves left, so a voice reads as a moving shape and never as a few bars that shiver. A bar takes the color of who made
+ * it, you or the others. The scale lifts quiet speech, because the level is dBFS from -60 to -10 (`loudness`).
+ */
 export function drawLevel(wave: HTMLElement, level: Level | null): void {
+  const bars = Array.from(wave.children) as HTMLElement[];
+  const history = waveHistory.get(wave) ?? bars.map(() => ({ level: 0, who: "" as const }));
   const loud = level ? Math.max(level.you, level.others) : 0;
-  Array.from(wave.children).forEach((bar, index) => {
-    const shape = WAVE_SHAPE[index % WAVE_SHAPE.length];
-    const scale = loud < 0.02 ? 0.12 : Math.min(1, 0.12 + loud * shape * (0.75 + Math.random() * 0.5));
-    (bar as HTMLElement).style.setProperty("--level", scale.toFixed(3));
+  const who = loud < WAVE_QUIET ? "" : level!.you >= level!.others ? "you" : "others";
+  history.push({ level: loud < WAVE_QUIET ? 0 : Math.min(1, 0.18 + 1.05 * Math.pow(loud, 0.85)), who });
+  while (history.length > bars.length) history.shift();
+  waveHistory.set(wave, history);
+  bars.forEach((bar, index) => {
+    const moment = history[index] ?? { level: 0, who: "" };
+    bar.style.setProperty("--level", Math.max(0.1, moment.level).toFixed(3));
+    if (bar.dataset.who !== moment.who) bar.dataset.who = moment.who;
   });
 }
 
+/** `m:ss`, or `h:mm:ss` from one hour, for a clock that counts up. Its longest text is `99:59:59`. */
 export function clock(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const [hours, minutes, rest] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
