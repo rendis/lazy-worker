@@ -38,7 +38,7 @@ use super::{
     vault::{Segment, Vault, Voiceprint},
 };
 use crate::platform::{Code, Heard, Language, Listening, ModelFiles, Transcriber};
-use super::glossary;
+use super::{diagnostics, glossary};
 use chunker::{Chunk, Chunker};
 use serde::Serialize;
 use std::{
@@ -75,7 +75,8 @@ pub enum Event {
 
 /// What the writer is asked to do: write a chunk down, read a phrase quickly, or forget the provisional text of a channel.
 enum Job {
-    Final(Speaker, Chunk),
+    /// A chunk to write down, and when the reader handed it over (for the diagnostics of a copy that is not a release).
+    Final(Speaker, Chunk, Instant),
     Glance(Glance),
     Closed(Speaker),
 }
@@ -85,6 +86,8 @@ struct Glance {
     speaker: Speaker,
     start_ms: u64,
     samples: Vec<f32>,
+    /// When the reader handed it over.
+    queued: Instant,
 }
 
 /// A phrase is read quickly when it holds this much speech, and again each `STEP_MS` of speech after that.
@@ -210,12 +213,21 @@ impl Transcription {
         // What each channel shows as provisional text now, so a repeat is not sent twice.
         let mut shown: [String; 2] = Default::default();
         while let Ok(job) = waiting.recv() {
-            let (speaker, chunk) = match job {
-                Job::Final(speaker, chunk) => (speaker, chunk),
+            let (speaker, chunk, queued) = match job {
+                Job::Final(speaker, chunk, queued) => (speaker, chunk, queued),
                 Job::Glance(glance) => {
                     let started = Instant::now();
+                    let waited = started.duration_since(glance.queued);
                     // A failed quick reading is only a missing preview: the final pass tells the person if the helper is gone.
-                    if let Ok(text) = session.hear_now(&glance.samples, language, &prompt) {
+                    let read = session.hear_now(&glance.samples, language, &prompt);
+                    diagnostics::note(format_args!(
+                        "glance channel={} audio_ms={} waited_ms={} model_ms={}",
+                        CHANNELS[channel(glance.speaker)],
+                        audio_ms(&glance.samples),
+                        waited.as_millis(),
+                        started.elapsed().as_millis()
+                    ));
+                    if let Ok(text) = read {
                         let text = text.trim().to_owned();
                         let at = channel(glance.speaker);
                         if shown[at] != text {
@@ -239,8 +251,19 @@ impl Transcription {
             let due = ledger.release(chunk.start_ms);
             self.keep(meeting, &mut ledger, due, events, &warn);
             // With a voice enrolled the microphone is measured too, so a phrase of someone else in the room is not "you".
+            let started = Instant::now();
             let heard = session.hear(&chunk.samples, language, speaker == Speaker::Others || !ledger.enrolled.is_empty(), &prompt);
             pace.waiting.fetch_sub(1, Ordering::AcqRel);
+            diagnostics::note(format_args!(
+                "final channel={} audio_ms={} waited_ms={} model_ms={} behind_ms={} queue={}",
+                CHANNELS[channel(speaker)],
+                audio_ms(&chunk.samples),
+                started.duration_since(queued).as_millis(),
+                started.elapsed().as_millis(),
+                // How far the text is behind the meeting: from the end of the chunk's audio to now.
+                pace.since.elapsed().as_millis().saturating_sub((chunk.start_ms + audio_ms(&chunk.samples)) as u128).min(u64::MAX as u128),
+                pace.waiting.load(Ordering::Acquire)
+            ));
             match heard {
                 Ok(heard) => {
                     failures = 0;
@@ -471,7 +494,17 @@ impl Ledger {
         // several people of a room, and the enrolled one is "you".
         if speaker == Speaker::Others || !self.enrolled.is_empty() {
             for voice in &heard.voices {
-                if voices::identify(&voice.embedding, &self.enrolled).is_some() {
+                let likeness = voices::likeness(&voice.embedding, &self.enrolled);
+                let you = voices::identify(&voice.embedding, &self.enrolled).is_some()
+                    // On the microphone the person is "you" unless the voice is clearly someone else.
+                    || (speaker == Speaker::You && !voices::someone_else(likeness, voice.speech_ms));
+                diagnostics::note(format_args!(
+                    "voice channel={} speech_ms={} likeness={} you={you}",
+                    CHANNELS[channel(speaker)],
+                    voice.speech_ms,
+                    likeness.map_or_else(|| "none".to_owned(), |likeness| format!("{likeness:.3}"))
+                ));
+                if you {
                     mine.insert(voice.id);
                     continue;
                 }
@@ -596,6 +629,11 @@ impl Ledger {
     }
 }
 
+/// How long some 16 kHz samples last.
+fn audio_ms(samples: &[f32]) -> u64 {
+    samples.len() as u64 * 1000 / crate::platform::SAMPLE_RATE as u64
+}
+
 fn channel(speaker: Speaker) -> usize {
     match speaker {
         Speaker::You => 0,
@@ -611,6 +649,8 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
     // For each channel: the speech (ms) that the last quick reading covered, and whether one is on show.
     let mut glanced = [0usize; 2];
     let mut previewing = [false; 2];
+    // Quick readings that were due while the writer was busy, per channel, in the phrase that is being said.
+    let mut skipped = [0usize; 2];
     let mut hand = |job: Job, final_chunk: bool| {
         pace.waiting.fetch_add(1, Ordering::AcqRel);
         if let Err(error) = work.try_send(job) {
@@ -625,7 +665,7 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
             Signal::Audio(Frame { speaker, start_ms, samples }) => {
                 let at = channel(speaker);
                 for chunk in chunkers[at].push(start_ms, &samples) {
-                    hand(Job::Final(speaker, chunk), true);
+                    hand(Job::Final(speaker, chunk, Instant::now()), true);
                 }
                 match chunkers[at].open_phrase() {
                     Some((since, audio, voiced)) => {
@@ -633,16 +673,24 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
                             glanced[at] = 0;
                         }
                         let due = if glanced[at] == 0 { voiced >= FIRST_MS } else { voiced >= glanced[at] + STEP_MS };
+                        if due && !pace.ready() {
+                            skipped[at] += 1;
+                        }
                         if due && pace.ready() {
                             let rate = crate::platform::SAMPLE_RATE as usize;
                             let tail = audio.len().saturating_sub(GLANCE_MAX_MS * rate / 1000);
                             let start_ms = since + (tail * 1000 / rate) as u64;
                             glanced[at] = voiced;
                             previewing[at] = true;
-                            hand(Job::Glance(Glance { speaker, start_ms, samples: audio[tail..].to_vec() }), false);
+                            hand(Job::Glance(Glance { speaker, start_ms, samples: audio[tail..].to_vec(), queued: Instant::now() }), false);
                         }
                     }
                     None => {
+                        if glanced[at] > 0 || skipped[at] > 0 {
+                            // How often a quick reading was due and the writer was busy, in the phrase that just ended.
+                            diagnostics::note(format_args!("phrase channel={} voiced_ms={} glances_skipped={}", CHANNELS[at], glanced[at], skipped[at]));
+                        }
+                        skipped[at] = 0;
                         glanced[at] = 0;
                         // The phrase ended: its final text (or nothing, for a click) replaces the provisional one.
                         if std::mem::take(&mut previewing[at]) {
@@ -653,7 +701,7 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
             }
             Signal::Paused { .. } => {
                 for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
-                    chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk), true));
+                    chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk, Instant::now()), true));
                 }
             }
             Signal::Ended { .. } => break,
@@ -661,7 +709,7 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
         }
     }
     for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
-        chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk), true));
+        chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk, Instant::now()), true));
     }
 }
 

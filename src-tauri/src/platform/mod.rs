@@ -232,6 +232,11 @@ pub fn secrets() -> Arc<dyn SecretStore> {
     imp::secrets()
 }
 
+/// Whether this copy is a release. A local build or Lazy Worker Dev is not, and only such a copy keeps diagnostics.
+pub fn released() -> bool {
+    imp::released()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

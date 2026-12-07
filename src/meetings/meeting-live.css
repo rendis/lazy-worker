@@ -40,6 +40,11 @@
 .turn-head[role="button"] { cursor: pointer; border-radius: var(--radius-s, 6px); }
 .turn-head[role="button"] .turn-name { transition: text-decoration-color var(--motion-fast, .16s) ease; }
 .turn-head[role="button"]:hover .turn-name { text-decoration-style: solid; text-decoration-color: var(--secondary); }
+/* A marked moment: a ribbon in the ink of the selection, its words and its time, as a line of its own that comes in at once. */
+.turn-mark { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding-inline-start: 17px; color: var(--choice, #9a5946); font-size: var(--text-s, 12px); font-weight: 650; animation: turn-mark-in .3s ease-out; }
+.turn-mark time { color: var(--secondary); font-weight: 500; font-variant-numeric: tabular-nums; }
+.turn-mark-ribbon { flex: none; width: 9px; height: 12px; background: currentColor; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
+@keyframes turn-mark-in { from { opacity: 0; transform: translateY(-3px); } }
 /* A picture of a shared screen, at its moment of the meeting, between the turns. */
 .turn-picture { display: grid; gap: 4px; margin: 6px 0; padding-inline-start: 17px; }
 .turn-picture figcaption { color: var(--secondary); font-size: var(--text-s, 12px); }

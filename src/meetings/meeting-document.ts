@@ -565,7 +565,7 @@ export function mountMeetingDocument(host: Host) {
     const proposals = now ? now.proposals : new Map(Object.entries(meeting.voices.proposals));
     const pictures = now ? now.pictures : meeting.pictures;
     drawTranscript(now ? now.turns : turnsOf(lines.values()), {
-      translate: t, names, marked: markedIds(lines.values(), now ? now.marks : meeting.marks), proposals,
+      translate: t, names, marked: markedIds(lines.values(), now ? now.marks : meeting.marks), marks: now ? now.marks : meeting.marks, proposals,
       // A voice is named here, in the transcript, by a person at this device. A window that controls another device only reads.
       onVoice: editable ? (turn, head) => {
         const voice = turn.speaker;

@@ -105,10 +105,30 @@ struct Dims {
     height: f64,
 }
 
-impl Size {
+/// A shape of the window, which keeps its own dimensions: the expanded size is wide with both columns and narrow with
+/// one, so choosing Text or Summary narrows the window and Both widens it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    Wide,
+    Single,
+    Compact,
+    Minimal,
+}
+
+impl Slot {
+    fn of(size: Size, mode: FloatingMode) -> Self {
+        match size {
+            Size::Expanded if mode == FloatingMode::Both => Self::Wide,
+            Size::Expanded => Self::Single,
+            Size::Compact => Self::Compact,
+            Size::Minimal => Self::Minimal,
+        }
+    }
+
     fn standard(self) -> Dims {
         match self {
-            Self::Expanded => Dims { width: 660.0, height: 420.0 },
+            Self::Wide => Dims { width: 660.0, height: 420.0 },
+            Self::Single => Dims { width: 400.0, height: 420.0 },
             Self::Compact => Dims { width: 340.0, height: 400.0 },
             Self::Minimal => Dims { width: 200.0, height: 46.0 },
         }
@@ -117,7 +137,8 @@ impl Size {
     /// The least the window can be so its controls and words keep their lines.
     fn least(self) -> Dims {
         match self {
-            Self::Expanded => Dims { width: 500.0, height: 280.0 },
+            Self::Wide => Dims { width: 500.0, height: 280.0 },
+            Self::Single => Dims { width: 340.0, height: 280.0 },
             Self::Compact => Dims { width: 280.0, height: 220.0 },
             Self::Minimal => Dims { width: 150.0, height: 40.0 },
         }
@@ -141,6 +162,8 @@ struct Saved {
     y: Option<f64>,
     size: Size,
     expanded: Option<Dims>,
+    /// The expanded size with one column (Text or Summary).
+    single: Option<Dims>,
     compact: Option<Dims>,
     minimal: Option<Dims>,
 }
@@ -150,19 +173,21 @@ impl Saved {
         std::fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
     }
 
-    fn dims(&self, size: Size) -> Option<Dims> {
-        match size {
-            Size::Expanded => self.expanded,
-            Size::Compact => self.compact,
-            Size::Minimal => self.minimal,
+    fn dims(&self, slot: Slot) -> Option<Dims> {
+        match slot {
+            Slot::Wide => self.expanded,
+            Slot::Single => self.single,
+            Slot::Compact => self.compact,
+            Slot::Minimal => self.minimal,
         }
     }
 
-    fn set_dims(&mut self, size: Size, dims: Dims) {
-        match size {
-            Size::Expanded => self.expanded = Some(dims),
-            Size::Compact => self.compact = Some(dims),
-            Size::Minimal => self.minimal = Some(dims),
+    fn set_dims(&mut self, slot: Slot, dims: Dims) {
+        match slot {
+            Slot::Wide => self.expanded = Some(dims),
+            Slot::Single => self.single = Some(dims),
+            Slot::Compact => self.compact = Some(dims),
+            Slot::Minimal => self.minimal = Some(dims),
         }
     }
 }
@@ -176,10 +201,10 @@ fn write(path: &Path, saved: &Saved) {
     }
 }
 
-/// The saved size of a size, between its least and the screen.
-fn fit(size: Size, saved: Option<Dims>, area: Area) -> Dims {
-    let wanted = saved.unwrap_or_else(|| size.standard());
-    let least = size.least();
+/// The saved dimensions of a shape, between its least and the screen.
+fn fit(slot: Slot, saved: Option<Dims>, area: Area) -> Dims {
+    let wanted = saved.unwrap_or_else(|| slot.standard());
+    let least = slot.least();
     Dims { width: wanted.width.min(area.width).max(least.width), height: wanted.height.min(area.height).max(least.height) }
 }
 
@@ -446,7 +471,7 @@ fn open_window(app: &AppHandle) -> Result<(), String> {
     let settings = preferences.meetings.clone();
     let floating = state(app);
     let path = app.path().app_config_dir().ok().map(|directory| directory.join(FILE));
-    let (saved, protected) = {
+    let (saved, protected, slot) = {
         let mut inner = floating.inner.lock().unwrap();
         inner.saved = path.as_deref().map(Saved::read).unwrap_or_default();
         inner.size = inner.saved.size;
@@ -455,16 +480,15 @@ fn open_window(app: &AppHandle) -> Result<(), String> {
         inner.look = None;
         inner.covered = false;
         inner.protected = settings.hide_on_capture;
-        (inner.saved, inner.protected)
+        (inner.saved, inner.protected, Slot::of(inner.size, inner.mode))
     };
     let area = area(app, None);
-    let size = saved.size;
-    let dims = fit(size, saved.dims(size), area);
+    let dims = fit(slot, saved.dims(slot), area);
     let (x, y) = match (saved.x, saved.y) {
         (Some(x), Some(y)) => place((x, y), dims, area),
         _ => first_position(dims, area),
     };
-    let least = size.least();
+    let least = slot.least();
     let language = if crate::preferences::speaks_spanish(preferences.language) { "es" } else { "en" };
     // The window shows when its page has painted. It is built before anything can report.
     reveal::created(app, LABEL);
@@ -541,11 +565,11 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     let floating = state(app);
     let saved = {
         let mut inner = floating.inner.lock().unwrap();
-        let size = inner.size;
+        let (size, slot) = (inner.size, Slot::of(inner.size, inner.mode));
         inner.saved.x = Some(x);
         inner.saved.y = Some(y);
         inner.saved.size = size;
-        inner.saved.set_dims(size, dims);
+        inner.saved.set_dims(slot, dims);
         inner.saved
     };
     if let Some(path) = path {
@@ -553,27 +577,29 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     }
 }
 
-/// The page chose a mode, a size, or both. A new size gives the window the size it had last time.
+/// The page chose a mode, a size, or both. A new shape gives the window the dimensions it had last time in that shape:
+/// a new size, or one column after two in the expanded size (and back).
 pub fn set_layout(app: &AppHandle, mode: Option<FloatingMode>, size: Option<Size>) -> WindowState {
     let floating = state(app);
     let changed = {
         let mut inner = floating.inner.lock().unwrap();
+        let before = Slot::of(inner.size, inner.mode);
         if let Some(mode) = mode {
             inner.mode = mode;
         }
-        let changed = size.filter(|&size| size != inner.size);
-        if let Some(size) = changed {
+        if let Some(size) = size {
             inner.size = size;
         }
-        changed.map(|size| (size, inner.saved))
+        let after = Slot::of(inner.size, inner.mode);
+        (after != before).then_some((after, inner.saved))
     };
-    if let (Some((size, saved)), Some(window)) = (changed, window(app)) {
+    if let (Some((slot, saved)), Some(window)) = (changed, window(app)) {
         let handle = app.clone();
         let target = window.clone();
         let _ = window.run_on_main_thread(move || {
             let area = area(&handle, Some(&target));
-            let dims = fit(size, saved.dims(size), area);
-            let least = size.least();
+            let dims = fit(slot, saved.dims(slot), area);
+            let least = slot.least();
             // The least first, so a window that is smaller than the old least can shrink.
             let _ = target.set_min_size(Some(LogicalSize::new(least.width.min(dims.width), least.height.min(dims.height))));
             let _ = target.set_size(LogicalSize::new(dims.width, dims.height));
@@ -677,7 +703,8 @@ mod tests {
         let path = crate::test_support::temp_root().join(format!("lw-meeting-window-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut saved = Saved { x: Some(10.0), y: Some(30.0), ..Saved::default() };
-        saved.set_dims(Size::Compact, Dims { width: 300.0, height: 250.0 });
+        saved.set_dims(Slot::Compact, Dims { width: 300.0, height: 250.0 });
+        saved.set_dims(Slot::Single, Dims { width: 380.0, height: 410.0 });
         write(&path, &saved);
         assert_eq!(Saved::read(&path), saved);
         // A shorter file after a longer one leaves nothing of the old.
@@ -691,9 +718,19 @@ mod tests {
     fn a_saved_size_stays_between_its_least_and_the_screen() {
         let huge = Some(Dims { width: 9000.0, height: 9000.0 });
         let tiny = Some(Dims { width: 10.0, height: 10.0 });
-        assert_eq!(fit(Size::Expanded, huge, SCREEN), Dims { width: 1440.0, height: 875.0 });
-        assert_eq!(fit(Size::Expanded, tiny, SCREEN), Size::Expanded.least());
-        assert_eq!(fit(Size::Compact, None, SCREEN), Size::Compact.standard());
+        assert_eq!(fit(Slot::Wide, huge, SCREEN), Dims { width: 1440.0, height: 875.0 });
+        assert_eq!(fit(Slot::Wide, tiny, SCREEN), Slot::Wide.least());
+        assert_eq!(fit(Slot::Compact, None, SCREEN), Slot::Compact.standard());
+    }
+
+    #[test]
+    fn one_column_narrows_the_expanded_window_and_both_widen_it_again() {
+        assert_eq!(Slot::of(Size::Expanded, FloatingMode::Both), Slot::Wide);
+        assert_eq!(Slot::of(Size::Expanded, FloatingMode::Text), Slot::Single);
+        assert_eq!(Slot::of(Size::Expanded, FloatingMode::Summary), Slot::Single);
+        assert_eq!(Slot::of(Size::Compact, FloatingMode::Summary), Slot::Compact);
+        assert!(Slot::Single.standard().width < Slot::Wide.standard().width);
+        assert!(Slot::Single.least().width < Slot::Wide.least().width);
     }
 
     #[test]
@@ -715,7 +752,7 @@ mod tests {
 
     #[test]
     fn the_first_window_opens_at_the_top_right() {
-        let dims = Size::Expanded.standard();
+        let dims = Slot::Wide.standard();
         let (x, y) = first_position(dims, SCREEN);
         assert_eq!(x + dims.width + MARGIN, SCREEN.width);
         assert!(y > SCREEN.y);

@@ -5,7 +5,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FloatingMode, FloatingSize, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
+import type { FloatingMode, FloatingSize, Level, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
 import { sampleFormatted, sampleNames, samplePartial, sampleSegments, sampleSummary } from "./meeting-sample";
 
 export type Handlers = {
@@ -16,6 +16,8 @@ export type Handlers = {
   voices?(event: VoicesEvent): void;
   /** A picture of a shared screen was kept. */
   picture?(event: PictureEvent): void;
+  /** How loud each channel is now, about ten times a second. */
+  level?(level: Level): void;
 };
 
 export type Bridge = {
@@ -46,6 +48,8 @@ export type Bridge = {
   ready(): Promise<void>;
   /** Starts moving the window with the pointer. */
   drag(): Promise<void>;
+  /** Starts resizing the window from its bottom right corner with the pointer. */
+  resize(): Promise<void>;
 };
 
 const call = <T>(command: string, args?: object): Promise<T> => invoke<T>("dispatch", { request: { command, args } });
@@ -61,6 +65,7 @@ function nativeBridge(): Bridge {
         listen<WindowState>("meeting-window", event => handlers.window(event.payload)),
         listen<VoicesEvent>("meeting-voices", event => handlers.voices?.(event.payload)),
         listen<PictureEvent>("meeting-picture", event => handlers.picture?.(event.payload)),
+        listen<Level>("meeting-level", event => handlers.level?.(event.payload)),
       ]);
       return () => stops.forEach(stop => stop());
     },
@@ -78,6 +83,7 @@ function nativeBridge(): Bridge {
     saveNotes: (id, notes) => call("updateMeeting", { id, change: { notes } }),
     ready: () => call("windowReady"),
     drag: () => getCurrentWindow().startDragging(),
+    resize: () => getCurrentWindow().startResizeDragging("SouthEast"),
   };
 }
 
@@ -174,6 +180,14 @@ function previewBridge(options: PreviewOptions): Bridge {
           handlers.summary({ kind: "summary", meeting, summary });
         }
       }, 700));
+      // A voice that rises and falls, with pauses, so the waveform of the preview moves as the real one does.
+      timers.push(globalThis.setInterval(() => {
+        if (paused !== null || !handlers.level) return;
+        const t = seconds();
+        const talking = Math.sin(t * 0.9) > -0.3;
+        const voice = talking ? 0.35 + 0.4 * Math.abs(Math.sin(t * 7.3)) * Math.random() : 0.02 * Math.random();
+        handlers.level(t % 20 < 10 ? { you: voice, others: 0 } : { you: 0, others: voice });
+      }, 90));
       handlers.transcript({ kind: "state", meeting, state: "ready" });
       return () => timers.splice(0).forEach(timer => globalThis.clearInterval(timer));
     },
@@ -218,6 +232,7 @@ function previewBridge(options: PreviewOptions): Bridge {
     async saveNotes() {},
     async ready() {},
     async drag() {},
+    async resize() {},
   };
 }
 

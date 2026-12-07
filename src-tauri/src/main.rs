@@ -283,6 +283,8 @@ fn main() {
             let system = app.state::<platform::System>().inner().clone();
             let directory = app.path().app_config_dir()?;
             preferences::prepare(&directory)?;
+            // A copy that is not a release keeps the numbers of Meetings to tune it (never content).
+            meetings::diagnostics::start(&directory);
             let path = directory.join("preferences.json");
             let first_run = !path.exists();
             // A new installation reads nothing of the Keychain until the setup guide says why (`keychain_gate`).

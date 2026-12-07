@@ -58,6 +58,58 @@ pub trait Host: Send + Sync {
     fn warn(&self, _code: Code) {}
     /// The recording or detection state changed, so the menu bar and the view read it again.
     fn changed(&self) {}
+    /// How loud each channel is now, about ten times a second while a recording hears audio. Two numbers, never audio.
+    fn level(&self, _level: Level) {}
+}
+
+/// How loud each channel of a recording is, from 0 (silence, under -60 dBFS) to 1 (-10 dBFS or more), the loudest of
+/// the last `LEVEL_EVERY`. The waveforms of the live views follow it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub struct Level {
+    pub you: f32,
+    pub others: f32,
+}
+
+/// How often the level reaches the views.
+const LEVEL_EVERY: Duration = Duration::from_millis(90);
+
+/// The level of some samples: their RMS in dBFS, mapped from -60..-10 onto 0..1.
+fn loudness(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let rms = (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32).sqrt();
+    if rms <= 0.0 {
+        return 0.0;
+    }
+    ((20.0 * rms.log10() + 60.0) / 50.0).clamp(0.0, 1.0)
+}
+
+/// The loudest level of each channel since it was last sent.
+struct Meter {
+    peak: Level,
+    sent: Instant,
+}
+
+impl Meter {
+    fn new(now: Instant) -> Self {
+        Self { peak: Level::default(), sent: now }
+    }
+
+    /// Takes some samples, and gives the level when it is time to send it.
+    fn hear(&mut self, channel: Channel, samples: &[f32], now: Instant) -> Option<Level> {
+        let level = loudness(samples);
+        let peak = match channel {
+            Channel::Microphone => &mut self.peak.you,
+            Channel::Meeting => &mut self.peak.others,
+        };
+        *peak = peak.max(level);
+        if now.duration_since(self.sent) < LEVEL_EVERY {
+            return None;
+        }
+        self.sent = now;
+        Some(std::mem::take(&mut self.peak))
+    }
 }
 
 /// The host of a device that has no windows or notifications to show.
@@ -396,6 +448,7 @@ struct Live {
     /// The person was told that the echo canceller does not work.
     echo_warned: bool,
     hearing: Hearing,
+    meter: Meter,
 }
 
 /// Whether the meeting channel has made any sound since the capture began.
@@ -549,7 +602,7 @@ impl Engine {
         if self.session.send(Command::Capture(source)).is_err() {
             return self.fail("meetingAudioFailed");
         }
-        self.live = Some(Live { pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()) });
+        self.live = Some(Live { pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()), meter: Meter::new(Instant::now()) });
         if echo_broken {
             self.warn(WARN_ECHO);
         }
@@ -616,6 +669,10 @@ impl Engine {
                 Self::emit(&live.sink, signals);
                 let echo_failed = live.pipeline.echo_failed() && !std::mem::replace(&mut live.echo_warned, true);
                 let sound_came = channel == Channel::Meeting && live.hearing.hear(&samples);
+                let level = live.meter.hear(channel, &samples, Instant::now());
+                if let Some(level) = level {
+                    self.recorder.host().level(level);
+                }
                 if echo_failed {
                     self.warn(WARN_ECHO);
                 }

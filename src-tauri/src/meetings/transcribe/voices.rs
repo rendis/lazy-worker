@@ -391,6 +391,31 @@ pub struct Identified {
     pub similarity: f32,
 }
 
+/// How much a measured sound sounds like the nearest enrolled voice, as a cosine similarity (1 is the same direction).
+/// `None` when it cannot be measured or no print has its size.
+pub fn likeness(embedding: &[f32], enrolled: &[Enrolled]) -> Option<f32> {
+    let unit = normalized(embedding)?;
+    enrolled
+        .iter()
+        .filter_map(|voice| normalized(&voice.embedding).filter(|print| print.len() == unit.len()))
+        .map(|print| print.iter().zip(&unit).map(|(a, b)| a * b).sum::<f32>())
+        .max_by(f32::total_cmp)
+}
+
+/// On the microphone the person is "you" by default: the print was read on another day, often on another input, and
+/// one voice measured on two microphones can fall outside `THRESHOLD`. A voice of the microphone is someone else only
+/// when it is clearly another voice: this far from the print (a cosine similarity under this) and measured over at
+/// least `ROOM_MIN_MS` of speech in its chunk. WeSpeaker's cosine scores of different speakers sit near 0, so this
+/// leaves room for the change of microphone and still tells a second person in the room.
+pub const DISTINCT: f32 = 0.4;
+/// How much speech a voice of the microphone needs in its chunk before it can be called someone else.
+pub const ROOM_MIN_MS: u64 = 4_000;
+
+/// Whether a voice of the microphone is someone else than the person with this print (see `DISTINCT`).
+pub fn someone_else(likeness: Option<f32>, speech_ms: u64) -> bool {
+    speech_ms >= ROOM_MIN_MS && likeness.is_some_and(|likeness| likeness < DISTINCT)
+}
+
 /// Which enrolled voice a measured sound is, if any: the nearest one, and only inside the same threshold that joins a
 /// sound to a voice in a meeting (`THRESHOLD`; about 0.752 as a cosine similarity). The sound can come from any
 /// channel, also the microphone of a room where several people speak: the caller measures each segment, not the chunk.

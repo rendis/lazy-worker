@@ -319,3 +319,22 @@ fn a_playing_program_with_an_exact_zero_channel_is_reported_once_and_sound_takes
     assert!(!quiet_then_loud.hear(&[0.3]), "sound before the report needs no clearing");
     assert!(!quiet_then_loud.silent(later(60), true), "a channel that was heard is never silent");
 }
+
+#[test]
+fn the_level_follows_the_loudness_of_each_channel_and_reaches_the_views_at_its_pace() {
+    assert_eq!(loudness(&[]), 0.0);
+    assert_eq!(loudness(&[0.0; 160]), 0.0);
+    // -10 dBFS and louder is full; -60 dBFS and quieter is nothing; -35 dBFS is half.
+    assert_eq!(loudness(&[0.5; 160]), 1.0);
+    assert_eq!(loudness(&[0.0005; 160]), 0.0);
+    assert!((loudness(&[10f32.powf(-35.0 / 20.0); 160]) - 0.5).abs() < 0.01);
+
+    let start = Instant::now();
+    let mut meter = Meter::new(start);
+    assert_eq!(meter.hear(Channel::Microphone, &[0.5; 160], start), None, "too soon");
+    assert_eq!(meter.hear(Channel::Meeting, &[0.0; 160], start + LEVEL_EVERY / 2), None);
+    let level = meter.hear(Channel::Meeting, &[0.0; 160], start + LEVEL_EVERY).expect("time to send");
+    assert_eq!(level, Level { you: 1.0, others: 0.0 }, "the loudest since the last one");
+    let level = meter.hear(Channel::Microphone, &[0.0; 160], start + LEVEL_EVERY * 2).expect("time to send");
+    assert_eq!(level, Level::default(), "the peak starts again");
+}

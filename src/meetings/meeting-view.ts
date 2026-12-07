@@ -2,7 +2,7 @@ import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import {
-  ago, appName, clock, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
+  ago, appName, clock, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording, drawLevel
 } from "./meeting-live";
 import { tabset } from "../ui/tabs";
 import { actionButton, iconButton, suggestionBar, tip } from "../ui/ui";
@@ -207,7 +207,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
-  const refreshControl = iconButton({ icon: "refresh-cw", label: t("liveRefresh") });
+  const refreshControl = iconButton({ icon: "sparkles", label: t("liveRefresh") });
   track(() => refreshControl.setLabel(t("liveRefresh")));
   const refresh = refreshControl.button;
   const askSummary = () => {
@@ -328,7 +328,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     root.dataset.paused = String(!!recording?.paused);
     original.draw();
     drawTranscript(model.turns, {
-      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks), proposals: model.proposals,
+      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks), marks: model.marks, proposals: model.proposals,
       onVoice: (turn, head) => {
         const voice = turn.speaker;
         if (!voice || !model.meeting) return;
@@ -423,6 +423,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       window: () => {},
       picture: event => model.pictureEvent(event),
       voices: event => model.voicesEvent(event),
+      // The waveform follows what the recording hears.
+      level: level => drawLevel(listening.firstElementChild as HTMLElement, level),
     });
     following = true;
     render();
