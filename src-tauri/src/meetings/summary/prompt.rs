@@ -62,7 +62,11 @@ impl Summary {
         let items = |items: &[Item]| -> Vec<Value> {
             items.iter().map(|item| json!({"text": item.text, "owner": item.owner, "due": item.due, "sources": item.sources})).collect()
         };
-        json!({"decisions": items(&self.decisions), "tasks": items(&self.tasks), "questions": items(&self.questions), "keyPoints": items(&self.key_points)}).to_string()
+        let mut value = json!({"decisions": items(&self.decisions), "tasks": items(&self.tasks), "questions": items(&self.questions), "keyPoints": items(&self.key_points)});
+        if let Some(title) = &self.title {
+            value["title"] = json!(title);
+        }
+        value.to_string()
     }
 }
 
@@ -221,7 +225,7 @@ pub fn summary(style: &Style, lines: &[String], marked: &[u64]) -> Prompt {
 /// The running summary: what the meeting said before, and the lines that came since.
 pub fn running(style: &Style, before: Option<&Summary>, lines: &[String], marked: &[u64]) -> Prompt {
     let system = format!(
-        "{}{}\n\nYou also get the earlier summary of this meeting. Write the whole updated summary: keep what still holds, add what the new lines bring, and fix or drop what they change. Leave \"title\" as an empty string.",
+        "{}{}\n\nYou also get the earlier summary of this meeting. Write the whole updated summary: keep what still holds, add what the new lines bring, and fix or drop what they change. Set \"title\" to a short title of the whole meeting so far: keep the earlier one unless the new lines change what the meeting is about.",
         rules(style),
         marks_rule(marked)
     );

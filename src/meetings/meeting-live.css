@@ -64,6 +64,8 @@
 .summary-section li.summary-task::before { display: none; }
 .summary-section li .lucide { flex: none; align-self: flex-start; margin-top: calc(.7em - 6.5px); width: 13px; height: 13px; opacity: .65; }
 .summary-detail { opacity: .7; white-space: nowrap; }
+.summary-detail[data-later] { animation: summary-detail-in var(--motion-fade-in, .24s) ease .9s both; }
+@keyframes summary-detail-in { from { opacity: 0; } to { opacity: .7; } }
 .live-empty { margin: 0; opacity: .65; line-height: 1.4; }
 
 /* A name that waits for a yes: the dashed outline of the name, and a small "?" with its tip ("Por confirmar"). */

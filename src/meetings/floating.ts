@@ -2,7 +2,7 @@ import "../ui/palette.css";
 import "./meeting-live.css";
 import "./floating.css";
 import {
-  AlignLeft, ArrowDown, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square, Type, createIcons,
+  AlignLeft, ArrowDown, Bookmark, Check, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Pencil, Play, Sparkles, Square, Type, createIcons,
 } from "lucide";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { fill, h, icon, setText } from "../ui/dom";
@@ -19,7 +19,7 @@ import { durations, reducedMotion, setHidden } from "../ui/motion";
  * an incognito web view. A browser opens it with `floating.html?preview` and plays a sample meeting.
  */
 
-const ICONS = { AlignLeft, ArrowDown, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square, Type };
+const ICONS = { AlignLeft, ArrowDown, Bookmark, Check, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Pencil, Play, Sparkles, Square, Type };
 const ICON_ATTRS = { "aria-hidden": "true", "stroke-width": 1.75 };
 /** Draws the icons that are new. A drawn icon drops `data-lucide`, so the next call leaves it (and a press on it) alone. */
 function drawIcons(): void {
@@ -154,6 +154,26 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   const body = h("div", { class: "float-body" }, transcriptColumn, summaryColumn);
 
+  // The title that the summary proposes, from its first pass a minute or so in: accepted here with one press. The window
+  // takes no keyboard focus, so a title of the person's own is typed in the app, which Edit opens on this meeting.
+  const suggestText = h("span", { class: "float-suggest-text" });
+  /** The proposal that the person answered, so it does not show again while the next read still carries it. */
+  let settledTitle: string | null = null;
+  const suggestAccept = control("check", "liveTitleAccept", async () => {
+    const meeting = model.meeting;
+    const title = model.recording?.suggestedTitle;
+    if (!meeting || !title) return;
+    settledTitle = title;
+    render();
+    await bridge.setTitle(meeting, title).catch(() => {
+      settledTitle = null;
+      render();
+    });
+  });
+  const suggestEdit = control("pencil", "liveTitleEditInApp", () => open());
+  const suggest = h("div", { class: "float-suggest", role: "status" },
+    h("div", { class: "float-suggest-inner" }, icon("sparkles"), suggestText, suggestAccept, suggestEdit));
+
   // After the recording: one line and a way into the app.
   const savedText = h("span", {});
   const viewButton = h("button", { type: "button", class: "float-view" }, icon("external-link"), h("span", {}, t("liveView")));
@@ -161,7 +181,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const saved = h("div", { class: "float-saved", role: "status", hidden: true }, savedText, viewButton);
 
   const grip = h("span", { class: "float-grip", "aria-hidden": "true" });
-  const frame = h("div", { class: "float", "data-mode": "both", "data-size": "expanded", "data-look": "plain" }, bar, body, saved, pillActions, grip);
+  const frame = h("div", { class: "float", "data-mode": "both", "data-size": "expanded", "data-look": "plain" }, bar, suggest, body, saved, pillActions, grip);
   frame.setAttribute("aria-label", t("liveWindow"));
   frame.dataset.rec = "on";
   root.replaceChildren(frame);
@@ -205,6 +225,12 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     frame.dataset.paused = String(paused);
     frame.dataset.ended = String(ended);
     setText(timer, clock(seconds()));
+    const suggestion = !ended && recording?.suggestedTitle && recording.suggestedTitle !== settledTitle ? recording.suggestedTitle : null;
+    if (suggestion) {
+      setText(suggestText, fill(t("liveTitleSuggested"), { title: suggestion }));
+      suggestText.title = suggestText.textContent ?? "";
+    }
+    suggest.dataset.open = String(suggestion !== null);
     setHidden(pausedBadge, !paused || ended);
     // The marked lines keep their highlight; a line is marked from the button that its hover shows.
     const marked = markedIds(model.segments.values(), model.marks, model.marked);

@@ -27,7 +27,7 @@ button { font: inherit; color: inherit; }
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-rows: 44px auto minmax(0, 1fr);
   overflow: hidden;
   border-radius: var(--radius);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .26);
@@ -144,6 +144,14 @@ button { font: inherit; color: inherit; }
 .float[data-size="compact"][data-hover] .float-modes { opacity: 1; pointer-events: auto; }
 
 /* --- The columns -------------------------------------------------------------------------------------------------- */
+/* The proposed title: a thin line under the bar that opens and closes by its height, so nothing jumps. */
+.float-suggest { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--motion-glide, .32s) var(--easing), opacity var(--motion-glide, .32s) var(--easing); }
+.float-suggest[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.float-suggest-inner { display: flex; align-items: center; gap: 6px; min-height: 0; min-width: 0; overflow: hidden; padding-inline: 14px 8px; font-size: 12.5px; }
+.float-suggest[data-open="true"] .float-suggest-inner { padding-block: 4px; border-bottom: 1px solid var(--float-line); }
+.float-suggest-inner > svg { flex: none; width: 14px; height: 14px; color: var(--choice, #9a5946); }
+.float-suggest-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float[data-size="minimal"] .float-suggest { display: none; }
 .float-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; transition: opacity var(--motion-fade-in) var(--easing); }
 /* While the window changes shape the columns wait out of sight, so no column jumps to its new width. */
 .float-body[data-swapping] { opacity: 0; transition-duration: var(--motion-fade-out, .15s); }
@@ -204,10 +212,10 @@ button { font: inherit; color: inherit; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* A narrow window (down to the 360 px minimum) keeps every control and cuts none: Mark drops its word, and the bar wraps its
+/* A narrow window (down to the 360 px minimum) keeps every control and cuts none: the bar wraps its
    actions under the time and the modes instead of running past the edge, so Stop is always whole. */
 @media (max-width: 479px) {
-  .float:not([data-size="minimal"]) { grid-template-rows: auto minmax(0, 1fr); }
+  .float:not([data-size="minimal"]) { grid-template-rows: auto auto minmax(0, 1fr); }
   .float:not([data-size="minimal"]) .float-bar { flex-wrap: wrap; row-gap: 2px; padding-block: 8px 6px; min-height: 44px; box-sizing: border-box; }
   .float-actions { flex: 1 1 auto; justify-content: flex-end; }
   .float-actions .float-button-with-word:not(.float-stop) .float-button-word { display: none; }

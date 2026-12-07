@@ -781,7 +781,8 @@ export function summaryDrawer(container: HTMLElement) {
         if (!row) {
           const words = h("span", {});
           row = h("li", { class: field === "tasks" ? "summary-task" : undefined }, field === "tasks" ? icon("circle") : false, words,
-            detail ? h("span", { class: "summary-detail" }, ` · ${detail}`) : false);
+            // The owner and the date come once the words are written, so they never sit beside a half line.
+            detail ? h("span", { class: "summary-detail", "data-later": animate ? "" : undefined }, ` · ${detail}`) : false);
           known.set(key, row);
           ul.insertBefore(row, ul.children[index] ?? null);
           added = true;

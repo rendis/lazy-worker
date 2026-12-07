@@ -143,6 +143,19 @@ pub struct MarkLine {
 }
 
 impl Change {
+    /// What the floating window of a recording may change: the title it proposes, or a marked line, and nothing else.
+    pub fn is_live(&self) -> bool {
+        let Self { title, folder, tags, people, notes, summary_doc, tasks, reset_summary, mark } = self;
+        (title.is_some() || mark.is_some())
+            && folder.is_none()
+            && tags.is_none()
+            && people.is_none()
+            && notes.is_none()
+            && summary_doc.is_none()
+            && tasks.is_none()
+            && !reset_summary
+    }
+
     /// Bounds on what the webview sends: names are one line, notes are a page of text.
     pub fn validate(&self) -> Result<(), &'static str> {
         let line = |text: &str| text.len() <= 500 && !text.chars().any(char::is_control);
