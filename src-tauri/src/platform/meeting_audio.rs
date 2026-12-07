@@ -34,6 +34,10 @@ pub struct AudioProcess {
     pub app: String,
     pub input: bool,
     pub output: bool,
+    /// The program holds what the system knows as a call (on macOS, a power assertion of a call): it starts with the
+    /// call and ends with it, while the microphone of some programs stays open after it. A process may be listed for
+    /// this alone, with no audio open.
+    pub call: bool,
 }
 
 /// How this device is set up to hear and play audio.

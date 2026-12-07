@@ -25,6 +25,7 @@ import AVFoundation
 import AudioToolbox
 import CoreAudio
 import Foundation
+import IOKit.pwr_mgt
 import IOKit
 
 let maxFrame = 1 << 20
@@ -659,6 +660,36 @@ final class Tap {
     }
 }
 
+// MARK: - the call of a program
+
+/// The application of each process id, read once: a process keeps its path.
+private var applications: [pid_t: String] = [:]
+
+private func application(of pid: pid_t) -> String? {
+    if let known = applications[pid] { return known }
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+    guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0, let app = outermostApp(String(cString: buffer)),
+          let bundle = Bundle(path: app)?.bundleIdentifier else { return nil }
+    if applications.count > 512 { applications.removeAll() }
+    applications[pid] = bundle
+    return bundle
+}
+
+/// The processes that hold a power assertion of a call (`isCallAssertion`), by process id, with their application.
+/// Names of assertions stay here: only the application goes to the app. Reading them needs no permission.
+func callProcesses() -> [pid_t: String] {
+    var raw: Unmanaged<CFDictionary>?
+    guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess, let all = raw?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return [:] }
+    var found: [pid_t: String] = [:]
+    for (number, assertions) in all {
+        let pid = pid_t(truncating: number)
+        guard let bundle = application(of: pid) else { continue }
+        let calls = assertions.contains { isCallAssertion(bundle: bundle, name: $0[kIOPMAssertionNameKey] as? String ?? "", type: $0[kIOPMAssertionTypeKey] as? String ?? "") }
+        if calls { found[pid] = bundle }
+    }
+    return found
+}
+
 // MARK: - the watcher
 
 /// Tells the app which programs use audio, and how this device is set up, whenever that changes.
@@ -678,9 +709,13 @@ final class Watcher {
     private var timer: DispatchSourceTimer?
 
     func poll() {
-        let list = audioProcesses().filter { $0.input || $0.output }.map {
-            ["pid": Int($0.pid), "bundle": $0.bundle, "input": $0.input, "output": $0.output] as [String: Any]
+        // A program in a call (a power assertion) is listed too, with `call`, whether or not it has audio open now.
+        var calls = callProcesses()
+        var list = audioProcesses().filter { $0.input || $0.output }.map { process -> [String: Any] in
+            let call = calls.removeValue(forKey: process.pid) != nil
+            return ["pid": Int(process.pid), "bundle": process.bundle, "input": process.input, "output": process.output, "call": call]
         }
+        list += calls.sorted { $0.key < $1.key }.map { ["pid": Int($0.key), "bundle": $0.value, "input": false, "output": false, "call": true] as [String: Any] }
         let processes: [String: Any] = ["event": "processes", "list": list]
         if let key = key(processes), key != lastProcesses { lastProcesses = key; wire.event(processes) }
         // The device recorded now, else the default input: a closed lid only cuts the built-in microphone.

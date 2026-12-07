@@ -298,6 +298,7 @@ fn event(payload: &[u8]) -> Option<Event> {
                         app: app.to_owned(),
                         input: entry["input"].as_bool().unwrap_or(false),
                         output: entry["output"].as_bool().unwrap_or(false),
+                        call: entry["call"].as_bool().unwrap_or(false),
                     })
                 })
                 .collect();
@@ -344,7 +345,7 @@ mod tests {
         let mut bytes = Vec::new();
         bytes.extend(json(r#"{"event":"ready","version":1}"#));
         bytes.extend(json(r#"{"event":"route","headphones":true,"lidClosed":true,"builtInMicrophone":true}"#));
-        bytes.extend(json(r#"{"event":"processes","list":[{"pid":42,"bundle":"us.zoom.xos","input":true,"output":false}]}"#));
+        bytes.extend(json(r#"{"event":"processes","list":[{"pid":42,"bundle":"us.zoom.xos","input":true,"output":false},{"pid":43,"bundle":"com.microsoft.teams2","input":false,"output":false,"call":true}]}"#));
         bytes.extend(json(r#"{"event":"rebuilt","channel":"meeting","reason":"silence"}"#));
         bytes.extend(json("{\"event\":\"input\",\"name\":\"Brio\\u0007\",\"followed\":true}"));
         bytes.extend(json("{\"event\":\"inputs\",\"list\":[{\"id\":\"BuiltInMic\",\"name\":\"Micr\\u00f3fono\\u0007\"},{\"id\":\"\",\"name\":\"x\"}]}"));
@@ -362,7 +363,10 @@ mod tests {
             vec![
                 Event::Ready,
                 Event::Route(Route { headphones: true, lid_closed: true, built_in_microphone: true }),
-                Event::Processes(vec![AudioProcess { pid: 42, app: "us.zoom.xos".into(), input: true, output: false }]),
+                Event::Processes(vec![
+                    AudioProcess { pid: 42, app: "us.zoom.xos".into(), input: true, output: false, call: false },
+                    AudioProcess { pid: 43, app: "com.microsoft.teams2".into(), input: false, output: false, call: true },
+                ]),
                 Event::Rebuilt(Channel::Meeting),
                 Event::Input { name: "Brio".into(), followed: true },
                 Event::Inputs(vec![InputDevice { id: "BuiltInMic".into(), name: "Micr\u{f3}fono".into() }]),

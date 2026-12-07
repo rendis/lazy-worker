@@ -75,6 +75,24 @@ import Foundation
         }
         checkFlag(isCallProgram(bundle: "com.microsoft.teams2", browsers: browsers), true, "Teams is a program")
         checkFlag(isCallProgram(bundle: "com.google.Chrome.app.abc", browsers: browsers), false, "a page of Chrome is not")
+        let assertions: [(String, String, String, Bool)] = [
+            ("com.microsoft.teams2", "Microsoft Teams Call in progress", "PreventUserIdleDisplaySleep", true),
+            ("com.microsoft.teams2", "Video Wake Lock", "PreventUserIdleDisplaySleep", false),
+            ("com.microsoft.teams", "call in progress", "NoIdleSleepAssertion", true),
+            ("us.zoom.xos", "Zoom Video Communication", "NoIdleSleepAssertion", true),
+            ("us.zoom.xos", "Describe Activity Type", "PreventUserIdleDisplaySleep", true),
+            ("us.zoom.xos", "Describe Activity Type", "PreventUserIdleSystemSleep", false),
+            ("Cisco-Systems.Spark", "On a call", "PreventUserIdleDisplaySleep", true),
+            ("Cisco-Systems.Spark", "Playing video", "PreventUserIdleDisplaySleep", false),
+            ("com.google.Chrome", "call in progress", "PreventUserIdleDisplaySleep", false),
+            ("com.spotify.client", "Spotify is playing", "PreventUserIdleSystemSleep", false),
+        ]
+        for (bundle, name, type, want) in assertions {
+            checkFlag(isCallAssertion(bundle: bundle, name: name, type: type), want, "\(bundle) \(name) \(type)")
+        }
+        check(outermostApp("/Applications/Microsoft Teams.app/Contents/Helpers/Microsoft Teams WebView.app/Contents/MacOS/x"), "/Applications/Microsoft Teams.app", "a helper belongs to its program")
+        check(outermostApp("/Applications/zoom.us.app"), "/Applications/zoom.us.app", "an app")
+        check(outermostApp("/usr/bin/caffeinate"), nil, "no app")
         let hues: [(String, Int, Int, Int, Bool)] = [
             ("teams", 0x5B, 0x5F, 0xC7, true), ("teams", 0x62, 0x64, 0xA7, true), ("teams", 0x7F, 0x85, 0xF5, true),
             ("teams", 0x1A, 0x73, 0xE8, false), ("teams", 0x20, 0xC0, 0x40, false), ("teams", 0x80, 0x80, 0x80, false), ("teams", 0xC0, 0x30, 0x80, false),

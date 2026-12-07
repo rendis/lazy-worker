@@ -68,7 +68,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 fn process(app: &str, input: bool) -> AudioProcess {
-    AudioProcess { pid: 7, app: app.into(), input, output: true }
+    AudioProcess { pid: 7, app: app.into(), input, output: true, call: false }
 }
 
 /// Noise with a slow envelope: something an echo canceller can learn from.

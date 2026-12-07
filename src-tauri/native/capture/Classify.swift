@@ -106,6 +106,35 @@ func isCallProgram(bundle: String, browsers: Set<String>) -> Bool {
     !browsers.contains(where: { isBundle(bundle, $0) })
 }
 
+// MARK: - the call of a program
+
+/// Whether a power assertion says that a program is in a call. Meeting programs keep the display awake during a call
+/// and let it go when the call ends, while their microphone may stay open (Teams). The rules are the ones that
+/// meeting-transcriber (github.com/pasrom/meeting-transcriber, MIT, `PowerAssertionDetector.swift`) measured: Teams
+/// names it "Microsoft Teams Call in progress" (its "Video Wake Lock" stays without a call, so only the name counts),
+/// Zoom names it after itself or with Apple's placeholder, so the display-sleep types count there, and Webex says "On a
+/// call" or its name. `bundle` is the application that holds the process, its helpers included.
+func isCallAssertion(bundle: String, name: String, type: String) -> Bool {
+    let text = plain(name)
+    if isBundle(bundle, "com.microsoft.teams2") || isBundle(bundle, "com.microsoft.teams") {
+        return text.contains("call in progress")
+    }
+    if isBundle(bundle, "us.zoom.xos") {
+        return text.contains("zoom") || type == "PreventUserIdleDisplaySleep" || type == "NoDisplaySleepAssertion"
+    }
+    if isBundle(bundle, "Cisco-Systems.Spark") || isBundle(bundle, "com.webex.meetingmanager") {
+        return text.contains("webex") || text.contains("on a call")
+    }
+    return false
+}
+
+/// The application that a program belongs to: the outermost `.app` folder of its path, so a helper inside a program
+/// (`Microsoft Teams.app/Contents/Helpers/...`) counts as that program. Nil outside an application.
+func outermostApp(_ path: String) -> String? {
+    guard let range = path.range(of: ".app/") else { return path.hasSuffix(".app") ? path : nil }
+    return String(path[..<range.lowerBound]) + ".app"
+}
+
 // MARK: - the mark of the speaker
 
 /// Hue, saturation and value of a pixel, in 0...1 (hue in degrees).
