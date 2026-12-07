@@ -27,8 +27,10 @@ function drawIcons(): void {
   for (const drawn of document.querySelectorAll("svg[data-lucide]")) drawn.removeAttribute("data-lucide");
 }
 
-/** How long the system's resize animation of the window takes, about: the new columns fade in after it. */
+/** How long the window glides to a new shape: `RESHAPE_SECONDS` of `platform/macos/meeting_window.rs`, a fixed time
+ * whatever the distance. The new columns fade in after it and one more frame, so they never show while it moves. */
 const RESHAPE_MS = 220;
+const SETTLE_MS = 34;
 const wait = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 
 const MODES: readonly (readonly [FloatingMode, Message, string])[] = [
@@ -303,7 +305,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     layout = { ...(await bridge.setWindow(change)), look: layout.look ?? null };
     render();
     if (glide) {
-      await wait(RESHAPE_MS);
+      await wait(RESHAPE_MS + SETTLE_MS);
       delete body.dataset.swapping;
     }
   }

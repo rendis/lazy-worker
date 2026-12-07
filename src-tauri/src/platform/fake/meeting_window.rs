@@ -33,8 +33,9 @@ impl platform::FloatingWindow for FloatingWindow {
         Ok(())
     }
 
-    fn reshape(&self, _: Native, frame: crate::platform::meeting_window::Frame) -> Result<(), Code> {
+    fn reshape(&self, _: Native, frame: crate::platform::meeting_window::Frame, done: Box<dyn FnOnce() + Send>) -> Result<(), Code> {
         self.frames.lock().unwrap().push(frame);
+        done();
         Ok(())
     }
 

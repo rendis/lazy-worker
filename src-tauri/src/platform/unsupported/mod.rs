@@ -387,7 +387,7 @@ impl FloatingWindow for Unsupported {
         Err(UNSUPPORTED)
     }
 
-    fn reshape(&self, _: Native, _: crate::platform::meeting_window::Frame) -> Result<(), Code> {
+    fn reshape(&self, _: Native, _: crate::platform::meeting_window::Frame, _: Box<dyn FnOnce() + Send>) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
 

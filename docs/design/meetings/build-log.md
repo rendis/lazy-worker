@@ -1257,3 +1257,15 @@ Not covered: the start. Before a recording nothing watches windows (it would nee
 
 ##### Verified
 cargo test (new: the recorder ends 30 s after the call window went and not before one was seen, another meeting's window changes nothing; the vault proposes the window's name and a summary does not replace it; the helper's `call` event is parsed and bounded; the screen watcher puts the name in the vault), `npm run test:capture` (the names of Teams, Meet and Zoom titles, a Meet code, a long name, a control character), `npm run check`, `npm run check:rust`, `npm run check:platform`, the capture helper's build. Not verified: a real Teams or Meet call.
+
+### The floating window changes shape without a jump
+
+In the Teams test the content of the floating window jumped while its width moved. Two causes, both measured:
+
+- The glide was `setFrame:display:animate:`, whose time grows with the change (`animationResizeTime`: 0.35 s from one column, 420 × 520, to both, 900 × 600, on the M2 Max), while the page showed its columns again after a fixed 220 ms: in the middle of the glide. That call also blocks the main thread while it runs.
+- The least size of the new shape went on right after the call. tao resizes a window at once to meet a new least (`set_min_inner_size`), so with a glide that does not block, a window that grows would jump to it.
+
+`FloatingWindow::reshape` now glides in an `NSAnimationContext` group of a fixed 0.22 s (`RESHAPE_SECONDS`, none under Reduce motion) through the window's animator, and takes a `done` that AppKit calls when the group ends; the least size goes on there. A Swift measurement of the same calls: the group returns at once, the width moves from 0.02 s to 0.20 s, and the completion comes at 0.24 s; the page waits 220 ms and one more frame after its request.
+
+##### Verified
+The Swift measurement above, cargo test, `npm run check:rust`, `npm run check`. Not verified: the floating window itself during a recording (it needs a recording, and a recording asks this Mac for its permissions).
