@@ -2242,7 +2242,9 @@ label.settings-title { cursor: pointer; }
 }
 /* A meeting or a device: its words on two lines, then what it holds, then where it leads. */
 .home-meeting { grid-template-columns: minmax(0, 1fr) auto 16px; }
-.home-meeting-live { grid-template-columns: auto minmax(0, 1fr); }
+.home-meeting-live { grid-template-columns: auto minmax(0, 1fr) 16px; }
+.home-meeting-live .live-nav-dot { margin-inline: 2px 0; }
+.home-live-meta { font-variant-numeric: tabular-nums; }
 .home-device { grid-template-columns: auto minmax(0, 1fr) 16px; }
 .home-meeting-text { display: grid; gap: 2px; min-width: 0; }
 .home-more-row { grid-template-columns: minmax(0, 1fr) 16px; }

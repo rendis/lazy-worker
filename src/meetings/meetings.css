@@ -214,9 +214,11 @@
 .live-audio-settings { justify-self: start; }
 .live-audio-settings[hidden] { display: none; }
 .live-listening[data-paused="true"] .live-wave span { transform: scaleY(.12); }
-.live-wave { display: inline-flex; align-items: center; gap: 3px; height: 26px; }
-/* The bars follow the level of the recording (`drawLevel` sets `--level`): flat in silence, up with a voice. */
-.live-wave span { width: 3px; height: 100%; border-radius: 2px; background: currentColor; transform-origin: center; transform: scaleY(var(--level, .12)); transition: transform 90ms linear; }
+.live-wave { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 2px; height: 28px; min-width: 0; overflow: hidden; }
+/* A strip of the last moments (`drawLevel`): each bar is one moment, in the color of who spoke, flat and dim in silence. */
+.live-wave span { flex: none; width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .35; transform-origin: center; transform: scaleY(var(--level, .1)); transition: transform 90ms linear, background-color var(--motion-fast) ease, opacity var(--motion-fast) ease; }
+.live-wave span[data-who="you"] { background: var(--speaker-you); opacity: .9; }
+.live-wave span[data-who="others"] { background: var(--accent, var(--speaker-1)); opacity: .9; }
 
 .live-divider { position: relative; cursor: col-resize; touch-action: none; }
 .live-divider::before { content: ""; position: absolute; inset-block: 24px; inset-inline: 4px; background: transparent; border-radius: 1px; transition: background var(--motion-fast); }

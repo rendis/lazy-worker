@@ -2,7 +2,7 @@ import { desktop, type Controller, type DevicesOverview, type MeetingItem, type 
 import { h, icon, setText } from "../ui/dom";
 import { actionButton, countBadge, emptyState, iconButton, segments, tip } from "../ui/ui";
 import type { Message } from "../i18n/messages";
-import { formatMeetingLength, formatMoment, formatRecent, isToday } from "../ui/time";
+import { formatMeetingLength, formatMoment, formatRecent, formatSession, isToday } from "../ui/time";
 import { meetingTitle } from "../bridge/meeting-title";
 import { setHidden } from "../ui/motion";
 import { mountHomeTools } from "./home-tools";
@@ -36,6 +36,8 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   const live = document.getElementById("live-nav") as HTMLButtonElement;
   let translate: Translate | undefined;
   let state: MeetingsState | undefined;
+  /** When the state was read, so the time of the recording moves on between reads. */
+  let stateAt = Date.now();
   let meetings: MeetingItem[] | undefined;
   /** Why the meetings cannot be read: locked by Touch ID, none yet, or not on this device. */
   let meetingsGap: "locked" | "none" | "unsupported" | undefined;
@@ -77,8 +79,11 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   async function readMeetings(): Promise<void> {
     try {
       state = await desktop.getMeetingsState();
-      // The entry of a recording shows only while one runs.
+      stateAt = Date.now();
+      // The entry of a recording shows only while one runs, and Record only while none does.
       setHidden(live, state.recording === null);
+      const recordButton = document.getElementById("home-record");
+      if (recordButton) setHidden(recordButton, state.recording !== null);
       if (!state.supported) { meetingsGap = "unsupported"; meetings = undefined; }
       // Reading an empty vault would make it; the library makes it with the first meeting.
       else if (!state.vault.exists) { meetingsGap = "none"; meetings = []; }
@@ -180,8 +185,9 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       return;
     }
     const sorted = [...meetings].sort((a, b) => b.startedAt - a.startedAt);
-    const recent = sorted.slice(0, MEETINGS_SHOWN);
     const recording = state?.recording ?? null;
+    // The meeting that is recorded has its own row at the top, so it is not listed again under its day.
+    const recent = sorted.filter(item => item.id !== recording?.id).slice(0, MEETINGS_SHOWN);
     if (!recent.length && !recording) {
       fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings")]);
       return;
@@ -195,13 +201,18 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     };
     // The day is the group, so a row shows its hour for today and yesterday, and its date before.
     const words = { today: "{time}", yesterday: "{time}" };
-    const signature = JSON.stringify([locale(), t("homeGroupToday"), recording?.id ?? null, sorted.length, recent.map(item => [item.id, meetingTitle(item, t), item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
+    const liveTitle = recording ? recording.title || meetingTitle({ title: "", titleAuto: true, app: recording.app ?? null }, t) : "";
+    const signature = JSON.stringify([locale(), t("homeGroupToday"), recording?.id ?? null, liveTitle, sorted.length, recent.map(item => [item.id, meetingTitle(item, t), item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
     fill(box, signature, () => {
       const rows: HTMLElement[] = [];
       if (recording) {
-        rows.push(h("button", { type: "button", class: "home-row home-meeting home-meeting-live", "data-go": "meetings" },
+        // The recording, as a row of its own: its name, how long it runs, and the way back to it.
+        rows.push(h("button", { type: "button", class: "home-row home-meeting home-meeting-live", "data-home-live": "" },
           h("span", { class: "live-nav-dot", "aria-hidden": "true" }),
-          h("span", { class: "home-meeting-text" }, h("span", { class: "home-row-title" }, t("homeRecordingNow")))));
+          h("span", { class: "home-meeting-text" },
+            h("span", { class: "home-row-title" }, liveTitle),
+            h("span", { class: "home-row-meta home-live-meta" })),
+          icon("chevron-right")));
       }
       let last: Message | undefined;
       for (const item of recent) {
@@ -225,7 +236,20 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       }
       return rows;
     });
+    tickLive();
   }
+
+  /** The time of the recording's row moves every second, in place, so the row is not built again. */
+  function tickLive(): void {
+    const recording = state?.recording;
+    const meta = el("home-meetings").querySelector<HTMLElement>(".home-live-meta");
+    if (!meta || !recording) return;
+    const seconds = recording.seconds + (recording.paused ? 0 : Math.max(0, Date.now() - stateAt) / 1000);
+    setText(meta, `${t(recording.paused ? "homeRecordingPaused" : "homeRecordingNow")} · ${formatSession(seconds)}`);
+  }
+  window.setInterval(() => {
+    if (!view.hidden) tickLive();
+  }, 1000);
 
   type Row = { id: string; name: string; kind: string; direction: "control" | "controlled"; state: "online" | "offline" | "unknown" | "refused"; words: string };
   function deviceRows(): Row[] {
@@ -328,6 +352,8 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       host.showDevice(device.dataset.device!);
       return;
     }
+    // The row of the recording leads to it, as its sidebar entry does.
+    if (target.closest("[data-home-live]")) return live.click();
     const link = target.closest<HTMLElement>("[data-go]");
     if (link) go(link.dataset.go!);
   });
