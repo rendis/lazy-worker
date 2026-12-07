@@ -812,6 +812,23 @@ fn the_summary_that_the_person_edits_is_kept_and_the_models_next_summary_leaves_
 }
 
 #[test]
+fn a_line_is_marked_and_unmarked_by_its_id_and_the_marks_survive_a_restart() {
+    use crate::meetings::model::MarkLine;
+    let mut f = Fixture::new("marked");
+    let id = f.open().meeting("m");
+    let mark = |segment, marked| Change { mark: Some(MarkLine { segment, marked }), ..Change::default() };
+    f.vault.update(&id, &mark(7, true)).unwrap();
+    f.vault.update(&id, &mark(3, true)).unwrap();
+    f.vault.update(&id, &mark(7, true)).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().marked, vec![3, 7], "sorted, and a line counts once");
+    f.vault.update(&id, &mark(7, false)).unwrap();
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().marked, vec![3]);
+    assert!(mark(0, true).validate().is_err(), "no line has id 0");
+}
+
+#[test]
 fn deleting_a_folder_sends_its_meetings_back_to_recientes_and_a_meeting_needs_a_folder_that_exists() {
     let f = Fixture::new("folders");
     let id = f.open().meeting("m");

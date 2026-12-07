@@ -365,6 +365,8 @@ export type MeetingChange = {
   summaryDoc?: string; tasks?: MeetingTask[];
   /** The edits go, and the items come from the summary of the model again. */
   resetSummary?: boolean;
+  /** A line marked as important, or no longer: the summary covers every marked line. */
+  mark?: { segment: number; marked: boolean };
 };
 /** A picture of shared content: when it was shown (milliseconds on the meeting clock) and its size. The page loads it with `meetingPictureUrl`. */
 export type MeetingPicture = { id: number; atMs: number; mime: string; width: number; height: number };
@@ -382,6 +384,8 @@ export type MeetingDocument = MeetingItem & {
   notes: string;
   pictures: MeetingPicture[];
   marks: number[];
+  /** The lines that the person marked, by segment id. */
+  marked: number[];
   voices: MeetingVoices;
 };
 export type SearchHit = { item: MeetingItem; kind: "title" | "properties" | "summary" | "notes" | "transcript"; snippet: string; segment: number | null; meaning: boolean };

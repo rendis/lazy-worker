@@ -273,6 +273,7 @@ mod tests {
             pictures: Vec::new(),
             voices: Default::default(),
             marks: Vec::new(),
+            marked: Vec::new(),
         }
     }
 

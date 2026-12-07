@@ -244,7 +244,6 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
         json!({"command": "windowReady"}),
         json!({"command": "getMeetingsState"}),
         json!({"command": "getMeetingLive"}),
-        json!({"command": "markMeetingMoment"}),
         json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
         json!({"command": "stopMeetingRecording"}),
         json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
@@ -294,7 +293,6 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "startMeetingRecording"}),
         json!({"command": "stopMeetingRecording"}),
         json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
-        json!({"command": "markMeetingMoment"}),
         // The live transcript and the floating window are the person's here: a remote window never shows them.
         json!({"command": "getMeetingLive"}),
         json!({"command": "setMeetingWindow", "args": {"mode": "text", "size": "compact"}}),

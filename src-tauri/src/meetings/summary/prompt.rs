@@ -156,11 +156,15 @@ const HONEST: &str = "Only write what the transcript says. Do not invent names, 
 const MARK_BACK_MS: u64 = 15_000;
 const MARK_AHEAD_MS: u64 = 5_000;
 
-/// The ids of the lines that the person marked: those that overlap the stretch around a mark.
-pub fn marked(segments: &[&Segment], marks: &[u64]) -> Vec<u64> {
+/// The ids of the lines that the person marked: each line marked by its id, and those that overlap the stretch around a
+/// moment that the old "Marcar" button kept. Only lines of these segments count.
+pub fn marked(segments: &[&Segment], marks: &[u64], lines: &[u64]) -> Vec<u64> {
     let mut ids: Vec<u64> = segments
         .iter()
-        .filter(|segment| marks.iter().any(|&mark| segment.end_ms >= mark.saturating_sub(MARK_BACK_MS) && segment.start_ms <= mark.saturating_add(MARK_AHEAD_MS)))
+        .filter(|segment| {
+            lines.contains(&segment.id)
+                || marks.iter().any(|&mark| segment.end_ms >= mark.saturating_sub(MARK_BACK_MS) && segment.start_ms <= mark.saturating_add(MARK_AHEAD_MS))
+        })
         .map(|segment| segment.id)
         .collect();
     ids.sort_unstable();
@@ -379,8 +383,11 @@ mod tests {
         let all = [segment(1, 0, 5_000), segment(2, 35_000, 39_000), segment(3, 50_000, 53_000), segment(4, 54_000, 58_000), segment(5, 70_000, 75_000)];
         let refs: Vec<&Segment> = all.iter().collect();
         // A mark at 55 s: the lines of the last 15 s, and the one being said. Not the old ones, not the far ones.
-        assert_eq!(marked(&refs, &[55_000]), vec![3, 4]);
-        assert!(marked(&refs, &[]).is_empty());
+        assert_eq!(marked(&refs, &[55_000], &[]), vec![3, 4]);
+        assert!(marked(&refs, &[], &[]).is_empty());
+        // A line marked by its id counts alone; an id that is not a line here counts for nothing.
+        assert_eq!(marked(&refs, &[], &[2, 99]), vec![2]);
+        assert_eq!(marked(&refs, &[55_000], &[2]), vec![2, 3, 4]);
         assert!(marks_rule(&[]).is_empty() && marks_rule(&[3, 4]).contains("3, 4"));
     }
 

@@ -161,21 +161,6 @@ fn a_replayed_call_comes_out_aligned_without_the_echo_and_the_meeting_is_kept() 
 }
 
 #[test]
-fn a_marked_moment_is_kept_in_the_vault_and_needs_a_recording() {
-    let route = Route { headphones: true, lid_closed: false, built_in_microphone: false };
-    let fixture = fixture(fake::MeetingAudio::replay(&[0.0; 16_000], &[0.0; 16_000], route, 20, 1_000_000_000), Settings::default());
-    // Nothing runs: there is nothing to mark.
-    assert_eq!(fixture.recorder.mark(), Err("meetingNoRecording"));
-    let recording = fixture.recorder.start(Source::Everything, None).unwrap();
-    fixture.recorder.mark().unwrap();
-    thread::sleep(Duration::from_millis(30));
-    fixture.recorder.mark().unwrap();
-    let marks = fixture.vault.read(&recording.id).unwrap().marks;
-    assert_eq!(marks.len(), 2);
-    assert!(marks[0] <= marks[1]);
-}
-
-#[test]
 fn grabar_asks_for_the_microphone_from_the_app_once_before_the_helper_starts() {
     use crate::platform::MicrophoneAccess;
     let route = Route { headphones: true, lid_closed: false, built_in_microphone: false };

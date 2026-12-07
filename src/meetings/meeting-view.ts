@@ -2,10 +2,10 @@ import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import {
-  ago, appName, clock, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording, drawLevel
+  ago, appName, clock, followEnd, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording, drawLevel
 } from "./meeting-live";
 import { tabset } from "../ui/tabs";
-import { actionButton, iconButton, suggestionBar, tip } from "../ui/ui";
+import { actionButton, iconButton, suggestionBar } from "../ui/ui";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { desktop } from "../bridge/desktop";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
@@ -71,7 +71,6 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   let unsubscribe: (() => void) | undefined;
   let notesTimer = 0;
   let notesDirty = false;
-  let markedUntil = 0;
 
   // --- The capsule -------------------------------------------------------------------------------------------------
 
@@ -79,27 +78,6 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const timer = h("time", { class: "live-time" });
   const title = h("span", { class: "live-title", role: "status" }, dot, timer);
 
-  /** A button with an icon and a word, as the header actions of the app draw them. */
-  function action(glyph: string, key: Message, run: () => Promise<void>): { root: HTMLButtonElement; word: HTMLElement } {
-    const label = bind(h("span", {}), key);
-    const root = actionButton({ icon: glyph, label, class: "live-action" });
-    root.addEventListener("click", () => {
-      run().catch((error: unknown) => host.fail(error));
-    });
-    return { root, word: label };
-  }
-
-  /** The words of a button that says more in its tip: a hover or the keyboard focus opens it. */
-  const withTip = (button: HTMLElement, key: Message) => tip({ textKey: key }, button);
-
-  // The words of Mark are its tip and its label: in the capsule it is an icon, as pause and the window are.
-  const mark = action("bookmark", "liveMarkWord", async () => {
-    await bridge.mark();
-    model.mark(Math.round(seconds() * 1000));
-    markedUntil = Date.now() + 1600;
-    render();
-    setTimeout(render, 1700);
-  });
   // Pause and resume are universal icons: an icon button with a tip that follows the state.
   const pauseControl = iconButton({ icon: "pause", label: t("livePause"), class: "live-pause" });
   const pauseButton = pauseControl.button;
@@ -118,8 +96,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   });
   const windowTip = windowControl.root;
   windowTip.dataset.tipText = "liveShowWindow";
-  mark.root.classList.add("live-mark");
-  const capsule = h("div", { class: "live-capsule", hidden: true }, title, h("span", { class: "live-actions" }, pauseTip, withTip(mark.root, "liveMark"), windowTip));
+  const capsule = h("div", { class: "live-capsule", hidden: true }, title, h("span", { class: "live-actions" }, pauseTip, windowTip));
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, });
@@ -166,6 +143,9 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
 
   const transcript = h("div", { class: "live-transcript", role: "log", "aria-live": "off" });
   const scroll = h("div", { class: "live-scroll" }, transcript);
+  // "To the newest": shown while the person reads back, so new lines never pull them down.
+  const endControl = iconButton({ icon: "arrow-down", label: t("liveToEnd"), class: "live-end" });
+  track(() => endControl.setLabel(t("liveToEnd")));
   const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
   // A warning that has a place to go: System Settings, where the person allows the microphone or the audio of the meeting.
   const audioSettings = actionButton({ icon: "external-link", label: "", class: "live-audio-settings", attributes: { hidden: true } });
@@ -203,7 +183,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     nameHint.set(false);
   });
   const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
-    h("div", { class: "live-pane-head" }, bind(h("h2", { id: "live-transcript-title" }), "liveTranscript"), original.root), nameHint.root, scroll, h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
+    h("div", { class: "live-pane-head" }, bind(h("h2", { id: "live-transcript-title" }), "liveTranscript"), original.root), nameHint.root, h("div", { class: "live-scroll-wrap" }, scroll, endControl.button), h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
@@ -293,14 +273,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     place(split + step, true);
   });
 
-  // The list follows the newest turn unless the person scrolls back; it follows again when they stop touching it.
-  let following = true;
-  let touched = 0;
-  const bottom = () => scroll.scrollHeight - scroll.clientHeight;
-  for (const event of ["wheel", "pointerdown", "touchstart"] as const) scroll.addEventListener(event, () => { touched = Date.now(); }, { passive: true });
-  scroll.addEventListener("scroll", () => {
-    if (Date.now() - touched < 4000) following = bottom() - scroll.scrollTop < 24;
-  });
+  // The list follows the newest turn unless the person scrolls back; then it stays, and "to the newest" brings them back.
+  const follow = followEnd(scroll, transcript, endControl.button);
 
   const drawTranscript = transcriptDrawer(transcript);
   // A voice is named from here too (mockup 03): the popover opens over the transcript, and the names come back as an event.
@@ -328,7 +302,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     root.dataset.paused = String(!!recording?.paused);
     original.draw();
     drawTranscript(model.turns, {
-      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks), marks: model.marks, proposals: model.proposals,
+      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks, model.marked), onMark: markLine, proposals: model.proposals,
       onVoice: (turn, head) => {
         const voice = turn.speaker;
         if (!voice || !model.meeting) return;
@@ -345,7 +319,6 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       },
     });
     nameHint.set(!hintSeen && model.turns.some(turn => turn.speaker && turn.speaker !== "you" && !model.names.has(turn.speaker)));
-    if (following) scroll.scrollTo({ top: bottom() });
     const paused = !!recording?.paused;
     const states: Record<string, Message> = { loading: "liveStateLoading", behind: "liveStateBehind", unavailable: "liveStateUnavailable" };
     // A warning of the recording (a closed lid with the built-in microphone) says so where the person is looking.
@@ -383,10 +356,19 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     const pauseWords = t(paused ? "liveResume" : "livePause");
     pauseButton.dataset.paused = String(paused);
     pauseControl.setLabel(pauseWords);
-    setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
-    mark.root.setAttribute("aria-label", mark.word.textContent ?? "");
-    mark.root.dataset.done = String(Date.now() < markedUntil);
-    for (const button of [mark.root, pauseButton]) button.disabled = !recording;
+    pauseButton.disabled = !recording;
+  }
+
+  /** Marks a line as important, or no longer: it shows at once, and goes back when the vault refuses. */
+  function markLine(segment: number, marked: boolean): void {
+    const meeting = model.meeting;
+    if (!meeting) return;
+    model.markLine(segment, marked);
+    bridge.markLine(meeting, segment, marked).catch((error: unknown) => {
+      model.markLine(segment, !marked);
+      render();
+      host.fail(error);
+    });
   }
 
   /** Saves the notes to the vault, when the person changed them. */
@@ -426,15 +408,11 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       // The waveform follows what the recording hears.
       level: level => drawLevel(listening.firstElementChild as HTMLElement, level),
     });
-    following = true;
     render();
+    follow.reset();
     window.clearInterval(poller);
     poller = window.setInterval(() => {
       poll().catch(() => {});
-      if (!following && Date.now() - touched > 4000) {
-        following = true;
-        scroll.scrollTo({ top: bottom() });
-      }
     }, POLL_MS);
   }
 

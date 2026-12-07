@@ -732,7 +732,8 @@ impl Vault {
             let mut pictures: BTreeMap<u64, PictureInfo> = BTreeMap::new();
             let mut formatted: BTreeMap<u64, records::Formatted> = BTreeMap::new();
             let (mut summary, mut summary_doc, mut notes, mut marks, mut voices) = (None, None, String::new(), Vec::new(), Voices::default());
-            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS, records::VOICES, records::FORMATTED])? {
+            let mut marked = Vec::new();
+            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS, records::MARKED, records::VOICES, records::FORMATTED])? {
                 match sub {
                     records::FORMATTED => formatted.extend(records::decode::<records::Formatted>(&data).map(|line| (line.id, line))),
                     records::SEGMENT => segments.extend(records::decode::<Segment>(&data).map(|segment| (segment.id, segment))),
@@ -740,13 +741,14 @@ impl Vault {
                     records::SUMMARY_DOC => summary_doc = Some(String::from_utf8_lossy(&data).into_owned()).filter(|doc| !doc.is_empty()),
                     records::NOTES => notes = String::from_utf8_lossy(&data).into_owned(),
                     records::MARKS => marks = records::decode::<Vec<u64>>(&data).unwrap_or_default(),
+                    records::MARKED => marked = records::decode::<Vec<u64>>(&data).unwrap_or_default(),
                     records::VOICES => voices = records::decode(&data).unwrap_or_default(),
                     _ => pictures.extend(records::decode_picture(&data).map(|(info, _)| (info.id, info))),
                 }
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, voices: voices.view() })
+            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view() })
         })
     }
 
@@ -806,6 +808,15 @@ impl Vault {
             }
             if let Some(doc) = &change.summary_doc {
                 unlocked.container.append(meeting, records::SUMMARY_DOC, doc.as_bytes())?;
+            }
+            if let Some(mark) = &change.mark {
+                let mut marked = unlocked.container.read(meeting, &[records::MARKED])?.pop().and_then(|(_, _, data)| records::decode::<Vec<u64>>(&data)).unwrap_or_default();
+                marked.retain(|segment| *segment != mark.segment);
+                if mark.marked {
+                    marked.push(mark.segment);
+                    marked.sort_unstable();
+                }
+                unlocked.container.append(meeting, records::MARKED, &records::encode(&marked))?;
             }
             unlocked.index.insert(meeting, meta);
             Ok(())

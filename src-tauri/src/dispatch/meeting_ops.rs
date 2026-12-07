@@ -50,7 +50,6 @@ pub(super) async fn run(
         | Request::StartMeetingRecording
         | Request::StopMeetingRecording
         | Request::PauseMeetingRecording { .. }
-        | Request::MarkMeetingMoment
         | Request::AnswerMeetingPrompt { .. }
         | Request::SaveMeetingsSettings { .. }
         | Request::SetMeetingEngine { .. }

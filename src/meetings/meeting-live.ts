@@ -10,7 +10,7 @@
  */
 import type { Message } from "../i18n/messages";
 import { collapse, fill, h, icon, setText } from "../ui/dom";
-import { durations, inTiming, only, outTiming, still } from "../ui/motion";
+import { durations, easing, fadeText, inTiming, only, outTiming, reducedMotion, still } from "../ui/motion";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 import { actionButton } from "../ui/ui";
 export { appName, meetingTitle } from "../bridge/meeting-title";
@@ -110,6 +110,8 @@ export class LiveModel {
   segments = new Map<number, LiveSegment>();
   summary: LiveSummary | null = null;
   marks: number[] = [];
+  /** The lines that the person marked, by segment id. */
+  marked = new Set<number>();
   notes = "";
   names: Names = new Map();
   /** The names that the meeting window showed, which wait for a yes. */
@@ -176,6 +178,7 @@ export class LiveModel {
       this.summaryAt ??= state.summary.updatedAt * 1000;
     }
     this.marks = state.marks;
+    this.marked = new Set(state.marked ?? []);
     this.notes = state.notes;
     this.setVoices(state.voices);
     this.pictures = state.pictures ?? [];
@@ -260,8 +263,12 @@ export class LiveModel {
     this.changed();
   }
 
-  mark(atMs: number): void {
-    this.marks = [...this.marks, atMs];
+  /** Marks a line as important, or no longer, at once; the caller saves it. */
+  markLine(segment: number, marked: boolean): void {
+    const next = new Set(this.marked);
+    if (marked) next.add(segment);
+    else next.delete(segment);
+    this.marked = next;
     this.changed();
   }
 
@@ -373,28 +380,83 @@ export type TranscriptOptions = {
   /** A voice was pressed. Without it the names are not buttons (the floating window, a window that only reads). */
   onVoice?: (turn: Turn, head: HTMLElement) => void;
   pictures?: PictureOptions;
-  /** The marked moments (ms of the meeting): each shows as its own line at once, before the lines it covers arrive. */
-  marks?: readonly number[];
+  /** A line was marked or unmarked from its hover button. Without it the lines offer no button (a view that only reads). */
+  onMark?: (segment: number, marked: boolean) => void;
 };
 
-type Entry = { kind: "turn"; turn: Turn } | { kind: "picture"; picture: LivePicture } | { kind: "mark"; atMs: number };
+type Entry = { kind: "turn"; turn: Turn } | { kind: "picture"; picture: LivePicture };
 
-/** When an entry that is not a turn happened, to place it among the turns. */
-const atOf = (entry: Exclude<Entry, { kind: "turn" }>): number => entry.kind === "picture" ? entry.picture.atMs : entry.atMs;
-
-/** The turns, with each picture and each mark before the first turn that began after it. */
-function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[], marks: readonly number[]): Entry[] {
-  const later: Exclude<Entry, { kind: "turn" }>[] = [
-    ...pictures.map(picture => ({ kind: "picture" as const, picture })),
-    ...marks.map(atMs => ({ kind: "mark" as const, atMs })),
-  ].sort((a, b) => atOf(a) - atOf(b));
+/** The turns, with each picture before the first turn that began after it was shown. */
+function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[]): Entry[] {
+  const later = [...pictures].sort((a, b) => a.atMs - b.atMs || a.id - b.id);
   const entries: Entry[] = [];
   for (const turn of turns) {
-    while (later.length > 0 && atOf(later[0]) <= turn.segments[0].startMs) entries.push(later.shift()!);
+    while (later.length > 0 && later[0].atMs <= turn.segments[0].startMs) entries.push({ kind: "picture", picture: later.shift()! });
     entries.push({ kind: "turn", turn });
   }
-  entries.push(...later);
+  for (const picture of later) entries.push({ kind: "picture", picture });
   return entries;
+}
+
+/**
+ * The button that marks a line: one for the whole transcript, placed at the end of the line under the pointer (a line
+ * is an inline span inside its paragraph, so it cannot hold a button of its own). A marked line keeps its highlight.
+ */
+function markButton(container: HTMLElement, translate: () => (key: Message) => string, onMark: () => TranscriptOptions["onMark"]) {
+  const button = h("button", { type: "button", class: "turn-mark-button", tabindex: "-1" }, icon("bookmark"));
+  let line: HTMLElement | null = null;
+  let hideTimer = 0;
+  const place = (target: HTMLElement): void => {
+    window.clearTimeout(hideTimer);
+    line = target;
+    const marked = target.hasAttribute("data-marked");
+    const words = translate()(marked ? "liveUnmarkLine" : "liveMarkLine");
+    button.setAttribute("aria-label", words);
+    button.dataset.tip = words;
+    button.dataset.marked = String(marked);
+    const rects = target.getClientRects();
+    const last = rects[rects.length - 1];
+    // The button lives in the scroll area, in the coordinates of its content, so it scrolls with its line.
+    const area = container.parentElement;
+    if (!last || !area) return;
+    if (button.parentElement !== area) {
+      if (getComputedStyle(area).position === "static") area.style.position = "relative";
+      area.append(button);
+    }
+    const box = area.getBoundingClientRect();
+    button.style.setProperty("--x", `${Math.min(last.right - box.left + area.scrollLeft + 4, area.scrollLeft + area.clientWidth - 26)}px`);
+    button.style.setProperty("--y", `${last.top - box.top + area.scrollTop + last.height / 2}px`);
+    button.dataset.shown = "true";
+  };
+  const hide = (): void => {
+    hideTimer = window.setTimeout(() => {
+      button.dataset.shown = "false";
+      line = null;
+    }, 220);
+  };
+  container.addEventListener("pointermove", event => {
+    if (!onMark()) return;
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>(".turn-line") : null;
+    if (target && target.dataset.segment && target.dataset.layer !== "partial") place(target);
+    else if (event.target !== button && !button.contains(event.target as Node)) hide();
+  });
+  container.addEventListener("pointerleave", event => {
+    if (event.relatedTarget !== button && !button.contains(event.relatedTarget as Node)) hide();
+  });
+  button.addEventListener("pointerenter", () => window.clearTimeout(hideTimer));
+  button.addEventListener("pointerleave", event => {
+    if (!container.contains(event.relatedTarget as Node)) hide();
+  });
+  button.addEventListener("click", event => {
+    event.stopPropagation();
+    const run = onMark();
+    if (!line || !run) return;
+    const marked = !line.hasAttribute("data-marked");
+    line.toggleAttribute("data-marked", marked);
+    run(Number(line.dataset.segment), marked);
+    place(line);
+  });
+  return button;
 }
 
 /** The name that waits for a yes on a voice that has none: shown at once, marked as pending. */
@@ -404,6 +466,56 @@ const pendingName = (speaker: string | null, names: Names, proposals: ReadonlyMa
 /** A voice that has no name yet: the app has a number for it, and the page says "Persona n". */
 const unnamed = (speaker: string | null, names: Names): boolean => speaker !== null && speaker !== "you" && /^v\d+$/.test(speaker) && !names.has(speaker);
 
+// --- Text that writes itself in ------------------------------------------------------------------------------------
+
+/** New words come in a few at a time, as a chat that streams: one step every this many ms, and all of them within
+    `TYPE_MAX_MS`, so a long phrase never lags behind the next one. */
+const TYPE_STEP_MS = 30;
+const TYPE_MAX_MS = 900;
+const typing = new WeakMap<HTMLElement, { target: string; timer: number }>();
+
+/** Stops the words that `typeText` is still writing into `node`. */
+function stopTyping(node: HTMLElement): void {
+  const running = typing.get(node);
+  if (!running) return;
+  window.clearTimeout(running.timer);
+  typing.delete(node);
+}
+
+/**
+ * Writes `text` into `node` a few words at a time, from what it shows now, when the new text goes on from it. A text
+ * that does not go on from it, a node that cannot animate, and reduced motion write it at once.
+ */
+export function typeText(node: HTMLElement, text: string): void {
+  const running = typing.get(node);
+  if (running) {
+    running.target = text;
+    return;
+  }
+  const shown = node.textContent ?? "";
+  if (shown === text) return;
+  if (still(node) || !text.startsWith(shown)) {
+    node.textContent = text;
+    return;
+  }
+  const entry = { target: text, timer: 0 };
+  typing.set(node, entry);
+  const steps = TYPE_MAX_MS / TYPE_STEP_MS;
+  const tick = (): void => {
+    const now = node.textContent ?? "";
+    if (now === entry.target || !entry.target.startsWith(now) || still(node)) {
+      node.textContent = entry.target;
+      typing.delete(node);
+      return;
+    }
+    const rest = entry.target.slice(now.length).match(/\s*\S+/g) ?? [entry.target.slice(now.length)];
+    const take = Math.max(1, Math.ceil(rest.length / steps));
+    node.textContent = now + rest.slice(0, take).join("");
+    entry.timer = window.setTimeout(tick, TYPE_STEP_MS);
+  };
+  tick();
+}
+
 /** How much of its color a provisional line keeps (the same number is in `meeting-live.css`). */
 const PARTIAL_OPACITY = 0.6;
 
@@ -412,7 +524,7 @@ const PARTIAL_OPACITY = 0.6;
  * scroll position stays; a text that changes fades in from a dip of its own opacity (a provisional text that grows only
  * dips a little), and a layer that changes fades through the `opacity` transition of the line. The first text of a line shows at once.
  */
-function swapLine(line: HTMLElement, text: string, layer: Layer): void {
+function swapLine(line: HTMLElement, text: string, layer: Layer, stream: boolean): void {
   const first = line.dataset.layer === undefined;
   const from = line.dataset.layer;
   line.dataset.layer = layer;
@@ -422,9 +534,23 @@ function swapLine(line: HTMLElement, text: string, layer: Layer): void {
     waiting.text = text;
     return;
   }
+  // A new line, and a line whose words go on in the same layer, write themselves in as a chat does. What the view had
+  // when it opened shows at once.
+  if (first || from === layer) {
+    if (!stream || still(line)) {
+      stopTyping(line);
+      line.textContent = text;
+      return;
+    }
+    if (typing.has(line) || text.startsWith(line.textContent ?? "")) {
+      typeText(line, text);
+      return;
+    }
+  }
+  stopTyping(line);
   if (line.textContent === text) return;
   const base = layer === "partial" ? PARTIAL_OPACITY : 1;
-  if (first || still(line)) {
+  if (still(line)) {
     line.textContent = text;
     return;
   }
@@ -455,14 +581,20 @@ export function transcriptDrawer(container: HTMLElement) {
   const lines = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
   /** What the press on a head needs: the turn it shows now, and what to do. */
   const pressed = new WeakMap<HTMLElement, { turn: Turn; press?: (turn: Turn, head: HTMLElement) => void }>();
+  let current: TranscriptOptions | null = null;
+  // The hover button sits in the scroll area, beside the lines, and is no entry of the list.
+  markButton(container, () => current?.translate ?? (key => key), () => current?.onMark);
+  // The first drawing shows what was said before the view opened at once; later words write themselves in.
+  let stream = false;
   return (all: readonly Turn[], options: TranscriptOptions): void => {
+    current = options;
+    const streaming = stream && all.length > 0;
+    if (all.length > 0) stream = true;
     const turns = options.last === undefined ? all : all.slice(-options.last);
-    const entries = entriesOf(turns, options.pictures?.list ?? [], options.marks ?? []);
+    const entries = entriesOf(turns, options.pictures?.list ?? []);
     reconcile(
-      container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : entry.kind === "picture" ? `p${entry.picture.id}` : `m${entry.atMs}`,
+      container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : `p${entry.picture.id}`,
       entry => {
-        // A marked moment: a ribbon, its words and its time, as a line of its own.
-        if (entry.kind === "mark") return h("div", { class: "turn-mark", role: "note" }, h("span", { class: "turn-mark-ribbon", "aria-hidden": "true" }), h("span", {}), h("time", {}));
         if (entry.kind === "picture") {
           const figure = h("figure", { class: "turn-picture" }, h("figcaption", {}), h("button", { type: "button", class: "turn-picture-button" }, h("img", { alt: "", decoding: "async" })));
           return figure;
@@ -488,15 +620,6 @@ export function transcriptDrawer(container: HTMLElement) {
         return element;
       },
       (element, entry) => {
-        if (entry.kind === "mark") {
-          const words = element.querySelector<HTMLElement>("span:not(.turn-mark-ribbon)")!;
-          const said = options.translate("liveMarkedLine");
-          if (words.textContent !== said) words.textContent = said;
-          const time = clock(entry.atMs / 1000);
-          const stamp = element.querySelector("time")!;
-          if (stamp.textContent !== time) stamp.textContent = time;
-          return;
-        }
         if (entry.kind === "picture") {
           const { picture } = entry;
           const shown = options.pictures!;
@@ -546,7 +669,7 @@ export function transcriptDrawer(container: HTMLElement) {
           element.querySelector<HTMLElement>(".turn-text")!, turn.segments.map((segment, index) => ({ segment, text: turn.texts[index] })), item => String(item.segment.slot ?? item.segment.id),
           () => h("span", { class: "turn-line" }),
           (line, { segment, text }) => {
-            swapLine(line, text, segment.layer ?? "final");
+            swapLine(line, text, segment.layer ?? "final", streaming);
             // The document of a past meeting finds a cited line by its id.
             line.dataset.segment = String(segment.id);
             line.toggleAttribute("data-marked", options.marked.has(segment.id));
@@ -559,11 +682,14 @@ export function transcriptDrawer(container: HTMLElement) {
   };
 }
 
-/** The lines that a mark covers: the ones said in the 15 s before it and the 5 s after (`marked` in `summary/prompt.rs`). */
-export function markedIds(segments: Iterable<LiveSegment>, marks: readonly number[]): Set<number> {
+/**
+ * The lines that are marked: each line marked by its id, and the lines that a moment of the old "Marcar" button covers,
+ * said in the 15 s before it and the 5 s after (`marked` in `summary/prompt.rs`).
+ */
+export function markedIds(segments: Iterable<LiveSegment>, marks: readonly number[], lines: ReadonlySet<number> = new Set()): Set<number> {
   const ids = new Set<number>();
   for (const segment of segments) {
-    if (marks.some(mark => segment.endMs >= Math.max(0, mark - 15_000) && segment.startMs <= mark + 5_000)) ids.add(segment.id);
+    if (lines.has(segment.id) || marks.some(mark => segment.endMs >= Math.max(0, mark - 15_000) && segment.startMs <= mark + 5_000)) ids.add(segment.id);
   }
   return ids;
 }
@@ -574,32 +700,175 @@ const SECTIONS = [
   ["questions", "liveQuestions"],
 ] as const;
 
-/** The running summary as a document: agreements, pending items, questions. A task shows its owner and date. */
+/** Opens `node` from no height while it fades in, so what is under it moves down instead of jumping. */
+function grow(node: HTMLElement): void {
+  if (still(node)) return;
+  const height = node.getBoundingClientRect().height;
+  node.animate([{ height: "0px", opacity: 0, overflow: "hidden" }, { height: `${height}px`, opacity: 1, overflow: "hidden" }], { duration: durations.move, easing });
+}
+
+/** Fades `node` out and closes its height, then takes it out. A timer ends it too, as a hidden window may not animate. */
+function shrink(node: HTMLElement): void {
+  if (still(node)) {
+    node.remove();
+    return;
+  }
+  const height = node.getBoundingClientRect().height;
+  const animation = node.animate([{ height: `${height}px`, opacity: 1, overflow: "hidden" }, { height: "0px", opacity: 0, overflow: "hidden" }], { duration: durations.move, easing, fill: "forwards" });
+  const end = (): void => node.remove();
+  void animation.finished.then(end, end);
+  window.setTimeout(end, durations.move + 80);
+}
+
+/**
+ * The running summary as a document: agreements, pending items, questions. A task shows its owner and date. A new
+ * summary changes it in place: an item that stays keeps its element, a new one opens and writes itself in, and one
+ * that went closes, so nothing in it jumps.
+ */
 export function summaryDrawer(container: HTMLElement) {
-  /** Answers whether it rebuilt the document, so the caller draws the icons of the new nodes. */
+  const sections = new Map<string, HTMLElement>();
+  const items = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
+  const empty = h("p", { class: "live-empty" });
+  let drawn = false;
+  /** Answers whether it added nodes, so the caller draws the icons of the new ones. */
   return (summary: LiveSummary | null, translate: (key: Message) => string, note: string): boolean => {
-    const sections: HTMLElement[] = [];
-    for (const [field, title] of SECTIONS) {
-      const items = summary?.[field] ?? [];
-      if (items.length === 0) continue;
-      sections.push(
-        h("section", { class: "summary-section" },
-          h("h3", {}, translate(title)),
-          h("ul", {}, ...items.map(item => {
-            const detail = field === "tasks" ? [item.owner, item.due].filter((part): part is string => !!part).join(" · ") : "";
-            return h("li", { class: field === "tasks" ? "summary-task" : undefined }, field === "tasks" ? icon("circle") : false,
-              h("span", {}, item.text), detail ? h("span", { class: "summary-detail" }, ` · ${detail}`) : false);
-          }))),
-      );
+    const animate = drawn;
+    drawn = true;
+    let added = false;
+    const shown = SECTIONS.filter(([field]) => (summary?.[field] ?? []).length > 0);
+    // The note of an empty summary, in place of the sections.
+    if (shown.length === 0) {
+      setText(empty, note);
+      if (!empty.isConnected) {
+        container.prepend(empty);
+        if (animate) grow(empty);
+      }
+    } else if (empty.isConnected) {
+      if (animate) shrink(empty);
+      else empty.remove();
     }
-    const empty = sections.length === 0;
-    const next = empty ? [h("p", { class: "live-empty" }, note)] : sections;
-    // Rebuilt only when the text changes: a summary changes every few minutes, not every second.
-    const signature = JSON.stringify([empty, note, summary?.decisions, summary?.tasks, summary?.questions]);
-    if (container.dataset.signature === signature) return false;
-    container.dataset.signature = signature;
-    container.replaceChildren(...next);
-    return true;
+    for (const [field, title] of SECTIONS) {
+      const list = summary?.[field] ?? [];
+      let section = sections.get(field);
+      if (list.length === 0) {
+        if (section) {
+          sections.delete(field);
+          if (animate) shrink(section);
+          else section.remove();
+        }
+        continue;
+      }
+      const fresh = !section;
+      if (!section) {
+        section = h("section", { class: "summary-section" }, h("h3", {}), h("ul", {}));
+        sections.set(field, section);
+        items.set(section, new Map());
+        // In the order of SECTIONS, after the sections that come before it.
+        const after = SECTIONS.slice(0, SECTIONS.findIndex(([name]) => name === field)).map(([name]) => sections.get(name)).filter((node): node is HTMLElement => !!node && node.isConnected).pop();
+        if (after) after.after(section);
+        else container.append(section);
+        added = true;
+      }
+      setText(section.querySelector("h3")!, translate(title));
+      const ul = section.querySelector("ul")!;
+      const known = items.get(section)!;
+      const keep = new Set<string>();
+      list.forEach((item, index) => {
+        const detail = field === "tasks" ? [item.owner, item.due].filter((part): part is string => !!part).join(" · ") : "";
+        const key = `${item.text}\u0000${detail}`;
+        keep.add(key);
+        let row = known.get(key);
+        if (!row) {
+          const words = h("span", {});
+          row = h("li", { class: field === "tasks" ? "summary-task" : undefined }, field === "tasks" ? icon("circle") : false, words,
+            detail ? h("span", { class: "summary-detail" }, ` · ${detail}`) : false);
+          known.set(key, row);
+          ul.insertBefore(row, ul.children[index] ?? null);
+          added = true;
+          if (animate && !fresh) grow(row);
+          // Its words write themselves in, as the transcript does.
+          if (animate) typeText(words, item.text);
+          else words.textContent = item.text;
+        } else if (ul.children[index] !== row) {
+          ul.insertBefore(row, ul.children[index] ?? null);
+        }
+      });
+      for (const [key, row] of known) {
+        if (keep.has(key)) continue;
+        known.delete(key);
+        if (animate) shrink(row);
+        else row.remove();
+      }
+      if (fresh && animate) grow(section);
+    }
+    return added;
+  };
+}
+
+/**
+ * Keeps a scroll area at its end while the person reads the newest words, and lets go when they scroll back: then it
+ * stays where they are, whatever arrives, and `button` (an "end" button over the area) brings them back. Reaching the end
+ * by hand follows again. The scroll glides to the end as the words come in, never jumps.
+ */
+export function followEnd(scroll: HTMLElement, content: HTMLElement, button: HTMLElement) {
+  let following = true;
+  let gliding = 0;
+  const bottom = (): number => scroll.scrollHeight - scroll.clientHeight;
+  const atEnd = (): boolean => bottom() - scroll.scrollTop < 24;
+  const show = (): void => {
+    button.dataset.shown = String(!following);
+    button.inert = following;
+  };
+  /** Moves toward the end, a part of the way each frame, so new lines slide up into view. */
+  const glide = (): void => {
+    if (gliding) return;
+    const step = (): void => {
+      const left = bottom() - scroll.scrollTop;
+      if (!following || left <= 1) {
+        gliding = 0;
+        return;
+      }
+      scroll.scrollTop += reducedMotion.matches ? left : Math.max(1, left * 0.18);
+      gliding = window.requestAnimationFrame(step);
+    };
+    gliding = window.requestAnimationFrame(step);
+  };
+  // Only the person's own scrolling lets go: a wheel, a drag of the bar, a touch or a key.
+  let touched = 0;
+  const touch = (): void => {
+    touched = Date.now();
+  };
+  for (const event of ["wheel", "pointerdown", "touchstart", "keydown"] as const) scroll.addEventListener(event, touch, { passive: true });
+  scroll.addEventListener("scroll", () => {
+    if (Date.now() - touched > 600) return;
+    const was = following;
+    following = atEnd();
+    if (!following && gliding) {
+      window.cancelAnimationFrame(gliding);
+      gliding = 0;
+    }
+    if (was !== following) show();
+  }, { passive: true });
+  // New words make the content taller: follow them when following.
+  new ResizeObserver(() => {
+    if (following) glide();
+  }).observe(content);
+  button.addEventListener("click", () => {
+    following = true;
+    show();
+    scroll.scrollTo({ top: bottom(), behavior: reducedMotion.matches ? "auto" : "smooth" });
+  });
+  show();
+  return {
+    /** Back to the end at once, for a view that opens. */
+    reset(): void {
+      following = true;
+      show();
+      scroll.scrollTop = bottom();
+    },
+    get following(): boolean {
+      return following;
+    },
   };
 }
 
@@ -652,7 +921,8 @@ export function progressDrawer(translate: (key: Message) => string, retry: () =>
       if (failed) last = translate("liveSummaryFailed");
       else if (stage) last = stageWords(stage, translate);
       else if (active) last = translate("liveStageSending");
-      setText(words, last);
+      // Each stage crossfades into the next, so the words never jump.
+      fadeText(words, last);
       // The bar keeps its last place while the box closes.
       const value = stage ? Math.round(progressOf(stage) * 100) : failed ? 0 : active ? 5 : lastValue;
       lastValue = value;
@@ -688,7 +958,7 @@ export function screenWords(screen: LiveScreen, translate: (key: Message) => str
  * fades in once some line was formatted (`data-shown`), so the header never moves. Both live views use it.
  */
 export function originalToggle(model: LiveModel, translate: (key: Message) => string) {
-  const root = h("button", { type: "button", class: "live-original", "aria-pressed": "false", "data-shown": "false", inert: true }, h("span", {}, translate("liveOriginal")));
+  const root = h("button", { type: "button", class: "live-original", "aria-pressed": "false", "data-shown": "false", inert: true, "aria-label": translate("liveOriginal") }, icon("type"));
   root.dataset.tip = translate("liveOriginalTip");
   root.addEventListener("click", () => {
     model.showOriginal = !model.showOriginal;
@@ -700,7 +970,7 @@ export function originalToggle(model: LiveModel, translate: (key: Message) => st
       root.dataset.shown = String(shown);
       root.inert = !shown;
       root.setAttribute("aria-pressed", String(model.showOriginal));
-      setText(root.querySelector("span")!, translate("liveOriginal"));
+      root.setAttribute("aria-label", translate("liveOriginal"));
       root.dataset.tip = translate("liveOriginalTip");
     },
   };

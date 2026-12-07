@@ -171,8 +171,6 @@
 .live-capsule .live-action { min-height: 30px; padding-block: 0; border-color: transparent; background: transparent; }
 .live-capsule .live-action:hover:enabled { background: var(--track); }
 /* Mark is an icon here, as pause and the window are: its words are its tip and its label. */
-.live-capsule .live-mark { width: 32px; height: 32px; padding: 0; justify-content: center; }
-.live-capsule .live-mark > span { display: none; }
 /* The title of the meeting reads as a title, in one line with an ellipsis. */
 .module-heading[data-live] h1 { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff5a5f; animation: live-pulse 2.4s ease-in-out infinite; }
@@ -190,6 +188,7 @@
 .live-panes { --split: 56%; display: grid; grid-template-columns: minmax(240px, var(--split)) 10px minmax(240px, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-height: 0; }
 /* The transcript pane has four rows: its heading, the hint about names (a collapse), the lines that scroll, and the footer. */
 .live-pane { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: var(--space-s); padding: 16px 18px; border: 1px solid var(--glass-edge); border-radius: var(--radius-xl); background: var(--paper), var(--glass); box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05); }
+.live-scroll-wrap { position: relative; display: grid; min-height: 0; }
 .live-footer { display: grid; gap: var(--space-xs, 4px); justify-items: start; }
 .live-pane-right { grid-template-rows: auto minmax(0, 1fr); }
 /* The right column: the tab bar with the age and the refresh at its end, and the panel that fills the rest of the height. */

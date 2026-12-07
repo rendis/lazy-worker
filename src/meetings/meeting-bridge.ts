@@ -27,7 +27,8 @@ export type Bridge = {
   recording(): Promise<LiveRecording | null>;
   /** Listens for the events of the recording. The answer stops listening. */
   subscribe(handlers: Handlers): Promise<() => void>;
-  mark(): Promise<void>;
+  /** A line marked as important, or no longer: the summary covers every marked line. */
+  markLine(id: string, segment: number, marked: boolean): Promise<void>;
   pause(paused: boolean): Promise<void>;
   stop(): Promise<void>;
   refreshSummary(id: string): Promise<void>;
@@ -69,7 +70,7 @@ function nativeBridge(): Bridge {
       ]);
       return () => stops.forEach(stop => stop());
     },
-    mark: () => call("markMeetingMoment"),
+    markLine: (id, segment, marked) => call("updateMeeting", { id, change: { mark: { segment, marked } } }),
     pause: paused => call("pauseMeetingRecording", { paused }),
     stop: () => call("stopMeetingRecording"),
     refreshSummary: id => call("updateMeetingSummary", { id }),
@@ -106,7 +107,7 @@ function previewBridge(options: PreviewOptions): Bridge {
   let paused: number | null = null;
   let pausedBefore = 0;
   let ended = false;
-  const marks: number[] = [];
+  const marked = new Set<number>();
   const seconds = () => ((paused ?? Date.now()) - started - pausedBefore) / 1000;
   const meeting = "0000000000000001";
   const recording = async (): Promise<LiveRecording | null> => {
@@ -145,7 +146,7 @@ function previewBridge(options: PreviewOptions): Bridge {
       const voices: LiveVoices = named
         ? { names: Object.fromEntries(sampleNames), known: [], proposals: {} }
         : { names: {}, known: [], proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } };
-      return { recording: current, window: frame, segments: lines, formatted, summary: sampleSummary(seconds()), marks: [...marks], notes: "", voices, pictures: seconds() >= 14 ? (slideSent = true, [slide]) : [], screen };
+      return { recording: current, window: frame, segments: lines, formatted, summary: sampleSummary(seconds()), marks: [], marked: [...marked], notes: "", voices, pictures: seconds() >= 14 ? (slideSent = true, [slide]) : [], screen };
     },
     recording,
     async subscribe(handlers) {
@@ -191,8 +192,9 @@ function previewBridge(options: PreviewOptions): Bridge {
       handlers.transcript({ kind: "state", meeting, state: "ready" });
       return () => timers.splice(0).forEach(timer => globalThis.clearInterval(timer));
     },
-    async mark() {
-      marks.push(Math.round(seconds() * 1000));
+    async markLine(_id, segment, mark) {
+      if (mark) marked.add(segment);
+      else marked.delete(segment);
     },
     async pause(next) {
       if (next && paused === null) paused = Date.now();

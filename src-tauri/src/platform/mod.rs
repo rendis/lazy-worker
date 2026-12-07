@@ -105,7 +105,7 @@ pub use login_item::LoginItem;
 pub use web_page::WebPage;
 pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, InputDevice, MeetingAudio, Message, MicrophoneAccess, Route, Source, SAMPLE_RATE};
 pub use meeting_screen::{MeetingScreen, ScreenSession};
-pub use meeting_window::{FloatingWindow, Look, Native};
+pub use meeting_window::{FloatingWindow, Frame, Look, Native};
 pub use meetings::{MeetingSupport, Reason, Support};
 pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
 pub use power::{AwakeHold, KeepAwake, Power};

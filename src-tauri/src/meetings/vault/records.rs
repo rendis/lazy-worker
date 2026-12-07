@@ -36,10 +36,13 @@ pub const FORMATTED: u8 = 12;
 pub const OWNER_VOICE: u8 = 13;
 /// The words of the person's meetings ("Palabras de tus reuniones"), in the library: a list of short texts.
 pub const GLOSSARY: u8 = 14;
+/// The lines that the person marked as important, by segment id: the summary covers each of them. A newer record
+/// replaces the older. (`MARKS` keeps the moments that the old "Marcar" button marked, which still count.)
+pub const MARKED: u8 = 15;
 
 /// The kinds whose newer record replaces the older ones. A rewrite keeps only the newest of each, so text that the
 /// person edited away does not stay in the file under the meeting's key.
-pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, VOICES, EMBEDDINGS, FOLDERS, OWNER_VOICE, GLOSSARY];
+pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, MARKED, VOICES, EMBEDDINGS, FOLDERS, OWNER_VOICE, GLOSSARY];
 /// What stays of a meeting when only its summary is kept.
 /// The vectors of search go: some were made from the transcript, and search makes new ones from what stays.
 pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES];
@@ -218,8 +221,10 @@ pub struct Meeting {
     pub edited: bool,
     pub notes: String,
     pub pictures: Vec<PictureInfo>,
-    /// The moments that the person marked, in milliseconds on the meeting clock.
+    /// The moments that the person marked, in milliseconds on the meeting clock (the old "Marcar" button).
     pub marks: Vec<u64>,
+    /// The lines that the person marked, by segment id.
+    pub marked: Vec<u64>,
     /// The names of the voices, and the proposals that wait for the person (S7).
     pub voices: VoicesView,
 }

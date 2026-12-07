@@ -596,20 +596,26 @@ pub fn set_layout(app: &AppHandle, mode: Option<FloatingMode>, size: Option<Size
     if let (Some((slot, saved)), Some(window)) = (changed, window(app)) {
         let handle = app.clone();
         let target = window.clone();
+        let system = app.state::<platform::System>().floating_window.clone();
         let _ = window.run_on_main_thread(move || {
             let area = area(&handle, Some(&target));
             let dims = fit(slot, saved.dims(slot), area);
             let least = slot.least();
             // The least first, so a window that is smaller than the old least can shrink.
             let _ = target.set_min_size(Some(LogicalSize::new(least.width.min(dims.width), least.height.min(dims.height))));
-            let _ = target.set_size(LogicalSize::new(dims.width, dims.height));
-            let _ = target.set_min_size(Some(LogicalSize::new(least.width, least.height)));
-            // The window keeps its top left corner, and stays inside the screen.
-            if let (Ok(scale), Ok(position)) = (target.scale_factor(), target.outer_position()) {
-                let position = position.to_logical::<f64>(scale);
-                let (x, y) = place((position.x, position.y), dims, area);
-                let _ = target.set_position(LogicalPosition::new(x, y));
-            }
+            // The window keeps its top left corner, stays inside the screen, and glides to its new shape.
+            let (Ok(scale), Ok(position)) = (target.scale_factor(), target.outer_position()) else { return };
+            let position = position.to_logical::<f64>(scale);
+            let (x, y) = place((position.x, position.y), dims, area);
+            let frame = platform::Frame { x, y, width: dims.width, height: dims.height };
+            let settle = target.clone();
+            with_native(&target, move |native| {
+                if system.reshape(native, frame).is_err() {
+                    let _ = settle.set_size(LogicalSize::new(dims.width, dims.height));
+                    let _ = settle.set_position(LogicalPosition::new(x, y));
+                }
+                let _ = settle.set_min_size(Some(LogicalSize::new(least.width, least.height)));
+            });
         });
     }
     window_state(app)
@@ -626,6 +632,8 @@ struct Live {
     formatted: Vec<super::vault::Formatted>,
     summary: Option<Value>,
     marks: Vec<u64>,
+    /// The lines that the person marked, by segment id.
+    marked: Vec<u64>,
     notes: String,
     /// The names of the voices and the proposals that wait for the person (S7).
     voices: super::vault::VoicesView,
@@ -644,11 +652,11 @@ pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static 
     };
     let window = window_state(app);
     let Some(current) = recording else {
-        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default() }).map_err(|_| "workerUnavailable");
+        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), marked: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default() }).map_err(|_| "workerUnavailable");
     };
     let meeting = vault.read(&current.id)?;
     let screen = screens.status(&current.id);
-    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, formatted: meeting.formatted, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen })
+    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, formatted: meeting.formatted, summary: meeting.summary, marks: meeting.marks, marked: meeting.marked, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen })
         .map_err(|_| "workerUnavailable")
 }
 

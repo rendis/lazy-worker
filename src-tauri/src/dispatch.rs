@@ -502,7 +502,6 @@ pub enum Request {
     StartMeetingRecording,
     StopMeetingRecording,
     PauseMeetingRecording { paused: bool },
-    MarkMeetingMoment,
     /// What the live views open with: the recording, its lines and summary so far, the marks, the notes, and the window.
     GetMeetingLive,
     /// The floating window: the mode and the size that its page chose.
@@ -845,7 +844,6 @@ impl Request {
             | Self::StartMeetingRecording
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
-            | Self::MarkMeetingMoment
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
             | Self::ShowMeetingWindow
@@ -1087,7 +1085,6 @@ impl Request {
             | Self::StartMeetingRecording
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
-            | Self::MarkMeetingMoment
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
             | Self::ShowMeetingWindow
@@ -1338,7 +1335,6 @@ impl Request {
             | Self::StartMeetingRecording
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
-            | Self::MarkMeetingMoment
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
             | Self::ShowMeetingWindow
@@ -1548,7 +1544,6 @@ fn floating_may(request: &Request) -> bool {
         Request::WindowReady
             | Request::GetMeetingsState
             | Request::GetMeetingLive
-            | Request::MarkMeetingMoment
             | Request::PauseMeetingRecording { .. }
             | Request::StopMeetingRecording
             | Request::UpdateMeetingSummary { .. }
@@ -1957,7 +1952,6 @@ async fn run(
             | Request::ListMeetings { .. }
             | Request::ListMyMeetingVoiceInputs
             | Request::LockMeetings
-            | Request::MarkMeetingMoment
             | Request::NameMeetingSpeaker { .. }
             | Request::OpenMeetingAudioSettings
             | Request::OpenMeetingInApp { .. }

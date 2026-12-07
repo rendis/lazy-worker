@@ -387,13 +387,13 @@ impl Summaries {
 
     /// The running summary: the earlier one and the lines that came since.
     fn running(&self, meeting: &str, track: &Track, settings: &Settings) -> Result<(), Code> {
-        let marks = self.vault.read(meeting).map(|read| read.marks).unwrap_or_default();
+        let (marks, marked_lines) = self.vault.read(meeting).map(|read| (read.marks, read.marked)).unwrap_or_default();
         let names = self.names(meeting);
         let (before, new, known, marked) = {
             let state = track.state.lock().unwrap();
             let mut new: Vec<&Segment> = state.segments.values().filter(|segment| !state.summarized.contains(&segment.id)).collect();
             new.sort_by_key(|segment| (segment.start_ms, segment.id));
-            let marked = prompt::marked(&state.segments.values().collect::<Vec<_>>(), &marks);
+            let marked = prompt::marked(&state.segments.values().collect::<Vec<_>>(), &marks, &marked_lines);
             (state.running.clone(), new.iter().map(|segment| (segment.id, prompt::line(segment, &names))).collect::<Vec<_>>(), state.segments.keys().copied().collect::<HashSet<u64>>(), marked)
         };
         if new.is_empty() && before.is_some() {
@@ -435,8 +435,8 @@ impl Summaries {
         let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
         let names = self.names(meeting);
         let lines: Vec<String> = segments.iter().map(|segment| prompt::line(segment, &names)).collect();
-        let marks = self.vault.read(meeting).map(|read| read.marks).unwrap_or_default();
-        let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks);
+        let (marks, marked_lines) = self.vault.read(meeting).map(|read| (read.marks, read.marked)).unwrap_or_default();
+        let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks, &marked_lines);
         let settings = self.settings();
         let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
         self.state(meeting, "final", "working", None);

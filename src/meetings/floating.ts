@@ -2,15 +2,15 @@ import "../ui/palette.css";
 import "./meeting-live.css";
 import "./floating.css";
 import {
-  AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square, createIcons,
+  AlignLeft, ArrowDown, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square, Type, createIcons,
 } from "lucide";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { fill, h, icon, setText } from "../ui/dom";
 import {
-  ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState, drawLevel
+  ago, clock, followEnd, LiveModel, markedIds, originalToggle, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState, drawLevel
 } from "./meeting-live";
 import { messages, type Language, type Message } from "../i18n/messages";
-import { setHidden } from "../ui/motion";
+import { durations, reducedMotion, setHidden } from "../ui/motion";
 
 /**
  * The floating window of a recording (`meetings::floating`): the live transcript, the running summary, or both, in
@@ -19,13 +19,17 @@ import { setHidden } from "../ui/motion";
  * an incognito web view. A browser opens it with `floating.html?preview` and plays a sample meeting.
  */
 
-const ICONS = { AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square };
+const ICONS = { AlignLeft, ArrowDown, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square, Type };
 const ICON_ATTRS = { "aria-hidden": "true", "stroke-width": 1.75 };
 /** Draws the icons that are new. A drawn icon drops `data-lucide`, so the next call leaves it (and a press on it) alone. */
 function drawIcons(): void {
   createIcons({ icons: ICONS, attrs: ICON_ATTRS });
   for (const drawn of document.querySelectorAll("svg[data-lucide]")) drawn.removeAttribute("data-lucide");
 }
+
+/** How long the system's resize animation of the window takes, about: the new columns fade in after it. */
+const RESHAPE_MS = 220;
+const wait = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 
 const MODES: readonly (readonly [FloatingMode, Message, string])[] = [
   ["text", "meetingsModeText", "align-left"],
@@ -36,8 +40,6 @@ const SIZES: readonly FloatingSize[] = ["expanded", "compact", "minimal"];
 const SIZE_LABEL: Record<FloatingSize, Message> = { expanded: "liveSizeExpanded", compact: "liveSizeCompact", minimal: "liveSizeMinimal" };
 /** The controls show for this long when the window opens, in case the system sends no hover to a window with no focus. */
 const INTRO_MS = 6000;
-/** After the person last touches the list, it follows the newest turn again. */
-const FOLLOW_AGAIN_MS = 4000;
 /** How often the recording is read again, and the summary age is redrawn. */
 const POLL_MS = 2000;
 
@@ -52,7 +54,6 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   let pausedSince: number | null = null;
   let ended = false;
   let lastMeeting: string | null = null;
-  let markedUntil = 0;
 
   // --- Pieces ------------------------------------------------------------------------------------------------------
 
@@ -94,8 +95,6 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const refresh = () => model.meeting ? bridge.refreshSummary(model.meeting) : undefined;
   // (the press shows at once: the stage events of the engine work move the bar, and the button spins while it works)
   const barRefresh = control("sparkles", "liveRefresh", refresh);
-  const markButton = control("bookmark", "liveMark", () => mark());
-  const markWord = withWord(markButton, "liveMarkWord");
   const pauseButton = control("pause", "livePause", () => pause(), "play");
   const stopButton = control("square", "liveStopTip", async () => {
     // The press shows at once: the button dims while the recording ends and saves.
@@ -113,7 +112,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const openButton = control("external-link", "liveOpen", () => open());
   const hideButton = control("eye-off", "liveHide", () => bridge.hide());
   const sizeButton = control("minimize-2", "liveSizeCompact", () => choose({ size: next(layout.size) }), "maximize-2", "minus");
-  const actions = h("div", { class: "float-actions" }, barRefresh, markButton, pauseButton, stopButton, openButton, hideButton, sizeButton);
+  const actions = h("div", { class: "float-actions" }, barRefresh, pauseButton, stopButton, openButton, hideButton, sizeButton);
   const bar = h("header", { class: "float-bar" }, rec, waveform, modes, actions);
 
   // The pill of the minimal size: the dot, the time and a small waveform, and the controls that matter on hover.
@@ -129,6 +128,9 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
   const original = originalToggle(model, t);
   const transcriptScroll = h("div", { class: "float-scroll" }, transcript);
+  // "To the newest": shown while the person reads back, so new lines never pull them down.
+  const endButton = h("button", { type: "button", class: "live-end", "aria-label": t("liveToEnd") }, icon("arrow-down"));
+  endButton.dataset.tipKey = "liveToEnd";
   const status = h("p", { class: "float-status", role: "status" });
   const audioSettings = h("button", { type: "button", class: "float-view float-audio-settings", hidden: true }, h("span", {}, t("meetingsAudioSettings")));
   let audioPane: "audio" | "microphone" = "audio";
@@ -136,7 +138,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch(() => undefined);
   });
   const transcriptColumn = h("section", { class: "float-column", "data-column": "text", "aria-label": t("liveTranscript") },
-    h("div", { class: "float-heading-row" }, h("h2", { class: "float-heading" }, t("liveTranscript")), original.root), transcriptScroll, status, audioSettings);
+    h("div", { class: "float-heading-row" }, h("h2", { class: "float-heading" }, t("liveTranscript")), original.root), h("div", { class: "float-scroll-wrap" }, transcriptScroll, endButton), status, audioSettings);
 
   const summaryBody = h("div", { class: "float-summary" });
   // One button in the summary column and one in the bar for every mode: sparkles, the summary written again now.
@@ -171,18 +173,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   // --- The list follows the newest turn unless the person scrolls back -------------------------------------------------
 
-  let following = true;
-  let touched = 0;
-  const bottom = () => transcriptScroll.scrollHeight - transcriptScroll.clientHeight;
-  const toBottom = () => transcriptScroll.scrollTo({ top: bottom(), behavior: "auto" });
-  const touch = () => {
-    touched = Date.now();
-  };
-  for (const event of ["wheel", "pointerdown", "touchstart"] as const) transcriptScroll.addEventListener(event, touch, { passive: true });
-  transcriptScroll.addEventListener("scroll", () => {
-    // Only the person's own scrolling stops the following.
-    if (Date.now() - touched < FOLLOW_AGAIN_MS) following = bottom() - transcriptScroll.scrollTop < 24;
-  });
+  const follow = followEnd(transcriptScroll, transcript, endButton);
 
   // --- Drawing -----------------------------------------------------------------------------------------------------
 
@@ -215,11 +206,10 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     frame.dataset.ended = String(ended);
     setText(timer, clock(seconds()));
     setHidden(pausedBadge, !paused || ended);
-    // The marked lines get their bar.
-    const marked = markedIds(model.segments.values(), model.marks);
-    drawTranscript(model.turns, { translate: t, names: model.names, marked, marks: model.marks });
+    // The marked lines keep their highlight; a line is marked from the button that its hover shows.
+    const marked = markedIds(model.segments.values(), model.marks, model.marked);
+    drawTranscript(model.turns, { translate: t, names: model.names, marked, onMark: ended ? undefined : markLine });
     original.draw();
-    if (following) toBottom();
     const note = warning();
     setText(status, note);
     setHidden(status, note === "");
@@ -248,10 +238,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     const pillPause = pillActions.querySelector<HTMLButtonElement>("[data-role=pause]")!;
     pillPause.dataset.tipKey = pauseButton.dataset.tipKey;
     pillPause.dataset.paused = String(paused);
-    for (const button of [markButton, pauseButton, stopButton, pillPause]) button.disabled = ended || !recording;
-    markButton.dataset.done = String(Date.now() < markedUntil);
-    markButton.dataset.tipKey = Date.now() < markedUntil ? "liveMarked" : "liveMark";
-    setText(markWord, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
+    for (const button of [pauseButton, stopButton, pillPause]) button.disabled = ended || !recording;
     setHidden(saved, !ended);
     // The window closes a few seconds after the end: it fades during the last of them (`float-leave`).
     if (ended && frame.dataset.leaving === undefined) frame.dataset.leaving = "";
@@ -277,18 +264,32 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     if (change.size && change.size !== "expanded" && layout.mode === "both" && !change.mode) change = { ...change, mode: "text" };
     // Both columns need the room of the expanded size: choosing them from a smaller size grows the window.
     if (change.mode === "both" && layout.size !== "expanded" && !change.size) change = { ...change, size: "expanded" };
+    // A new shape never jumps: the columns fade out, the window glides to its new size (the system's animation, about
+    // a fifth of a second), and the columns of the new shape fade in.
+    const reshapes = (change.mode !== undefined && change.mode !== layout.mode) || (change.size !== undefined && change.size !== layout.size);
+    const glide = reshapes && !reducedMotion.matches;
+    if (glide) {
+      body.dataset.swapping = "";
+      await wait(durations.fadeOut);
+    }
     layout = { ...layout, ...change };
     render();
     layout = { ...(await bridge.setWindow(change)), look: layout.look ?? null };
     render();
+    if (glide) {
+      await wait(RESHAPE_MS);
+      delete body.dataset.swapping;
+    }
   }
 
-  async function mark(): Promise<void> {
-    await bridge.mark();
-    model.mark(Math.round(seconds() * 1000));
-    markedUntil = Date.now() + 1600;
-    render();
-    setTimeout(render, 1700);
+  function markLine(segment: number, marked: boolean): void {
+    const meeting = model.meeting;
+    if (!meeting) return;
+    model.markLine(segment, marked);
+    bridge.markLine(meeting, segment, marked).catch(() => {
+      model.markLine(segment, !marked);
+      render();
+    });
   }
 
   async function pause(): Promise<void> {
@@ -367,16 +368,12 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       },
     });
     render();
-    toBottom();
+    follow.reset();
     // The controls show at first, then on hover.
     frame.setAttribute("data-hover", "");
     setTimeout(() => frame.removeAttribute("data-hover"), INTRO_MS);
     setInterval(() => {
       poll().catch(() => {});
-      if (!following && Date.now() - touched > FOLLOW_AGAIN_MS) {
-        following = true;
-        toBottom();
-      }
     }, POLL_MS);
     setInterval(() => setText(timer, clock(seconds())), 1000);
     // The page has painted: the window shows.
