@@ -181,15 +181,14 @@ export function mountMeetings(host: Host) {
 
   // --- General -------------------------------------------------------------------------------------------------------
 
-  function transcriptionChoice(title: "asrEngine" | "asrTranscription") {
-    const asr = row("mic", title, "asrWhisperHint");
+  function transcriptionChoice() {
+    const asr = row("mic", "asrEngine", "asrWhisperHint");
     const engine = choice(asr.label, [["whisper", "asrWhisper", "mic"], ["cohereNano", "asrNano", "audio-lines"]] as const,
       () => settings.transcriptionEngine ?? "whisper", transcriptionEngine => change(current => ({ ...current, transcriptionEngine })));
     asr.root.append(engine.root);
     renders.push(() => {
       const nano = settings.transcriptionEngine === "cohereNano";
-      const hint = title === "asrTranscription" ? "asrDownloadsHint"
-        : nano && speechModels(settings).length > 1 ? "asrPairHint" : nano ? "asrNanoHint" : "asrWhisperHint";
+      const hint = nano && speechModels(settings).length > 1 ? "asrPairHint" : nano ? "asrNanoHint" : "asrWhisperHint";
       setText(asr.note!, t(hint));
       for (const button of engine.buttons.values()) button.disabled = !enabled || !!state?.recording;
     });
@@ -310,7 +309,7 @@ export function mountMeetings(host: Host) {
       action("chevron-right", "meetingsTabSummaries", () => settingsTabs.select("summaries")));
     const modelSetup = row("audio-lines", "meetingPrepLocalTranscription", "meetingVoiceModelNote", goModels());
     const processing = section("processing", "sliders-horizontal", "meetingVoiceProcessing", undefined,
-      [modelSetup.root, transcriptionChoice("asrEngine").root, summarySetup.root, language.root, names.root, screens.root, screenModelsBox, floating.root, demo.root, start.root]);
+      [modelSetup.root, transcriptionChoice().root, summarySetup.root, language.root, names.root, screens.root, screenModelsBox, floating.root, demo.root, start.root]);
     general.append(bind(h("h2", { class: "meeting-page-title" }), "meetingVoiceSettings"),
       bind(h("p", { class: "meeting-page-intro" }), "meetingVoiceSettingsIntro"), overview.root, processing.root,
       h("div", { class: "meeting-paper-actions" }, action("shield", "settingsPrivacy", () => settingsTabs.select("privacy")),
@@ -699,9 +698,11 @@ export function mountMeetings(host: Host) {
 
   // --- The models of this device -------------------------------------------------------------------------------------
 
-  const transcription = transcriptionChoice("asrTranscription");
+  const transcription = row("mic", "asrTranscription", "asrDownloadsHint");
   const modelsPanel = mountModels({
-    transcription: h("section", { class: "meetings-speech-models", "aria-labelledby": transcription.label.id }, transcription.root),
+    chooseEngine: transcriptionEngine => change(current => ({ ...current, transcriptionEngine })),
+    canChooseEngine: () => enabled && !state?.recording,
+    transcription: h("section", { class: "meetings-speech-models", id: uid(), role: "radiogroup", "aria-labelledby": transcription.label.id }, transcription.root),
     translate: t,
     language: host.language,
     refreshIcons: host.refreshIcons,
