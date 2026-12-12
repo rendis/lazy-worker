@@ -188,8 +188,8 @@ export function mountMeetings(host: Host) {
     asr.root.append(engine.root);
     renders.push(() => {
       const nano = settings.transcriptionEngine === "cohereNano";
-      const hint = nano && speechModels(settings).length > 1 ? "asrPairHint"
-        : title === "asrTranscription" ? "asrDownloadsHint" : nano ? "asrNanoHint" : "asrWhisperHint";
+      const hint = title === "asrTranscription" ? "asrDownloadsHint"
+        : nano && speechModels(settings).length > 1 ? "asrPairHint" : nano ? "asrNanoHint" : "asrWhisperHint";
       setText(asr.note!, t(hint));
       for (const button of engine.buttons.values()) button.disabled = !enabled || !!state?.recording;
     });
