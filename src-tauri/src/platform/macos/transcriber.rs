@@ -1,14 +1,14 @@
 //! The macOS adapter of `Transcriber`: the model helper (`src/platform/macos/transcriber/helper`), a program of its own that runs
 //! inside the App Sandbox with no network (`poc/meetings/p4-helper`). The app starts it with an empty environment,
-//! its standard input and output as pipes, and the model files as descriptors 3, 4 and 5. It talks to it in the bounded
+//! its standard input and output as pipes, and the model files as descriptors starting at 3. It talks to it in the bounded
 //! frames of `meetings-wire`. No socket, no file name, no audio on the disk.
 
 use crate::platform::{
-    transcriber::{Heard, Language, Listening, ModelFiles, Transcriber, Voice},
+    transcriber::{Heard, Language, Listening, ModelFiles, SpeechFiles, Transcriber, Voice},
     Code, UNSUPPORTED,
 };
 use super::helper_link::Link;
-use meetings_wire::{encode_request, read_answer, write_frame, Answer, Request, FIRST_MODEL_FD, REQUEST};
+use meetings_wire::{encode_request, read_answer, write_frame, Answer, Request, COHERE_MODE, COHERE_WHISPER_MODE, FIRST_MODEL_FD, REQUEST};
 use std::{
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
@@ -53,14 +53,23 @@ struct Helper;
 impl Transcriber for Helper {
     fn open(&self, files: ModelFiles) -> Result<Box<dyn Listening>, Code> {
         let program = program().ok_or(UNSUPPORTED)?;
+        let voice_files = [files.voice_segmentation, files.voice_embedding, files.voice_activity];
+        let (files, mode) = match files.speech {
+            SpeechFiles::Whisper(weights) => (std::iter::once(weights).chain(voice_files).collect::<Vec<_>>(), None),
+            SpeechFiles::CohereNano { weights, tokenizer, alignment, whisper } => {
+                let mode = if whisper.is_some() { COHERE_WHISPER_MODE } else { COHERE_MODE };
+                (std::iter::once(weights).chain(voice_files).chain([tokenizer, alignment]).chain(whisper).collect(), Some(mode))
+            }
+        };
         // Copies above the numbers that the helper gets, so no copy sits on one of them.
-        let held = [files.speech, files.voice_segmentation, files.voice_embedding, files.voice_activity]
+        let held = files
             .iter()
             .map(|file| dup_above(file.as_raw_fd()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| LOAD_FAILED)?;
         let sources: Vec<RawFd> = held.iter().map(AsRawFd::as_raw_fd).collect();
         let mut command = crate::spawn::command(program);
+        command.args(mode);
         command.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         // SAFETY: the closure makes system calls only. `dup2` gives each model its fixed number, without close-on-exec.
         unsafe {
@@ -92,7 +101,7 @@ impl Transcriber for Helper {
 
 fn dup_above(fd: RawFd) -> std::io::Result<OwnedFd> {
     // SAFETY: duplicates a descriptor that the caller holds; the new one is close-on-exec and owned here.
-    let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10) };
+    let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, FIRST_MODEL_FD + 7) };
     if copy < 0 {
         return Err(std::io::Error::last_os_error());
     }

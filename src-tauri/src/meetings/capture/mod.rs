@@ -21,6 +21,7 @@
 //!   signal it cannot queue.
 
 pub mod echo;
+pub mod losses;
 pub mod pipeline;
 
 pub use pipeline::Pipeline;

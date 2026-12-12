@@ -74,7 +74,10 @@ pub(super) async fn run(
             }
             json(statuses)
         }
-        Request::SetLidMode { mode } => set_lid_mode(origin, controller, mode).await,
+        Request::SetLidMode { mode } => {
+            if cfg!(feature = "local-preview") { return Err("unsupported"); }
+            set_lid_mode(origin, controller, mode).await
+        }
         Request::RequestActivityAccessibility => json(
             tauri::async_runtime::spawn_blocking(activity::request_accessibility)
                 .await

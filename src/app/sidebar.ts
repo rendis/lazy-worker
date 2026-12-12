@@ -1,8 +1,9 @@
 import type { Message } from "../i18n/messages";
-import { reducedMotion, setHidden } from "../ui/motion";
+import { setHidden } from "../ui/motion";
 
 /** The sidebar width a person can choose by dragging its edge, in pixels. */
 const MIN_WIDTH = 180;
+const DEFAULT_WIDTH = 236;
 const MAX_WIDTH = 260;
 /** A drag that leaves the sidebar narrower than this folds it into the rail. */
 const FOLD_WIDTH = 130;
@@ -13,11 +14,11 @@ function saved(): { width: number; collapsed: boolean } {
   try {
     const width = Number(localStorage.getItem("sidebar-width"));
     return {
-      width: Number.isFinite(width) && width >= MIN_WIDTH && width <= MAX_WIDTH ? Math.round(width) : MIN_WIDTH,
+      width: Number.isFinite(width) && width >= MIN_WIDTH && width <= MAX_WIDTH ? Math.round(width) : DEFAULT_WIDTH,
       collapsed: localStorage.getItem("sidebar-collapsed") === "true",
     };
   } catch {
-    return { width: MIN_WIDTH, collapsed: false };
+    return { width: DEFAULT_WIDTH, collapsed: false };
   }
 }
 
@@ -47,6 +48,7 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
 
   function render(): void {
     document.documentElement.style.setProperty("--sidebar-user-width", `${width}px`);
+    document.documentElement.toggleAttribute("data-rail", collapsed);
     workspace.dataset.sidebar = collapsed ? "collapsed" : "expanded";
     toggle.setAttribute("aria-expanded", String(!collapsed));
     resizer.setAttribute("aria-valuemin", String(MIN_WIDTH));
@@ -116,6 +118,7 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
     event.preventDefault();
     resizer.setPointerCapture(event.pointerId);
     workspace.toggleAttribute("data-resizing", true);
+    document.documentElement.toggleAttribute("data-resizing", true);
     const left = sidebar.getBoundingClientRect().left;
     const move = (moved: PointerEvent) => {
       const wanted = moved.clientX - left;
@@ -123,6 +126,7 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
     };
     const end = () => {
       workspace.removeAttribute("data-resizing");
+      document.documentElement.removeAttribute("data-resizing");
       resizer.removeEventListener("pointermove", move);
       remember(width, collapsed);
     };
@@ -173,20 +177,6 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
   }).observe(sidebar, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "hidden"] });
   // While the sidebar folds, opens, is dragged, or the window changes size, the pill follows its entry frame by frame.
   new ResizeObserver(() => place(true)).observe(sidebar);
-
-  // In the rail, the icon under the pointer grows, and its neighbors a little, as in the Dock.
-  const glyphs = () => [...sidebar.querySelectorAll<SVGElement>(".nav-button > .lucide:first-child")];
-  sidebar.addEventListener("pointermove", event => {
-    if (!collapsed || reducedMotion.matches) return;
-    for (const glyph of glyphs()) {
-      const box = glyph.getBoundingClientRect();
-      const distance = Math.abs(event.clientY - (box.top + box.height / 2));
-      glyph.style.transform = `scale(${1 + 0.36 * Math.max(0, 1 - distance / 80)})`;
-    }
-  });
-  sidebar.addEventListener("pointerleave", () => {
-    for (const glyph of glyphs()) glyph.style.transform = "";
-  });
 
   render();
   return next => {

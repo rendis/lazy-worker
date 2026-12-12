@@ -1,42 +1,88 @@
 /* A past meeting as a document (`src/meeting-document.ts`, mockup 02): one column of text that grows with the window, with the
    transcript in a panel beside it. No boxes inside boxes: the structure comes from whitespace, hairlines and type. */
 
-/* The document and its transcript are two panes of glass side by side, each as tall as the area: the document scrolls inside its pane and
-   the transcript inside its own, so neither sits inside the other. */
-.doc-view { min-width: 0; height: 100%; min-height: 0; }
-.doc-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); }
-.doc-back { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 2px; border: 0; border-radius: var(--radius-m); background: transparent; font-size: var(--text-l); font-weight: 650; }
-.doc-back:hover { background: var(--glass); }
-.doc-back .lucide { width: 18px; height: 18px; color: var(--secondary); }
-.doc-top-end { display: flex; align-items: center; gap: var(--space-s); }
-.doc-transcript-button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--choice); }
-.doc-folder-box { position: relative; display: inline-flex; }
-
-/* The folder list is a popover of the app. */
+/* The document and transcript scroll independently. Their actions share the native title bar. */
+.doc-view { display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; }
+.doc-view[hidden] { display: none; }
+.doc-top {
+  position: fixed;
+  inset: 0 47px auto var(--titlebar-content-start);
+  z-index: 6;
+  pointer-events: none;
+  transition: left var(--sidebar-motion);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: var(--titlebar-height);
+  padding: 0 0 0 20px;
+  gap: var(--space-m);
+}
+.doc-top-end, .doc-back { pointer-events: auto; }
+.doc-crumb, .doc-top-end, .doc-private { display: flex; align-items: center; gap: 9px; }
+.doc-crumb { min-width: 0; }
+.doc-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 4px 3px 4px 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--secondary);
+  font-size: 14px;
+}
+.doc-back:hover { color: var(--text); }
+.doc-back .lucide, .doc-private .lucide { width: 15px; height: 15px; }
+.doc-top-end { flex: none; }
+.doc-crumb-divider, .doc-private { color: var(--secondary); }
+.doc-private { font-size: 12px; gap: 5px; padding-inline-end: 4px; }
+.doc-crumb-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.doc-favorite[aria-pressed="true"] { color: var(--favorite, #b87914); }
+.doc-favorite[aria-pressed="true"] .lucide { fill: currentColor; }
+.doc-folder-box { position: relative; display: inline-flex; min-width: 0; }
 .doc-folder-panel { top: calc(100% + 4px); left: 0; z-index: 4; display: grid; gap: 1px; width: 260px; max-height: 300px; padding: 6px; overflow-y: auto; }
 .doc-folder-panel.popover[data-open] { max-height: 300px; }
 
-/* The page: a title as large as the app's titles, the properties in small type, then the sections. */
-.doc-layout { --transcript-width: 400px; --divider-width: 10px; position: relative; display: flex; align-items: stretch; gap: 0; min-width: 0; height: 100%; }
-.doc {
-  flex: 1 1 0; min-width: 0; height: 100%; padding: 14px 28px var(--scroll-end); overflow: hidden auto;
-  border: 1px solid var(--glass-edge); border-radius: var(--radius-xl); background: var(--paper), var(--glass);
-  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
-  transition: padding-inline var(--motion-move) var(--selection-easing), opacity var(--motion-move) ease;
+.doc-layout {
+  --transcript-width: 400px;
+  --divider-width: 10px;
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+  min-width: 0;
 }
-/* The text keeps a reading width inside its pane, centered, so the pane itself uses the whole width. */
-.doc > * { max-width: 820px; margin-inline: auto; }
-.doc > .doc-top { margin-bottom: 18px; }
+.doc {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden auto;
+  padding-block-end: var(--scroll-end);
+  scroll-padding-top: 52px;
+  transition: opacity var(--motion-move) ease;
+}
+.doc-page {
+  container: meeting-acta / inline-size;
+  width: min(var(--reading-width, 760px), calc(100% - 2 * clamp(25px, 4.2vw, 86px)));
+  margin: 0 auto;
+  padding-top: clamp(29px, 4.8vh, 58px);
+}
+.doc-cover { height: clamp(92px, 16vh, 170px); background: var(--glass); }
+.doc-cover img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 57%; }
+:root[data-theme="dark"] .doc-cover img { filter: brightness(.81); }
+.doc > .collapse[data-open] + .doc-page { padding-top: clamp(24px, 4vh, 40px); }
 .doc-title {
   display: block;
   width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
-  font-family: var(--font-serif);
-  font-size: 30px;
-  font-weight: 500;
-  letter-spacing: -.01em;
+  font-family: inherit;
+  font-size: clamp(29px, 3vw, 36px);
+  font-weight: 700;
+  letter-spacing: -.04em;
   line-height: 1.15;
   resize: none;
   overflow: hidden;
@@ -44,28 +90,22 @@
 .doc-title:focus-visible { outline: none; }
 .doc-title::placeholder { color: var(--secondary); }
 
-/* The properties are one line under the title (`.doc-meta-line`); its popover holds the four rows that edit them. */
-.doc-meta { position: relative; margin: 6px auto 0; }
-.doc-meta-tip { display: block; }
-.doc-meta-line { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px 6px 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: var(--text-m); text-align: start; }
-.doc-meta-line:hover { color: var(--text); }
-.doc-meta-line .lucide { flex: none; width: 15px; height: 15px; }
-.doc-meta-line .lucide:last-child { margin-inline-start: auto; opacity: 0; transition: opacity var(--motion-fast) ease; }
-.doc-meta-line:is(:hover, :focus-visible, [aria-expanded="true"]) .lucide:last-child { opacity: 1; }
-.doc-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-meta-pop { top: calc(100% + 2px); left: 0; z-index: 4; width: min(460px, 100%); padding: 6px 14px; }
-/* The folder list opens over the popover, so the popover does not clip it. */
-.doc-meta-pop[data-open] { overflow: visible; }
-.doc-props { display: grid; gap: 0; }
-.doc-prop { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; min-height: 36px; font-size: var(--text-m); }
-.doc-prop + .doc-prop { border-top: 1px solid var(--hairline); }
+.doc-props { display: grid; gap: 2px; margin-top: 17px; }
+.doc-prop { display: grid; grid-template-columns: clamp(105px, 17vw, 145px) minmax(0, 1fr); align-items: start; min-height: 28px; font-size: 14px; }
+.doc-prop-label, .doc-prop-value { min-height: 28px; }
+.doc-prop-value { display: flex; align-items: center; }
 .doc-prop-label { display: flex; align-items: center; gap: 10px; color: var(--secondary); }
 .doc-prop-label .lucide { width: 16px; height: 16px; }
 .doc-prop-value { min-width: 0; }
 .doc-tokens-box { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-width: 0; }
 .doc-tokens { display: contents; }
-.doc-token { position: relative; display: inline-flex; align-items: center; margin-inline-end: 6px; }
-.doc-token:not(:last-child)::after { content: ","; color: var(--secondary); }
+.doc-token { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 12px; min-width: 0; min-height: 27px; }
+.doc-token-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-person-initial { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 650; background: var(--choice-wash); color: var(--choice); }
+.doc-person-initial[data-tone="1"] { --initial-color: #b78730; }
+.doc-person-initial[data-tone="2"] { --initial-color: #8459b3; }
+.doc-person-initial[data-tone="3"] { --initial-color: #338e66; }
+.doc-person-initial[data-tone]:not([data-tone="0"]) { background: color-mix(in srgb, var(--initial-color) 17%, transparent); color: color-mix(in srgb, var(--initial-color) 63%, var(--text)); }
 .doc-token-add { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
 /* The x of a word floats over its corner, so it never moves the words around it. */
 /* The x of a word has a tip, so its wrapper floats over the corner and the button sits in it. */
@@ -92,72 +132,112 @@
 .doc-status > span { flex: 1; min-width: 0; }
 
 .doc-section { margin-top: 26px; }
-.doc-section h2 { margin-bottom: 6px; color: var(--secondary); font-size: var(--text-s); font-weight: 650; letter-spacing: .01em; }
+.doc-section h2 { margin: 0 0 8px; color: var(--text); font-size: 19px; font-weight: 670; letter-spacing: -.02em; }
 .doc-section-notes h2 { color: var(--text); font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
 
 /* The summary editor (Tiptap, ProseMirror). Its page styles are here, because the app's policy lets no code add a style. */
-.doc-editor .ProseMirror { position: relative; outline: none; white-space: pre-wrap; word-wrap: break-word; font-size: var(--text-l); line-height: 1.55; }
+.doc-editor .ProseMirror { position: relative; outline: none; white-space: pre-wrap; word-wrap: break-word; font-size: 16px; line-height: 1.65; }
 .doc-editor .ProseMirror p { margin: 0; }
-.doc-editor .ProseMirror ul { margin: 0; padding-inline-start: 24px; }
+.doc-editor .ProseMirror ul { margin: 0; padding-inline-start: 17px; }
+.doc-editor .ProseMirror > ul:has(> li:only-child) { padding-inline-start: 0; list-style: none; }
+.doc-editor .ProseMirror > ul > li:only-child { padding-inline-start: 0; }
 .doc-editor .ProseMirror li { margin: 4px 0; padding-inline-start: 2px; }
 .doc-editor .ProseMirror li::marker { color: var(--secondary); }
 .doc-editor .ProseMirror a { color: var(--choice); text-decoration: underline; }
 .doc-editor .ProseMirror-selectednode { outline: 1.5px solid var(--focus); }
-.source-marker {
-  display: inline-block;
-  min-width: 17px;
-  margin-inline-start: 5px;
-  padding: 0 4px;
-  border-radius: 5px;
-  background: var(--glass);
-  box-shadow: inset 0 0 0 1px var(--hairline);
-  color: var(--secondary);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.5;
-  text-align: center;
-  vertical-align: super;
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.source-marker:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--choice); }
-.source-marker[data-unsourced] { box-shadow: inset 0 0 0 1px var(--hairline); border-style: dashed; opacity: .75; }
+.source-marker { display: none; }
+.doc-section-heading { display: flex; align-items: center; gap: 6px; }
+.doc-section-heading h2 { margin: 0; }
 
 /* The pending items. */
 .doc-tasks { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.doc-task { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 36px; border-radius: var(--radius-s); }
-.doc-task input { min-width: 0; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; font-size: var(--text-l); text-overflow: ellipsis; }
-.doc-task input:hover:enabled { border-color: var(--hairline); }
-.doc-task input:focus-visible { outline: none; border-color: var(--choice); }
-.doc-task .doc-task-text { flex: 1 1 220px; }
-.doc-task .doc-task-by { flex: 0 1 120px; font-size: var(--text-s); color: var(--secondary); }
-.doc-task .doc-task-due { flex-basis: 90px; }
+.doc-task {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) minmax(54px, 15%) minmax(54px, 14%) 23px;
+  align-items: center;
+  gap: 0 9px;
+  min-height: 36px;
+}
+.doc-task input:not([type="checkbox"]) { min-width: 0; padding: 4px 3px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; font-size: 15px; text-overflow: ellipsis; }
+.doc-task input:enabled:hover { border-color: var(--hairline); }
+.doc-task input:focus-visible { border-color: var(--choice); }
+.doc-task input.doc-task-by { font-size: 13px; color: var(--secondary); text-align: end; }
 .doc-task[data-done="true"] .doc-task-text { text-decoration: line-through; color: var(--secondary); }
-.doc-task .source-marker { margin: 0; }
-.doc-task-remove { opacity: 0; }
+.doc-task-check { width: 17px; height: 17px; margin: 0; accent-color: var(--choice); }
+.doc-task-remove { opacity: 0; transition: opacity var(--motion-fast) ease; }
 .doc-task:is(:hover, :focus-within) .doc-task-remove { opacity: 1; }
-.doc-check { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
-.doc-check:enabled:hover { color: var(--text); }
-.doc-check .lucide { width: 20px; height: 20px; }
-[data-done="true"] .doc-check, .doc-check[aria-checked="true"] { color: var(--online); }
-.doc-add-task { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 4px; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: var(--text-m); }
-.doc-add-task:hover { color: var(--text); background: var(--glass); }
-.doc-add-task .lucide { width: 16px; height: 16px; }
+.doc-task .doc-source { grid-column: 2 / -1; }
+.doc-task .doc-task-remove .lucide, .doc-add-task .lucide { width: 15px; height: 15px; }
 
-.doc-notes { display: block; width: 100%; min-height: 76px; padding: 4px 0; border: 0; border-bottom: 1px solid var(--hairline); background: transparent; font-size: var(--text-l); line-height: 1.55; resize: none; overflow: hidden; }
+.doc-notes { display: block; width: 100%; min-height: 230px; padding: 4px 0; border: 0; border-bottom: 1px solid transparent; background: transparent; font-size: 16px; line-height: 1.65; resize: vertical; overflow: auto; }
 .doc-notes:focus-visible { outline: none; border-bottom-color: var(--choice); }
 .doc-notes::placeholder { color: var(--secondary); }
 
-/* The quote that a source marker shows: the lines it cites, and the way into the transcript. */
-.doc-quote { position: absolute; z-index: 5; width: 360px; max-width: calc(100% - 16px); padding: 10px 12px; font-size: var(--text-s); line-height: 1.45; }
-.doc-quote-line { margin: 0 0 4px; }
-.doc-quote-who { font-weight: 700; }
-.doc-quote-who::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: var(--speaker, var(--speaker-none)); }
-.doc-quote-time { color: var(--secondary); }
-.doc-quote-none { color: var(--secondary); }
-.doc-quote-pictures { display: flex; gap: 8px; margin-top: 8px; }
-.doc-quote-link { padding: 0; border: 0; background: transparent; color: var(--choice); font-size: var(--text-s); font-weight: 650; text-decoration: underline; }
+.doc-tab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-top: 26px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--panel);
+}
+.doc-tabs.tab-segments {
+  display: flex;
+  gap: clamp(9px, 2vw, 24px);
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.doc-tabs .segment-indicator { display: none; }
+.doc-tabs.tab-segments button {
+  min-height: 39px;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--secondary);
+  font-size: 14px;
+}
+.doc-tabs.tab-segments button[aria-selected="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 650; }
+.doc-tabs.tab-segments button:hover { color: var(--text); }
+.doc-tab-summary, .doc-tab-notes, .doc-tab-transcript { min-width: 0; }
+.doc-tab-summary > .doc-section:first-of-type { margin-top: 26px; }
+.doc-loss { margin-top: 15px; }
+.doc-loss ul { margin-block: 5px 0; color: var(--secondary); font-size: var(--text-s); }
+
+.doc-source { margin-top: 3px; white-space: normal; }
+.doc-source-toggle, .doc-quote-link, .doc-source-return {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 27px;
+  padding: 1px 3px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--accent-em);
+  font-size: 13px;
+}
+.doc-source-toggle .lucide, .doc-quote-link .lucide, .doc-source-return .lucide { width: 13px; height: 13px; }
+.doc-source-toggle:hover, .doc-quote-link:hover, .doc-source-return:hover { background: var(--choice-wash); }
+.doc-source-toggle .lucide:last-child { transition: rotate var(--motion-fast) ease; }
+.doc-source-toggle[aria-expanded="true"] .lucide:last-child { rotate: 180deg; }
+.doc-source-text { margin: 5px 0 8px; padding-inline-start: 14px; border-inline-start: 2px solid var(--choice); }
+.doc-source-line { margin-bottom: 4px; font-size: 15px; line-height: 1.55; }
+.doc-source-line + .doc-source-line { margin-block-start: 7px; }
+.doc-source-by { display: flex; gap: 11px; align-items: baseline; font-size: 14px; }
+.doc-source-by span, .doc-quote-none { color: var(--secondary); }
+.doc-quote-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.doc-source-return { margin-block: 12px 4px; }
 
 /* The transcript, beside the document: its width opens over a short time and the document recenters with it. The divider between
    them is dragged (`--transcript-width`, kept for the viewer); "Ampliar" gives the transcript the whole width (`--layout-width`,
@@ -209,33 +289,67 @@
 .doc-expand[aria-pressed="true"] .lucide:nth-of-type(2) { display: inline-block; }
 .doc-transcript-scroll { flex: 1; min-height: 0; padding: 0 12px var(--scroll-end) 20px; overflow-y: auto; }
 .doc-layout[data-wide] .doc-transcript-scroll { padding-inline: 20px 28px; }
+.doc-tab-transcript .doc-transcript {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  opacity: 1;
+  transition: none;
+}
+.doc-tab-transcript .doc-transcript > * { min-width: 0; }
+.doc-tab-transcript .doc-transcript-head { justify-content: end; padding: 0; }
+.doc-tab-transcript .doc-transcript-head > h2, .doc-tab-transcript .doc-transcript-tools > :is(:has(.doc-expand), :has(.doc-close-transcript)) { display: none; }
+.doc-tab-transcript .doc-transcript-scroll { overflow: visible; padding: 14px 0 0; }
+.doc-tab-transcript .doc-transcript-head:not(:has(.live-original[data-shown="true"])) { display: none; }
+.doc-tab-transcript .turn { position: relative; padding: 14px 0 14px 62px; gap: 3px; }
+.doc-tab-transcript .turn-head, .doc-tab-transcript .turn-text { padding: 0; }
+.doc-tab-transcript .turn-head .turn-dot { display: none; }
+.doc-tab-transcript .turn-head .turn-time { position: absolute; inset-inline-start: 0; top: 15px; }
+.doc-tab-transcript .turn-text { font-size: 16px; line-height: 1.55; }
+.doc-tab-transcript .turn-name { font-weight: 650; }
 .doc-transcript .turn-line[data-cited] { padding: 1px 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: var(--radius-s); background: var(--choice-wash-strong); }
 .doc-transcript-empty { padding: 8px 0; }
 
 /* The summary header, "Regenerar resumen", and its small form: it unfolds under the header (a `.collapse`). */
-.doc-summary-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); margin-top: 26px; }
-.doc-summary-head h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
-.doc-regen-button .lucide { width: 15px; height: 15px; transition: transform var(--selection-duration) var(--selection-easing); }
-.doc-regen-button[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--choice); }
+
 .doc-regen { display: grid; gap: var(--space-m); margin-top: 10px; padding: 14px 16px; border-radius: var(--radius-m); background: var(--glass); }
 .doc-regen-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 18px; align-items: end; }
 .doc-regen-field { display: grid; gap: 5px; min-width: 0; }
 .doc-regen-label { font-size: var(--text-xs); font-weight: 650; color: var(--secondary); }
 .doc-regen-model { min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--panel); color: inherit; font-size: var(--text-m); }
 .doc-regen-model:focus-visible { outline: none; border-color: var(--choice); }
-.doc-regen-actions { display: flex; justify-content: flex-end; }
+.doc-regen-actions { display: flex; justify-content: flex-end; gap: 7px; }
 .doc-regen-ask { margin-block-start: 2px; }
 .doc-progress { margin-top: 10px; }
 
 /* The thumbnails of the shared screens under an item of the summary, and in the quote. */
-.doc-item-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+
 .doc-thumb { display: grid; gap: 3px; padding: 0; border: 0; background: transparent; color: var(--secondary); font-size: 11px; text-align: start; cursor: zoom-in; }
 .doc-thumb img { display: block; width: 96px; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--hairline); border-radius: var(--radius-s); background: var(--panel); transition: border-color var(--motion-fast) ease; }
 .doc-thumb:is(:hover, :focus-visible) img { border-color: var(--choice); }
-.doc-task .doc-item-pictures { flex: 0 0 100%; margin: 0 0 6px 34px; }
-.doc-quote-pictures .doc-thumb { flex: 1; min-width: 0; }
-.doc-quote-pictures .doc-thumb img { width: 100%; }
+
+
 
 /* The title that the summary proposed, under the title: the words, and Aceptar / Editar. It opens and closes as a collapse. */
 /* A thin wash on the page, with no border: a suggestion is not a box of its own. */
 .doc-suggest { margin-top: 10px; }
+
+@container meeting-acta (max-width: 465px) {
+  .doc-tab-bar .meeting-participants-label { display: none; }
+  .doc-tabs.tab-segments { gap: 10px; }
+}
+@container meeting-acta (max-width: 390px) {
+  .doc-tab-bar .meeting-participants-count, .doc-tabs.tab-segments button > .lucide { display: none; }
+  .doc-task { grid-template-columns: 17px minmax(0, 1fr) minmax(48px, 13%) minmax(48px, 13%) 22px; gap: 0 5px; }
+  .doc-tab-transcript .turn { padding-inline-start: 52px; }
+}
+@media (max-width: 650px) {
+  .doc-private { display: none; }
+  .doc-top-end { gap: 3px; }
+  .doc-top { gap: 5px; }
+}
+
+.doc-props:not([data-tags], [data-edit-tags]) > [data-property="docTags"] { display: none; }

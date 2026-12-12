@@ -124,6 +124,9 @@ fn two_voices_given_the_same_name_become_one_voice() {
     f.naming.name(&id, "v1", "Laura Méndez").unwrap();
     let view = f.naming.name(&id, "v2", "laura mendez").unwrap();
     assert_eq!(view.names.len(), 1, "one person");
+    assert_eq!(view.merged["v2"], "v1");
+    let Event::Voices { voices, .. } = f.events.lock().unwrap().last().unwrap().clone();
+    assert_eq!(voices.merged, view.merged);
     let meeting = f.vault.read(&id).unwrap();
     // Every phrase is the first voice's now, in the vault, which is what search, the summary and the export read.
     assert!(meeting.segments.iter().all(|segment| segment.speaker.as_deref() == Some("v1")), "{:?}", meeting.segments);
@@ -212,4 +215,163 @@ fn only_a_voice_with_something_to_say_and_no_name_keeps_the_window_being_read() 
     assert!(f.naming.wants_names(&id), "v2 still has no name");
     f.naming.name(&id, "v2", "Pedro Ruiz").unwrap();
     assert!(!f.naming.wants_names(&id), "everyone who talked is named");
+}
+
+#[test]
+fn similar_confirmed_names_stay_distinct_until_a_deliberate_full_name_correction() {
+    let f = fixture();
+    let id = meeting(&f);
+    for (speaker, axis, name) in [("v1", 0, "Laura Méndez"), ("v2", 1, "Laura")] {
+        f.vault.put_voiceprint(Some(&id), &Voiceprint { id: speaker.into(), name: None, embedding: direction(axis, 0.1) }).unwrap();
+        f.naming.name(&id, speaker, name).unwrap();
+    }
+    let distinct = f.vault.read(&id).unwrap();
+    assert_eq!(distinct.voices.names.len(), 2);
+    assert_eq!(distinct.item.people.len(), 2);
+    assert_eq!(f.naming.known().unwrap().len(), 2);
+    assert_eq!(f.naming.alias(&id, "v2"), "v2");
+    f.vault.edit_meta(&id, |meta| meta.people.push("Soporte".into())).unwrap();
+    f.naming.name(&id, "v2", "Laura Pérez").unwrap();
+    assert_eq!(f.vault.voices(&id).unwrap().names["v2"], "Laura Pérez");
+    f.naming.name(&id, "v2", "laura mendez").unwrap();
+    let merged = f.vault.read(&id).unwrap();
+    assert_eq!(merged.voices.names.len(), 1);
+    assert_eq!(merged.voices.names["v1"], "Laura Méndez");
+    assert_eq!(merged.item.people, ["Laura Méndez", "Soporte"]);
+    assert!(merged.segments.iter().all(|line| line.speaker.as_deref() == Some("v1")));
+}
+
+#[test]
+fn merging_two_variants_survives_reopening_and_recognizes_either_in_a_new_meeting() {
+    for during_recording in [true, false] {
+        let f = fixture();
+        let id = meeting(&f);
+        for (voice, axis) in [("v1", 0), ("v2", 1)] {
+            f.vault.put_voiceprint(Some(&id), &Voiceprint { id: voice.into(), name: None, embedding: direction(axis, 0.0) }).unwrap();
+        }
+        if !during_recording {
+            f.naming.finish(&id);
+        }
+        f.naming.name(&id, "v1", "Laura Méndez").unwrap();
+        f.naming.name(&id, "v2", "laura mendez").unwrap();
+        if during_recording {
+            f.naming.finish(&id);
+        }
+        f.vault.lock();
+        f.vault.unlock(false).unwrap();
+        let reopened = Naming::new(f.vault.clone());
+        assert_eq!(reopened.alias(&id, "v2"), "v1");
+        assert_eq!(reopened.known().unwrap().len(), 1);
+        let saved = f.vault.read(&id).unwrap();
+        assert!(saved.segments.iter().all(|line| line.speaker.as_deref() == Some("v1")));
+        for axis in [0, 1] {
+            let next = meeting(&f);
+            reopened.voice_heard(&next, "v1", &direction(axis, 0.0), KNOWN_AFTER_MS);
+            let voices = f.vault.voices(&next).unwrap();
+            assert_eq!(voices.names.get("v1").map(String::as_str), Some("Laura Méndez"),
+                "variant {axis}, during recording: {during_recording}");
+            assert!(!voices.confirmed("v1"), "a match still needs confirmation before a merge");
+        }
+    }
+}
+
+#[test]
+fn assigning_myself_is_local_to_the_meeting_and_does_not_enroll_a_voice() {
+    let f = fixture();
+    let id = meeting(&f);
+    let owner = direction(3, 0.2);
+    f.vault.put_owner_voice(&owner).unwrap();
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(1, 0.0) }).unwrap();
+    let view = f.naming.assign(&id, "v1", Target::Owner {}).unwrap();
+    assert_eq!(view.merged["v1"], YOU);
+    assert!(view.names.is_empty());
+    assert_eq!(f.naming.alias(&id, "v1"), YOU);
+    assert!(f.naming.confirmed(&id).contains("v1"));
+    assert!(f.vault.relabel_speakers(&id, |_| Some("v2".into())).unwrap().is_empty());
+    f.naming.finish(&id);
+    f.vault.lock();
+    f.vault.unlock(false).unwrap();
+    let saved = f.vault.read(&id).unwrap();
+    assert_eq!(saved.item.unnamed, 1);
+    assert_eq!(saved.segments.iter().filter(|line| line.speaker.as_deref() == Some(YOU)).count(), 3);
+    assert_eq!(f.vault.owner_voice().unwrap(), Some(owner));
+    assert!(f.naming.known().unwrap().is_empty());
+    let next = meeting(&f);
+    assert_eq!(f.naming.alias(&next, "v1"), "v1");
+    for voice in [YOU, "v1"] {
+        assert_eq!(f.naming.name(&id, voice, "Pedro"), Err(crate::meetings::NOT_FOUND));
+        assert_eq!(f.naming.assign(&id, voice, Target::Owner {}), Err(crate::meetings::NOT_FOUND));
+    }
+    f.naming.name(&id, "v2", "Tú").unwrap();
+    assert_eq!(f.naming.alias(&id, "v2"), "v2");
+}
+
+#[test]
+fn a_known_identity_is_selected_by_id_and_learned_separately_from_namesakes() {
+    let f = fixture();
+    let id = meeting(&f);
+    let first = "aaaaaaaaaaaaaaaa";
+    let second = "bbbbbbbbbbbbbbbb";
+    for (voice, axis) in [(first, 0), (second, 1)] {
+        f.vault.put_voiceprint(None, &Voiceprint { id: voice.into(), name: Some("Laura".into()), embedding: direction(axis, 0.0) }).unwrap();
+    }
+    let choose = |voice: &str, known: &str| f.naming.assign(&id, voice, Target::Known { id: known.into() });
+    assert_eq!(choose("v1", "bad id"), Err(BAD_NAME));
+    assert_eq!(choose("v1", "cccccccccccccccc"), Err(crate::meetings::NOT_FOUND));
+    assert!(f.vault.voices(&id).unwrap().names.is_empty());
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(1, 0.3) }).unwrap();
+    let view = choose("v1", second).unwrap();
+    assert_eq!(view.names["v1"], "Laura");
+    assert!(view.known.is_empty());
+    assert!(!serde_json::to_string(&view).unwrap().contains(second));
+    let view = choose("v2", first).unwrap();
+    assert!(view.merged.is_empty());
+    assert_eq!(view.names.len(), 2);
+    f.naming.finish(&id);
+    f.vault.lock();
+    f.vault.unlock(false).unwrap();
+    let voices = f.vault.voices(&id).unwrap();
+    assert_eq!(voices.assigned["v1"], second);
+    assert_eq!(voices.assigned["v2"], first);
+    assert!(voices.confirmed("v1"));
+    let prints = f.vault.voiceprints(None).unwrap();
+    assert_eq!(prints.len(), 2);
+    assert_eq!(prints[0].embedding, direction(0, 0.0));
+    assert_ne!(prints[1].embedding, direction(1, 0.0));
+    choose("v2", second).unwrap();
+    assert_eq!(f.naming.alias(&id, "v2"), "v1");
+    assert_eq!(f.naming.known().unwrap().len(), 2);
+    f.vault.lock();
+    assert_eq!(choose("v1", first), Err(crate::meetings::vault::LOCKED));
+}
+
+#[test]
+fn a_known_voice_deleted_before_the_end_is_not_recreated_at_finish() {
+    let f = fixture();
+    let meeting = meeting(&f);
+    let id = random_id();
+    f.vault.put_voiceprint(None, &Voiceprint { id: id.clone(), name: Some("Pedro".into()), embedding: direction(0, 0.0) }).unwrap();
+    f.naming.assign(&meeting, "v1", Target::Known { id: id.clone() }).unwrap();
+    f.vault.put_voiceprint(Some(&meeting), &Voiceprint { id: "v1".into(), name: None, embedding: direction(0, 0.1) }).unwrap();
+    f.naming.delete_known(&id).unwrap();
+    f.naming.finish(&meeting);
+    assert!(f.naming.known().unwrap().is_empty());
+    assert_eq!(f.vault.read(&meeting).unwrap().voices.names["v1"], "Pedro");
+}
+
+#[test]
+fn a_renamed_known_voice_does_not_merge_into_a_different_visible_name() {
+    let f = fixture();
+    let meeting = meeting(&f);
+    let id = random_id();
+    f.vault.put_voiceprint(None, &Voiceprint { id: id.clone(), name: Some("Laura".into()), embedding: direction(0, 0.0) }).unwrap();
+    let choose = |voice| f.naming.assign(&meeting, voice, Target::Known { id: id.clone() }).unwrap();
+    choose("v1");
+    f.naming.rename_known(&id, "Laura López").unwrap();
+    let view = choose("v2");
+    assert!(view.merged.is_empty());
+    assert_eq!(view.names["v1"], "Laura");
+    assert_eq!(view.names["v2"], "Laura López");
+    f.naming.finish(&meeting);
+    assert_eq!(f.naming.known().unwrap()[0].name, "Laura López");
 }

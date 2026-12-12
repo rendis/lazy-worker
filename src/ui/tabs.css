@@ -1,7 +1,35 @@
-/* A tab bar is the app's segmented choice on one line, and its panels all have one height (`--tab-panel-height`),
-   so a change of tab only fades. `mountTabs` in tabs.ts gives the bar its behavior. */
-.tab-segments { display: grid; width: 100%; margin-block-end: var(--space-xs); }
-.tab-segments button { min-height: 34px; padding-inline: var(--space-s); }
+/* Tabs keep a document's sections on one line. Their underline follows the actual label through a resize. */
+.segments.tab-segments {
+  --segment-inset: 0px;
+  --segment-gap: clamp(10px, 1.45vw, 22px);
+  width: 100%;
+  display: grid;
+  justify-content: start;
+  grid-auto-columns: max-content;
+  padding: 0;
+  margin-bottom: var(--space-xs);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+}
+.segments.tab-segments button {
+  --focus-offset: -2px;
+  min-height: 41px;
+  padding: 5px 3px 10px;
+  font-size: var(--text-m);
+  font-weight: 510;
+}
+.segments.tab-segments button[aria-selected="true"] { font-weight: 610; }
+.segments.tab-segments .segment-indicator::before {
+  height: 2px;
+  top: auto;
+  bottom: -1px;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--text);
+  transition: transform var(--selection-duration) var(--selection-easing), width var(--selection-duration) var(--selection-easing);
+}
 .tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab-segments button > .lucide { flex: none; width: 15px; height: 15px; }
 .tab-summary {
@@ -24,7 +52,7 @@
 .tab-summary[data-pending]::before { background: var(--dot-pending); }
 .tab-segments button[aria-selected="true"] .tab-summary[data-dot]::before { box-shadow: 0 0 0 1.5px var(--choice-ink); }
 .tab-segments button[aria-selected="false"]:hover:enabled { color: var(--text); }
-.tab-segments button[aria-selected="true"] { color: var(--choice-ink); }
+.tab-segments button[aria-selected="true"] { color: var(--text); }
 .tab-panels { position: relative; height: var(--tab-panel-height); }
 /* Panels that keep their own height fade in turn, so the box takes the height of the one that shows. */
 .tab-panels[data-natural] { height: auto; }

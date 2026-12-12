@@ -150,6 +150,31 @@ fn properties(meeting: &Meeting, folder: Option<&str>, w: &Words) -> String {
 fn summary(meeting: &Meeting, language: Language) -> String {
     let w = words(language);
     let mut out = String::new();
+    if meeting.transcribing || !meeting.losses.is_empty() {
+        use crate::meetings::capture::losses::Reason;
+        let warning = match language {
+            Language::En => "Partial transcript. The summary may omit information.",
+            Language::Es => "Transcripción parcial. El resumen puede omitir información.",
+        };
+        out.push_str(&format!("> **{warning}**\n"));
+        for loss in &meeting.losses {
+            let cause = match (language, loss.reason) {
+                (Language::En, Reason::Capture) => "Audio interrupted",
+                (Language::Es, Reason::Capture) => "Audio interrumpido",
+                (Language::En, Reason::Queue) => "Processing overloaded",
+                (Language::Es, Reason::Queue) => "Sobrecarga de procesamiento",
+                (Language::En, Reason::Model) => "Transcription failed",
+                (Language::Es, Reason::Model) => "Error de transcripción",
+                (Language::En, Reason::Interrupted) => "Processing interrupted",
+                (Language::Es, Reason::Interrupted) => "Procesamiento interrumpido",
+                (Language::En, Reason::Storage) => "Could not save text",
+                (Language::Es, Reason::Storage) => "No se pudo guardar el texto",
+            };
+            let time = |ms| format!("{:02}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000);
+            out.push_str(&format!("> - {}–{} · {cause}\n", time(loss.start_ms), time(loss.end_ms)));
+        }
+        out.push('\n');
+    }
     if let Some(doc) = &meeting.summary_doc {
         // The person's own text. A broken document falls back to nothing here, never to a loss: it stays in the vault.
         if let Ok(doc) = serde_json::from_str::<Value>(doc) {
@@ -262,8 +287,10 @@ mod tests {
 
     fn meeting(doc: Option<Value>) -> Meeting {
         Meeting {
-            item: Item { id: "1".into(), title: "Plan  Q1".into(), started_at: 0, seconds: 2700, app: None, folder: None, tags: vec!["q1".into()], people: vec!["Laura".into()], waiting: false, unnamed: 0, suggested_title: None, title_auto: false, tasks: vec![Task { text: "Review prices".into(), owner: Some("Pedro".into()), done: true, ..Task::default() }] },
+            item: Item { id: "1".into(), title: "Plan  Q1".into(), started_at: 0, seconds: 2700, app: None, folder: None, tags: vec!["q1".into()], people: vec!["Laura".into()], favorite: false, cover: None, waiting: false, unnamed: 0, suggested_title: None, title_auto: false, tasks: vec![Task { text: "Review prices".into(), owner: Some("Pedro".into()), done: true, ..Task::default() }] },
             summary_only: false,
+            transcribing: false,
+            losses: Vec::new(),
             formatted: Vec::new(),
             segments: vec![Segment { id: 1, start_ms: 65_000, end_ms: 70_000, speaker: Some("v2".into()), text: "Yes,\nthe 15th".into() }],
             summary: Some(json!({"decisions": [{"text": "Launch on the 15th", "sources": [1]}], "tasks": [], "questions": [], "keyPoints": []})),
@@ -275,6 +302,18 @@ mod tests {
             marks: Vec::new(),
             marked: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_partial_summary_keeps_its_warning_even_without_a_transcript() {
+        use crate::meetings::capture::losses::{Loss, Reason};
+        let mut doc = meeting(None);
+        doc.losses.push(Loss { start_ms: 65_010, end_ms: 66_340, reason: Reason::Queue });
+        let en = markdown(&doc, None, Language::En, false);
+        let es = summary_markdown(&doc, Language::Es);
+        assert!(en.contains("Partial transcript") && en.contains("Processing overloaded"));
+        assert!(es.contains("Transcripción parcial") && es.contains("Sobrecarga de procesamiento"));
+        assert!(es.contains("01:05.010–01:06.340"));
     }
 
     #[test]

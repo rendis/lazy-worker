@@ -1,4 +1,4 @@
-//! The window that floats over a meeting. It stays above other windows on every desktop, takes no keyboard focus, is
+//! The window that floats over a meeting. It stays above other windows on every desktop, takes keyboard focus only to edit notes, is
 //! never saved by the system for restoring, and wears the system's glass material, so the person reads it without
 //! leaving the call. The adapter dresses a window that the app made; it names no framework in these terms.
 
@@ -47,6 +47,12 @@ pub trait FloatingWindow: Send + Sync {
     /// Shows or hides the window without taking focus and without bringing the app forward. Call it from the thread
     /// that owns windows.
     fn present(&self, window: Native, visible: bool) -> Result<(), Code>;
+
+    /// Give the editor keyboard input while the person is writing, without activating the rest of the app.
+    fn edit_notes(&self, window: Native, editing: bool) -> Result<(), Code>;
+
+    /// Change the opacity of the entire floating window, including its material.
+    fn set_opacity(&self, window: Native, opacity: u8) -> Result<(), Code>;
 
     /// Moves and sizes the window to `frame` (logical points, from the top left of the main screen) in a glide of a fixed
     /// time, so a change of shape never jumps, and calls `done` on the same thread when it ends: a size limit that the

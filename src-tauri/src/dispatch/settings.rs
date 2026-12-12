@@ -15,6 +15,17 @@ pub(super) async fn run(
             preferences_view(&preferences, origin)
         }
         Request::GetFirstRun => json(app.state::<FirstRun>().0),
+        Request::MaximizeAfterSetup => {
+            if !app.state::<FirstRun>().0 {
+                return json(false);
+            }
+            let panel = app.get_webview_window("main").ok_or("workerUnavailable")?;
+            if panel.is_fullscreen().map_err(|_| "workerUnavailable")? || panel.is_maximized().map_err(|_| "workerUnavailable")? {
+                return json(false);
+            }
+            panel.maximize().map_err(|_| "workerUnavailable")?;
+            json(true)
+        }
         Request::GetSystemLanguage => {
             #[cfg(target_os = "macos")]
             return json(Some(crate::preferences::system_language()));

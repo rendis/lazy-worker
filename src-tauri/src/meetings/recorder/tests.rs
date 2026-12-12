@@ -55,7 +55,7 @@ fn fixture(audio: fake::MeetingAudio, settings: Settings) -> Fixture {
     recorder.set_host(host.clone());
     recorder.set_settings(Arc::new(move || settings.clone()));
     let (sink, frames) = sync_channel(capture::QUEUE);
-    recorder.set_consumer(Arc::new(move |_| sink.clone()));
+    recorder.set_consumer(Arc::new(move |_, _| Ok(sink.clone())));
     Fixture { recorder, host, vault, audio, stream: Stream { frames, ..Stream::default() }, _folder: folder }
 }
 
@@ -215,10 +215,10 @@ fn grabar_starts_the_recording_of_the_program_that_asked() {
 }
 
 #[test]
-fn the_button_follows_the_meeting_program_that_runs_and_takes_everything_when_none_does() {
+fn only_an_explicit_choice_records_everything() {
     let teams = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.microsoft.teams2", true), process("com.apple.Music", false)]))]);
     let fixture_teams = fixture(teams, Settings::default());
-    let recording = fixture_teams.recorder.start_manual().unwrap();
+    let recording = fixture_teams.recorder.start_manual("teams").unwrap();
     assert_eq!((recording.app, recording.browser), (Some("Microsoft Teams"), false));
     let ids = detect::KNOWN.iter().find(|known| known.key == "teams").unwrap().ids();
     wait_for("the capture", || !fixture_teams.audio.commands.all().is_empty());
@@ -226,11 +226,21 @@ fn the_button_follows_the_meeting_program_that_runs_and_takes_everything_when_no
     assert_eq!(fixture_teams.vault.list(&Filter::default()).unwrap().meetings.remove(0).app.as_deref(), Some("teams"));
 
     let several = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true), process("com.microsoft.teams2", true)]))]);
-    let fixture_several = fixture(several, Settings::default());
-    let recording = fixture_several.recorder.start_manual().unwrap();
+    let fixture_several = fixture(several, Settings { shared_screens: true, propose_names: true, ..Settings::default() });
+    // Multiple probes share the detector's one scripted platform session.
+    fixture_several.recorder.set_detecting(true);
+    assert_eq!(fixture_several.recorder.sources().len(), 2);
+    assert_eq!(fixture_several.recorder.start_manual("unknown").unwrap_err(), "meetingSourceUnavailable");
+    assert_eq!(fixture_several.recorder.start_manual("chrome").unwrap_err(), "meetingSourceUnavailable");
+    assert!(fixture_several.audio.commands.all().is_empty());
+    let recording = fixture_several.recorder.start_manual("everything").unwrap();
     assert_eq!(recording.app, None);
+    assert!(fixture_several.recorder.watching().is_none(), "all audio cannot read any window");
     wait_for("the capture", || !fixture_several.audio.commands.all().is_empty());
     assert_eq!(fixture_several.audio.commands.all(), vec![Command::Capture(Source::Everything)]);
+    fixture_several.recorder.set_detecting(false);
+    fixture_several.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    fixture_teams.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
 }
 
 #[test]
@@ -359,4 +369,131 @@ fn the_level_follows_the_loudness_of_each_channel_and_reaches_the_views_at_its_p
     assert_eq!(level, Level { you: 1.0, others: 0.0 }, "the loudest since the last one");
     let level = meter.hear(Channel::Microphone, &[0.0; 160], start + LEVEL_EVERY * 2).expect("time to send");
     assert_eq!(level, Level::default(), "the peak starts again");
+}
+
+#[test]
+fn an_audio_only_program_never_offers_or_opens_a_window() {
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.tinyspeck.slackmacgap", true)]))]);
+    let f = fixture(audio, Settings { shared_screens: true, propose_names: true, ..Settings::default() });
+    f.recorder.set_detecting(true);
+    let offered = f.recorder.sources();
+    assert_eq!(offered.len(), 1);
+    assert!(!offered[0].shares);
+    f.recorder.start_manual("slack").unwrap();
+    assert!(f.recorder.watching().is_none());
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+}
+
+#[test]
+fn microphone_only_stays_local_on_resume_and_never_watches_windows() {
+    let f = fixture(fake::MeetingAudio::default(), Settings::default());
+    let active = f.recorder.start_manual("microphone").unwrap();
+    assert!(active.microphone_only && !active.partial && f.recorder.watching().is_none());
+    f.recorder.pause(true).unwrap();
+    f.recorder.pause(false).unwrap();
+    wait_for("the resume", || f.audio.commands.all().len() >= 3);
+    let mic = Command::Capture(Source::Microphone(None));
+    assert_eq!(f.audio.commands.all(), [mic.clone(), Command::Stop, mic]);
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+}
+
+#[test]
+fn missing_models_denied_permission_or_voice_enrollment_do_not_leave_phantom_meetings() {
+    let f = fixture(fake::MeetingAudio::default(), Settings::default());
+    f.recorder.set_preflight(Arc::new(|_| Err("meetingsModelsMissing")));
+    assert_eq!(f.recorder.start_manual("microphone").unwrap_err(), "meetingsModelsMissing");
+    let id = f.recorder.create_notes().unwrap();
+    assert!(f.vault.read(&id).unwrap().segments.is_empty());
+    f.recorder.set_preflight(Arc::new(|_| Ok(())));
+    let guard = f.recorder.microphone.acquire().unwrap();
+    assert_eq!(f.recorder.start_manual("everything").unwrap_err(), BUSY);
+    drop(guard);
+    *f.audio.microphone.lock().unwrap() = crate::platform::MicrophoneAccess::Denied;
+    assert_eq!(f.recorder.start_manual("microphone").unwrap_err(), "meetingsMicrophoneDenied");
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().meetings.len(), 1);
+    assert!(f.audio.commands.all().is_empty());
+}
+
+#[test]
+fn a_stalled_capture_queue_marks_live_and_encrypted_history() {
+    let audio = fake::MeetingAudio::replay(&voice(2, 7), &[], Route::default(), 20, 1_000_000_000);
+    let f = fixture(audio, Settings::default());
+    // A real bounded channel whose reader never consumes a frame.
+    let (sink, _unread) = sync_channel(0);
+    f.recorder.set_consumer(Arc::new(move |_, _| Ok(sink.clone())));
+    let active = f.recorder.start_manual("microphone").unwrap();
+    wait_for("partial", || f.recorder.recording().is_some_and(|r| r.partial));
+    assert!(f.recorder.recording().unwrap().first_loss_ms.is_some());
+    wait_for("the warning", || f.host.warnings.lock().unwrap().contains(&"meetingIncomplete"));
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    wait_for("the writer to finish", || f.recorder.control.lock().unwrap().is_none());
+    f.vault.lock();
+    f.vault.unlock(false).unwrap();
+    let spans = f.vault.read(&active.id).unwrap().losses;
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].reason, Reason::Queue);
+    assert!(spans[0].end_ms > spans[0].start_ms);
+}
+
+#[test]
+fn a_disconnected_reader_keeps_the_gap_and_the_dropped_frame_separate() {
+    let (sink, incoming) = sync_channel(1);
+    drop(incoming);
+    let losses = Losses::default();
+    Engine::emit(&sink, &losses, vec![
+        Signal::Gap { speaker: Speaker::You, start_ms: 150, ms: 500 },
+        Signal::Audio(capture::Frame { speaker: Speaker::You, start_ms: 650, samples: vec![0.1; 320] }),
+    ]);
+    let spans = losses.snapshot();
+    assert_eq!((spans[0].reason, spans[0].start_ms, spans[0].end_ms), (Reason::Capture, 150, 650));
+    assert_eq!((spans[1].reason, spans[1].start_ms, spans[1].end_ms), (Reason::Queue, 650, 670));
+}
+
+#[test]
+fn a_failed_microphone_marks_the_interval_while_playback_continues() {
+    let f = fixture(fake::MeetingAudio::scripted(vec![
+        Message::Event(Event::Failed(Channel::Microphone, "meetingsMicrophoneDenied")),
+        Message::Audio { channel: Channel::Meeting, at_ns: 1_000_000_000, samples: vec![0.1; 16_000] },
+    ]), Settings::default());
+    let active = f.recorder.start_manual("everything").unwrap();
+    wait_for("playback", || f.stream.frames.try_recv().is_ok());
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    let lost = f.vault.read(&active.id).unwrap().losses;
+    assert_eq!(lost.len(), 1);
+    assert_eq!((lost[0].reason, lost[0].start_ms, lost[0].end_ms), (Reason::Capture, 0, 1000));
+}
+
+#[test]
+fn a_writer_that_cannot_start_never_opens_audio() {
+    let f = fixture(fake::MeetingAudio::default(), Settings::default());
+    f.recorder.set_consumer(Arc::new(|_, _| Err("meetingsTranscribeFailed")));
+    f.recorder.start_manual("microphone").unwrap();
+    wait_for("writer failure", || f.host.warnings.lock().unwrap().contains(&"meetingsTranscribeFailed"));
+    assert!(f.recorder.recording().is_none());
+    assert!(f.vault.list(&Filter::default()).unwrap().meetings.is_empty());
+    assert!(f.audio.commands.all().is_empty());
+}
+
+#[test]
+fn editing_a_live_title_and_notes_survives_pause_stop_and_reopening_the_vault() {
+    use crate::meetings::model::Change;
+    let f = fixture(fake::MeetingAudio::default(), Settings::default());
+    let id = f.recorder.start_manual("microphone").unwrap().id;
+    f.vault.update(&id, &Change {
+        title: Some("Design review".into()),
+        notes: Some("Check final dates".into()),
+        ..Change::default()
+    }).unwrap();
+    f.recorder.pause(true).unwrap();
+    wait_for("a pause", || f.recorder.recording().is_some_and(|r| r.paused));
+    f.recorder.pause(false).unwrap();
+    wait_for("a resume", || f.recorder.recording().is_some_and(|r| !r.paused));
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    wait_for("the recorder to finish", || f.recorder.control.lock().unwrap().is_none());
+    f.vault.lock();
+    f.vault.unlock(false).unwrap();
+    let reopened = f.vault.read(&id).unwrap();
+    assert_eq!(reopened.item.title, "Design review");
+    assert!(!reopened.item.title_auto);
+    assert_eq!(reopened.notes, "Check final dates");
 }

@@ -1,10 +1,12 @@
+import "./awake.css";
+import { tabset } from "../ui/tabs";
 import { mountCaffeinateForm } from "./caffeinate-form";
 import { incompleteRunFor, mountRunFor, type RunForControl } from "../ui/run-for";
 import {
   desktop, type CaffeinateSettings, type LidMode, type LidStatus, type Preferences, type RunFor, type Statuses,
 } from "../bridge/desktop";
 import { messages, type Message } from "../i18n/messages";
-import { setAttribute, setDisabled, setText } from "../ui/dom";
+import { setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
 import { copyButton } from "../ui/ui";
 import type { ToolId } from "../bridge/tools";
 import { askPermission } from "../ui/permission";
@@ -56,6 +58,31 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
  */
 export function mountAwake(host: AwakeHost) {
   const caffeinate = mountCaffeinateForm();
+  const body = document.querySelector<HTMLElement>(".module-body.awake")!;
+  const tools = ["caffeinate", "activity"] as const;
+  // The frame has mounted each tool's controls. Move Quick start beside its label, keeping one input per tool.
+  const tabs = tabset({
+    id: "awake", natural: true, summaries: true, label: messages.en.awake,
+    // Preferences load after this view mounts. The page translates the tab titles along with its other data-text.
+    translate: key => messages.en[key],
+    tabs: tools.map(id => {
+      const panel = body.querySelector<HTMLElement>(`[data-tool-card="${id}"]`)!;
+      const quick = panel.querySelector<HTMLElement>(".quick-switch")!;
+      quick.querySelector("input")!.setAttribute("aria-labelledby", `${id}-header-quick-start ${id}-action-title`);
+      // The containing form saves duration and power on input. Quick start has its own change handler.
+      quick.addEventListener("input", event => event.stopPropagation());
+      element(`${id}-quick`).append(quick);
+      panel.querySelector("[data-tool-power]")!.setAttribute("aria-labelledby", `${id}-action-title`);
+      return { id, title: id, panel };
+    }),
+  });
+  tabs.bar.toggleAttribute("data-fit", true);
+  body.append(tabs.bar, tabs.panels);
+  // The sidebar returns to the current tab. An explicit tool link in Home opens that tool.
+  for (const link of document.querySelectorAll<HTMLElement>("main [data-view]")) {
+    const id = link.dataset.view;
+    if (id === "caffeinate" || id === "activity") link.addEventListener("click", () => tabs.select(id));
+  }
   const scheduleForm = element<HTMLFormElement>("schedule-form");
   const activityRun = mountRunFor({
     host: element("activity-run-for"), id: "activity", offers: ["untilStopped", "timer", "process", "schedule"], schedule: scheduleForm,
@@ -274,6 +301,8 @@ export function mountAwake(host: AwakeHost) {
     /** Shows the shown settings in the forms, unless the person is editing a field. `previous` is what was shown before. */
     renderPreferences(previous?: Preferences): void {
       const preferences = host.preferences();
+      setCollapse(element("onboarding-activity-options"), preferences.quickStart.activity);
+      setCollapse(element("onboarding-caffeinate-options"), preferences.quickStart.caffeinate);
       if (previous?.activityAwake !== preferences.activityAwake) {
         activityAwake.dataset.selection = preferences.activityAwake;
         for (const option of activityAwakeChoices) option.checked = option.value === preferences.activityAwake;
@@ -296,6 +325,10 @@ export function mountAwake(host: AwakeHost) {
     /** Turns the forms on or off with the state of the tools. */
     renderControls(unavailable: boolean): void {
       const statuses = host.statuses();
+      for (const id of tools) {
+        const { mode } = statuses[id];
+        tabs.summary(id, mode === "off" ? "" : host.translate(mode), mode !== "off");
+      }
       const disabled = unavailable || !statuses.activity.supported;
       activityRun.setDisabled(disabled);
       onboardingRun.setDisabled(disabled);
@@ -309,6 +342,7 @@ export function mountAwake(host: AwakeHost) {
     },
     /** Sets the words that the forms keep outside the page's `data-text` keys. */
     retranslate(): void {
+      setAttribute(tabs.bar, "aria-label", host.translate("awake"));
       activityPower.removeAttribute("aria-labelledby");
       setAttribute(activityPower, "aria-label", host.translate("activitySession"));
       renderLid();

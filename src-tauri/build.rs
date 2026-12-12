@@ -18,6 +18,7 @@ fn main() {
         "src/platform/macos/transcriber/helper/Cargo.toml",
         "src/platform/macos/transcriber/helper/Cargo.lock",
         "src/platform/macos/transcriber/helper/build.rs",
+        "src/platform/macos/transcriber/helper/cohere-fds.patch",
         "src/platform/macos/transcriber/helper/Info.plist",
         "src/platform/macos/transcriber/helper/sandbox.entitlements",
         "src/platform/macos/llm/helper/src",
@@ -159,16 +160,22 @@ const SHERPA_ARCHIVE: Archive = Archive {
     sha256: "c86468ad8f79b679550f0865cc1a67747f58b8cc8780623ed7d8367fd4b541a3",
 };
 
+// MIT-licensed Metal implementation of Cohere Transcribe 2, linked only into the sandboxed transcriber.
+const COHERE_SOURCE: Archive = Archive {
+    name: "cohere-asr-41d2e04e.tar.gz",
+    url: "https://codeload.github.com/antirez/cohere-asr.c/tar.gz/41d2e04e75ed663a369b477e06eda7d29012f14f",
+    size: 61_937,
+    sha256: "69ee2dd0fe341459e20a01d03bb74ab28a7bfaa254bb1ada031359a4b948ca88",
+};
+
 /// The SHA-256 of a file, from the system tool.
 fn sha256(path: &Path) -> Option<String> {
     let output = Command::new("shasum").args(["-a", "256"]).arg(path).output().ok().filter(|output| output.status.success())?;
     String::from_utf8(output.stdout).ok()?.split_whitespace().next().map(str::to_owned)
 }
 
-/// The folder that holds `archive` as the pinned file. A file that is there and matches stays; any other is downloaded
-/// over HTTPS and must match before it is used, or the build stops. What the crate unpacked from an earlier, unchecked
-/// download is removed once, so the libraries that link come from this file.
-fn pinned_archive(folder: &str, archive: &Archive) -> PathBuf {
+/// A file that matches stays. A new HTTPS download must match before anything can use it.
+fn verified_archive(folder: &str, archive: &Archive) -> PathBuf {
     let matches = |path: &Path| fs::metadata(path).is_ok_and(|meta| meta.len() == archive.size) && sha256(path).as_deref() == Some(archive.sha256);
     let dir = Path::new(folder).join("target/pinned-archives");
     fs::create_dir_all(&dir).expect("Could not create the archive folder");
@@ -189,6 +196,12 @@ fn pinned_archive(folder: &str, archive: &Archive) -> PathBuf {
         }
         fs::rename(&part, &path).expect("Could not keep the checked archive");
     }
+    fs::canonicalize(path).expect("The checked archive is not there")
+}
+
+/// Remove a copy that sherpa-onnx may have unpacked from an earlier, unchecked download.
+fn pinned_sherpa(folder: &str, archive: &Archive) -> PathBuf {
+    let path = verified_archive(folder, archive);
     let unpacked = Path::new(folder).join("target/sherpa-onnx-prebuilt");
     let marker = unpacked.join(".pinned-sha256");
     if fs::read_to_string(&marker).ok().as_deref().map(str::trim) != Some(archive.sha256) {
@@ -196,7 +209,7 @@ fn pinned_archive(folder: &str, archive: &Archive) -> PathBuf {
         fs::create_dir_all(&unpacked).expect("Could not create the unpacking folder");
         fs::write(&marker, archive.sha256).expect("Could not write the marker");
     }
-    fs::canonicalize(dir).expect("The archive folder is not there")
+    path.parent().expect("The archive folder is not there").to_path_buf()
 }
 
 /// FluidAudio, the Swift package of the speakers helper: a release tag and the commit it must point at. git checks the
@@ -334,8 +347,10 @@ fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon:
         cargo.env("MACOSX_DEPLOYMENT_TARGET", MEETINGS_MINIMUM);
         // Libraries that a dependency downloads come from a checked file, never from a download that nothing verifies.
         cargo.env_remove("SHERPA_ONNX_LIB_DIR");
+        cargo.env_remove("LAZY_WORKER_COHERE_SOURCE");
         if let Some(archive) = spec.archive {
-            cargo.env("SHERPA_ONNX_ARCHIVE_DIR", pinned_archive(folder, archive));
+            cargo.env("SHERPA_ONNX_ARCHIVE_DIR", pinned_sherpa(folder, archive));
+            cargo.env("LAZY_WORKER_COHERE_SOURCE", verified_archive(folder, &COHERE_SOURCE));
         }
         assert!(cargo.status().expect("Could not run cargo").success(), "Could not build a Meetings helper");
         fs::copy(format!("{folder}/target/release/{}", spec.program), &helper).expect("Could not copy a Meetings helper");

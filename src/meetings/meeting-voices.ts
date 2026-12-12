@@ -1,11 +1,11 @@
 import "./meeting-voices.css";
-import { desktop, type MeetingVoices } from "../bridge/desktop";
+import { desktop, type MeetingSpeakerTarget, type MeetingVoice, type MeetingVoices } from "../bridge/desktop";
 import { collapse, fill, h, icon, setText } from "../ui/dom";
-import type { LivePicture, LiveProposal, Turn } from "./meeting-live";
+import type { LivePicture, LiveProposal, LiveVoices, Turn } from "./meeting-live";
 import { clock } from "./meeting-live";
 import type { Message } from "../i18n/messages";
-import { setHidden } from "../ui/motion";
-import { actionButton, iconButton } from "../ui/ui";
+import { durations, setHidden } from "../ui/motion";
+import { actionButton, confirmInline, iconButton, textField, textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 
 /**
@@ -14,7 +14,7 @@ import { mountWindow } from "../ui/windows";
  * A voice that the app does not know shows as "Persona n" with a dashed outline. A press on it opens a small popover. When the
  * app read a name on the meeting window while the voice spoke, the popover asks "¿Es Laura Méndez?" and gives the proof
  * as text: how often the name was seen, and two things the voice said. "Sí" names the voice, "No" stops that name for it,
- * and "Otro nombre" lets the person type. Two voices given one name become one. Without a proposal (Teams, or a voice that
+ * and the search field also accepts a new name. Two voices given one name become one. Without a proposal (Teams, or a voice that
  * the window never showed) the popover asks for the name. The popover shows no picture: no frame of the window is kept
  * for it. Every name and every quote is set as text: they came from a meeting or from another device's screen.
  */
@@ -33,6 +33,7 @@ export type VoiceCase = {
   /** The voice has a name that the person gave, or that a known voice of an earlier meeting gave. */
   name: string | null;
   proposal: LiveProposal | null;
+  voiceState: LiveVoices;
   /** Up to two things that the voice said. */
   quotes: string[];
   /** The names changed: the view draws them. */
@@ -54,6 +55,155 @@ export function quotesOf(turns: readonly Turn[], voice: string): string[] {
     .map(text => (text.length > QUOTE_CHARS ? `${text.slice(0, QUOTE_CHARS).trimEnd()}…` : text));
 }
 
+// Match naming::same_person so typing an existing name asks the same question as picking it.
+const nameKey = (name: string) => name.trim().replace(/\s+/gu, " ").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+
+// A saved identity is selected by id. A new name and a suggestion go through the same merge check.
+export function voicePicker(host: Host, meeting: string, id: string, label: string, read: () => LiveVoices | undefined,
+  applied: (voices: MeetingVoices) => void, showProposal = true) {
+  const t = host.translate;
+  const input = textField({ attributes: { maxlength: "60", placeholder: t("voiceSearch"), "aria-label": t("voiceSearch"), "data-1p-ignore": "true" } });
+  const results = h("div", { class: "voice-results" });
+  const notice = collapse(h("p", { class: "setting-note", role: "status" }, t("voiceConfirmFirst")));
+  type Choice = { name: string; target?: MeetingSpeakerTarget };
+  let pending: { from: HTMLElement; target: string; choice: Choice } | undefined;
+  let saved: MeetingVoice[] = [];
+  let busy = false;
+  const question = confirmInline({
+    question: "", yes: t("voiceJoin"), yesIcon: "users",
+    onNo: () => {
+      const from = pending?.from;
+      clear();
+      from?.focus();
+    },
+    onYes: () => {
+      const state = read();
+      if (!pending || !state || (pending.target !== "you" &&
+        (nameKey(state.names[pending.target] ?? "") !== nameKey(pending.choice.name) || state.known.includes(pending.target)))) {
+        clear();
+        draw();
+        return;
+      }
+      apply(pending.choice);
+    },
+  });
+  const ask = collapse(question.root);
+  ask.root.addEventListener("transitionend", () => {
+    if (pending && question.no === document.activeElement) question.no.scrollIntoView({ block: "nearest" });
+  });
+  const root = h("div", { class: "voice-picker" }, h("label", { class: "voice-search" }, icon("search"), input), notice.root, ask.root, results);
+
+  function clear(): void {
+    pending = undefined;
+    ask.set(false);
+    notice.set(false);
+  }
+
+  function apply({ name, target }: Choice): void {
+    if (busy) return;
+    busy = question.yes.disabled = true;
+    root.setAttribute("aria-busy", "true");
+    const request = target ? desktop.assignMeetingSpeaker(meeting, id, target) : desktop.nameMeetingSpeaker(meeting, id, name);
+    request.then(applied).catch(error => host.fail(error)).finally(() => {
+      busy = question.yes.disabled = false;
+      root.removeAttribute("aria-busy");
+    });
+  }
+
+  function submit(choice: Choice, from: HTMLElement): void {
+    const state = read();
+    if (busy || !state || !choice.name.trim()) return;
+    clear();
+    const self = choice.target?.kind === "self";
+    const matches = Object.keys(state.names).filter(other => other !== id && other !== "you" && nameKey(state.names[other]) === nameKey(choice.name));
+    const target = self ? "you" : matches.find(other => !state.known.includes(other));
+    if (target) {
+      pending = { from, target, choice };
+      setText(question.question, fill(t(self ? "voiceSelfAsk" : "voiceJoinAsk"), { from: label, to: choice.name }));
+      ask.set(true);
+      question.no.focus();
+    } else if (matches.length) {
+      notice.set(true);
+    } else {
+      apply(choice);
+    }
+  }
+
+  function draw(): void {
+    const state = read();
+    if (!state) return;
+    const name = input.value.trim();
+    const query = nameKey(name);
+    const rows: HTMLElement[] = [];
+    const inMeeting = new Set<string>();
+    const exact: HTMLButtonElement[] = [];
+    function add(title: string, choice: Choice, glyph?: string, hint?: string): void {
+      const initials = title.split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
+      const row = textLink({ class: "voice-option", attributes: { "aria-label": hint ? title + " · " + hint : title }, label: [
+        h("span", { class: "voice-avatar", "aria-hidden": true }, glyph ? icon(glyph) : initials),
+        h("span", { class: "voice-option-name", title }, title), hint && h("span", { class: "voice-option-hint" }, hint),
+      ], onClick: () => submit(choice, row) });
+      rows.push(row);
+      if (nameKey(choice.name) === query || (choice.target?.kind === "self" && nameKey(title) === query)) exact.push(row);
+    }
+    if (!query || [t("voiceSelf"), t("liveYou")].some(text => nameKey(text).includes(query))) {
+      add(t("voiceSelf"), { name: t("liveYou"), target: { kind: "self" } }, "user-round");
+    }
+    const proposal = state.known.includes(id) ? state.names[id] : state.proposals[id]?.name;
+    if (proposal && (showProposal || state.known.includes(id)) && nameKey(proposal).includes(query)) {
+      add(proposal, { name: proposal }, "check", t("voiceConfirm"));
+      inMeeting.add(nameKey(proposal));
+    }
+    for (const [other, person] of Object.entries(state.names)) {
+      const key = nameKey(person);
+      if (other === id || other === "you" || state.known.includes(other) || !key.includes(query) || inMeeting.has(key)) continue;
+      add(person, { name: person }, "users", t("voiceJoin"));
+      inMeeting.add(key);
+    }
+    const matches = saved.filter(person => nameKey(person.name).includes(query) && !inMeeting.has(nameKey(person.name)));
+    if (matches.length) rows.push(h("div", { class: "voice-section" }, t("voiceSaved")));
+    for (const person of matches) {
+      add(person.name, { name: person.name, target: { kind: "known", id: person.id } });
+    }
+    if (query && !exact.length) {
+      add(fill(t("voiceNew"), { name }), { name }, "plus");
+    }
+    input.onkeydown = event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        if (exact.length === 1) exact[0].click();
+        else exact[0]?.focus();
+      }
+    };
+    results.replaceChildren(...rows);
+    host.refreshIcons();
+  }
+  input.addEventListener("input", () => { clear(); draw(); });
+  draw();
+  void desktop.listMeetingVoices().then(voices => {
+    if (!root.isConnected || !read()) return;
+    saved = voices.sort((a, b) => a.name.localeCompare(b.name));
+    draw();
+  }).catch(error => { if (root.isConnected) host.fail(error); });
+  return { root, input, submit };
+}
+
+/** Leave room to scroll the complete form, including a merge question, on either side of its anchor. */
+export function placeVoicePanel(frame: HTMLElement, panel: HTMLElement, anchor: HTMLElement, alignEnd: boolean): void {
+  const at = anchor.getBoundingClientRect();
+  const box = frame.getBoundingClientRect();
+  const bounds = (frame.closest(".meeting-paper-scroll") ?? frame).getBoundingClientRect();
+  const below = Math.min(window.innerHeight, bounds.bottom) - at.bottom - 14;
+  const above = at.top - Math.max(0, bounds.top) - 14;
+  const up = below < 410 && above > below;
+  panel.toggleAttribute("data-above", up);
+  panel.style.setProperty("--popover-height", Math.max(0, Math.min(442, up ? above : below)) + "px");
+  panel.style.top = up ? "auto" : (at.bottom - box.top + frame.scrollTop + 6) + "px";
+  panel.style.bottom = up ? (box.top + frame.clientHeight - frame.scrollTop - at.top + 6) + "px" : "auto";
+  const x = alignEnd ? at.right - panel.offsetWidth : at.left - 6;
+  panel.style.left = Math.max(8, Math.min(frame.clientWidth - panel.offsetWidth - 8, x - box.left + frame.scrollLeft)) + "px";
+}
+
 /** The popover over `frame`, which is `position: relative` and holds the transcript. One is open at a time. */
 export function mountVoicePopover(host: Host, frame: HTMLElement) {
   const t = host.translate;
@@ -61,14 +211,19 @@ export function mountVoicePopover(host: Host, frame: HTMLElement) {
   frame.append(panel);
   let current: HTMLElement | null = null;
 
+  function scrolled(event: Event): void {
+    if (!panel.contains(event.target as Node)) close();
+  }
+
   function close(): void {
     if (!panel.hasAttribute("data-open")) return;
     panel.removeAttribute("data-open");
     panel.inert = true;
     document.removeEventListener("pointerdown", outside, true);
-    frame.removeEventListener("scroll", close, true);
+    frame.removeEventListener("scroll", scrolled, true);
     current?.focus({ preventScroll: true });
     current = null;
+    window.setTimeout(() => { if (panel.inert) panel.replaceChildren(); }, durations.fadeIn);
   }
   const outside = (event: PointerEvent) => {
     const target = event.target as Node;
@@ -83,8 +238,8 @@ export function mountVoicePopover(host: Host, frame: HTMLElement) {
 
   function open(anchor: HTMLElement, voice: VoiceCase): void {
     current = anchor;
+    panel.setAttribute("aria-label", t("voiceRename"));
     const proposal = voice.name === null ? voice.proposal : null;
-    const typing = proposal === null;
     const heading = h("div", { class: "voice-head" }, icon("user-round"), h("strong", {}, voice.label));
     const title = h("p", { class: "voice-title" }, proposal ? fill(t("voiceAsk"), { name: proposal.name }) : t(voice.name === null ? "voiceWho" : "voiceRename"));
     const evidence = proposal ? h("p", { class: "voice-evidence" }, fill(t("voiceEvidence"), { app: programName(proposal.program), votes: proposal.votes, of: proposal.of })) : false;
@@ -92,51 +247,28 @@ export function mountVoicePopover(host: Host, frame: HTMLElement) {
       ? h("div", { class: "voice-said" }, h("strong", {}, t("voiceSaid")), ...voice.quotes.map(quote => h("p", { class: "voice-quote" }, `«${quote}»`)))
       : false;
 
-    const input = h("input", { class: "voice-input", type: "text", maxlength: "60", autocomplete: "off", spellcheck: "false", placeholder: t("voiceNamePlaceholder"), "aria-label": t("voiceNamePlaceholder"), value: voice.name ?? "" });
-    const save = actionButton({ icon: "check", label: t("voiceSave"), tone: "primary", class: "voice-save" });
-    const typed = collapse(h("div", { class: "voice-typed" }, input, save, h("p", { class: "voice-hint setting-note" }, t("voiceMerge"))));
-    typed.set(typing);
-
-    const run = (change: Promise<MeetingVoices>) => {
-      change.then(voices => {
-        voice.applied(voices);
-        close();
-      }).catch(error => host.fail(error));
+    const apply = (voices: MeetingVoices) => {
+      voice.applied(voices);
+      if (current === anchor) close();
     };
+    const naming = voicePicker(host, voice.meeting, voice.voice, voice.label, () => voice.voiceState, apply, false);
     const yes = actionButton({ icon: "check", label: proposal ? fill(t("voiceYes"), { name: proposal.name.split(" ")[0] }) : "", tone: "primary", class: "voice-yes" });
     const no = actionButton({ icon: "x", label: t("voiceNo"), class: "voice-no" });
-    const other = h("button", { type: "button", class: "voice-other" }, icon("pencil"), h("span", {}, t("voiceOther")));
-    yes.addEventListener("click", () => proposal && run(desktop.nameMeetingSpeaker(voice.meeting, voice.voice, proposal.name)));
-    no.addEventListener("click", () => run(desktop.rejectMeetingName(voice.meeting, voice.voice)));
-    other.addEventListener("click", () => {
-      typed.set(true);
-      input.focus({ preventScroll: true });
-    });
-    const submit = () => {
-      const name = input.value.trim();
-      if (name !== "" && name !== voice.name) run(desktop.nameMeetingSpeaker(voice.meeting, voice.voice, name));
-    };
-    save.addEventListener("click", submit);
-    input.addEventListener("keydown", event => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        submit();
-      }
-    });
-    const choices = proposal ? h("div", { class: "voice-choices" }, yes, no, other) : false;
+    yes.addEventListener("click", () => proposal && naming.submit({ name: proposal.name }, yes));
+    no.addEventListener("click", () => void desktop.rejectMeetingName(voice.meeting, voice.voice).then(apply).catch(error => host.fail(error)));
+    const choices = proposal ? h("div", { class: "voice-choices" }, yes, no) : false;
     const privacy = h("p", { class: "voice-privacy" }, icon("lock"), h("span", {}, t("voicePrivacy")));
-    panel.replaceChildren(...([heading, title, evidence, said, choices, typed.root, privacy] as (HTMLElement | false)[]).filter((part): part is HTMLElement => part !== false));
+    panel.replaceChildren(...([heading, title, evidence, choices, naming.root, said, privacy] as (HTMLElement | false)[]).filter((part): part is HTMLElement => part !== false));
     host.refreshIcons();
 
-    const box = anchor.getBoundingClientRect();
-    const around = frame.getBoundingClientRect();
-    panel.style.top = `${box.bottom - around.top + frame.scrollTop + 8}px`;
-    panel.style.left = `${Math.max(8, Math.min(box.left - around.left + frame.scrollLeft - 6, around.width - 340))}px`;
+    placeVoicePanel(frame, panel, anchor, false);
+    panel.style.overflowY = "auto";
+    panel.scrollTop = 0;
     panel.setAttribute("data-open", "");
     panel.inert = false;
     document.addEventListener("pointerdown", outside, true);
-    frame.addEventListener("scroll", close, true);
-    (proposal ? yes : input).focus({ preventScroll: true });
+    frame.addEventListener("scroll", scrolled, true);
+    (proposal ? yes : naming.input).focus({ preventScroll: true });
   }
 
   return { open, close, isOpen: () => panel.hasAttribute("data-open"), root: panel };

@@ -318,7 +318,12 @@ pub fn load(path: &Path) -> Result<Preferences, Box<dyn std::error::Error>> {
             preferences.migrate();
             Ok(preferences)
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
+        // Keep the historical serde defaults for an older preferences file. A new
+        // profile has never granted permission to look for slides or speaker names.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Preferences {
+            meetings: crate::meetings::Settings { shared_screens: false, propose_names: false, ..Default::default() },
+            ..Preferences::default()
+        }),
         Err(error) => Err(error.into()),
     }
 }
@@ -327,12 +332,23 @@ pub fn load(path: &Path) -> Result<Preferences, Box<dyn std::error::Error>> {
 /// A part that this version cannot read (a field or a value it does not know yet) takes its default, and the rest stays,
 /// so the app always starts. Only a file that is not JSON at all is refused.
 fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
-    if let Ok(preferences) = serde_json::from_slice(data) {
-        return Ok(preferences);
-    }
-    let serde_json::Value::Object(saved) = serde_json::from_slice(data)? else {
+    let serde_json::Value::Object(mut saved) = serde_json::from_slice(data)? else {
         return Ok(Preferences::default());
     };
+    // Older builds reject extra fields inside Meetings. Keep the engine at the root on disk.
+    // The preview already wrote it inside Meetings, which Settings still accepts directly.
+    let engine = saved.remove("meetingTranscriptionEngine").and_then(|value| serde_json::from_value(value).ok());
+    let mut preferences = read_parts(saved)?;
+    if let Some(engine) = engine {
+        preferences.meetings.transcription_engine = engine;
+    }
+    Ok(preferences)
+}
+
+fn read_parts(saved: serde_json::Map<String, serde_json::Value>) -> Result<Preferences, serde_json::Error> {
+    if let Ok(preferences) = serde_json::from_value(serde_json::Value::Object(saved.clone())) {
+        return Ok(preferences);
+    }
     let mut kept = serde_json::Map::new();
     for (key, value) in saved {
         kept.insert(key.clone(), value);
@@ -361,7 +377,10 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
         return Err("invalidSchedule");
     }
 
-    let data = serde_json::to_vec_pretty(preferences).map_err(|_| "saveFailed")?;
+    let mut saved = serde_json::to_value(preferences).map_err(|_| "saveFailed")?;
+    let engine = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("transcriptionEngine")).ok_or("saveFailed")?;
+    saved["meetingTranscriptionEngine"] = engine;
+    let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {
         use std::{io::Write, os::unix::fs::OpenOptionsExt};
@@ -480,6 +499,36 @@ mod tests {
         // A saved file always holds the switch, so only a new installation takes this default.
         assert!(preferences.start_tools_on_launch);
         assert_eq!(preferences.caffeinate.run.seconds, 1800);
+    }
+
+    #[test]
+    fn a_new_profile_keeps_windows_private_and_a_saved_choice_survives() {
+        let directory = crate::remote::testing::scratch("preferences-screen-opt-in");
+        let path = directory.join("preferences.json");
+        let mut fresh = load(&path).unwrap();
+        assert!(!fresh.meetings.shared_screens && !fresh.meetings.propose_names);
+        fresh.meetings.propose_names = true;
+        save(&path, &fresh).unwrap();
+        let saved = load(&path).unwrap();
+        assert!(saved.meetings.propose_names && !saved.meetings.shared_screens);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_preview_engine_survives_without_breaking_the_previous_meetings_reader() {
+        use crate::meetings::settings::TranscriptionEngine;
+        let directory = crate::remote::testing::scratch("preferences-meeting-engine");
+        let path = directory.join("preferences.json");
+        fs::write(&path, br#"{"meetings":{"transcriptionEngine":"cohereNano","sharedScreens":false,"proposeNames":false}}"#).unwrap();
+        let preview = load(&path).unwrap();
+        assert_eq!(preview.meetings.transcription_engine, TranscriptionEngine::CohereNano);
+        save(&path, &preview).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("transcriptionEngine").is_none());
+        let previous: Preferences = serde_json::from_value(disk).unwrap();
+        assert!(!previous.meetings.shared_screens && !previous.meetings.propose_names);
+        assert_eq!(load(&path).unwrap().meetings, preview.meetings);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

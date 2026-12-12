@@ -205,7 +205,7 @@ export function mountActionRows(ctx: DevicesContext): ActionRowsApi {
   /** Starts or stops the reading of actions. It reads at once when it starts, and when `now` says so. */
   function watchActions(now = false): void {
     const viewing = !deviceList.closest("[hidden]") && ctx.overview !== undefined;
-    const own = viewing && isOpen("this", true);
+    const own = viewing && isOpen("this");
     const wanted = watchedActionDevices();
     if (!own && wanted.length === 0) {
       if (actionTicker !== undefined) window.clearInterval(actionTicker);
@@ -213,7 +213,7 @@ export function mountActionRows(ctx: DevicesContext): ActionRowsApi {
       return;
     }
     const read = (): void => {
-      if (!deviceList.closest("[hidden]") && isOpen("this", true)) void readLocalActions();
+      if (!deviceList.closest("[hidden]") && isOpen("this")) void readLocalActions();
       for (const device of watchedActionDevices()) void readActions(device.id);
     };
     const starting = actionTicker === undefined;

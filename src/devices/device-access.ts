@@ -118,7 +118,8 @@ export function mountDeviceAccess(ctx: DevicesContext): AccessApi {
     // The person came here from Allow control: the pairing window opens now that remote access is on.
     else if (ctx.pairAfterAccess && !ctx.accessMissing()) {
       ctx.pairAfterAccess = false;
-      ctx.openPairWindow(allowButton);
+      // Access opened the detail pane, so focus returns there when the pairing window closes.
+      ctx.openPairWindow(ctx.detailHost.querySelector("button") ?? allowButton);
     }
   }
 

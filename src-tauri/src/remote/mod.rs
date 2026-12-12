@@ -162,20 +162,22 @@ impl Layout {
 
 /// The name of the app socket in the `remote` directory.
 const SOCKET_NAME: &str = "app.sock";
+// The installed app can keep a live server and SSH sessions while the local preview runs.
+const SESSION_PREFIX: &str = if cfg!(feature = "local-preview") { "lw-preview" } else { "lw" };
 
 /// Where the app socket is, given the `remote` directory of the app. The helper and the app
 /// both apply this one rule, so they agree without talking. A path that is too long for a
 /// socket (`platform::channel_path`) moves to `/tmp/lw-<uid>`, a private directory.
 pub(crate) fn socket_path(remote_dir: &Path, uid: u32) -> PathBuf {
-    crate::platform::channel_path(remote_dir, SOCKET_NAME).unwrap_or_else(|_| PathBuf::from(format!("/tmp/lw-{uid}/{SOCKET_NAME}")))
+    crate::platform::channel_path(remote_dir, SOCKET_NAME).unwrap_or_else(|_| PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{uid}/{SOCKET_NAME}")))
 }
 
 /// The per-user temp directory first. Its path is too long for a socket on macOS, so a private
 /// directory in `/tmp` follows. Its sticky bit stops other users from replacing ours.
 fn control_candidates(temp_dir: &Path, uid: u32) -> Vec<PathBuf> {
     vec![
-        temp_dir.join("lw-ssh"),
-        PathBuf::from(format!("/tmp/lw-{uid}")),
+        temp_dir.join(format!("{SESSION_PREFIX}-ssh")),
+        PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{uid}")),
     ]
 }
 
@@ -365,10 +367,14 @@ mod tests {
         let long = format!("/Users/{}/Library/Application Support/com.rendis.lazyworker/remote", "n".repeat(60));
         let max = crate::platform::CHANNEL_PATH_MAX;
         assert!(Path::new(&long).join("app.sock").as_os_str().len() > max);
-        assert_eq!(socket_path(Path::new(&long), 501), Path::new("/tmp/lw-501/app.sock"));
+        let expected = if cfg!(feature = "local-preview") { "lw-preview" } else { "lw" };
+        assert_eq!(socket_path(Path::new(&long), 501), PathBuf::from(format!("/tmp/{expected}-501/app.sock")));
+        let candidates = control_candidates(Path::new("/private"), 501);
+        assert_eq!(candidates[0], PathBuf::from(format!("/private/{expected}-ssh")));
+        assert_eq!(candidates[1], PathBuf::from(format!("/tmp/{expected}-501")));
         // One byte over the edge moves it too.
         let over = format!("/{}", "a".repeat(max - "/app.sock".len()));
-        assert_eq!(socket_path(Path::new(&over), 7), Path::new("/tmp/lw-7/app.sock"));
+        assert_eq!(socket_path(Path::new(&over), 7), PathBuf::from(format!("/tmp/{expected}-7/app.sock")));
     }
 
     #[test]
@@ -387,7 +393,7 @@ mod tests {
             .join("Library/Application Support")
             .join(helper::IDENTIFIER)
             .join("remote");
-        let expected = PathBuf::from(format!("/tmp/lw-{}/app.sock", our_uid()));
+        let expected = PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{}/app.sock", our_uid()));
         assert_eq!(helper::socket_path(&long), expected);
         assert_eq!(socket_path(&remote, our_uid()), expected);
     }
@@ -399,7 +405,7 @@ mod tests {
         fs::create_dir_all(&long).unwrap();
         let layout = Layout::open(&long, &crate::test_support::temp_root()).unwrap();
         let socket = layout.socket_file();
-        assert_eq!(socket, PathBuf::from(format!("/tmp/lw-{}/app.sock", our_uid())));
+        assert_eq!(socket, PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{}/app.sock", our_uid())));
         let directory = socket.parent().unwrap();
         assert_eq!(fs::metadata(directory).unwrap().mode() & 0o777, 0o700);
         assert_eq!(fs::metadata(directory).unwrap().uid(), our_uid());

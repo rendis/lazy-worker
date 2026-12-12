@@ -1,0 +1,14 @@
+.awake-card h2 {
+  margin: 28px 0 8px;
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -.025em;
+}
+.awake-card-head .module-actions { gap: 10px; }
+.awake-card :is(.setting-row, .disclosure-row) { min-height: 54px; }
+.awake-card .caffeinate-lid { padding-bottom: 0; }
+.awake-card .run-for-modes { max-width: 100%; }
+.awake-card .run-for-process-popup { max-width: 100%; }
+.awake-card .setting-label { font-size: 15px; font-weight: 450; }
+
+.awake-card .run-for-modes label, .awake-card .radio-segments label { padding-inline: 10px; font-weight: 520; }

@@ -4,7 +4,6 @@ import { h, setCollapse } from "../ui/dom";
 import { messages } from "../i18n/messages";
 import { setTone, textLink } from "../ui/ui";
 import { fadeText, hideNow, inTiming, outTiming, setHidden, still, swap } from "../ui/motion";
-import { tools } from "./modules";
 
 // The first-run setup. Each control drives the control of the same setting in Settings,
 // so a choice made here is saved through the same path.
@@ -29,7 +28,6 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
   const permission = root.querySelector<HTMLButtonElement>("#onboarding-permission")!;
   const permissionState = root.querySelector<HTMLElement>("#onboarding-permission-state")!;
   const guide = root.querySelector<HTMLElement>("#onboarding-permission-guide")!;
-  const clips = [...root.querySelectorAll<HTMLVideoElement>("[data-tool-clip]")];
   // The Keychain step: the reads that waited since the launch run on its button, or when the guide closes.
   const keychain = root.querySelector<HTMLButtonElement>("#onboarding-keychain")!;
   const keychainState = root.querySelector<HTMLElement>("#onboarding-keychain-state")!;
@@ -45,14 +43,8 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
   }
   keychain.addEventListener("click", allowKeychain);
   let index = 0;
+  let closing = false;
   let watch: number | undefined;
-
-  for (const clip of clips) {
-    const media = tools.find(tool => tool.id === clip.dataset.toolClip)?.help.clip;
-    if (!media) continue;
-    clip.src = media.video;
-    clip.poster = media.poster;
-  }
 
   function missingPermission(): boolean {
     const state = accessibility();
@@ -113,10 +105,6 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     progress.setAttribute("aria-label",
       translate("onboardingProgress").replace("{n}", String(index + 1)).replace("{total}", String(steps.length)));
     [...progress.children].forEach((dot, position) => dot.toggleAttribute("data-current", position === index));
-    for (const clip of clips) {
-      const label = tools.find(tool => tool.id === clip.dataset.toolClip)?.help.clip?.label;
-      if (label) clip.setAttribute("aria-label", translate(label));
-    }
     sync();
   }
 
@@ -133,28 +121,23 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     root.dataset.step = steps[index].dataset.step;
     renderLead();
     // The step that leaves fades out first, then the new one comes in.
-    swap([steps[index]], steps.filter((_, at) => at !== index));
+    swap([steps[index]], steps.filter((_, at) => at !== index), () => {
+      if (index === position && !closing) steps[position].querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+    });
     render();
-    for (const clip of clips) {
-      if (steps[index].contains(clip)) void clip.play().catch(() => {});
-      else clip.pause();
-    }
-    steps[index].querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   }
 
-  function close(): void {
-    steps.forEach(leave);
-    // The guide fades out, then the panel fades in under it.
-    if (!still(root)) {
-      const out = root.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
-      const finish = (): void => { out.cancel(); closed(); workspace.animate([{ opacity: 0 }, { opacity: 1 }], inTiming); };
-      let done = false;
-      const once = (): void => { if (!done) { done = true; finish(); } };
-      void out.finished.then(once, once);
-      window.setTimeout(once, outTiming.duration + 60);
-      return;
-    }
+  async function close(): Promise<void> {
+    if (closing || root.hidden) return;
+    closing = true;
+    // Resize during the exit so Home first appears at its final width.
+    const zoom = desktop.maximizeAfterSetup();
+    const out = still(root) ? null : root.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
+    if (out) await Promise.race([out.finished.catch(() => {}), new Promise(resolve => window.setTimeout(resolve, outTiming.duration + 60))]);
+    await zoom;
+    out?.cancel();
     closed();
+    if (out) workspace.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
   }
 
   function closed(): void {
@@ -164,7 +147,6 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     delete document.documentElement.dataset.onboarding;
     covered().forEach(element => { (element as HTMLElement).inert = false; });
     window.clearInterval(watch);
-    clips.forEach(clip => clip.pause());
     // A guide that closes before its Keychain step lets the waiting reads go on now.
     allowKeychain();
     onClose();
@@ -198,8 +180,9 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     render,
     isOpen: () => !root.hidden,
     open(): void {
-      // A deferred control starts on. The others show the saved setting.
-      for (const mirror of mirrors) mirror.checked = mirror.dataset.mirrorWhen === "leave" || target(mirror).checked;
+      closing = false;
+      // A new profile must not create a login item when someone just skips the guide.
+      for (const mirror of mirrors) mirror.checked = target(mirror).checked;
       watch = window.setInterval(sync, 500);
       workspace.dataset.onboarding = "";
       // The title bar sits outside the workspace. Its bell waits until the setup is done.

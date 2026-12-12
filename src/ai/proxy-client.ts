@@ -265,7 +265,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   const status = h("span", { class: "proxy-card-status" });
   const statusTip = tip({ class: "proxy-card-status-tip" }, icon("triangle-alert"), status);
   // What kind of app it is, under its name: a command for the terminal, or an app of the desktop.
-  const sub = h("span", { class: "proxy-card-sub" });
+  const sub = h("span", { class: "visually-hidden proxy-card-sub" });
   // A small bolt at the end of that line says the app is marked for Quick start.
   const quickMark = tip({ class: "proxy-card-quick", text: t("quickLegend"), attributes: { role: "img", "aria-label": t("quickLegend") } }, icon("zap"));
   // An app that is not installed offers its official install page in place of a disabled Open.
@@ -286,8 +286,10 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
     end: [h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, installTip, cardOpen.root)],
   });
   // Quick start lives in the app's window, so a card holds only what it is, where it goes, and its action.
+  cardQuickLabel.nextElementSibling?.remove();
   cardQuickLabel.remove();
-  root.querySelector(".visually-hidden")?.remove();
+  sub.id = `proxy-app-${app.id}-kind`;
+  link.setAttribute("aria-describedby", sub.id);
   // The route also changes from inside the window, first among its rows.
   const routeValue = h("span", { class: "route-link-text" });
   const routeLink = textLink({
@@ -330,7 +332,8 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       // The chip: a gray dot for no proxy, green while the route can open, amber while it cannot.
       const reason = blocked(ctx, current);
       const label = chipLabel(ctx, route);
-      if (chipText.textContent !== label) chipText.textContent = label;
+      const caption = route.kind === "plan" ? t("thisDevice") : label;
+      if (chipText.textContent !== caption) chipText.textContent = caption;
       chipDot.dataset.state = route.kind === "plan" ? "none" : reason && reason !== "proxyNotDetected" ? "warning" : "ok";
       chip.setAttribute("aria-expanded", String(picking));
       chip.setAttribute("aria-label", t("routeChipLabel").replace("{tool}", () => title(current)).replace("{route}", () => label));
@@ -346,7 +349,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       const kindWord = t(isApp(current) ? "clientKindApp" : "clientKindTerminal");
       if (sub.textContent !== kindWord) sub.textContent = kindWord;
       if (off) chipTip.dataset.tip = s.locked!;
-      else delete chipTip.dataset.tip;
+      else chipTip.dataset.tip = label;
         if (picking && routes.root.parentElement !== routeBody) {
           routeBody.replaceChildren(routes.root);
           routeTitle.textContent = title(current);
@@ -444,18 +447,6 @@ export function mountClients(ctx: ProxyContext) {
   const apps = element("proxy-apps");
   const appPanels = element("proxy-app-panels");
   const routeBody = element("proxy-route-body");
-  /** Picks the columns of the apps from the room they have, so no row is left with one card on its own. */
-  function balance(): void {
-    const count = [...apps.children].filter(child => !child.hasAttribute("data-leaving")).length;
-    const width = apps.clientWidth;
-    if (!count || !width) return;
-    const gap = 12;
-    const min = 270;
-    let columns = Math.max(1, Math.min(count, Math.floor((width + gap) / (min + gap))));
-    while (columns > 1 && count > columns && count % columns === 1) columns--;
-    apps.style.setProperty("--proxy-columns", `repeat(${columns}, minmax(0, 1fr))`);
-  }
-  new ResizeObserver(balance).observe(apps);
   const clientRows: Rows = new Map();
 
   async function launch(app: ProxyApp): Promise<void> {
@@ -533,7 +524,6 @@ export function mountClients(ctx: ProxyContext) {
 
   function renderApps(): void {
     reconcile(apps, clientRows, app => createClientRow(ctx, app));
-    balance();
   }
 
   function findApp(target: EventTarget | null): { action: string; app: ProxyApp } | undefined {

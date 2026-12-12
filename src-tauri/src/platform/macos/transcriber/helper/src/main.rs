@@ -1,15 +1,14 @@
-//! The model helper of Meetings. It runs Whisper (whisper.cpp, Metal) and the voice models (sherpa-onnx) for the app,
+//! The model helper of Meetings. It runs Whisper or Cohere Nano, and the voice models (sherpa-onnx) for the app,
 //! inside the App Sandbox with no network (`sandbox.entitlements`). Proven by `poc/meetings/p4-helper`.
 //!
-//! - The models arrive as open descriptors 3 (Whisper), 4 (voice segmentation), 5 (voice embedding) and 6 (voice
+//! - The models arrive as open descriptors 3 (speech), 4 (voice segmentation), 5 (voice embedding) and 6 (voice
 //!   activity, Silero). The helper opens no file by name; a path of the form `/dev/fd/N` is how the libraries read a
-//!   descriptor.
-//! - Only speech reaches Whisper and the voice models: the Silero VAD marks where a chunk is speech, and the rest of the
+//!   descriptor. Cohere mode adds its two tokenizers in 7 and 8, and optionally Whisper in 9.
+//! - Only speech reaches the transcriber and voice models: the Silero VAD marks where a chunk is speech, and the rest of the
 //!   chunk is silenced before anything reads it. A chunk with no speech is answered with no phrases at all.
 //! - Requests come on the standard input and answers go on the standard output, in the frames of `meetings-wire`.
 //!   Standard output is moved to a private descriptor first, so nothing a library prints can break a frame.
-//! - The audio of a request lives in memory for that request only. The helper keeps nothing between requests but the
-//!   loaded models, and writes nothing to the disk.
+//! - Each request is decoded independently with the resident models. Audio and model scratch stay in process memory.
 //!
 //! - Started with the argument `faces`, the helper loads the face detector YuNet (`faces.rs`) from descriptor 3 and answers
 //!   picture frames (`PIXELS`) with `Faces` only: the score of each face, never a picture, a box or a name.
@@ -18,11 +17,12 @@
 //! each carry their own copy of ggml, and two copies in one program clash. They are their own helpers over the same
 //! `meetings-wire` frames.
 
+mod cohere;
 mod faces;
 
 use meetings_wire::{
     check_answer, decode_pixels, decode_request, language::Guard, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Voice, FIRST_MODEL_FD,
-    PIXELS, REQUEST, SAMPLE_RATE,
+    COHERE_MODE, COHERE_WHISPER_MODE, PIXELS, REQUEST, SAMPLE_RATE,
 };
 use sherpa_onnx::{
     FastClusteringConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, OfflineSpeakerDiarizationSegment,
@@ -114,23 +114,17 @@ impl Drop for Staged {
 }
 
 struct Engine {
-    whisper: WhisperState,
+    speech: Speech,
     diarizer: OfflineSpeakerDiarization,
     embedder: SpeakerEmbeddingExtractor,
     activity: VoiceActivityDetector,
-    /// The language of the meeting, kept across chunks and channels.
-    guard: Guard,
 }
 
-fn load() -> Result<Engine, &'static str> {
+fn load(mode: Option<&str>) -> Result<Engine, &'static str> {
     fn failed<E>(_: E) -> &'static str {
         "meetingsModelLoadFailed"
     }
-    let mut parameters = WhisperContextParameters::default();
-    parameters.flash_attn(true);
-    // The state keeps the context alive, and both are freed with the engine: ggml aborts a program that exits with a
-    // context still open.
-    let whisper = WhisperContext::new_with_params(fd_path(0), parameters).map_err(failed)?.create_state().map_err(failed)?;
+    let speech = Speech::load(mode).ok_or("meetingsModelLoadFailed")?;
 
     let (segmentation, embedding_file, activity_file) = (Staged::new(1).map_err(failed)?, Staged::new(2).map_err(failed)?, Staged::new(3).map_err(failed)?);
     let embedding = SpeakerEmbeddingExtractorConfig { model: Some(embedding_file.path()), num_threads: 2, debug: false, provider: Some("cpu".into()) };
@@ -166,7 +160,7 @@ fn load() -> Result<Engine, &'static str> {
         VAD_BUFFER_SECONDS,
     )
     .ok_or("meetingsModelLoadFailed")?;
-    Ok(Engine { whisper, diarizer, embedder, activity, guard: Guard::default() })
+    Ok(Engine { speech, diarizer, embedder, activity })
 }
 
 /// Marks that Whisper writes for what is not speech, in the brackets of `clean`.
@@ -195,11 +189,6 @@ fn clean(text: &str) -> String {
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// What Whisper heard in a chunk, decoded in `language`.
-fn decode(state: &mut WhisperState, language: &'static str, samples: &[f32], prompt: &str) -> Result<Vec<Phrase>, &'static str> {
-    decode_with(state, language, samples, false, prompt)
 }
 
 /// `quick` is the provisional reading of a phrase that is still being said: one segment, no timestamps, so the decoder
@@ -257,15 +246,82 @@ fn language_scores(state: &mut WhisperState, allowed: &[String], samples: &[f32]
         .collect()
 }
 
-/// Writes the chunk down in one language of the allowed set. The guard keeps the language of the meeting, so the model
-/// is never left to wander (a phrase in Russian) and never forced into the wrong language (it would translate).
-fn write_down(state: &mut WhisperState, guard: &mut Guard, language: Language, samples: &[f32], seconds: f32, prompt: &str) -> Result<Vec<Phrase>, &'static str> {
-    let allowed = language.allowed();
-    let scores = if allowed.len() > 1 { language_scores(state, &allowed, samples) } else { Vec::new() };
-    let chosen = guard.choose(&allowed, &scores, seconds).ok_or("meetingsTranscribeFailed")?;
-    let code = allowed.iter().find(|code| **code == chosen).ok_or("meetingsTranscribeFailed")?;
-    let code: &'static str = whisper_rs::get_lang_id(code).and_then(whisper_rs::get_lang_str).ok_or("meetingsTranscribeFailed")?;
-    decode(state, code, samples, prompt)
+struct Speech {
+    whisper: Option<WhisperState>,
+    cohere: Option<cohere::Model>,
+    /// The language of the meeting, kept across chunks and channels.
+    guard: Guard,
+}
+
+enum Transcript {
+    Whisper(Vec<Phrase>),
+    Cohere(cohere::Recognition, String),
+}
+
+impl Transcript {
+    fn phrases(self, samples: usize, duration: Option<u64>, turns: &[OfflineSpeakerDiarizationSegment]) -> Vec<Phrase> {
+        let speaker = |start, end| voice_of(turns, start, end);
+        match self {
+            Self::Whisper(mut phrases) => {
+                for phrase in &mut phrases {
+                    if let Some(duration) = duration {
+                        phrase.end_ms = phrase.end_ms.min(duration.max(phrase.start_ms));
+                    }
+                    phrase.voice = speaker(phrase.start_ms, phrase.end_ms);
+                }
+                phrases
+            }
+            Self::Cohere(recognition, language) => recognition.phrases(&language, samples, (VAD_MIN_SILENCE * 1000.0) as u64, speaker),
+        }
+    }
+}
+
+impl Speech {
+    fn load(mode: Option<&str>) -> Option<Self> {
+        let (cohere, whisper_file) = match mode {
+            None => (None, Some(0)),
+            Some(COHERE_MODE) => (Some(cohere::Model::load(FIRST_MODEL_FD, FIRST_MODEL_FD + 4, FIRST_MODEL_FD + 5)?), None),
+            Some(COHERE_WHISPER_MODE) => (Some(cohere::Model::load(FIRST_MODEL_FD, FIRST_MODEL_FD + 4, FIRST_MODEL_FD + 5)?), Some(6)),
+            _ => return None,
+        };
+        let whisper = match whisper_file {
+            Some(index) => {
+                let mut parameters = WhisperContextParameters::default();
+                parameters.flash_attn(true);
+                let context = WhisperContext::new_with_params(fd_path(index), parameters).ok()?;
+                Some(context.create_state().ok()?)
+            }
+            None => None,
+        };
+        Some(Self { whisper, cohere, guard: Guard::default() })
+    }
+
+    /// Use the same allowed language and hysteresis for both speech models. A provisional read never moves the guard.
+    fn recognize(&mut self, language: Language, samples: &[f32], seconds: f32, quick: bool, prompt: &str) -> Result<Transcript, &'static str> {
+        const FAILED: &str = "meetingsTranscribeFailed";
+        let allowed = language.allowed();
+        let current = self.guard.current().filter(|code| allowed.iter().any(|candidate| candidate == code));
+        let chosen = if let Some(code) = current.filter(|_| quick) {
+            code.to_owned()
+        } else {
+            let scores = if allowed.len() > 1 {
+                language_scores(self.whisper.as_mut().ok_or(FAILED)?, &allowed, samples)
+            } else {
+                Vec::new()
+            };
+            if quick {
+                scores.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(code, _)| code).or_else(|| allowed.first().cloned()).ok_or(FAILED)?
+            } else {
+                self.guard.choose(&allowed, &scores, seconds).ok_or(FAILED)?
+            }
+        };
+        if let Some((cohere, code)) = self.cohere.as_mut().zip(cohere::supported(&chosen)) {
+            let recognition = cohere.recognize(&code, samples, quick).ok_or(FAILED)?;
+            return Ok(Transcript::Cohere(recognition, chosen));
+        }
+        let code = whisper_rs::get_lang_id(&chosen).and_then(whisper_rs::get_lang_str).ok_or(FAILED)?;
+        decode_with(self.whisper.as_mut().ok_or(FAILED)?, code, samples, quick, prompt).map(Transcript::Whisper)
+    }
 }
 
 /// A provisional reading: the words of the audio so far, in the language of the meeting. It leaves the guard alone, so
@@ -276,19 +332,8 @@ fn provisional(engine: &mut Engine, language: Language, samples: Vec<f32>, promp
     if samples.len() < MIN_SAMPLES {
         samples.resize(MIN_SAMPLES, 0.0);
     }
-    let allowed = language.allowed();
-    let chosen = match engine.guard.current().filter(|current| allowed.iter().any(|code| code == current)) {
-        Some(current) => current.to_owned(),
-        None if allowed.len() == 1 => allowed[0].clone(),
-        None => language_scores(&mut engine.whisper, &allowed, &samples)
-            .into_iter()
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(code, _)| code)
-            .or_else(|| allowed.first().cloned())
-            .ok_or("meetingsTranscribeFailed")?,
-    };
-    let code: &'static str = whisper_rs::get_lang_id(&chosen).and_then(whisper_rs::get_lang_str).ok_or("meetingsTranscribeFailed")?;
-    let mut phrases = decode_with(&mut engine.whisper, code, &samples, true, prompt)?;
+    let transcript = engine.speech.recognize(language, &samples, 0.0, true, prompt)?;
+    let mut phrases = transcript.phrases(samples.len(), None, &[]);
     let offset_ms = offset as u64 * 1000 / u64::from(SAMPLE_RATE);
     for phrase in &mut phrases {
         phrase.start_ms += offset_ms;
@@ -320,7 +365,7 @@ fn voice_of(turns: &[OfflineSpeakerDiarizationSegment], start_ms: u64, end_ms: u
 }
 
 /// The speech of a chunk: from the first stretch that the VAD finds to the last, with a little around them, and everything
-/// between the stretches that is not speech silenced, so noise never reaches Whisper, which would write it as words.
+/// between the stretches that is not speech silenced, so noise does not reach the recognizer.
 /// Also where that part starts in the chunk, in samples. None when the chunk holds no speech.
 fn speech_only(activity: &VoiceActivityDetector, samples: &[f32]) -> Option<(Vec<f32>, usize)> {
     let spans = speech_spans(activity, samples);
@@ -390,31 +435,24 @@ fn enroll(engine: &Engine, samples: &[f32]) -> Option<Voice> {
 
 fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f32>, prompt: &str) -> Result<Heard, &'static str> {
     let Some((mut samples, offset)) = speech_only(&engine.activity, &samples) else { return Ok(Heard::default()) };
-    let seconds = samples.len() as u64 * 1000 / u64::from(SAMPLE_RATE);
+    let unpadded = samples.len();
+    let duration = unpadded as u64 * 1000 / u64::from(SAMPLE_RATE);
     let offset_ms = offset as u64 * 1000 / u64::from(SAMPLE_RATE);
     if samples.len() < MIN_SAMPLES {
         samples.resize(MIN_SAMPLES, 0.0);
     }
-    let Engine { whisper, diarizer, embedder, guard, .. } = engine;
-    let (phrases, separated) = thread::scope(|scope| {
-        // The voices run on the processor while Whisper runs on the GPU.
+    let Engine { speech, diarizer, embedder, .. } = engine;
+    let (transcript, separated) = thread::scope(|scope| {
+        // The voices run on the processor while the speech model runs on the GPU.
         let voices_job = scope.spawn(|| {
             let engine = EngineRef { diarizer, embedder };
             voices.then(|| separate(&engine, &samples))
         });
-        let phrases = write_down(whisper, guard, language, &samples, seconds as f32 / 1000.0, prompt);
-        (phrases, voices_job.join().unwrap_or(None))
+        let transcript = speech.recognize(language, &samples, duration as f32 / 1000.0, false, prompt);
+        (transcript, voices_job.join().unwrap_or(None))
     });
-    let mut phrases = phrases?;
-    for phrase in &mut phrases {
-        phrase.end_ms = phrase.end_ms.min(seconds.max(phrase.start_ms));
-    }
     let (turns, voices) = separated.unwrap_or_default();
-    if !turns.is_empty() {
-        for phrase in &mut phrases {
-            phrase.voice = voice_of(&turns, phrase.start_ms, phrase.end_ms);
-        }
-    }
+    let mut phrases = transcript?.phrases(unpadded, Some(duration), &turns);
     // The times so far count from the speech. The answer counts from the start of the chunk.
     for phrase in &mut phrases {
         phrase.start_ms += offset_ms;
@@ -508,10 +546,11 @@ fn faces_main(mut output: File, mut input: BufReader<io::StdinLock<'_>>) {
 fn main() {
     let mut output = take_output();
     let mut input = BufReader::new(io::stdin().lock());
-    if std::env::args().nth(1).as_deref() == Some("faces") {
+    let mode = std::env::args().nth(1);
+    if mode.as_deref() == Some("faces") {
         return faces_main(output, input);
     }
-    let mut engine = match load() {
+    let mut engine = match load(mode.as_deref()) {
         Ok(engine) => engine,
         Err(code) => {
             let _ = write_answer(&mut output, &Answer::Failed { code: code.into() });

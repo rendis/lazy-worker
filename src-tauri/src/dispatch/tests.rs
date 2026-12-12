@@ -234,6 +234,62 @@ fn every_registered_capability_is_needed_by_a_request_and_each_level_authorizes_
 }
 
 #[test]
+fn the_preview_only_changes_its_own_window() {
+    let open = request(json!({"command": "previewMeetingWindow"}));
+    assert_eq!(plan(&Route::Local, &open), Plan::Here);
+    assert_eq!(plan(&Route::Device(DEVICE.into()), &open), Plan::Refuse);
+    assert_eq!(plan(&Route::Floating, &open), Plan::Refuse);
+    let route = Route::of_window(meetings::floating::PREVIEW, |_| false).unwrap();
+    assert_eq!(route, Route::Preview);
+    assert_eq!(plan(&route, &open), Plan::Refuse);
+    assert_eq!(plan(&route, &Request::WindowReady), Plan::Here);
+    assert_eq!(plan(&route, &Request::HideMeetingWindow), Plan::Preview);
+    assert_eq!(plan(&route, &request(json!({"command": "setMeetingWindow", "args": {}}))), Plan::Preview);
+    for command in ["getMeetingsState", "getMeetingLive", "showMeetingWindow", "stopMeetingRecording", "getPreferences"] {
+        assert_eq!(plan(&route, &request(json!({"command": command}))), Plan::Refuse);
+    }
+}
+
+#[test]
+fn assigning_a_speaker_requires_the_local_main_window() {
+    let preferences = Preferences::default();
+    let full = Origin::Remote(Permissions { granted: Level::Full.granted(), ..Permissions::default() });
+    let command = |target: Value| json!({"command": "assignMeetingSpeaker", "args": {"meeting": "m1", "voice": "v1", "target": target}});
+    for target in [json!({"kind":"self"}), json!({"kind":"known","id":"0123456789abcdef"})] {
+        let assign = request(command(target));
+        assert_eq!(plan(&Route::Local, &assign), Plan::Here);
+        for route in [Route::Device(DEVICE.into()), Route::Floating, Route::Preview] {
+            assert_eq!(plan(&route, &assign), Plan::Refuse);
+        }
+        assert_eq!(authorize(full, &assign, &preferences), Err("localOnly"));
+        assert!(!assign.is_read());
+        assert!(!assign.runs_on_viewer());
+    }
+    for target in [json!({"kind":"self","id":"v1"}), json!({"kind":"known"}), json!({"kind":"name","name":"Tú"})] {
+        assert!(serde_json::from_value::<Request>(command(target)).is_err());
+    }
+}
+
+#[test]
+fn floating_edits_are_local_to_their_own_window() {
+    let origin = |level: Level| Origin::Remote(Permissions { granted: level.granted(), ..Permissions::default() });
+    let preferences = Preferences::default();
+    for command in [
+        Request::EditFloatingNotes { editing: true },
+        Request::SetFloatingOpacity { opacity: 80 },
+        Request::SaveFloatingNotes { id: "m1".into(), base: String::new(), notes: "a".into() },
+    ] {
+        assert_eq!(plan(&Route::Local, &command), Plan::Refuse);
+        assert_eq!(plan(&Route::Device(DEVICE.into()), &command), Plan::Refuse);
+        assert_eq!(plan(&Route::Floating, &command), Plan::Here);
+        let saves = matches!(command, Request::SaveFloatingNotes { .. });
+        assert_eq!(plan(&Route::Preview, &command), if saves { Plan::Refuse } else { Plan::Preview });
+        assert_eq!(authorize(origin(Level::Full), &command, &preferences), Err("localOnly"));
+        assert!(!command.is_read());
+    }
+}
+
+#[test]
 fn the_floating_window_sends_its_own_controls_and_nothing_else() {
     let local = Route::of_window("main", |_| false);
     assert_eq!(local, Ok(Route::Local));
@@ -244,6 +300,7 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
         json!({"command": "windowReady"}),
         json!({"command": "getMeetingsState"}),
         json!({"command": "getMeetingLive"}),
+        json!({"command": "retryMeetingTranscription", "args": {"id": "m1"}}),
         json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
         json!({"command": "stopMeetingRecording"}),
         json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
@@ -258,7 +315,9 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
     }
     // It starts no recording, reads no library, changes no setting, and shows no other window.
     for value in [
-        json!({"command": "startMeetingRecording"}),
+        json!({"command": "getMeetingSources"}),
+        json!({"command": "createMeetingNotes"}),
+        json!({"command": "startMeetingRecording", "args": {"source": "microphone"}}),
         json!({"command": "getMeeting", "args": {"id": "m1"}}),
         json!({"command": "listMeetings", "args": {"filter": {}}}),
         json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"notes": "x"}}}),
@@ -266,6 +325,7 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
         json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"resetSummary": true}}}),
         json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
         json!({"command": "showMeetingWindow"}),
+        json!({"command": "previewMeetingWindow"}),
         json!({"command": "getPreferences"}),
         json!({"command": "setToolActive", "args": {"tool": "meetings", "active": true}}),
         json!({"command": "unlockMeetings"}),
@@ -295,13 +355,17 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
     // Recording, the vault, settings, changes, and voices belong to the person here, also for Full control.
     let local = [
         json!({"command": "getMeetingsState"}),
-        json!({"command": "startMeetingRecording"}),
+        json!({"command": "getMeetingSources"}),
+        json!({"command": "createMeetingNotes"}),
+        json!({"command": "startMeetingRecording", "args": {"source": "microphone"}}),
         json!({"command": "stopMeetingRecording"}),
         json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
         // The live transcript and the floating window are the person's here: a remote window never shows them.
         json!({"command": "getMeetingLive"}),
+        json!({"command": "retryMeetingTranscription", "args": {"id": "m1"}}),
         json!({"command": "setMeetingWindow", "args": {"mode": "text", "size": "compact"}}),
         json!({"command": "showMeetingWindow"}),
+        json!({"command": "previewMeetingWindow"}),
         json!({"command": "hideMeetingWindow"}),
         json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
         json!({"command": "answerMeetingPrompt", "args": {"record": true}}),
@@ -366,7 +430,10 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
     assert_eq!(off.access(&preferences), Access::Capability(Capability::Tools));
     // Reads that change nothing are not logged.
     assert!(request(json!({"command": "getMeetingsState"})).is_read());
-    assert!(!request(json!({"command": "startMeetingRecording"})).is_read());
+    assert!(request(json!({"command": "getMeetingSources"})).is_read());
+    assert!(!request(json!({"command": "createMeetingNotes"})).is_read());
+    assert!(!request(json!({"command": "startMeetingRecording", "args": {"source": "microphone"}})).is_read());
+    assert!(serde_json::from_value::<Request>(json!({"command": "startMeetingRecording"})).is_err());
 }
 
 #[test]
@@ -697,6 +764,17 @@ fn only_the_language_questions_run_on_the_viewer() {
     ] {
         assert!(!request(value).runs_on_viewer());
     }
+}
+
+#[test]
+fn only_the_main_window_can_maximize_after_setup() {
+    let resize = request(json!({"command": "maximizeAfterSetup"}));
+    assert!(!resize.is_read());
+    assert_eq!(plan(&Route::Local, &resize), Plan::Here);
+    assert_eq!(plan(&Route::Floating, &resize), Plan::Refuse);
+    assert_eq!(plan(&Route::Device(DEVICE.into()), &resize), Plan::Refuse);
+    let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+    assert_eq!(allowed(all, &resize, &Preferences::default()), Err("localOnly"));
 }
 
 #[test]

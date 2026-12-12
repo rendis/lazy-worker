@@ -37,6 +37,9 @@ impl Task {
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     pub id: String,
+    pub favorite: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<bool>,
     pub title: String,
     /// Seconds since the Unix epoch.
     pub started_at: u64,
@@ -118,11 +121,15 @@ pub struct Filter {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Change {
+    pub favorite: Option<bool>,
+    pub cover: Option<bool>,
     pub title: Option<String>,
     pub folder: Option<String>,
     pub tags: Option<Vec<String>>,
     pub people: Option<Vec<String>>,
     pub notes: Option<String>,
+    /// Compare a live draft with its base inside the vault before replacing the notes.
+    pub expected_notes: Option<String>,
     /// The summary as the person edited it: rich text (Tiptap JSON). The model never replaces it. Empty goes back to the
     /// model's summary.
     pub summary_doc: Option<String>,
@@ -145,12 +152,15 @@ pub struct MarkLine {
 impl Change {
     /// What the floating window of a recording may change: the title it proposes, or a marked line, and nothing else.
     pub fn is_live(&self) -> bool {
-        let Self { title, folder, tags, people, notes, summary_doc, tasks, reset_summary, mark } = self;
+        let Self { title, favorite, cover, folder, tags, people, notes, expected_notes, summary_doc, tasks, reset_summary, mark } = self;
         (title.is_some() || mark.is_some())
+            && favorite.is_none()
+            && cover.is_none()
             && folder.is_none()
             && tags.is_none()
             && people.is_none()
             && notes.is_none()
+            && expected_notes.is_none()
             && summary_doc.is_none()
             && tasks.is_none()
             && !reset_summary
@@ -164,6 +174,7 @@ impl Change {
             && self.tags.as_ref().is_none_or(|tags| tags.len() <= 50 && tags.iter().all(|tag| !tag.is_empty() && line(tag)))
             && self.people.as_ref().is_none_or(|people| people.len() <= 50 && people.iter().all(|person| !person.is_empty() && line(person)))
             && self.notes.as_ref().is_none_or(|notes| notes.len() <= 1_000_000)
+            && self.expected_notes.as_ref().is_none_or(|base| self.notes.is_some() && base.len() <= 1_000_000)
             && self.summary_doc.as_ref().is_none_or(|doc| doc.len() <= 1_000_000)
             && self.tasks.as_ref().is_none_or(|tasks| tasks.len() <= 200 && tasks.iter().all(Task::valid))
             && self.mark.is_none_or(|mark| mark.segment > 0);
@@ -217,8 +228,10 @@ pub enum Fit {
 
 /// Whether each model that Meetings uses is on this device.
 #[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Models {
     pub transcription: ModelState,
+    pub cohere_nano: ModelState,
     pub voices: ModelState,
     pub local: ModelState,
     /// EmbeddingGemma: the meaning side of search.
@@ -233,6 +246,8 @@ pub struct Models {
 pub enum ModelKind {
     /// Whisper large-v3-turbo: the transcription, always on this device.
     Transcription,
+    /// Cohere Transcribe 2.0 Nano: optional transcription on this device.
+    CohereNano,
     /// The voice models: who speaks (segmentation and embedding) and when someone speaks (activity).
     Voices,
     /// Gemma 4 E4B: the engine on this device, or the fallback.

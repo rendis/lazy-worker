@@ -106,6 +106,9 @@ fn the_final_summary_cites_lines_that_exist_and_gives_the_meeting_its_title() {
     assert!(!summary.live);
     assert_eq!(summary.decisions[0].sources, vec![2], "99 names no line, and it is dropped");
     assert_eq!(summary.tasks[0].sources, vec![3]);
+    assert_eq!(summary.tasks[0].text, "yo envío el plan el diez");
+    assert_eq!((summary.tasks[0].owner.as_deref(), summary.tasks[0].due.as_deref()), (None, None));
+    assert!(read.item.tasks[0].owner.is_none() && read.item.tasks[0].due.is_none());
     assert!(summary.questions[0].unsourced && summary.questions[0].sources.is_empty());
     assert_eq!(summary.dropped_sources, 2);
     // The title is proposed from the content, never applied: the automatic one stays until the person accepts.
@@ -179,6 +182,12 @@ fn a_long_meeting_is_summarized_in_parts_and_the_parts_are_merged() {
     let f = fixture(move |parts| {
         let merging = parts.iter().any(|part| part.text.starts_with("You merge the summaries"));
         seen.lock().unwrap().push(merging);
+        if merging {
+            let data = parts.iter().find(|part| !part.trusted).unwrap();
+            // Both parts returned [1]. Only the first saw that line.
+            assert_eq!(data.text.matches(r#""sources":[1]"#).count(), 1);
+            assert_eq!(data.text.matches(r#""sources":[]"#).count(), 1);
+        }
         Ok(if merging { r#"{"title": "Todo", "decisions": [{"text": "d", "sources": [1, 3, 500]}]}"#.into() } else { r#"{"decisions": [{"text": "parte", "sources": [1]}]}"#.into() })
     });
     f.rig.settings.lock().unwrap().summary.engine = Choice::Local;
@@ -448,4 +457,45 @@ fn the_words_of_the_person_reach_the_formatting_as_context_and_an_empty_list_cha
     // The same prompt as before the words existed: the rules end at 5, and the lines follow the instructions.
     assert_eq!(prompt::format(&[], &["[1] You: hola".into()], &[]).parts.len(), 5);
     assert_eq!(prompt::format(&[], &["[1] You: hola".into()], &["Laura".into()]).parts.len(), 8);
+}
+
+#[test]
+fn model_unavailability_waits_for_the_writer_and_partial_speech_requires_explicit_summary() {
+    let f = fixture(|_| panic!("an incomplete meeting cannot trigger a final summary"));
+    let id = meeting(&f, &transcript());
+    for state in ["loading", "unavailable", "incomplete"] {
+        f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state });
+    }
+    wait_for(&f, |events| events.iter().any(|event| matches!(event, Event::State { pass: "final", state: "failed", code: Some("meetingIncomplete"), .. })));
+    assert!(f.vault.read(&id).unwrap().summary.is_none());
+}
+
+#[test]
+fn a_task_uses_its_own_line_and_only_explicit_fields() {
+    let lines = [
+        segment(1, "v1", "Laura va a enviar el plan este viernes."),
+        segment(2, "v2", "Joaquín puede hacer la reserva el sábado"),
+        segment(3, "v3", "Ana revisa los costes el viernes. Mariana revisará el anexo"),
+    ];
+    let known = lines.iter().map(|line| line.id).collect();
+    let output = r#"{"tasks":[
+        {"text":"Enviar el plan", "owner":"Laura", "due":"este viernes", "sources":[2,1]},
+        {"text":"Hacer la reserva", "owner":"Laura", "due":"2026-12-12", "sources":[2]},
+        {"text":"revisará el anexo", "owner":"Ana", "due":"viernes", "sources":[3]},
+        {"text":"Transferir dinero", "owner":"Laura", "due":"este viernes", "sources":[1]},
+        {"text":"Laura cambiará precios", "owner":"Laura", "due":"este viernes", "sources":[1]},
+        {"text":"Enviar el plan", "owner":"Laura", "due":"este viernes", "sources":[99]},
+        {"text":"Confirmar la reserva", "owner":"Laura", "due":"este viernes", "sources":[3,2]}
+    ]}"#;
+    let mut summary = prompt::parse(output, &known, true, 0).unwrap();
+    summary.ground_tasks(|id| lines.iter().find(|line| line.id == id));
+    assert_eq!(summary.tasks.len(), 4);
+    assert_eq!(summary.tasks[0].sources, [1]);
+    assert_eq!(summary.tasks[3].sources, [2]);
+    assert_eq!(summary.tasks[3].text, lines[1].text);
+    assert_eq!(summary.tasks[0].owner.as_deref(), Some("Laura"));
+    assert_eq!(summary.tasks[0].due.as_deref(), Some("este viernes"));
+    for draft in &summary.tasks[1..] {
+        assert!(draft.owner.is_none() && draft.due.is_none());
+    }
 }

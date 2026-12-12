@@ -3,7 +3,8 @@
 //! is kept, a reading with too little speech is not kept, the vault stays open, and deleting removes it.
 
 use super::*;
-use crate::platform::{fake, Heard, InputDevice, ModelFiles, Phrase, Voice};
+use crate::meetings::settings::TranscriptionEngine;
+use crate::platform::{fake, Heard, InputDevice, ModelFiles, Phrase, SpeechFiles, Voice};
 use std::{fs::File, path::PathBuf};
 
 struct Folder(PathBuf);
@@ -15,7 +16,7 @@ impl Drop for Folder {
 }
 
 fn null_files() -> Files {
-    Arc::new(|| Ok(ModelFiles { speech: File::open("/dev/null").unwrap(), voice_segmentation: File::open("/dev/null").unwrap(), voice_embedding: File::open("/dev/null").unwrap(), voice_activity: File::open("/dev/null").unwrap() }))
+    Arc::new(|_, _| Ok(ModelFiles { speech: SpeechFiles::Whisper(File::open("/dev/null").unwrap()), voice_segmentation: File::open("/dev/null").unwrap(), voice_embedding: File::open("/dev/null").unwrap(), voice_activity: File::open("/dev/null").unwrap() }))
 }
 
 struct Fixture {
@@ -63,13 +64,13 @@ fn fixture_with(seconds: usize, speech_ms: u64, access: MicrophoneAccess, first:
         embedding[3] = 1.0;
         Heard { phrases: vec![], voices: vec![Voice { id: 0, speech_ms, embedding }] }
     }));
-    let enrollment = Enrollment::new(audio.clone(), transcriber.clone(), vault.clone(), null_files());
+    let enrollment = Enrollment::new(audio.clone(), transcriber.clone(), vault.clone(), null_files(), Microphone::default());
     Fixture { enrollment, vault, transcriber, audio, activity, _folder: folder }
 }
 
 impl Fixture {
     fn open(&self, device: &str) {
-        self.enrollment.open(device.into(), Language::Es).unwrap();
+        self.enrollment.open(device.into(), Language::Es, TranscriptionEngine::Whisper).unwrap();
     }
 
     fn play(&self) {
@@ -291,9 +292,9 @@ fn an_input_connects_until_it_gives_sound_and_one_that_gives_none_says_so() {
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();
     let transcriber = Arc::new(fake::Transcriber::answering(|_, _, _| Heard { phrases: vec![], voices: vec![] }));
-    let mut enrollment = Enrollment::new(audio.clone(), transcriber, vault, null_files());
+    let mut enrollment = Enrollment::new(audio.clone(), transcriber, vault, null_files(), Microphone::default());
     Arc::get_mut(&mut enrollment).unwrap().first_audio_wait = Duration::ZERO;
-    enrollment.open("iphone".into(), Language::Es).unwrap();
+    enrollment.open("iphone".into(), Language::Es, TranscriptionEngine::Whisper).unwrap();
     let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
     let mut seen = Vec::new();
     while std::time::Instant::now() < bound {
@@ -328,4 +329,19 @@ fn the_vault_stays_open_while_the_window_listens_and_the_input_stays_open_while_
     assert_eq!(f.audio.commands.all(), vec![Command::Capture(Source::Microphone(Some("iphone".into()))), Command::Stop]);
     f.vault.tick(true, crate::meetings::settings::Relock::Idle10);
     assert!(f.vault.state().locked);
+}
+
+#[test]
+fn enrollment_and_recording_take_the_same_exclusive_microphone() {
+    let f = fixture(2, 20_000, MicrophoneAccess::Allowed);
+    let guard = f.enrollment.microphone.acquire().unwrap();
+    assert_eq!(f.enrollment.open("mic".into(), Language::Es, TranscriptionEngine::Whisper).unwrap_err(), crate::meetings::recorder::BUSY);
+    assert!(f.audio.commands.all().is_empty());
+    drop(guard);
+    f.open("mic");
+    f.until("ready");
+    assert!(f.enrollment.microphone.acquire().is_err());
+    f.enrollment.close();
+    f.until("idle");
+    assert!(f.enrollment.microphone.acquire().is_ok());
 }

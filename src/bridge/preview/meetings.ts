@@ -9,14 +9,24 @@ import { previewMeetingReason, previewStatus } from "./awake";
 import { previewQuery } from "./base";
 import { previewGate } from "./gate";
 import { type Language, messages } from "../../i18n/messages";
-import { savePreview } from "./preferences";
+import { loadPreviewPreferences, savePreview } from "./preferences";
+import type { MeetingSource } from "../meeting-types";
+import type { MeetingSpeakerTarget } from "../desktop";
+import { sampleSegments, sampleSummary, sampleVoices } from "../meeting-sample";
+import { speechModels } from "../meeting-asr";
 
 /** The sample device has not been asked for the microphone with `?first-use`. */
 let previewMicrophone: MeetingsState["microphone"] = previewQuery.has("first-use") ? "notAsked" : "allowed";
 /** Whether the preview made a recovery phrase. It lasts until the page reloads. */
 let previewRecovery = false;
 /** When the preview started a recording, if one runs. It lasts until the page reloads. */
-let previewRecording: number | undefined;
+type Sample = {
+  startedAt: number; pausedAt?: number; id: string; source: string; interrupted: boolean; partial: boolean;
+  screens: boolean; names: boolean; resumeMs: number; voices: MeetingVoices;
+};
+let previewRecording: Sample | undefined;
+const elapsed = (recording: Sample) => (recording.pausedAt ?? Date.now()) - recording.startedAt;
+let nextMeeting = 32768;
 /** The plans of a sample device: ChatGPT signs in four seconds after the code shows, and Copilot needs the app that is not registered. */
 const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: false };
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
@@ -32,6 +42,7 @@ const previewModelsMissing = previewQuery.get("meetings") === "models-missing";
 const previewMemory = Number(previewQuery.get("memory") ?? 64);
 const previewFit: MeetingsModelState["fit"] = previewMemory < 16 ? "short" : previewMemory < 24 ? "compact" : "full";
 const previewModels: Record<MeetingModelKind, PreviewModel> = {
+  cohereNano: { name: "Cohere Transcribe 2.0 Nano", bytes: 915_603_715, seconds: previewModelsMissing ? 24 : 3, ready: previewModelsReady, moved: 0, running: undefined },
   transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: undefined },
   voices: { name: "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD", bytes: 55_732_265, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: undefined },
   local: { name: "Gemma 4 E4B", bytes: previewFit === "full" ? 8_031_237_344 : 4_590_807_392, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
@@ -58,7 +69,7 @@ function previewModelStop(kind: MeetingModelKind, keep: boolean): void {
 /** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting. */
 let previewMeetings: PreviewLibrary | undefined;
 /** The voices that the sample device knows from earlier meetings. */
-const previewKnownVoices = sampleKnownVoices.map(voice => ({ ...voice }));
+const previewKnownVoices = sampleKnownVoices;
 /** The sample device's own voice and glossary, and when the sample reading began (it takes six seconds, not thirty). */
 /** The sample reading takes this long (a real one takes 30 s). */
 /** How fast the sample person reads, in words a second. */
@@ -102,12 +113,21 @@ export async function getMeetingsState(): Promise<MeetingsState> {
   const reason = previewMeetingReason();
   return {
     supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
-    recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
+    recording: previewRecording === undefined ? null : {
+      id: previewRecording.id, seconds: Math.floor(elapsed(previewRecording) / 1000), paused: previewRecording.pausedAt !== undefined,
+      warning: previewRecording.interrupted ? "meetingIncomplete" : null,
+      app: sourceApp(previewRecording.source), microphoneOnly: previewRecording.source === "microphone",
+      partial: previewRecording.partial,
+      transcriptionInterrupted: previewRecording.interrupted,
+      firstLossMs: previewRecording.partial ? 0 : null,
+      sample: { screens: previewRecording.screens, names: previewRecording.names, resumeMs: previewRecording.resumeMs, voices: structuredClone(previewRecording.voices) },
+    },
     vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false, biometrics: true },
     summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- decisions: what the people agreed or settled.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them.\n- questions: what stayed open.\n- keyPoints: the facts and arguments that matter.",
     // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
     models: {
       transcription: previewModel("transcription"),
+      cohereNano: previewModel("cohereNano"),
       voices: previewModel("voices"),
       local: { ...previewModel("local"), fit: previewFit },
       embedding: previewModel("embedding"),
@@ -127,14 +147,86 @@ export async function askMeetingMicrophone(): Promise<MeetingsState["microphone"
   return previewMicrophone;
 }
 
-export async function startMeetingRecording(): Promise<void> {
+export async function getMeetingSources(): Promise<MeetingSource[]> {
+  const teams = { key: "teams", name: "Teams", browser: false, shares: true };
+  if (previewQuery.has("no-sources")) return [];
+  if (previewQuery.has("audio-only-app")) return [{ key: "slack", name: "Slack", browser: false, shares: false }];
+  if (previewQuery.has("browser-source")) return [{ key: "chrome", name: "Chrome", browser: true, shares: true }];
+  if (previewQuery.has("multiple-sources")) return [teams, { key: "zoom", name: "Zoom", browser: false, shares: true }];
+  return [teams];
+}
+
+const sourceApp = (source: string): string | null => source === "microphone" || source === "everything" ? null : source;
+
+function makeMeeting(app: string | null): MeetingDocument {
+  const id = (++nextMeeting).toString(16).padStart(16, "0");
+  return {
+    id, title: "", titleAuto: true, startedAt: Math.floor(Date.now() / 1000), seconds: 0, app, folder: null,
+    tags: [], people: [], waiting: false, unnamed: 0, tasks: [], summaryOnly: false, segments: [], summary: null,
+    summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], marked: [], voices: sampleVoices(false, false),
+  };
+}
+
+export async function createMeetingNotes(): Promise<string> {
+  previewGate("createMeetingNotes");
+  const meeting = makeMeeting(null);
+  previewLibraryOpen().meetings.unshift(meeting);
+  return meeting.id;
+}
+
+export async function startMeetingRecording(source: string): Promise<void> {
   previewGate("startMeetingRecording");
-  previewRecording = Date.now();
+  if (previewRecording) throw "meetingsBusy";
+  const call = (await getMeetingSources()).find(entry => entry.key === source);
+  if (sourceApp(source) && !call) throw "meetingSourceUnavailable";
+  if ([...speechModels(loadPreviewPreferences().meetings), "voices" as const].some(kind => previewModel(kind).status !== "ready")) {
+    throw "meetingsModelsMissing";
+  }
+  const meeting = makeMeeting(sourceApp(source));
+  previewLibraryOpen().meetings.unshift(meeting);
+  const interrupted = previewQuery.has("interrupted");
+  const prefs = loadPreviewPreferences().meetings;
+  const names = !!call?.shares && prefs.proposeNames;
+  meeting.voices = sampleVoices(previewQuery.has("names"), names);
+  previewRecording = {
+    startedAt: Date.now(), id: meeting.id, source, interrupted, partial: interrupted || previewQuery.has("partial"),
+    screens: !!call?.shares && prefs.sharedScreens, names, resumeMs: 0, voices: meeting.voices,
+  };
+}
+
+export async function pauseMeetingRecording(paused: boolean): Promise<void> {
+  previewGate("pauseMeetingRecording");
+  if (!previewRecording) throw "meetingNoRecording";
+  if (paused) previewRecording.pausedAt ??= Date.now();
+  else if (previewRecording.pausedAt !== undefined) {
+    previewRecording.startedAt += Date.now() - previewRecording.pausedAt;
+    delete previewRecording.pausedAt;
+  }
 }
 
 export async function stopMeetingRecording(): Promise<void> {
   previewGate("stopMeetingRecording");
+  if (!previewRecording) return;
+  const active = previewRecording;
+  const meeting = previewLibraryOpen().meetings.find(item => item.id === active.id);
   previewRecording = undefined;
+  if (!meeting) return;
+  const seconds = Math.floor(elapsed(active) / 1000);
+  meeting.seconds = seconds;
+  const resume = active.resumeMs;
+  meeting.segments = active.interrupted ? [] : sampleSegments(seconds).filter(line => line.startMs >= resume);
+  for (const line of meeting.segments) {
+    if (line.speaker) line.speaker = meeting.voices.merged[line.speaker] ?? line.speaker;
+  }
+  meeting.summary = active.partial ? null : sampleSummary(seconds);
+  if (meeting.summary) meeting.summary.live = false;
+  if (active.partial) meeting.losses = [{ startMs: 0, endMs: Math.max(100, resume || seconds * 1000), reason: "model" }];
+}
+
+export async function retryMeetingTranscription(id: string): Promise<void> {
+  if (!previewRecording || previewRecording.id !== id || !previewRecording.interrupted) throw "meetingNoRecording";
+  previewRecording.interrupted = false;
+  previewRecording.resumeMs = elapsed(previewRecording);
 }
 
 export async function downloadMeetingModel(model: MeetingModelKind): Promise<void> {
@@ -243,6 +335,10 @@ export async function searchMeetings(query: string, filter: MeetingFilter = {}):
 
 export async function updateMeeting(id: string, change: MeetingChange): Promise<void> {
   previewGate("updateMeeting");
+  // Keep the live draft pending until the meeting ends, so recovery can be exercised in the library.
+  if (previewQuery.has("notes-failure") && change.notes !== undefined && (previewRecording?.id === id || previewQuery.get("notes-failure") === "persistent")) {
+    throw "vaultFailed";
+  }
   previewLibraryOpen().update(id, change);
 }
 
@@ -390,6 +486,11 @@ export async function saveMeetingGlossary(words: string[]): Promise<string[]> {
 export async function nameMeetingSpeaker(meeting: string, voice: string, name: string): Promise<MeetingVoices> {
   previewGate("nameMeetingSpeaker");
   return previewLibraryOpen().name(meeting, voice, name);
+}
+
+export async function assignMeetingSpeaker(meeting: string, voice: string, target: MeetingSpeakerTarget): Promise<MeetingVoices> {
+  previewGate("assignMeetingSpeaker");
+  return previewLibraryOpen().assign(meeting, voice, target);
 }
 
 export async function rejectMeetingName(meeting: string, voice: string): Promise<MeetingVoices> {

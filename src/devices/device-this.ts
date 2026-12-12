@@ -189,6 +189,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       root,
       update(data: DevicesOverview["thisDevice"]): void {
         const remote = data.remoteAccess;
+        const isolated = data.socket.error === "previewControlDisabled";
         const off = remote.remoteLogin === "off";
         const noUser = remote.userAllowed === false;
         const needsTurnOn = off || noUser || remote.passwordLogin !== "blocked";
@@ -206,10 +207,13 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
         // Remote Login that macOS already has on, without our protection, needs protecting, not turning on.
         const unprotected = needsTurnOn && remote.remoteLogin === "on";
+        const exposed = unprotected && remote.passwordLogin === "allowed";
+        accessNote.toggleAttribute("data-urgent", exposed);
+        enable.toggleAttribute("data-urgent", exposed);
         fadeText(enableLabel, t(outdated ? (ctx.enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
           : unprotected ? (ctx.enabling ? "remoteAccessProtecting" : "remoteAccessProtect")
           : ctx.enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
-        setHidden(enableTip, !needsTurnOn && !outdated);
+        setHidden(enableTip, isolated || (!needsTurnOn && !outdated));
         setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : unprotected ? "remoteAccessProtectTip" : "remoteAccessEnableTip"));
         // Protecting or updating keeps it on, so its icon is the shield of Access; turning on is power.
         // The icon library swaps each `<i>` for an `<svg>` that keeps its `data-lucide`, so read it from the button.
@@ -226,7 +230,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         if (afterCut && (off || data.controllers.length > 0)) afterCut = false;
         setHidden(cutNote, !afterCut);
         setHidden(sharing.root, !(off || noUser || afterCut));
-        const canAllow = remote.remoteLogin === "on";
+        const canAllow = !isolated && remote.remoteLogin === "on";
         if (ctx.confirming === "passwords" && !canAllow) ctx.confirming = undefined;
         only([passwords.root, passwordConfirm],
           canAllow && ctx.confirming === "passwords" ? [passwordConfirm] : canAllow ? [passwords.root] : []);
@@ -241,7 +245,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         setTip(screenInfo, t("screenSharingHelp"));
         setAttribute(screenInfo, "aria-label", t("screenSharingHelp"));
         fadeText(screenEnableLabel, t(ctx.enablingScreen ? "screenSharingEnabling" : "screenSharingEnable"));
-        setHidden(screenEnable, !screenOff);
+        setHidden(screenEnable, isolated || !screenOff);
         if (screenEnable.disabled !== ctx.enablingScreen) screenEnable.disabled = ctx.enablingScreen;
         screenEnable.toggleAttribute("data-attention", !ctx.enablingScreen);
         screenEnable.setAttribute("aria-busy", String(ctx.enablingScreen));

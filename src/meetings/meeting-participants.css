@@ -1,0 +1,24 @@
+.meeting-participants.access-action.outline {
+  flex: none; padding-inline: 7px; border-color: transparent; color: var(--secondary); gap: 6px;
+}
+.meeting-participants.access-action.outline:is(:hover, [aria-expanded="true"]) { background: var(--glass); color: var(--text); }
+.meeting-participants-count { font-variant-numeric: tabular-nums; }
+.meeting-participants-panel.popover {
+  z-index: 6; width: min(356px, calc(100% - 16px)); display: flex; flex-direction: column;
+  color: var(--text); text-align: start; font-size: var(--text-m); line-height: 1.4; white-space: normal;
+}
+.participant-top { display: flex; flex: none; align-items: center; gap: 5px; padding: 5px 8px 5px 13px; border-bottom: 1px solid var(--hairline); }
+.participant-top strong { flex: 1; }
+.participant-body { min-height: 0; padding: 6px; overflow: hidden auto; overscroll-behavior: contain; }
+.participant-body .participant-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px; width: 100%; border-radius: var(--radius-m);
+  color: var(--text); text-align: start; text-decoration: none; font-size: var(--text-m);
+}
+button.participant-row:hover { background: var(--glass); }
+.participant-row > .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); }
+.participant-description { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 3px 9px; align-items: center; min-width: 0; flex: 1; }
+.participant-dot { width: 8px; height: 8px; border-radius: 50%; }
+.participant-row .participant-description > :not(.participant-dot) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.participant-description > span:last-child { grid-column: 2; font-size: var(--text-s); font-weight: 400; color: var(--secondary); }
+.participant-body > .participant-description { padding: 7px 8px; overflow-wrap: anywhere; }
+.participant-body > .setting-note { display: block; margin: 7px 8px; }

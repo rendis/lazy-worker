@@ -2,34 +2,24 @@ import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import {
-  ago, appName, clock, followEnd, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording, drawLevel
+  ago, appName, clock, followEnd, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording
 } from "./meeting-live";
 import { tabset } from "../ui/tabs";
 import { actionButton, iconButton, suggestionBar } from "../ui/ui";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { desktop } from "../bridge/desktop";
+import { meetingParticipants } from "./meeting-participants";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
-import { only, setHidden } from "../ui/motion";
+import { fadeText, only, setHidden } from "../ui/motion";
 
-/**
- * The live view of the panel (storytelling section 6): the transcript on the left, the running summary on the right
- * and the person's notes as its other tab, and a divider to drag between them. The panes fill the height of the area
- * by layout (a flex column, no measured height), so nothing here needs the page to scroll: each pane scrolls inside itself.
- * The recording capsule (time, pause, Mark, floating window) is not in this view: the Meetings header carries it on its
- * title line, and the meeting's title and source line replace the view's title and description there. It shows in the Reuniones tab while a meeting
- * runs ("En curso"), and it never exists in a window that controls another device: a remote window gets no live text
- * (`getMeetingLive` is Local-only).
- *
- * The text of the meeting lives in `LiveModel`. The notes are the person's own text: they are saved to the vault a
- * moment after the person stops typing, and not anywhere else. Only the position of the divider is kept in the
- * browser's storage, as a number.
- */
+/** The current recording has one document with personal notes above the live text and summary. */
 type Host = {
   translate(key: Message): string;
   language(): Language;
   refreshIcons(): void;
   /** The recording state of this device, read again by the tool when it ends or starts. */
   recordingChanged(): void;
+  notesChanged?(): void;
   fail(error: unknown): void;
   /** What the preview reads as the recording (the browser preview has no app). */
   previewRecording?: () => Promise<LiveRecording | null>;
@@ -37,24 +27,17 @@ type Host = {
   headline?(words: { title: string; source: string } | null): void;
 };
 
-const SPLIT_KEY = "lazy-worker-live-split";
-/** The transcript takes this share of the width at first, and at least and at most this much when the person drags. */
-const SPLIT = { start: 0.56, least: 0.3, most: 0.75 };
 const NOTES_DELAY = 1200;
 const POLL_MS = 2000;
 
-function savedSplit(): number {
-  try {
-    const value = Number(localStorage.getItem(SPLIT_KEY));
-    return value >= SPLIT.least && value <= SPLIT.most ? value : SPLIT.start;
-  } catch {
-    return SPLIT.start;
-  }
-}
-
 const HINT_KEY = "lazy-worker.meetings.nameHintSeen";
 
-export function mountLiveView(host: Host, bridge: Bridge = createBridge({ recording: host.previewRecording })) {
+export function mountLiveView(host: Host, bridge: Bridge = createBridge({
+  recording: host.previewRecording,
+  readNotes: async id => (await desktop.getMeeting(id)).notes,
+  writeTitle: (id, title) => desktop.updateMeeting(id, { title }),
+  pause: paused => desktop.pauseMeetingRecording(paused),
+})) {
   const t = host.translate;
   const { bind, track, retranslate: retranslateWords } = labels(t);
   const model = new LiveModel();
@@ -70,25 +53,28 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   let poller = 0;
   let unsubscribe: (() => void) | undefined;
   let notesTimer = 0;
-  let notesDirty = false;
+  let notesMeeting: string | undefined;
+  let notesBase = "";
+  let visibility = 0;
+  type Draft = { fromFloating?: boolean; base: string; value: string; label: string; error?: "save" | "conflict"; write?: Promise<boolean>; copied?: string };
+  const drafts = new Map<string, Draft>();
+  let retryPending = false;
 
   // --- The capsule -------------------------------------------------------------------------------------------------
 
   const dot = h("span", { class: "live-dot", "aria-hidden": "true" });
   const timer = h("time", { class: "live-time" });
-  const title = h("span", { class: "live-title", role: "status" }, dot, timer);
+  const recordState = h("strong");
+  const title = h("span", { class: "live-title" }, dot, recordState, timer);
+  const source = h("span", { class: "meeting-live-source" }, icon("mic"), h("span"));
 
-  // Pause and resume are universal icons: an icon button with a tip that follows the state.
-  const pauseControl = iconButton({ icon: "pause", label: t("livePause"), class: "live-pause" });
-  const pauseButton = pauseControl.button;
-  pauseButton.append(icon("play"));
-  const pauseTip = pauseControl.root;
+  const pauseWords = h("span", {}, t("livePause"));
+  const pauseButton = actionButton({ icon: "pause", label: pauseWords, class: "live-pause meeting-live-pause" });
+  pauseButton.prepend(icon("play"));
   pauseButton.addEventListener("click", () => {
-    (async () => {
-      await bridge.pause(!model.recording?.paused);
-      await poll();
-    })().catch((error: unknown) => host.fail(error));
+    void bridge.pause(!model.recording?.paused).then(poll).catch(host.fail);
   });
+  const stop = actionButton({ icon: "square", label: bind(h("span"), "liveStop"), tone: "danger", class: "meeting-live-stop" });
   const windowControl = iconButton({ icon: "picture-in-picture-2", label: t("liveShowWindow"), class: "live-window-button" });
   track(() => windowControl.setLabel(t("liveShowWindow")));
   windowControl.button.addEventListener("click", () => {
@@ -96,7 +82,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   });
   const windowTip = windowControl.root;
   windowTip.dataset.tipText = "liveShowWindow";
-  const capsule = h("div", { class: "live-capsule", hidden: true }, title, h("span", { class: "live-actions" }, pauseTip, windowTip));
+  const capsule = h("div", { class: "meeting-live-controls" }, title, source,
+    h("span", { class: "live-actions" }, pauseButton, stop, windowTip));
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, });
@@ -146,7 +133,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   // "To the newest": shown while the person reads back, so new lines never pull them down.
   const endControl = iconButton({ icon: "arrow-down", label: t("liveToEnd"), class: "live-end" });
   track(() => endControl.setLabel(t("liveToEnd")));
-  const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 44 }, () => h("span"))), h("span", {}));
+  const listening = h("p", { class: "live-listening", role: "status" });
   // A warning that has a place to go: System Settings, where the person allows the microphone or the audio of the meeting.
   const audioSettings = actionButton({ icon: "external-link", label: "", class: "live-audio-settings", attributes: { hidden: true } });
   bind(audioSettings.querySelector("span")!, "meetingsAudioSettings");
@@ -182,8 +169,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     rememberHint();
     nameHint.set(false);
   });
-  const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
-    h("div", { class: "live-pane-head" }, bind(h("h2", { id: "live-transcript-title" }), "liveTranscript"), original.root), nameHint.root, h("div", { class: "live-scroll-wrap" }, scroll, endControl.button), h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
+  const left = bind(h("section", { class: "live-pane" },
+    nameHint.root, h("div", { class: "live-scroll-wrap" }, scroll, endControl.button), h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root)), "liveTranscript", "aria-label");
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
@@ -203,75 +190,89 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   bind(notes, "liveNotesPlaceholder", "placeholder");
   bind(notes, "liveNotes", "aria-label");
   const notesState = h("span", { class: "live-notes-state", role: "status" });
+  notes.disabled = true;
   notes.addEventListener("input", () => {
-    notesDirty = true;
+    const id = notesMeeting;
+    if (!id) return;
+    const recording = model.recording;
+    const label = meetingTitle({ title: recording?.title ?? "", titleAuto: !recording?.title, app: recording?.app ?? null }, t);
+    stageNotes(id, notesBase, notes.value, label);
+    const draft = drafts.get(id);
+    if (draft) draft.fromFloating = false;
     setText(notesState, "");
     window.clearTimeout(notesTimer);
-    notesTimer = window.setTimeout(() => void flushNotes().catch((error: unknown) => host.fail(error)), NOTES_DELAY);
+    notesTimer = window.setTimeout(() => void writeDraft(id), NOTES_DELAY);
   });
-  notes.addEventListener("blur", () => void flushNotes().catch((error: unknown) => host.fail(error)));
-  // Summary and notes share the right column as two tabs, so the notes are always one press away and never under the page's fold.
+  notes.addEventListener("blur", () => void flushNotes());
   const summaryPanel = h("div", { class: "live-tab live-tab-summary" }, progress.root, h("div", { class: "live-scroll live-summary-scroll" }, summaryBody));
-  const notesPanel = h("div", { class: "live-tab live-tab-notes" }, notes, notesState);
-  const rightTabs = tabset({
-    id: "live", label: t("liveSummaryLive"), labelKey: "liveSummaryLive", translate: t, natural: false, className: "live-tabs", initial: "summary",
+  const notesPanel = h("section", { class: "meeting-live-notes" }, h("div", { class: "meeting-live-notes-head" },
+    bind(h("h3"), "meetingLiveNotesTitle"), notesState), notes);
+  const tabs = tabset({
+    id: "meeting-live-text", label: t("liveInProgress"), labelKey: "liveInProgress", translate: t, natural: true, className: "meeting-line-tabs",
     tabs: [
-      { id: "summary", title: "liveTabSummary", panel: summaryPanel, icon: "list-checks" },
-      { id: "notes", title: "liveTabNotes", panel: notesPanel, icon: "notebook-pen" },
+      { id: "transcript", title: "liveTranscript", panel: left, icon: "audio-lines" },
+      { id: "summary", title: "liveTabSummary", panel: summaryPanel, icon: "align-left" },
     ],
     onSelect: id => {
       setHidden(refreshTip, id !== "summary");
       setHidden(age, id !== "summary");
-      if (id === "notes") window.setTimeout(() => notes.focus({ preventScroll: true }), 320);
+      setHidden(original.root, id !== "transcript");
     },
   });
-  const right = h("section", { class: "live-pane live-pane-right" },
-    h("div", { class: "live-heading-row" }, rightTabs.bar, age, refreshTip),
-    rightTabs.panels);
-  bind(right, "liveSummaryLive", "aria-label");
+  tabs.bar.toggleAttribute("data-fit", true);
+  setHidden(refreshTip, true);
+  setHidden(age, true);
 
-  const divider = h("div", { class: "live-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0" });
-  bind(divider, "liveDivider", "aria-label");
-  const panes = h("div", { class: "live-panes" }, left, divider, right);
-  const root = h("div", { class: "live", hidden: true }, suggestBox.root, panes);
-  bind(root, "liveInProgress", "aria-label");
-
-  let split = savedSplit();
-  const place = (value: number, keep = false) => {
-    split = Math.min(SPLIT.most, Math.max(SPLIT.least, value));
-    panes.style.setProperty("--split", `${(split * 100).toFixed(2)}%`);
-    setAttribute(divider, "aria-valuenow", String(Math.round(split * 100)));
-    if (keep) {
-      try {
-        localStorage.setItem(SPLIT_KEY, String(split));
-      } catch {
-        // The divider only goes back to its first place next time.
-      }
+  const retry = actionButton({ label: bind(h("span"), "meetingLiveRetry"), onClick: () => {
+    if (!model.recording || retryPending) return;
+    retryPending = true;
+    retry.disabled = true;
+    void desktop.retryMeetingTranscription(model.recording.id).then(() => poll()).catch(host.fail).finally(() => {
+      retryPending = false;
+      render();
+    });
+  } });
+  const gapTitle = h("strong");
+  const gap = collapse(h("div", { class: "meeting-live-gap" },
+    h("div", { role: "status" }, gapTitle, bind(h("span"), "meetingLiveInterruptionNote")), retry));
+  const partialText = h("p", { class: "setting-note meeting-live-partial", role: "status" });
+  const partial = collapse(partialText);
+  const titleInput = bind(h("input", { class: "meeting-live-title-input", maxlength: "300", autocomplete: "off", spellcheck: "true" }), "liveTitleEdit", "aria-label");
+  const meetingHeading = h("h2", { class: "meeting-page-title" }, titleInput);
+  let lastTitle = "";
+  titleInput.addEventListener("blur", () => {
+    const meeting = model.meeting;
+    const value = titleInput.value.replace(/\s+/g, " ").trim();
+    if (!meeting || !value || value === lastTitle) {
+      titleInput.value = lastTitle;
+      return;
     }
-  };
-  place(split);
-  divider.addEventListener("pointerdown", event => {
-    divider.setPointerCapture(event.pointerId);
-    divider.dataset.dragging = "";
-    const box = panes.getBoundingClientRect();
-    const move = (at: PointerEvent) => place((at.clientX - box.left) / box.width);
-    const end = () => {
-      divider.removeEventListener("pointermove", move);
-      divider.removeEventListener("pointerup", end);
-      divider.removeEventListener("pointercancel", end);
-      delete divider.dataset.dragging;
-      place(split, true);
-    };
-    divider.addEventListener("pointermove", move);
-    divider.addEventListener("pointerup", end);
-    divider.addEventListener("pointercancel", end);
+    const before = lastTitle;
+    lastTitle = value;
+    titleInput.value = value;
+    titleInput.disabled = true;
+    void bridge.setTitle(meeting, value).then(poll).catch((error: unknown) => {
+      lastTitle = before;
+      titleInput.value = before;
+      host.fail(error);
+    }).finally(() => { titleInput.disabled = false; });
   });
-  divider.addEventListener("keydown", event => {
-    const step = event.key === "ArrowLeft" ? -0.03 : event.key === "ArrowRight" ? 0.03 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    place(split + step, true);
+  titleInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      titleInput.blur();
+    } else if (event.key === "Escape") {
+      event.stopPropagation();
+      titleInput.value = lastTitle;
+      titleInput.blur();
+    }
   });
+  const root = h("div", { class: "live meeting-paper-scroll", hidden: true },
+    h("div", { class: "meeting-paper meeting-live-paper" }, meetingHeading, capsule, suggestBox.root, gap.root, partial.root,
+      notesPanel, h("div", { class: "live-heading-row" }, tabs.bar, original.root, age, refreshTip), tabs.panels));
+  bind(root, "liveInProgress", "aria-label");
+  const participants = meetingParticipants(host, root);
+  refreshTip.after(participants.root);
 
   // The list follows the newest turn unless the person scrolls back; then it stays, and "to the newest" brings them back.
   const follow = followEnd(scroll, transcript, endControl.button);
@@ -293,14 +294,26 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     if (!shown) return;
     const recording = model.recording;
     setText(timer, clock(seconds()));
-    // The header says which meeting this is and what it listens to; the capsule says it runs.
-    host.headline?.({
-      // The title is the vault's: one the person accepted or typed, else the recorder's "program and time".
-      title: meetingTitle({ title: recording?.title ?? "", titleAuto: !recording?.title, app: recording?.app ?? null }, t),
-      source: [appName(recording?.app) ?? t("liveFollowingAll"), recording?.input ? fill(t("liveMicrophone"), { name: recording.input }) : ""].filter(Boolean).join(" · "),
-    });
+    const name = meetingTitle({ title: recording?.title ?? "", titleAuto: !recording?.title, app: recording?.app ?? null }, t);
+    const sourceName = recording?.microphoneOnly ? t("meetingPrepMicSource")
+      : appName(recording?.app) ? fill(t("meetingPrepAppSource"), { name: appName(recording?.app)! }) : t("meetingPrepAllSource");
+    const input = recording?.input ? fill(t("liveMicrophone"), { name: recording.input }) : "";
+    const sourceText = [sourceName, input].filter(Boolean).join(" · ");
+    if (document.activeElement !== titleInput && !titleInput.disabled) {
+      lastTitle = name;
+      if (titleInput.value !== name) titleInput.value = name;
+    }
+    setText(source.lastElementChild as HTMLElement, sourceText);
+    setAttribute(source, "title", sourceText);
+    fadeText(recordState, t(recording?.paused ? "livePausedListening" : model.transcription === "unavailable" ? "meetingLiveInterruptedShort" : "meetingLiveRecording"));
+    host.headline?.({ title: name, source: sourceText });
     root.dataset.paused = String(!!recording?.paused);
     original.draw();
+    const id = model.meeting;
+    participants.draw(id && recording ? {
+      meeting: id, turns: model.settledTurns, voices: model.voiceState,
+      applied: next => model.voicesEvent({ kind: "voices", meeting: id, voices: next }),
+    } : null);
     drawTranscript(model.turns, {
       translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks, model.marked), onMark: markLine, proposals: model.proposals,
       onVoice: (turn, head) => {
@@ -308,7 +321,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
         if (!voice || !model.meeting) return;
         rememberHint();
         voices.open(head, {
-          meeting: model.meeting, voice, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
+          meeting: model.meeting, voice, voiceState: model.voiceState, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
           proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.settledTurns, voice),
           applied: next => model.voicesEvent({ kind: "voices", meeting: model.meeting!, voices: next }),
         });
@@ -323,13 +336,12 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     const states: Record<string, Message> = { loading: "liveStateLoading", behind: "liveStateBehind", unavailable: "liveStateUnavailable" };
     // A warning of the recording (a closed lid with the built-in microphone) says so where the person is looking.
     const code = recording?.warning;
-    const note = paused ? t("livePausedListening")
+    const note = model.transcription === "unavailable" ? "" : paused ? t("livePausedListening")
       : code && code in messages.en ? t(code as Message)
-      : model.transcription && states[model.transcription] ? t(states[model.transcription])
-      : recording ? [recording.app ? fill(t(recording.browser ? "liveFollowingBrowser" : "liveFollowing"), { app: recording.app }) : t("liveFollowingAll"),
-          recording.input ? fill(t("liveMicrophone"), { name: recording.input }) : ""].filter(Boolean).join(" · ")
-      : t("liveListening");
-    setText(listening.lastElementChild as HTMLElement, note);
+      : model.transcription && model.transcription !== "incomplete" && states[model.transcription] ? t(states[model.transcription])
+      : model.turns.length ? "" : t("liveListening");
+    setText(listening, note);
+    setHidden(listening, note === "");
     audioPane = code === "meetingsMicrophoneDenied" ? "microphone" : "audio";
     setHidden(audioSettings, (code !== "meetingsAudioSilent" && code !== "meetingsMicrophoneDenied") || paused);
     // The screen watcher: why shared screens and names are read, or not. Nothing but the state and a program's name.
@@ -344,7 +356,13 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     suggestBox.set(suggestion !== null);
     only([suggestText, suggestAccept, suggestEdit, suggestInput, suggestSave],
       editingTitle ? [suggestInput, suggestSave] : [suggestText, suggestAccept, suggestEdit]);
-    listening.dataset.paused = String(paused || model.transcription === "unavailable");
+    const first = recording?.firstLossMs;
+    const affected = first == null ? null : { time: clock(first / 1000) };
+    setText(gapTitle, affected ? fill(t("meetingLiveMissingSince"), affected) : t("meetingLiveInterrupted"));
+    setText(partialText, affected ? fill(t("meetingLiveMissingAt"), affected) : t("meetingLivePartialNote"));
+    gap.set(model.transcription === "unavailable");
+    retry.disabled = retryPending || !recording;
+    partial.set((!!recording?.partial || model.transcription === "incomplete") && model.transcription !== "unavailable");
     const working = model.working.running || model.working.final;
     refresh.disabled = working || !model.meeting;
     refresh.dataset.busy = String(working);
@@ -353,10 +371,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     // A narrow pane cuts the words with an ellipsis; the whole text is the tip.
     setAttribute(age, "title", age.textContent ?? "");
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) host.refreshIcons();
-    const pauseWords = t(paused ? "liveResume" : "livePause");
+    fadeText(pauseWords, t(paused ? "liveResume" : "livePause"));
     pauseButton.dataset.paused = String(paused);
-    pauseControl.setLabel(pauseWords);
     pauseButton.disabled = !recording;
+    stop.disabled = !recording;
   }
 
   /** Marks a line as important, or no longer: it shows at once, and goes back when the vault refuses. */
@@ -371,32 +389,118 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     });
   }
 
-  /** Saves the notes to the vault, when the person changed them. */
-  async function flushNotes(): Promise<void> {
+  function stageNotes(id: string, base: string, value: string, label: string): void {
+    const draft = drafts.get(id);
+    if (draft) {
+      if (draft.base === value && !draft.write) {
+        drafts.delete(id);
+        host.notesChanged?.();
+      } else draft.value = value;
+    } else if (base !== value) drafts.set(id, { base, value, label });
+  }
+
+  // The main window stays mounted when the live view is hidden. Never replace an independent local draft.
+  void desktop.onFloatingNotes(({ id, base, notes: value, error }) => {
+    const draft = drafts.get(id);
+    if (draft && !draft.fromFloating) return;
+    if (error) {
+      drafts.set(id, { base, value, label: t("meetingNotesTitle"), error: error === "meetingNotesConflict" ? "conflict" : "save", fromFloating: true });
+    } else if (draft) drafts.delete(id);
+    if (notesMeeting === id) {
+      notesBase = error ? base : value;
+      notes.value = value;
+      fadeText(notesState, t(error ? "meetingNotesUnsaved" : "liveNotesSaved"));
+    }
+    host.notesChanged?.();
+  });
+
+  function writeDraft(id: string): Promise<boolean> {
+    const draft = drafts.get(id);
+    if (!draft) return Promise.resolve(true);
+    if (draft.write) return draft.write;
+    const write = async (): Promise<boolean> => {
+      try {
+        while (drafts.get(id) === draft) {
+          const value = draft.value;
+          await desktop.updateMeeting(id, { notes: value, expectedNotes: draft.base });
+          if (drafts.get(id) !== draft) return false;
+          draft.base = value;
+          if (notesMeeting === id) notesBase = value;
+          if (draft.value === value) {
+            drafts.delete(id);
+            if (notesMeeting === id) setText(notesState, t("liveNotesSaved"));
+            return true;
+          }
+        }
+        return false;
+      } catch (error) {
+        if (drafts.get(id) === draft) {
+          draft.error = error === "meetingNotesConflict" ? "conflict" : "save";
+          if (draft.error === "save") host.fail(error);
+        }
+        return false;
+      } finally {
+        draft.write = undefined;
+        if (notesMeeting === id && draft.error && drafts.get(id) === draft) setText(notesState, t("meetingNotesUnsaved"));
+        host.notesChanged?.();
+      }
+    };
+    draft.write = write();
+    return draft.write;
+  }
+
+  function flushNotes(): Promise<boolean> {
     window.clearTimeout(notesTimer);
-    if (!notesDirty || !model.meeting) return;
-    notesDirty = false;
-    await bridge.saveNotes(model.meeting, notes.value);
-    setText(notesState, t("liveNotesSaved"));
+    return notesMeeting ? writeDraft(notesMeeting) : Promise.resolve(true);
+  }
+
+  function detachNotes(): void {
+    void flushNotes();
+    notesMeeting = undefined;
+    notesBase = "";
+    notes.value = "";
+    notes.disabled = true;
+    setText(notesState, "");
   }
 
   async function poll(): Promise<void> {
+    const version = visibility;
     const before = model.recording?.id ?? null;
     const recording = await bridge.recording();
+    if (version !== visibility || !shown) return;
+    const id = recording?.id ?? null;
+    if (id !== before) {
+      detachNotes();
+      if (recording) {
+        end();
+        await begin(++visibility);
+      }
+      host.recordingChanged();
+      if (recording) return;
+    }
     readAt = Date.now();
     model.setRecording(recording);
-    if ((recording?.id ?? null) !== before) host.recordingChanged();
-    if (!recording) await flushNotes().catch(() => {});
     render();
   }
 
-  async function begin(): Promise<void> {
+  async function begin(version: number): Promise<void> {
     const state = await bridge.live();
+    if (version !== visibility || !shown) return;
+    end();
+    retryPending = false;
     model.load(state);
     readAt = Date.now();
-    if (!notesDirty) notes.value = state.notes;
-    unsubscribe = await bridge.subscribe({
-      transcript: event => model.transcript(event),
+    notesMeeting = state.recording?.id;
+    const draft = notesMeeting ? drafts.get(notesMeeting) : undefined;
+    notesBase = draft?.base ?? state.notes;
+    notes.value = draft?.value ?? state.notes;
+    notes.disabled = !notesMeeting;
+    setText(notesState, draft?.error ? t("meetingNotesUnsaved") : "");
+    const stopListening = await bridge.subscribe({
+      transcript: event => {
+        if (event.kind === "state" && event.state !== "loading") retryPending = false;
+        model.transcript(event);
+      },
       summary: event => {
         model.summaryEvent(event);
         // A new summary may carry a new title proposal: read it now, not at the next poll.
@@ -405,18 +509,21 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       window: () => {},
       picture: event => model.pictureEvent(event),
       voices: event => model.voicesEvent(event),
-      // The waveform follows what the recording hears.
-      level: level => drawLevel(listening.firstElementChild as HTMLElement, level),
     });
+    if (version !== visibility || !shown) {
+      stopListening();
+      return;
+    }
+    unsubscribe = stopListening;
     render();
     follow.reset();
-    window.clearInterval(poller);
     poller = window.setInterval(() => {
       poll().catch(() => {});
     }, POLL_MS);
   }
 
   function end(): void {
+    participants.draw(null);
     window.clearInterval(poller);
     unsubscribe?.();
     unsubscribe = undefined;
@@ -429,20 +536,42 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
 
   return {
     root,
-    /** The recording capsule, which the Meetings header carries on its title line while a recording shows. */
-    capsule,
+    stop,
+    saveNotes: flushNotes,
+    stageNotes,
+    writeDraft,
+    pendingNotes: (id: string) => drafts.has(id),
+    /** A manual lock can proceed once each draft was saved or explicitly copied. */
+    async saveAllNotes(): Promise<boolean> {
+      await Promise.all([...drafts.keys()].map(writeDraft));
+      return [...drafts.values()].every(draft => draft.value === draft.copied);
+    },
+    copiedDraft(id: string, value: string): void {
+      const draft = drafts.get(id);
+      if (draft?.value === value) draft.copied = value;
+    },
+    noteDrafts: () => [...drafts].flatMap(([id, draft]) => draft.error ? [{ id, label: draft.label, error: draft.error }] : []),
+    noteDraft: (id: string) => drafts.get(id)?.value,
+    forgetNotes(): void {
+      drafts.clear();
+      visibility += 1;
+      end();
+      detachNotes();
+      model.notes = "";
+      host.notesChanged?.();
+    },
     /** Shows the live view while a recording runs, and reads its lines. It stops listening when the recording is over. */
     async show(on: boolean): Promise<void> {
       if (on === shown) return;
       shown = on;
+      const version = ++visibility;
       setHidden(root, !on);
-      setHidden(capsule, !on);
       if (on) {
-        await begin();
-        host.refreshIcons();
+        await begin(version);
+        if (version === visibility) host.refreshIcons();
       } else {
         host.headline?.(null);
-        await flushNotes().catch(() => {});
+        detachNotes();
         end();
       }
     },
@@ -452,7 +581,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     },
     retranslate(): void {
       retranslateWords();
-      rightTabs.retranslate();
+      tabs.retranslate();
       render();
     },
   };

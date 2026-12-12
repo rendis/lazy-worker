@@ -52,6 +52,10 @@ pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES];
 #[serde(default, rename_all = "camelCase")]
 pub struct Meta {
     pub title: String,
+    /// A sidebar shortcut, kept behind the same lock as the meeting itself.
+    pub favorite: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<bool>,
     /// Seconds since the Unix epoch.
     pub started_at: u64,
     pub seconds: u64,
@@ -62,8 +66,12 @@ pub struct Meta {
     pub people: Vec<String>,
     /// Something waits for the person, such as voices without a name.
     pub waiting: bool,
+    /// A writer owns this meeting until it seals the last segments and loss ranges.
+    pub transcribing: bool,
     /// The transcript, the pictures, and the voiceprints of this meeting are gone. Only the summary stays.
     pub summary_only: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub losses: Vec<crate::meetings::capture::losses::Loss>,
     /// The title is the one the recorder made (program and date). The summary only proposes one made from the content
     /// (`suggested_title`); the person accepts it or types another.
     pub title_auto: bool,
@@ -84,6 +92,8 @@ impl Meta {
     pub fn item(&self, id: String) -> Item {
         Item {
             id,
+            favorite: self.favorite,
+            cover: self.cover,
             title: self.title.clone(),
             started_at: self.started_at,
             seconds: self.seconds,
@@ -156,6 +166,8 @@ pub struct Voices {
     pub names: BTreeMap<String, String>,
     /// The voices whose name came from a known voice, not from a yes of the person. The view says so.
     pub known: BTreeMap<String, String>,
+    /// A library identity deliberately chosen by the person. Only the vault keeps this link.
+    pub assigned: BTreeMap<String, String>,
     /// Names (as vote keys) that the person said no to for a voice.
     pub rejected: BTreeMap<String, Vec<String>>,
     /// A voice that the person made one with another: it speaks as the other from then on.
@@ -164,6 +176,12 @@ pub struct Voices {
 }
 
 impl Voices {
+    /// Only names accepted or typed here constrain the models. A cross-meeting match is provisional.
+    pub fn confirmed(&self, voice: &str) -> bool {
+        let voice = self.resolve(voice);
+        voice == crate::meetings::transcribe::YOU || (self.names.contains_key(voice) && !self.known.contains_key(voice))
+    }
+
     /// The voice that `voice` speaks as: itself, or the one it was merged into.
     pub fn resolve<'a>(&'a self, voice: &'a str) -> &'a str {
         let mut at = voice;
@@ -184,6 +202,8 @@ impl Voices {
 pub struct VoicesView {
     pub names: BTreeMap<String, String>,
     pub known: Vec<String>,
+    /// Meeting-local aliases let an open transcript update the lines it already has.
+    pub merged: BTreeMap<String, String>,
     pub proposals: BTreeMap<String, Proposal>,
 }
 
@@ -192,6 +212,7 @@ impl Voices {
         VoicesView {
             names: self.names.clone(),
             known: self.known.keys().cloned().collect(),
+            merged: self.merged.clone(),
             proposals: self.proposals.iter().filter(|(voice, _)| !self.names.contains_key(*voice) && !self.merged.contains_key(*voice)).map(|(voice, proposal)| (voice.clone(), proposal.clone())).collect(),
         }
     }
@@ -212,7 +233,10 @@ pub struct Voiceprint {
 pub struct Meeting {
     #[serde(flatten)]
     pub item: Item,
+    pub transcribing: bool,
     pub summary_only: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub losses: Vec<crate::meetings::capture::losses::Loss>,
     pub segments: Vec<Segment>,
     /// The formatted text of phrases, by segment id, in the order of the ids. A view shows it in place of the real text
     /// and keeps the real text for the sources of the summary.

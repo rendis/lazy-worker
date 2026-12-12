@@ -47,6 +47,10 @@ pub const MAX_IMAGE_PIXELS: usize = 1_300_000;
 /// model, the voice embedding model and the voice activity model: descriptors 3, 4, 5 and 6.
 pub const FIRST_MODEL_FD: i32 = 3;
 pub const MODEL_FILES: usize = 4;
+/// Cohere mode uses descriptors 3–6 for its weights and the voices, then 7–8 for the tokenizers.
+/// With Whisper language detection, descriptor 9 holds Whisper.
+pub const COHERE_MODE: &str = "cohere-nano";
+pub const COHERE_WHISPER_MODE: &str = "cohere-nano-with-whisper";
 
 /// The languages that a meeting may be in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

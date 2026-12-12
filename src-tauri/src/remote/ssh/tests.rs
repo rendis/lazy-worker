@@ -2324,7 +2324,8 @@ fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
     for spent in [token.clone(), "0".repeat(32)] {
         let mut again = Terminal::start(&program, &rig.home, &spent);
         assert_eq!(again.exit_code(), Some(1));
-        assert!(again.text().contains("works once"), "{}", again.text());
+        // The process can exit before the thread reading its last line has appended it.
+        again.wait_for("works once");
     }
     // This test is not our program: a fresh token is refused to it.
     let fresh = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();

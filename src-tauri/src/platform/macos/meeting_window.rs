@@ -1,6 +1,6 @@
 //! The macOS adapter of `FloatingWindow`. All calls run on the main thread.
 //!
-//! - It never takes focus: the window cannot become key (tao's `focusable(false)` of the builder) and it is an
+//! - It takes focus only during deliberate note editing. The builder uses `focusable(false)` and the window is an
 //!   `NSPanel` with the non-activating style, so a click on it does not bring Lazy Worker forward. Apple defines that
 //!   style for a panel only, and the system reads it when the window is made, so the window changes its class to
 //!   `MeetingPanel` (a subclass of `NSPanel`) before the style is set: the way `tauri-nspanel` does it.
@@ -22,6 +22,7 @@ use objc2::{
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSPanel, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
+use std::collections::HashMap;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
 
 /// How long a change of shape glides, in seconds. `RESHAPE_MS` in `src/meetings/floating.ts` waits as long.
@@ -33,7 +34,7 @@ fn reduced_motion() -> bool {
 }
 
 define_class!(
-    // SAFETY: a panel that never becomes key or main; AppKit's main-thread model is kept. Its one field repeats the
+    // SAFETY: a panel that becomes key only to edit notes and never becomes main; AppKit's main-thread model is kept. Its one field repeats the
     // field of tao's window class, so both have the instance size that `object_setClass` needs.
     #[unsafe(super(NSPanel, NSWindow, objc2_app_kit::NSResponder, objc2::runtime::NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -44,7 +45,8 @@ define_class!(
     impl MeetingPanel {
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_become_key(&self) -> bool {
-            false
+            // Only the explicit Notes action clears this flag. Other clicks must leave the call focused.
+            !self.becomesKeyOnlyIfNeeded()
         }
 
         #[unsafe(method(canBecomeMainWindow))]
@@ -105,12 +107,12 @@ pub fn with_native(window: &tauri::WebviewWindow, run: impl FnOnce(Native) + Sen
 }
 
 pub fn adapter() -> Arc<dyn FloatingWindow> {
-    Arc::new(Appkit { original: Mutex::new(None) })
+    Arc::new(Appkit { original: Mutex::default() })
 }
 
-/// The window that became a panel (its address) and the class it had.
+/// A recording may still show its farewell while the preview opens. Keep each original class by window.
 struct Appkit {
-    original: Mutex<Option<(usize, usize)>>,
+    original: Mutex<HashMap<usize, usize>>,
 }
 
 impl FloatingWindow for Appkit {
@@ -126,8 +128,47 @@ impl FloatingWindow for Appkit {
                 // Orders the window to the front without making it key and without activating the app.
                 window.orderFrontRegardless();
             } else {
+                if let Some(panel) = window.downcast_ref::<MeetingPanel>() {
+                    panel.setBecomesKeyOnlyIfNeeded(true);
+                }
                 window.orderOut(None);
             }
+            Ok(())
+        }))
+    }
+
+    fn edit_notes(&self, native: Native, editing: bool) -> Result<(), Code> {
+        guarded(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: as in `dress`. A window that could not become a panel must never activate the app.
+            let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
+            let panel = window.downcast_ref::<MeetingPanel>().ok_or(FAILED)?;
+            if editing {
+                if !panel.isVisible() {
+                    return Err(FAILED);
+                }
+                let web = unsafe { native.view.cast::<NSView>().as_ref() }.ok_or(FAILED)?;
+                panel.setBecomesKeyOnlyIfNeeded(false);
+                panel.makeKeyWindow();
+                if panel.isKeyWindow() && panel.makeFirstResponder(Some(web)) {
+                    return Ok(());
+                }
+            }
+            panel.setBecomesKeyOnlyIfNeeded(true);
+            if panel.isVisible() && panel.isKeyWindow() {
+                // Let AppKit return keyboard input to the previous window in one display pass. The
+                // resignKeyWindow callback is for AppKit itself to send.
+                panel.orderOut(None);
+                panel.orderFrontRegardless();
+            }
+            if editing { Err(FAILED) } else { Ok(()) }
+        }))
+    }
+
+    fn set_opacity(&self, native: Native, opacity: u8) -> Result<(), Code> {
+        guarded(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: as in `dress`.
+            let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
+            window.setAlphaValue(f64::from(opacity) / 100.0);
             Ok(())
         }))
     }
@@ -169,8 +210,8 @@ impl FloatingWindow for Appkit {
         guarded(std::panic::AssertUnwindSafe(|| {
             // SAFETY: as in `dress`.
             let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
-            let original = self.original.lock().unwrap().take();
-            if let Some((_, class)) = original.filter(|(address, _)| *address == native.window as usize) {
+            let original = self.original.lock().unwrap().remove(&(native.window as usize));
+            if let Some(class) = original {
                 // SAFETY: `class` came from `into_panel` for this window, which is alive.
                 unsafe { out_of_panel(window, &*(class as *const AnyClass)) };
             }
@@ -190,7 +231,7 @@ impl Appkit {
             let original = into_panel(window);
             let panel = original.is_some();
             if let Some(class) = original {
-                *self.original.lock().unwrap() = Some((native.window as usize, class as *const AnyClass as usize));
+                self.original.lock().unwrap().insert(native.window as usize, class as *const AnyClass as usize);
             }
             window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
             window.setCollectionBehavior(
@@ -273,6 +314,14 @@ mod tests {
             let original = into_panel(&window).expect("the sizes match");
             assert_eq!(original, NSWindow::class());
             assert_eq!(AnyObject::class(window.as_ref()), MeetingPanel::class());
+            let panel = window.downcast_ref::<MeetingPanel>().unwrap();
+            panel.setBecomesKeyOnlyIfNeeded(true);
+            assert!(!panel.canBecomeKeyWindow());
+            panel.setBecomesKeyOnlyIfNeeded(false);
+            assert!(panel.canBecomeKeyWindow());
+            assert!(!panel.canBecomeMainWindow());
+            panel.setBecomesKeyOnlyIfNeeded(true);
+            assert!(!panel.canBecomeKeyWindow());
             out_of_panel(&window, original);
             assert_eq!(AnyObject::class(window.as_ref()), NSWindow::class());
             assert!(!window.isReleasedWhenClosed());

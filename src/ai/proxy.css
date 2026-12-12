@@ -1,25 +1,38 @@
-/* Apps de IA (src/proxy.ts, src/providers.ts). One layer of glass: the apps are cards that share the width of the view,
-   what a person shares is one card of rows parted by hairlines, and nothing sits in a box inside another box. */
-
-/* The two tabs: one strip under the header, with no line and no note beside it. The header says what each tab is for. */
-.proxy-role { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-block-end: var(--space-m); }
-
-/* ---- Open my apps: one card for each app, in as many columns as fit ------------------------------------------------ */
-/* `--proxy-columns` comes from `balance` in src/proxy.ts, so a row is never left with one card on its own. */
-.proxy-apps { grid-template-columns: var(--proxy-columns, repeat(auto-fit, minmax(270px, 1fr))); justify-content: stretch; margin-top: 0; }
-.tool-catalog > .proxy-app-card {
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    "name name"
-    "sub sub"
-    "chip chip"
-    "status actions";
-  gap: 4px 10px;
-  padding: 16px 16px 14px;
+/* Keep each app's connection beside its name. The route picker and Open are independent of the row's settings. */
+[data-module-view="proxy"] .tab-panel h2 {
+  margin: 28px 0 8px;
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -.025em;
 }
+.proxy-providers-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.proxy-apps { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 10px; }
+.proxy-app-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, .7fr) minmax(145px, max-content);
+  grid-template-areas: "name chip actions" "status chip actions";
+  gap: 2px 20px;
+  align-items: center;
+  min-height: 70px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--hairline);
+  transition: background-color var(--motion-fast) ease;
+}
+.proxy-app-card:hover { background: var(--track); }
 .proxy-app-card .tool-name { grid-area: name; }
-.proxy-card-sub { white-space: nowrap; }
-.proxy-card-sub { grid-area: sub; margin: -2px 0 8px 28px; color: var(--secondary); font-size: var(--text-xs); }
+.proxy-card .tool-name strong, #proxy-shared-devices strong { font-size: 15px; font-weight: 480; }
+.proxy-app-card .tool-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#proxy-shared-devices .text-link {
+  font-weight: 460;
+  color: var(--secondary);
+  text-decoration: none;
+}
+#proxy-shared-devices .text-link:hover { color: var(--accent); }
+.proxy-card-actions .access-action[data-action="open"] { font-weight: 500; color: var(--accent); border-color: transparent; background: transparent; box-shadow: none; }
+.proxy-card-actions .access-action[data-action="open"]:hover:enabled { background: var(--choice-wash); }
+.proxy-card-actions .access-action[data-action="open"] .lucide-play { display: none; }
+.proxy-app-card .proxy-card-status-tip { margin-inline-start: 28px; min-height: 1.35em; }
 .route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
 .route-chip-tip { display: block; }
 /* Where it goes: a line of text with its dot and a chevron, not a box. */
@@ -33,10 +46,10 @@
   border: 0;
   border-radius: var(--radius-s);
   background: transparent;
-  color: var(--text);
   font: inherit;
   font-size: var(--text-s);
-  font-weight: 560;
+  font-weight: 460;
+  color: var(--secondary);
 }
 .route-chip:hover:enabled .route-chip-text, .route-chip[aria-expanded="true"] .route-chip-text { text-decoration: underline; text-underline-offset: 3px; }
 .route-chip:disabled { color: var(--secondary); }
@@ -45,8 +58,8 @@
 .route-chip-dot[data-state="warning"] { background: var(--pending-color); }
 .route-chip-text { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .route-chip > .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
-/* One line of the card says what keeps it from opening, or how it opens. It keeps two lines of room, so every card has one height. */
-.proxy-card-status-tip { grid-area: status; position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 2.7em; pointer-events: none; }
+/* A warning may wrap to two lines. The full message stays in its tip. */
+.proxy-card-status-tip { grid-area: status; position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; pointer-events: none; }
 .proxy-card-status-tip[data-tip] { z-index: 3; pointer-events: auto; }
 .proxy-card-status-tip[data-tip]::after { right: auto; left: 0; }
 .proxy-app-card:has(.proxy-card-status-tip:is(:hover, :focus-visible)) { z-index: 4; }
@@ -79,7 +92,7 @@
 .proxy-empty-actions { display: flex; flex: none; gap: var(--space-s); }
 @media (max-width: 900px) { .proxy-empty-banner { flex-wrap: wrap; } }
 
-/* ---- Share: one card of rows ---------------------------------------------------------------------------------------- */
+/* Shared internet and individual providers use the same control columns. */
 .proxy-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; margin: 0 4px var(--space-s); }
 .proxy-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .proxy-legend .lucide { flex: none; width: 14px; height: 14px; }
@@ -87,35 +100,29 @@
   --catalog-power-size: 34px;
   position: relative;
   display: grid;
-  border: 1px solid var(--glass-edge);
-  border-radius: var(--radius-xl);
-  background: var(--paper), var(--glass);
-  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
+  grid-template-columns: minmax(0, 1fr);
 }
 /* Each row: its name, what it says, how long it has been on, Quick start, and power, always in the same columns. */
 .proxy-rows > .tool-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(0, 1.7fr) var(--session-width, 9ch) 44px var(--catalog-power-size, 34px);
-  grid-template-areas: "name status timer include power";
+  grid-template-columns: minmax(0, 1fr) var(--session-width, 9ch) 44px var(--catalog-power-size);
+  grid-template-areas: "name timer include power" "status timer include power";
   align-items: center;
-  gap: var(--space-m) 14px;
-  padding: 14px 22px;
+  gap: 4px 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--hairline);
   transition: background-color var(--motion-fast) ease;
 }
-.proxy-rows > .tool-row:first-child { border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
-.proxy-rows > .tool-row:last-child { border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
-.proxy-rows > .tool-row:only-child { border-radius: var(--radius-xl); }
-.proxy-rows > .tool-row + .tool-row { border-top: 1px solid var(--hairline); }
 .proxy-rows > .tool-row:hover { background: var(--track); }
 .proxy-rows .tool-name { grid-area: name; font-size: var(--text-l); }
 .proxy-rows .tool-name .lucide, .proxy-rows .tool-name .brand-icon { flex: none; }
-.proxy-rows .proxy-card-line { grid-area: status; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.proxy-rows .proxy-card-line { grid-area: status; margin-inline-start: 28px; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .proxy-rows .proxy-card-about { white-space: normal; }
 .proxy-rows .provider-card-note { flex-basis: auto; max-width: 100%; }
-.proxy-rows .catalog-switch { grid-area: include; justify-self: start; }
+.proxy-rows .catalog-switch { grid-area: include; justify-self: end; }
 .proxy-rows .catalog-power, .proxy-rows .provider-power { grid-area: power; justify-self: end; }
-.proxy-rows > .session-timer { grid-area: timer; justify-self: end; }
+.proxy-rows .session-timer { grid-area: timer; justify-self: end; }
 .proxy-built-in { z-index: 2; flex: none; }
 .proxy-built-in[data-tip]::after { left: -4px; right: auto; }
 /* The plan of a provider, beside its name: gray text, with its full name in the tip. */
@@ -181,7 +188,8 @@
 .proxy-log-head[hidden] { display: none; }
 .proxy-log-window { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 
-.provider-empty { margin: var(--space-m) 4px 0; }
+.provider-empty { margin: var(--space-m) 0 0; }
+#proxy-providers:has(#proxy-provider-rows:empty) > .setting-note { display: none; }
 
 /* A bolt at the end of the card's second line: the app is marked for Quick start. It fades in and out and keeps its room. */
 .proxy-card-quick {
@@ -209,7 +217,6 @@
 .proxy-app-card .tool-name .brand-icon { color: var(--secondary); transition: color var(--selection-duration) ease; }
 .proxy-app-card[data-running] .tool-name .brand-icon { color: var(--text); }
 .proxy-app-card[data-running] .tool-name .brand-icon[data-brand="claude"] { color: var(--brand-claude); }
-.proxy-app-card[data-running] { border-color: color-mix(in srgb, var(--running-border) 55%, var(--glass-edge)); }
 .proxy-card-status-tip[data-running]::before {
   content: ""; flex: none; width: 7px; height: 7px; margin-inline: 3px 1px; border-radius: 50%; background: var(--dot-on);
 }

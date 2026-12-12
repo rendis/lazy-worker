@@ -210,6 +210,15 @@ pub enum Retention {
     Days7,
 }
 
+/// The local model that recognizes speech in a meeting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriptionEngine {
+    #[default]
+    Whisper,
+    CohereNano,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
@@ -231,6 +240,7 @@ pub struct Settings {
     pub summary_instructions: Option<String>,
     /// What people speak in the meetings, for the transcription.
     pub spoken_language: SpokenLanguage,
+    pub transcription_engine: TranscriptionEngine,
     /// The two languages of `SpokenLanguage::Pair`.
     #[serde(deserialize_with = "pair_or_default")]
     pub spoken_pair: [String; 2],
@@ -266,6 +276,7 @@ impl Default for Settings {
             summary_language: SummaryLanguage::default(),
             summary_instructions: None,
             spoken_language: SpokenLanguage::default(),
+            transcription_engine: TranscriptionEngine::default(),
             spoken_pair: default_pair(),
             format: Profile::default(),
             summary: Profile::default(),

@@ -435,7 +435,12 @@ impl Service {
         // Before the first link or listener: every stream needs several open files.
         super::mux::raise_open_files();
         let home = app.path().home_dir().ok();
-        let helper = std::env::current_exe().and_then(std::fs::canonicalize).ok();
+        // A preview must not reconcile or remove the installed app's grants, even on first launch.
+        let helper = if cfg!(feature = "local-preview") {
+            None
+        } else {
+            std::env::current_exe().and_then(std::fs::canonicalize).ok()
+        };
         let layout = Layout::open(config_dir, &std::env::temp_dir());
         let processes = app.state::<crate::platform::System>().processes.clone();
         let service =
@@ -499,6 +504,7 @@ impl Service {
         let own_home = home.clone();
         let keys = match (home, helper) {
             (Some(home), Some(helper)) => AuthorizedKeys::new(home, helper),
+            (_, None) if cfg!(feature = "local-preview") => Err("previewControlDisabled"),
             _ => Err("helperPathInvalid"),
         };
         // A grant that ended while the app was not running is revoked before anything else.

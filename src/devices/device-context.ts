@@ -104,7 +104,7 @@ export function createContext(host: Host) {
   /** When an application was last opened from here, by device and bundle identifier. */
   let recentApps = storedState.recent as Record<string, Record<string, number>>;
   /** How each device row opens and closes, by key. */
-  const disclosures = new Map<string, (open: boolean, animate: boolean) => void>();
+  const disclosures = new Map<string, (open: boolean) => void>();
   let built = false;
   /** What the last read of each device's tools found. `error` is the code that ended the last read, if one did. */
   const live = new Map<string, LiveDevice>();

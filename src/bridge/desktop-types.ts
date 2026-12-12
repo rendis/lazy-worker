@@ -1,7 +1,7 @@
 // The types and defaults of `desktop`, for the native app and for a browser preview alike.
 import { type Language } from "../i18n/messages";
 import { type FilesGrant } from "./files";
-import { type LiveItem, type LiveSegment, type LiveSummary } from "./meeting-types";
+import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, type LiveSummary, type LiveVoices } from "./meeting-types";
 import { type ToolId } from "./tools";
 
 export type Theme = "system" | "light" | "dark";
@@ -287,6 +287,7 @@ export type MeetingRole = "format" | "summary";
 /** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
 export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[] };
 export type MeetingsSettings = {
+  transcriptionEngine: "whisper" | "cohereNano";
   onStart: "ask" | "record";
   floatingMode: "text" | "summary" | "both";
   /** Seconds between the updates of the running summary, from 30; 0 is off. */
@@ -315,7 +316,7 @@ export type MeetingsSettings = {
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
 export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null; fit?: "full" | "compact" | "short" };
-export type MeetingModelKind = "transcription" | "voices" | "local" | "embedding" | "screens";
+export type MeetingModelKind = "transcription" | "cohereNano" | "voices" | "local" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. `needsSetup` is true until the owner registers the GitHub app of Lazy Worker. No token reaches the view. */
@@ -325,8 +326,8 @@ export type MeetingsState = {
   supported: boolean;
   reason: "processor" | "systemVersion" | "system" | null;
   detecting: boolean;
-  recording: { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean; title?: string | null; suggestedTitle?: string | null } | null;
-  models: { transcription: MeetingsModelState; voices: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState; screens: MeetingsModelState };
+  recording: LiveRecording | null;
+  models: Record<MeetingModelKind, MeetingsModelState>;
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean; /** The system offers Touch ID now. */ biometrics: boolean };
@@ -343,6 +344,8 @@ export type MeetingsState = {
 export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
 /** A meeting as a line of the library (`meetings::model::Item`). Its text came from a meeting, so the view shows it as text only. */
 export type MeetingItem = {
+  favorite?: boolean;
+  cover?: boolean;
   id: string; title: string; startedAt: number; seconds: number; app: string | null; folder: string | null; tags: string[]; people: string[];
   /** Something waits for the person, such as voices without a name. */
   waiting: boolean;
@@ -360,7 +363,10 @@ export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]
 export type MeetingFilter = { folder?: string; tag?: string; person?: string; from?: number; to?: number };
 /** A change to a meeting. A field that is left out stays. An empty `folder` takes the meeting out of its folder. */
 export type MeetingChange = {
+  favorite?: boolean;
+  cover?: boolean;
   title?: string; folder?: string; tags?: string[]; people?: string[]; notes?: string;
+  expectedNotes?: string;
   /** The summary as the person edited it (Tiptap JSON). Empty goes back to the summary of the model. */
   summaryDoc?: string; tasks?: MeetingTask[];
   /** The edits go, and the items come from the summary of the model again. */
@@ -371,11 +377,13 @@ export type MeetingChange = {
 /** A picture of shared content: when it was shown (milliseconds on the meeting clock) and its size. The page loads it with `meetingPictureUrl`. */
 export type MeetingPicture = { id: number; atMs: number; mime: string; width: number; height: number };
 /** The names of the voices of a meeting (`meetings::vault::VoicesView`). A name came from the person, or from a known voice (`known`). */
-export type MeetingVoices = { names: Record<string, string>; known: string[]; proposals: Record<string, { name: string; votes: number; of: number; program: string }> };
+export type MeetingVoices = LiveVoices;
 /** A meeting with everything the document shows (`meetings::vault::Meeting`). */
 export type MeetingDocument = MeetingItem & {
   /** Only the summary is kept: the transcript and the pictures are gone. */
   summaryOnly: boolean;
+  transcribing?: boolean;
+  losses?: MeetingLoss[];
   segments: LiveSegment[];
   summary: LiveSummary | null;
   summaryDoc: string | null;
@@ -629,6 +637,9 @@ export type DevicesOverview = {
   shared: ShareCounts;
 };
 
+// The sample workspace is already set up unless the preview is testing a fresh profile.
+const preparedPreview = !new URLSearchParams(location.search).has("first-use");
+
 export const defaults: Preferences = {
   language: "system",
   theme: "system",
@@ -655,10 +666,11 @@ export const defaults: Preferences = {
     onStart: "ask",
     floatingMode: "both",
     liveSummarySeconds: 600,
-    sharedScreens: true,
-    proposeNames: true,
+    sharedScreens: preparedPreview,
+    proposeNames: preparedPreview,
     summaryLanguage: "asSpoken",
     summaryInstructions: null,
+    transcriptionEngine: "whisper",
     spokenLanguage: "auto",
     spokenPair: ["es", "en"],
     format: { engine: { kind: "local" }, effort: null },
@@ -669,8 +681,7 @@ export const defaults: Preferences = {
     requireTouchId: true,
     relock: "idle10",
     keepTranscripts: "always",
-    // The browser preview records at once; `?first-use` shows the first-use steps.
-    firstUseDone: !new URLSearchParams(location.search).has("first-use"),
+    firstUseDone: preparedPreview,
   },
   proxy: {
     role: "client",

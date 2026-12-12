@@ -7,13 +7,13 @@
 export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 export const easing = "cubic-bezier(.22, .7, .36, 1)";
 /** Milliseconds. `fadeOut` and `fadeIn` swap content, and `move` slides or opens it. */
-export const durations = { fadeOut: 150, fadeIn: 260, move: 300 } as const;
+export const durations = { fadeOut: 100, fadeIn: 180, move: 220 } as const;
 export const outTiming = { duration: durations.fadeOut, easing: "ease-in" };
 export const inTiming = { duration: durations.fadeIn, easing };
 export const moveTiming = { duration: durations.move, easing };
 
 /** Milliseconds of a change of the whole page, such as its language: slow enough to read as one calm dissolve. */
-export const swapDuration = 460;
+export const swapDuration = 280;
 
 /**
  * Applies a change that rewrites the whole page, such as a new language, as one crossfade: the old words dissolve
@@ -62,6 +62,27 @@ function fadeOut(node: HTMLElement, done: () => void): void {
 
 function fadeIn(node: HTMLElement): void {
   node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
+}
+
+const replacements = new WeakMap<HTMLElement, () => void>();
+
+/** Replace a visible list in place. Repeated choices during the exit only draw the last one. */
+export function fadeThrough(node: HTMLElement, apply: () => void): void {
+  if (still(node)) {
+    replacements.delete(node);
+    apply();
+    return;
+  }
+  const leaving = replacements.has(node);
+  replacements.set(node, apply);
+  if (leaving) return;
+  fadeOut(node, () => {
+    const latest = replacements.get(node);
+    replacements.delete(node);
+    if (!latest) return;
+    latest();
+    if (!still(node)) fadeIn(node);
+  });
 }
 
 const nextText = new WeakMap<HTMLElement, string>();
@@ -134,7 +155,7 @@ const hiddenTarget = new WeakMap<HTMLElement, boolean>();
 const targetOf = (node: HTMLElement): boolean => hiddenTarget.get(node) ?? node.hidden;
 
 /** Hides the nodes in `hide` and then shows the nodes in `show`, each with a fade. A node that is already so stays as it is. */
-export function swap(show: readonly HTMLElement[], hide: readonly HTMLElement[]): void {
+export function swap(show: readonly HTMLElement[], hide: readonly HTMLElement[], onShow?: () => void): void {
   const leaving = hide.filter(node => !targetOf(node));
   const entering = show.filter(node => targetOf(node));
   for (const node of leaving) hiddenTarget.set(node, true);
@@ -146,6 +167,7 @@ export function swap(show: readonly HTMLElement[], hide: readonly HTMLElement[])
       node.hidden = false;
       if (wasHidden && !still(node)) fadeIn(node);
     }
+    if (onShow && show.every(node => !node.hidden && !targetOf(node))) onShow();
   };
   const leavingNow = leaving.filter(node => !still(node));
   for (const node of leaving) if (still(node)) node.hidden = true;

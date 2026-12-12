@@ -1,50 +1,40 @@
-/* The Vidrio palette (docs/design/redesign/vidrio): glass on the system's material, ink for selection, deep teal for
-   primary actions and on-states, amber for what waits, red only for recording and warnings. Colors are fixed values,
-   because color-mix() needs Safari 16.2 and the target is 15. */
+/* Neutral page surfaces and a single action color. Keep fixed colors for Safari 15. */
 :root {
-  /* The canvas of the browser preview, where no system glass is behind the page: a warm room in daylight. */
-  --canvas-light: radial-gradient(ellipse at 18% 0%, rgba(239, 230, 212, .85), transparent 60%),
-    radial-gradient(ellipse at 90% 30%, rgba(196, 210, 178, .55), transparent 55%),
-    linear-gradient(150deg, #e2d6c1, #cdbd9f);
-  /* The same at blue hour. */
-  --canvas-dark: radial-gradient(ellipse at 50% 0%, rgba(58, 82, 128, .7), transparent 62%),
-    radial-gradient(ellipse at 50% 100%, rgba(150, 105, 90, .18), transparent 55%),
-    linear-gradient(170deg, #17223c, #0b1222);
-  /* The tint over the system glass, so text keeps its contrast on any desktop (`data-glass`, set by public/boot.js).
-     Its strength is the person's choice of transparency (`--glass-alpha`, set from Settings and public/boot.js). */
-  --glass-tint: rgba(232, 224, 209, var(--glass-alpha, .76));
-  --titlebar: transparent;
-  /* Warm charcoal, not black: softer on a light page, still far above AA. */
-  --text: #2b2723;
-  --secondary: #5f584f;
-  /* Oat, not white: the light mode is warm paper at about 88 percent light, easy on the eye. */
-  --glass: rgba(242, 235, 221, .5);
-  --glass-strong: rgba(242, 235, 221, .7);
-  --glass-edge: rgba(248, 242, 230, .6);
-  --panel: #ede6d8;
-  --track: rgba(40, 30, 20, .08);
-  --line: rgba(40, 30, 20, .14);
-  --light-edge: rgba(250, 245, 235, .55);
-  --shadow: rgba(70, 50, 30, .14);
-  --pressed-shadow: inset 0 2px 5px var(--shadow), inset 0 0 0 1px var(--line);
-  --action-press-shadow: inset 0 3px 7px rgba(15, 60, 54, .4), inset 0 -1px 0 rgba(255, 255, 255, .25);
-  --accent: #17594f;
-  --accent-hover: #1f7064;
-  --accent-ink: #f1ece2;
-  --accent-em: #2f7a66;
-  --control-accent: #1f7064;
-  /* The selection: an ink pill that slides. */
-  --choice: #2b2723;
-  --choice-hover: #423d37;
-  --choice-ink: #f3ede1;
-  /* Washes of the accent at 12%, 16%, 20% and of the pending amber at 10%. */
-  --choice-wash: rgba(23, 89, 79, .12);
-  --choice-wash-strong: rgba(23, 89, 79, .16);
-  --choice-wash-drop: rgba(23, 89, 79, .2);
+  --canvas-light: #f3f2ee;
+  --canvas-dark: #2d3035;
+  --glass-tint: rgba(235, 234, 229, var(--glass-alpha, .86));
+  --float-bar-tint: rgba(243, 242, 238, .73);
+  --float-page-tint: rgba(243, 242, 238, .94);
+  --float-glint: rgba(255, 255, 255, .75);
+  --titlebar: var(--panel);
+  --sidebar: #ebeae5;
+  --switch-track: #a7aaa7;
+  --text: #303234;
+  --secondary: #5d605f;
+  --glass: rgba(34, 34, 32, .035);
+  --glass-strong: rgba(34, 34, 32, .065);
+  --glass-edge: #d9dad4;
+  --panel: var(--canvas-light);
+  --track: rgba(33, 33, 31, .055);
+  --line: #d4d4cd;
+  --light-edge: transparent;
+  --shadow: rgba(25, 25, 23, .10);
+  --pressed-shadow: none;
+  --action-press-shadow: none;
+  --accent: #235fa9;
+  --accent-hover: #1e518e;
+  --accent-ink: #faf9f6;
+  --accent-em: #215b9d;
+  --control-accent: #2665ac;
+  --choice: #34383b;
+  --choice-hover: #464b50;
+  --choice-ink: #f6f5f1;
+  --choice-wash: #e1e9f1;
+  --choice-wash-strong: #d4e1ef;
+  --choice-wash-drop: #c5d7eb;
   --pending-wash: rgba(217, 154, 43, .1);
-  --hairline: rgba(40, 30, 20, .08);
-  /* The two dots: on (a tool or a service runs) and pending (something waits for the person). */
-  --dot-on: var(--online);
+  --hairline: #deded7;
+  --dot-on: #357f5b;
   --dot-pending: #d9894f;
   --online: #226b44;
   --online-border: rgba(47, 143, 91, .42);
@@ -55,56 +45,60 @@
   --pending-badge: rgba(217, 154, 43, .12);
   --pending-icon: rgba(217, 154, 43, .16);
   --launch: #e5484d;
-  --attention: rgba(23, 89, 79, .5);
+  --attention: rgba(30, 99, 200, .35);
   --warning: #a32822;
   --warning-border: rgba(196, 52, 45, .5);
   --warning-panel: rgba(196, 52, 45, .09);
   --launch-ink: #191410;
-  --selected: #2b2723;
-  --selected-ink: #f3ede1;
+  --selected: #dcddd7;
+  --selected-ink: #2b2e30;
   --dial-top: #f4efe6;
   --dial-bottom: #ddd6ca;
   --power-depth: #c6c0b6;
-  --power-on: #2a8073;
-  --running-background: rgba(23, 89, 79, .13);
-  --running-ink: #0f4c45;
-  --running-border: #17594f;
+  --power-on: var(--accent);
+  --running-background: #e3eee5;
+  --running-ink: #246941;
+  --running-border: #cbe6d3;
   --brand-claude: #c4643f;
-  --focus: #2b2723;
-  --paper: url("../assets/paper.svg");
+  --focus: #235fa9;
+  --paper: none;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --glass-tint: rgba(10, 14, 28, var(--glass-alpha, .76));
-  --titlebar: transparent;
-  --text: #f2f4f9;
-  --secondary: #b6bccb;
-  --glass: rgba(255, 255, 255, .065);
-  --glass-strong: rgba(255, 255, 255, .11);
-  --glass-edge: rgba(255, 255, 255, .12);
-  --panel: #1e2638;
-  --track: rgba(0, 0, 0, .3);
-  --line: rgba(255, 255, 255, .14);
-  --light-edge: rgba(255, 255, 255, .1);
-  --shadow: rgba(0, 0, 0, .35);
-  --action-press-shadow: inset 0 3px 7px rgba(0, 0, 0, .55), inset 0 -1px 0 var(--light-edge);
-  --accent: #8fd3c1;
-  --accent-hover: #a6e0d0;
-  --accent-ink: #0f2a26;
-  --accent-em: #9ad9c6;
-  --control-accent: #6fc2ae;
-  --choice: #f4f5f8;
-  --choice-hover: #ffffff;
-  --choice-ink: #12151d;
-  --choice-wash: rgba(143, 211, 193, .14);
-  --choice-wash-strong: rgba(143, 211, 193, .18);
-  --choice-wash-drop: rgba(143, 211, 193, .22);
+  --glass-tint: rgba(39, 42, 47, var(--glass-alpha, .86));
+  --float-bar-tint: rgba(45, 48, 53, .77);
+  --float-page-tint: rgba(45, 48, 53, .95);
+  --float-glint: rgba(255, 255, 255, .16);
+  --sidebar: #272a2f;
+  --switch-track: #676e78;
+  --text: #e3e4e5;
+  --secondary: #b2b8c0;
+  --glass: rgba(255, 255, 255, .035);
+  --glass-strong: rgba(255, 255, 255, .08);
+  --glass-edge: #44494f;
+  --panel: var(--canvas-dark);
+  --track: rgba(255, 255, 255, .075);
+  --line: #50555e;
+  --light-edge: transparent;
+  --shadow: rgba(15, 18, 22, .24);
+  --action-press-shadow: none;
+  --accent: #92bdf0;
+  --accent-hover: #b2d1f5;
+  --accent-ink: #1b2b40;
+  --accent-em: #9fc7f5;
+  --control-accent: #508bd0;
+  --choice: #d9dde2;
+  --choice-hover: #eceef0;
+  --choice-ink: #282c31;
+  --choice-wash: #344253;
+  --choice-wash-strong: #3b4d62;
+  --choice-wash-drop: #465c76;
   --pending-wash: rgba(233, 180, 90, .1);
-  --hairline: rgba(255, 255, 255, .08);
+  --hairline: #42464d;
   --dot-on: var(--online);
   --dot-pending: #edb78a;
-  --online: #5fc48a;
+  --online: #86caa4;
   --online-border: rgba(95, 196, 138, .5);
   --online-panel: rgba(95, 196, 138, .14);
   --pending-color: #e9b45a;
@@ -113,25 +107,23 @@
   --pending-badge: rgba(233, 180, 90, .1);
   --pending-icon: rgba(233, 180, 90, .14);
   --launch: #ff6369;
-  --attention: rgba(143, 211, 193, .55);
-  --warning: #ff8a7a;
+  --attention: rgba(121, 181, 245, .45);
+  --warning: #ff9e90;
   --warning-border: rgba(255, 138, 122, .55);
   --warning-panel: rgba(255, 110, 95, .14);
   --launch-ink: #191410;
-  --selected: #f4f5f8;
-  --selected-ink: #12151d;
+  --selected: #3c4149;
+  --selected-ink: #e8eaed;
   --dial-top: #3a4256;
   --dial-bottom: #262d3e;
   --power-depth: #0d111b;
-  --power-on: #4fb3a0;
-  --running-background: rgba(143, 211, 193, .16);
-  --running-ink: #c9f0e6;
-  --running-border: #6fc2ae;
+  --power-on: var(--accent);
+  --running-background: #30443c;
+  --running-ink: #96d2b0;
+  --running-border: #476453;
   --brand-claude: #d97757;
-  --focus: #f2f4f9;
-  /* Paper grain only shows on light glass. */
+  --focus: #9fc7f5;
   --paper: none;
 }
 
-:root .switch > span::after { background: var(--knob-glyph, none) center / 11px 11px no-repeat, linear-gradient(#ffffff, #f4f2ee); }
-:root[data-theme="dark"] .switch > span::after { background: var(--knob-glyph, none) center / 11px 11px no-repeat, linear-gradient(#ffffff, #eceef3); }
+:root .switch > span::after { background: var(--knob-glyph, none) center / 10px 10px no-repeat, #fff; }

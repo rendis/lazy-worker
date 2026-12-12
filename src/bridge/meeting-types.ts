@@ -30,10 +30,25 @@ export type LiveSummary = {
 /** A name that the meeting window showed for a voice, and how often: the question that the person answers. */
 export type LiveProposal = { name: string; votes: number; of: number; program: string };
 /** The names of the voices of a meeting, the voices that took their name from an earlier meeting, and the open proposals. */
-export type LiveVoices = { names: Record<string, string>; known: string[]; proposals: Record<string, LiveProposal> };
+export type LiveVoices = {
+  names: Record<string, string>;
+  known: string[];
+  proposals: Record<string, LiveProposal>;
+  /** Each voice merged into another points to the confirmed speaker that owns its lines. */
+  merged: Record<string, string>;
+};
 /** A picture of a shared screen: when it was shown, in milliseconds on the meeting clock. The view loads it by its id. */
 export type LivePicture = { id: number; atMs: number; mime: string; width: number; height: number };
+export type MeetingSource = { key: string; name: string; browser: boolean; shares: boolean };
+export type MeetingLoss = { startMs: number; endMs: number; reason: "capture" | "queue" | "model" | "storage" | "interrupted" };
 export type LiveRecording = {
+  microphoneOnly?: boolean;
+  partial?: boolean;
+  /** True until a failed engine is available again. A past loss remains partial. */
+  transcriptionInterrupted?: boolean;
+  firstLossMs?: number | null;
+  /** Only the browser sample supplies this. The native app delivers the corresponding events. */
+  sample?: { screens: boolean; names: boolean; resumeMs: number; voices: LiveVoices };
   id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean; input?: string | null;
   /** A title that the summary proposed. It waits for the person's yes while the title is the automatic one. */
   suggestedTitle?: string | null;
@@ -65,7 +80,7 @@ export type LiveState = {
   pictures: LivePicture[];
   screen?: LiveScreen;
 };
-export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "done";
+export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "incomplete" | "done";
 export type TranscriptEvent =
   | { kind: "segments"; meeting: string; segments: LiveSegment[] }
   /** Lines that the formatting wrote: a view shows each one in place of the line with the same id. */

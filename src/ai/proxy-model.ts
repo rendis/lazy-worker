@@ -51,6 +51,7 @@ export type LogRow = { kind: "proxy"; entry: ProxyLogEntry } | { kind: "provider
 export type Host = {
   translate(key: Message): string;
   quickStartHint(): string;
+  openDeviceShare(id: string): void;
   update(apply: (settings: ProxySettings) => ProxySettings): void;
   /** Settles once every change asked for so far is saved. */
   saved(): Promise<void>;

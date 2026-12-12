@@ -3,6 +3,7 @@ import { h, icon, setText } from "../ui/dom";
 import { actionButton, countBadge, emptyState, iconButton, segments, tip } from "../ui/ui";
 import type { Message } from "../i18n/messages";
 import { formatMeetingLength, formatMoment, formatRecent, formatSession, isToday } from "../ui/time";
+import { clearMeetingFavorites, meetingGeneration, meetingTaskCount, onMeetingFavoritesChanged, syncMeetingFavorites } from "../bridge/meeting-favorites";
 import { meetingTitle } from "../bridge/meeting-title";
 import { setHidden } from "../ui/motion";
 import { mountHomeTools } from "./home-tools";
@@ -11,7 +12,7 @@ import { mountHomeTools } from "./home-tools";
 const MEETINGS_EVERY = 3000;
 const DEVICES_EVERY = 10000;
 /** The meetings a pane lists, newest first; the library holds the rest, with its search and folders. */
-const MEETINGS_SHOWN = 20;
+const MEETINGS_SHOWN = 3;
 
 type Translate = (message: Message) => string;
 type Side = "all" | "control" | "controlled";
@@ -25,10 +26,8 @@ export type HomeHost = {
 };
 
 /**
- * Inicio: a strip of three numbers of today, then three panes that each scroll inside themselves, so the view never
- * becomes a long page: the tools (search, a filter, Quick start first), the devices in both directions, and the recent
- * meetings by day. Every number is real: a part whose data cannot be read without asking the person (a locked vault)
- * says so and offers to open it, and never prompts by itself.
+ * A single page of tools, recent meetings and devices. The activity strip and detailed controls are optional.
+ * Reading shortcuts must never open a locked vault or prompt the person.
  */
 export function mountHome(host: HomeHost): { render: (translate: Translate) => void; refreshTools: () => void } {
   const view = document.querySelector<HTMLElement>('[data-module-view="tools"]')!;
@@ -48,6 +47,21 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   const t = (message: Message) => translate?.(message) ?? message;
   const locale = () => document.documentElement.lang || "en";
   const tools = mountHomeTools({ translate: () => translate, refreshIcons: host.refreshIcons });
+  const page = view.querySelector<HTMLElement>(".home")!;
+  const manage = el("home-manage");
+  function toggleOptions(open: boolean): void {
+    page.toggleAttribute("data-manage", open);
+    manage.setAttribute("aria-expanded", String(open));
+    if (!open) tools.reset();
+    setHidden(el("home-options"), !open);
+  }
+  manage.addEventListener("click", () => toggleOptions(!page.hasAttribute("data-manage")));
+  const overview = el("home-overview");
+  overview.addEventListener("click", () => {
+    const open = overview.getAttribute("aria-expanded") !== "true";
+    overview.setAttribute("aria-expanded", String(open));
+    setHidden(el("home-stats"), !open);
+  });
 
   // The direction of the devices: all, the ones this device controls, the ones that control it, each with its count.
   const sideCounts = { all: countBadge(), control: countBadge(), controlled: countBadge() };
@@ -77,8 +91,11 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   el("home-devices-actions").replaceChildren(allow.root, connect.root);
 
   async function readMeetings(): Promise<void> {
+    const readAt = meetingGeneration();
     try {
-      state = await desktop.getMeetingsState();
+      const next = await desktop.getMeetingsState();
+      if (readAt !== meetingGeneration()) return;
+      state = next;
       stateAt = Date.now();
       // The entry of a recording shows only while one runs, and Record only while none does.
       setHidden(live, state.recording === null);
@@ -88,14 +105,20 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       // Reading an empty vault would make it; the library makes it with the first meeting.
       else if (!state.vault.exists) { meetingsGap = "none"; meetings = []; }
       else if (state.vault.locked) { meetingsGap = "locked"; meetings = undefined; }
-      // The vault is read only while Inicio shows, and its titles leave the page when it hides.
+      if (state.vault.locked || !state.vault.exists || !state.supported) clearMeetingFavorites();
       else if (view.hidden) { meetingsGap = undefined; meetings = undefined; }
       else {
-        meetings = (await desktop.listMeetings()).meetings;
+        const items = (await desktop.listMeetings()).meetings;
+        if (readAt !== meetingGeneration()) return;
+        syncMeetingFavorites(items, readAt);
+        meetings = view.hidden ? undefined : items;
         meetingsGap = undefined;
       }
     } catch (error) {
-      if (error === "meetingsLocked") { meetingsGap = "locked"; meetings = undefined; }
+      if (readAt !== meetingGeneration()) return;
+      meetings = undefined;
+      meetingsGap = error === "meetingsLocked" || error === "vaultKeyMissing" ? "locked" : "unsupported";
+      clearMeetingFavorites();
     }
   }
 
@@ -192,15 +215,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings")]);
       return;
     }
-    // By day: today, yesterday, this week, earlier. A day name says it, so a row needs no date column.
-    const now = new Date();
-    const dayStart = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-    const group = (item: MeetingItem): Message => {
-      const days = Math.round((dayStart(now) - dayStart(new Date(item.startedAt * 1000))) / 86_400_000);
-      return days <= 0 ? "homeGroupToday" : days === 1 ? "homeGroupYesterday" : days < 7 ? "homeThisWeek" : "homeEarlier";
-    };
-    // The day is the group, so a row shows its hour for today and yesterday, and its date before.
-    const words = { today: "{time}", yesterday: "{time}" };
+    const words = { today: `${t("homeGroupToday")}, {time}`, yesterday: `${t("homeGroupYesterday")}, {time}` };
     const liveTitle = recording ? recording.title || meetingTitle({ title: "", titleAuto: true, app: recording.app ?? null }, t) : "";
     const signature = JSON.stringify([locale(), t("homeGroupToday"), recording?.id ?? null, liveTitle, sorted.length, recent.map(item => [item.id, meetingTitle(item, t), item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
     fill(box, signature, () => {
@@ -214,25 +229,12 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
             h("span", { class: "home-row-meta home-live-meta" })),
           icon("chevron-right")));
       }
-      let last: Message | undefined;
       for (const item of recent) {
-        const named = group(item);
-        if (named !== last) {
-          rows.push(groupLabel(t(named), recent.filter(other => group(other) === named).length));
-          last = named;
-        }
-        const open = item.tasks.filter(task => !task.done).length;
-        // Every title came from a meeting, so it goes in as text only.
+        const title = meetingTitle(item, t);
         rows.push(h("button", { type: "button", class: "home-row home-meeting", "data-meeting": item.id },
-          h("span", { class: "home-meeting-text" },
-            h("span", { class: "home-row-title" }, meetingTitle(item, t)),
-            h("span", { class: "home-row-meta" }, `${formatRecent(item.startedAt, locale(), words)} · ${formatMeetingLength(item.seconds)}`)),
-          open ? h("span", { class: "home-row-meta home-row-tasks" }, open === 1 ? t("homeTaskChip") : t("homeTasksChip").replace("{count}", String(open))) : h("span"),
-          icon("chevron-right")));
-      }
-      if (sorted.length > recent.length) {
-        rows.push(h("button", { type: "button", class: "home-row home-more-row", "data-go": "meetings" },
-          h("span", { class: "home-row-meta" }, t("homeSeeAllMeetings").replace("{count}", String(sorted.length))), icon("chevron-right")));
+          icon(item.seconds ? "file-audio" : "file-text"),
+          tip({ class: "home-row-name", text: title }, h("span", { class: "home-row-title" }, title)),
+          h("span", { class: "home-row-meta" }, formatRecent(item.startedAt, locale(), words))));
       }
       return rows;
     });
@@ -320,19 +322,11 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     go("meetings");
     document.querySelector<HTMLButtonElement>("[data-meetings-record]")?.click();
   };
-  view.addEventListener("click", async event => {
+  view.addEventListener("click", event => {
     const target = event.target as Element;
     if (target.closest("#home-record")) return record();
-    // The number of tasks opens their place in the library; the sidebar entry of the stat shows Meetings.
-    if (target.closest("[data-home-tasks]")) document.querySelector<HTMLButtonElement>("[data-lib-tasks]")?.click();
-    if (target.closest("#home-unlock")) {
-      try {
-        await desktop.unlockMeetings();
-      } finally {
-        await poll();
-      }
-      return;
-    }
+    // The library owns the prompt, password fallback and recovery flow.
+    if (target.closest("#home-unlock")) return go("meetings");
     // The two ways into pairing open their windows in Devices, as its header does.
     const pair = target.closest<HTMLElement>("[data-pair]");
     if (pair) {
@@ -342,7 +336,6 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     }
     const meeting = target.closest<HTMLElement>("[data-meeting]");
     if (meeting) {
-      go("meetings");
       host.openMeeting(meeting.dataset.meeting!);
       return;
     }
@@ -357,26 +350,33 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     const link = target.closest<HTMLElement>("[data-go]");
     if (link) go(link.dataset.go!);
   });
-  live.addEventListener("click", () => go("meetings"));
+  live.addEventListener("click", () => {
+    if (state?.recording) host.openMeeting(state.recording.id);
+  });
 
-  // Two columns in a usual window, three in a wide one; a narrow pane keeps the icons and counts of its choices. Measured
-  // here, because the WebKit of macOS 12 has no container queries.
-  const panes = view.querySelector<HTMLElement>(".home-panes")!;
+  // When the toolbar gets narrow, keep the filter icons and their accessible labels.
+  const filter = view.querySelector<HTMLElement>(".home-tools-pane .home-filter")!;
   new ResizeObserver(() => {
-    const width = panes.clientWidth;
-    if (width === 0) return;
-    panes.dataset.columns = width >= 1200 ? "3" : "2";
-    const filter = view.querySelector<HTMLElement>(".home-tools-pane .home-filter");
-    filter?.toggleAttribute("data-compact", (filter.parentElement?.clientWidth ?? 0) < 420);
-  }).observe(panes);
+    const width = page.clientWidth;
+    if (width) filter.toggleAttribute("data-compact", width < 735);
+  }).observe(page);
 
+  // A vault lock can arrive through search or the library while the device list is still loading.
+  onMeetingFavoritesChanged(() => {
+    if (meetingTaskCount() !== undefined) return;
+    meetings = undefined;
+    meetingsGap ??= "locked";
+    paint();
+  });
   void poll();
   window.setInterval(() => void poll(), MEETINGS_EVERY);
   new MutationObserver(() => {
     if (!view.hidden) void poll();
     // Leaving Inicio drops its search and filters, as every view drops unsaved input.
     else {
-      tools.reset();
+      toggleOptions(false);
+      meetings = undefined;
+      paintMeetings();
       setSide("all");
     }
   }).observe(view, { attributes: true, attributeFilter: ["hidden"] });

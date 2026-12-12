@@ -31,6 +31,28 @@ For a change to Meetings, two leak checks guard the rule that nothing of a meeti
 
 A development launch may require enabling the terminal or the helper under Accessibility.
 
+The isolated Preview uses an independent app identifier, data folder, Keychain services, helper identities and SSH sockets. To build it with the signing identity in `.release.local.json`, run the following from the repository root.
+
+```sh
+npm run build:dev -- --preview
+```
+
+Open `Lazy Worker Preview.app` directly from the target's `release/bundle/macos` directory. This command never installs, publishes or replaces an app. The preview disables updates, incoming device control and changes to the system's Remote Login, Screen Sharing and closed-lid sleep settings. To go back, quit Preview and open the installed app. Switching the speech engine in the settings of Meetings is independent of the app build.
+
+For the optional local speech tests, point `LW_MEETING_TEST_COHERE` at the verified models directory containing `speech/cohere-nano` and `LW_MEETING_TEST_SPEAKERS` at its `speakers` folder. The public meeting fixtures live under `~/.cache/lazy-worker-poc/data`. Run the models one at a time. The tests below compare the same audio with both engines. The attribution test scores the same correctly recognized words and reports missing labels separately.
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml cohere_real_tests -- --ignored --test-threads=1 --nocapture
+```
+
+The video replay uses an H.264 fixture, local model helpers and a temporary encrypted vault. It requires ffmpeg, the cached vision, speech and compact summary models, and `LW_MEETING_TEST_PORTRAIT` set to a public portrait such as the Matplotlib Grace Hopper sample. Run it once with `LW_MEETING_TEST_COHERE` unset for Whisper and once with it set for Nano. Set `LW_MEETING_TEST_HOUR=1` to repeat the two audio tracks for 60 minutes of meeting time. The simulated capture does not need microphone or screen access. Check the output for missing fixtures.
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml a_shared_video_saves_only_the_slide -- --ignored --test-threads=1 --nocapture
+```
+
+The Home and meeting cover uses [Zhang liven’s mountain photograph](https://unsplash.com/photos/misty-blue-mountains-rise-above-calm-water-BiLh-YznD0I). The sandboxed transcription helper links the pinned [cohere-asr.c](https://github.com/antirez/cohere-asr.c) runtime. Its MIT notice ships with the app.
+
 ## Build for macOS
 
 The app bundle and Swift helper target macOS 12.0 (Monterey) and later on Intel and Apple silicon.

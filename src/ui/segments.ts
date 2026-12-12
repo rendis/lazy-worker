@@ -53,8 +53,8 @@ function place(group: HTMLElement): void {
     if (!watched.has(group)) {
       watched.add(group);
       resized.observe(group);
-      for (const option of options) resized.observe(option);
     }
+    for (const option of options) resized.observe(option);
     const option = options[Math.max(at, 0)];
     if (option) {
       const inset = parseFloat(getComputedStyle(group).getPropertyValue("--segment-inset")) || 0;

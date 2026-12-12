@@ -543,9 +543,6 @@ mod tests {
 /// The real models through the real helpers, over a synthetic Teams-like window. They skip, with a line on standard error,
 /// when the models are not in `~/.cache/lazy-worker-poc/models` or when no helper was built. Run them with
 /// `cargo test --manifest-path src-tauri/Cargo.toml real_tests -- --ignored --nocapture`.
-///
-/// No picture of a real face is in the repository, and a drawn face does not move a real detector, so the face gate is
-/// tried here on frames without faces and on a clay figure only: a check with a real face is owed on the device.
 #[cfg(test)]
 mod real_tests {
     use super::*;
@@ -697,5 +694,100 @@ mod real_tests {
                 assert!(crate::meetings::screens::rule::faces_clear(Some(&scores)).is_ok(), "no face in {label}");
             }
         }
+    }
+
+    /// Round-trip the simulated call through a real H.264 stream. Keep test media in pipes,
+    /// without a camera, screen capture, network, or a video file on disk.
+    fn video(frames: &[&RgbaImage]) -> Vec<RgbaImage> {
+        fn convert(args: &[&str], bytes: Vec<u8>) -> Vec<u8> {
+            let mut child = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-nostdin", "-threads", "1"])
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("ffmpeg with libx264");
+            let mut input = child.stdin.take().unwrap();
+            let writer = thread::spawn(move || input.write_all(&bytes));
+            let result = child.wait_with_output().unwrap();
+            assert!(result.status.success(), "ffmpeg failed");
+            writer.join().unwrap().unwrap();
+            result.stdout
+        }
+        let bytes = frames.iter().flat_map(|frame| frame.as_raw().iter().copied()).collect();
+        let stream = convert(&["-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1600x900", "-i", "pipe:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", "-f", "h264", "pipe:1"], bytes);
+        let decoded = convert(&["-f", "h264", "-i", "pipe:0", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"], stream);
+        let size = 1600 * 900 * 4;
+        assert_eq!(decoded.len(), size * frames.len());
+        decoded.chunks_exact(size).map(|chunk| RgbaImage::from_raw(1600, 900, chunk.to_vec()).unwrap()).collect()
+    }
+
+    /// LW_MEETING_TEST_PORTRAIT=/path/to/matplotlib/mpl-data/sample_data/grace_hopper.jpg npm run test:models
+    /// Use a public test portrait only. The first frame is a slide, the second its duplicate,
+    /// the third a shared portrait, and the fourth a gallery of participants.
+    #[test]
+    #[ignore = "needs LW_MEETING_TEST_PORTRAIT, ffmpeg, the cached models and the built helpers"]
+    fn a_shared_video_saves_only_the_slide_through_the_real_face_gate() {
+        use crate::meetings::screens::rule;
+        let Some(path) = std::env::var_os("LW_MEETING_TEST_PORTRAIT") else {
+            eprintln!("skipped: LW_MEETING_TEST_PORTRAIT is unset");
+            return;
+        };
+        let portrait = image::open(path).expect("a public portrait fixture").to_rgba8();
+        let slide = load("poc/meetings/p6-format/build/slide.png");
+        let (shared, truth) = teams(Some(&slide));
+        let mut with_face = shared.clone();
+        let scaled = imageops::thumbnail(&portrait, 500, 600);
+        imageops::overlay(&mut with_face, &scaled, 375, 180);
+        let (idle, _) = teams(None);
+        let frames = video(&[&shared, &shared, &with_face, &idle]);
+        let (out, heard) = sync_channel(8);
+        let jobs = spawn_vision(models().expect("Qwen3-VL and YuNet"), out);
+        let mut script = vec![Message::Event(Event::Window(Layout::Teams))];
+        let mut slide_cut = None;
+        for (number, window) in (1..).zip(&frames) {
+            // Match thumbWidth in the ScreenCaptureKit helper.
+            let thumbnail = imageops::resize(window, 384, 216, imageops::FilterType::Triangle);
+            script.push(Message::Frame(Thumb { frame: number, width: thumbnail.width(), height: thumbnail.height(), rgba: thumbnail.into_raw() }));
+            if number == 2 {
+                continue;
+            }
+            // Exercise the second gate independently even if Qwen would reject the portrait.
+            // Give the watcher an optimistic first answer on this one frame.
+            let area = if number == 3 {
+                script.push(Message::Event(Event::Analysis { frame: number, answer: Some(Analysis { shared: true, people: false, rect: Some(truth) }) }));
+                truth
+            } else {
+                jobs.send(Job::Analyze(for_model(window, number))).unwrap();
+                let Event::Analysis { frame, answer } = next_event(&heard) else { panic!("expected an analysis") };
+                assert_eq!(frame, number);
+                let area = rule::shared_area(answer.as_ref());
+                script.push(Message::Event(Event::Analysis { frame, answer }));
+                if number == 4 {
+                    assert_eq!(area, Err(rule::Dropped::NotShared));
+                    continue;
+                }
+                let area = area.unwrap();
+                assert!(overlap(area, truth) > 0.5 && area.right() <= 1230.0 / 1600.0, "the slide must exclude the participant strip");
+                area
+            };
+            let mut part = cut(window, area);
+            part.frame = number;
+            jobs.send(Job::Faces(part.clone())).unwrap();
+            let Event::Faces { frame, scores } = next_event(&heard) else { panic!("expected face scores") };
+            assert_eq!(frame, number);
+            let verdict = rule::faces_clear(scores.as_deref());
+            eprintln!("video frame {frame}: {verdict:?}");
+            script.push(Message::Event(Event::Faces { frame, scores }));
+            if number == 3 {
+                assert_eq!(verdict, Err(rule::Dropped::Face));
+            } else {
+                assert_eq!(verdict, Ok(()));
+                script.push(Message::Picture(part.clone()));
+                slide_cut = Some(part);
+            }
+        }
+        drop(jobs);
+        crate::meetings::transcribe::real_tests::record_video(script, slide_cut.unwrap());
     }
 }

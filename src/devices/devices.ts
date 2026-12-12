@@ -48,5 +48,12 @@ export function mountDevices(host: Host) {
   function showDevice(id: string): void {
     ctx.select(id === "this" ? "this" : `r:${id}`);
   }
-  return { refresh, render, reset, readMailboxes, showAccess, showDevice };
+  /** From AI apps, go straight to the chosen device's existing Share tab. */
+  function showShare(id: string): void {
+    const device = ctx.overview?.devices.find(entry => entry.id === id);
+    if (!device || device.refusal != null || ctx.overview?.leaving.some(entry => entry.id === id)) return;
+    showDevice(id);
+    ctx.detailHost.querySelector<HTMLButtonElement>('.device-pane[data-open] [data-tab="share"]')?.click();
+  }
+  return { refresh, render, reset, readMailboxes, showAccess, showDevice, showShare };
 }

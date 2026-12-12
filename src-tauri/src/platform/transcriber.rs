@@ -10,10 +10,21 @@ use std::fs::File;
 
 pub use meetings_wire::{Heard, Language, Phrase, Voice};
 
+pub enum SpeechFiles {
+    Whisper(File),
+    CohereNano {
+        weights: File,
+        tokenizer: File,
+        alignment: File,
+        /// Whisper identifies the allowed languages and reads any the Cohere model does not cover.
+        whisper: Option<File>,
+    },
+}
+
 /// The model files, already opened and checked by the caller. The adapter hands them on and never opens a file by name.
 pub struct ModelFiles {
     /// The speech model.
-    pub speech: File,
+    pub speech: SpeechFiles,
     /// The model that finds where each voice speaks.
     pub voice_segmentation: File,
     /// The model that measures how a voice sounds.

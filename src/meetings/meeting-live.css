@@ -104,13 +104,20 @@
 .live-original svg { width: 15px; height: 15px; }
 .live-original:hover { color: var(--text, inherit); background: var(--choice-wash, rgba(154, 89, 70, .08)); }
 .live-original:focus-visible { outline: 1.5px solid var(--choice, #9a5946); outline-offset: 1px; }
-.float-heading-row .live-original { align-self: center; }
 /* "To the end": a round icon over the bottom of a transcript, shown only while the person reads back. */
 .live-end { position: absolute; inset-inline-start: 50%; bottom: 12px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line, rgba(128, 128, 128, .35)); border-radius: 50%; background: var(--panel); box-shadow: 0 4px 12px var(--shadow, rgba(0, 0, 0, .12)); color: var(--text, inherit); cursor: pointer; opacity: 0; transform: translate(-50%, 6px); transition: opacity var(--motion-fast, .16s) ease, transform var(--motion-fast, .16s) ease; }
 .live-end[data-shown="true"] { opacity: 1; transform: translate(-50%, 0); }
 .live-end svg { width: 16px; height: 16px; }
 .live-end:focus-visible { outline: 1.5px solid var(--choice, #9a5946); outline-offset: 1px; }
-.live-pause .lucide:nth-of-type(2), .live-pause[data-paused="true"] .lucide:nth-of-type(1) { display: none; }
-.live-pause[data-paused="true"] .lucide:nth-of-type(2) { display: inline-block; }
+.live-pause.access-action { display: inline-grid; grid-template-columns: auto minmax(7.2ch, auto); }
+.live-pause .lucide { grid-area: 1 / 1; transition: transform var(--motion-fade-in) var(--easing), opacity var(--motion-fast) ease; }
+.live-pause:not([data-paused="true"]) .lucide:first-child, .live-pause[data-paused="true"] .lucide:nth-child(2) { opacity: 0; transform: scale(.74); }
 .live-name-hint { display: flex; align-items: center; gap: var(--space-s); padding: var(--space-xs, 4px) 2px; }
 .live-name-hint .lucide { flex: none; width: 14px; height: 14px; }
+
+/* Both recording views share the speaker and timestamp column. */
+.meeting-live-paper .turn, .float-transcript .turn { position: relative; padding: 10px 0 10px var(--turn-inset, 66px); display: block; }
+.meeting-live-paper .turn-name, .float-transcript .turn-name { color: var(--text); }
+.meeting-live-paper .turn-dot, .float-transcript .turn-dot { display: none; }
+.meeting-live-paper .turn-time, .float-transcript .turn-time { position: absolute; inset-inline-start: 0; margin-top: 2px; }
+.meeting-live-paper .turn-text, .float-transcript .turn-text { padding-inline-start: 0; margin-block-start: 4px; }

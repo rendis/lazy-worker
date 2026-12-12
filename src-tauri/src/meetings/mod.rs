@@ -72,6 +72,12 @@ pub struct Recording {
     pub id: String,
     pub seconds: u64,
     pub paused: bool,
+    pub microphone_only: bool,
+    pub partial: bool,
+    /// The helper is unavailable now. Earlier gaps stay in partial after it recovers.
+    pub transcription_interrupted: bool,
+    /// First possibly missing instant on the meeting clock, including after a successful retry.
+    pub first_loss_ms: Option<u64>,
     /// Something that stops the recording from hearing the person or the meeting, as a message key.
     pub warning: Option<&'static str>,
     /// The name of the input device of the microphone ("Brio"), as the system calls it, so the live view says which one
@@ -161,11 +167,18 @@ impl Meetings {
         let models = ModelStore::new_for(models, support.memory());
         let files = models.clone();
         let enrolling = models.clone();
-        let voice = voice::Enrollment::new(audio.clone(), transcriber.clone(), vault.clone(), Arc::new(move || enrolling.open()));
-        let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
+        let voice = voice::Enrollment::new(
+            audio.clone(), transcriber.clone(), vault.clone(),
+            Arc::new(move |engine, language| enrolling.open_for(engine, language)), recorder.microphone.clone()
+        );
+        let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move |settings| {
+            files.open_for(settings.transcription_engine, settings.language())
+        }));
         let speaker_files = models.clone();
         transcription.set_speakers(speakers, Arc::new(move || speaker_files.open_speakers()));
         recorder.set_consumer(transcription.consumer());
+        let check = transcription.clone();
+        recorder.set_preflight(Arc::new(move |settings| check.check_files(settings)));
         let naming = naming::Naming::new(vault.clone());
         transcription.set_naming(naming.clone());
         let screens = screens::Screens::start(screen.clone(), recorder.clone(), vault.clone(), naming.clone());
@@ -256,7 +269,12 @@ impl Meetings {
 
     /// The recording that runs, with the title that its summary proposed.
     pub fn recording(&self) -> Option<Recording> {
-        self.recorder.recording().map(|recording| Recording { suggested_title: self.vault.suggested_title(&recording.id), title: self.vault.own_title(&recording.id), ..recording })
+        self.recorder.recording().map(|recording| Recording {
+            transcription_interrupted: self.transcription.interrupted(&recording.id),
+            suggested_title: self.vault.suggested_title(&recording.id),
+            title: self.vault.own_title(&recording.id),
+            ..recording
+        })
     }
 
     pub fn state(&self) -> State {
@@ -306,12 +324,17 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             })
         }
         // Capture and detection. The recorder works with no lock of the app held: starting waits for the vault.
-        StartMeetingRecording => {
-            let recorder = recorder_of(controller)?;
-            // The meeting program that runs, or else everything the device plays and the microphone: a call that
-            // nothing detected, or a meeting in a room.
-            json(recorder.start_manual()?)
+        GetMeetingSources => json(recorder_of(controller)?.sources()),
+        CreateMeetingNotes => json(recorder_of(controller)?.create_notes()?),
+        RetryMeetingTranscription { id } => {
+            let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+            if tools.meetings.recorder().recording().is_none_or(|active| active.id != id) {
+                return Err("meetingNoRecording");
+            }
+            tools.meetings.transcription().retry(&id)?;
+            Ok(Value::Null)
         }
+        StartMeetingRecording { source } => json(recorder_of(controller)?.start_manual(&source)?),
         StopMeetingRecording => {
             recorder_of(controller)?.stop();
             Ok(Value::Null)
@@ -406,7 +429,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             Ok(Value::Null)
         }
         LockMeetings => {
-            vault_of(controller)?.0.lock();
+            vault_of(controller)?.0.lock_if_idle()?;
             Ok(Value::Null)
         }
         CreateMeetingRecoveryPhrase => {
@@ -494,6 +517,13 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             naming.delete_known(&voice)?;
             Ok(Value::Null)
         }
+        AssignMeetingSpeaker { meeting, voice, target } => {
+            id(&meeting)?;
+            id(&voice)?;
+            let naming = naming_of(controller)?;
+            readable(controller)?;
+            json(naming.assign(&meeting, &voice, target)?)
+        }
         NameMeetingSpeaker { meeting, voice, name } => {
             id(&meeting)?;
             id(&voice)?;
@@ -546,12 +576,12 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
                 Some(_) => return Err("badRequest"),
                 None => crate::platform::Language::Auto,
             };
-            let (voice, recorder) = {
+            let (voice, recorder, engine) = {
                 let tools = controller.lock().map_err(|_| "workerUnavailable")?;
                 if !tools.meetings.state().supported {
                     return Err(UNSUPPORTED);
                 }
-                (tools.meetings.voice(), tools.meetings.recorder())
+                (tools.meetings.voice(), tools.meetings.recorder(), tools.activity.preferences().meetings.transcription_engine)
             };
             // One capture helper at a time: a recording keeps the microphone.
             if recorder.recording().is_some() {
@@ -562,7 +592,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             if readable(controller)?.state().locked {
                 return Err(vault::LOCKED);
             }
-            voice.open(device, language)?;
+            voice.open(device, language, engine)?;
             Ok(Value::Null)
         }
         FinishMyMeetingVoice => {

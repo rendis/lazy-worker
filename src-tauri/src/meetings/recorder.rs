@@ -14,6 +14,7 @@
 use super::{
     capture::{
         self,
+        losses::{Losses, Reason},
         echo::{Aec3, EchoCanceller, Passthrough},
         Pipeline, Signal, Sink,
     },
@@ -25,6 +26,7 @@ use super::{
 use crate::platform::{AudioSession, Channel, Code, Command, Event, MeetingAudio, Message, Route, Source};
 use std::{
     sync::{
+        atomic::{AtomicBool, Ordering},
         mpsc::{channel, sync_channel, Receiver, Sender, TrySendError},
         Arc, Mutex,
     },
@@ -120,7 +122,37 @@ impl Host for Quiet {
 }
 
 /// Gives the sink of a recording. Stage S3 sets the one that its transcriber reads. It gets the id of the meeting.
-pub type Consumer = Arc<dyn Fn(&str) -> Sink + Send + Sync>;
+pub type Consumer = Arc<dyn Fn(&str, Arc<Losses>) -> Result<Sink, Code> + Send + Sync>;
+type Preflight = Arc<dyn Fn(&Settings) -> Result<(), Code> + Send + Sync>;
+
+/// One owner even if a detector, a manual start and voice enrollment race.
+#[derive(Default, Clone)]
+pub struct Microphone(Arc<AtomicBool>);
+
+pub struct MicrophoneGuard(Microphone);
+
+impl Microphone {
+    pub fn acquire(&self) -> Result<MicrophoneGuard, Code> {
+        self.0.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).map_err(|_| BUSY)?;
+        Ok(MicrophoneGuard(self.clone()))
+    }
+}
+
+impl Drop for MicrophoneGuard {
+    fn drop(&mut self) {
+        let Microphone(busy) = &self.0;
+        busy.store(false, Ordering::Release);
+    }
+}
+
+/// Only the fixed keys of supported programs cross the bridge, never process names or bundle identifiers.
+#[derive(serde::Serialize)]
+pub struct MeetingSource {
+    key: &'static str,
+    name: &'static str,
+    browser: bool,
+    shares: bool,
+}
 
 fn settings_default() -> Settings {
     Settings::default()
@@ -138,6 +170,10 @@ pub struct Watching {
 }
 
 struct Active {
+    source: Source,
+    losses: Arc<Losses>,
+    missing_microphone: bool,
+    _microphone: MicrophoneGuard,
     id: String,
     started: Instant,
     paused: Option<Instant>,
@@ -170,14 +206,14 @@ struct Shared {
     /// The programs with audio open, as the thread saw them last. `None` until the first list.
     processes: Option<Vec<crate::platform::AudioProcess>>,
     /// "Grabar" is starting: the thread stays up, to read the list of programs and to take the capture.
-    probing: bool,
+    probing: usize,
     /// The programs seen in a call since the app started, which outlives the thread.
     calls: detect::Calls,
 }
 
 enum Control {
     Detecting(bool),
-    Capture(Source),
+    Capture,
     Stop,
     Pause(bool),
     Answer(bool),
@@ -186,6 +222,8 @@ enum Control {
 }
 
 pub struct Recorder {
+    pub(super) microphone: Microphone,
+    preflight: Mutex<Preflight>,
     audio: Arc<dyn MeetingAudio>,
     vault: Arc<Vault>,
     consumer: Mutex<Consumer>,
@@ -201,7 +239,9 @@ impl Recorder {
             audio,
             vault,
             // Until the transcriber exists, the frames of a recording go nowhere.
-            consumer: Mutex::new(Arc::new(|_| sync_channel(capture::QUEUE).0)),
+            consumer: Mutex::new(Arc::new(|_, _| Ok(sync_channel(capture::QUEUE).0))),
+            microphone: Microphone::default(),
+            preflight: Mutex::new(Arc::new(|_| Ok(()))),
             host: Mutex::new(Arc::new(Quiet)),
             settings: Mutex::new(Arc::new(settings_default)),
             shared: Mutex::default(),
@@ -217,13 +257,12 @@ impl Recorder {
         *self.settings.lock().unwrap() = settings;
     }
 
-    pub fn set_consumer(&self, consumer: Consumer) {
-        *self.consumer.lock().unwrap() = consumer;
+    pub fn set_preflight(&self, check: Preflight) {
+        *self.preflight.lock().unwrap() = check;
     }
 
-    /// Tells the person that something went wrong, the way the recorder tells what it finds.
-    pub fn warn(&self, code: Code) {
-        self.host().warn(code);
+    pub fn set_consumer(&self, consumer: Consumer) {
+        *self.consumer.lock().unwrap() = consumer;
     }
 
     /// Where the recorder says what the person must hear. Transcription uses it for its warnings.
@@ -242,16 +281,24 @@ impl Recorder {
 
     pub fn recording(&self) -> Option<Recording> {
         let shared = self.shared.lock().unwrap();
-        shared.recording.as_ref().map(|active| Recording {
-            id: active.id.clone(),
-            seconds: active.seconds(),
-            paused: active.paused.is_some(),
-            warning: active.warning,
-            input: active.input.as_ref().map(|(name, _)| name.clone()),
-            app: active.app.map(|app| app.name),
-            browser: active.app.is_some_and(|app| app.browser),
-            suggested_title: None,
-            title: None,
+        shared.recording.as_ref().map(|active| {
+            let first_loss_ms = active.losses.first_ms();
+            Recording {
+                id: active.id.clone(),
+                seconds: active.seconds(),
+                microphone_only: matches!(active.source, Source::Microphone(_)),
+                partial: first_loss_ms.is_some(),
+                // Meetings::recording adds the current writer state to this capture snapshot.
+                transcription_interrupted: false,
+                first_loss_ms,
+                paused: active.paused.is_some(),
+                warning: active.warning,
+                input: active.input.as_ref().map(|(name, _)| name.clone()),
+                app: active.app.map(|app| app.name),
+                browser: active.app.is_some_and(|app| app.browser),
+                suggested_title: None,
+                title: None,
+            }
         })
     }
 
@@ -269,24 +316,16 @@ impl Recorder {
         }
     }
 
-    /// What a watcher of the meeting window needs while a recording runs and is not paused: the meeting, the programs whose
-    /// window it may be (the program that started the recording, or every known program for a call that nothing
-    /// detected), and the meeting clock. `None` otherwise.
+    /// Only a specific meeting app can supply a window. Choosing all system audio
+    /// or the microphone never authorizes reading windows, even with saved screen settings.
     pub fn watching(&self) -> Option<Watching> {
         let shared = self.shared.lock().unwrap();
-        let active = shared.recording.as_ref().filter(|active| active.paused.is_none())?;
-        let known: Vec<&'static KnownApp> = match active.app {
-            Some(app) => vec![app],
-            None => detect::KNOWN.iter().collect(),
-        };
-        let known: Vec<&'static KnownApp> = known.into_iter().filter(|app| app.shares).collect();
-        if known.is_empty() {
-            return None;
-        }
+        let active = shared.recording.as_ref().filter(|active| active.paused.is_none() && matches!(active.source, Source::Apps(_)))?;
+        let app = active.app.filter(|app| app.shares)?;
         Some(Watching {
             id: active.id.clone(),
-            apps: known.iter().flat_map(|app| app.ids()).collect(),
-            browsers: known.iter().filter(|app| app.browser).flat_map(|app| app.ids()).collect(),
+            apps: app.ids(),
+            browsers: if app.browser { app.ids() } else { Vec::new() },
             at_ms: u64::try_from(active.started.elapsed().as_millis()).unwrap_or(u64::MAX),
         })
     }
@@ -318,44 +357,69 @@ impl Recorder {
     /// Starts a recording of the meeting that `source` names. Only the person at this device may ask: the caller
     /// checks that (`Access::LocalOnly`). The vault opens first, which may ask for Touch ID.
     pub fn start(self: &Arc<Self>, source: Source, app: Option<&'static KnownApp>) -> Result<Recording, Code> {
-        self.ask_microphone();
-        self.prepare(app)?;
+        self.prepare(&source, app)?;
         // The recording as it began, read before the capture starts: a capture that fails at once ends it on the thread
         // of the engine, which may run first, and the start that worked must not answer that the recorder is busy.
         let recording = self.recording().ok_or(BUSY)?;
-        self.send(Control::Capture(source));
+        self.send(Control::Capture);
         Ok(recording)
     }
 
-    /// The microphone permission belongs to this program, which started the capture helper: when the person was never
-    /// asked, the system asks now, from here, at the moment they pressed "Grabar". A refusal does not stop the meeting
-    /// (the other people can still be heard); the capture reports it and the view offers System Settings.
-    fn ask_microphone(&self) {
-        if self.audio.microphone_access() == crate::platform::MicrophoneAccess::NotAsked {
-            self.audio.request_microphone();
-        }
+    /// A probe opens no audio inputs. The helper reports programs, never the contents of their windows.
+    pub fn sources(self: &Arc<Self>) -> Vec<MeetingSource> {
+        self.with_sources(std::convert::identity)
     }
 
-    /// "Grabar": records the meeting program that runs now (`detect::meeting_to_follow`), so its shared screens, its
-    /// names and the end of its call follow it. With none, or several, it takes the audio of the whole device.
-    pub fn start_manual(self: &Arc<Self>) -> Result<Recording, Code> {
+    /// Keep the verified helper session alive through the vault prompt and the capture command.
+    fn with_sources<T>(self: &Arc<Self>, use_sources: impl FnOnce(Vec<MeetingSource>) -> T) -> T {
         let until = Instant::now() + PROBE;
-        self.shared.lock().unwrap().probing = true;
+        self.shared.lock().unwrap().probing += 1;
         self.send(Control::Probe);
-        let found = loop {
-            let list = self.shared.lock().unwrap().processes.clone();
-            if let Some(list) = list {
-                break detect::meeting_to_follow(&list);
+        let programs = loop {
+            if let Some(list) = self.shared.lock().unwrap().processes.clone() {
+                break list;
             }
             if Instant::now() >= until {
-                break None;
+                break Vec::new();
             }
             thread::sleep(Duration::from_millis(10));
         };
-        // The thread stays up until the recording exists, so the capture reaches the same session.
-        let started = self.start(found.map_or(Source::Everything, |app| Source::Apps(app.ids())), found);
-        self.shared.lock().unwrap().probing = false;
-        started
+        let suggested = detect::meeting_to_follow(&programs).map(|app| app.key);
+        let mut sources: Vec<_> = detect::KNOWN.iter()
+            .filter(|app| detect::has_audio(&programs, app) || detect::in_call(&programs, app))
+            .map(|app| MeetingSource { key: app.key, name: app.name, browser: app.browser, shares: app.shares })
+            .collect();
+        sources.sort_by_key(|source| Some(source.key) != suggested);
+        let result = use_sources(sources);
+        self.shared.lock().unwrap().probing -= 1;
+        result
+    }
+
+    pub fn start_manual(self: &Arc<Self>, source: &str) -> Result<Recording, Code> {
+        match source {
+            "microphone" => self.start(Source::Microphone(None), None),
+            "everything" => self.start(Source::Everything, None),
+            key => {
+                let app = detect::KNOWN.iter().find(|app| app.key == key).ok_or("meetingSourceUnavailable")?;
+                self.with_sources(|sources| {
+                    if !sources.iter().any(|source| source.key == key) {
+                        return Err("meetingSourceUnavailable");
+                    }
+                    self.start(Source::Apps(app.ids()), Some(app))
+                })
+            }
+        }
+    }
+
+    pub fn create_notes(&self) -> Result<String, Code> {
+        self.vault.unlock(self.settings().require_touch_id)?;
+        let now = chrono::Local::now();
+        self.vault.create_meeting(Meta {
+            title: now.format("%Y-%m-%d %H:%M").to_string(),
+            started_at: u64::try_from(now.timestamp()).unwrap_or(0),
+            title_auto: true,
+            ..Meta::default()
+        })
     }
 
     pub fn stop(self: &Arc<Self>) {
@@ -364,11 +428,11 @@ impl Recorder {
         }
     }
 
-    /// Stops the recording and waits until its meeting has its length, for the moment before the app quits.
+    /// Give capture and its writers the quit grace period to seal the meeting.
     pub fn stop_and_wait(self: &Arc<Self>, wait: Duration) {
         self.stop();
         let until = Instant::now() + wait;
-        while self.recording().is_some() && Instant::now() < until {
+        while self.vault.busy() && Instant::now() < until {
             thread::sleep(Duration::from_millis(10));
         }
     }
@@ -385,11 +449,19 @@ impl Recorder {
     }
 
     /// Opens the vault, creates the meeting, and makes it the recording. Nothing is captured yet.
-    fn prepare(&self, app: Option<&'static KnownApp>) -> Result<(), Code> {
-        if self.shared.lock().unwrap().recording.is_some() {
-            return Err(BUSY);
-        }
+    fn prepare(&self, source: &Source, app: Option<&'static KnownApp>) -> Result<(), Code> {
+        let microphone = self.microphone.acquire()?;
         let settings = self.settings();
+        let check = self.preflight.lock().unwrap().clone();
+        check(&settings)?;
+        let allowed = match self.audio.microphone_access() {
+            crate::platform::MicrophoneAccess::NotAsked => self.audio.request_microphone(),
+            crate::platform::MicrophoneAccess::Allowed => true,
+            crate::platform::MicrophoneAccess::Denied => false,
+        };
+        if !allowed && matches!(source, Source::Microphone(_)) {
+            return Err("meetingsMicrophoneDenied");
+        }
         // A prompt for Touch ID can take a while, so no lock is held here.
         self.vault.unlock(settings.require_touch_id)?;
         let guard = self.vault.recording();
@@ -413,14 +485,16 @@ impl Recorder {
         };
         let id = self.vault.create_meeting(meta)?;
         let mut shared = self.shared.lock().unwrap();
-        if shared.recording.is_some() {
-            // Another start won the race. This meeting never began, so it goes.
-            drop(shared);
-            let _ = self.vault.delete(&id);
-            return Err(BUSY);
-        }
         shared.error = None;
-        shared.recording = Some(Active { id, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, input: None, call_seen: false, call_closed: None, _guard: guard });
+        let losses = Arc::new(Losses::default());
+        if !allowed {
+            losses.record(Reason::Capture, 0, 0);
+        }
+        shared.recording = Some(Active {
+            id, source: source.clone(), losses, missing_microphone: !allowed, _microphone: microphone, started: Instant::now(),
+            paused: None, paused_before: Duration::ZERO, app, warning: None, input: None,
+            call_seen: false, call_closed: None, _guard: guard,
+        });
         drop(shared);
         self.host().changed();
         Ok(())
@@ -446,6 +520,10 @@ impl Recorder {
 
 /// What the thread holds for the recording that runs.
 struct Live {
+    losses: Arc<Losses>,
+    notified: bool,
+    /// A failed channel may return after the helper rebuilds it.
+    missing: [Option<u64>; 2],
     pipeline: Pipeline,
     sink: Sink,
     /// A chunk after a pause says where the clock is, once.
@@ -553,7 +631,7 @@ impl Engine {
 
     fn idle(&self) -> bool {
         let shared = self.recorder.shared.lock().unwrap();
-        !shared.detecting && shared.recording.is_none() && !shared.probing
+        !shared.detecting && shared.recording.is_none() && shared.probing == 0
     }
 
     fn fail(&mut self, code: Code) {
@@ -561,6 +639,10 @@ impl Engine {
             let mut shared = self.recorder.shared.lock().unwrap();
             shared.error = Some(code);
             shared.detecting = false;
+        }
+        if let Some(live) = &self.live {
+            let at = live.pipeline.heard_ms();
+            live.losses.record(Reason::Capture, at, at);
         }
         self.end();
         *self.recorder.control.lock().unwrap() = None;
@@ -577,7 +659,7 @@ impl Engine {
                 }
             }
             Control::Probe => {}
-            Control::Capture(source) => self.capture(source),
+            Control::Capture => self.capture(),
             Control::Stop => self.end(),
             Control::Pause(paused) => self.pause(paused),
             Control::Answer(record) => {
@@ -592,10 +674,11 @@ impl Engine {
     }
 
     /// Begins the capture of a recording that `prepare` made.
-    fn capture(&mut self, source: Source) {
-        let id = match self.recorder.shared.lock().unwrap().recording.as_ref() {
-            Some(active) => active.id.clone(),
-            None => return,
+    fn capture(&mut self) {
+        // The session owns its source even if stop and start requests cross in flight.
+        let (id, losses, source, missing) = match self.recorder.shared.lock().unwrap().recording.as_ref() {
+            Some(active) if self.live.is_none() => (active.id.clone(), active.losses.clone(), active.source.clone(), active.missing_microphone),
+            _ => return,
         };
         let (canceller, echo_broken): (Box<dyn EchoCanceller>, bool) = match Aec3::new() {
             Ok(canceller) => (Box::new(canceller), false),
@@ -604,11 +687,15 @@ impl Engine {
         };
         let mut pipeline = Pipeline::new(canceller);
         pipeline.set_route(self.route);
-        let sink = (self.recorder.consumer.lock().unwrap().clone())(&id);
+        let consumer = self.recorder.consumer.lock().unwrap().clone();
+        let sink = match consumer(&id, losses.clone()) {
+            Ok(sink) => sink,
+            Err(code) => return self.fail(code),
+        };
         if self.session.send(Command::Capture(source)).is_err() {
             return self.fail("meetingAudioFailed");
         }
-        self.live = Some(Live { pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()), meter: Meter::new(Instant::now()) });
+        self.live = Some(Live { losses, notified: false, missing: [missing.then_some(0), None], pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()), meter: Meter::new(Instant::now()) });
         if echo_broken {
             self.warn(WARN_ECHO);
         }
@@ -619,8 +706,8 @@ impl Engine {
 
     /// Starts a recording for the program that the detector found.
     fn record(&mut self, app: &'static KnownApp) {
-        match self.recorder.prepare(Some(app)) {
-            Ok(()) => self.capture(Source::Apps(app.ids())),
+        match self.recorder.prepare(&Source::Apps(app.ids()), Some(app)) {
+            Ok(()) => self.capture(),
             Err(code) => self.recorder.host().warn(code),
         }
     }
@@ -643,21 +730,21 @@ impl Engine {
             let at_ms = live.pipeline.heard_ms();
             let mut signals = live.pipeline.restart();
             signals.push(Signal::Paused { at_ms });
-            Self::emit(&live.sink, signals);
-            let _ = self.session.send(Command::Stop);
+            Self::emit(&live.sink, &live.losses, signals);
+            if self.session.send(Command::Stop).is_err() {
+                return self.fail("meetingAudioFailed");
+            }
         } else {
             live.resuming = true;
             // The capture starts again. The clock of the first chunk says where the meeting is.
-            let source = self.source();
-            let _ = self.session.send(Command::Capture(source));
+            let source = self.recorder.shared.lock().unwrap().recording.as_ref().map(|active| active.source.clone());
+            if let Some(source) = source {
+                if self.session.send(Command::Capture(source)).is_err() {
+                    return self.fail("meetingAudioFailed");
+                }
+            }
         }
         self.recorder.host().changed();
-    }
-
-    /// The source of the recording that runs, kept in the program that started it or the whole device.
-    fn source(&self) -> Source {
-        let app = self.recorder.shared.lock().unwrap().recording.as_ref().and_then(|active| active.app);
-        app.map_or(Source::Everything, |app| Source::Apps(app.ids()))
     }
 
     fn message(&mut self, message: Message) {
@@ -667,12 +754,15 @@ impl Engine {
                 if self.recorder.shared.lock().unwrap().recording.as_ref().is_some_and(|active| active.paused.is_some()) {
                     return;
                 }
+                if let Some(start) = live.missing[usize::from(channel == Channel::Meeting)].take() {
+                    live.losses.record(Reason::Capture, start, live.pipeline.clock_ms(at_ns));
+                }
                 let mut signals = Vec::new();
                 if std::mem::take(&mut live.resuming) {
                     signals.push(Signal::Resumed { at_ms: live.pipeline.clock_ms(at_ns) });
                 }
                 signals.extend(live.pipeline.push(channel, at_ns, &samples));
-                Self::emit(&live.sink, signals);
+                Self::emit(&live.sink, &live.losses, signals);
                 let echo_failed = live.pipeline.echo_failed() && !std::mem::replace(&mut live.echo_warned, true);
                 let sound_came = channel == Channel::Meeting && live.hearing.hear(&samples);
                 let level = live.meter.hear(channel, &samples, Instant::now());
@@ -712,7 +802,10 @@ impl Engine {
                 }
             }
             Event::Failed(channel, code) => {
-                if self.live.is_some() {
+                if let Some(live) = &mut self.live {
+                    let at = live.pipeline.heard_ms();
+                    live.missing[usize::from(channel == Channel::Meeting)].get_or_insert(at);
+                    live.losses.record(Reason::Capture, at, at);
                     self.warn(code);
                 } else if channel == Channel::Microphone {
                     self.recorder.shared.lock().unwrap().error = Some(code);
@@ -777,6 +870,13 @@ impl Engine {
         if call_over || self.live.as_ref().and_then(|live| live.quiet_since).is_some_and(|since| since.elapsed() >= END_GRACE) {
             self.end();
         }
+        if let Some(live) = &mut self.live {
+            if !live.notified && live.losses.partial() {
+                live.notified = true;
+                self.recorder.host().warn("meetingIncomplete");
+                self.recorder.host().changed();
+            }
+        }
         self.check_silence();
     }
 
@@ -787,6 +887,9 @@ impl Engine {
         let (paused, app) = {
             let shared = self.recorder.shared.lock().unwrap();
             let Some(active) = shared.recording.as_ref() else { return };
+            if matches!(active.source, Source::Microphone(_)) {
+                return;
+            }
             (active.paused.is_some(), active.app)
         };
         let plays = match app {
@@ -835,23 +938,38 @@ impl Engine {
             return;
         };
         let mut signals = live.pipeline.finish();
+        for start in live.missing.into_iter().flatten() {
+            live.losses.record(Reason::Capture, start, live.pipeline.heard_ms());
+        }
         signals.push(Signal::Ended { at_ms: live.pipeline.heard_ms() });
-        Self::emit(&live.sink, signals);
+        Self::emit(&live.sink, &live.losses, signals);
         let _ = self.session.send(Command::Stop);
-        let finished = self.recorder.shared.lock().unwrap().recording.take();
-        if let Some(active) = finished {
-            // Only the length changes. The properties that the naming and the summary wrote meanwhile stay as they are.
-            let seconds = active.seconds();
-            // The meeting keeps what it has even when this fails.
-            let _ = self.recorder.vault.edit_meta(&active.id, |meta| meta.seconds = seconds);
+        // Publish idle only once the metadata is sealed and the microphone can be acquired again.
+        if let Some(active) = self.recorder.recording() {
+            if let Err(code) = self.recorder.vault.edit_meta(&active.id, |meta| {
+                meta.seconds = active.seconds;
+                // Covers even a reader or writer that failed to start. The writer adds any later gaps.
+                meta.losses = live.losses.snapshot();
+            }) {
+                self.recorder.host().warn(code);
+            }
+            self.recorder.shared.lock().unwrap().recording = None;
         }
         self.recorder.host().changed();
     }
 
-    /// A signal that the reader cannot take now is lost: the reader is behind, and memory must not grow.
-    fn emit(sink: &Sink, signals: Vec<Signal>) {
+    /// Never wait for the reader. A gap belongs to the recording even if the signal itself is dropped.
+    fn emit(sink: &Sink, losses: &Losses, signals: Vec<Signal>) {
         for signal in signals {
-            if let Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) = sink.try_send(signal) {}
+            if let Signal::Gap { start_ms, ms, .. } = &signal {
+                losses.record(Reason::Capture, *start_ms, start_ms.saturating_add(*ms));
+            }
+            if let Err(TrySendError::Full(signal) | TrySendError::Disconnected(signal)) = sink.try_send(signal) {
+                if let Signal::Audio(frame) = signal {
+                    let duration = frame.samples.len() as u64 * 1000 / u64::from(crate::platform::SAMPLE_RATE);
+                    losses.record(Reason::Queue, frame.start_ms, frame.start_ms.saturating_add(duration));
+                }
+            }
         }
     }
 }

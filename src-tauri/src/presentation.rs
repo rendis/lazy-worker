@@ -55,8 +55,9 @@ fn update(app: &AppHandle) {
         return;
     };
     let preferences = tools.activity.preferences();
-    let recording = tools.meetings.recorder().recording().is_some();
-    let own = captures_itself(recording, &preferences.meetings);
+    let recorder = tools.meetings.recorder();
+    let recording = recorder.recording().is_some();
+    let own = captures_itself(recorder.watching().is_some(), &preferences.meetings);
     drop(tools);
     let want = Want { everything: preferences.hide_while_sharing, meetings: preferences.meetings.hide_on_capture && recording };
 
@@ -90,11 +91,10 @@ fn update(app: &AppHandle) {
     presentation.update_visibility(app);
 }
 
-/// Whether this app captures the screen itself: while a meeting records (paused or not) and its shared screens or
-/// names from them are on, the capture helper holds a ScreenCaptureKit stream, which the system shows as "Screen
-/// Recording is in use". The cover must not take that for another program.
-fn captures_itself(recording: bool, settings: &crate::meetings::Settings) -> bool {
-    recording && (settings.shared_screens || settings.propose_names)
+/// Ignoring the system's capture indicator only makes sense while this meeting
+/// can watch its own window. Audio-only sources never start a screen helper.
+fn captures_itself(watching: bool, settings: &crate::meetings::Settings) -> bool {
+    watching && (settings.shared_screens || settings.propose_names)
 }
 
 /// Whether the panel is hidden or about to be. A page that paints then waits (`reveal`), and the tray does not show it.

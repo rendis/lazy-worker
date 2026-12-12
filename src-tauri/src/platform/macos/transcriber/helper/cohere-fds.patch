@@ -1,0 +1,119 @@
+--- a/cohere_asr.h
++++ b/cohere_asr.h
+@@ -31,6 +31,8 @@
+  * Zero keeps the current thread count. Load returns NULL on failure. */
+ cohere_ctx *cohere_load(const char *model_dir, int threads);
+ cohere_ctx *cohere_load_timed(const char *model_dir, int threads);
++/* Takes borrowed weights and tokenizer descriptors. */
++cohere_ctx *cohere_load_timed_fds(int weights, int tokenizer, int alignment, int threads);
+ void cohere_free(cohere_ctx *ctx);
+ const char *cohere_backend(void);
+ const char *cohere_variant(const cohere_ctx *ctx);
+--- a/cohere_asr.c
++++ b/cohere_asr.c
+@@ -37,8 +37,8 @@
+     do {                                                                                           \
+         if (!((ptr) = dev_alloc(m->dev, (size), NULL))) goto fail;                                 \
+     } while (0)
+-static cohere_ctx *load(const char *dir, int threads, int timed) {
+-    if (!dir || threads < 0) return NULL;
++static cohere_ctx *load(const char *dir, const int *fds, int threads, int timed) {
++    if ((!dir && !fds) || threads < 0) return NULL;
+     cohere_ctx *m = calloc(1, sizeof *m);
+     if (!m) return NULL;
+     if (timed) {
+@@ -49,7 +49,7 @@
+         if (!m->times->scores || !m->times->boundaries) goto fail;
+     }
+     m->dev = dev_open(threads);
+-    if (!m->dev || !load_checkpoint(m, dir)) goto fail;
++    if (!m->dev || !load_checkpoint(m, dir, fds)) goto fail;
+     dev_weights_done(m->dev);
+     m->features = malloc((MAX_FRAMES * BANDS + 35 * RATE) * sizeof(float));
+     if (!m->features) goto fail;
+@@ -91,6 +91,11 @@
+ cohere_ctx *cohere_load(const char *dir, int threads) {
+-    return load(dir, threads, 0);
++    return load(dir, NULL, threads, 0);
+ }
+ cohere_ctx *cohere_load_timed(const char *dir, int threads) {
+-    return load(dir, threads, 1);
++    return load(dir, NULL, threads, 1);
++}
++
++cohere_ctx *cohere_load_timed_fds(int weights, int tokenizer, int alignment, int threads) {
++    const int fds[] = {weights, tokenizer, alignment};
++    return load(NULL, fds, threads, 1);
+ }
+--- a/internal.h
++++ b/internal.h
+@@ -74,7 +74,7 @@
+ int mostly_cjk(const char *text);
+ int align_words(cohere_ctx *m, const cohere_options *opts, const char *text, const int *pieces,
+                 int npieces, int lang, int frames, double offset);
+-int load_checkpoint(cohere_ctx *ctx, const char *dir);
++int load_checkpoint(cohere_ctx *ctx, const char *dir, const int *fds);
+ void log_mel(float *features, const float *samples, int count);
+ double now_ms(void);
+ typedef struct {
+--- a/checkpoint.c
++++ b/checkpoint.c
+@@ -354,6 +354,13 @@
+     }
+     return !f->bad;
+ }
++static void *mapfd(int fd, size_t *size) {
++    struct stat st;
++    if (fstat(fd, &st) || st.st_size < 8 || !S_ISREG(st.st_mode)) return NULL;
++    *size = (size_t)st.st_size;
++    void *p = mmap(NULL, *size, PROT_READ, MAP_PRIVATE, fd, 0);
++    return p == MAP_FAILED ? NULL : p;
++}
+ static void *mapfile(const char *dir, const char *name, size_t *size) {
+     char path[4096];
+     if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) return NULL;
+@@ -362,15 +369,9 @@
+         perror(path);
+         return NULL;
+     }
+-    struct stat st;
+-    if (fstat(fd, &st) || st.st_size < 8 || !S_ISREG(st.st_mode)) {
+-        close(fd);
+-        return NULL;
+-    }
+-    *size = (size_t)st.st_size;
+-    void *p = mmap(NULL, *size, PROT_READ, MAP_PRIVATE, fd, 0);
++    void *p = mapfd(fd, size);
+     close(fd);
+-    return p == MAP_FAILED ? NULL : p;
++    return p;
+ }
+ static int alignment_vocab(timing *h, json j) {
+     if (!bpe_init(h) || !field(&j, "model")) return 0;
+@@ -450,6 +451,6 @@
+-int load_checkpoint(cohere_ctx *m, const char *dir) {
++int load_checkpoint(cohere_ctx *m, const char *dir, const int *fds) {
+     size_t len;
+-    const char *p = mapfile(dir, "tokenizer.json", &len);
++    const char *p = fds ? mapfd(fds[1], &len) : mapfile(dir, "tokenizer.json", &len);
+     if (!p) return 0;
+     int ok = vocabulary(m, (json){p, p + len});
+     munmap((void *)p, len);
+@@ -458,7 +459,7 @@
+         return 0;
+     }
+     if (m->times) {
+-        p = mapfile(dir, "alignment_tokenizer/tokenizer.json", &len);
++        p = fds ? mapfd(fds[2], &len) : mapfile(dir, "alignment_tokenizer/tokenizer.json", &len);
+         if (!p) return 0;
+         ok = alignment_vocab(m->times, (json){p, p + len});
+         munmap((void *)p, len);
+@@ -467,7 +468,7 @@
+             return 0;
+         }
+     }
+-    p = mapfile(dir, "model.safetensors", &len);
++    p = fds ? mapfd(fds[0], &len) : mapfile(dir, "model.safetensors", &len);
+     if (!p) return 0;
+     checkpoint *f = calloc(1, sizeof *f);
+     uint64_t h;

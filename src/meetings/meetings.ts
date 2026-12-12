@@ -1,6 +1,8 @@
 import "./meetings.css";
 import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingPlan, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
+import { meetingTitle } from "../bridge/meeting-title";
+import { speechModels } from "../bridge/meeting-asr";
 import { collapse, disclosure, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import { formatBytes } from "../bridge/files";
 import { messages, type Language, type Message } from "../i18n/messages";
@@ -12,14 +14,15 @@ import { mountModels, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, inTiming, only, outTiming, setHidden, still } from "../ui/motion";
+import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden } from "../ui/motion";
 import { tabset } from "../ui/tabs";
-import { actionButton, emptyState, iconButton, infoTip, notice, progressBar, segments, setTone, settingRow, switchControl, textField, tip } from "../ui/ui";
+import { actionButton, emptyState, iconButton, infoTip, notice, progressBar, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
-import { mountPrimer } from "./meetings-primer";
+import { mountPreparation } from "./meeting-preparation";
 import { mountGlossary } from "./meeting-glossary";
+import { mountPopover } from "../ui/menus";
 import { mountWindow } from "../ui/windows";
 import { askPermission } from "../ui/permission";
 
@@ -41,6 +44,8 @@ type Host = {
   fail(error: unknown): void;
   /** Opens the Devices view, where a device is paired. */
   openDevices(): void;
+  openMeetings?(): void;
+  saveBeforeRecording?(): Promise<void>;
   /** True in a window that controls another device: the settings, recording, and the vault belong to the person there. */
   remote: boolean;
 };
@@ -143,18 +148,58 @@ export function mountMeetings(host: Host) {
 
   const size = (bytes: number) => formatBytes(bytes, host.language());
 
+  /** Which folds the person opened, kept in this viewer's browser: a fold id and a flag, never meeting content. */
+  const foldKey = "lazy-worker.meetings.intelligence";
+  function readFolds(): Record<string, boolean> {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(foldKey) ?? "{}");
+      return value && typeof value === "object" ? value as Record<string, boolean> : {};
+    } catch {
+      return {};
+    }
+  }
+  /**
+   * A section: a heading line across the pane (its icon, its name, an optional note, and the chevron at the end)
+   * that folds what follows. It reads as a heading, never as one more option. Advanced starts closed; the others open.
+   */
+  function section(id: string, glyph: string, title: Message, note: Message | undefined, children: HTMLElement[], closedAtFirst = false) {
+    const fold = disclosure({
+      label: [h("span", { class: "meetings-section-icon" }, icon(glyph)),
+        h("span", { class: "meetings-section-words" }, bind(h("span", { class: "meetings-section-name" }), title), note && bind(h("span", { class: "setting-note" }), note))],
+      class: "meetings-section-trigger", chevron: "end",
+      onChange: open => {
+        try {
+          localStorage.setItem(foldKey, JSON.stringify({ ...readFolds(), [id]: open }));
+        } catch {
+          // Without storage the sections open again next time.
+        }
+      },
+    }, ...children);
+    fold.set(closedAtFirst ? readFolds()[id] === true : readFolds()[id] !== false);
+    return { fold, root: h("section", { class: "meetings-section" }, h("h3", { class: "meetings-section-head" }, fold.trigger), fold.root) };
+  }
+
   // --- General -------------------------------------------------------------------------------------------------------
 
+  function transcriptionChoice(title: "asrEngine" | "asrTranscription") {
+    const asr = row("mic", title, "asrWhisperHint");
+    const engine = choice(asr.label, [["whisper", "asrWhisper", "mic"], ["cohereNano", "asrNano", "audio-lines"]] as const,
+      () => settings.transcriptionEngine ?? "whisper", transcriptionEngine => change(current => ({ ...current, transcriptionEngine })));
+    asr.root.append(engine.root);
+    renders.push(() => {
+      const nano = settings.transcriptionEngine === "cohereNano";
+      const hint = nano && speechModels(settings).length > 1 ? "asrPairHint"
+        : title === "asrTranscription" ? "asrDownloadsHint" : nano ? "asrNanoHint" : "asrWhisperHint";
+      setText(asr.note!, t(hint));
+      for (const button of engine.buttons.values()) button.disabled = !enabled || !!state?.recording;
+    });
+    return asr;
+  }
+
   const general = h("div", { class: "meetings-panel" });
-  // The first-use steps open again from here, at their start.
-  const firstStepsRow = row("list-checks", "meetingsFirstSteps", "meetingsFirstStepsNote");
-  const firstSteps = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsFirstStepsOpen") });
-  firstStepsRow.root.append(firstSteps);
-  // The highest-value row for a new person is teal until the first use is done, outlined after.
-  renders.push(() => {
-    firstSteps.disabled = !enabled;
-    setTone(firstSteps, settings.firstUseDone ? "secondary" : "primary");
-  });
+  // Settings lead back to the checks used before a recording.
+  const firstSteps = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingPrepBreadcrumb"), tone: "primary" });
+  renders.push(() => { firstSteps.disabled = !enabled; });
   const myVoice = mountMyVoice({
     translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled,
     language: () => host.language(),
@@ -175,8 +220,34 @@ export function mountMeetings(host: Host) {
       [["text", "meetingsModeText", "align-left"], ["summary", "meetingsModeSummary", "list-checks"], ["both", "meetingsModeBoth", "columns-2"]] as const,
       () => settings.floatingMode, floatingMode => change(current => ({ ...current, floatingMode }))).root);
 
+    const opening = h("span", { role: "status", class: "visually-hidden" });
+    const preview = action("play", "floatTry", async () => {
+      if (preview.getAttribute("aria-busy") === "true") return;
+      preview.setAttribute("aria-busy", "true");
+      preview.setAttribute("aria-disabled", "true");
+      setText(opening, t("floatOpening"));
+      try {
+        // Open immediately. Keep a fast launch legible for one transition, even if the preview already exists.
+        await Promise.all([
+          desktop.previewMeetingWindow(host.language(), settings.floatingMode),
+          new Promise(resolve => window.setTimeout(resolve, durations.move)),
+        ]);
+      } finally {
+        preview.removeAttribute("aria-busy");
+        preview.removeAttribute("aria-disabled");
+        setText(opening, "");
+      }
+    });
+    preview.classList.add("meetings-preview");
+    preview.append(icon("loader-circle"), bind(h("span", { "aria-hidden": "true" }), "floatOpening"));
+    const demo = row("flask-conical", "floatDemoTitle", "floatDemoAbout", h("div", {}, preview, opening));
+    renders.push(() => {
+      preview.disabled = !enabled || !!state?.recording;
+      setText(demo.note!, t(state?.recording ? "floatDemoBusy" : "floatDemoAbout"));
+    });
+
     const screens = row("monitor", "meetingsSharedScreens", "meetingsSharedScreensNote", undefined, "label");
-    screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens }))));
+    screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens, firstUseDone: true }))));
 
     // The models of shared screens: the row opens only while the switch is on and they are not all there.
     const screenModels = row("download", "meetingsScreenModelsRow", undefined);
@@ -189,7 +260,7 @@ export function mountMeetings(host: Host) {
     });
 
     const names = row("id-card", "meetingsVoiceNames", "meetingsVoiceNamesNote", undefined, "label");
-    names.root.append(toggle(names.label, () => settings.proposeNames, proposeNames => change(current => ({ ...current, proposeNames }))));
+    names.root.append(toggle(names.label, () => settings.proposeNames, proposeNames => change(current => ({ ...current, proposeNames, firstUseDone: true }))));
 
     const spoken = row("languages", "meetingsSpokenLanguage", "meetingsSpokenLanguageNote");
     spoken.root.append(select(spoken.label, [
@@ -233,44 +304,23 @@ export function mountMeetings(host: Host) {
     const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
     known.root.append(manage);
     // "Tu voz" and the words of the meetings feed the transcript, so they sit with the languages and the voices.
-    general.append(firstStepsRow.root, start.root, floating.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, myVoice.root, glossary.root, known.root);
+    const overview = section("recognition", "audio-lines", "meetingVoiceRecognition", undefined,
+      [spoken.root, pairBox, myVoice.root, glossary.root, known.root]);
+    const summarySetup = row("file-text", "liveSummary", "meetingVoiceSummaryNote",
+      action("chevron-right", "meetingsTabSummaries", () => settingsTabs.select("summaries")));
+    const modelSetup = row("audio-lines", "meetingPrepLocalTranscription", "meetingVoiceModelNote", goModels());
+    const processing = section("processing", "sliders-horizontal", "meetingVoiceProcessing", undefined,
+      [modelSetup.root, transcriptionChoice("asrEngine").root, summarySetup.root, language.root, names.root, screens.root, screenModelsBox, floating.root, demo.root, start.root]);
+    general.append(bind(h("h2", { class: "meeting-page-title" }), "meetingVoiceSettings"),
+      bind(h("p", { class: "meeting-page-intro" }), "meetingVoiceSettingsIntro"), overview.root, processing.root,
+      h("div", { class: "meeting-paper-actions" }, action("shield", "settingsPrivacy", () => settingsTabs.select("privacy")),
+        h("span", { class: "meeting-paper-spacer" }), firstSteps));
   }
 
   // --- Summaries and Models ------------------------------------------------------------------------------------------
   // Summaries holds the engines that exist (plans and providers), the tasks that use them, and the rare options, each a
   // section that folds. Models holds what this device downloads. Each is a tab of its own, so neither is
   // a long page.
-
-  /** Which folds the person opened, kept in this viewer's browser: a fold id and a flag, never meeting content. */
-  const foldKey = "lazy-worker.meetings.intelligence";
-  function readFolds(): Record<string, boolean> {
-    try {
-      const value: unknown = JSON.parse(localStorage.getItem(foldKey) ?? "{}");
-      return value && typeof value === "object" ? value as Record<string, boolean> : {};
-    } catch {
-      return {};
-    }
-  }
-  /**
-   * A section: a heading line across the pane (its icon, its name, one line of what it holds, and the chevron at the end)
-   * that folds what follows. It reads as a heading, never as one more option. Advanced starts closed; the others open.
-   */
-  function section(id: string, glyph: string, title: Message, note: Message, children: HTMLElement[], closedAtFirst = false) {
-    const fold = disclosure({
-      label: [h("span", { class: "meetings-section-icon" }, icon(glyph)),
-        h("span", { class: "meetings-section-words" }, bind(h("span", { class: "meetings-section-name" }), title), bind(h("span", { class: "setting-note" }), note))],
-      class: "meetings-section-trigger", chevron: "end",
-      onChange: open => {
-        try {
-          localStorage.setItem(foldKey, JSON.stringify({ ...readFolds(), [id]: open }));
-        } catch {
-          // Without storage the sections open again next time.
-        }
-      },
-    }, ...children);
-    fold.set(closedAtFirst ? readFolds()[id] === true : readFolds()[id] !== false);
-    return { fold, root: h("section", { class: "meetings-section" }, h("h3", { class: "meetings-section-head" }, fold.trigger), fold.root) };
-  }
 
   /** A row with an icon, its name and description, and the controls of `.meetings-end` at its end. */
   function engineRow(glyph: HTMLElement, titleKey: Message | undefined, noteKey?: Message) {
@@ -649,7 +699,9 @@ export function mountMeetings(host: Host) {
 
   // --- The models of this device -------------------------------------------------------------------------------------
 
+  const transcription = transcriptionChoice("asrTranscription");
   const modelsPanel = mountModels({
+    transcription: h("section", { class: "meetings-speech-models", "aria-labelledby": transcription.label.id }, transcription.root),
     translate: t,
     language: host.language,
     refreshIcons: host.refreshIcons,
@@ -697,12 +749,14 @@ export function mountMeetings(host: Host) {
   }
 
   /**
-   * One plain line, with one button that opens the first steps at the one that waits: who writes the summaries, with
-   * the sign-in, the service or the download that it still needs. The guide says what is missing and why.
+   * Links to the existing summary settings when a plan, provider or local model needs attention.
    */
   function readiness(): HTMLElement {
     const fix = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsEngineFix") });
-    fix.addEventListener("click", () => primer.open(fix));
+    fix.addEventListener("click", () => {
+      settingsTabs.select("summaries");
+      openSettings(true);
+    });
     const line = notice({ class: "meetings-readiness", text: bind(h("span"), "meetingsEngineMissing"), action: fix });
     const box = collapse(line);
     renders.push(() => box.set(engineMissing()));
@@ -847,7 +901,12 @@ export function mountMeetings(host: Host) {
       hideWarningBox.toggleAttribute("data-open", open);
       hideWarningBox.inert = !open;
     });
-    privacy.append(hide.root, hideWarningBox, touch.root, relockBox, recovery.root, retention.root);
+    const lock = action("lock-keyhole", "libLockNow", async () => { await library.lockNow(); await api.refresh(); });
+    const vaultRow = row("lock-keyhole", "meetingVaultTitle", "meetingVaultNote", lock);
+    renders.push(() => { lock.disabled = !state || state.vault.locked || !!state.recording; });
+    privacy.append(bind(h("h2", { class: "meeting-page-title" }), "settingsPrivacy"),
+      section("vault", "lock-keyhole", "meetingsTabLibrary", undefined, [vaultRow.root, touch.root, relockBox, recovery.root, retention.root]).root,
+      section("capture", "shield", "meetingPrepCapture", undefined, [hide.root, hideWarningBox]).root);
   }
 
   // --- The recovery phrase window ------------------------------------------------------------------------------------
@@ -896,26 +955,6 @@ export function mountMeetings(host: Host) {
     },
   });
 
-  // --- The first use -----------------------------------------------------------------------------------------------
-
-  const primer = mountPrimer({
-    translate: t,
-    language: host.language,
-    refreshIcons: host.refreshIcons,
-    fail: error => host.fail(error),
-    state: () => state,
-    settings: () => settings,
-    servers: () => servers,
-    update: change,
-    chooseEngine,
-    picker,
-    voice: myVoice,
-    testEngines,
-    refresh: () => api.refresh(),
-  });
-  renders.push(() => primer.render());
-  firstSteps.addEventListener("click", () => primer.open(firstSteps, true));
-
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
   // Each tab is a pane of glass whose rows scroll inside it, a little within its edge, so its rounded border and the light
@@ -924,7 +963,7 @@ export function mountMeetings(host: Host) {
   const settingsTabs = tabset({
     id: "meetings-settings", label: t("meetingsTabSettings"), labelKey: "meetingsTabSettings", translate: t, className: "settings-tabs",
     tabs: [
-      { id: "general", title: "settingsGeneral", panel: pane(general), icon: "settings" },
+      { id: "general", title: "meetingVoiceSettings", panel: pane(general), icon: "audio-lines" },
       { id: "summaries", title: "meetingsTabSummaries", panel: pane(summariesTab), icon: "sparkles" },
       { id: "models", title: "meetingsTabModels", panel: pane(modelsTab), icon: "hard-drive" },
       { id: "privacy", title: "settingsPrivacy", panel: pane(privacy), icon: "shield" },
@@ -939,106 +978,365 @@ export function mountMeetings(host: Host) {
     refreshIcons: host.refreshIcons,
     recordingChanged: () => void api.refresh().catch(() => {}),
     fail: error => host.fail(error),
-    previewRecording: async () => (await desktop.getMeetingsState()).recording,
+    previewRecording: async () => {
+      const recording = (await desktop.getMeetingsState()).recording;
+      if (!recording) return null;
+      const doc = await desktop.getMeeting(recording.id).catch(() => undefined);
+      return { ...recording, title: doc && !doc.titleAuto ? doc.title : null };
+    },
+    notesChanged: () => {
+      drawRecovery();
+      if (tabs.selected() === "finish") void updateFinish();
+    },
     headline: words => { liveWords = words; drawHeader(); },
   });
   const library = mountLibrary({
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
-    settings: () => settings, live, record: () => record.click(),
+    settings: () => settings, live, record: () => record.click(), beforeLock: prepareNotesForLock, onLocked: clearPrivatePages,
   });
   // The tabs fit their words, at the start, over one full-width pane of rows, as the Settings view.
   settingsTabs.bar.toggleAttribute("data-fit", true);
   const settingsPanel = h("div", { class: "meetings-settings" }, settingsTabs.bar, settingsTabs.panels);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
+  let stopInProgress = false;
+  const prep = mountPreparation({
+    translate: t,
+    state: () => state,
+    refresh: () => api.refresh(),
+    sources: () => desktop.getMeetingSources(),
+    initialCapture: () => ({ screens: settings.firstUseDone && settings.sharedScreens, names: settings.firstUseDone && settings.proposeNames }),
+    speechModels: () => speechModels(settings),
+    start: startRecording,
+    notes: startNotes,
+    test: async from => { await myVoice.open(from, "test"); },
+    fail: host.fail,
+  });
+  renders.push(prep.render);
+
+  const finishHeading = bind(h("h2", { class: "meeting-page-title", tabindex: "-1" }), "meetingFinishTitle");
+  const finishName = h("h3");
+  const finishNotes = actionButton({ label: bind(h("span"), "meetingFinishNotesAction"), onClick: () => openFinished("notes") });
+  const finishOpen = actionButton({ label: bind(h("span"), "meetingFinishOpen"), tone: "primary", onClick: () => openFinished("summary") });
+  const finishRecover = actionButton({ label: bind(h("span"), "meetingNotesRecover"), attributes: { hidden: true },
+    onClick: () => openRecovery(finished?.id) });
+  const finishText: Record<string, HTMLElement> = {};
+  function finishCheck(glyph: string, title: Message, key: string): HTMLElement {
+    const value = h("span", { class: "meeting-check", role: "status" });
+    finishText[key] = value;
+    return settingRow({ icon: glyph, label: bind(h("span"), title), control: value, class: "meetings-row" });
+  }
+  const finishPanel = h("div", { class: "meeting-paper-scroll" },
+    h("div", { class: "meeting-paper meeting-finish" }, icon("check"), finishHeading,
+      bind(h("p", { class: "meeting-page-intro" }), "meetingFinishIntro"),
+      h("section", { class: "meeting-page-section" }, finishName,
+        finishCheck("notebook-pen", "meetingFinishNotes", "notes"),
+        finishCheck("audio-lines", "meetingPrepLocalTranscription", "transcript"),
+        finishCheck("users", "meetingFinishVoiceReview", "voices"),
+        finishCheck("file-text", "liveSummary", "summary")),
+      h("div", { class: "meeting-paper-actions" }, finishNotes, finishRecover, h("span", { class: "meeting-paper-spacer" }), finishOpen)));
+  let finished: NonNullable<MeetingsState["recording"]> | undefined;
+  let finishPoll = 0;
+  let finishWatchUntil = 0;
+
+  function openFinished(tab: "summary" | "notes"): void {
+    if (finished) api.open(finished.id, undefined, tab);
+  }
+
+  async function updateFinish(): Promise<void> {
+    window.clearTimeout(finishPoll);
+    const item = finished;
+    if (!item || tabs.selected() !== "finish") return;
+    const doc = await desktop.getMeeting(item.id).catch(() => undefined);
+    if (finished !== item || tabs.selected() !== "finish") return;
+    setText(finishName, doc ? meetingTitle(doc, t) : item.title ?? t("meetings"));
+    const pending = t("meetingFinishPending");
+    const ready = t("meetingPrepReady");
+    const notesPending = live.pendingNotes(item.id);
+    const canRecover = live.noteDrafts().some(draft => draft.id === item.id);
+    const notesSaved = !!doc?.notes.trim() && !notesPending;
+    finishText.notes.dataset.ready = String(notesSaved);
+    setText(finishText.notes, canRecover ? t("meetingNotesUnsaved") : !doc || notesPending ? pending
+      : notesSaved ? t("meetingFinishNotesSaved") : t("meetingFinishNoNotes"));
+    setHidden(finishRecover, !canRecover);
+    const partial = item.partial || !!doc?.losses?.length;
+    const hasText = !!doc?.segments.length;
+    finishText.transcript.dataset.ready = String(!partial && !!doc && !doc.transcribing && hasText);
+    setText(finishText.transcript, partial ? t("meetingFinishPartial") : doc?.transcribing ? pending : hasText ? ready : t("meetingFinishNoText"));
+    finishText.voices.dataset.ready = String(!!doc && !doc.transcribing && !doc.unnamed && hasText);
+    setText(finishText.voices, !doc || doc.transcribing ? pending : doc.unnamed ? t("meetingFinishReviewPending") : hasText ? ready : t("meetingFinishNoText"));
+    const summaryReady = !!doc?.summary && !doc.summary.live;
+    finishText.summary.dataset.ready = String(summaryReady);
+    setText(finishText.summary, summaryReady ? t("meetingFinishSummaryReady") : !doc || doc.transcribing ? pending : hasText ? t("meetingFinishSummaryPending") : t("meetingFinishNoText"));
+    finishNotes.disabled = !doc;
+    finishOpen.disabled = !doc;
+    if (Date.now() < finishWatchUntil && (!doc || (notesPending && !canRecover) || doc.transcribing || (!partial && hasText && !summaryReady))) {
+      finishPoll = window.setTimeout(() => void updateFinish(), 2200);
+    }
+  }
+
+  const notesHeading = bind(h("h2", { class: "meeting-page-title", tabindex: "-1" }), "meetingNotesTitle");
+  const notesInput = bind(h("textarea", { class: "meeting-notes-only", spellcheck: "true", rows: "8" }), "liveNotesPlaceholder", "placeholder");
+  bind(notesInput, "meetingNotesTitle", "aria-label");
+  const notesSaved = h("span", { class: "setting-note", role: "status" });
+  const notesBack = actionButton({ label: bind(h("span"), "meetingNotesBack"), onClick: () => {
+    void saveScratch();
+    void prepare().catch(host.fail);
+  } });
+  const notesPanel = h("div", { class: "meeting-paper-scroll" },
+    h("div", { class: "meeting-paper meeting-finish" }, icon("notebook-pen"), notesHeading,
+      bind(h("p", { class: "meeting-page-intro" }), "meetingNotesIntro"), notesInput,
+      h("div", { class: "meeting-paper-actions" }, notesBack, h("span", { class: "meeting-paper-spacer" }), notesSaved)));
+  let notesId: string | undefined;
+  let notesBase = "";
+  let notesTimer = 0;
+
+  async function saveScratch(): Promise<void> {
+    window.clearTimeout(notesTimer);
+    const id = notesId;
+    if (!id) return;
+    const saved = await live.writeDraft(id);
+    if (notesId !== id) return;
+    if (saved) notesBase = notesInput.value;
+    setText(notesSaved, t(saved ? "liveNotesSaved" : "meetingNotesUnsaved"));
+  }
+
+  function clearScratch(): void {
+    window.clearTimeout(notesTimer);
+    notesId = undefined;
+    notesBase = "";
+    notesInput.value = "";
+    setText(notesSaved, "");
+  }
+
+  notesInput.addEventListener("input", () => {
+    if (!notesId) return;
+    live.stageNotes(notesId, notesBase, notesInput.value, t("meetingNotesTitle"));
+    setText(notesSaved, "");
+    window.clearTimeout(notesTimer);
+    notesTimer = window.setTimeout(() => void saveScratch(), 1200);
+  });
+  notesInput.addEventListener("blur", () => void saveScratch());
+
+  let recoveryId: string | undefined;
+  let recoveryWriting: string | undefined;
+  const recoveryHeading = bind(h("h2", { class: "meeting-page-title", tabindex: "-1" }), "meetingNotesRecover");
+  const recoveryStatus = h("p", { class: "setting-note", role: "status" });
+  const recoveryChoice = bind(h("select"), "meetingNotesRecover", "aria-label");
+  const recoveryText = bind(h("textarea", { class: "meeting-notes-only", rows: "8", readonly: true }), "liveNotes", "aria-label");
+  const recoveryRetry = actionButton({ label: bind(h("span"), "liveRetry"), tone: "primary" });
+  const recoveryCopy = actionButton({ label: bind(h("span"), "copy") });
+  const recoveryOpen = actionButton({ label: bind(h("span"), "meetingFinishNotesAction") });
+  const recoveryBack = actionButton({ label: bind(h("span"), "meetingsSettingsBack"), onClick: () => api.showLibrary() });
+  const discard = actionButton({ label: bind(h("span"), "meetingNotesLockAnyway"), tone: "danger", onClick: () => {
+    void library.lockNow(true).catch(host.fail);
+  } });
+  const lockWarning = collapse(notice({ icon: "triangle-alert", tone: "warning", role: "alert",
+    text: bind(h("span"), "meetingNotesLockWarning"), action: discard }));
+  const recoveryPanel = h("div", { class: "meeting-paper-scroll" },
+    h("div", { class: "meeting-paper meeting-finish" }, recoveryHeading, recoveryStatus, recoveryChoice, recoveryText,
+      h("div", { class: "meeting-paper-actions" }, recoveryBack, recoveryOpen, recoveryCopy, recoveryRetry), lockWarning.root));
+  const recoverNotes = actionButton({ label: bind(h("span"), "meetingNotesRecover"), onClick: () => openRecovery() });
+  const recoveryNotice = collapse(notice({ icon: "triangle-alert", text: bind(h("span"), "meetingNotesUnsaved"), action: recoverNotes }));
+
+  function drawRecovery(): void {
+    const pending = live.noteDrafts();
+    const selected = pending.find(draft => draft.id === recoveryId);
+    recoveryNotice.set(pending.length > 0);
+    recoveryChoice.replaceChildren(...pending.map(draft => h("option", { value: draft.id }, draft.label)));
+    recoveryChoice.value = selected?.id ?? "";
+    setHidden(recoveryChoice, pending.length < 2);
+    recoveryText.value = selected ? live.noteDraft(selected.id) ?? "" : "";
+    setText(recoveryStatus, selected ? t(selected.error === "conflict" ? "meetingNotesConflict" : "meetingNotesUnsaved") : "");
+    const writing = !!selected && recoveryWriting === selected.id;
+    recoveryRetry.disabled = !selected || writing;
+    recoveryCopy.disabled = !selected;
+    recoveryOpen.disabled = !selected || writing;
+  }
+
+  function openRecovery(id?: string): void {
+    const pending = live.noteDrafts();
+    recoveryId = pending.find(draft => draft.id === id)?.id ?? pending[0]?.id;
+    if (!recoveryId) return;
+    drawRecovery();
+    tabs.select("recover-notes");
+    focusPage(recoveryHeading, "recover-notes");
+  }
+
+  async function prepareNotesForLock(): Promise<boolean> {
+    window.clearTimeout(notesTimer);
+    const saved = await live.saveAllNotes();
+    if (!saved) {
+      openRecovery();
+      lockWarning.set(true);
+    }
+    return saved;
+  }
+
+  function clearPrivatePages(): void {
+    if (notesId) clearScratch();
+    recoveryId = recoveryWriting = undefined;
+    recoveryText.value = "";
+    recoveryChoice.replaceChildren();
+    live.forgetNotes();
+    if (finished) {
+      finished = undefined;
+      setText(finishName, "");
+      for (const value of Object.values(finishText)) setText(value, "");
+    }
+    if (["notes", "finish", "recover-notes"].includes(tabs.selected())) api.showLibrary();
+  }
+
+  recoveryChoice.addEventListener("change", () => {
+    recoveryId = recoveryChoice.value;
+    drawRecovery();
+  });
+  recoveryRetry.addEventListener("click", () => {
+    const id = recoveryId;
+    if (!id || recoveryRetry.disabled) return;
+    recoveryWriting = id;
+    drawRecovery();
+    void live.writeDraft(id).then(saved => {
+      if (recoveryWriting === id) recoveryWriting = undefined;
+      if (recoveryId !== id || tabs.selected() !== "recover-notes") return;
+      if (saved) api.open(id, undefined, "notes");
+      else drawRecovery();
+    });
+  });
+  recoveryCopy.addEventListener("click", () => {
+    const id = recoveryId;
+    const draft = id ? live.noteDraft(id) : undefined;
+    if (id && draft !== undefined) {
+      void desktop.copyMeetingText(draft).then(() => live.copiedDraft(id, draft)).catch(host.fail);
+    }
+  });
+  recoveryOpen.addEventListener("click", () => {
+    if (recoveryId) api.open(recoveryId, undefined, "notes");
+  });
+
   const tabs = tabset({
     id: "meetings", label: t("meetings"), labelKey: "meetings", translate: t, natural: true,
     tabs: [
       { id: "library", title: "meetingsTabLibrary", panel: library.root, icon: "calendar-days" },
       { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },
+      ...(!host.remote ? [
+        { id: "prepare", title: "meetingPrepBreadcrumb", panel: prep.root },
+        { id: "finish", title: "meetingFinishBreadcrumb", panel: finishPanel },
+        { id: "notes", title: "meetingPrepNotes", panel: notesPanel },
+        { id: "recover-notes", title: "meetingNotesRecover", panel: recoveryPanel },
+      ] as const : []),
     ],
-    onSelect: id => showGear(id === "settings"),
+    onSelect: id => {
+      drawHeader();
+      if (id !== "finish") window.clearTimeout(finishPoll);
+      if (id !== "notes" && notesId) {
+        void saveScratch();
+        // Going back to preparation may resume these notes. A new visit from the library starts a new document.
+        if (id !== "prepare") clearScratch();
+      }
+      if (id !== "recover-notes") {
+        lockWarning.set(false);
+        recoveryId = undefined;
+        recoveryText.value = "";
+      }
+    },
   });
-  // The settings of Meetings are a place you visit from the library, not a tab beside it. Their button opens the group of
-  // the tool at the right of the header (settings | status, Quick start, power), apart from Record, the one primary
-  // action. While they show, the title reads "Reuniones › Ajustes", and "Reuniones", its chevron, the button, and Escape
-  // lead back. The panels still swap through the tab set, so they crossfade; its bar is not shown.
+  // Keep recording independent of the controls for automatic detection and Quick start.
   const actions = record.closest<HTMLElement>(".module-actions")!;
-  const heading = actions.parentElement!.querySelector<HTMLElement>(".module-heading")!;
+  const header = actions.parentElement!;
+  const recordText = record.querySelector<HTMLElement>("[data-text]")!;
+  const recordTip = record.closest<HTMLElement>("[data-tip-text]")!;
+  // Keep the title bar outside the clipped, independently scrolling document and transcript.
+  header.after(library.documentBar);
+  const heading = header.querySelector<HTMLElement>(".module-heading")!;
   const title = heading.querySelector("h1")!;
-  const description = actions.parentElement!.querySelector<HTMLElement>(".module-description")!;
+  const description = header.querySelector<HTMLElement>(".module-description")!;
   const gearIcon = iconButton({
     icon: "sliders-horizontal", label: t("meetingsSettingsOpen"), class: "meetings-gear",
-    attributes: { "aria-pressed": "false", "aria-controls": settingsPanel.id },
+    attributes: { "aria-controls": settingsPanel.id },
   });
   const { button: gear, root: gearTip } = gearIcon;
-  gearTip.classList.add("meetings-gear-tip");
-  const divider = h("span", { class: "header-divider", "aria-hidden": "true" });
-  // The way back has its tip; the wrapper takes the fade of the title, and never clips its tip.
+  const help = heading.querySelector<HTMLElement>(".module-help")!;
   const backIcon = iconButton({ icon: "chevron-left", label: t("meetingsSettingsBack"), attributes: { tabindex: "-1" } });
   const { button: backButton, root: back } = backIcon;
   back.classList.add("view-back");
-  const crumb = h("span", { class: "view-crumb", "aria-hidden": "true" }, h("span", { class: "view-crumb-mark" }, "›"), bind(h("span"), "meetingsTabSettings"));
-  for (const node of [gearTip, divider, back, crumb]) setHidden(node, host.remote);
-  actions.querySelector(".module-status")!.before(gearTip, divider);
   title.before(back);
-  title.after(crumb);
-  let settingsOpen = false;
-  function showGear(open: boolean): void {
-    settingsOpen = open;
-    // The way back is the crumb; the button keeps its name, and its pressed state says that the settings show.
-    const words = t("meetingsSettingsOpen");
-    setAttribute(gear, "aria-pressed", String(open));
-    setAttribute(gear, "aria-label", words);
-    gearTip.dataset.tip = words;
-    setAttribute(backButton, "aria-label", t("meetingsSettingsBack"));
-    back.dataset.tip = t("meetingsSettingsBack");
-    backButton.tabIndex = open || liveWords !== null ? 0 : -1;
-    // The crumb grows to its own width and back, so the motion is even and the help icon after it glides.
-    crumb.style.setProperty("--crumb-width", `${crumb.scrollWidth}px`);
-    heading.toggleAttribute("data-subview", open);
-    drawHeader();
-  }
+
+  const more = iconButton({ icon: "ellipsis", label: t("meetingsOptions"), attributes: { "aria-controls": "meetings-options" } });
+  const status = actions.querySelector<HTMLElement>(".module-status")!;
+  const power = actions.querySelector<HTMLButtonElement>("[data-tool-power]")!;
+  const quick = actions.querySelector<HTMLElement>(".quick-switch")!;
+  quick.querySelector(".quick-switch-label")!.classList.remove("visually-hidden");
+  const detection = bind(h("span", { id: "meetings-detection" }), "meetingsDetection");
+  power.setAttribute("aria-labelledby", detection.id);
+  const panel = h("div", { class: "meetings-options-panel", id: "meetings-options", role: "group" },
+    h("div", { class: "meetings-detection" }, detection, status, power), quick);
+  const options = h("div", { class: "meetings-options" }, more.root, panel);
+  const popover = mountPopover(more.button, panel);
+  options.addEventListener("focusout", event => {
+    if (event.relatedTarget instanceof Node && !options.contains(event.relatedTarget)) popover.close();
+  });
+  actions.append(gearTip, options);
+  track(() => {
+    gearIcon.setLabel(t("meetingsSettingsOpen"));
+    more.setLabel(t("meetingsOptions"));
+    panel.setAttribute("aria-label", t("meetingsOptions"));
+  });
 
   /** While a recording shows, the title is the meeting's and the line under it says what it listens to; the capsule sits on the title line. */
   let liveWords: { title: string; source: string } | null = null;
   const titleKey = title.dataset.text as Message;
-  /** Sets a text of the header over a short fade, so a new title never jumps. */
-  function swapText(node: HTMLElement, text: string): void {
-    if (node.textContent === text) return;
-    if (still(node) || node.textContent === "") {
-      node.textContent = text;
-      return;
-    }
-    const out = node.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
-    const done = () => {
-      node.textContent = text;
-      out.cancel();
-      node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
-    };
-    out.finished.then(done, done);
-  }
+  let headerLayout = "";
+  let focusGear = false;
   function drawHeader(): void {
-    // A new language gives the crumb new words: it keeps their width once they are set.
-    if (settingsOpen) requestAnimationFrame(() => crumb.style.setProperty("--crumb-width", `${crumb.scrollWidth}px`));
-    const recording = liveWords !== null && !settingsOpen;
+    const page = tabs.selected();
+    const settingsOpen = page === "settings";
+    const preparation = page === "prepare";
+    const ending = page === "finish";
+    const scratch = page === "notes";
+    const recoveringNotes = page === "recover-notes";
+    const subpage = preparation || ending || scratch || recoveringNotes;
+    setAttribute(actions, "data-meeting-page", page);
+    const recording = liveWords !== null && page === "library";
+    const libraryTools = page === "library" && !recording;
     // The words of a recording are set by the view, so the language change must not set the others over them.
-    if (recording) {
+    if (recording || subpage) {
       delete title.dataset.text;
       delete description.dataset.text;
     } else {
       title.dataset.text = titleKey;
       description.dataset.text = settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription";
     }
-    swapText(title, recording ? liveWords!.title : t(titleKey));
-    swapText(description, recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
-    heading.toggleAttribute("data-live", recording);
-    // The live view is a place in Meetings too: its chevron leads back to the library while the recording goes on.
-    heading.toggleAttribute("data-back", recording);
-    backButton.tabIndex = settingsOpen || recording ? 0 : -1;
-    const backWords = t(recording ? "meetingsLiveBack" : "meetingsSettingsBack");
-    setAttribute(backButton, "aria-label", backWords);
-    back.dataset.tip = backWords;
+    fadeText(title, preparation ? t("meetingPrepBreadcrumb") : ending ? t("meetingFinishBreadcrumb") : scratch ? t("meetingPrepNotes") : recoveringNotes ? t("meetingNotesRecover") : recording ? liveWords!.title : t(titleKey));
+    fadeText(description, subpage ? "" : recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
+    const canGoBack = !host.remote && (settingsOpen || recording || subpage);
+    backIcon.setLabel(t(recording ? "meetingsLiveBack" : "meetingsSettingsBack"));
+    const showRecord = !host.remote && (settingsOpen || (libraryTools && !!(state?.vault.locked || state?.recording)));
+    const button = showRecord ? (state?.recording ? "stop" : "record") : "none";
+    const next = [libraryTools, canGoBack, button].join(" ");
+    if (next === headerLayout) return;
+    headerLayout = next;
+    if (!libraryTools) popover.close();
+    // The controls share one row. Change its width and hit targets only while the whole row is faded.
+    header.inert = true;
+    fadeThrough(header, () => {
+      hideNow(help, !libraryTools);
+      hideNow(gearTip, !libraryTools || host.remote);
+      hideNow(options, !libraryTools);
+      hideNow(back, !canGoBack);
+      backButton.tabIndex = canGoBack ? 0 : -1;
+      hideNow(recordTip, !showRecord);
+      const on = !!state?.recording;
+      recordText.dataset.text = on ? "meetingsStop" : "meetingsRecord";
+      const tipKey = on ? "meetingsStopTip" : "meetingsRecordTip";
+      recordTip.dataset.tipText = tipKey;
+      setAttribute(recordTip, "data-tip", t(tipKey));
+      setText(recordText, t(on ? "meetingsStop" : "meetingsRecord"));
+      setAttribute(record, "aria-pressed", String(on));
+      header.inert = false;
+      if (focusGear && libraryTools) gear.focus({ preventScroll: true });
+      focusGear = false;
+    });
   }
   /** Leaves the meeting that runs for the library, and keeps it in sight in the floating window. */
   function leaveLive(): void {
@@ -1046,36 +1344,42 @@ export function mountMeetings(host: Host) {
     live.float().catch(() => {});
   }
   function openSettings(open: boolean): void {
+    focusGear = !open;
     tabs.select(open ? "settings" : "library");
-    // The focus goes to the first place of what opened, and back to the button that opened it.
-    // After the old panel fades, so nothing in the swap takes the focus back.
-    if (open) window.setTimeout(() => settingsPanel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true }), durations.fadeOut + 20);
-    else gear.focus({ preventScroll: true });
+    if (open) focusPage(settingsPanel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!, "settings");
   }
-  gear.addEventListener("click", () => openSettings(!settingsOpen));
+  gear.addEventListener("click", () => openSettings(true));
   // The settings are a place visited from the library: leaving Meetings leaves them, so coming back shows the library.
   const meetingsView = record.closest<HTMLElement>("[data-module-view]");
   if (meetingsView) {
     new MutationObserver(() => {
-      if (meetingsView.hidden && settingsOpen) tabs.select("library");
+      if (!meetingsView.hidden) return;
+      popover.close();
+      if (tabs.selected() === "settings") tabs.select("library");
     }).observe(meetingsView, { attributes: true, attributeFilter: ["hidden"] });
   }
   backButton.addEventListener("click", () => {
-    if (settingsOpen) openSettings(false);
+    if (tabs.selected() === "settings") openSettings(false);
+    else if (tabs.selected() !== "library") api.showLibrary();
     else if (liveWords !== null) leaveLive();
   });
-  title.addEventListener("click", () => { if (settingsOpen) openSettings(false); });
   // Escape leads back, unless a window, a list, or a field uses it first (they stop it or hold the focus).
   document.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || event.defaultPrevented || !settingsOpen || settingsPanel.closest("[hidden]")) return;
+    if (event.key !== "Escape" || event.defaultPrevented || tabs.selected() === "library" || body.closest("[hidden]")) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest("input, textarea, select, [contenteditable], [role=listbox], [role=menu]")) return;
-    openSettings(false);
+    if (tabs.selected() === "settings") openSettings(false);
+    else api.showLibrary();
   });
-  showGear(false);
+  drawHeader();
+  firstSteps.addEventListener("click", () => void prepare());
+  settingsPanel.classList.add("meeting-paper-settings");
+  document.querySelector("[data-meetings-settings]")?.addEventListener("click", () => {
+    settingsTabs.select("general");
+    openSettings(true);
+  });
 
-  // The recording capsule sits on the title line, before the one Stop of the view.
-  actions.prepend(live.capsule);
+
 
   const unsupportedReason = h("p", { class: "setting-note" });
   const unsupportedBox = emptyState({ icon: "triangle-alert", title: bind(h("h2"), "meetingsNotSupported"), text: unsupportedReason, class: "meetings-state", attributes: { hidden: true } });
@@ -1116,27 +1420,30 @@ export function mountMeetings(host: Host) {
     return box.root;
   }
   // What the vault or the summaries still need is said in the column of the library, the pane it concerns, and in the settings of the engines.
-  library.notices.append(damagedBox, downloading(), readiness());
+  library.notices.append(damagedBox, downloading(), readiness(), recoveryNotice.root);
   const shown = h("div", { class: "meetings-shown" }, tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
   concealCopies(body, desktop.copyMeetingText, error => host.fail(error));
   host.refreshIcons();
 
-  const recordText = record.querySelector<HTMLElement>("[data-text]")!;
-  const recordTip = record.closest<HTMLElement>("[data-tip-text]")!;
-
   /** The button starts a recording, and stops the one that runs. */
-  let wasRecording = false;
+  let previousRecording: MeetingsState["recording"] = null;
   function showRecording(): void {
-    const on = !!state?.recording;
-    // A recording that starts shows "En curso" at once, wherever the person was in the section.
-    if (on && !wasRecording && !host.remote) tabs.select("library");
-    wasRecording = on;
-    recordText.dataset.text = on ? "meetingsStop" : "meetingsRecord";
-    recordTip.dataset.tipText = on ? "meetingsStopTip" : "meetingsRecordTip";
-    setText(recordText, t(on ? "meetingsStop" : "meetingsRecord"));
-    setAttribute(record, "aria-pressed", String(on));
+    const current = state?.recording ?? null;
+    const before = previousRecording;
+    previousRecording = current;
+    const on = !!current;
+    // Enter live on start and keep the saved meeting one action away after stopping.
+    if (on && !before && !host.remote) tabs.select("library");
+    if (!on && before && !host.remote && (stopInProgress || liveWords !== null)) {
+      finished = before;
+      finishWatchUntil = Date.now() + 120_000;
+      tabs.select("finish");
+      focusPage(finishHeading, "finish");
+      void updateFinish();
+    }
+    drawHeader();
     if (state) void library.state(state);
   }
 
@@ -1159,37 +1466,77 @@ export function mountMeetings(host: Host) {
     return true;
   }
 
-  /**
-   * Starts a recording. What the system will ask is explained first, in the window of permissions: opening the locked
-   * meetings (Touch ID or the password), and reading the screen while a setting keeps shared screens or reads names.
-   */
-  async function startRecording(): Promise<void> {
-    if (!state) return;
-    try {
-      if (!(await openVault(record, state.vault))) return;
-    } catch (error) {
-      return host.fail(error);
-    }
-    if ((settings.sharedScreens || settings.proposeNames) && !state.screenRecording) {
+  function focusPage(element: HTMLElement, page: string): void {
+    window.setTimeout(() => {
+      if (tabs.selected() === page) element.focus({ preventScroll: true });
+    }, durations.fadeOut + 20);
+  }
+
+  async function prepare(): Promise<void> {
+    if (host.remote || supported === false || state?.recording) return;
+    tabs.select("prepare");
+    focusPage(prep.title, "prepare");
+    await prep.open();
+  }
+
+  async function startRecording(source: string, capture: { screens: boolean; names: boolean } | null, from: HTMLElement): Promise<void> {
+    if (!state || !(await openVault(from, state.vault))) return;
+    if (capture && (capture.screens || capture.names) && !state.screenRecording) {
       const go = await askPermission({
-        from: record, glyph: "monitor", title: t("permScreenTitle"), why: t("permScreenWhy"), next: t("permScreenNext"), action: t("permissionRequest"),
+        from, glyph: "monitor", title: t("permScreenTitle"), why: t("permScreenWhy"), next: t("permScreenNext"), action: t("permissionRequest"),
       });
       if (!go) return;
     }
-    desktop.startMeetingRecording().then(() => api.refresh()).catch((error: unknown) => host.fail(error));
+    change(current => ({
+      ...current,
+      firstUseDone: true,
+      sharedScreens: capture?.screens ?? current.sharedScreens,
+      proposeNames: capture?.names ?? current.proposeNames,
+    }));
+    await host.saveBeforeRecording?.();
+    try {
+      await desktop.startMeetingRecording(source);
+      void saveScratch();
+      clearScratch();
+    } catch (error) {
+      if (error === "meetingSourceUnavailable") await prep.open();
+      throw error;
+    }
+    await api.refresh();
   }
+
+  async function startNotes(from: HTMLElement): Promise<void> {
+    if (!state || !(await openVault(from, state.vault))) return;
+    if (!notesId) {
+      notesId = await desktop.createMeetingNotes();
+    }
+    tabs.select("notes");
+    focusPage(notesHeading, "notes");
+  }
+
+  async function stopRecording(): Promise<void> {
+    if (stopInProgress) return;
+    stopInProgress = true;
+    try {
+      void live.saveNotes();
+      await desktop.stopMeetingRecording();
+      await api.refresh();
+    } finally {
+      stopInProgress = false;
+    }
+  }
+
   record.addEventListener("click", () => {
-    if (state?.recording) {
-      desktop.stopMeetingRecording().then(() => api.refresh()).catch((error: unknown) => host.fail(error));
-      return;
-    }
-    // Before the first recording, the four steps of the first use open instead.
-    if (!settings.firstUseDone && !host.remote && state?.supported) {
-      primer.open(record);
-      return;
-    }
-    startRecording();
+    void (state?.recording ? stopRecording() : prepare()).catch(host.fail);
   });
+  window.addEventListener("focus", () => {
+    if (tabs.selected() === "prepare" && !body.closest("[hidden]")) void api.refresh().catch(host.fail);
+  });
+  live.stop.addEventListener("click", () => void stopRecording().catch(host.fail));
+  void desktop.onMeetingRecordRequested(() => {
+    host.openMeetings?.();
+    void prepare().catch(host.fail);
+  }).catch(host.fail);
 
   // --- What the view shows -------------------------------------------------------------------------------------------
 
@@ -1221,31 +1568,40 @@ export function mountMeetings(host: Host) {
       showRecording();
       settingsTabs.retranslate();
       tabs.retranslate();
-      showGear(gear.getAttribute("aria-pressed") === "true");
       library.retranslate();
       knownVoices.retranslate();
       myVoice.retranslate();
       glossary.retranslate();
       picker.retranslate();
       modelsPanel.retranslate();
-      primer.retranslate();
+      prep.retranslate();
+      if (tabs.selected() === "finish") void updateFinish();
+      drawRecovery();
       for (const apply of renders) apply();
       showSupport();
     },
     /** Leaves the settings for the library, where Grabar is: the place a notification of Meetings leads to. */
     showLibrary(): void {
-      if (settingsOpen) openSettings(false);
+      tabs.select("library");
+      library.showLibrary();
+    },
+    showTasks(): void {
+      tabs.select("library");
+      library.showTasks();
     },
     /** Opens a meeting by its id, from the floating window's "Abrir" or "Ver reunión". */
-    open(id: string): void {
+    open(id: string, line?: number, tab?: "summary" | "notes" | "transcript"): void {
       tabs.select("library");
-      void library.open(id).catch((error: unknown) => host.fail(error));
+      void library.open(id, line, tab).catch((error: unknown) => host.fail(error));
     },
     /** Reads what only this device knows. A window that controls another device reads none of it. */
     async refresh(): Promise<void> {
       if (host.remote) return;
       const [nextState, nextVoices, overview, nextServers, nextAccessibility] = await Promise.all([
-        desktop.getMeetingsState(),
+        desktop.getMeetingsState().then(current => {
+          if (current.vault.locked) clearPrivatePages();
+          return current;
+        }),
         desktop.listMeetingVoices().catch(() => []),
         desktop.getDevices().catch(() => undefined),
         desktop.getProviderServers().catch(() => servers),

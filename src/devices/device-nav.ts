@@ -1,3 +1,4 @@
+import { swap } from "../ui/motion";
 import { h } from "../ui/dom";
 import { type TabSpec, tabset } from "../ui/tabs";
 import type { DevicesContext } from "./device-context";
@@ -8,25 +9,27 @@ export type NavApi = {
   persist: () => void;
   deviceTabs: (key: string, label: string, specs: readonly TabSpec[], summaries: boolean, onSelect: (id: string) => void) => { root: HTMLDivElement; selected: () => string; select: (id: string, focus?: boolean) => void; summary: (id: string, text: string, dot?: boolean | "pending") => void; };
   showsTab: (key: string, id: string, first: string) => boolean;
-  setOpen: (key: string, open: boolean, animate?: boolean) => void;
-  isOpen: (key: string, fallback?: boolean) => boolean;
+  setOpen: (key: string, open: boolean) => void;
+  isOpen: (key: string) => boolean;
   deviceSelect: (key: string, head: HTMLElement, label: HTMLElement, pane: HTMLElement) => HTMLButtonElement;
   ensureSelected: () => void;
-  select: (key: string, animate?: boolean) => void;
+  closeDetail: () => void;
+  select: (key: string) => void;
 };
 
 export function mountDeviceNav(ctx: DevicesContext): NavApi {
   const { deviceList, storedState, disclosures, reaching, t } = ctx;
 
   const view = deviceList.closest<HTMLElement>("[data-module-view]")!;
+  const header = view.querySelector<HTMLElement>(".devices-header")!;
   /** Which device is open. Every device starts closed, also this one, and all close when the person leaves the view. */
-  let opened: Record<string, boolean> = { this: false };
+  let opened: string | undefined;
   /** The last tab of each device, by key. */
   let tabChoices = storedState.tabs;
   let sequence = 0;
 
-  function isOpen(key: string, fallback = false): boolean {
-    return opened[key] ?? fallback;
+  function isOpen(key: string): boolean {
+    return opened === key;
   }
 
   // Leaving the view closes every device, so it opens again with all of them closed. The view is hidden then, so
@@ -34,13 +37,11 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
   new MutationObserver(() => {
     if (!view.hidden) {
       ensureSelected();
+      if (opened) ctx.detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")?.focus({ preventScroll: true });
       return;
     }
-    for (const key of new Set([...Object.keys(opened), ...disclosures.keys(), "this"])) {
-      if (!isOpen(key)) continue;
-      remember(key, false);
-      disclosures.get(key)?.(false, false);
-    }
+    if (opened) setOpen(opened, false);
+    ctx.pairAfterAccess = false;
     // A closed device stops its reading.
     ctx.watchTools(true);
     ctx.watchApps(true);
@@ -57,30 +58,55 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
     }
   }
 
-  function remember(key: string, open: boolean): void {
-    // The key moves to the end, so the order of the keys is the order in which they were last changed.
-    const { [key]: _previous, ...rest } = opened;
-    opened = { ...rest, [key]: open };
-    persist();
+  /** One device can be open. Only its tab persists after leaving the view. */
+  function setOpen(key: string, open: boolean): void {
+    if (open === isOpen(key)) return;
+    if (opened) disclosures.get(opened)?.(false);
+    opened = open ? key : undefined;
+    if (opened) disclosures.get(opened)?.(true);
+    showDetail(open);
   }
 
-  /** Opens or closes one device. Opening it closes the other open one, and both move over a short time. */
-  function setOpen(key: string, open: boolean, animate = true): void {
-    remember(key, open);
-    if (open) {
-      for (const other of new Set([...Object.keys(opened), ...disclosures.keys(), "this"])) {
-        if (other === key || !isOpen(other, other === "this")) continue;
-        remember(other, false);
-        disclosures.get(other)?.(false, animate);
-      }
-    }
-    disclosures.get(key)?.(open, animate);
+  /** Show just the selected pane. Return to the same row by keyboard after the fade. */
+  let returnTo: HTMLButtonElement | undefined;
+  let pendingFocus: MutationObserver | undefined;
+  function showDetail(open: boolean): void {
+    const { listHost, detailHost } = ctx;
+    const next = open ? detailHost : listHost;
+    const index = [header, listHost];
+    for (const node of index) node.inert = open;
+    detailHost.inert = !open;
+    pendingFocus?.disconnect();
+    if (open) swap([detailHost], index);
+    else swap(index, [detailHost]);
+    if (view.hidden) return;
+    const focus = (): void => {
+      if (next.hidden || view.hidden) return;
+      pendingFocus?.disconnect();
+      // Pairing can select the newly connected device while its confirmation still holds the focus.
+      if (ctx.addOverlay.isOpen() || ctx.pairOverlay.isOpen()) return;
+      const target = open ? detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")
+        : returnTo?.isConnected && !returnTo.disabled ? returnTo : ctx.addButton;
+      target?.focus();
+    };
+    if (next.hidden) {
+      pendingFocus = new MutationObserver(focus);
+      pendingFocus.observe(next, { attributes: true, attributeFilter: ["hidden"] });
+    } else focus();
   }
 
-  /** Selects a device: its pane shows beside the list, and it reads itself now. The other devices stop reading. */
-  function select(key: string, animate = true): void {
+  function closeDetail(): void {
+    if (!opened) return;
+    ctx.confirming = undefined;
+    ctx.pairAfterAccess = false;
+    setOpen(opened, false);
+    ctx.render();
+  }
+
+  /** Read just the selected device. The other devices stop reading. */
+  function select(key: string): void {
     const was = isOpen(key);
-    if (!was) setOpen(key, true, animate);
+    if (!was) setOpen(key, true);
     ctx.watchTools(true);
     ctx.watchApps(true);
     ctx.watchActions(true);
@@ -98,12 +124,10 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
       .map(device => `r:${device.id}`)];
   }
 
-  /** One device is always selected while the view shows: the first paired one, or this one when there is none. */
+  /** A forgotten or newly unavailable device must not leave an empty detail pane behind. */
   function ensureSelected(): void {
     if (!ctx.overview || view.hidden) return;
-    const keys = selectable();
-    if (keys.some(key => isOpen(key))) return;
-    select(keys.find(key => key !== "this") ?? "this", false);
+    if (opened && !selectable().includes(opened)) setOpen(opened, false);
   }
 
   /** The tab that shows in a device now: the last one chosen, or the first when that one is not a tab of the device. */
@@ -114,23 +138,27 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
 
   /** True when the device is open and shows this tab. A device that has no stored choice shows its first tab. */
   function showsTab(key: string, id: string, first: string): boolean {
-    return isOpen(key, key === "this") && (tabChoices[key] ?? first) === id;
+    return isOpen(key) && (tabChoices[key] ?? first) === id;
   }
 
   /**
-   * The card of a device, which selects it. Its `pane` stands in the detail pane beside the list, which shows the selected
-   * one only. A button over the whole card keeps the card's own buttons clickable.
+   * The row of a device, which opens its detail pane. A button over the whole card keeps the card's own buttons clickable.
    */
   function deviceSelect(key: string, head: HTMLElement, label: HTMLElement, pane: HTMLElement): HTMLButtonElement {
     const id = `device-panel-${++sequence}`;
     label.id = `${id}-label`;
     pane.id = id;
-    pane.setAttribute("aria-labelledby", label.id);
+    const title = pane.querySelector("h1")!;
+    title.id = `${id}-title`;
+    pane.setAttribute("aria-labelledby", title.id);
     const toggle = h("button", {
       type: "button", class: "device-toggle", "aria-labelledby": label.id, "aria-controls": id, "aria-pressed": "false",
     });
     const apply = (open: boolean): void => {
-      head.toggleAttribute("data-open", open);
+      if (open) returnTo = toggle;
+      // Keep the last pane painted while its parent fades out. Only one pane may carry the outgoing state.
+      if (open) ctx.detailHost.querySelector("[data-outgoing]")?.removeAttribute("data-outgoing");
+      pane.toggleAttribute("data-outgoing", !open && pane.hasAttribute("data-open"));
       pane.toggleAttribute("data-open", open);
       pane.inert = !open;
       toggle.setAttribute("aria-pressed", String(open));
@@ -163,5 +191,5 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
       summary: tabs.summary,
     };
   }
-  return { persist, deviceTabs, showsTab, setOpen, isOpen, deviceSelect, ensureSelected, select };
+  return { persist, deviceTabs, showsTab, setOpen, isOpen, deviceSelect, ensureSelected, closeDetail, select };
 }

@@ -68,6 +68,8 @@ struct Observation {
 
 #[derive(Default)]
 pub struct Book {
+    /// The person can name a voice between any two chunks.
+    pub(super) confirmed: std::collections::HashSet<String>,
     voices: Vec<Voice>,
     observations: Vec<Observation>,
     /// The voice that spoke last. A chunk too short to measure belongs to it.
@@ -141,7 +143,7 @@ impl Book {
 
     /// Voices that were merged since the last call: (from, into) as ids, for the segments already written.
     pub fn take_merges(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.merges).into_iter().map(|(from, into)| (self.voices[from].id.clone(), self.voices[into].id.clone())).collect()
+        std::mem::take(&mut self.merges).into_iter().map(|(from, into)| (self.voices[from].id.clone(), self.voices[self.resolve(into)].id.clone())).collect()
     }
 
     /// The voice of one measured sound. An embedding of another size than the first (a different model) is ignored.
@@ -185,7 +187,7 @@ impl Book {
         Some(Pick { index, new: new && self.voices[index].into.is_none(), observation })
     }
 
-    /// Centroid linkage, one step: two voices whose means are inside the threshold are one voice. The older one stays.
+    /// Prefer the confirmed voice, then the older one. Never join two confirmed speakers automatically.
     /// Returns where `index` is after it.
     fn merge_close(&mut self, mut index: usize) -> usize {
         loop {
@@ -195,7 +197,11 @@ impl Book {
                 for &b in &alive[n + 1..] {
                     let gap = distance(&self.voices[a].mean, &self.voices[b].mean);
                     if gap <= THRESHOLD && closest.is_none_or(|(_, _, best)| gap < best) {
-                        closest = Some((a, b, gap));
+                        let left = self.confirmed.contains(self.id(a));
+                        let right = self.confirmed.contains(self.id(b));
+                        if !(left && right) {
+                            closest = Some(if right { (b, a, gap) } else { (a, b, gap) });
+                        }
                     }
                 }
             }
@@ -221,12 +227,40 @@ impl Book {
         }
     }
 
+    /// Reunite pieces of the same confirmed speaker. If a cluster mixes two such people,
+    /// keep its original assignments and never learn a blended voiceprint under either name.
+    fn respect_names(&self, clusters: Vec<Cluster>, observations: &[Reduced]) -> Vec<Cluster> {
+        if self.confirmed.is_empty() {
+            return clusters;
+        }
+        let mut kept = Vec::new();
+        let mut pinned = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for cluster in clusters {
+            let voice_of = |member: &usize| self.resolve(observations[*member].live);
+            let mut named = cluster.members.iter().map(voice_of).filter(|index| self.confirmed.contains(self.id(*index)));
+            let Some(first) = named.next() else {
+                kept.push(cluster);
+                continue;
+            };
+            if named.all(|voice| voice == first) {
+                pinned.entry(first).or_default().extend(cluster.members);
+            } else {
+                for member in cluster.members {
+                    pinned.entry(voice_of(&member)).or_default().push(member);
+                }
+            }
+        }
+        kept.extend(pinned.into_iter().map(|(index, members)| Cluster { members, mean: self.voice(index).centroid.clone() }));
+        kept
+    }
+
     /// The final pass: pyannote's clustering over every embedding of the meeting. Gives the label of each observation
     /// (by the id of the live voice that holds most of that cluster) and the final voices as (id, unit centroid, speech).
     pub fn finish(&self) -> Finished {
         let observations = reduce(&self.observations);
         let clusters = cluster(&observations.iter().map(|o| (o.unit.clone(), 1.0)).collect::<Vec<_>>());
-        // The id of a cluster: the live voice with most speech in it, so a name given during the meeting stays.
+        let clusters = self.respect_names(clusters, &observations);
+        // Prefer the confirmed identity, otherwise the live voice with most speech in the cluster.
         let mut labels: Vec<String> = vec![String::new(); clusters.len()];
         let mut taken: Vec<usize> = Vec::new();
         let mut extra = 0;
@@ -241,7 +275,10 @@ impl Book {
                     None => by_voice.push((voice, observations[member].speech)),
                 }
             }
-            by_voice.sort_by(|a, b| b.1.total_cmp(&a.1));
+            by_voice.sort_by(|a, b| {
+                let named = |index| self.confirmed.contains(self.id(index));
+                named(b.0).cmp(&named(a.0)).then_with(|| b.1.total_cmp(&a.1))
+            });
             let chosen = by_voice.iter().map(|(v, _)| *v).find(|v| !taken.contains(v));
             labels[at] = match chosen {
                 Some(voice) => {
@@ -509,6 +546,37 @@ mod tests {
         assert_eq!(book.resolve(1), 0);
         assert_eq!(book.last(), Some(0));
         assert!(book.take_merges().is_empty());
+    }
+
+    #[test]
+    fn confirmed_names_outlive_converging_embeddings_live_and_in_the_final_pass() {
+        let mut book = Book::default();
+        book.pick(&at(0.0, 0.0), 4000);
+        book.pick(&at(0.9, 0.0), 4000);
+        book.confirmed.extend(["v1".to_owned(), "v2".to_owned()]);
+        for _ in 0..6 {
+            book.pick(&at(0.45, 0.0), 4000);
+        }
+        assert!(book.take_merges().is_empty());
+        let done = book.finish();
+        assert_eq!(done.of_observation[0].as_deref(), Some("v1"));
+        assert_eq!(done.of_observation[1].as_deref(), Some("v2"));
+        assert_eq!(done.voices.len(), 2);
+        assert_ne!(done.voices[0].1, done.voices[1].1);
+    }
+
+    #[test]
+    fn a_confirmed_younger_voice_wins_over_the_older_unnamed_one() {
+        let mut book = Book::default();
+        book.pick(&at(0.0, 0.0), 4000);
+        book.pick(&at(0.9, 0.0), 4000);
+        book.confirmed.insert("v2".to_owned());
+        for _ in 0..6 {
+            book.pick(&at(0.45, 0.0), 4000);
+        }
+        assert_eq!(book.take_merges(), [("v1".to_owned(), "v2".to_owned())]);
+        assert_eq!(book.resolve(0), 1);
+        assert!(book.finish().of_observation.iter().all(|label| label.as_deref() == Some("v2")));
     }
 
     #[test]

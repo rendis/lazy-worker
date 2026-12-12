@@ -1,6 +1,8 @@
+import type { MeetingSource } from "./meeting-types";
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type Language } from "../i18n/messages";
 import {
@@ -25,6 +27,8 @@ import { linkListeners, remoteId, reportLink } from "./preview/gate";
 import { type Session, type Viewer, isLinkError } from "./remote";
 import { type ToolId } from "./tools";
 export * from "./desktop-types";
+
+export type MeetingSpeakerTarget = { kind: "self" } | { kind: "known"; id: string };
 
 const macApp = native && navigator.userAgent.includes("Macintosh");
 /** Every native call goes through the one `dispatch` command, which decides the access in Rust. */
@@ -358,6 +362,9 @@ export const desktop = {
   async onMeetingOpen(open: (meeting: string) => void): Promise<void> {
     if (native) await listen<{ id: string }>("meeting-open", event => open(event.payload.id));
   },
+  async onFloatingNotes(apply: (edit: { id: string; base: string; notes: string; error: string | null }) => void): Promise<void> {
+    if (native) await getCurrentWebviewWindow().listen<Parameters<typeof apply>[0]>("meeting-floating-notes", event => apply(event.payload));
+  },
   async saveSeenVersion(version: string | null): Promise<void> {
     if (native) return call("setSeenVersion", { version });
     return preview.preferences.saveSeenVersion(version);
@@ -383,6 +390,12 @@ export const desktop = {
     if (native) return call("saveMeetingsSettings", { settings });
     return preview.meetings.saveMeetingsSettings(settings);
   },
+  async previewMeetingWindow(language: Language, mode: MeetingsSettings["floatingMode"]): Promise<void> {
+    if (native) return call("previewMeetingWindow");
+    const params = new URLSearchParams({ demo: "1", lang: language, mode, theme: document.documentElement.dataset.theme ?? "light" });
+    window.open(`floating.html?${params}`, "_blank", `noopener,popup,width=${mode === "both" ? 660 : 400},height=420`);
+  },
+
   async getMeetingsState(): Promise<MeetingsState> {
     if (native) return call("getMeetingsState");
     return preview.meetings.getMeetingsState();
@@ -396,10 +409,29 @@ export const desktop = {
   async openMeetingPrivacySettings(permission: "microphone" | "screenRecording"): Promise<void> {
     if (native) return call("openMeetingPrivacySettings", { permission });
   },
-  /** Starts a recording at once, with detection on or off. Only the person at this device may. */
-  async startMeetingRecording(): Promise<void> {
-    if (native) return call("startMeetingRecording");
-    return preview.meetings.startMeetingRecording();
+  async onMeetingRecordRequested(open: () => void): Promise<void> {
+    if (native) await listen("meeting-record-requested", () => open());
+  },
+  async getMeetingSources(): Promise<MeetingSource[]> {
+    if (native) return call("getMeetingSources");
+    return preview.meetings.getMeetingSources();
+  },
+  async retryMeetingTranscription(id: string): Promise<void> {
+    if (native) return call("retryMeetingTranscription", { id });
+    return preview.meetings.retryMeetingTranscription(id);
+  },
+  async pauseMeetingRecording(paused: boolean): Promise<void> {
+    if (native) return call("pauseMeetingRecording", { paused });
+    return preview.meetings.pauseMeetingRecording(paused);
+  },
+  async createMeetingNotes(): Promise<string> {
+    if (native) return call("createMeetingNotes");
+    return preview.meetings.createMeetingNotes();
+  },
+  /** The caller chooses a program, "microphone" or "everything" explicitly. */
+  async startMeetingRecording(source: string): Promise<void> {
+    if (native) return call("startMeetingRecording", { source });
+    return preview.meetings.startMeetingRecording(source);
   },
   /** Stops the recording and saves the meeting. */
   async stopMeetingRecording(): Promise<void> {
@@ -616,6 +648,11 @@ export const desktop = {
   async nameMeetingSpeaker(meeting: string, voice: string, name: string): Promise<MeetingVoices> {
     if (native) return call("nameMeetingSpeaker", { meeting, voice, name });
     return preview.meetings.nameMeetingSpeaker(meeting, voice, name);
+  },
+  /** Corrects the speaker without treating the person's own voice as a saved name. */
+  async assignMeetingSpeaker(meeting: string, voice: string, target: MeetingSpeakerTarget): Promise<MeetingVoices> {
+    if (native) return call("assignMeetingSpeaker", { meeting, voice, target });
+    return preview.meetings.assignMeetingSpeaker(meeting, voice, target);
   },
   /** "No": the name that the meeting window showed is not proposed again for this voice. */
   async rejectMeetingName(meeting: string, voice: string): Promise<MeetingVoices> {
@@ -1103,6 +1140,21 @@ export const desktop = {
   /** True on the first launch of a new installation. A preview shows the setup with `?onboarding`. */
   async getFirstRun(): Promise<boolean> {
     return native ? call("getFirstRun") : previewQuery.has("onboarding");
+  },
+  /** The native zoom can finish after the command returns. Wait for the new layout before revealing Home. */
+  async maximizeAfterSetup(): Promise<void> {
+    if (!native) return;
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        window.removeEventListener("resize", finish);
+        window.clearTimeout(fallback);
+        resolve();
+      };
+      // A hidden window may never report its new size.
+      const fallback = window.setTimeout(finish, 500);
+      window.addEventListener("resize", finish);
+      void call<boolean>("maximizeAfterSetup").then(resizing => { if (!resizing) finish(); }, finish);
+    });
   },
   async getLidStatus(): Promise<LidStatus> {
     // A preview shows a Mac that already stays awake with `?lid-external`.

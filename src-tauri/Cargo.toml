@@ -5,6 +5,10 @@ edition = "2021"
 description = "Small desktop utilities for everyday work"
 license = "MIT"
 
+[features]
+# A separate signed build for local evaluation alongside Dev and the installed app.
+local-preview = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

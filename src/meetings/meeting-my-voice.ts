@@ -41,6 +41,7 @@ export function mountMyVoice(host: Host) {
   let enrolled = false;
   let reading: VoiceReading | undefined;
   let timer = 0;
+  let testOnly = false;
 
   // --- The row -------------------------------------------------------------------------------------------------------
 
@@ -150,14 +151,11 @@ export function mountMyVoice(host: Host) {
   const notice = note(true);
   document.getElementById("meetings-myvoice-notice")!.replaceWith(notice.root);
 
-  // Everything under the header is one body, so the first steps of Meetings can hold it as a page of their own window
-  // (`embed`) instead of opening a window over theirs.
+  // The window uses the same input, meter and model for enrollment and a non-persistent microphone test.
   const section = intro.parentElement!;
   const body = h("div", { class: "meetings-myvoice-body" }, ...[...section.children].filter(child => child.tagName !== "HEADER"));
   section.append(body);
-  /** The reading shows inside the first steps: what its Done does there. */
-  let inline: { done(): void } | null = null;
-  const isOpen = (): boolean => dialog.isOpen() || inline !== null;
+  const isOpen = (): boolean => dialog.isOpen();
 
   /** The input the person chose last, kept on this device for the next reading. */
   const remembered = (): VoiceInput | null => {
@@ -202,7 +200,7 @@ export function mountMyVoice(host: Host) {
     const now: VoiceReading = reading ?? emptyReading;
     const { state } = now;
     const working = state === "working";
-    setText(intro, t("meetingsVoiceIntro"));
+    setText(intro, t(testOnly ? "meetingPrepTestIntro" : "meetingsVoiceIntro"));
     showText();
     showInputs(now);
     input.disabled = working || state === "done" || !host.enabled();
@@ -232,7 +230,7 @@ export function mountMyVoice(host: Host) {
       const last = remembered();
       goneName = last?.name ?? "";
       // Only a choice that is not in the list is forgotten, never one the person just made.
-      if (last && !now.inputs.some(entry => entry.id === last.id)) remember(null);
+      if (!testOnly && last && !now.inputs.some(entry => entry.id === last.id)) remember(null);
     }
     if (!now.gone && !goneStated) goneName = "";
     notice.set(now.gone || goneStated ? fill(t("meetingsVoiceGone"), { name: goneName || "?" }) : "");
@@ -254,7 +252,7 @@ export function mountMyVoice(host: Host) {
     // A reading that could not be kept shows its notice until the person reads again.
     const showFailure = state === "failed" || (failed && place === 0);
     stateBox.dataset.state = showFailure ? "failed" : state;
-    if (line !== "") setText(lineText, line);
+    if (line !== "") setText(lineText, testOnly && live ? t("meetingPrepTestListening") : line);
     if (failed) {
       const key = now.error && now.error in messages.en ? now.error as Message : "meetingAudioFailed";
       setText(failText, fill(t(key), { name: chosenName || t("meetingsVoiceInput") }));
@@ -268,7 +266,7 @@ export function mountMyVoice(host: Host) {
     // A locked vault offers Open in place of Try again, so the person opens it here and reads on.
     const going = state === "ready" || working;
     const locked = state === "failed" && now.error === "meetingsLocked";
-    for (const [button, on] of [[over, going], [finish, going], [retry, state === "failed" && !locked], [unlock, locked], [done, state === "done"]] as const) {
+    for (const [button, on] of [[over, going && !testOnly], [finish, going && !testOnly], [retry, state === "failed" && !locked], [unlock, locked], [done, state === "done" || testOnly && going]] as const) {
       button.toggleAttribute("data-off", !on);
       button.inert = !on;
     }
@@ -276,7 +274,7 @@ export function mountMyVoice(host: Host) {
     finish.disabled = working || !enough || finishAsked || !host.enabled();
 
     // The last word was heard: the reading ends by itself, once.
-    if (live && reachedEnd(textList, place) && !finishAsked) {
+    if (!testOnly && live && reachedEnd(textList, place) && !finishAsked) {
       finishAsked = true;
       void desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error));
     }
@@ -317,7 +315,7 @@ export function mountMyVoice(host: Host) {
     });
   }
 
-  /** Closing the window, or leaving its page in the first steps, closes the microphone: nothing of a reading is kept. */
+  /** Closing the window stops listening and clears the samples. */
   function teardown(): void {
     stopWatching();
     void desktop.closeMyMeetingVoice().catch(() => {});
@@ -333,7 +331,7 @@ export function mountMyVoice(host: Host) {
 
   input.addEventListener("change", () => {
     if (input.value === "") return;
-    remember({ id: input.value, name: input.selectedOptions[0]?.textContent ?? "" });
+    if (!testOnly) remember({ id: input.value, name: input.selectedOptions[0]?.textContent ?? "" });
     goneName = "";
     goneStated = false;
     // Also after a microphone that failed: it opens again on the new input, and the window watches it again.
@@ -345,11 +343,12 @@ export function mountMyVoice(host: Host) {
     desktop.cancelMyMeetingVoice().catch((error: unknown) => host.fail(error));
   });
   finish.addEventListener("click", () => {
+    if (testOnly) return;
     finishAsked = true;
     show();
     desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error));
   });
-  done.addEventListener("click", () => (inline ? inline.done() : dialog.close()));
+  done.addEventListener("click", () => dialog.close());
   // A microphone that failed (no sound, or gone) opens again on the input that is chosen.
   retry.addEventListener("click", () => {
     if (input.value !== "") listen(input.value);
@@ -367,29 +366,13 @@ export function mountMyVoice(host: Host) {
    * Opens the window, the microphone closed until an input is chosen. The vault opens first, because the voice is kept
    * there, so a reading never ends in "locked". Focus goes back to `from` when it closes.
    */
-  async function openWindow(from: HTMLElement): Promise<void> {
+  async function openWindow(from: HTMLElement, mode: "enroll" | "test" = "enroll"): Promise<void> {
     if (!(await vaultOpen(from))) return;
+    testOnly = mode === "test";
+    shell.toggleAttribute("data-test-only", testOnly);
     begin();
     dialog.open(from, input);
     listInputs();
-  }
-
-  /**
-   * Starts a reading inside the first steps, whose page already holds the body (`embed`). False when the person keeps
-   * the vault closed. `done` is what Done does there, and `closeInline` ends the reading when the page goes.
-   */
-  async function openInline(from: HTMLElement, done: () => void): Promise<boolean> {
-    if (!(await vaultOpen(from))) return false;
-    inline = { done };
-    begin();
-    listInputs();
-    return true;
-  }
-
-  function closeInline(): void {
-    if (!inline) return;
-    inline = null;
-    teardown();
   }
 
   /** Opens the vault, explained first. False when the person declines, or when it fails (said by the host). */
@@ -422,7 +405,7 @@ export function mountMyVoice(host: Host) {
       if (first.kind === "gone") {
         goneName = first.name;
         goneStated = true;
-        remember(null);
+        if (!testOnly) remember(null);
       }
       show();
       if (first.kind === "use") {
@@ -459,14 +442,6 @@ export function mountMyVoice(host: Host) {
     render,
     load,
     open: openWindow,
-    openInline,
-    closeInline,
-    /** Puts the body in a page of the first steps (`into`), or back in its own window (no argument). */
-    embed(into?: HTMLElement): void {
-      (into ?? section).append(body);
-    },
-    /** The input, where the focus goes when the reading shows inside the first steps. */
-    input,
     enrolled: () => enrolled,
     retranslate(): void {
       retranslate();

@@ -2,6 +2,7 @@
 //! repositories, pinned by address and SHA-256, into the app's config folder. They are public files, not meeting data.
 //!
 //! - Speech: Whisper large-v3-turbo (ggml), from `ggerganov/whisper.cpp` at a pinned commit (`poc/meetings/p1-models`).
+//!   Cohere Transcribe 2.0 Nano is an optional local model from Cohere Labs.
 //! - The local engine: Gemma 4 E4B (Q8_0 text model, no picture file), from `ggml-org/gemma-4-E4B-it-GGUF` at the commit
 //!   that `poc/meetings/p1-models/models.lock` pins. It comes only when the person picks it as the engine or the fallback.
 //! - Search: EmbeddingGemma 300M (Q8_0), from `ggml-org/embeddinggemma-300M-GGUF` at a pinned commit. It comes when the
@@ -9,7 +10,7 @@
 //! - Voices: the pyannote segmentation model and the WeSpeaker ResNet34 embedding model, from the official
 //!   `k2-fsa/sherpa-onnx` releases (`poc/meetings/p8-speaker-names`). The segmentation model comes in a `tar.bz2`.
 //! - Voice activity: the Silero VAD model that the same releases carry (`asr-models/silero_vad.onnx`), which tells speech
-//!   from noise before Whisper hears a chunk.
+//!   from noise before the transcriber hears a chunk.
 //!
 //! - Shared screens: Qwen3-VL 4B Instruct (Q4_K_M with its Q8_0 projector) from `Qwen/Qwen3-VL-4B-Instruct-GGUF`, which
 //!   says whether a window shows shared content and where, and the YuNet face detector (`face_detection_yunet_2023mar.onnx`
@@ -19,10 +20,10 @@
 //! A download writes `<file>.part`, checks size and hash, then renames, so a half file never counts. A download that is
 //! cut (a stall, a lost connection) leaves its `.part`, and the next try asks the host for the rest with `Range`; the
 //! hash of the whole file decides at the end. Before a recording the app checks each file once more through the
-//! descriptor that it hands to the helper (`open`), and a file that does not match is deleted.
+//! descriptor that it hands to the helper (`open_for`), and a file that does not match is deleted.
 
-use super::model::{Fit, ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
-use crate::platform::{meeting_screen::ScreenModels, Code, ModelFiles, SpeakerModels};
+use super::{model::{Fit, ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES}, settings::TranscriptionEngine};
+use crate::platform::{meeting_screen::ScreenModels, Code, Language, ModelFiles, SpeakerModels, SpeechFiles};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
@@ -73,6 +74,29 @@ pub const SPEECH: Item = Item {
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
     sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
     size: 1_624_555_275,
+    archive: None,
+};
+
+// Cohere Labs' Apache-2.0 Nano checkpoint, pinned to the revision used by cohere-asr.c.
+pub const COHERE_WEIGHTS: Item = Item {
+    file: "speech/cohere-nano/model.safetensors",
+    url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/resolve/5c711e69110b7a9759876fe2e1ad4d831ab7bdc8/model.safetensors",
+    sha256: "4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14",
+    size: 912_147_414,
+    archive: None,
+};
+pub const COHERE_TOKENIZER: Item = Item {
+    file: "speech/cohere-nano/tokenizer.json",
+    url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/resolve/5c711e69110b7a9759876fe2e1ad4d831ab7bdc8/tokenizer.json",
+    sha256: "e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5",
+    size: 1_816_684,
+    archive: None,
+};
+pub const COHERE_ALIGNMENT: Item = Item {
+    file: "speech/cohere-nano/alignment_tokenizer/tokenizer.json",
+    url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/resolve/5c711e69110b7a9759876fe2e1ad4d831ab7bdc8/alignment_tokenizer/tokenizer.json",
+    sha256: "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587",
+    size: 1_639_617,
     archive: None,
 };
 
@@ -207,11 +231,11 @@ pub const SPEAKER_MODELS: [Item; 21] = [
 ];
 pub const SPEAKERS: [&Item; 21] = [&SPEAKER_MODELS[0], &SPEAKER_MODELS[1], &SPEAKER_MODELS[2], &SPEAKER_MODELS[3], &SPEAKER_MODELS[4], &SPEAKER_MODELS[5], &SPEAKER_MODELS[6], &SPEAKER_MODELS[7], &SPEAKER_MODELS[8], &SPEAKER_MODELS[9], &SPEAKER_MODELS[10], &SPEAKER_MODELS[11], &SPEAKER_MODELS[12], &SPEAKER_MODELS[13], &SPEAKER_MODELS[14], &SPEAKER_MODELS[15], &SPEAKER_MODELS[16], &SPEAKER_MODELS[17], &SPEAKER_MODELS[18], &SPEAKER_MODELS[19], &SPEAKER_MODELS[20]];
 
-/// The names of the models behind each row, one source for every place that shows them. Voices stand for the files of
-/// `VOICES` and `SPEAKERS`.
+/// The names of the models behind each row, one source for every place that shows them.
 pub fn name(kind: ModelKind) -> &'static str {
     match kind {
         ModelKind::Transcription => "Whisper large-v3 turbo",
+        ModelKind::CohereNano => "Cohere Transcribe 2.0 Nano",
         ModelKind::Voices => "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD",
         ModelKind::Local => "Gemma 4 E4B",
         ModelKind::Embedding => "EmbeddingGemma 300M",
@@ -222,6 +246,7 @@ pub fn name(kind: ModelKind) -> &'static str {
 fn items(kind: ModelKind) -> &'static [&'static Item] {
     match kind {
         ModelKind::Transcription => &TRANSCRIPTION,
+        ModelKind::CohereNano => &COHERE,
         ModelKind::Voices => &VOICE_FILES,
         ModelKind::Local => &LOCAL_FILES,
         ModelKind::Embedding => &EMBEDDING_FILES,
@@ -229,9 +254,9 @@ fn items(kind: ModelKind) -> &'static [&'static Item] {
     }
 }
 
-/// What "Transcription" and "Voices" in the settings stand for. The helper takes the four files in this order: Whisper, then the voices.
+/// The two transcription engines share the same voice models.
 pub const TRANSCRIPTION: [&Item; 1] = [&SPEECH];
-pub const VOICES: [&Item; 3] = [&VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY];
+const COHERE: [&Item; 3] = [&COHERE_WEIGHTS, &COHERE_TOKENIZER, &COHERE_ALIGNMENT];
 /// Every file of the Voices row: the voices of the transcriber, then the speakers of the meeting.
 const VOICE_FILES: [&Item; 24] = [&VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY, &SPEAKER_MODELS[0], &SPEAKER_MODELS[1], &SPEAKER_MODELS[2], &SPEAKER_MODELS[3], &SPEAKER_MODELS[4], &SPEAKER_MODELS[5], &SPEAKER_MODELS[6], &SPEAKER_MODELS[7], &SPEAKER_MODELS[8], &SPEAKER_MODELS[9], &SPEAKER_MODELS[10], &SPEAKER_MODELS[11], &SPEAKER_MODELS[12], &SPEAKER_MODELS[13], &SPEAKER_MODELS[14], &SPEAKER_MODELS[15], &SPEAKER_MODELS[16], &SPEAKER_MODELS[17], &SPEAKER_MODELS[18], &SPEAKER_MODELS[19], &SPEAKER_MODELS[20]];
 
@@ -364,7 +389,14 @@ impl ModelStore {
 
     pub fn state(&self) -> Models {
         let shared = self.shared.lock().unwrap();
-        Models { transcription: self.model_state(&shared, ModelKind::Transcription), voices: self.model_state(&shared, ModelKind::Voices), local: self.model_state(&shared, ModelKind::Local), embedding: self.model_state(&shared, ModelKind::Embedding), screens: self.model_state(&shared, ModelKind::Screens) }
+        Models {
+            transcription: self.model_state(&shared, ModelKind::Transcription),
+            cohere_nano: self.model_state(&shared, ModelKind::CohereNano),
+            voices: self.model_state(&shared, ModelKind::Voices),
+            local: self.model_state(&shared, ModelKind::Local),
+            embedding: self.model_state(&shared, ModelKind::Embedding),
+            screens: self.model_state(&shared, ModelKind::Screens),
+        }
     }
 
     /// The bytes that unfinished downloads of `kind` hold on disk.
@@ -507,16 +539,34 @@ impl ModelStore {
         fs::rename(&part, &target).map_err(|_| DOWNLOAD_FAILED)
     }
 
-    /// Opens the four files for the helper, after checking each against its hash through the same descriptor. A file
-    /// that is there but wrong is deleted, so the person downloads it again.
+    /// Opens the Whisper files for the real-model tests.
+    #[cfg(test)]
     pub fn open(&self) -> Result<ModelFiles, Code> {
-        let mut files = TRANSCRIPTION.iter().chain(&VOICES).map(|item| self.open_checked(item)).collect::<Result<Vec<_>, _>>()?.into_iter();
-        match (files.next(), files.next(), files.next(), files.next()) {
-            (Some(speech), Some(voice_segmentation), Some(voice_embedding), Some(voice_activity)) => {
-                Ok(ModelFiles { speech, voice_segmentation, voice_embedding, voice_activity })
+        self.open_for(TranscriptionEngine::Whisper, Language::Auto)
+    }
+
+    /// Checks each file through the descriptor it sends to the helper. An invalid file is removed.
+    pub fn open_for(&self, engine: TranscriptionEngine, language: Language) -> Result<ModelFiles, Code> {
+        let speech = match engine {
+            TranscriptionEngine::Whisper => SpeechFiles::Whisper(self.open_checked(&SPEECH)?),
+            TranscriptionEngine::CohereNano => {
+                let allowed = language.allowed();
+                // Cohere accepts one fixed language or unrestricted auto. Whisper keeps our allowed-language guard.
+                let detect = allowed.len() != 1 || matches!(allowed[0].as_str(), "ca" | "ru");
+                SpeechFiles::CohereNano {
+                    weights: self.open_checked(&COHERE_WEIGHTS)?,
+                    tokenizer: self.open_checked(&COHERE_TOKENIZER)?,
+                    alignment: self.open_checked(&COHERE_ALIGNMENT)?,
+                    whisper: detect.then(|| self.open_checked(&SPEECH)).transpose()?,
+                }
             }
-            _ => Err(MISSING),
-        }
+        };
+        Ok(ModelFiles {
+            speech,
+            voice_segmentation: self.open_checked(&VOICE_SEGMENTATION)?,
+            voice_embedding: self.open_checked(&VOICE_EMBEDDING)?,
+            voice_activity: self.open_checked(&VOICE_ACTIVITY)?,
+        })
     }
 
     /// Opens the files of who speaks when for their helper, each checked against its hash through the same descriptor. A
@@ -778,7 +828,7 @@ mod tests {
         assert!(VOICE_EMBEDDING.url.ends_with("/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"));
         let activity = by_file("silero_vad.onnx");
         assert_eq!((activity["url"].as_str(), activity["sha256"].as_str(), activity["size"].as_u64()), (Some(VOICE_ACTIVITY.url), Some(VOICE_ACTIVITY.sha256), Some(VOICE_ACTIVITY.size)));
-        for item in TRANSCRIPTION.iter().chain(&VOICES) {
+        for item in TRANSCRIPTION.iter().chain(&COHERE).chain(&VOICE_FILES) {
             assert!(item.url.starts_with("https://"));
         }
         assert_eq!(total(ModelKind::Transcription), 1_624_555_275);

@@ -103,6 +103,7 @@ struct Live {
     early: bool,
     request: bool,
     ended: bool,
+    incomplete: bool,
     /// Codes the person already heard for this meeting.
     warned: HashSet<Code>,
 }
@@ -119,6 +120,7 @@ impl Default for Live {
             early: false,
             request: false,
             ended: false,
+            incomplete: false,
             warned: HashSet::new(),
         }
     }
@@ -194,7 +196,11 @@ impl Summaries {
                 let track = Arc::new(Track::default());
                 if self.tracks.lock().unwrap().insert(meeting.clone(), track.clone()).is_none() {
                     let (this, meeting) = (self.clone(), meeting.clone());
-                    thread::Builder::new().name("meeting-summary".into()).spawn(move || this.work(&meeting, &track)).ok();
+                    let guard = self.vault.recording();
+                    thread::Builder::new().name("meeting-summary".into()).spawn(move || {
+                        let _guard = guard;
+                        this.work(&meeting, &track);
+                    }).ok();
                 }
             }
             transcribe::Event::Segments { meeting, segments } => {
@@ -203,9 +209,12 @@ impl Summaries {
                     track.wake.notify_all();
                 }
             }
-            transcribe::Event::State { meeting, state: "done" | "unavailable" } => {
+            // "unavailable" is not terminal. The writer may still be draining the queue and sealing gaps.
+            transcribe::Event::State { meeting, state: state @ ("done" | "incomplete") } => {
                 if let Some(track) = self.tracks.lock().unwrap().get(meeting).cloned() {
-                    track.state.lock().unwrap().ended = true;
+                    let mut current = track.state.lock().unwrap();
+                    current.incomplete = *state == "incomplete";
+                    current.ended = true;
                     track.wake.notify_all();
                 }
             }
@@ -269,7 +278,6 @@ impl Summaries {
 
     /// The thread of one meeting, until its transcription ends and the final summary is written.
     fn work(self: &Arc<Self>, meeting: &str, track: &Arc<Track>) {
-        let _guard = self.vault.recording();
         let mut format_after = Instant::now() + FORMAT_EVERY;
         loop {
             let ended = {
@@ -314,6 +322,12 @@ impl Summaries {
                 }
                 track.state.lock().unwrap().last_summary = Instant::now();
             }
+        }
+        // Only the person may request a final summary of partial evidence. Keep any earlier notes intact.
+        if track.state.lock().unwrap().incomplete {
+            self.tracks.lock().unwrap().remove(meeting);
+            self.state(meeting, "final", "failed", Some("meetingIncomplete"));
+            return;
         }
         // The transcription ended: format what is left, then write the final summary from the vault.
         let _ = self.format(meeting, track);
@@ -414,7 +428,7 @@ impl Summaries {
         let lines: Vec<String> = new.iter().map(|(_, line)| line.clone()).collect();
         let progress = self.stage(meeting, "running");
         let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
-        let summary = self.engines.run(Role::Summary, |engine| {
+        let mut summary = self.engines.run(Role::Summary, |engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
                 let mut summary = before.clone();
                 let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, budget) };
@@ -428,6 +442,10 @@ impl Summaries {
                 summary.ok_or(FAILED)
             })
         })?;
+        {
+            let state = track.state.lock().unwrap();
+            summary.ground_tasks(|id| state.segments.get(&id));
+        }
         self.vault.put_summary(meeting, &summary.to_value())?;
         if let Some(title) = summary.title.as_deref() {
             let _ = self.vault.suggest_title(meeting, title);
@@ -444,9 +462,7 @@ impl Summaries {
     /// The final summary of the whole transcript, and the title that comes from it.
     fn finalize(&self, meeting: &str, mut segments: Vec<Segment>, profile: Option<&Profile>) -> Result<(), Code> {
         segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-        let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
         let names = self.names(meeting);
-        let lines: Vec<String> = segments.iter().map(|segment| prompt::line(segment, &names)).collect();
         let (marks, marked_lines) = self.vault.read(meeting).map(|read| (read.marks, read.marked)).unwrap_or_default();
         let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks, &marked_lines);
         let settings = self.settings();
@@ -454,28 +470,9 @@ impl Summaries {
         self.state(meeting, "final", "working", None);
         let progress = self.stage(meeting, "final");
         progress("sending", None);
-        let mut summary = self.engines.run_with(Role::Summary, profile, |engine| {
-            shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
-                let windows = prompt::windows(&lines, budget);
-                if windows.len() <= 1 {
-                    return ask(engine, &prompt::summary(&style, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false, &progress);
-                }
-                // A long meeting: a summary of each part, then one of the parts.
-                let count = u32::try_from(windows.len()).unwrap_or(u32::MAX);
-                let parts = windows
-                    .iter()
-                    .enumerate()
-                    .map(|(index, window)| {
-                        progress("part", Some((u32::try_from(index + 1).unwrap_or(u32::MAX), count)));
-                        ask(engine, &prompt::summary(&style, window, &marked), &known, false, &progress)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                progress("merging", None);
-                ask(engine, &prompt::merge(&style, &parts), &known, false, &progress)
-            })
+        let summary = self.engines.run_with(Role::Summary, profile, |engine| {
+            final_summary(engine, &style, &segments, &names, &marked, &progress)
         })?;
-        summary.live = false;
-        summary.updated_at = now();
         self.vault.put_summary(meeting, &summary.to_value())?;
         if let Some(title) = summary.title.as_deref() {
             let _ = self.vault.suggest_title(meeting, title);
@@ -484,6 +481,35 @@ impl Summaries {
         self.state(meeting, "final", "done", None);
         Ok(())
     }
+}
+
+/// Summarize stable lines in chronological order. Each part can cite only its own
+/// lines, even if another part of the same meeting happens to have the cited id.
+pub(super) fn final_summary(
+    engine: &dyn Writer, style: &prompt::Style, segments: &[Segment], names: &prompt::Names, marked: &[u64], progress: Progress,
+) -> Result<Summary, Code> {
+    let known: HashSet<_> = segments.iter().map(|segment| segment.id).collect();
+    let lines: Vec<_> = segments.iter().map(|segment| prompt::line(segment, names)).collect();
+    let mut summary = shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
+        let windows = prompt::windows(&lines, budget);
+        if windows.len() <= 1 {
+            return ask(engine, &prompt::summary(style, windows.first().map_or(&[][..], Vec::as_slice), marked), &known, false, progress);
+        }
+        let count = u32::try_from(windows.len()).unwrap_or(u32::MAX);
+        let mut remaining = segments.iter();
+        let mut parts = Vec::with_capacity(windows.len());
+        for (index, window) in windows.iter().enumerate() {
+            progress("part", Some((u32::try_from(index + 1).unwrap_or(u32::MAX), count)));
+            let ids: HashSet<_> = remaining.by_ref().take(window.len()).map(|line| line.id).collect();
+            let important: Vec<_> = marked.iter().copied().filter(|id| ids.contains(id)).collect();
+            parts.push(ask(engine, &prompt::summary(style, window, &important), &ids, false, progress)?);
+        }
+        progress("merging", None);
+        ask(engine, &prompt::merge(style, &parts), &known, false, progress)
+    })?;
+    let by_id: HashMap<_, _> = segments.iter().map(|line| (line.id, line)).collect();
+    summary.ground_tasks(|id| by_id.get(&id).copied());
+    Ok(summary)
 }
 
 /// Runs `work` with a window budget. A model with a smaller window than the engine's budget answers "too long": the work

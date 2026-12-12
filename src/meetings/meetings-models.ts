@@ -4,6 +4,7 @@ import { actionButton, iconButton, infoTip, progressBar, settingRow } from "../u
 import { formatBytes } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
 import { setHidden } from "../ui/motion";
+import { speechModels } from "../bridge/meeting-asr";
 
 /**
  * The "Modelos en este dispositivo" section of the Meetings settings: every model that Meetings downloads, with what it is
@@ -14,6 +15,8 @@ import { setHidden } from "../ui/motion";
  * the person at the device may send. Cancel and Delete ask in place: the first press arms a bin, the second deletes.
  */
 export type ModelsHost = {
+  /** The engine choice with its two downloads grouped below it. */
+  transcription: HTMLElement;
   translate(key: Message): string;
   language(): Language;
   refreshIcons(): void;
@@ -34,8 +37,9 @@ export type ModelsHost = {
  * The models in the order of the section: each with its icon, its job as its name, and what it does behind the info icon
  * beside the name. The line under the name says whether the model is needed or in use, and which model it is.
  */
-const kinds: readonly { kind: MeetingModelKind; glyph: string; job: Message; detail: Message }[] = [
-  { kind: "transcription", glyph: "mic", job: "meetingsJobTranscription", detail: "meetingsDetailTranscription" },
+const kinds: readonly { kind: MeetingModelKind; glyph?: string; job?: Message; detail: Message }[] = [
+  { kind: "transcription", detail: "meetingsDetailTranscription" },
+  { kind: "cohereNano", detail: "meetingsDetailTranscription" },
   { kind: "voices", glyph: "audio-lines", job: "meetingsJobVoices", detail: "meetingsDetailVoices" },
   { kind: "screens", glyph: "monitor", job: "meetingsJobScreens", detail: "meetingsDetailScreens" },
   { kind: "embedding", glyph: "search", job: "meetingsJobSearch", detail: "meetingsDetailSearch" },
@@ -47,7 +51,7 @@ const kinds: readonly { kind: MeetingModelKind; glyph: string; job: Message; det
  * while Formatting or Summary uses it. Its use as the fallback alone leaves it optional.
  */
 export function neededNow(kind: MeetingModelKind, settings: MeetingsSettings): boolean {
-  if (kind === "transcription" || kind === "voices") return true;
+  if (kind === "voices" || speechModels(settings).includes(kind)) return true;
   return kind === "local" && (settings.format.engine.kind === "local" || settings.summary.engine.kind === "local");
 }
 
@@ -64,6 +68,9 @@ export const percent = (model: MeetingsModelState) => Math.floor(100 * model.don
 export function usedBy(kind: MeetingModelKind, settings: MeetingsSettings): Message[] {
   switch (kind) {
     case "transcription":
+    case "cohereNano":
+      if (!speechModels(settings).includes(kind)) return [];
+      return [kind === "transcription" && settings.transcriptionEngine === "cohereNano" ? "asrLanguageGuard" : "asrPrimary"];
     case "voices": return ["meetingsUseTranscription"];
     case "local": return [
       ...(settings.format.engine.kind === "local" ? ["meetingsUseFormat" as const] : []),
@@ -90,6 +97,9 @@ export function mountModels(host: ModelsHost) {
   const standing = (kind: MeetingModelKind, model: MeetingsModelState): string => {
     if (host.only) return t("meetingsModelNeeded");
     const uses = usedBy(kind, host.settings());
+    if (uses[0] === "asrPrimary" || uses[0] === "asrLanguageGuard") {
+      return model.status === "ready" ? t(uses[0]) : fill(t("meetingsModelNeededFor"), { uses: list(uses) });
+    }
     if (model.status === "ready") return uses.length ? fill(t("meetingsModelInUse"), { uses: list(uses) }) : t("meetingsModelUnused");
     if (!isNeeded(kind)) return t("meetingsModelOptional");
     return kind === "local" ? fill(t("meetingsModelNeededFor"), { uses: list(uses.filter(use => use !== "meetingsUseFallback")) }) : t("meetingsModelNeeded");
@@ -127,7 +137,9 @@ export function mountModels(host: ModelsHost) {
   panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: h("span", { class: "meetings-end" }, downloadNeeded, pauseAll, resumeAll) }));
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
+  panel.append(host.transcription);
   const rows = kinds.map(({ kind, glyph, job, detail }) => {
+    const speech = kind === "transcription" || kind === "cohereNano";
     // A row is named for the job it does. Its size stands apart from the words, and the model's own name and what it does
     // sit behind the info icon.
     const name = h("span", { class: "meetings-job" });
@@ -202,7 +214,7 @@ export function mountModels(host: ModelsHost) {
     });
 
     const item = h("div", { class: "meetings-model" }, row);
-    panel.append(item);
+    (speech ? host.transcription : panel).append(item);
 
     /** The words that do not depend on the state. */
     const words = () => {
@@ -217,13 +229,13 @@ export function mountModels(host: ModelsHost) {
       if (!model) return;
       if (waiting.get(kind) !== undefined && waiting.get(kind) !== model.status) waiting.delete(kind);
       const busy = waiting.has(kind) || !host.enabled();
-      setText(name, t(job));
+      setText(name, job ? t(job) : model.name);
       const said = fill(t(detail), { model: model.name });
       info.setAttribute("data-tip", said);
       info.setAttribute("aria-label", said);
       setText(sizeText, size(model.status === "ready" ? model.disk : model.bytes));
       setHidden(item, !shown(kind));
-      setText(about, `${standing(kind, model)} · ${model.name}${model.fit === "compact" || model.fit === "short" ? ` ${t("meetingsModelCompact")}` : ""}`);
+      setText(about, speech ? standing(kind, model) : `${standing(kind, model)} · ${model.name}${model.fit === "compact" || model.fit === "short" ? ` ${t("meetingsModelCompact")}` : ""}`);
       memoryShort.set(model.fit === "short" && !host.only ? t("meetingsModelMemoryShort") : "");
       failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";
@@ -238,7 +250,7 @@ export function mountModels(host: ModelsHost) {
         armedNote.set(fill(t("meetingsCancelArmed"), { size: size(model.disk) }));
       } else if (armed === "delete") {
         const uses = usedBy(kind, host.settings());
-        const consequence = kind === "transcription" ? t("meetingsDeleteTranscription") : uses.length ? fill(t("meetingsDeleteUses"), { uses: list(uses) }) : t("meetingsDeleteNoUse");
+        const consequence = speech && uses.length ? t("meetingsDeleteTranscription") : uses.length ? fill(t("meetingsDeleteUses"), { uses: list(uses) }) : t("meetingsDeleteNoUse");
         armedNote.set(`${fill(t("meetingsDeleteArmed"), { size: size(model.disk) })} ${consequence}`);
       } else {
         armedNote.set("");

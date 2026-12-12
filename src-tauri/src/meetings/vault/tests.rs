@@ -298,6 +298,45 @@ fn the_library_lists_newest_first_and_the_filter_narrows_it() {
 }
 
 #[test]
+fn retries_preserve_another_edit_to_the_same_meeting() {
+    let f = Fixture::new("draft-notes");
+    let id = f.open().meeting("First");
+    let draft = Change { notes: Some("Draft".into()), expected_notes: Some(String::new()), ..Change::default() };
+    f.vault.update(&id, &draft).unwrap();
+    f.vault.update(&id, &draft).unwrap();
+    f.vault.update(&id, &Change { notes: Some("Correction".into()), ..Change::default() }).unwrap();
+    let stale = Change { title: Some("Old".into()), ..draft };
+    assert_eq!(f.vault.update(&id, &stale), Err("meetingNotesConflict"));
+    let read = f.vault.read(&id).unwrap();
+    assert_eq!(read.notes, "Correction");
+    assert_eq!(read.item.title, "First");
+    let malformed = Change { title: Some("Bad".into()), expected_notes: Some("Any".into()), ..Change::default() };
+    assert_eq!(malformed.validate(), Err("badRequest"));
+    assert!(!malformed.is_live());
+}
+
+#[test]
+fn favorites_stay_in_the_vault_and_survive_unrelated_changes() {
+    let mut f = Fixture::new("favorites");
+    let id = f.open().meeting("Private");
+    let old: Meta = serde_json::from_str(r#"{"title":"Old"}"#).unwrap();
+    assert!(!old.favorite);
+    f.vault.update(&id, &Change { favorite: Some(true), cover: Some(false), ..Change::default() }).unwrap();
+    f.vault.update(&id, &Change { title: Some("New".into()), ..Change::default() }).unwrap();
+    f.restart();
+    assert!(f.vault.list(&Filter::default()).is_err());
+    f.vault.unlock(false).unwrap();
+    let item = &f.vault.list(&Filter::default()).unwrap().meetings[0];
+    assert!(item.favorite);
+    assert_eq!(item.cover, Some(false));
+    assert_eq!(item.title, "New");
+    let unpin = Change { favorite: Some(false), title: Some("New".into()), ..Change::default() };
+    assert!(!unpin.is_live());
+    f.vault.update(&id, &unpin).unwrap();
+    assert!(!f.vault.read(&id).unwrap().item.favorite);
+}
+
+#[test]
 fn an_id_that_names_no_meeting_is_refused_and_the_library_meeting_has_none() {
     let f = Fixture::new("ids");
     f.vault.unlock(false).unwrap();
@@ -1044,4 +1083,25 @@ fn the_title_a_person_accepts_is_read_back_while_the_recording_runs() {
     assert_eq!((f.vault.own_title(&id), f.vault.suggested_title(&id)), (None, Some("Launch plan".to_string())));
     f.vault.update(&id, &Change { title: Some("Launch plan".into()), ..Change::default() }).unwrap();
     assert_eq!((f.vault.own_title(&id), f.vault.suggested_title(&id)), (Some("Launch plan".to_string()), None));
+}
+
+#[test]
+fn a_restart_keeps_the_words_and_marks_an_interrupted_writer_without_affecting_notes() {
+    use crate::meetings::capture::losses::Reason;
+    let mut f = Fixture::new("interrupted");
+    let open = f.open();
+    let notes = open.meeting("notes");
+    let id = f.vault.create_meeting(Meta { transcribing: true, seconds: 44, ..Meta::default() }).unwrap();
+    let guard = f.vault.recording();
+    assert_eq!(f.vault.lock_if_idle(), Err(crate::meetings::recorder::BUSY));
+    f.vault.append_segment(&id, &segment(1, 0, "already sealed")).unwrap();
+    drop(guard);
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert!(f.vault.read(&notes).unwrap().losses.is_empty());
+    let doc = f.vault.read(&id).unwrap();
+    assert_eq!(doc.segments[0].text, "already sealed");
+    assert_eq!(doc.losses[0].reason, Reason::Interrupted);
+    assert_eq!(doc.losses[0].end_ms, 44_000);
+    assert!(f.vault.lock_if_idle().is_ok());
 }

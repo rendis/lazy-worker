@@ -1,5 +1,5 @@
 /** A sample library for the browser preview of the Meetings section. The app never reads this. */
-import type { MeetingChange, MeetingDocument, MeetingFilter, MeetingFolder, MeetingItem, MeetingLibrary, MeetingVoices, SearchAnswer, SearchHit } from "./desktop";
+import type { MeetingChange, MeetingDocument, MeetingFilter, MeetingFolder, MeetingItem, MeetingLibrary, MeetingSpeakerTarget, MeetingVoices, SearchAnswer, SearchHit } from "./desktop";
 import type { LiveItem, LiveSummary } from "./meeting-types";
 
 const item = (text: string, sources: number[], extra: Partial<LiveItem> = {}): LiveItem => ({ text, owner: null, due: null, sources, unsourced: false, ...extra });
@@ -24,7 +24,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
   const make = (n: number, meeting: Partial<MeetingDocument> & Pick<MeetingDocument, "title" | "startedAt" | "seconds">): MeetingDocument => ({
     id: n.toString(16).padStart(16, "0"), app: "zoom", folder: null, tags: [], people: [], waiting: false, unnamed: 0, tasks: [],
     summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], marked: [],
-    voices: { names: {}, known: [], proposals: {} }, ...meeting,
+    voices: { names: {}, known: [], proposals: {}, merged: {} }, ...meeting,
   });
   const planLines = lines([
     ["v1", "Buenas, ¿empezamos? Hoy toca cerrar el plan del primer trimestre."],
@@ -38,10 +38,10 @@ export function sampleMeetings(now: number): MeetingDocument[] {
   ]);
   return [
     make(1, {
-      title: "Revisión del plan Q1", startedAt: at(0, 10), seconds: 45 * 60, folder: "f-launch", tags: ["producto", "q1"], people: ["Carlos Vega", "Laura Méndez", "Pedro Ruiz"],
+      title: "Revisión del plan Q1", favorite: true, startedAt: at(0, 10), seconds: 45 * 60, folder: "f-launch", tags: ["producto", "q1"], people: ["Carlos Vega", "Laura Méndez", "Pedro Ruiz"],
       notes: "Revisar con finanzas el margen del plan básico antes del viernes.", segments: planLines, waiting: true, unnamed: 1,
       // Zoom showed Laura's name on v2 seven of the eight times it spoke; the person named the other two voices.
-      voices: { names: { v1: "Carlos Vega", v3: "Pedro Ruiz" }, known: ["v3"], proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } },
+      voices: { names: { v1: "Carlos Vega", v3: "Pedro Ruiz" }, known: ["v3"], merged: {}, proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } },
       pictures: [
         { id: 1, atMs: 30_000, mime: "image/webp", width: 640, height: 360 },
         { id: 2, atMs: 100_000, mime: "image/webp", width: 640, height: 360 },
@@ -98,7 +98,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
       tasks: [{ text: "Mandar propuesta con tres formatos", owner: "Tú", due: "viernes", done: false, sources: [3], unsourced: false }],
     }),
     make(5, {
-      title: "Entrevista de diseño", startedAt: at(4, 12), seconds: 30 * 60, tags: ["equipo"], people: ["Sofía León"], app: "zoom", waiting: false,
+      title: "Entrevista de diseño", favorite: true, startedAt: at(4, 12), seconds: 30 * 60, tags: ["equipo"], people: ["Sofía León"], app: "zoom", waiting: false,
       segments: [], summaryOnly: true,
       summary: summary({
         keyPoints: [item("Sofía tiene cinco años de experiencia en producto y busca un rol con más investigación", [], { unsourced: true })],
@@ -116,6 +116,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
 /** The voices that the sample device knows. The preview shares the list with the settings window. */
 export const sampleKnownVoices: { id: string; name: string }[] = ["Laura Méndez", "Carlos Vega", "Pedro Ruiz", "Marta Ríos"].map((name, at) => ({ id: `${at + 1}`.padStart(16, "0"), name }));
 
+let nextKnownId = sampleKnownVoices.length;
 const previewKnown = (name: string) => sampleKnownVoices.find(voice => fold(voice.name) === fold(name));
 
 const pictures = new Map<number, string>();
@@ -159,9 +160,11 @@ type Place = [kind: SearchHit["kind"], text: string, segment: number | null];
 export class PreviewLibrary {
   meetings = sampleMeetings(Math.floor(Date.now() / 1000));
   folders: MeetingFolder[] = [...sampleFolders];
+  /** Selected identities are private to each document, just like the vault's voice assignments. */
+  private assigned = new WeakMap<MeetingDocument, Map<string, string>>();
 
-  private item({ id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto }: MeetingDocument): MeetingItem {
-    return { id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto };
+  private item({ id, title, favorite, cover, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto }: MeetingDocument): MeetingItem {
+    return { id, title, favorite, cover, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto };
   }
 
   /** A folder and the folders under it. */
@@ -201,6 +204,9 @@ export class PreviewLibrary {
   update(id: string, change: MeetingChange): void {
     const m = this.meetings.find(known => known.id === id);
     if (!m) throw "meetingNotFound";
+    if (change.expectedNotes !== undefined && change.expectedNotes !== m.notes && change.notes !== m.notes) throw "meetingNotesConflict";
+    if (change.cover !== undefined) m.cover = change.cover;
+    if (change.favorite !== undefined) m.favorite = change.favorite;
     if (change.title !== undefined) {
       m.title = change.title;
       m.titleAuto = false;
@@ -247,24 +253,59 @@ export class PreviewLibrary {
 
   /** The person named a voice. A name that another voice has makes the two one: the lines of the second become the first's. */
   name(id: string, voice: string, name: string): MeetingVoices {
+    const clean = name.trim().replace(/\s+/g, " ");
+    if (!clean || /\p{Cc}/u.test(name) || [...clean].length > 60) throw "badRequest";
+    const result = this.identify(id, voice, clean);
+    if (!previewKnown(clean)) sampleKnownVoices.push({ id: (++nextKnownId).toString(16).padStart(16, "0"), name: clean });
+    return result;
+  }
+
+  assign(id: string, voice: string, target: MeetingSpeakerTarget): MeetingVoices {
+    if (target.kind === "self") return this.identify(id, voice, null);
+    if (target.kind !== "known" || !/^[0-9a-f]{16}$/.test(target.id)) throw "badRequest";
+    const saved = sampleKnownVoices.find(known => known.id === target.id);
+    if (!saved) throw "meetingNotFound";
+    return this.identify(id, voice, saved.name, saved.id);
+  }
+
+  /** A null name folds the voice into the microphone channel without creating a named person. */
+  private identify(id: string, voice: string, name: string | null, selected?: string): MeetingVoices {
     const m = this.meetings.find(known => known.id === id);
     if (!m) throw "meetingNotFound";
-    const clean = name.trim();
-    if (clean === "" || /[\u0000-\u001f]/.test(clean) || clean.length > 60) throw "badRequest";
-    const same = Object.entries(m.voices.names).find(([other, known]) => other !== voice && fold(known) === fold(clean))?.[0];
-    const target = same ?? voice;
-    if (same) {
-      for (const line of m.segments) if (line.speaker === voice) line.speaker = same;
-      delete m.voices.names[voice];
+    if (!/^v\d+$/.test(voice)) throw "meetingNotFound";
+    const { merged, names, known: automatic } = m.voices;
+    voice = merged[voice] ?? voice;
+    if (voice === "you") throw "meetingNotFound";
+    const previous = names[voice];
+    const assigned = this.assigned.get(m) ?? new Map<string, string>();
+    this.assigned.set(m, assigned);
+    let target = "you";
+    if (name !== null) {
+      // Two saved people may share a name. Only a matching id can join them in that case.
+      const unique = !selected || !sampleKnownVoices.some(saved => saved.id !== selected && fold(saved.name) === fold(name));
+      const matches = Object.keys(names).filter(other => {
+        if (other === voice || automatic.includes(other)) return false;
+        if (selected && assigned.has(other)) return assigned.get(other) === selected && fold(names[other]) === fold(name);
+        return unique && fold(names[other]) === fold(name);
+      });
+      target = matches.length === 1 ? matches[0] : voice;
+      if (selected) assigned.set(target, selected);
+      else if (target === voice && previous && fold(previous) !== fold(name)) assigned.delete(target);
+      if (selected || target === voice) names[target] = name;
     }
-    m.voices.names[target] = clean;
+    if (target !== voice) {
+      merged[voice] = target;
+      for (const from of Object.keys(merged)) if (merged[from] === voice) merged[from] = target;
+      for (const line of m.segments) if (line.speaker === voice) line.speaker = target;
+      assigned.delete(voice);
+      delete names[voice];
+    }
     m.voices.known = m.voices.known.filter(known => known !== target && known !== voice);
     delete m.voices.proposals[voice];
     delete m.voices.proposals[target];
-    if (!m.people.some(known => fold(known) === fold(clean))) m.people = [...m.people, clean];
+    if (previous && !Object.values(names).includes(previous)) m.people = m.people.filter(person => person !== previous);
+    if (name !== null && !m.people.some(known => fold(known) === fold(name))) m.people = [...m.people, names[target]];
     this.unnamed(m);
-    const known = previewKnown(clean);
-    if (!known) sampleKnownVoices.push({ id: `k${sampleKnownVoices.length + 1}`.padEnd(16, "0"), name: clean });
     return structuredClone(m.voices);
   }
 

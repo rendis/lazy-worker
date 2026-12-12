@@ -440,7 +440,7 @@ fn main() {
                 let watcher = app.handle().clone();
                 thread::spawn(move || loop {
                     let models = store.state();
-                    let running: Vec<_> = [&models.transcription, &models.voices, &models.local, &models.embedding, &models.screens]
+                    let running: Vec<_> = [&models.transcription, &models.cohere_nano, &models.voices, &models.local, &models.embedding, &models.screens]
                         .into_iter()
                         .filter(|model| matches!(model.status, meetings::model::ModelStatus::Downloading | meetings::model::ModelStatus::Paused))
                         .collect();
