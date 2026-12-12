@@ -9,6 +9,9 @@
     }
   },
   "bundle": {
+    "resources": {
+      "src/platform/macos/transcriber/helper/LICENSE-cohere-asr.txt": "LICENSE-cohere-asr.txt"
+    },
     "externalBin": [
       "binaries/activity-helper",
       "binaries/meeting-capture-helper",

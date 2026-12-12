@@ -48,6 +48,9 @@
 .meetings-custom-every .setting-note { flex-basis: 100%; }
 
 /* A model of "Modelos en este dispositivo": its words, its state and actions at the end, and the question of Cancel or Delete under it. */
+.meetings-speech-models { border-bottom: 1px solid var(--hairline); }
+.meetings-speech-models > .meetings-row { border-bottom: 0; }
+.meetings-speech-models .meetings-model-row { min-height: 0; padding-block: var(--space-s); border-bottom: 0; }
 .meetings-model .meetings-item-name { min-width: 0; }
 .meetings-job { min-width: 0; overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 /* The size is its own small label beside the name, apart from the words that say what the model does. */
@@ -151,79 +154,34 @@
 .meetings-phrase-words li { min-width: 0; padding: 4px 0; border-bottom: 1px solid var(--hairline); font-weight: 650; }
 .meetings-phrase-window .access-action { justify-self: end; }
 
-/* The live view of the panel (src/meeting-view.ts), shown in the Reuniones tab while a meeting runs. It uses the whole
-   width: a top line, then the transcript, a divider to drag, and the summary with the notes under it. The speaker colors
-   and the turns are in meeting-live.css. */
-.live { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-m); height: 100%; min-height: 0; }
+/* The live recording header and transcript. */
 .live[hidden] { display: none; }
-/* The recording capsule (Vidrio): one pill of glass with the dot and the time, then pause, Mark and the floating window. The Meetings
-   header carries it on its title line, before the one Stop of the view; the meeting's title and its source line are the header's. */
-.live-capsule {
-  display: inline-flex; flex: none; align-items: center; gap: var(--space-s); min-width: 0;
-  padding: 2px 4px 2px 12px; border: 1px solid var(--glass-edge); border-radius: 999px;
-  background: var(--paper), var(--glass); box-shadow: inset 0 1px 0 var(--light-edge), 0 4px 16px rgba(0, 0, 0, .05);
-}
-.live-capsule[hidden] { display: none; }
-.live-capsule:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
 .live-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-m); white-space: nowrap; }
 .live-time { min-width: 5ch; font-variant-numeric: tabular-nums; font-weight: 650; }
-.live-capsule .live-actions { gap: 2px; padding-inline-start: var(--space-xs); border-inline-start: 1px solid var(--hairline); }
-.live-capsule .live-action { min-height: 30px; padding-block: 0; border-color: transparent; background: transparent; }
-.live-capsule .live-action:hover:enabled { background: var(--track); }
-/* Mark is an icon here, as pause and the window are: its words are its tip and its label. */
 /* The title of the meeting reads as a title, in one line with an ellipsis. */
 .module-heading[data-live] h1 { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff5a5f; animation: live-pulse 2.4s ease-in-out infinite; }
 .live[data-paused="true"] .live-dot { background: var(--secondary); animation: none; }
 @keyframes live-pulse { 50% { opacity: .45; } }
 .live-actions { display: flex; align-items: center; gap: var(--space-s); }
-.live-action .lucide { width: 16px; height: 16px; }
-.live-action .lucide:nth-of-type(2) { display: none; }
-.live-action[data-paused="true"] .lucide:nth-of-type(1) { display: none; }
-.live-action[data-paused="true"] .lucide:nth-of-type(2) { display: inline-block; }
-.live-action[data-done="true"] { color: var(--choice); }
-.live-action[data-done="true"] .lucide { fill: currentColor; }
-
-/* The panes take what is left of the area's height by layout: no measured height, so a header that wraps never clips them. */
-.live-panes { --split: 56%; display: grid; grid-template-columns: minmax(240px, var(--split)) 10px minmax(240px, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-height: 0; }
-/* The transcript pane has four rows: its heading, the hint about names (a collapse), the lines that scroll, and the footer. */
-.live-pane { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: var(--space-s); padding: 16px 18px; border: 1px solid var(--glass-edge); border-radius: var(--radius-xl); background: var(--paper), var(--glass); box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05); }
+.live-pane { position: relative; display: grid; min-width: 0; min-height: 0; gap: var(--space-s); }
 .live-scroll-wrap { position: relative; display: grid; min-height: 0; }
 .live-footer { display: grid; gap: var(--space-xs, 4px); justify-items: start; }
-.live-pane-right { grid-template-rows: auto minmax(0, 1fr); }
-/* The right column: the tab bar with the age and the refresh at its end, and the panel that fills the rest of the height. */
-.live-pane-right .tab-panels { height: 100%; min-height: 0; }
-.live-pane-right .tab-panel:not([hidden]) { height: 100%; }
 .live-tab { display: grid; min-height: 0; gap: var(--space-s); }
 .live-tab-summary { grid-template-rows: auto minmax(0, 1fr); align-content: start; }
-.live-tab-notes { grid-template-rows: minmax(0, 1fr) auto; }
-.live-heading-row .live-tabs { flex: none; width: auto; }
 .live-heading-row .live-age { flex: 1 1 0; }
 .live-heading-row { align-items: center; }
-.live-pane h2 { margin: 0; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .live-heading-row { display: flex; align-items: baseline; gap: var(--space-m); min-width: 0; }
 .live-heading-row .tip { align-self: center; margin-inline-start: auto; }
 .live-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); font-style: italic; color: var(--secondary); }
 .live-refresh-tip .icon-button[data-busy="true"] .lucide { animation: live-pulse 1.2s ease-in-out infinite; }
-/* The lines end in a short fade at the top and the bottom, so the one that scrolls out is never cut by a hard edge. */
-.live-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 6px; font-size: var(--text-l); mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent); }
+.live-scroll { min-height: 0; overflow: hidden auto; font-size: var(--text-l); }
 .live .turn-name { font-size: var(--text-m); }
 .live-summary-scroll { font-size: var(--text-l); }
 .live .summary-section h3 { color: var(--secondary); font-size: var(--text-s); font-weight: 650; }
 .live-listening { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--secondary); }
 .live-audio-settings { justify-self: start; }
 .live-audio-settings[hidden] { display: none; }
-.live-listening[data-paused="true"] .live-wave span { transform: scaleY(.12); }
-.live-wave { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 2px; height: 28px; min-width: 0; overflow: hidden; }
-/* A strip of the last moments (`drawLevel`): each bar is one moment, in the color of who spoke, flat and dim in silence. */
-.live-wave span { flex: none; width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .35; transform-origin: center; transform: scaleY(var(--level, .1)); transition: transform 90ms linear, background-color var(--motion-fast) ease, opacity var(--motion-fast) ease; }
-.live-wave span[data-who="you"] { background: var(--speaker-you); opacity: .9; }
-.live-wave span[data-who="others"] { background: var(--accent, var(--speaker-1)); opacity: .9; }
-
-.live-divider { position: relative; cursor: col-resize; touch-action: none; }
-.live-divider::before { content: ""; position: absolute; inset-block: 24px; inset-inline: 4px; background: transparent; border-radius: 1px; transition: background var(--motion-fast); }
-.live-divider:hover::before, .live-divider:focus-visible::before, .live-divider[data-dragging]::before { background: var(--line); }
-
 .live-notes-state { margin-inline-start: auto; font-size: var(--text-xs); color: var(--secondary); }
 .live-notes { box-sizing: border-box; width: 100%; height: 100%; min-height: 0; padding: 10px 12px; resize: none; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; color: var(--text); font: inherit; font-size: var(--text-l); line-height: 1.45; }
 .live-notes::placeholder { color: var(--secondary); }
@@ -338,7 +296,7 @@
 .meetings-glossary-chip .icon-button { width: 22px; height: 22px; }
 .meetings-glossary-chip .icon-button .lucide { width: 13px; height: 13px; }
 
-/* The Summaries tab: sections that fold, Advanced closed at first. Each heading is a line across the pane, set apart by one
+/* Settings sections fold, Advanced closed at first. Each heading is a line across the pane, set apart by one
    line and room above it: an icon on its tint, the name, one line of what it holds, and the chevron at the end. The last
    row of a section keeps its hairline, and the panel pulls up 1px so the divider lies on it: one line, never two. */
 .meetings-section + .meetings-section { padding-top: calc(var(--space-m) + var(--space-s)); border-top: 1px solid var(--line); }
@@ -404,96 +362,142 @@
 .meetings-label-line .option-info { display: inline-grid; }
 /* A notice is thin and quiet: a light amber wash, no border, and its way forward as a secondary button. */
 
-/* The settings button of Meetings opens the group of the tool, apart from Record. Pressed, it takes a light ink tint:
-   solid ink means the selection and the primary action, never a toggle. */
-.meetings-gear-tip { margin-inline-start: 14px; }
-/* The back arrow of the settings sits in its tip: it clips nothing, and takes no pointer while it is folded away. */
-.module-heading .view-back.tip { overflow: visible; pointer-events: none; }
-.module-heading[data-subview] .view-back.tip { pointer-events: auto; }
-.meetings-gear { width: 32px; height: 32px; }
-.meetings-gear[aria-pressed="true"], .meetings-gear[aria-pressed="true"]:hover:enabled { background: var(--track); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.meetings-gear, .meetings-options .icon-button { width: 32px; height: 32px; }
+.meetings-options { position: relative; }
+.meetings-options .icon-button[aria-expanded="true"] { color: var(--text); background: var(--track); }
+.meetings-options-panel { top: calc(100% + 7px); right: 0; width: max-content; min-width: 245px; padding: 4px 14px; }
+.meetings-detection, .meetings-options-panel .quick-switch {
+  display: flex; align-items: center; gap: 12px; justify-content: space-between; min-height: 48px; font-size: var(--text-m);
+}
+.meetings-detection .module-status { margin-left: auto; }
+.meetings-options-panel .quick-switch { border-top: 1px solid var(--hairline); }
 
-/* The first use of Meetings: a stepper, one question per page, and the foot with its actions. */
-.log-window.primer-window {
-  width: min(640px, 100%);
-  height: auto;
-  max-height: 100%;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 18px;
-  padding: 18px 22px 18px;
-  background: var(--paper), var(--panel);
+/* The meeting flows share the same reading frame as the main workspace. */
+.meeting-paper-scroll,
+.meeting-paper-scroll.live {
+  display: block;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
 }
-.primer-head { display: flex; align-items: center; gap: 12px; }
-.primer-steps { display: flex; flex: 1; align-items: center; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.primer-step { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; color: var(--secondary); font-size: var(--text-s); }
-.primer-step:last-child { flex: none; }
-/* The hairline to the next step fills once this one is done. */
-.primer-step:not(:last-child)::after {
-  content: ""; flex: 1; min-width: 12px; height: 1px;
-  background: linear-gradient(var(--choice), var(--choice)) left / 0% 100% no-repeat, var(--line);
-  transition: background-size var(--selection-duration) var(--selection-easing);
+
+.meeting-paper-scroll.live { position: relative; }
+.meeting-paper-scroll.live[hidden] { display: none; }
+
+.meeting-paper {
+  box-sizing: border-box;
+  width: min(100%, calc(var(--reading-width, 760px) + var(--page-gutter, 60px) * 2));
+  margin-inline: auto;
+  padding: 38px var(--page-gutter, 60px) 32px;
 }
-.primer-step[data-done]:not(:last-child)::after { background-size: 100% 100%, auto; }
-.primer-number {
-  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%;
-  font-size: 11px; font-weight: 650; transition: background-color var(--motion-fade-in) ease, color var(--motion-fade-in) ease, border-color var(--motion-fade-in) ease;
+
+.meeting-page-title {
+  margin: 0;
+  color: var(--text);
+  font-size: clamp(29px, 3.1vw, 38px);
+  font-weight: 720;
+  line-height: 1.12;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
 }
-.primer-number > * { grid-area: 1 / 1; transition: opacity var(--motion-fade-in) ease; }
-.primer-number .lucide { width: 12px; height: 12px; opacity: 0; }
-.primer-step[data-done] .primer-number .lucide { opacity: 1; }
-.primer-step[data-done] .primer-digit { opacity: 0; }
-.primer-step[aria-current="step"] { color: var(--text); font-weight: 650; }
-.primer-step[aria-current="step"] .primer-number { border-color: var(--choice); background: var(--choice); color: var(--choice-ink); }
-.primer-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Every step stays in the one cell of the grid, a hidden one unseen, so the window keeps the height of the tallest step
-   and a step change only changes what shows. A step that shows slides in as it is shown. */
-.primer-pages { display: grid; grid-template-rows: minmax(var(--pages-height, auto), auto); min-height: 0; overflow: hidden auto; }
-/* While the window measures its height, a model row that the choice leaves out still takes its room (`open` in meetings-primer.ts). */
-.primer-pages[data-measure] .meetings-model[hidden] { display: block !important; visibility: hidden; }
-.primer-page { grid-area: 1 / 1; align-self: start; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.primer-page[hidden] { display: flex !important; visibility: hidden; pointer-events: none; }
-.primer-page:not([hidden]) { animation: onboarding-forward .26s var(--selection-easing); }
-.primer-window[data-direction="back"] .primer-page:not([hidden]) { animation-name: onboarding-back; }
-.primer-rows .meetings-progress .progress-bar { width: 96px; }
-.primer-window .primer-title { margin: 4px 0 0; font-family: var(--font-serif); font-size: 24px; font-weight: 500; letter-spacing: -.01em; line-height: 1.2; }
-.primer-window .primer-title:focus { outline: none; }
-.primer-line { margin: 0 0 12px; color: var(--secondary); }
-.primer-rows { display: grid; border: 1px solid var(--line); border-radius: var(--radius-l); }
-.primer-rows > .setting-row + .setting-row { border-top: 1px solid var(--line); }
-.primer-row { padding-inline: 14px; }
-.primer-row .meetings-end { display: inline-flex; align-items: center; gap: 8px; }
-.primer-row .access-action[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
-.primer-row .setting-note[data-warning] { color: var(--pending-color); }
-.primer-cards { display: grid; gap: 8px; }
-.primer-card {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%;
-  padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer;
-  transition: border-color var(--motion-fade-in) ease, box-shadow var(--motion-fade-in) ease;
+
+.meeting-page-intro { max-width: 65ch; margin: 14px 0 0; color: var(--secondary); line-height: 1.55; }
+.meeting-page-section { margin-top: 26px; }
+.meeting-page-section h3 { margin: 0 0 10px; font-size: 18px; font-weight: 680; letter-spacing: -.022em; }
+:is(.meeting-page-section, .meetings-panel:not(.meetings-intelligence)) .meetings-row { min-height: 52px; padding-block: 10px; border-bottom: 1px solid var(--hairline); }
+:is(.meeting-page-section, .meetings-panel:not(.meetings-intelligence)) .meetings-row:has(.setting-note:not(:empty)) { min-height: 63px; }
+.meeting-paper-actions { display: flex; align-items: center; gap: 10px; margin-top: 23px; }
+.meeting-paper-spacer { flex: 1; }
+.meeting-prep .meeting-paper-actions { position: sticky; inset-block-end: 0; z-index: 2; padding-block: 9px; background: var(--panel); }
+.meeting-prep-select { max-width: min(48%, 250px); }
+.meeting-prep-select select { max-width: 100%; text-overflow: ellipsis; }
+.meeting-check { color: var(--secondary); font-size: var(--text-s); text-align: end; }
+.meeting-check[data-ready="true"] { color: var(--online); }
+.meeting-check[data-ready="true"]::before { content: "✓"; margin-inline-end: 8px; }
+.meeting-prep-notice { margin-top: 18px; }
+.meeting-prep-status { min-height: 1.4em; margin: 8px 0 0; }
+.meeting-prep-status:empty { margin: 0; min-height: 0; }
+.meeting-finish > .lucide { margin-bottom: 15px; width: 34px; height: 34px; color: var(--choice); }
+
+.meeting-paper-settings { --settings-width: calc(min(100%, var(--reading-width)) - 44px); }
+.meeting-paper-settings > .settings-tabs {
+  width: var(--settings-width);
+  margin-inline: auto;
 }
-.primer-card:hover { border-color: var(--secondary); }
-.primer-card[aria-checked="true"] { border-color: var(--choice); box-shadow: 0 0 0 1px var(--choice); }
-/* One column for every option, as wide as the widest, so the words line up. A few marks overlap as a stack. */
-.primer-card-marks { display: flex; align-items: center; justify-content: center; width: 52px; }
-.primer-card-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--choice-wash); color: var(--accent); }
-.primer-card-icon .lucide { width: 16px; height: 16px; }
-.primer-card-icon .brand-icon { width: 17px; height: 17px; }
-.primer-card-marks[data-count="3"] .primer-card-icon { width: 24px; height: 24px; background: linear-gradient(var(--choice-wash), var(--choice-wash)), var(--panel); box-shadow: 0 0 0 2px var(--panel); }
-.primer-card-marks[data-count="3"] .primer-card-icon + .primer-card-icon { margin-inline-start: -6px; }
-.primer-card-marks[data-count="3"] .brand-icon { width: 13px; height: 13px; }
-.primer-radio { width: 18px; height: 18px; border: 1.5px solid var(--secondary); border-radius: 50%; transition: border-width var(--selection-duration) var(--selection-easing), border-color var(--motion-fade-in) ease; }
-.primer-card[aria-checked="true"] .primer-radio { border: 5px solid var(--choice); }
-/* The action of the chosen card sits on its line, before the radio, as a layer over the card (a button cannot sit inside
-   the radio); the card keeps room for it while it shows, so its words never run under it. */
-.primer-option { display: grid; }
-.primer-option > * { grid-area: 1 / 1; }
-.primer-card > :nth-child(2) { transition: margin var(--selection-duration) var(--selection-easing); }
-.primer-option[data-action] .primer-card > :nth-child(2) { margin-inline-end: calc(var(--primer-action, 0px) + 12px); }
-.primer-card-action { align-self: center; justify-self: end; margin-inline-end: calc(14px + 18px + 12px); }
-.primer-page .meetings-models { border: 1px solid var(--line); border-radius: var(--radius-l); padding-inline: 14px; }
-/* The first steps only show how far each download is, so the end of a row is narrower there. */
-.primer-page .meetings-model-row .meetings-end { width: 232px; }
-.primer-page .meetings-model-row .meetings-progress .progress-bar { width: 96px; }
-.primer-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.primer-reason { flex: 1; min-width: 0; text-align: end; transition: opacity var(--motion-fade-in) ease; }
-.primer-reason[data-empty] { opacity: 0; }
-.primer-foot-end { display: inline-flex; align-items: center; gap: 8px; }
+/* Keep the scroll area full width, with its rows aligned to the tabs. */
+.meeting-paper-settings .meetings-pane > .meetings-panel {
+  padding: 24px calc((100% - var(--settings-width)) / 2) 40px;
+}
+.meeting-paper-settings > .tab-panels > .tab-panel { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+
+/* The preview keeps the same width while its window opens. */
+.access-action.meetings-preview { display: inline-grid; grid-template-columns: 15px auto; }
+.meetings-preview > * { grid-row: 1; transition: opacity var(--motion-fast) ease; }
+.meetings-preview > .lucide { grid-column: 1; }
+.meetings-preview > span { grid-column: 2; }
+.meetings-preview[aria-busy] { cursor: progress; }
+.meetings-preview[aria-busy] > :nth-child(-n+2),
+.meetings-preview:not([aria-busy]) > :nth-child(n+3) { opacity: 0; }
+.meetings-preview[aria-busy] > .lucide-loader-circle { animation: spin 1s linear infinite; }
+
+.meeting-live-paper { padding-top: 23px; container: live-meeting / inline-size; }
+.meeting-live-title-input {
+  display: block; width: 100%; min-width: 0; padding: 0; color: inherit; background: transparent; border: 0;
+  font: inherit; letter-spacing: inherit; text-overflow: ellipsis;
+}
+.meeting-live-controls {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  margin-top: 20px;
+  border-block: 1px solid var(--hairline);
+  background: var(--panel);
+}
+.meeting-live-controls .live-title, .meeting-live-controls .live-actions { flex: none; }
+.meeting-live-controls .live-actions { margin-inline-start: auto; }
+.meeting-live-controls .live-time { font-weight: 400; color: var(--secondary); }
+.meeting-live-source { display: inline-flex; align-items: center; min-width: 0; gap: 7px; color: var(--secondary); font-size: var(--text-s); padding-inline-start: 12px; border-inline-start: 1px solid var(--hairline); }
+.meeting-live-source .lucide { width: 15px; height: 15px; flex: none; }
+.meeting-live-source > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-live-controls .meeting-live-stop.access-action {
+  color: #a32830;
+  border-color: transparent;
+  background: color-mix(in srgb, #e5484d 12%, transparent);
+}
+.meeting-live-controls .meeting-live-stop.access-action:hover:enabled { background: color-mix(in srgb, #e5484d 20%, transparent); }
+:root[data-theme="dark"] .meeting-live-controls .meeting-live-stop.access-action { color: #ff8a8f; }
+.meeting-live-stop .lucide { fill: currentColor; width: 12px; height: 12px; }
+.meeting-live-notes { margin-top: 22px; }
+.meeting-live-notes-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.meeting-live-notes-head h3 { margin: 0; font-size: 18px; letter-spacing: -.022em; }
+.meeting-live-notes .live-notes { height: auto; min-height: 76px; padding: 7px 9px; border-radius: 5px; border-color: transparent; resize: vertical; }
+.meeting-live-notes .live-notes:focus { border-color: var(--line); }
+.meeting-live-gap { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 9px 12px; border-inline-start: 2px solid var(--pending-color); }
+.meeting-live-gap [role="status"] { display: grid; gap: 4px; }
+.meeting-live-partial { margin-top: 12px; }
+.meeting-live-paper .live-heading-row .meeting-participants { align-self: center; }
+@container live-meeting (max-width: 560px) {
+  .live-heading-row .meeting-participants-label { display: none; }
+}
+.meeting-live-paper .live-heading-row { margin-top: 14px; border-bottom: 1px solid var(--hairline); }
+.meeting-live-paper .live-end { inset-inline-start: auto; inset-inline-end: 3px; bottom: 8px; }
+.meeting-live-paper .tab-panels[data-natural] { height: auto; }
+.meeting-live-paper .live-pane { grid-template-rows: auto minmax(0, 1fr) auto; padding-top: 10px; }
+.meeting-live-paper .live-scroll { max-height: clamp(160px, calc(100vh - 335px), 620px); }
+.meeting-live-paper .live-summary-scroll { padding-top: 6px; }
+.meeting-line-tabs.tab-segments { width: max-content; flex: none; align-self: end; min-width: 0; padding: 0; gap: 20px; background: transparent; border: 0; box-shadow: none; }
+.meeting-line-tabs .segment-indicator { display: none; }
+.meeting-line-tabs.tab-segments > button { padding: 10px 0 8px; border-radius: 0; border-block-end: 2px solid transparent; }
+.meeting-line-tabs.tab-segments > button[aria-selected="true"] { color: var(--text); background: transparent; border-block-end-color: var(--text); }
+
+.meeting-notes-only {
+  width: 100%; min-height: 160px; max-height: 55vh; margin-top: 25px; padding: 8px 0;
+  color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 6px;
+  font: inherit; line-height: 1.55; resize: vertical; box-sizing: border-box;
+}
+.meeting-notes-only:focus { border-color: var(--line); }

@@ -36,13 +36,15 @@ pub mod speakers;
 pub mod voices;
 
 use super::{
-    capture::{Frame, Signal, Sink, Speaker, QUEUE},
+    capture::{losses::{Losses, Reason}, Frame, Signal, Sink, Speaker, QUEUE},
     naming::Naming,
     recorder::Consumer,
     settings::Settings,
     vault::{Segment, Vault, Voiceprint},
 };
-use crate::platform::{Code, Heard, Language, Listening, ModelFiles, Speakers, Transcriber};
+#[cfg(test)]
+use crate::platform::Language;
+use crate::platform::{Code, Heard, Listening, ModelFiles, Speakers, Transcriber};
 use super::{diagnostics, glossary};
 use chunker::{Chunk, Chunker};
 use speakers::{Diarist, Feed, Refresh, SpeakerFiles};
@@ -51,11 +53,11 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
-        mpsc::{sync_channel, Receiver, SyncSender, TrySendError},
+        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError},
         Arc, Mutex,
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// The id of the person at this device in a segment.
@@ -68,7 +70,7 @@ const WAITING: usize = 32;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Event {
     /// `loading` while the models start, `ready` when the first chunk can be written, `behind` when chunks are dropped,
-    /// `unavailable` when the models cannot run (the reason went to the person as a warning), `done` after the last.
+    /// `unavailable` when the models cannot run (the reason went to the person as a warning), `done` or `incomplete` after the last.
     State { meeting: String, state: &'static str },
     Segments { meeting: String, segments: Vec<Segment> },
     /// The words of the phrase that a channel is saying now, provisional: each one replaces the one before it, and an
@@ -104,6 +106,7 @@ const GLANCE_MAX_MS: usize = 20_000;
 
 /// What the reader and the writer share to pace the quick readings.
 struct Pace {
+    losses: Arc<Losses>,
     /// Jobs sent and not yet done.
     waiting: AtomicUsize,
     /// Milliseconds after `since` before another glance may start.
@@ -121,12 +124,19 @@ type Events = Arc<dyn Fn(Event) + Send + Sync>;
 type Warn = Arc<dyn Fn(Code) + Send + Sync>;
 type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
 /// Opens the model files for the helper, checked.
-pub type Files = Arc<dyn Fn() -> Result<ModelFiles, Code> + Send + Sync>;
+pub type Files = Arc<dyn Fn(&Settings) -> Result<ModelFiles, Code> + Send + Sync>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    Waiting,
+    Retrying,
+}
 
 pub struct Transcription {
     transcriber: Arc<dyn Transcriber>,
     vault: Arc<Vault>,
     files: Files,
+    unavailable: Mutex<HashMap<String, Recovery>>,
     settings: Mutex<Reading>,
     events: Mutex<Events>,
     warn: Mutex<Warn>,
@@ -143,6 +153,7 @@ impl Transcription {
             transcriber,
             vault,
             files,
+            unavailable: Mutex::default(),
             settings: Mutex::new(Arc::new(Settings::default)),
             events: Mutex::new(Arc::new(|_| {})),
             warn: Mutex::new(Arc::new(|_| {})),
@@ -175,54 +186,73 @@ impl Transcription {
     /// The consumer for `Recorder::set_consumer`: each recording gets a reader and a writer thread of its own.
     pub fn consumer(self: &Arc<Self>) -> Consumer {
         let this = self.clone();
-        Arc::new(move |meeting: &str| this.begin(meeting))
+        Arc::new(move |meeting: &str, losses| this.begin(meeting, losses))
     }
 
-    fn begin(self: &Arc<Self>, meeting: &str) -> Sink {
+    pub fn check_files(&self, settings: &Settings) -> Result<(), Code> {
+        (self.files)(settings).map(drop)
+    }
+
+    fn begin(self: &Arc<Self>, meeting: &str, losses: Arc<Losses>) -> Result<Sink, Code> {
+        // Do not start capturing if even the marker of an unfinished meeting cannot be sealed.
+        self.vault.edit_meta(meeting, |meta| meta.transcribing = true)?;
         let (signals, incoming) = sync_channel(QUEUE);
         let (work, waiting) = sync_channel(WAITING);
-        let pace = Arc::new(Pace { waiting: AtomicUsize::new(0), rest_until: AtomicU64::new(0), since: Instant::now() });
-        let language = (self.settings.lock().unwrap().clone())().language();
+        let pace = Arc::new(Pace { losses, waiting: AtomicUsize::new(0), rest_until: AtomicU64::new(0), since: Instant::now() });
+        let settings = (self.settings.lock().unwrap().clone())();
         let meeting = meeting.to_owned();
         let events = self.events.lock().unwrap().clone();
         let diarist = self.speakers.lock().unwrap().clone().map(|(speakers, files)| Diarist::start(speakers, files));
         let feed = diarist.as_ref().map(Diarist::feed);
         {
-            let (this, meeting, events, pace) = (self.clone(), meeting.clone(), events.clone(), pace.clone());
+            let (meeting, events, pace) = (meeting.clone(), events.clone(), pace.clone());
+            thread::Builder::new()
+                .name("meeting-reader".into())
+                .spawn(move || read(&incoming, &work, &meeting, &events, &pace, feed.as_ref()))
+                .map_err(|_| "meetingsTranscribeFailed")?;
+        }
+        {
+            let this = self.clone();
             // The writer holds the vault open until the last chunk is written, also after the recording stopped.
             let guard = self.vault.recording();
             thread::Builder::new()
                 .name("meeting-writer".into())
                 .spawn(move || {
                     let _guard = guard;
-                    this.write(&meeting, language, waiting, &events, &pace, diarist);
-                    events(Event::State { meeting, state: "done" });
+                    this.write(&meeting, &settings, waiting, &events, &pace, diarist);
+                    // Publish the terminal state only after the sealed metadata is visible to the summary worker.
+                    if let Err(code) = this.vault.edit_meta(&meeting, |meta| {
+                        meta.losses = pace.losses.snapshot();
+                        meta.transcribing = false;
+                    }) {
+                        pace.losses.record(Reason::Storage, 0, 0);
+                        (this.warn.lock().unwrap().clone())(code);
+                    }
+                    let state = if pace.losses.partial() { "incomplete" } else { "done" };
+                    events(Event::State { meeting, state });
                 })
-                .ok();
+                .map_err(|_| "meetingsTranscribeFailed")?;
         }
-        thread::Builder::new().name("meeting-reader".into()).spawn(move || read(&incoming, &work, &meeting, &events, &pace, feed.as_ref())).ok();
-        signals
+        Ok(signals)
     }
 
     /// Writes the chunks down until the reader ends. Starts the helper first, which takes seconds.
-    fn write(&self, meeting: &str, language: Language, waiting: Receiver<Job>, events: &Events, pace: &Pace, diarist: Option<Diarist>) {
+    fn write(&self, meeting: &str, settings: &Settings, waiting: Receiver<Job>, events: &Events, pace: &Pace, diarist: Option<Diarist>) {
         events(Event::State { meeting: meeting.to_owned(), state: "loading" });
         let warn = self.warn.lock().unwrap().clone();
-        let mut session = match self.open() {
+        let language = settings.language();
+        let mut session = match self.open(settings) {
             Ok(session) => session,
-            Err(code) => {
-                warn(code);
-                events(Event::State { meeting: meeting.to_owned(), state: "unavailable" });
-                // Nothing will be written, and the reader must not block on a queue that nobody empties.
-                while waiting.recv().is_ok() {}
-                return;
-            }
+            Err(code) => match self.recover(meeting, settings, &waiting, events, pace, code) {
+                Some(session) => session,
+                None => return,
+            },
         };
         events(Event::State { meeting: meeting.to_owned(), state: "ready" });
         // The voice of the person and the words of their meetings, read once from the vault. None of them is a reason to
         // stop: a meeting with no print labels the microphone "you", and with no words gives the model no prompt.
         let enrolled = self.vault.owner_voice().ok().flatten().map(|embedding| voices::Enrolled { id: YOU.to_owned(), embedding }).into_iter().collect();
-        let mut ledger = Ledger { enrolled, ..Ledger::default() };
+        let mut ledger = Ledger { enrolled, losses: pace.losses.clone(), ..Ledger::default() };
         let prompt = glossary::prompt(&self.vault.glossary().unwrap_or_default());
         let mut failures = 0;
         // What each channel shows as provisional text now, so a repeat is not sent twice.
@@ -290,6 +320,9 @@ impl Transcription {
                         (Some(diarist), Speaker::Others) if !heard.phrases.is_empty() => self.who(meeting, &mut ledger, diarist, &chunk, &heard, events),
                         _ => Vec::new(),
                     };
+                    if let Some(naming) = self.naming.lock().unwrap().as_ref() {
+                        ledger.book.confirmed = naming.confirmed(meeting);
+                    }
                     let segments = ledger.segments_named(speaker, &chunk, heard, &named);
                     self.keep(meeting, &mut ledger, segments, events, &warn);
                     // The final text of this phrase takes the place of its provisional text (after it, so no gap shows).
@@ -297,23 +330,20 @@ impl Transcription {
                 }
                 Err(code) => {
                     clear(meeting, speaker, &mut shown, events);
+                    lost(&pace.losses, Reason::Model, &chunk);
                     failures += 1;
-                    if failures >= 3 {
-                        warn(code);
-                        events(Event::State { meeting: meeting.to_owned(), state: "unavailable" });
-                        while waiting.recv().is_ok() {}
-                        break;
-                    }
-                    // The helper may have ended. Start it again once for the next chunk.
-                    match self.open() {
-                        Ok(again) => session = again,
+                    // A transient failure reopens automatically. Further failures wait for a deliberate retry.
+                    drop(session);
+                    let opened = if failures < 3 { self.open(settings) } else { Err(code) };
+                    session = match opened {
+                        Ok(again) => again,
                         Err(code) => {
-                            warn(code);
-                            events(Event::State { meeting: meeting.to_owned(), state: "unavailable" });
-                            while waiting.recv().is_ok() {}
-                            break;
+                            let Some(again) = self.recover(meeting, settings, &waiting, events, pace, code) else { break };
+                            failures = 0;
+                            events(Event::State { meeting: meeting.to_owned(), state: "ready" });
+                            again
                         }
-                    }
+                    };
                 }
             }
         }
@@ -383,27 +413,43 @@ impl Transcription {
                 }
             }
         }
+        let naming = self.naming.lock().unwrap().clone();
+        if let Some(naming) = &naming {
+            ledger.book.confirmed = naming.confirmed(meeting);
+        }
+        // A single confirmed identity outweighs an anonymous majority. A cluster spanning different
+        // confirmed people cannot safely lend either name to new phrases.
+        let mut anchors: HashMap<u32, HashSet<String>> = HashMap::new();
+        for (speaker, voice, _) in &mut weights {
+            if ledger.book.confirmed.contains(voice) {
+                // A deliberate merge may have left both old ids in the writer's ledger.
+                if let Some(naming) = &naming {
+                    *voice = naming.alias(meeting, voice);
+                }
+                anchors.entry(*speaker).or_default().insert(voice.clone());
+            }
+        }
+        weights.retain(|(speaker, voice, _)| anchors.get(speaker).is_none_or(|ids| ids.len() == 1 && ids.contains(voice)));
         ledger.voices = speakers::assign(&speakers, &weights).into_iter().collect();
         ledger.diarized = true;
         ledger.generation = refresh.generation;
-        let naming = self.naming.lock().unwrap().clone();
         let mut targets: HashMap<u64, String> = HashMap::new();
         // In the order of the meeting, so a new voice gets the next number where it first speaks.
         covered.sort_unstable();
         for (id, speaker) in covered {
             if let Some(voice) = ledger.voice_of(speaker) {
-                targets.insert(id, naming.as_ref().map_or(voice.clone(), |naming| naming.alias(meeting, &voice)));
+                targets.insert(id, voice);
             }
         }
         let written = &ledger.written;
-        let changed = self.relabel(meeting, |segment| {
+        let changed = self.vault.relabel_speakers(meeting, |segment| {
             let entry = written.get(&segment.id)?;
             // Only what this pass wrote: a segment whose speaker the person changed is theirs.
             if segment.speaker != entry.label {
                 return None;
             }
             targets.get(&segment.id).cloned()
-        });
+        }).unwrap_or_default();
         for segment in &changed {
             if let Some(written) = ledger.written.get_mut(&segment.id) {
                 written.label = segment.speaker.clone();
@@ -421,8 +467,53 @@ impl Transcription {
         }
     }
 
-    fn open(&self) -> Result<Box<dyn Listening>, Code> {
-        self.transcriber.open((self.files)()?)
+    /// A newly opened view may have missed the event. Requesting a retry is not evidence of recovery.
+    pub fn interrupted(&self, meeting: &str) -> bool {
+        self.unavailable.lock().unwrap().contains_key(meeting)
+    }
+
+    pub fn retry(&self, meeting: &str) -> Result<(), Code> {
+        let mut unavailable = self.unavailable.lock().unwrap();
+        *unavailable.get_mut(meeting).ok_or("meetingNoRecording")? = Recovery::Retrying;
+        Ok(())
+    }
+
+    /// Drain in real time until explicitly retried. A retry only affects subsequent audio.
+    fn recover(&self, meeting: &str, settings: &Settings, waiting: &Receiver<Job>, events: &Events, pace: &Pace, mut code: Code) -> Option<Box<dyn Listening>> {
+        loop {
+            self.unavailable.lock().unwrap().insert(meeting.to_owned(), Recovery::Waiting);
+            (self.warn.lock().unwrap().clone())(code);
+            events(Event::State { meeting: meeting.to_owned(), state: "unavailable" });
+            while self.unavailable.lock().unwrap().get(meeting) == Some(&Recovery::Waiting) {
+                match waiting.recv_timeout(Duration::from_millis(100)) {
+                    Ok(job) => {
+                        pace.waiting.fetch_sub(1, Ordering::AcqRel);
+                        if let Job::Final(_, chunk, _) = job {
+                            lost(&pace.losses, Reason::Model, &chunk);
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => {
+                        self.unavailable.lock().unwrap().remove(meeting);
+                        if !pace.losses.partial() {
+                            pace.losses.record(Reason::Model, 0, 0);
+                        }
+                        return None;
+                    }
+                }
+            }
+            match self.open(settings) {
+                Ok(session) => {
+                    self.unavailable.lock().unwrap().remove(meeting);
+                    return Some(session);
+                }
+                Err(failure) => code = failure,
+            }
+        }
+    }
+
+    fn open(&self, settings: &Settings) -> Result<Box<dyn Listening>, Code> {
+        self.transcriber.open((self.files)(settings)?)
     }
 
     /// Appends the segments to the vault, and announces those that were kept. A new voice keeps its voiceprint too.
@@ -444,8 +535,12 @@ impl Transcription {
             match self.vault.append_segment(meeting, &segment) {
                 Ok(()) => kept.push(segment),
                 // A vault that cannot take the text is a reason to tell the person, once.
-                Err(_) if !std::mem::replace(&mut ledger.warned, true) => warn("meetingsLocked"),
-                Err(_) => {}
+                Err(code) => {
+                    ledger.losses.record(Reason::Storage, segment.start_ms, segment.end_ms);
+                    if !std::mem::replace(&mut ledger.warned, true) {
+                        warn(code);
+                    }
+                }
             }
         }
         for index in std::mem::take(&mut ledger.new_voices) {
@@ -455,13 +550,16 @@ impl Transcription {
         if !kept.is_empty() {
             events(Event::Segments { meeting: meeting.to_owned(), segments: kept });
         }
-        // Two voices that became one: what was said as the younger one is the older one's.
+        // Reassign only the writer's own phrases. A manual correction always wins.
         let merges = ledger.book.take_merges();
         if !merges.is_empty() {
-            let changed = self.relabel(meeting, |segment| {
+            let changed = self.vault.relabel_speakers(meeting, |segment| {
+                if segment.speaker != ledger.written.get(&segment.id)?.label {
+                    return None;
+                }
                 let speaker = segment.speaker.as_deref()?;
                 merges.iter().find(|(from, _)| from == speaker).map(|(_, into)| into.clone())
-            });
+            }).unwrap_or_default();
             for segment in &changed {
                 if let Some(written) = ledger.written.get_mut(&segment.id) {
                     written.label = segment.speaker.clone();
@@ -481,39 +579,25 @@ impl Transcription {
         ledger.touched.clear();
     }
 
-    /// Writes again the segments whose speaker `change` names, and returns them as they are now. A segment that the
-    /// vault cannot read or write stays as it was.
-    fn relabel(&self, meeting: &str, change: impl Fn(&Segment) -> Option<String>) -> Vec<Segment> {
-        let Ok(read) = self.vault.read(meeting) else { return Vec::new() };
-        let mut changed = Vec::new();
-        for segment in read.segments {
-            let Some(speaker) = change(&segment).filter(|speaker| segment.speaker.as_deref() != Some(speaker.as_str())) else { continue };
-            let segment = Segment { speaker: Some(speaker), ..segment };
-            if self.vault.append_segment(meeting, &segment).is_ok() {
-                changed.push(segment);
-            }
-        }
-        changed
-    }
-
     /// The final pass, when the recording ends: pyannote's clustering over every embedding of the meeting decides who
     /// spoke each phrase, so the final transcript does not depend on the order in which the chunks came. A voice
     /// keeps the id of the live voice that holds most of its speech (a name given during the meeting stays), and a
     /// phrase that the person moved to another voice is left where they put it. The voiceprints are the final ones.
     fn finish(&self, meeting: &str, ledger: &mut Ledger, events: &Events) {
+        if let Some(naming) = self.naming.lock().unwrap().as_ref() {
+            ledger.book.confirmed = naming.confirmed(meeting);
+        }
         let done = ledger.book.finish();
-        let naming = self.naming.lock().unwrap().clone();
         let written = &ledger.written;
-        let changed = self.relabel(meeting, |segment| {
+        let changed = self.vault.relabel_speakers(meeting, |segment| {
             let entry = written.get(&segment.id)?;
             // Only what this pass wrote: a segment whose speaker the person changed is theirs.
             if segment.speaker != entry.label {
                 return None;
             }
             let live = entry.live.as_deref()?;
-            let target = entry.observation.and_then(|at| done.of_observation.get(at).cloned().flatten()).or_else(|| done.by_live_voice.get(live).cloned())?;
-            Some(naming.as_ref().map_or(target.clone(), |naming| naming.alias(meeting, &target)))
-        });
+            entry.observation.and_then(|at| done.of_observation.get(at).cloned().flatten()).or_else(|| done.by_live_voice.get(live).cloned())
+        }).unwrap_or_default();
         if !changed.is_empty() {
             events(Event::Segments { meeting: meeting.to_owned(), segments: changed });
         }
@@ -536,6 +620,7 @@ fn clear(meeting: &str, speaker: Speaker, shown: &mut [String; 2], events: &Even
 /// What the writer knows of the meeting so far.
 #[derive(Default)]
 struct Ledger {
+    losses: Arc<Losses>,
     next_id: u64,
     book: voices::Book,
     /// Voices made by the last chunk, for the writer to store.
@@ -855,6 +940,10 @@ fn channel(speaker: Speaker) -> usize {
     }
 }
 
+fn lost(losses: &Losses, reason: Reason, chunk: &Chunk) {
+    losses.record(reason, chunk.start_ms, chunk.start_ms.saturating_add(audio_ms(&chunk.samples)));
+}
+
 /// Feeds the chunkers from the signals of the recording until it ends. It never blocks on the writer.
 fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, events: &Events, pace: &Pace, feed: Option<&Feed>) {
     let mut said_behind = false;
@@ -865,12 +954,15 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
     let mut previewing = [false; 2];
     // Quick readings that were due while the writer was busy, per channel, in the phrase that is being said.
     let mut skipped = [0usize; 2];
-    let mut hand = |job: Job, final_chunk: bool| {
+    let mut hand = |job: Job| {
         pace.waiting.fetch_add(1, Ordering::AcqRel);
         if let Err(error) = work.try_send(job) {
             pace.waiting.fetch_sub(1, Ordering::AcqRel);
-            if final_chunk && matches!(error, TrySendError::Full(_)) && !std::mem::replace(&mut said_behind, true) {
-                events(Event::State { meeting: meeting.to_owned(), state: "behind" });
+            if let TrySendError::Full(Job::Final(_, chunk, _)) | TrySendError::Disconnected(Job::Final(_, chunk, _)) = error {
+                lost(&pace.losses, Reason::Queue, &chunk);
+                if !std::mem::replace(&mut said_behind, true) {
+                    events(Event::State { meeting: meeting.to_owned(), state: "behind" });
+                }
             }
         }
     };
@@ -882,7 +974,7 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
                 }
                 let at = channel(speaker);
                 for chunk in chunkers[at].push(start_ms, &samples) {
-                    hand(Job::Final(speaker, chunk, Instant::now()), true);
+                    hand(Job::Final(speaker, chunk, Instant::now()));
                 }
                 match chunkers[at].open_phrase() {
                     Some((since, audio, voiced)) => {
@@ -899,7 +991,7 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
                             let start_ms = since + (tail * 1000 / rate) as u64;
                             glanced[at] = voiced;
                             previewing[at] = true;
-                            hand(Job::Glance(Glance { speaker, start_ms, samples: audio[tail..].to_vec(), queued: Instant::now() }), false);
+                            hand(Job::Glance(Glance { speaker, start_ms, samples: audio[tail..].to_vec(), queued: Instant::now() }));
                         }
                     }
                     None => {
@@ -911,14 +1003,14 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
                         glanced[at] = 0;
                         // The phrase ended: its final text (or nothing, for a click) replaces the provisional one.
                         if std::mem::take(&mut previewing[at]) {
-                            hand(Job::Closed(speaker), false);
+                            hand(Job::Closed(speaker));
                         }
                     }
                 }
             }
             Signal::Paused { .. } => {
                 for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
-                    chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk, Instant::now()), true));
+                    chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk, Instant::now())));
                 }
             }
             Signal::Ended { .. } => break,
@@ -926,11 +1018,14 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
         }
     }
     for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
-        chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk, Instant::now()), true));
+        chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk, Instant::now())));
     }
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, target_os = "macos"))]
-mod real_tests;
+pub(crate) mod real_tests;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "cohere_tests.rs"]
+mod cohere_real_tests;

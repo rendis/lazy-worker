@@ -387,6 +387,14 @@ impl FloatingWindow for Unsupported {
         Err(UNSUPPORTED)
     }
 
+    fn edit_notes(&self, _: Native, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn set_opacity(&self, _: Native, _: u8) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+
     fn reshape(&self, _: Native, _: crate::platform::meeting_window::Frame, _: Box<dyn FnOnce() + Send>) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }

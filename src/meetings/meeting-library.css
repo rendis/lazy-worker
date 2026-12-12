@@ -46,11 +46,22 @@
 .lib:is([data-collapsed], [data-live], [data-locked]) .lib-resizer { opacity: 0; pointer-events: none; visibility: hidden; }
 .lib-column-toggle .lucide { width: 18px; height: 18px; }
 .lib-column-close { margin-inline-start: auto; }
-.lib-reopen { display: flex; padding-bottom: var(--space-s); }
+.lib-reopen { display: flex; }
 
-/* The locked screen sits in the middle of the area, both ways, and the column and the main area give it the whole width. */
+/* Vault access occupies the same reading column as the Acta. */
 .lib[data-locked] { grid-template-columns: minmax(0, 1fr); }
-.lib[data-locked] > .lib-lock { grid-row: 1; align-self: center; justify-self: center; padding-block: 0; }
+.lib[data-locked] > .lib-lock {
+  grid-row: 1;
+  align-self: start;
+  justify-self: center;
+  width: min(var(--reading-width, 760px), calc(100% - 2 * var(--page-gutter, 42px)));
+  max-width: none;
+  padding: clamp(40px, 6vh, 76px) 0 var(--scroll-end);
+  align-items: start;
+  justify-items: start;
+  text-align: start;
+}
+.lib-lock h2 { font-size: clamp(29px, 4vw, 36px); letter-spacing: -.04em; }
 
 /* --- The column ------------------------------------------------------------------------------------------------------- */
 .lib-column {
@@ -64,12 +75,7 @@
 }
 /* Vidrio: the column and the main area are two panes of glass, as the cards of Inicio. A pane clips its own scroll at its
    rounded edge, so it needs no fade. */
-.lib-column, .lib-main {
-  border: 1px solid var(--glass-edge);
-  border-radius: var(--radius-xl);
-  background: var(--paper), var(--glass);
-  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
-}
+.lib-column { border-inline-end: 1px solid var(--hairline); }
 .lib-column[data-dragging] { -webkit-user-select: none; user-select: none; }
 .lib-tools { display: flex; align-items: center; gap: 2px; padding-bottom: 2px; }
 /* The notice of the vault or the summaries: one thin amber block at the top of the column, with its way forward under it. */
@@ -162,7 +168,51 @@
 .lib-tag-dot { flex: none; width: 9px; height: 9px; margin-inline: 3px; border-radius: 50%; background: var(--tag-color); }
 
 /* --- The search --------------------------------------------------------------------------------------------------------- */
-.lib-main { min-width: 0; min-height: 0; display: grid; gap: var(--space-m); align-content: start; padding: 14px 20px var(--scroll-end); overflow: hidden auto; }
+.lib-main { min-width: 0; min-height: 0; overflow: hidden auto; }
+.lib-sheet {
+  container: meeting-library / inline-size;
+  width: min(1040px, calc(100% - 2 * var(--page-gutter, 42px)));
+  margin: 0 auto;
+  padding: clamp(36px, 6vh, 76px) 0 var(--scroll-end);
+}
+.lib:not([data-collapsed]) .lib-sheet { --page-gutter: clamp(20px, 5%, 56px); }
+.lib-heading { margin-bottom: clamp(20px, 3.4vh, 32px); }
+.lib-page-icon { display: inline-grid; margin-bottom: 16px; color: var(--accent); }
+.lib-page-icon .lucide { width: 42px; height: 42px; stroke-width: 1.8; }
+.lib-heading-line { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.lib-heading h2 { margin: 0; font-size: clamp(29px, 3vw, 36px); letter-spacing: -.044em; line-height: 1.12; overflow-wrap: anywhere; }
+.lib-table-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
+  border-bottom: 1px solid var(--hairline);
+}
+.lib-table-modes { display: flex; gap: 23px; margin-inline-end: auto; min-width: 0; }
+.lib-table-modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 39px;
+  margin-block-end: -1px;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.lib-table-modes button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--text); font-weight: 650; }
+.lib-table-modes button:hover { color: var(--text); }
+.lib-table-modes .lucide, .lib-table-row .lucide { width: 15px; height: 15px; flex: none; }
+.lib-sheet .lib-notices { margin-bottom: var(--space-s); }
+.lib-sheet .lib-notices .notice-wash { flex-wrap: nowrap; align-items: center; padding: 5px 8px; gap: 8px; }
+.lib-sheet .lib-notices .notice-wash > span { flex: 1 1 auto; min-width: 0; }
+.lib-sheet .lib-notices .notice-wash .access-action { margin-inline-start: auto; flex: none; }
+.lib-sheet .lib-funnel { display: inline-flex; align-items: center; justify-content: start; width: auto; padding-inline: 7px; gap: 6px; }
+.lib-sheet .lib-funnel .lib-filter-label { flex: none; font-size: 13px; }
+.lib-sheet .lib-funnel[data-active]::after { right: 2px; top: 2px; }
 .lib-search-row { display: flex; align-items: center; gap: var(--space-s); }
 .lib-search { flex: 1; }
 .lib-funnel[data-active] { color: var(--choice); }
@@ -170,8 +220,13 @@
 .lib-funnel { position: relative; }
 /* The filters unfold under the search box (a `.collapse`) and push the list down. */
 .lib-find { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-/* In the column, each filter is its label over its control. */
-.lib-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 2px 6px; }
+.lib-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 10px; padding: 12px 2px 6px; }
+.lib-search-row { padding-block: 5px; }
+.lib-scope-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; color: var(--secondary); font-size: var(--text-s); }
+.lib-scope-description { margin-inline-end: 5px; }
+.lib-scope-chip { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--hairline); border-radius: 6px; padding: 3px 6px; color: var(--secondary); background: transparent; }
+.lib-scope-chip:hover { color: var(--text); background: var(--glass); }
+.lib-scope-chip .lucide { width: 12px; height: 12px; }
 .lib-filter { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 4px; font-size: var(--text-s); font-weight: 600; color: var(--secondary); }
 .lib-filter .group-by-control { max-width: 100%; }
 .lib-filter .group-by-control select { width: 100%; text-overflow: ellipsis; }
@@ -180,24 +235,6 @@
 
 /* --- The dashboard and the lists ----------------------------------------------------------------------------------------- */
 .lib-content { display: grid; gap: 4px; align-content: start; min-width: 0; }
-.lib-section-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 12px 2px 10px;
-  border: 0;
-  border-bottom: 1px solid var(--hairline);
-  background: transparent;
-  color: inherit;
-  text-align: start;
-}
-.lib-section-head > .disclosure-chevron { color: var(--secondary); }
-.lib-section-title { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-.lib-section .collapse > div { padding-top: 2px; }
-.lib-list-head { display: flex; align-items: center; gap: 10px; padding: 8px 2px 10px; border-bottom: 1px solid var(--hairline); }
-.lib-list-head h2 { font-size: 18px; font-weight: 700; letter-spacing: -.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-list-head .lucide { width: 20px; height: 20px; color: var(--tag-color, var(--secondary)); }
 .lib-rows { display: grid; }
 .lib-row {
   display: grid;
@@ -215,15 +252,9 @@
   transition: background-color var(--motion-fast) ease;
 }
 .lib-row:hover { background: var(--glass); }
-.lib-row-meta { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-.lib-row-marks { display: flex; align-items: center; gap: 12px; }
 .lib-row-text { display: grid; gap: 2px; min-width: 0; }
 .lib-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-l); font-weight: 700; }
 .lib-row-when { font-weight: 500; color: var(--secondary); }
-.lib-row-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); color: var(--secondary); }
-.lib-row-tags { display: flex; flex: none; gap: 8px; }
-.lib-row-tag { font-size: var(--text-s); font-weight: 600; color: var(--tag-color); }
-.lib-row-more { color: var(--secondary); }
 .lib-suggested { position: relative; display: inline-flex; color: var(--choice); }
 .lib-suggested .lucide { width: 14px; height: 14px; }
 .lib-leaf .lib-suggested { margin-inline-start: auto; }
@@ -252,25 +283,118 @@
   transition: opacity .14s ease, visibility 0s linear .14s;
 }
 .lib-meaning[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; transition-delay: .3s, 0s; }
-.lib-hit { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.lib-hit { grid-template-columns: 17px minmax(0, 1fr) auto auto; }
+.lib-hit > .lucide { width: 16px; height: 16px; color: var(--secondary); }
+.lib-hit-kind { color: var(--secondary); font-size: var(--text-s); }
 .lib-snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--text-s); color: var(--secondary); line-height: 1.4; }
 .lib-count-line { font-size: var(--text-s); font-weight: 600; color: var(--secondary); }
 
-.lib-task { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid var(--hairline); transition: opacity var(--motion-move) ease; }
-.lib-task[data-done] { opacity: .35; }
-.lib-task[data-done] strong { text-decoration: line-through; }
-.lib-task-text { display: grid; gap: 1px; min-width: 0; flex: 1; cursor: pointer; }
-.lib-task-text > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-task-by { font-size: var(--text-s); color: var(--secondary); }
+.lib-table-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18% 19% 13%;
+  align-items: center;
+  gap: 8px;
+  min-height: 53px;
+  padding: 0;
+  color: var(--secondary);
+  font-size: 14px;
+}
+.lib-table-row > * { min-width: 0; }
+.lib-table-head { min-height: 42px; font-size: 13px; border-bottom: 1px solid var(--hairline); }
+.lib-table-head > span, .lib-sort-date, .lib-table-title { display: flex; align-items: center; gap: 8px; }
+.lib-sort-date {
+  justify-self: start;
+  padding: 5px 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+.lib-sort-date:hover { color: var(--text); }
+.lib-sort-date .lucide:last-of-type { width: 12px; height: 12px; }
+.lib-table-title { color: var(--text); font-size: 15px; font-weight: 500; }
+.lib-table-title > .lucide { color: var(--secondary); }
+.lib-folder-tag {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  padding: 2px 7px;
+  vertical-align: middle;
+  background: color-mix(in srgb, var(--folder-color) 14%, transparent);
+  color: color-mix(in srgb, var(--folder-color) 65%, var(--text));
+  font-size: 12.5px;
+}
+.lib-favorite-star { color: var(--favorite, #b87914); }
+.lib-favorite-star .lucide { width: 12px; height: 12px; fill: currentColor; }
+.lib-table-pending { color: var(--choice); }
+.lib-table-pending .lucide { width: 7px; height: 7px; fill: currentColor; }
+.lib-table-empty { margin: 26px 0; }
+
+.lib-task-filters { display: flex; align-items: center; gap: 12px; padding-block: 15px 5px; }
+.lib-task-filters .search-field { flex: 1; max-width: 400px; }
+.lib-task-filters select { height: 36px; min-width: 145px; }
+.lib-task-group { min-width: 0; margin-top: 16px; }
+.lib-task-group + .lib-task-group { margin-top: 22px; }
+.lib-task-group h3 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 16px; letter-spacing: -.018em; }
+.lib-task-group h3 > span { flex: none; color: var(--secondary); font-weight: 400; font-size: var(--text-s); }
+.lib-task {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) minmax(65px, 18%) minmax(80px, 15%);
+  grid-template-rows: minmax(46px, auto);
+  align-items: center;
+  column-gap: 11px;
+  border-bottom: 1px solid var(--hairline);
+}
+.lib-task > input[type="checkbox"] { width: 17px; height: 17px; margin: 0; accent-color: var(--choice); }
+.lib-task-title { overflow-wrap: anywhere; font-size: 15px; }
+.lib-task[data-done="true"] .lib-task-title { color: var(--secondary); text-decoration: line-through; }
+.lib-task-owner, .lib-task-due { color: var(--secondary); font-size: 13px; }
+.lib-task-owner, .lib-task-due { overflow: hidden; text-overflow: ellipsis; text-align: end; white-space: nowrap; }
+.lib-task-meeting {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  min-width: 0;
+  padding: 5px 0;
+  font: inherit;
+  color: inherit;
+  max-width: 100%;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  text-align: start;
+}
+.lib-task-meeting .lucide { width: 13px; height: 13px; flex: none; }
+.lib-task-meeting:hover { color: var(--choice); }
+
+@container meeting-library (max-width: 540px) {
+  .lib-table-modes { gap: 12px; }
+  .lib-sheet .lib-funnel .lib-filter-label { display: none; }
+}
+@container meeting-library (max-width: 445px) {
+  .lib-table-tools { gap: 3px; }
+  .lib-table-modes button > .lucide { display: none; }
+  .lib-task-filters { flex-wrap: wrap; gap: 8px; }
+  .lib-task-filters .search-field { flex-basis: 100%; }
+}
+
+@container meeting-library (max-width: 500px) {
+  .lib-table-row { grid-template-columns: minmax(0, 1fr) 19% 24%; }
+  .lib-table-row > :last-child { display: none; }
+  .lib-task { grid-template-columns: 17px minmax(0, 1fr) minmax(40px, 13%) minmax(45px, 13%); grid-template-rows: minmax(32px, auto); column-gap: 7px; padding-block: 5px; }
+}
 
 .lib-lock { padding-block: 0; max-width: 560px; }
 .lib-phrase { width: min(440px, 100%); }
 .lib-lock-error { color: var(--pending-color); }
 
 @media (max-width: 860px) {
-  .lib { grid-template-columns: minmax(0, 1fr); }
-  .lib-column { position: static; max-height: none; border-inline-end: 0; padding-inline-end: 0; }
-  .lib-resizer { display: none; }
+  .lib-sheet { width: calc(100% - 36px); }
   .lib-column > * { min-width: 0; }
 }
 
@@ -285,3 +409,26 @@
 /* The main area crossfades with the view it shows. */
 .lib-main > :not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
 .lib-main > .collapse { animation: none; }
+
+.lib-task-edit {
+  justify-self: start;
+  min-width: 0;
+  min-height: 32px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.lib-task-edit:hover, .lib-task-edit[aria-expanded="true"] { color: var(--choice); }
+.lib-task-edit-box { grid-column: 2 / -1; }
+.lib-task-form { display: grid; gap: 10px; margin: 4px 0 8px; padding: 12px; background: var(--glass); border-radius: var(--radius-m); }
+.lib-task-edit-fields { display: grid; gap: 8px; grid-template-columns: minmax(0, 2fr) minmax(70px, 1fr) minmax(70px, 1fr); }
+.lib-task-field { display: grid; gap: 3px; min-width: 0; font-size: var(--text-s); color: var(--secondary); }
+.lib-task-field .field { width: 100%; }
+.lib-task-edit-actions { display: flex; justify-content: end; gap: 7px; }
+@container meeting-library (max-width: 500px) {
+  .lib-task-edit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lib-task-field:first-child { grid-column: 1 / -1; }
+}

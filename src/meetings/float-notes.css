@@ -1,0 +1,38 @@
+.float-note-editor {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.float-note-tools { display: flex; gap: 3px; align-items: center; padding: 1px 2px 4px; }
+.float-note-tools .float-button { color: var(--secondary); }
+.float-note-tools .float-button[aria-pressed="true"] { color: var(--text); background: var(--float-line); }
+.float-note-tools .float-button[data-tip]::after { left: 0; transform: translateY(-2px); }
+.float-note-tools .float-button[data-tip]:is(:hover, :focus-visible)::after { transform: none; }
+.float-note-paper.float-scroll { mask-image: none; -webkit-mask-image: none; padding: 0 3px 2px 1px; }
+.float-note-paper .tiptap, .float-note-paper .tiptap * { -webkit-user-select: text; user-select: text; cursor: text; }
+.float-note-paper .tiptap {
+  box-sizing: border-box;
+  position: relative;
+  min-height: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: var(--float-font, 14px);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: 1.5px solid transparent;
+  outline-offset: -1.5px;
+  transition: outline-color var(--motion-fast) var(--easing);
+}
+.float-note-paper .tiptap:focus-visible { outline-color: var(--choice); }
+.float-note-paper .tiptap p { margin: 0; }
+.float-note-paper .tiptap p[data-bullet] { display: list-item; margin-inline-start: 1.25em; list-style: disc; }
+.float-note-paper .tiptap p::marker { color: var(--secondary); }
+.float-note-paper .tiptap mark { background: var(--pending-icon); color: var(--pending-color); border-radius: 3px; }
+.float-note-paper[data-empty] .tiptap::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--secondary);
+  pointer-events: none;
+}

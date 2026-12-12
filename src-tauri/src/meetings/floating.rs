@@ -6,7 +6,7 @@
 //!   before it is built) and shows through `reveal::present`, which never takes focus.
 //! - Everything that keeps the page from leaving a trace is in `OPTIONS` and in the adapter of `platform::FloatingWindow`:
 //!   the web view has no persistent store (`incognito`), the system never saves the window for restoring, its title is
-//!   the fixed `TITLE`, it never takes focus and floats on every Space. While "hide if the screen is recorded" is on it
+//!   the fixed `TITLE`, it takes focus only while editing notes and floats on every Space. While "hide if the screen is recorded" is on it
 //!   also asks the system to leave it out of captures (`protect`), as an extra layer only: Apple calls that legacy and
 //!   ScreenCaptureKit may ignore it, so the real protection is `cover`, which hides the window on the capture signal. A test pins `OPTIONS` (`p7-webview/RESULTS.md`).
 //! - The window opens when a recording starts and closes `END_SHOW` after it ends, where and as big as the person left
@@ -41,7 +41,13 @@ use tauri::{
     WindowEvent,
 };
 
+use tokio::sync::oneshot;
+
 pub const LABEL: &str = "meeting-floating";
+pub const PREVIEW: &str = "meeting-preview";
+const FAILED: &str = "meetingWindowFailed";
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(6);
+const ACTION_TIMEOUT: Duration = Duration::from_secs(2);
 const PAGE: &str = "floating.html";
 /// The title of the window. It never holds content: the system shows it in Mission Control and window lists.
 pub const TITLE: &str = "Lazy Worker";
@@ -255,6 +261,8 @@ pub struct WindowState {
 }
 
 struct Inner {
+    /// The last notes draft may arrive just after Stop in the main window, during END_SHOW.
+    notes_for: Option<String>,
     hidden_for: Option<String>,
     /// The window went away because the person went to the app ("Abrir"). It comes back when they leave the app view.
     for_app: Option<Instant>,
@@ -269,20 +277,33 @@ struct Inner {
 
 impl Default for Inner {
     fn default() -> Self {
-        Self { hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), mode: FloatingMode::default(), saved: Saved::default(), covered: false, protected: true }
+        Self { notes_for: None, hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), mode: FloatingMode::default(), saved: Saved::default(), covered: false, protected: true }
     }
 }
 
 /// The state of the window, kept by the app.
 #[derive(Default)]
 pub struct Floating {
+    recording: Arc<Panel>,
+    preview: Arc<Panel>,
+    opening_preview: tokio::sync::Mutex<()>,
+    preview_ready: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+#[derive(Default)]
+struct Panel {
     inner: Mutex<Inner>,
     /// Each move or resize gets a number, and only the last one of a drag settles.
     settles: AtomicU64,
 }
 
-fn state(app: &AppHandle) -> Arc<Floating> {
-    app.state::<Arc<Floating>>().inner().clone()
+fn panel(app: &AppHandle, label: &str) -> Arc<Panel> {
+    let windows = app.state::<Arc<Floating>>();
+    if label == PREVIEW { windows.preview.clone() } else { windows.recording.clone() }
+}
+
+fn state(app: &AppHandle) -> Arc<Panel> {
+    panel(app, LABEL)
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -304,9 +325,16 @@ fn area(app: &AppHandle, window: Option<&WebviewWindow>) -> Area {
     }
 }
 
+/// The webview may only finish writing the recording this panel belongs to, never an arbitrary meeting.
+pub fn accepts_notes(app: &AppHandle, id: &str) -> bool {
+    let panel = state(app);
+    let inner = panel.inner.lock().unwrap();
+    inner.notes_for.as_deref() == Some(id) && inner.ended_since.is_none_or(|end| end.elapsed() < END_SHOW)
+}
+
 /// The window state that the page reads.
-pub fn window_state(app: &AppHandle) -> WindowState {
-    let floating = state(app);
+fn window_state(app: &AppHandle, label: &str) -> WindowState {
+    let floating = panel(app, label);
     let inner = floating.inner.lock().unwrap();
     WindowState { look: inner.look, size: inner.size, mode: inner.mode }
 }
@@ -327,8 +355,57 @@ pub fn present(app: &AppHandle) {
     if hidden {
         return;
     }
+    present_panel(&window);
+}
+
+/// The preview's first paint unblocks the request that opened it. Only that request shows it.
+pub fn preview_ready(app: &AppHandle) {
+    if let Some(ready) = app.state::<Arc<Floating>>().preview_ready.lock().unwrap().take() {
+        let _ = ready.send(());
+    }
+}
+
+/// Acknowledges a request only after the window thread has applied it. In particular the editor
+/// can focus its text field as soon as this returns. A closed window cannot keep the caller waiting.
+async fn apply(
+    app: &AppHandle,
+    label: &str,
+    run: impl FnOnce(&dyn platform::FloatingWindow, Native) -> Result<(), &'static str> + Send + 'static,
+) -> Result<(), &'static str> {
+    if !matches!(label, LABEL | PREVIEW) {
+        return Err("notPermitted");
+    }
+    let window = app.get_webview_window(label).ok_or(FAILED)?;
     let system = app.state::<platform::System>().floating_window.clone();
-    with_native(&window, move |native| {
+    let (answer, result) = oneshot::channel();
+    platform::with_native(&window, move |native| {
+        if !answer.is_closed() {
+            let _ = answer.send(run(system.as_ref(), native));
+        }
+    }).map_err(|_| FAILED)?;
+    match tokio::time::timeout(ACTION_TIMEOUT, result).await {
+        Ok(Ok(Ok(()))) => Ok(()),
+        _ => Err(FAILED),
+    }
+}
+
+pub async fn edit_notes(app: &AppHandle, label: &str, editing: bool) -> Result<(), &'static str> {
+    apply(app, label, move |system, native| system.edit_notes(native, editing)).await
+}
+
+/// Even at maximum transparency the controls to pause and end must remain visible.
+fn checked_opacity(opacity: u8) -> Result<u8, &'static str> {
+    (40..=100).contains(&opacity).then_some(opacity).ok_or("badRequest")
+}
+
+pub async fn set_opacity(app: &AppHandle, label: &str, opacity: u8) -> Result<(), &'static str> {
+    let opacity = checked_opacity(opacity)?;
+    apply(app, label, move |system, native| system.set_opacity(native, opacity)).await
+}
+
+fn present_panel(window: &WebviewWindow) {
+    let system = window.state::<platform::System>().floating_window.clone();
+    with_native(window, move |native| {
         let _ = system.present(native, true);
     });
 }
@@ -364,7 +441,7 @@ pub fn show(app: &AppHandle) {
 }
 
 /// The window hid because the person went to the app, and the app view is not in front any more.
-fn leaving_app(app: &AppHandle, floating: &Floating) -> bool {
+fn leaving_app(app: &AppHandle, floating: &Panel) -> bool {
     let Some(since) = floating.inner.lock().unwrap().for_app else { return false };
     if since.elapsed() < APP_GRACE {
         return false;
@@ -404,19 +481,30 @@ pub fn protect(app: &AppHandle, protect: bool) {
 }
 
 /// Closes the window.
-pub fn close(app: &AppHandle) {
-    if let Some(window) = window(app) {
+fn destroy(app: &AppHandle, label: &str) -> Result<(), &'static str> {
+    if let Some(window) = app.get_webview_window(label) {
         // The window gets its own class back first, as `tauri-nspanel`'s `to_window` does before the close; both
         // messages run in order on the thread that owns windows.
         let system = app.state::<platform::System>().floating_window.clone();
         with_native(&window, move |native| {
             let _ = system.restore(native);
         });
-        let _ = window.destroy();
+        window.destroy().map_err(|_| FAILED)?;
     }
+    Ok(())
+}
+
+pub fn close_preview(app: &AppHandle) -> Result<(), &'static str> {
+    app.state::<Arc<Floating>>().preview_ready.lock().unwrap().take();
+    destroy(app, PREVIEW)
+}
+
+pub fn close(app: &AppHandle) {
+    let _ = destroy(app, LABEL);
     let floating = state(app);
     let mut inner = floating.inner.lock().unwrap();
     inner.ended_since = None;
+    inner.notes_for = None;
     inner.hidden_for = None;
     inner.for_app = None;
 }
@@ -429,6 +517,9 @@ pub fn sync(app: &AppHandle) {
     let Ok(tools) = controller.try_lock() else { return };
     let recording = tools.meetings.recorder().recording().map(|recording| recording.id);
     drop(tools);
+    if recording.is_some() {
+        let _ = close_preview(app);
+    }
     let floating = state(app);
     let open = window(app).is_some();
     if open && recording.is_some() && leaving_app(app, &floating) {
@@ -437,7 +528,12 @@ pub fn sync(app: &AppHandle) {
     let step = {
         let mut inner = floating.inner.lock().unwrap();
         match (&recording, open) {
-            (Some(_), _) => inner.ended_since = None,
+            (Some(id), _) => {
+                inner.ended_since = None;
+                if inner.notes_for.as_ref() != Some(id) {
+                    inner.notes_for = Some(id.clone());
+                }
+            }
             (None, true) => {
                 inner.ended_since.get_or_insert_with(Instant::now);
             }
@@ -447,7 +543,7 @@ pub fn sync(app: &AppHandle) {
     };
     match step {
         Step::Open => {
-            if let Err(error) = open_window(app) {
+            if let Err(error) = open_window(app, LABEL) {
                 eprintln!("Could not open the meeting window: {error}");
             }
         }
@@ -465,12 +561,36 @@ fn theme(chosen: crate::preferences::Theme) -> Option<Theme> {
     }
 }
 
+/// A demo has its own page and geometry, with neither a recording nor a file behind it.
+pub async fn preview(app: &AppHandle) -> Result<(), &'static str> {
+    let windows = app.state::<Arc<Floating>>();
+    let _opening = windows.opening_preview.lock().await;
+    let status = app.state::<Controller>().lock().map_err(|_| FAILED)?.meetings.status();
+    if !status.supported {
+        return Err(super::UNSUPPORTED);
+    }
+    if status.recording {
+        return Err(super::recorder::BUSY);
+    }
+    if app.get_webview_window(PREVIEW).is_none() {
+        // Install the listener before building. A fast page may already have painted by the time
+        // the builder returns. The request stays pending until the panel is actually on screen.
+        let (ready, painted) = oneshot::channel();
+        *windows.preview_ready.lock().unwrap() = Some(ready);
+        if open_window(app, PREVIEW).is_err() || !matches!(tokio::time::timeout(PREVIEW_TIMEOUT, painted).await, Ok(Ok(()))) {
+            let _ = close_preview(app);
+            return Err(FAILED);
+        }
+    }
+    apply(app, PREVIEW, |system, native| system.present(native, true)).await
+}
+
 /// Builds the window, hidden, and dresses it. It shows when its page has painted (`reveal`).
-fn open_window(app: &AppHandle) -> Result<(), String> {
+fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
     let preferences = app.state::<Controller>().lock().map(|tools| tools.activity.preferences()).unwrap_or_default();
     let settings = preferences.meetings.clone();
-    let floating = state(app);
-    let path = app.path().app_config_dir().ok().map(|directory| directory.join(FILE));
+    let floating = panel(app, label);
+    let path = if label == PREVIEW { None } else { app.path().app_config_dir().ok().map(|directory| directory.join(FILE)) };
     let (saved, protected, slot) = {
         let mut inner = floating.inner.lock().unwrap();
         inner.saved = path.as_deref().map(Saved::read).unwrap_or_default();
@@ -491,9 +611,21 @@ fn open_window(app: &AppHandle) -> Result<(), String> {
     let least = slot.least();
     let language = if crate::preferences::speaks_spanish(preferences.language) { "es" } else { "en" };
     // The window shows when its page has painted. It is built before anything can report.
-    reveal::created(app, LABEL);
+    if label != PREVIEW {
+        reveal::created(app, label);
+    }
+    let page = if label == PREVIEW {
+        let mode = match settings.floating_mode {
+            FloatingMode::Both => "both",
+            FloatingMode::Summary => "summary",
+            FloatingMode::Text => "text",
+        };
+        format!("{PAGE}?demo=1&lang={language}&mode={mode}&size=expanded")
+    } else {
+        format!("{PAGE}?lang={language}")
+    };
     let theme = theme(preferences.theme);
-    let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(format!("{PAGE}?lang={language}").into()))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title(OPTIONS.title)
         .inner_size(dims.width, dims.height)
         .min_inner_size(least.width, least.height)
@@ -520,9 +652,8 @@ fn open_window(app: &AppHandle) -> Result<(), String> {
     with_native(&window, move |native| {
         // AppKit refuses these calls off the main thread; the closure runs on it.
         let look = floating_system.float(native).unwrap_or(Look::Plain);
-        let floating = state(&handle);
         floating.inner.lock().unwrap().look = Some(look);
-        let _ = handle.emit_to(LABEL, EVENT, window_state(&handle));
+        let _ = handle.emit_to(label, EVENT, window_state(&handle, label));
     });
     follow(&window, path);
     Ok(())
@@ -536,12 +667,11 @@ fn follow(window: &WebviewWindow, path: Option<PathBuf>) {
         if !settle {
             return;
         }
-        let floating = state(&app);
+        let floating = panel(&app, target.label());
         let number = floating.settles.fetch_add(1, Ordering::SeqCst) + 1;
         let (app, target, path) = (app.clone(), target.clone(), path.clone());
         thread::spawn(move || {
             thread::sleep(SETTLE);
-            let floating = state(&app);
             if floating.settles.load(Ordering::SeqCst) != number {
                 return;
             }
@@ -562,7 +692,7 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     if (x - position.x).abs() > 0.5 || (y - position.y).abs() > 0.5 {
         let _ = window.set_position(LogicalPosition::new(x, y));
     }
-    let floating = state(app);
+    let floating = panel(app, window.label());
     let saved = {
         let mut inner = floating.inner.lock().unwrap();
         let (size, slot) = (inner.size, Slot::of(inner.size, inner.mode));
@@ -579,8 +709,8 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
 
 /// The page chose a mode, a size, or both. A new shape gives the window the dimensions it had last time in that shape:
 /// a new size, or one column after two in the expanded size (and back).
-pub fn set_layout(app: &AppHandle, mode: Option<FloatingMode>, size: Option<Size>) -> WindowState {
-    let floating = state(app);
+pub fn set_layout(app: &AppHandle, label: &str, mode: Option<FloatingMode>, size: Option<Size>) -> WindowState {
+    let floating = panel(app, label);
     let changed = {
         let mut inner = floating.inner.lock().unwrap();
         let before = Slot::of(inner.size, inner.mode);
@@ -593,7 +723,7 @@ pub fn set_layout(app: &AppHandle, mode: Option<FloatingMode>, size: Option<Size
         let after = Slot::of(inner.size, inner.mode);
         (after != before).then_some((after, inner.saved))
     };
-    if let (Some((slot, saved)), Some(window)) = (changed, window(app)) {
+    if let (Some((slot, saved)), Some(window)) = (changed, app.get_webview_window(label)) {
         let handle = app.clone();
         let target = window.clone();
         let system = app.state::<platform::System>().floating_window.clone();
@@ -624,7 +754,7 @@ pub fn set_layout(app: &AppHandle, mode: Option<FloatingMode>, size: Option<Size
             });
         });
     }
-    window_state(app)
+    window_state(app, label)
 }
 
 /// A line of the transcript, as the live views get it.
@@ -656,7 +786,7 @@ pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static 
         let tools = controller.lock().map_err(|_| "workerUnavailable")?;
         (tools.meetings.recording(), tools.meetings.vault(), tools.meetings.screens())
     };
-    let window = window_state(app);
+    let window = window_state(app, LABEL);
     let Some(current) = recording else {
         return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), marked: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default() }).map_err(|_| "workerUnavailable");
     };
@@ -685,6 +815,16 @@ mod tests {
     use super::*;
 
     const SCREEN: Area = Area { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 };
+
+    #[test]
+    fn the_window_cannot_be_made_invisible_by_a_slider_request() {
+        for opacity in [0, 39, 101, 255] {
+            assert_eq!(checked_opacity(opacity), Err("badRequest"));
+        }
+        for opacity in [40, 75, 100] {
+            assert_eq!(checked_opacity(opacity), Ok(opacity));
+        }
+    }
 
     #[test]
     fn the_window_keeps_no_trace_on_the_disk_and_no_content_in_its_title() {

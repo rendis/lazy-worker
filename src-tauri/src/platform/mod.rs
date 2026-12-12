@@ -122,7 +122,7 @@ pub use language_model::{Embedding, LanguageModel, Part as PromptPart, Writing};
 #[allow(unused_imports)]
 pub use speakers::{Diarizing, SpeakerModels, Speakers, Turn};
 #[allow(unused_imports)]
-pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, Transcriber, Voice};
+pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, SpeechFiles, Transcriber, Voice};
 pub use user_session::UserSession;
 pub use verification::{UserVerification, VERIFY_DENIED, VERIFY_UNAVAILABLE};
 // What the vault of Meetings needs to keep a secret off the disk and out of swap (see `unix/secure.rs`).

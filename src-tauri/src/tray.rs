@@ -14,7 +14,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     tray::{TrayIcon, TrayIconBuilder},
-    App, AppHandle, Manager,
+    App, AppHandle, Emitter, Manager,
 };
 
 const TRAY_ID: &str = "lazy-worker";
@@ -431,17 +431,14 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
 
     let app = app.clone();
     async_runtime::spawn_blocking(move || {
-        // Starting a recording can wait for Touch ID, so it runs with no lock of the app held.
         if let Action::Record(start) = action {
-            let recorder = app.state::<Controller>().lock().ok().map(|tools| tools.meetings.recorder());
-            if let Some(recorder) = recorder {
-                if start {
-                    if let Err(code) = recorder.start(crate::platform::Source::Everything, None) {
-                        recorder.warn(code);
-                    }
-                } else {
-                    recorder.stop();
+            if start {
+                // A menu click opens the same source picker as the panel. It never grants whole-device audio.
+                if panel::show(&app).is_ok() {
+                    let _ = app.emit_to("main", "meeting-record-requested", ());
                 }
+            } else if let Ok(tools) = app.state::<Controller>().lock() {
+                tools.meetings.recorder().stop();
             }
             return refresh(&app);
         }

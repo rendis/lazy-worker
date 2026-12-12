@@ -25,7 +25,7 @@ const CACHE: [(&Item, &str); 4] = [
 ];
 
 /// A models folder that links to the cached files, or none when one is missing.
-fn models(folder: &Path) -> Option<Arc<ModelStore>> {
+pub(super) fn models(folder: &Path) -> Option<Arc<ModelStore>> {
     if !audio().join("smoke-mix.wav").is_file() {
         eprintln!("skipped: the test clips are not in {}", audio().display());
         return None;
@@ -48,7 +48,7 @@ fn audio() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../poc/meetings/p1-models/audio")
 }
 
-fn clip(name: &str) -> (Vec<f32>, String) {
+pub(super) fn clip(name: &str) -> (Vec<f32>, String) {
     let audio = audio();
     (fake::wav_samples(&std::fs::read(audio.join(format!("{name}.wav"))).unwrap()), std::fs::read_to_string(audio.join(format!("{name}.txt"))).unwrap())
 }
@@ -59,7 +59,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// Word error rate: the edit distance of the words over the words of the reference.
-fn wer(reference: &str, heard: &str) -> f64 {
+pub(super) fn wer(reference: &str, heard: &str) -> f64 {
     let (r, h) = (words(reference), words(heard));
     let mut row: Vec<usize> = (0..=h.len()).collect();
     for i in 1..=r.len() {
@@ -107,7 +107,7 @@ fn record_paced(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], 
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();
     let files = store.clone();
-    let transcription = Transcription::new(crate::platform::system().transcriber, vault.clone(), Arc::new(move || files.open()));
+    let transcription = Transcription::new(crate::platform::system().transcriber, vault.clone(), Arc::new(move |settings| files.open_for(settings.transcription_engine, settings.language())));
     transcription.set_settings(Arc::new(move || Settings { spoken_language: language, ..Settings::default() }));
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
@@ -116,7 +116,7 @@ fn record_paced(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], 
     let log = warnings.clone();
     transcription.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
     let id = meeting(&vault);
-    let stream = (transcription.consumer())(&id);
+    let stream = (transcription.consumer())(&id, Arc::default()).unwrap();
     let started = Instant::now();
     let step = SAMPLE_RATE as usize / 50;
     let frames = you.len().max(others.len()).div_ceil(step);
@@ -314,4 +314,132 @@ fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_
     let error = wer(&english_text, &text(&played.segments));
     eprintln!("LIVE final WER {:.1} %", error * 100.0);
     assert!(error < 0.2, "WER {error}");
+}
+
+/// Run the video fixture as a call with the two real voice clips. The clock is in the
+/// injected timestamps. Throttle delivery in short bursts so a replay cannot flood capture.
+/// LW_MEETING_TEST_HOUR=1 extends the same call to an hour of audio, accelerated.
+pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>, expected: crate::platform::meeting_screen::Picture) {
+    use crate::meetings::{screens::tests::{check_video, wait_for}, settings::{Retention, TranscriptionEngine}};
+    use crate::platform::Route;
+
+    let folder = Folder(crate::test_support::fresh_path("lw-video-call"));
+    let store = models(&folder.0).expect("the local transcription models");
+    let engine = if std::env::var_os("LW_MEETING_TEST_COHERE").is_some() {
+        super::cohere_real_tests::add_models(&folder.0).expect("local Cohere models");
+        TranscriptionEngine::CohereNano
+    } else {
+        TranscriptionEngine::Whisper
+    };
+    let minutes = if std::env::var("LW_MEETING_TEST_HOUR").as_deref() == Ok("1") { 60 } else { 1 };
+    let ((es, es_text), (en, en_text)) = (clip("smoke-es"), clip("smoke-en"));
+    let track = |start: usize, speech: &[f32]| {
+        let mut minute = silence(60.0);
+        let offset = start * SAMPLE_RATE as usize;
+        minute[offset..offset + speech.len()].copy_from_slice(speech);
+        minute.repeat(minutes)
+    };
+    // Overlap the last few seconds of the microphone with the start of the meeting audio.
+    let route = Route { headphones: true, lid_closed: false, built_in_microphone: false };
+    let audio = Arc::new(fake::MeetingAudio::replay(&track(1, &es), &track(23, &en), route, 20, 1_000_000_000));
+    audio.hold.store(true, Ordering::SeqCst);
+    // Start both tracks with the shared screen while the model is still loading.
+    audio.pass.store(200, Ordering::SeqCst);
+    let (notify, states) = std::sync::mpsc::channel();
+    let written_ms = Arc::new(AtomicU64::new(0));
+    let progress = written_ms.clone();
+    let f = check_video(script, expected, audio.clone(), |recorder, vault| {
+        let files: Files = Arc::new(move |settings| store.open_for(settings.transcription_engine, settings.language()));
+        let transcription = Transcription::new(crate::platform::system().transcriber, vault, files);
+        transcription.set_settings(Arc::new(move || Settings { transcription_engine: engine, spoken_language: SpokenLanguage::Auto, ..Settings::default() }));
+        transcription.set_events(Arc::new(move |event| {
+            match event {
+                Event::State { state, .. } => {
+                    let _ = notify.send(state);
+                }
+                Event::Segments { segments, .. } => {
+                    for segment in segments {
+                        progress.fetch_max(segment.end_ms, Ordering::SeqCst);
+                    }
+                }
+                Event::Partial { .. } => {}
+            }
+        }));
+        recorder.set_consumer(transcription.consumer());
+    });
+    let next = || states.recv_timeout(crate::test_support::WAIT_BOUND).expect("a transcription state");
+    assert_eq!(next(), "loading");
+    assert_eq!(next(), "ready");
+    f.vault.put_notes(&f.meeting, "Check the document").unwrap();
+    f.vault.edit_meta(&f.meeting, |meta| meta.favorite = true).unwrap();
+    let started = Instant::now();
+    // Release half a second from both tracks at once. A slow machine can take longer.
+    wait_for("the first two seconds", || audio.pass.load(Ordering::SeqCst) == 0);
+    for half_seconds in 5..=120 * minutes {
+        audio.pass.store(50, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(50));
+        wait_for("both channels", || audio.pass.load(Ordering::SeqCst) == 0);
+        // Let the transcriber reach the second speaker before injecting the next minute.
+        // This tests continuity at scale, not a machine-dependent speed target.
+        if minutes > 1 && half_seconds % 120 == 0 {
+            let minute = half_seconds / 120;
+            wait_for("the second speaker", || written_ms.load(Ordering::SeqCst) >= minute as u64 * 60_000 - 30_000);
+            eprintln!("replayed {minute}/{minutes} minutes in {:?}", started.elapsed());
+        }
+    }
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    assert_eq!(next(), "done");
+    let call = f.vault.read(&f.meeting).unwrap();
+    assert!(call.losses.is_empty());
+    assert_eq!(call.pictures.len(), 1);
+    assert!(call.item.favorite && call.item.started_at > 0);
+    assert!(!call.segments.is_empty());
+    eprintln!("video call: {engine:?}, {minutes} min, {} segments in {:?}", call.segments.len(), started.elapsed());
+    // Bound edit distance to one minute, even for the long replay.
+    for minute in 0..minutes as u64 {
+        for (local, reference) in [(true, &es_text), (false, &en_text)] {
+            let utterances: Vec<_> = call.segments.iter()
+                .filter(|s| s.start_ms / 60_000 == minute && (s.speaker.as_deref() == Some(YOU)) == local)
+                .map(|s| s.text.as_str()).collect();
+            let error = wer(reference, &utterances.join(" "));
+            eprintln!("minute {minute}, microphone={local}: WER {:.1} %", error * 100.0);
+            assert!(error < 0.2, "words missing or on the wrong channel");
+        }
+    }
+
+    // An old meeting must wait for its summary before the vault can rotate its key.
+    let due = call.item.started_at + call.item.seconds + 7 * 86_400;
+    assert!(!f.vault.expire(Retention::Days7, due));
+    let mut segments = call.segments;
+    segments.sort_by_key(|s| (s.start_ms, s.id));
+    let summary = local_summary(&folder.0, &segments);
+    f.vault.put_summary(&f.meeting, &summary).unwrap();
+    assert!(!f.vault.expire(Retention::Days7, due - 1));
+    wait_for("retention after the writer releases the vault", || f.vault.expire(Retention::Days7, due));
+    f.vault.lock();
+    assert!(f.vault.read(&f.meeting).is_err());
+    f.vault.unlock(false).unwrap();
+    let kept = f.vault.read(&f.meeting).unwrap();
+    assert!(kept.summary_only && kept.item.favorite && kept.segments.is_empty() && kept.pictures.is_empty());
+    assert_eq!(kept.summary.as_ref(), Some(&summary));
+    assert_eq!(kept.notes, "Check the document");
+    assert!(f.vault.picture(&f.meeting, 1).is_err());
+}
+
+/// Send all the recorded speech through the same local writer, context windows,
+/// citation checks and task validation that the final meeting document uses.
+fn local_summary(folder: &Path, segments: &[Segment]) -> serde_json::Value {
+    use crate::meetings::{engine::local::Local, settings::SummaryLanguage, summary::{self, prompt}};
+    let file = "engine/gemma-4-E4B-it-Q4_0.gguf";
+    let cached = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache/lazy-worker-poc/models/gemma-4-e4b/gemma-4-E4B-it-Q4_0.gguf");
+    std::fs::create_dir_all(folder.join("engine")).unwrap();
+    symlink(cached, folder.join(file)).unwrap();
+    let store = ModelStore::new_for(folder.to_owned(), Some(16 << 30));
+    let engine = Local::new(crate::platform::system().language_model, store);
+    let style = prompt::Style { language: SummaryLanguage::Es, instructions: None };
+    let summary = summary::final_summary(&engine, &style, segments, &Default::default(), &[], &|stage, part| {
+        eprintln!("local summary: {stage} {part:?}");
+    }).expect("a structured meeting summary");
+    assert!(summary.decisions.iter().chain(&summary.tasks).chain(&summary.questions).chain(&summary.key_points).any(|item| !item.sources.is_empty()), "the summary must cite the transcript");
+    summary.to_value()
 }

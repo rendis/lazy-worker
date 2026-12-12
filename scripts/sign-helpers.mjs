@@ -65,22 +65,23 @@ function sign(target, identity, extra) {
 /** The identifier of the release. */
 export const releaseIdentifier = JSON.parse(fs.readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8")).identifier;
 
-/** A release: the release's identifier and a real signing identity, as `released` in `platform/macos/secrets.rs`. */
-function isRelease(app, identity) {
+/** Keep the local preview, Dev and the signed release in distinct sandbox containers. */
+function helperSuffix(app, identity) {
   const identifier = execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", path.join(app, "Contents/Info.plist")],
     { encoding: "utf8" }).trim();
-  return identifier === releaseIdentifier && identity !== "-";
+  if (identifier === `${releaseIdentifier}.preview`) return ".preview";
+  return identifier === releaseIdentifier && identity !== "-" ? "" : ".dev";
 }
 
 export function signMeetingHelpers(app, identity = "-") {
-  // Tauri signs every sidecar with the app's entitlements. The Activity helper holds none, and keeps its identifier,
-  // which the Accessibility permission of macOS names.
-  sign(path.join(app, "Contents/MacOS/activity-helper"), identity, ["-i", "activity-helper"]);
+  // Only the isolated preview asks for Accessibility under a separate Activity identity.
+  const suffix = helperSuffix(app, identity);
+  const activity = suffix === ".preview" ? "activity-helper.preview" : "activity-helper";
+  sign(path.join(app, "Contents/MacOS/activity-helper"), identity, ["-i", activity]);
   // macOS binds the data folder of a sandboxed helper to the signature of the copy that made it, and asks the person
   // ("differs from previously opened versions") when another copy of that identifier opens it. A copy that is not the
   // release (an ad-hoc signature, or Lazy Worker Dev with the release's certificate) signs with `.dev`, as its Keychain
   // items do (`released` in `platform/macos/secrets.rs`), so it never takes the release's folder.
-  const suffix = isRelease(app, identity) ? "" : ".dev";
   for (const helper of meetingHelpers) {
     sign(path.join(app, "Contents/MacOS", helper.name), identity,
       ["-i", helper.identifier + suffix, "--entitlements", path.join(root, helper.entitlements)]);

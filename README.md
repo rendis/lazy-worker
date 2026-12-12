@@ -121,17 +121,18 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 **Meetings**
 
 - Follows a meeting and writes it down on this device. It hears the meeting app and your microphone, tells the voices apart, and keeps no audio. It needs an Apple silicon chip and macOS 14.2 or later.
-- Guides the first recording through four steps: permissions, who writes the summaries, downloads, and a short test.
+- Shows the audio source, microphone test, sharing choices and model status before recording. Notes only works even without the speech models.
 - Asks before it records when Zoom, Meet or Teams opens the microphone. A notice that closes by itself counts as "Not now". It can record automatically if you choose that. A Record button and a menu bar item start a recording at any time. Only the person at the device starts one.
-- Shows a floating window while it records: the text, the running summary, or both, in three sizes. It never takes the keyboard focus and hides itself when you share your screen. Mark a moment, pause, stop or update the summary from it.
-- Transcribes Spanish, English and mixed speech with a model that runs on this device, in a program with no network access. Voices stay apart: you are "You", and the others are named from the meeting window or by you.
+- Shows the transcript, notes or summary in a floating window that takes no keyboard focus. Pause or stop in all three sizes. View transcript and summary together in the wide window.
+- Transcribes locally with Whisper or Cohere Nano. Choose the language, name speakers and correct assignments. A partial transcript shows gaps and lets you retry during recording.
+- Keeps favorites in the sidebar. Search unlocked meetings with **⌘K**, review sources beside the document and edit tasks across meetings.
 - Keeps the shared screens, cut to their area and only when they change. It never keeps people, and never sends pictures to the AI engine.
 - Writes a running summary and a final summary whose items link to the lines they come from. Choose how often it updates, and its language.
 - Uses the AI engine you choose: your ChatGPT plan, a provider with your own key (the same list as AI apps, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
 - Opens each meeting as a document you can edit, with your own notes. Put meetings in folders and tags, search them by meaning or by words, and see the pending items of all of them.
 - Copies a summary or exports a meeting as Markdown. Delete a meeting, or keep only its summary.
 - Keeps every meeting in one encrypted store on this device, with its key in the Keychain. Touch ID opens it, it locks with the screen or after 10 minutes idle, and a 24-word recovery phrase restores it.
-- Keeps transcripts always, or for 30 or 7 days, and then only the summary.
+- Keeps transcripts indefinitely or removes them and shared pictures after 30 or 7 days. The summary and your notes remain.
 - Covers its windows while another app captures the screen, and never hides the macOS microphone indicator.
 - Lets a paired device read your meetings only with the Meetings permission, which is off by default.
 

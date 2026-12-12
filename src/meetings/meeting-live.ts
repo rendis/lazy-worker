@@ -124,12 +124,23 @@ export class LiveModel {
   /** The lines that the person marked, by segment id. */
   marked = new Set<number>();
   notes = "";
+  private voices: LiveVoices = { names: {}, known: [], proposals: {}, merged: {} };
+  get voiceState(): LiveVoices { return this.voices; }
   names: Names = new Map();
   /** The names that the meeting window showed, which wait for a yes. */
   proposals: ReadonlyMap<string, LiveProposal> = new Map();
   pictures: LivePicture[] = [];
   /** The state of the transcription (`loading`, `behind`, ...) that the view says in words. */
   transcription: TranscriptState | null = null;
+
+  /** A fresh snapshot also recovers state changes missed while this window was hidden. */
+  private readRecording(recording: LiveRecording | null): void {
+    this.recording = recording;
+    if (recording?.transcriptionInterrupted) this.transcription = "unavailable";
+    else if (recording?.transcriptionInterrupted === false && this.transcription === "unavailable") {
+      this.transcription = recording.partial ? "incomplete" : "ready";
+    }
+  }
   /** The summary passes that work now. */
   working: Pass = { format: false, running: false, final: false };
   /** When the running summary last arrived, in milliseconds on this page's clock. */
@@ -170,8 +181,7 @@ export class LiveModel {
       this.slots.clear();
       this.summary = null;
       this.summaryAt = null;
-      this.names = new Map();
-      this.proposals = new Map();
+      this.setVoices({ names: {}, known: [], proposals: {}, merged: {} });
       this.pictures = [];
       this.transcription = null;
       this.working = { format: false, running: false, final: false };
@@ -181,7 +191,7 @@ export class LiveModel {
       this.screen = { state: "idle" };
     }
     this.meeting = next;
-    this.recording = state.recording;
+    this.readRecording(state.recording);
     for (const segment of state.segments) this.segments.set(segment.id, segment);
     for (const line of state.formatted ?? []) this.masks.set(line.id, line.text);
     if (state.summary) {
@@ -199,8 +209,27 @@ export class LiveModel {
 
   private setVoices(voices: LiveVoices | undefined): void {
     if (!voices) return;
+    this.voices = { ...voices, merged: voices.merged ?? {} };
     this.names = new Map(Object.entries(voices.names));
     this.proposals = new Map(Object.entries(voices.proposals));
+    // A voice event may arrive after its lines, before them, or while the speaker is mid-phrase.
+    if (Object.keys(this.voices.merged).length) {
+      for (const segment of this.segments.values()) this.putSegment(segment);
+    }
+  }
+
+  private speaker(id: string | null): string | null {
+    if (id === null || id === "you") return id;
+    // The app flattens merges. Also follow chains from older meetings, bounded as in Voices::resolve.
+    const { merged } = this.voices;
+    let at = id;
+    for (let n = 0; n < 32 && typeof merged[at] === "string"; n++) at = merged[at];
+    return at;
+  }
+
+  private putSegment(segment: LiveSegment): void {
+    const speaker = this.speaker(segment.speaker);
+    this.segments.set(segment.id, speaker === segment.speaker ? segment : { ...segment, speaker });
   }
 
   voicesEvent(event: VoicesEvent): void {
@@ -222,7 +251,7 @@ export class LiveModel {
 
   /** The recording state, read again every few seconds. A recording that ends keeps its lines for "Reunión guardada". */
   setRecording(recording: LiveRecording | null): void {
-    this.recording = recording;
+    this.readRecording(recording);
     if (recording) this.meeting = recording.id;
     this.changed();
   }
@@ -233,7 +262,7 @@ export class LiveModel {
     if (event.kind === "segments") {
       this.adopt(event.segments);
       // A line with the same id replaces the one before it (a speaker that changed).
-      for (const segment of event.segments) this.segments.set(segment.id, segment);
+      for (const segment of event.segments) this.putSegment(segment);
     } else if (event.kind === "formatted") {
       for (const line of event.lines) this.masks.set(line.id, line.text);
     } else if (event.kind === "partial") {
@@ -326,7 +355,7 @@ export class LiveModel {
     }
     if (!settled) {
       for (const partial of this.partials.values()) {
-        out.push({ id: partial.slot, slot: partial.slot, startMs: partial.sinceMs, endMs: partial.sinceMs + 1, speaker: partial.speaker, text: partial.text, layer: "partial" });
+        out.push({ id: partial.slot, slot: partial.slot, startMs: partial.sinceMs, endMs: partial.sinceMs + 1, speaker: this.speaker(partial.speaker), text: partial.text, layer: "partial" });
       }
     }
     return out;

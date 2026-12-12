@@ -57,6 +57,46 @@ impl Summary {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
+    /// Check only the stable words of a task's own citations, never the speaker label, a previous
+    /// summary or a proposed name. A cited id alone cannot justify assigning a person or deadline.
+    /// If the action is a paraphrase, keep the cited wording as an unassigned draft for review.
+    pub fn ground_tasks<'a>(&mut self, lookup: impl Fn(u64) -> Option<&'a Segment>) {
+        self.tasks.retain_mut(|task| {
+            let action = words(&task.text);
+            if action.is_empty() {
+                return false;
+            }
+            let mut quote = None;
+            // A task opens its first citation. Keep only the one we can point to.
+            for id in std::mem::take(&mut task.sources) {
+                let Some(line) = lookup(id) else { continue };
+                // A segment can contain distinct assignments. A name in a different sentence is not evidence.
+                for sentence in line.text.split(['.', '!', '?', ';', '\n']) {
+                    let said = words(sentence);
+                    let includes = |phrase: &[String]| {
+                        !phrase.is_empty() && said.windows(phrase.len()).any(|part| part == phrase)
+                    };
+                    if includes(&action) {
+                        task.sources.push(id);
+                        task.owner = task.owner.take().filter(|owner| includes(&words(owner)));
+                        task.due = task.due.take().filter(|date| includes(&words(date)));
+                        return true;
+                    }
+                    // A single shared word, such as a person's name, cannot support a paraphrase.
+                    if quote.is_none() && action.windows(2).any(|pair| includes(pair) && pair.iter().any(|word| word.chars().count() >= 4)) {
+                        quote = clean(sentence, MAX_TEXT).map(|text| (id, text));
+                    }
+                }
+            }
+            let Some((id, quote)) = quote else { return false };
+            task.sources.push(id);
+            task.text = quote;
+            task.owner = None;
+            task.due = None;
+            true
+        });
+    }
+
     /// The sections as the model's own JSON, to hand it back as data.
     fn as_model_json(&self) -> String {
         let items = |items: &[Item]| -> Vec<Value> {
@@ -124,12 +164,12 @@ fn language_name(language: SummaryLanguage) -> &'static str {
     }
 }
 
-const SHAPE: &str = r#"Answer with one JSON object and nothing else, with these keys:
-{"title": "a short title made from the content, under 70 characters, no quotes",
- "decisions": [{"text": "...", "sources": [12, 13]}],
- "tasks": [{"text": "...", "owner": "a name that the transcript says, or null", "due": "YYYY-MM-DD, or null", "sources": [14]}],
- "questions": [{"text": "...", "sources": [20]}],
- "keyPoints": [{"text": "...", "sources": [3]}]}"#;
+// Never put made-up line numbers in an example. A local model can copy them as citations.
+const SHAPE: &str = r#"Answer with one JSON object and nothing else. It has these five keys:
+"title" is a short title made from the content, under 70 characters.
+"decisions", "tasks", "questions" and "keyPoints" are arrays of objects.
+Every object has "text" (a string) and "sources" (a flat array of integer line ids).
+For a task, copy a short exact action phrase from one cited sentence into "text". Include "owner" and "due" as strings copied from that sentence, or null when absent."#;
 
 /// `SHAPE` as a JSON schema, for the services that document structured outputs (OpenAI, OpenRouter, Gemini, Anthropic). Every
 /// key is required and an absent value is `null`, which the strict modes ask for. A schema cannot prove that a cited line
@@ -208,7 +248,7 @@ impl Style {
 /// What the app adds around the instructions, whatever they say.
 fn fixed(language: SummaryLanguage) -> String {
     format!(
-        "{DATA}\n\nEach transcript line is \"[id] speaker: words\". Every item cites the ids of the lines it comes from in \"sources\". Cite only ids that appear in the transcript. When you cannot point at a line, leave \"sources\" empty.\n\nWrite the summary in {}.\n\n{SHAPE}\n\n{HONEST}",
+        "{DATA}\n\nEach transcript line is \"[id] speaker: words\". Every item cites the ids of the lines it comes from in \"sources\". Cite only ids that appear in the transcript. Use the number between the brackets at the start of the supporting line. Omit claims without supporting lines.\n\nWrite the summary in {}.\n\n{SHAPE}\n\n{HONEST}",
         language_name(language)
     )
 }
@@ -219,7 +259,7 @@ fn rules(style: &Style) -> String {
 
 /// The summary of the whole meeting, or of one window of it.
 pub fn summary(style: &Style, lines: &[String], marked: &[u64]) -> Prompt {
-    Prompt::new(rules(style) + &marks_rule(marked), 3000).structured(schema()).trusted("TRANSCRIPT:\n").untrusted(lines.join("\n")).trusted("\n\nWrite the summary now, as the JSON object.")
+    Prompt::new(rules(style) + &marks_rule(marked), 3000).structured(schema()).trusted("TRANSCRIPT:\n").untrusted(lines.join("\n")).trusted("\n\nWrite the summary now, as the JSON object. For each item, copy its supporting line numbers into \"sources\" as integers.")
 }
 
 /// The running summary: what the meeting said before, and the lines that came since.

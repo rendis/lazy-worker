@@ -47,6 +47,7 @@ export function tabset(options: {
   const shown = options.tabs.filter(spec => !spec.panel.hidden);
   const bar = segmentsGroup({ name: "tab", class: `tab-segments ${options.className ?? ""}`.trim(), label: options.label });
   bar.setAttribute("role", "tablist");
+  bar.setAttribute("data-fit", "");
   bar.setAttribute("data-summaries", String(options.summaries ?? false));
   const panels = h("div", { class: "tab-panels", "data-natural": options.natural ?? false });
   const titles: [HTMLElement, Message][] = [];

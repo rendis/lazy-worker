@@ -16,11 +16,13 @@
 
 ## Get started
 
-The first time you open Lazy Worker, a setup guide asks for your language and your look. It offers to open Lazy Worker when you sign in, asks for the [Accessibility permission](#accessibility), and shows Appear active and Keep awake so you can mark them for Quick start. Each choice is saved at once, and **Settings** keeps all of them. **Skip setup** closes the guide, and you can grant the permission later. Opening at login starts on, and the guide applies it when you leave that step or skip.
+On first launch, choose your language and appearance. **Open Lazy Worker at login** starts off for a new installation. Turn it on and select **Continue** to register it. **Skip setup** closes the guide without applying a pending login change. You can grant [Accessibility](#accessibility) later in **Settings**.
 
-After the guide, Lazy Worker opens in **Home**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
+On supported devices, **Detect meetings** is selected for Quick start by default. Detection starts when you finish or skip setup and asks before recording. Turn it off in the tool selection step if you prefer to start meetings manually. You can also select **Appear active** or **Keep awake** and choose a duration.
 
-Drag an edge or a corner of the panel to make it larger. It cannot get smaller than its first size, and it opens at your size next time. Drag the right edge of the sidebar to make it wider. Select the panel button at the bottom of the sidebar to fold it into a rail of icons, and select it again to open it. In the rail, point to an icon to see its name. A dot on an icon still shows a tool that runs. You can also focus the sidebar edge with Tab and use the Left and Right arrow keys, Home, End, or Return. Lazy Worker remembers the width and whether the sidebar is folded.
+When you finish or skip setup, Lazy Worker maximizes the window and opens **Home**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
+
+Drag an edge or a corner to resize the panel. Lazy Worker remembers the size you choose for the next launch. Drag the right edge of the sidebar to make it wider. Select the sidebar button next to the window controls to fold it into a rail of icons, and select it again to open it. In the rail, point to an icon to see its name. A dot on an icon still shows a tool that runs. You can also focus the sidebar edge with Tab and use the Left and Right arrow keys, Home, End, or Return. Lazy Worker remembers the width and whether the sidebar is folded.
 
 In **Settings**, choose Light or Dark and English or Spanish, or leave either setting on System. For language, System uses your first supported preferred language and falls back to English.
 
@@ -30,14 +32,16 @@ Use the wind-up key in the menu bar to open the panel, start the selected tools,
 
 ## Quick start
 
-**Home** shows what happens on this device today: the meetings of today and what they recorded, the tasks left to do, and how many of your devices are online. Select a number to open its place. A part that needs Touch ID says so and offers **Unlock**; Home never asks by itself. **Record a meeting** sits beside the title. **Your tools** lists each tool with what it does, or its state while it runs, its timer, its **Quick start** switch, and its power button; select a tool to open it. **Start selected** and **Stop selected** sit at the foot of that list; while no tool is marked, it says how to mark one. Below are your devices and the recent meetings. While a meeting records, **Live** shows under **Meetings** in the sidebar.
+**Home** brings together your tools, recent meetings and devices. **Record** opens the audio checks. **Today’s activity** shows the meeting, task and device counts. Select **Tools and quick start options** to search, group, filter and manage your tools. Use the star in a meeting to keep it in the sidebar. **Tasks** opens the pending items across meetings. Press **⌘K** to search tools and unlocked meetings. Locking the library clears meeting results, favorites and counts from the panel.
+
+Home opens without a cover by default. In **Settings** under **General**, turn on **Home cover** to add the image or choose **Full width** for more room.
 
 Enable **Quick start** from a module header or its row in Home. Both share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the server. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
 
 
-**Settings** is one column of sections: **General** (language, appearance, and what happens at login), **Notifications**, **Privacy**, and **About**. A section that waits for you, such as a missing permission or an update, shows a dot beside its name. Language and appearance show their choices as buttons; **Automatic** follows this device.
+**Settings** has four tabs. **General** covers language, appearance and login. **Notifications**, **Privacy** and **About** have their own tabs. A dot marks a tab that needs your attention.
 
-In **Settings**, turn on **Open Lazy Worker at login** to open the installed app when you sign in to macOS, including after a restart. Turn on **When Lazy Worker opens, start my marked tools** to start the selected tools with their saved settings each time Lazy Worker starts. Open at login starts off. Starting the marked tools starts on, so a tool you mark starts with the app; it does nothing until you mark one. The setup guide offers both, and they work apart.
+In **Settings**, turn on **Open Lazy Worker at login** to open the installed app when you sign in to macOS, including after a restart. Turn on **When Lazy Worker opens, start my marked tools** to start the selected tools with their saved settings each time Lazy Worker starts. Open at login starts off. Starting the marked tools is on by default. The setup guide offers both, and they work apart.
 
 ## Awake
 
@@ -47,7 +51,7 @@ In **Settings**, turn on **Open Lazy Worker at login** to open the installed app
 
 <img src="images/activity.gif" width="560" alt="Without Appear active, nobody touches the Mac and the chat status turns amber. With Appear active, Miga pushes the pointer and the status turns green again.">
 
-Appear active needs the [Accessibility permission](#accessibility).
+Appear active needs the [Accessibility permission](#accessibility). When it is missing, point to or focus the amber triangle beside **Appear active** in **Home** or **Awake**, then select **Open Accessibility**.
 
 - **Run for** has four choices, the same row as in Keep awake. **Until stopped** runs until you press the power button. **Timer** runs for the minutes or seconds you enter. **Process** runs while a program you choose stays open: choose it from the list or enter its PID. **Schedule** runs every day between a start and an end time, while Lazy Worker is open. A schedule can span midnight.
 - The power button starts or stops a session at once. With **Schedule**, it starts a session that ends at the end time. Stopping a scheduled session skips the rest of that window. The header counts down for a timer or a schedule, and shows the time elapsed otherwise.
@@ -166,41 +170,53 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 ### Set it up
 
-The first time you press **Record**, four short steps open before anything records. Each step saves its choice at once, so you can close the window and come back: the next **Record** opens at the first step that still waits. To see them again, open the settings of Meetings and select **Open** next to **First steps**.
+Select **Record** in Home, Meetings or the menu bar. **Before you record** shows what Lazy Worker can hear and what is ready. Nothing records until you start it.
 
-1. **Permissions.** Select **Allow** and answer the question of your device for the microphone. The sound of the call is asked the first time you record; if no sound arrives, Meetings tells you during the recording.
-2. **Summaries.** Choose who writes your summaries: your ChatGPT account (sign in once), another service with your own key, or only this device (no internet, a larger download). Your voice is always transcribed on this device. See [Choose the AI engine](#choose-the-ai-engine).
-3. **Downloads.** Start the downloads that your choice needs. The transcription is about 1.7 GB, downloaded once, and every download is checked against a fixed checksum. You can go on while they run.
-4. **Test.** Optional: read a short text to try your microphone and keep your voice as "You", and ask the summary service for a short answer. Then select **Start recording**, or **Done** to record later.
+1. Choose the meeting app and microphone, **Microphone only** for a room, or **All audio and microphone**. The last choice can pick up notifications and other apps. A browser can include sound from its other tabs.
+2. In a supported meeting app, choose separately whether to keep shared screens and suggest names from the active speaker. Both start off in a new profile. **Microphone only** and **All audio and microphone** never read a window, even with both options enabled in Settings. **Try the microphone** displays the input level without saving a sample.
+3. Download missing models if asked. The app checks every download against its pinned checksum. **Notes only** opens an encrypted document without using the microphone or recording the screen, even while models download.
+4. Select **Record** to start. **Voice and transcription** in the settings of Meetings also lets you enroll your voice, choose the meeting language and edit your vocabulary. Set the summary provider separately in **Summaries**.
+
+**Transcription engine** offers Whisper by default and Cohere Nano as an option. Both run locally. Whisper can use the saved vocabulary. For fixed English or Spanish, Nano runs without Whisper. In automatic or two-language mode, Whisper detects the language and handles speech in a language Nano does not support. In **Models → Transcription**, download either or both models and choose the primary engine. This updates the same setting in **Voice and transcription**. To switch back, choose Whisper before your next recording.
 
 Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
 
 ### Record a meeting
 
 - **Press Record** in the header, or choose **Record Meeting** in the menu bar, at any time. This is how you record a call the app did not detect, or a meeting in a room.
-- **Turn on the power button** to let Meetings watch for calls. When Zoom, Meet or Teams opens the microphone, a notice asks **Record** or **Not now**. It shows nothing of the meeting, so it is safe on a shared screen. It closes by itself after 20 seconds as **Not now**, so a missed notice never records. A video that only plays sound never asks. For a call in a browser, the notice adds that all the audio of that browser is heard.
-- **Record automatically**, under **General**, starts without asking. Choose it only when you are sure you tell the others.
+- In **Meeting options** (•••), use **Detect meetings** to start or stop watching for calls now. **Quick start** controls whether detection starts with the other selected tools. When Zoom, Meet or Teams opens the microphone, a notice asks **Record** or **Not now**. It shows nothing of the meeting, so it is safe on a shared screen. It closes by itself after 20 seconds as **Not now**, so a missed notice never records. A video that only plays sound never asks. For a call in a browser, the notice adds that all the audio of that browser is heard.
+- **Record automatically**, under **Voice and transcription**, starts without asking. Choose it only when you are sure you tell the others.
 - Only you, at this device, can start a recording. Another device never can.
 
 macOS keeps showing its microphone and audio indicators while a recording runs. Meetings never hides them.
 
-The floating window opens when a recording starts and never takes the keyboard focus. Choose **Text**, **Summary** or **Both**, and **Expanded**, **Compact** or **Minimal**. Point to it to see the controls: mark a moment (marked moments always reach the summary), pause, the red **Stop**, open the meeting in the app, hide the window, and update the summary now. In the panel, **Live** shows the same recording: a bar with the time, pause, **Mark** and the floating window, the transcript, and the summary and notes beside it. The red **Stop** at the top of the view ends it. It hides itself when you share your screen. Your own voice is **You**. The other voices are **Person 1**, **Person 2** and so on, until you name them.
+To try the floating window, open **Meetings settings → Voice and transcription → Processing** and select **Try floating window**. The window shows **Test** and uses a sample meeting. It uses no microphone or screen capture. **End test** closes it without saving a meeting.
+
+During a meeting, edit the title and take notes above the transcript and summary. You can leave and return through **Live**. The floating window leaves keyboard focus with your call until you click inside **Notes**. Write there, select text for bold or highlighting, or add a bulleted list. The main window and export keep this formatting as plain text with Markdown markers. Press Escape to return the keyboard to the call.
+
+Use **Reading settings** to adjust text size and transparency for the current window. The columns button shows the transcript and summary together. All three sizes keep Pause and Stop visible. In the compact view, choose **Expand** or **Minimize** directly. You can mark a line from the transcript and refresh the running summary.
+
+If transcription stops, **Retry** resumes it for new speech. The app keeps no audio to replay. The meeting shows the first gap and lists affected intervals in the document. Use **Stop** to end capture even if a save fails. **Recover notes** lets you retry or copy unsaved text before locking. After recording, choose **View my notes** or **Open meeting**.
 
 Pause stops the listening and keeps the meeting open, for a part that must not be recorded. With headphones the microphone and the meeting are kept apart. Without them, Meetings removes the echo of the speakers from your microphone.
 
 ### Read, search and organize
 
-The column on the left lists what is recording now, the recent meetings, **Tasks**, your folders, and your tags. Drag a meeting or a folder to move it. The dashboard shows today's meetings and the weeks before. **Tasks** gathers the pending items of all your meetings; check one to mark it done, or select it to open its meeting. The number of tasks in Home opens the same place. A meeting that you have not named yet shows the name of its program, such as **Zoom meeting**, until you accept the suggested title or type your own.
+**Meetings** lists recent documents. Use filters for folders, tags and favorites. Open a row to read the document. Add a title or accept a suggestion. **Meetings → Tasks** groups open tasks by meeting. Search by task, owner or meeting and filter by status to see completed tasks too. Select a task to edit it, tick its box to finish it or select the meeting title to open the document. The task count in Home opens the same tab.
 
 The search box finds by meaning, so "when do we launch" finds "the launch is on January 15". A small model on this device builds the index, which stays inside the encrypted store. Filters for folder, tag, person and dates are behind the funnel icon.
 
-A meeting opens as a document. Edit the title, the properties, and the summary like text. Hover a small source marker to see the lines an item comes from, and open them in the transcript. Your notes are yours: the model never touches them. **Redo the summary** asks first when you edited it. The **…** menu copies the summary, exports it, moves the meeting, keeps only its summary, or deletes it. The last two ask in place and cannot be undone. Export writes a Markdown file and says that the file leaves the encrypted store.
+A meeting opens as a document. Edit the title, the properties, and the summary like text. Select a source marker to see the lines an item comes from. Jump to the transcript and return to the source, or open the transcript beside the document. Your notes are yours: the model never touches them. **Redo the summary** asks first when you edited it. The **…** menu copies the summary, exports it, moves the meeting, keeps only its summary, or deletes it. The last two ask in place and cannot be undone. Export writes a Markdown file and says that the file leaves the encrypted store.
 
 ### Shared screens and voice names
 
 With **Shared screens** on, Meetings keeps a picture of what is shared, cut to its area, each time it changes. It never keeps the people: it drops camera tiles, the speaker view, the gallery, a share that shows the meeting app, and any frame it is unsure of. It works for Microsoft Teams, Google Meet and Zoom, in the app or in a browser (Chrome, Safari, Firefox, Edge, Brave, Arc). In Teams it keeps only the stage and drops any frame that shows the chat or the people list. The pictures are encrypted with the meeting and never go to the AI engine. This needs Screen Recording.
 
-A voice with no name shows as **Person 1** with a dashed outline. When Meetings read a name highlighted on the meeting window while that voice spoke (Teams, Meet and Zoom, in the app or in a browser), the voice asks **Is it Laura?** with the proof. **Yes** names it, **No** stops proposing that name, and **Other name** lets you type. Two voices with the same name become one. Names are kept as voiceprints only on this device. Teams and Zoom are found by their window titles in English, Spanish and the other main languages; in another language, type the names.
+In the main window, use **Participants** during a meeting or **Voices** in a saved meeting. The list is available from both **Summary** and **Transcript**. Each voice includes an example of what it said. Select a voice to confirm a suggestion, search saved voices, or enter a new name and choose **Assign**. **That’s me** moves the lines to **You** in this meeting only, without changing your microphone voiceprint. You can also select the speaker’s name directly in the transcript.
+
+If one person appears twice, confirm their name on one voice first. On the other voice, select the confirmed name marked **Merge**. Review the names before confirming. This combines their lines in this meeting and cannot be undone. When voiceprints are available, the app learns from both samples on this device. Future matches depend on the audio and may need confirmation.
+
+A voice with no name shows as **Person 1** with a dashed outline. When Meetings read a name highlighted on the meeting window while that voice spoke (Teams, Meet and Zoom, in the app or in a browser), the voice asks **Is it Laura?** with the proof. **Yes** names it, **No** stops proposing that name, and the search field accepts another name. Two voices with the same name become one. Names are kept as voiceprints only on this device. Teams and Zoom are found by their window titles in English, Spanish and the other main languages; in another language, type the names.
 
 ### Choose the AI engine
 

@@ -3,7 +3,7 @@ import { formatBytes } from "../bridge/files";
 import { messages, type Message } from "../i18n/messages";
 import { setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
-import { actionButton, copyButton, setTip, textLink, tip } from "../ui/ui";
+import { actionButton, copyButton, setTip, settingRow, textLink, tip } from "../ui/ui";
 import { setCollapse, h } from "../ui/dom";
 import { mountWindow } from "../ui/windows";
 import { sync, type ProxyContext } from "./proxy-context";
@@ -11,30 +11,29 @@ import { element, reasonWords, type LogRow } from "./proxy-model";
 import { deviceName, sharedText, shareWithAll } from "./proxy-devices";
 import { countText, nearShare } from "./proxy-rules";
 
-// The Share tab: the Shared internet switches and its connections, the links window, the requests window, and the
-// header with Add a provider. The cards of the provider servers belong to `providers.ts`.
+// Share owns Shared internet, device shortcuts, links and requests. Providers keeps its rows in `providers.ts`.
 
 const logOutcomes: Record<ProxyLogEntry["outcome"], Message> = {
   ok: "logOk", blocked: "logBlocked", unreachable: "logUnreachable", invalid: "logInvalid",
 };
 
 /** The header and the rows of Share, and the two windows over them. */
-export function mountShare(ctx: ProxyContext) {
+export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   const s = ctx.state;
   const view = ctx.view;
-  // The header of Share holds its primary action, Add a provider, and the requests, a technical log, behind an icon. The
-  // status, Quick start, and power of the tool are those of the Shared internet card, named once above the cards, so the
-  // header does not repeat them. Both buttons belong to Share and fade out while Open my apps shows.
+  // Requests cover all services. Add a provider belongs to the Providers panel.
   const providerAdd = actionButton({
     tone: "primary", icon: "plus", label: messages.en.providerAddButton, class: "provider-add",
     attributes: { id: "provider-add", "aria-haspopup": "dialog", "aria-controls": "provider-add-window" },
   });
-  const providerAddTip = tip({ class: "proxy-header-share" }, providerAdd);
+  const providerAddTip = tip({}, providerAdd);
+  element("proxy-provider-actions").append(providerAddTip);
+  const deviceRows = element("proxy-shared-devices");
   {
     const actions = view.querySelector<HTMLElement>(".module-actions")!;
     const logTipNode = element("proxy-log-tip");
     logTipNode.classList.add("proxy-header-share");
-    actions.replaceChildren(providerAddTip, logTipNode);
+    actions.replaceChildren(logTipNode);
   }
   const logToggle = element<HTMLButtonElement>("proxy-log-toggle");
   const logPanel = element("proxy-log-window");
@@ -228,6 +227,23 @@ export function mountShare(ctx: ProxyContext) {
     else delete remotePowerTip.dataset.tip;
     const shared = sharedText(ctx, s.shareCounts.passThrough);
     if (passthroughShared.textContent !== shared) passthroughShared.textContent = shared;
+    // Keep names as text. Each link opens the existing controls for just this device.
+    const devices = s.locked !== undefined ? [] : s.pairedDevices.filter(device => device.refusal == null);
+    sync(ctx, "sharing-devices", [devices.map(({ id, name, online }) => [id, name, online]), t("tabShare")], () => {
+      deviceRows.replaceChildren(...devices.map(device => {
+        const label = tip({ class: "name-tip", text: device.name }, h("strong", {}, device.name));
+        const link = textLink({
+          label: t("tabWho"),
+          attributes: { "aria-label": `${t("tabWho")} · ${device.name}` },
+        });
+        link.addEventListener("click", () => ctx.host.openDeviceShare(device.id));
+        return settingRow({
+          icon: device.kind === "desktop" ? "monitor" : "laptop", label,
+          note: device.online === true ? undefined : h("span", { class: "setting-note" }, t("deviceOffline")),
+          control: device.online === true ? link : undefined,
+        });
+      }));
+    });
     // With no server anywhere, the Client view says how to get one.
     const empty = s.locked === undefined && s.devicesLoaded && s.hubsLoaded && ctx.providers.loaded() && ctx.providers.servers().length === 0
       && s.pairedDevices.length === 0
@@ -258,9 +274,9 @@ export function mountShare(ctx: ProxyContext) {
     });
   });
   remotePower.addEventListener("change", () => ctx.host.update(current => ({ ...current, remotePower: remotePower.checked })));
-  // The banner's Add a provider leads to Share and opens the list there.
+  // The banner opens the same picker as Add a provider.
   element("proxy-empty-add").addEventListener("click", () => {
-    ctx.host.update(current => ({ ...current, role: "server" }));
+    showProviders();
     ctx.providers.openPicker(providerAdd);
   });
   providerAdd.addEventListener("click", () => ctx.providers.openPicker(providerAdd));

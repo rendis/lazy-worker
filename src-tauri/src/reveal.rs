@@ -1,6 +1,7 @@
 //! Every window starts hidden and shows once its page has painted, so it never shows a page
 //! without its styles. The page says so with `WindowReady`. A window that has not said so within
-//! `FALLBACK` shows anyway, so it never stays invisible.
+//! `FALLBACK` shows anyway, so it never stays invisible. The meeting preview has its own
+//! deadline and reports failure to the person instead of showing a blank window.
 
 use std::{collections::HashMap, sync::Mutex, thread, time::Duration};
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -59,7 +60,11 @@ pub fn created(app: &AppHandle, label: &str) {
 
 /// The page of this window painted. The window shows the first time, and not again after that.
 pub fn ready(app: &AppHandle, label: &str) {
-    reveal(app, label, None);
+    if label == crate::meetings::floating::PREVIEW {
+        crate::meetings::floating::preview_ready(app);
+    } else {
+        reveal(app, label, None);
+    }
 }
 
 fn reveal(app: &AppHandle, label: &str, creation: Option<u64>) {

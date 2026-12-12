@@ -70,8 +70,7 @@ function toServer(state: ProviderServerState): ProviderServer {
 export function mountProviders(host: ProvidersHost) {
   const t = host.translate;
   const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-  const cards = element("proxy-server-cards");
-  const passthrough = element("proxy-passthrough-card");
+  const cards = element("proxy-provider-rows");
   const chips = element("provider-templates");
   const search = element<HTMLInputElement>("provider-add-search");
   const picker = mountWindow(element("provider-add-window"), element("provider-add-close"));
@@ -624,10 +623,10 @@ export function mountProviders(host: ProvidersHost) {
         rows.delete(id);
       }
     }
-    // The Pass-through card leads. A card that is closing keeps its place and does not count for the order.
+    // A card that is closing keeps its place and does not count for the order.
     servers.forEach((server, index) => {
       const root = rows.get(server.id)!.card.root;
-      const placed = [...cards.children].filter(child => !child.hasAttribute("data-leaving") && child !== passthrough);
+      const placed = [...cards.children].filter(child => !child.hasAttribute("data-leaving"));
       if (placed[index] !== root) cards.insertBefore(root, placed[index] ?? null);
     });
     if (built) host.refreshIcons();

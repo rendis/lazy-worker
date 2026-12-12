@@ -10,7 +10,7 @@ import proxyPoster from "../assets/clips/proxy-poster.jpg";
 import type { Status } from "../bridge/desktop";
 import type { ToolId } from "../bridge/tools";
 import { h, icon } from "../ui/dom";
-import { powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip } from "../ui/ui";
+import { permissionWarning, powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip } from "../ui/ui";
 import { messages, type Message } from "../i18n/messages";
 import { closeWindows } from "../ui/windows";
 import { sessionTimer } from "../ui/session-timer";
@@ -46,7 +46,7 @@ type Tool = {
 
 export const tools: readonly Tool[] = [
   {
-    id: "meetings", title: "meetings", description: "meetingsDescription", note: "homeNoteMeetings", icon: "calendar-days",
+    id: "meetings", title: "meetings", description: "meetingsDescription", note: "homeNoteMeetings", icon: "audio-lines",
     help: { text: "meetingsExplanation", clip: { video: meetingsClip, poster: meetingsPoster, label: "meetingsClip" } },
     noHeaderTimer: true,
   },
@@ -57,15 +57,15 @@ export const tools: readonly Tool[] = [
     view: "activity",
   },
   {
-    id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "activity",
+    id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "mouse-pointer-2",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
     section: { id: "awake", title: "awake", icon: "sun" },
     view: "activity",
   },
   {
-    id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "sparkles",
+    id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "boxes",
     help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
-    section: { id: "ai", title: "ai", icon: "sparkles" },
+    section: { id: "ai", title: "ai", icon: "boxes" },
     row: { title: "ai" },
     serverTimers: true,
   },
@@ -233,13 +233,22 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     h("button", { type: "button", class: "home-tool-link", "data-view": tool.id, "aria-labelledby": nameId }),
     h("span", { class: "home-badge", "data-tone": tool.id }, icon(tool.icon)),
     // Off, the row says what the tool does; on, its status. Both keep one line, so the row never changes height.
-    h("span", { class: "home-tool-name" }, name, h("span", { class: "home-tool-line" }, rowStatus, h("span", { class: "home-tool-note", "data-text": tool.note }, messages.en[tool.note]))),
+    h("span", { class: "home-tool-name" },
+      tool.id === "activity" ? h("span", { class: "home-tool-title" }, name, permissionWarning({ feature: tool.id })) : name,
+      h("span", { class: "home-tool-line" }, rowStatus, h("span", { class: "home-tool-note", "data-text": tool.note }, messages.en[tool.note]))),
     rowTimer,
     quickStartSwitch({ labelledBy: `${quickId} ${nameId}`, attributes: { "data-tool-include": tool.id } }).root,
     h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
     powerButton({ labelledBy: nameId, attributes: { "data-tool-power": tool.id, disabled: true } }));
   mountStatus(rowStatus, tool.id);
   label(name, tool.row?.title ?? tool.title);
+  row.dataset.homeTool = tool.id;
+  if (tool.id === "meetings") {
+    const record = document.getElementById("home-record")!;
+    record.prepend(icon("mic"));
+    row.append(record);
+  }
+  if (tool.id === "proxy") row.append(h("span", { class: "home-open-apps" }, h("span", { "data-text": "open" }, messages.en.open), icon("chevron-right")));
   list.append(row);
 
   // Its status, timer, Quick start and power: in the header of its own view, or in the head of its card in a shared view.
@@ -304,6 +313,11 @@ type ViewHeader = {
 export function mountViewHeader(id: string, options: ViewHeader): HTMLElement {
   const header = instantiate("view-header-template");
   const heading = header.querySelector("h1")!;
+  if (id === "activity" || id === "proxy" || id === "devices") {
+    const symbol = icon(id === "activity" ? "sun" : id === "devices" ? "monitor" : "boxes");
+    symbol.classList.add("page-symbol");
+    header.prepend(symbol);
+  }
   heading.id = `${id}-heading`;
   label(heading, options.title);
   const description = header.querySelector<HTMLElement>(".module-description")!;
@@ -360,7 +374,7 @@ export function updateQuickStartMode(mode: "start" | "stop" | "mixed"): void {
 
 
 /** Mounts every tool: its sidebar entry, its row in Inicio, and its view header. */
-export function mountTools(): void {
+export function mountTools(): (view: string) => void {
   const navigation = document.getElementById("tool-navigation")!;
   const list = document.getElementById("home-tools")!;
   for (const tool of tools) mountTool(tool, navigation, list);
@@ -372,7 +386,7 @@ export function mountTools(): void {
   // The entry of a recording sits under Meetings.
   navigation.querySelector('[data-view="meetings"]')?.after(document.getElementById("live-nav")!);
   mountSectionTabs();
-  mountViewHeader("tools", { title: "home", description: "homeDescription", actions: document.getElementById("home-record")! });
+  mountViewHeader("tools", { title: "home", actions: document.getElementById("home-actions")! });
   mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("devices-actions")! })
     .classList.add("devices-header");
   mountViewHeader("settings", { title: "settings", description: "settingsDescription" });
@@ -474,20 +488,31 @@ export function mountTools(): void {
     const from = tabSwitch
       ? document.querySelector(`[data-module-view="${shown}"] .section-tab[aria-current="true"]`)?.getBoundingClientRect()
       : undefined;
+    const changed = shown !== view;
     shown = view;
-    const entering = !tabSwitch && !reducedMotion.matches
+    if (changed) {
+      const main = document.querySelector("main")!;
+      main.scrollTop = 0;
+    }
+    const location = document.getElementById("window-location")!;
+    const title = view === "tools" ? "home" : view === "activity" ? "awake" : view === "proxy" ? "ai" : view as Message;
+    const word = h("span");
+    label(word, title);
+    word.textContent = messages[document.documentElement.lang === "es" ? "es" : "en"][title];
+    const symbol = view === "tools" ? "house" : view === "settings" ? "settings" : view === "devices" ? "monitor-smartphone"
+      : view === "activity" ? "sun" : view === "proxy" ? "boxes" : "audio-lines";
+    location.replaceChildren(icon(symbol), word);
+    const entering = changed && !tabSwitch && !reducedMotion.matches
       ? document.querySelector<HTMLElement>(`[data-module-view="${view}"]`) : null;
     entering?.toggleAttribute("data-entering", true);
-    // The fade starts once the page draws two frames in a row without a long pause: what the view builds as it shows
-    // (Meetings reads its library) is done by then. Half a second ends the wait in any case.
+    // Wait one smooth frame for layout (Meetings reads its library). Bound the wait on a busy machine.
     if (entering) {
       const start = performance.now();
       let last = start;
-      let calm = 0;
       const wait = (now: number): void => {
-        calm = now - last < 34 ? calm + 1 : 0;
+        const smooth = now - last < 34;
         last = now;
-        if (calm >= 2 || now - start > 500) entering.removeAttribute("data-entering");
+        if (smooth || now - start > durations.fadeOut) entering.removeAttribute("data-entering");
         else requestAnimationFrame(wait);
       };
       requestAnimationFrame(wait);
@@ -525,4 +550,5 @@ export function mountTools(): void {
     button.addEventListener("click", () => open(button.dataset.view!, true));
   }
   open("tools", false);
+  return view => open(view, true);
 }

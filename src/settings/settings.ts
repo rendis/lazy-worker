@@ -1,10 +1,11 @@
+import "./settings.css";
 import {
   desktop, type ActivityAccessibility, type NotificationMode, type NotificationPermission, type Preferences, type SoundName, type Theme,
   type UpdateChannel,
 } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
-import { fadeText, setHidden } from "../ui/motion";
+import { fadeText, setHidden, swapPage } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 
 /** The settings of the page that this view saves. */
@@ -94,7 +95,7 @@ export function mountSettings(host: SettingsHost) {
       { id: "about", title: "settingsAbout", panel: element("settings-panel-about") },
     ],
   });
-  // Each tab is as wide as its words, and the pill follows the chosen one.
+  // Keep the bar on one line even with the pending dots.
   tabs.bar.toggleAttribute("data-fit", true);
   settingsPreferences.prepend(tabs.bar, tabs.panels);
 
@@ -102,6 +103,31 @@ export function mountSettings(host: SettingsHost) {
   function pending(id: SettingsSection, text: string): void {
     tabs.summary(id, text, text ? "pending" : false);
   }
+
+  // Layout belongs to this viewer. A remote window must never change the other device's preferences.
+  function layoutSwitch(id: "home-cover" | "wide-page"): void {
+    const input = element<HTMLInputElement>(id);
+    const key = `lazy-worker-${id}`;
+    const update = () => document.documentElement.toggleAttribute(`data-${id}`, input.checked);
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved !== null) input.checked = saved === "true";
+    } catch {
+      // Keep the default in a preview without storage.
+    }
+    update();
+    input.addEventListener("change", () => {
+      if (id === "wide-page") swapPage(update);
+      else update();
+      try {
+        localStorage.setItem(key, String(input.checked));
+      } catch {
+        // The change still applies for this window.
+      }
+    });
+  }
+  layoutSwitch("home-cover");
+  layoutSwitch("wide-page");
 
   /** How much of the desktop shows through the glass, in percent of tint: a choice of this viewer, kept where
       public/boot.js reads it before the first paint. The glass follows the slider as it moves. */

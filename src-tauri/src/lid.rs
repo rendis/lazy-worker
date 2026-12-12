@@ -66,7 +66,7 @@ impl Lid {
 
     pub fn status(&self) -> Status {
         Status {
-            supported: platform::SUPPORTED,
+            supported: platform::SUPPORTED && !cfg!(feature = "local-preview"),
             external: !self.managed && platform::sleep_disabled(),
             authorized: platform::authorized(),
         }
@@ -101,7 +101,7 @@ impl Lid {
     /// Brings the system switch in line with the mode. Call it on every clock tick.
     /// Returns false when the switch had to change and macOS refused.
     pub fn reconcile(&mut self, mode: LidMode, caffeinate_active: bool) -> bool {
-        if !platform::SUPPORTED {
+        if !platform::SUPPORTED || cfg!(feature = "local-preview") {
             return true;
         }
         if mode == LidMode::Charger && caffeinate_active {

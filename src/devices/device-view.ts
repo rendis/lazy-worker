@@ -18,12 +18,16 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
   let requested = 0;
   let shownLanguage: Language | undefined;
 
-  // An open window takes Escape first (src/windows.ts). Then Escape drops what waits for a second click.
+  // A window, a search or an inline confirmation consumes Escape before it returns to the list.
   document.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
     if (ctx.confirming) {
       ctx.confirming = undefined;
       render();
+    } else if (event.target instanceof Element && ctx.detailHost.contains(event.target)
+      && !event.target.closest("input, textarea, select, [aria-expanded=true], [role=menu]")) {
+      event.preventDefault();
+      ctx.closeDetail();
     }
   });
 

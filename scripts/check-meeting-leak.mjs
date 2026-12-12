@@ -47,7 +47,7 @@ const STORAGE_USES = {
   "meetings/meeting-library.ts": 2, // folder ids, fold state, sort key, side column open and its width (a number)
   "meetings/meeting-document.ts": 2, // the width of the transcript panel, a number (read and write)
   "meetings/meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
-  "meetings/meeting-view.ts": 4, // the split between the columns (a number) and whether the name hint was seen ("1")
+  "meetings/meeting-view.ts": 2, // whether the name hint was seen ("1")
   "meetings/meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
   "meetings/meetings.ts": 2, // whether Advanced of Summaries is open (a fold id and a flag)
 };
@@ -56,9 +56,11 @@ const STORAGE_API = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|c
 function checkStorageUses() {
   const problems = [];
   const src = join(root, "src");
-  const names = [...readdirSync(join(src, "meetings")).map(name => `meetings/${name}`), ...readdirSync(join(src, "bridge")).map(name => `bridge/${name}`)];
+  const names = ["app/navigation.ts", "home/home.ts", "bridge/preview/meetings.ts",
+    ...readdirSync(join(src, "meetings")).filter(name => name.endsWith(".ts")).map(name => `meetings/${name}`),
+    ...readdirSync(join(src, "bridge")).filter(name => /^meeting[-\w]*\.ts$/.test(name)).map(name => `bridge/${name}`)];
   for (const name of names) {
-    if (!/^(meetings\/[\w.-]+|bridge\/meeting[-\w]*)\.ts$/.test(name) || name.endsWith(".test.ts")) continue;
+    if (name.endsWith(".test.ts")) continue;
     const text = readFileSync(join(src, name), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
     const uses = [...text.matchAll(STORAGE_API)].map(match => match[0]);
     const allowed = STORAGE_USES[name] ?? 0;
@@ -113,21 +115,63 @@ async function drive(browserType, base, profile, marker, { control }) {
   await page.goto(`${base}/floating.html?preview&lang=es&names`);
   // The sample meeting says its first lines in the first seconds.
   await page.waitForFunction(m => document.body.textContent.includes(m), marker, { timeout: 20000 });
-  const buttons = page.locator(".float-button");
   await page.hover(".float");
   // A person: mark a line (from the button that its hover shows), pause, resume, change the view and the size, and stop.
-  await page.locator("[data-segment]").first().hover();
+  // The preview marker appears in provisional text too. A line can only be marked after it has a stable id.
+  const line = page.locator('.turn-line[data-segment]:not([data-layer="partial"])').first();
+  await line.hover();
   await page.locator(".turn-mark-button").first().click();
+  await page.locator(".turn-line[data-marked]").first().waitFor({ state: "visible" });
   await page.hover(".float-bar");
   await page.locator('.float-actions [data-tip-key="livePause"]').first().click();
-  await page.locator('.float-actions [data-tip-key="livePause"], .float-actions [data-tip-key="liveResume"]').first().click();
-  await page.locator('.float-modes [data-mode="summary"]').click();
-  await page.locator('.float-modes [data-mode="text"]').click();
-  await page.locator(".float-actions .float-button").last().click();
-  await page.waitForTimeout(500);
-  if (shots) {
-    mkdirSync(shots, { recursive: true });
-    await page.screenshot({ path: join(shots, "webkit-compact.png") });
+  await page.locator('.float-actions [data-tip-key="liveResume"]').click();
+  await page.getByRole("button", { name: "Ajustes de lectura" }).click();
+  await page.getByRole("button", { name: "Aumentar texto" }).click();
+  await page.getByText("110%", { exact: true }).waitFor();
+  const slider = page.getByRole("slider", { name: "Transparencia" });
+  await slider.press("ArrowRight");
+  await page.getByText("5%", { exact: true }).waitFor();
+  await slider.press("Home");
+  await page.getByRole("button", { name: "Restablecer tamaño del texto" }).click();
+  await page.getByRole("button", { name: "Ajustes de lectura" }).click();
+  let edited = false;
+  for (const pane of ["summary", "notes", "text", "notes", "text"]) {
+    await page.locator(`#float-tab-${pane}`).click();
+    await page.locator(`#float-pane-${pane}`).waitFor({ state: "visible" });
+    if (pane === "notes") {
+      const field = page.getByRole("textbox", { name: "Notas" });
+      await field.waitFor();
+      if (edited) {
+        await field.locator("mark", { hasText: marker }).waitFor();
+      } else {
+        await field.click();
+        await page.keyboard.insertText(marker);
+        await field.press("ControlOrMeta+a");
+        await page.getByRole("button", { name: "Resaltar" }).click();
+        await field.locator("mark", { hasText: marker }).waitFor();
+        edited = true;
+      }
+    }
+  }
+  await page.locator('[data-tip-key="floatSideBySide"]').click();
+  await page.locator("#float-pane-summary").waitFor({ state: "visible" });
+  // The narrowest native shapes must still let the person pause, stop, and get back to the expanded view.
+  for (const [size, width, height] of [["compact", 280, 220], ["expanded", 660, 420], ["compact", 280, 220], ["minimal", 150, 40], ["expanded", 660, 420]]) {
+    await page.locator(`.float-actions [data-next="${size}"]`).click();
+    await page.locator(`.float[data-size="${size}"] .float-body:not([data-swapping])`).waitFor({ state: "attached" });
+    await page.setViewportSize({ width, height });
+    const resize = size === "expanded" ? ["liveSizeCompact"] : size === "compact" ? ["floatExpand", "floatMinimize"] : ["floatExpand"];
+    for (const control of ["livePause", "liveStopTip", ...resize]) {
+      const button = page.locator(`.float-actions [data-tip-key^="${control}"]`);
+      const rect = await button.boundingBox();
+      if (!rect || rect.x < 0 || rect.y < 0 || rect.x + rect.width > width || rect.y + rect.height > height) {
+        throw new Error(`${control} is not fully visible in ${size} at ${width}×${height}.`);
+      }
+    }
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `webkit-${size}.png`) });
+    }
   }
   await page.locator('.float-actions .float-stop').first().click();
   await page.waitForTimeout(2600);
@@ -140,7 +184,6 @@ async function drive(browserType, base, profile, marker, { control }) {
     cookie: document.cookie,
   }));
   if (control) await page.evaluate(m => localStorage.setItem("control", m), marker);
-  void buttons;
   await context.close();
   return { visible, storage };
 }

@@ -9,6 +9,11 @@ pub(super) async fn run(
     controller: &Controller,
 ) -> Result<Value, &'static str> {
     let locked = |code: &'static str| controller.lock().map_err(move |_| code);
+    if cfg!(feature = "local-preview")
+        && matches!(request, Request::EnableRemoteAccess | Request::DisableRemoteAccess | Request::EnableScreenSharing)
+    {
+        return Err("previewControlDisabled");
+    }
     match request {
         Request::GetSession => {
             #[cfg(unix)]

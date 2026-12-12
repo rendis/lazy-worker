@@ -1,6 +1,7 @@
 //! Meetings: the floating window, the pages around a meeting, and the requests of `meetings::run`.
 
 use super::*;
+use tauri::Emitter;
 
 pub(super) async fn run(
     request: Request,
@@ -10,7 +11,23 @@ pub(super) async fn run(
 ) -> Result<Value, &'static str> {
     match request {
         Request::GetMeetingLive => meetings::floating::live(app, controller),
-        Request::SetMeetingWindow { mode, size } => json(meetings::floating::set_layout(app, mode, size)),
+        Request::SetMeetingWindow { mode, size } => json(meetings::floating::set_layout(app, meetings::floating::LABEL, mode, size)),
+        Request::PreviewMeetingWindow => meetings::floating::preview(app).await.map(|()| Value::Null),
+        Request::EditFloatingNotes { editing } => meetings::floating::edit_notes(app, meetings::floating::LABEL, editing).await.map(|()| Value::Null),
+        Request::SetFloatingOpacity { opacity } => meetings::floating::set_opacity(app, meetings::floating::LABEL, opacity).await.map(|()| Value::Null),
+        Request::SaveFloatingNotes { id, base, notes } => {
+            if !meetings::floating::accepts_notes(app, &id) {
+                return Err("notPermitted");
+            }
+            let change = meetings::model::Change { notes: Some(notes.clone()), expected_notes: Some(base.clone()), ..Default::default() };
+            change.validate()?;
+            let result = meetings::run(Request::UpdateMeeting { id: id.clone(), change }, controller, false);
+            // Only the main window receives the local edit. Keep failed writes in its recovery queue too.
+            let _ = app.emit_to("main", "meeting-floating-notes", serde_json::json!({
+                "id": id, "notes": notes, "base": base, "error": result.as_ref().err(),
+            }));
+            result
+        }
         Request::ShowMeetingWindow => {
             meetings::floating::show(app);
             Ok(Value::Null)
@@ -47,7 +64,10 @@ pub(super) async fn run(
         }
         request @ (Request::GetMeetingsState
         | Request::OpenMeetingAudioSettings
-        | Request::StartMeetingRecording
+        | Request::GetMeetingSources
+        | Request::RetryMeetingTranscription { .. }
+        | Request::CreateMeetingNotes
+        | Request::StartMeetingRecording { .. }
         | Request::StopMeetingRecording
         | Request::PauseMeetingRecording { .. }
         | Request::AnswerMeetingPrompt { .. }
@@ -91,6 +111,7 @@ pub(super) async fn run(
         | Request::DeleteMyMeetingVoice
         | Request::GetMeetingGlossary
         | Request::SaveMeetingGlossary { .. }
+        | Request::AssignMeetingSpeaker { .. }
         | Request::NameMeetingSpeaker { .. }
         | Request::RejectMeetingName { .. }) => {
             // The unlock asks for Touch ID or the password. The prompt takes the focus, and the system gives it to

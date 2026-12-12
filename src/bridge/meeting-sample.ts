@@ -1,5 +1,5 @@
-/** A sample meeting for the browser preview of the floating window and the live view. The app never reads this. */
-import type { FormattedLine, LiveItem, LiveSegment, LiveSummary } from "./meeting-live";
+/** Sample speech for browser previews and the floating window test. No recorded content. */
+import type { FormattedLine, LiveItem, LiveSegment, LiveSummary, LiveVoices } from "./meeting-types";
 
 /** A line and the second of the meeting at which it arrives. `you` is the microphone, `v1` and the rest are voices. */
 const script: { at: number; speaker: string | null; text: string }[] = [
@@ -67,5 +67,11 @@ export function sampleSummary(seconds: number): LiveSummary | null {
   return summary;
 }
 
-/** The names that S7 will give voices. The preview shows them with `?names`. */
-export const sampleNames: ReadonlyMap<string, string> = new Map([["v1", "Carlos Vega"], ["v2", "Laura Méndez"], ["v3", "Pedro Ruiz"]]);
+/** The demo and `?names` start named. Otherwise a compatible call may suggest a name from its window. */
+export function sampleVoices(named: boolean, suggest: boolean): LiveVoices {
+  return {
+    names: named ? { v1: "Carlos Vega", v2: "Laura Méndez", v3: "Pedro Ruiz" } : {},
+    proposals: !named && suggest ? { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } : {},
+    known: [], merged: {},
+  };
+}

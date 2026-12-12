@@ -2,7 +2,7 @@ import { mountDisclosure, icon, h } from "../ui/dom";
 import { desktop, type ProxySettings } from "../bridge/desktop";
 import { messages } from "../i18n/messages";
 import { mountStatus } from "../app/modules";
-import { flowText, only, setHidden } from "../ui/motion";
+import { only, setHidden } from "../ui/motion";
 import { sessionTimer } from "../ui/session-timer";
 import { tabset } from "../ui/tabs";
 import { infoTip, powerButton, statusLabel } from "../ui/ui";
@@ -19,7 +19,7 @@ import { installed } from "./proxy-rules";
 import { mountShare } from "./proxy-share";
 import "./proxy.css";
 
-// The page of AI: Open my apps and Share, and the windows over them. This file builds the page and keeps the app window
+// The page of AI: Open my apps, Share and Providers, and the windows over them. This file builds the page and keeps the app window
 // and the route window; each other part of the view mounts through the context it gets from `mountProxy`.
 
 /** How often the open view asks which desktop apps run, so Open follows an app that quits. */
@@ -90,28 +90,30 @@ export function mountProxy(host: Host) {
   };
   const s = state;
   const roleHost = element("proxy-role-host");
-  const description = view.querySelector<HTMLElement>(".module-description")!;
-  // Each tab says in one line what it is for, in the header, so no second line sits beside the tabs.
-  description.removeAttribute("data-text");
   const serverPanel = element("proxy-server");
   const serverSettings = element("proxy-server-settings");
   const clientPanel = element("proxy-client");
-  // The role is a saved setting: a tab asks for it, and `render` shows the panel of the saved one.
+  const providerPanel = element("proxy-providers");
+  // Remote windows cannot change the saved role. Keep the providers visible within Share in that case.
+  if (desktop.remote) serverPanel.append(providerPanel);
+  // Share and Providers are two views of the same saved role. Never send a third role to a paired device.
   const roles = tabset({
-    id: "proxy-role", label: ctx.host.translate("proxyRole"), labelKey: "proxyRole", translate: ctx.host.translate, natural: true, className: "icon-segments",
+    id: "proxy-role", label: ctx.host.translate("proxyRole"), labelKey: "proxyRole", translate: ctx.host.translate, natural: true,
     summaries: true,
     tabs: [
-      // By intent: opening one's apps comes first, sharing with the other devices second.
-      { id: "client", title: "roleClient", icon: "play", panel: clientPanel },
-      { id: "server", title: "roleServer", icon: "share-2", panel: serverPanel },
+      { id: "client", title: "roleClient", panel: clientPanel },
+      { id: "server", title: "tabShare", panel: serverPanel },
+      ...(desktop.remote ? [] : [{ id: "providers", title: "aiProvidersTab" as const, panel: providerPanel }]),
     ],
-    onSelect: role => {
-      if (role !== s.settings?.role) ctx.host.update(current => ({ ...current, role: role as ProxySettings["role"] }));
+    onSelect: tab => {
+      const role = tab === "client" ? "client" : "server";
+      if (role !== s.settings?.role) ctx.host.update(current => ({ ...current, role }));
     },
   });
+  roles.bar.toggleAttribute("data-fit", true);
   roleHost.append(roles.bar);
   roleHost.after(roles.panels);
-  const share = mountShare(ctx);
+  const share = mountShare(ctx, () => roles.select("providers"));
   const port = element<HTMLInputElement>("proxy-port");
   // The port is a technical choice, so it waits under Advanced. A window opened again starts folded.
   const advanced = mountDisclosure(element<HTMLButtonElement>("proxy-advanced-toggle"), element("proxy-advanced"));
@@ -246,9 +248,10 @@ export function mountProxy(host: Host) {
 
   function renderLists(): void {
     if (!s.settings) return;
-    // The dot of Apps de IA in the sidebar leads here: Share carries it while something there is on.
-    const sharing = s.running || ctx.providers.anyOn();
+    const serving = ctx.providers.anyOn();
+    const sharing = s.running || (!!desktop.remote && serving);
     roles.summary("server", sharing ? ctx.host.translate("somethingOn") : "", sharing);
+    roles.summary("providers", serving ? ctx.host.translate("somethingOn") : "", serving);
     share.render();
     clients.render();
     renderModal();
@@ -269,8 +272,8 @@ export function mountProxy(host: Host) {
   passthroughOpen.addEventListener("click", () => setModal({ kind: "server" }, passthroughOpen));
   // The server's row in Inicio leads to the server, whatever role was showing last.
   serverCard.addEventListener("click", event => {
-    if (!(event.target as Element).closest(".home-tool-link") || s.settings?.role === "server" || s.locked) return;
-    ctx.host.update(current => ({ ...current, role: "server" }));
+    if (!(event.target as Element).closest(".home-tool-link") || s.locked) return;
+    roles.select("server");
   });
   refreshEnvironment(ctx);
 
@@ -282,7 +285,7 @@ export function mountProxy(host: Host) {
       s.enabled = isEnabled;
       s.locked = ctx.host.lockTip?.();
       view.dataset.role = current.role;
-      roles.select(current.role);
+      if (current.role === "client" || roles.selected() !== "providers") roles.select(current.role);
       roles.disable(!s.enabled || s.locked !== undefined);
       roles.retranslate();
       share.providerAdd.lastElementChild!.textContent = ctx.host.translate("providerAddButton");
@@ -293,8 +296,6 @@ export function mountProxy(host: Host) {
       lock(ctx, share.providerAddTip);
       share.providerAdd.disabled = !s.enabled || s.locked !== undefined;
       serverSettings.toggleAttribute("data-locked", s.locked !== undefined);
-      const about = ctx.host.translate(current.role === "server" ? "roleServerCaption" : "roleClientCaption");
-      if (description.textContent !== about) flowText(description, about);
       add.name.placeholder = ctx.host.translate("proxyName");
       add.command.placeholder = ctx.host.translate("proxyCommand");
       for (const field of [port, add.button]) field.disabled = !s.enabled || s.locked !== undefined;

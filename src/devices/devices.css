@@ -1,48 +1,43 @@
-/* The Devices view is a workspace like Meetings (`data-view-wide`): a column of cards, one for this device and one for each
-   device it controls, and beside it the pane of the selected device. Both take the width and the height of `<main>`, so
-   the view ends on the bottom edge of the sidebar. A card is one layer of glass; inside the pane, rows are parted by
-   hairlines and no box sits in another. */
-/* The two ways into pairing sit side by side, each with its tip. */
+/* The two pairing actions stay available from the list and from this device's Access tab. */
 .devices-actions { display: flex; gap: 8px; }
-
+[data-module-view="devices"] .module-header > .module-actions { grid-column: 1 / -1; justify-self: start; }
 .device-list {
   --catalog-power-size: 34px;
   --scroll-end: 18px;
-  display: grid;
-  grid-template-columns: clamp(270px, 34%, 400px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  gap: var(--space-m, 16px);
-  min-height: 0;
+  min-width: 0;
 }
-
-/* --- The column of cards ------------------------------------------------------------------------------------------- */
-.device-master { container: device-master / inline-size; display: grid; align-content: start; gap: 6px; min-height: 0; padding: 2px 2px var(--scroll-end); overflow: hidden auto; }
-.device-self, .device-group { display: grid; }
+.device-master, .device-detail { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.device-master[hidden], .device-detail[hidden] { display: none; }
+.device-self, .device-group { display: grid; grid-template-columns: minmax(0, 1fr); }
 .device-group[data-empty] { display: none; }
-.device-section { display: flex; align-items: baseline; gap: 10px; margin: 18px 2px 6px; }
-.device-section h2 { color: var(--text); font-size: 15px; font-weight: 700; letter-spacing: -.005em; }
-.device-none { margin: 0 2px; }
+.device-section { display: flex; align-items: baseline; gap: 10px; margin: 28px 0 8px; }
+.device-section h2 { color: var(--text); font-size: 19px; font-weight: 620; letter-spacing: -.025em; }
+.device-none { margin: 8px 0; }
 .device-none[hidden] { display: none; }
-/* A card is the head of its device. The space between cards is a padding of the row that folds with it. */
-.device { padding-bottom: 10px; }
-.device-group > .collapse:last-child .device, .device-self .device { padding-bottom: 0; }
 .device-head {
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 13px;
-  min-height: 66px;
-  padding: 12px 14px;
-  border: 1px solid var(--glass-edge);
-  border-radius: var(--radius-xl);
-  background: var(--paper), var(--glass);
-  box-shadow: inset 0 1px 0 var(--light-edge);
-  transition: border-color var(--selection-duration) ease, box-shadow var(--selection-duration) ease, background-color var(--selection-duration) ease;
+  min-height: 68px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+  transition: background-color var(--motion-fast) ease;
 }
-.device-head:not([data-open], [data-locked]):hover { border-color: var(--line); }
-/* The selected card is marked by a ring of ink, as the selection of the sidebar. */
-.device-head[data-open] { border-color: var(--choice); box-shadow: inset 0 0 0 1px var(--choice); }
+.device-head:has(> .device-toggle:enabled):hover { background: var(--track); }
+.device-head:has(> .device-toggle:enabled)::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid var(--secondary);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  margin-inline: 4px 8px;
+}
+.device-head:has(> .device-toggle:enabled):has(.device-card-end:not(:empty)) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
 /* The toggle covers the card. The card's own buttons sit above it. */
 .device-toggle { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
 .device-toggle:focus-visible { --focus-offset: -3px; }
@@ -51,15 +46,11 @@
 .device-head .tip:is(:hover, :focus-visible, :has(:focus-visible)) { z-index: 3; }
 /* A question on a card takes the card's width, and its words wrap. */
 .device-head > .confirm-inline { grid-column: 1 / -1; margin: 6px 0 0; }
-/* The tile of a device is its kind as an icon, on a tint of its own. */
-.device-tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; --tile: #6f62a8; background: rgba(111, 98, 168, .16); color: var(--tile); }
-.device-tile[data-kind="desktop"] { --tile: #3b7ab0; background: rgba(59, 122, 176, .16); }
-:root[data-theme="dark"] .device-tile { --tile: #b4a8ec; background: rgba(180, 168, 236, .16); }
-:root[data-theme="dark"] .device-tile[data-kind="desktop"] { --tile: #8dc0ea; background: rgba(141, 192, 234, .16); }
+.device-tile { display: grid; place-items: center; color: var(--secondary); }
 .device-kind.lucide { flex: none; width: 20px; height: 20px; }
 .device-name { display: grid; gap: 2px; min-width: 0; font-size: 15px; }
 .device-name > .name-tip { justify-self: start; max-width: 100%; cursor: pointer; }
-.device-name strong, .pane-title strong { font-weight: 700; }
+.device-name strong { font-weight: 480; }
 .device-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; max-width: 100%; }
 .device-line > .name-tip { flex: 0 1 auto; cursor: pointer; }
 .device-sub { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--secondary); font-size: 13px; font-weight: 500; }
@@ -99,13 +90,7 @@
   font-variant-numeric: tabular-nums;
 }
 .device-unread[hidden] { display: none; }
-/* The count sits on the corner of the tile, so it takes no room from the name. */
-.device-head .device-unread { position: absolute; top: 7px; left: 41px; z-index: 2; box-shadow: 0 0 0 2px var(--panel); }
-/* In a narrow column, Open keeps its icon and its tip, so the name has room. */
-@container device-master (max-width: 330px) {
-  .device-open > span { display: none; }
-  .device-open { padding-inline: 8px; }
-}
+.device-head .device-unread { position: relative; z-index: 2; }
 .device-state {
   display: inline-flex;
   align-items: center;
@@ -119,7 +104,7 @@
 .device-head[data-locked] .device-state { align-items: flex-start; min-width: 0; white-space: normal; }
 .device-head[data-locked] .device-state::before { flex: none; margin-block-start: 6px; }
 .device-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
-.device-state[data-on] { color: var(--text); }
+.device-state[data-on] { color: var(--secondary); }
 .device-state[data-on]::before { background: var(--online); opacity: 1; }
 /* A device that is there but does not let this one in: it removed this one, or its remote access is off. */
 .device-state[data-warning] { color: var(--pending-color); }
@@ -132,44 +117,46 @@
 /* Its info sits near the end of the card, so its tip opens inward. */
 .device[data-leaving] .option-info[data-tip]::after { left: auto; right: -4px; }
 /* A device that refuses this one has no pane to select: no hover, a dim tile and name, and only its own buttons work. */
-.device-head[data-locked]:hover { background: var(--paper), var(--glass); }
 .device-head > .device-tile, .device-name strong { transition: opacity var(--motion-fast) ease; }
 .device-head[data-locked] > .device-tile, .device-head[data-locked] .device-name strong { opacity: .5; }
 .device-head[data-locked] .device-toggle { cursor: default; }
 
 /* --- The pane of the selected device ------------------------------------------------------------------------------- */
-/* One glass pane. The panes of all devices stand in the same place, and the selected one fades in over the other. */
-.device-detail {
-  position: relative;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  min-height: 0;
-  border: 1px solid var(--glass-edge);
-  border-radius: var(--radius-xl);
-  background: var(--paper), var(--glass);
-  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
+.device-detail > button {
+  grid-area: 1 / 1;
+  justify-self: end;
+  align-self: start;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  color: var(--secondary);
+  font-weight: 480;
+  text-decoration: none;
 }
+.device-detail > button .lucide { width: 15px; height: 15px; }
+.device-detail > button:hover { color: var(--text); background: var(--track); }
 .device-pane {
   grid-area: 1 / 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity var(--selection-duration) ease, visibility 0s linear var(--selection-duration);
 }
-.device-pane[data-open] { opacity: 1; visibility: visible; transition-delay: 0s; }
-.pane-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 64px; padding: 12px 18px 8px; }
-.pane-title { display: grid; flex: 1; gap: 2px; min-width: 0; }
-.pane-title .name-tip > strong { font-size: 18px; letter-spacing: -.01em; }
-.pane-title .device-line > .name-tip > strong { font-size: 18px; }
+.device-pane:not([data-open], [data-outgoing]) { display: none; }
+.device-pane > .device-tile { align-self: start; color: var(--accent); }
+.device-pane > .device-tile .lucide { width: 39px; height: 39px; }
+.pane-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 64px; padding: 15px 0 22px; }
+.pane-title { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; gap: 8px; min-width: 0; }
+.pane-title .name-tip { max-width: 100%; }
+.pane-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The actions of the device sit in the header of its pane, at the end. */
 .device-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; }
 /* A question in the header takes a line of its own under the name, and its words wrap. */
 .pane-head > .confirm-inline { flex: 1 0 100%; margin: 0 0 4px; }
 
-.device-body { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 18px; }
+.device-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .section-summary { margin-inline-start: auto; color: var(--secondary); font-size: 13.5px; font-weight: 620; white-space: nowrap; }
 .device-offline { padding: 12px 2px; }
 .pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
@@ -177,29 +164,9 @@
 /* The tabs of a device are plain text over a hairline, with a line under the selected one: no capsule in a pane. The
    panel under them takes the height that is left and scrolls inside itself. */
 .device-tabs { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.device-tabs > .tab-segments {
-  --segment-inset: 0px;
-  --segment-gap: 0px;
-  display: flex;
-  flex: none;
-  width: 100%;
-  gap: 2px;
-  margin: 0 0 4px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: inset 0 -1px 0 var(--hairline);
-  overflow: auto hidden;
-  scrollbar-width: none;
-}
-.device-tabs > .tab-segments::-webkit-scrollbar { display: none; }
-.device-tabs > .tab-segments button { flex: none; padding-inline: 12px; border-radius: 0; color: var(--secondary); --focus-offset: -3px; }
-.device-tabs > .tab-segments button[aria-selected="true"] { color: var(--text); }
-.device-tabs > .tab-segments > .segment-indicator { inset: 0; }
-.device-tabs > .tab-segments > .segment-indicator::before { inset: auto auto 0 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--text); box-shadow: none; }
-.device-tabs > .tab-segments button[aria-selected="true"] .tab-summary[data-dot]::before { box-shadow: none; }
-.device-tabs .tab-panels { flex: 1; height: auto; min-height: 0; }
+.device-tabs > .tab-segments { overflow: auto hidden; scrollbar-width: none; }
+.device-tabs > .tab-segments button { --focus-offset: -3px; }
+.device-tabs .tab-panels { height: var(--tab-panel-height, 320px); }
 .device-tabs .tab-panel { height: 100%; }
 @container device-pane (max-width: 760px) {
   .device-tabs > .tab-segments button > .lucide { display: none; }
@@ -225,7 +192,7 @@
   border-bottom: 1px solid var(--hairline);
 }
 .device-row-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
-.device-row-text strong { font-size: 14.5px; }
+.device-row-text strong { font-size: 15px; font-weight: 480; }
 /* One line, always: the name, the level as a choice, the screen and what is granted for a time, then the mailbox and
    Remove. The name takes the room left. Without room for its least width, the row shows whole words or icons, never cut
    words: the chips show icons first, then the level too, where Custom keeps its count. Each button keeps its words in
@@ -262,6 +229,7 @@
 .action-description[hidden] { display: none; }
 .device-row > .lucide:last-child:not(.device-kind) { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 .device-row .tool-name { flex: 1; }
+.device-row .tool-name strong, .device-row .status, .device-sub .device-state { font-weight: 470; }
 .device-row .tool-name .tool-icon { flex: none; }
 .device-row .status { min-inline-size: 5.5rem; }
 .device-row .device-state { min-inline-size: 6rem; }
@@ -348,7 +316,8 @@
 .access-icon[data-kind="warn"] .lucide { color: var(--pending-color); }
 .access-icon[data-kind="ok"] .lucide { color: var(--online); }
 .access-note[data-warning] { color: var(--pending-color); }
-/* The one shape of every action button of the app: 32 px high, 9 px corners, 13.5 px words. A filled and an outlined
+.access-note[data-urgent], .access-note[data-urgent] .access-icon .lucide { color: var(--warning); }
+/* The one shape of every action button of the app: 32 px high, shared corners, 13.5 px words. A filled and an outlined
    one have the same box (a transparent border), so two actions side by side line up. */
 .access-action {
   display: inline-flex;
@@ -359,12 +328,12 @@
   height: 32px;
   padding: 0 13px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-m);
   background: var(--accent);
   color: var(--accent-ink);
   font: inherit;
   font-size: 13.5px;
-  font-weight: 660;
+  font-weight: 580;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -376,7 +345,8 @@
 .screen-allow { max-width: 100%; }
 .screen-allow-label { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .access-action[hidden], .device-end > [hidden] { display: none; }
-.access-action[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
+.access-action[data-attention] { --attention: var(--pending-border); animation: attention-ring 1.8s ease-out infinite; }
+.access-action[data-attention][data-urgent] { --attention: var(--warning-border); }
 @media (prefers-reduced-motion: reduce) {
   .access-action[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }

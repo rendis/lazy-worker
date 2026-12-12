@@ -3,18 +3,25 @@ import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings } from "../bridge/desktop";
 import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText, tipped } from "../ui/dom";
-import { actionButton, confirmInline, iconButton, segments as segmentsGroup, suggestionBar } from "../ui/ui";
+import { actionButton, confirmInline, iconButton, notice, segments as segmentsGroup, suggestionBar } from "../ui/ui";
 import {
-  assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
+  assemble, disassemble, fromSummary, sectionEditor, SECTIONS, type Section, type SectionEditor,
 } from "./meeting-editor";
 import { createBridge } from "./meeting-bridge";
-import { clock, LiveModel, markedIds, meetingTitle, originalToggle, progressOf, speakerColor, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
+import { clock, LiveModel, markedIds, meetingTitle, originalToggle, progressOf, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
+import { meetingParticipants } from "./meeting-participants";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
 import { moreMenu, mountPopover, type MenuChoice } from "../ui/menus";
 import type { Language, Message } from "../i18n/messages";
 import { formatMeetingDate, formatMeetingLength } from "../ui/time";
 import { setHidden, swap } from "../ui/motion";
+import { tabset } from "../ui/tabs";
+import { afterReveal, conceal } from "./meeting-navigation";
+import { isMeetingFavorite, onMeetingFavoritesChanged, toggleMeetingFavorite } from "../bridge/meeting-favorites";
+import coverImage from "../assets/mountains.jpg";
+
+export type MeetingDocumentTab = "summary" | "notes" | "transcript";
 
 /**
  * A past meeting as a document (storytelling section 7, mockup 02): an editable title and properties, the summary as rich
@@ -36,6 +43,7 @@ type Host = {
   settings(): MeetingsSettings;
   /** "‹ Reuniones": back to the list the person came from. */
   back(): void;
+  backLabel(): Message;
   /** The properties changed, or the meeting is gone: the library reads its list again. */
   changed(): void;
   /** A meeting that no longer exists (deleted here) closes its document. */
@@ -45,12 +53,12 @@ type Host = {
 };
 
 const SAVE_DELAY = 1200;
-const SECTION_TITLES: Record<Section, Message> = { decisions: "docDecisions", questions: "docQuestions", keyPoints: "docKeyPoints" };
+const SECTION_TITLES: Record<Section, Message> = { decisions: "docAgreements", questions: "docOpenItems", keyPoints: "docKeyPoints" };
 /** How many cited lines a marker shows, and how long the summary is polled while it is written again. */
 const QUOTE_LINES = 3;
 /** A picture counts for a line that began up to this long before the picture was kept (a slide changes as it is spoken of). */
 const PICTURE_LAG_MS = 5000;
-const QUOTE_PICTURES = 2;
+
 /** How many thumbnails show under one item of the summary. */
 const ITEM_PICTURES = 3;
 /** The transcript panel: its width is the person's own choice at this viewer, kept in the browser's storage. */
@@ -86,7 +94,9 @@ export function mountMeetingDocument(host: Host) {
   let docDirty = false;
   let timer = 0;
   let chain: Promise<void> = Promise.resolve();
+  let saveEpoch = 0;
   let poll = 0;
+  let activeSource: { button: HTMLElement; scrollTop: number } | undefined;
   let polls = 0;
 
   // --- Saving ------------------------------------------------------------------------------------------------------
@@ -99,6 +109,7 @@ export function mountMeetingDocument(host: Host) {
   }
 
   function queue(change: MeetingChange): void {
+    if (!meeting) return;
     Object.assign(pending, change);
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void flush(), SAVE_DELAY);
@@ -107,25 +118,26 @@ export function mountMeetingDocument(host: Host) {
   /** Saves what is queued. A failure puts the change back, so the next save sends it again. Resolves when it is done. */
   function flush(): Promise<void> {
     window.clearTimeout(timer);
-    if (!meeting || !editable) return chain;
-    const id = meeting.id;
-    if (docDirty) {
-      pending.summaryDoc = currentDoc();
-      docDirty = false;
-    }
-    const change = pending;
-    pending = {};
-    if (Object.keys(change).length === 0) return chain;
+    const id = meeting?.id;
+    if (id === undefined || !editable) return chain;
+    const epoch = saveEpoch;
     chain = chain.then(async () => {
+      if (epoch !== saveEpoch || meeting?.id !== id) return;
+      if (docDirty) {
+        pending.summaryDoc = currentDoc();
+        docDirty = false;
+      }
+      const change = pending;
+      if (Object.keys(change).length === 0) return;
+      pending = {};
       try {
         await desktop.updateMeeting(id, change);
-        if (meeting?.id === id) {
-          if (change.summaryDoc !== undefined) meeting.edited = true;
-          if (change.tasks) meeting.edited = true;
-        }
+        if (epoch !== saveEpoch || meeting?.id !== id) return;
+        if (change.summaryDoc !== undefined || change.tasks) meeting.edited = true;
         host.changed();
       } catch (error) {
-        // Nothing is lost: the change goes back in front of what came after it.
+        if (epoch !== saveEpoch || meeting?.id !== id) return;
+        // The next write takes this patch and the newer edits together, in the order they were written.
         pending = { ...change, ...pending };
         if (change.summaryDoc !== undefined) docDirty = true;
         host.fail(error);
@@ -134,19 +146,60 @@ export function mountMeetingDocument(host: Host) {
     return chain;
   }
 
+  async function canLeave(): Promise<boolean> {
+    await flush();
+    return !docDirty && Object.keys(pending).length === 0;
+  }
+
   // --- The top line ------------------------------------------------------------------------------------------------
 
-  const back = h("button", { type: "button", class: "doc-back" }, icon("chevron-left"), bind(h("span"), "docBack"));
-  back.addEventListener("click", () => {
-    flush().then(() => host.back());
+  const backText = h("span");
+  const crumb = h("span", { class: "doc-crumb-title" });
+  const back = h("button", { type: "button", class: "doc-back" }, icon("audio-lines"), backText);
+  back.addEventListener("click", host.back);
+  const splitControl = iconButton({ icon: "panel-right", label: t("docSplitTranscript"), attributes: { "aria-pressed": "false" } });
+  const transcriptToggle = splitControl.button;
+  const coverControl = iconButton({ icon: "image", label: t("docAddCover"), attributes: { "aria-pressed": "false" } });
+  const favoriteControl = iconButton({ icon: "star", label: t("docAddFavorite"), class: "doc-favorite", attributes: { "aria-pressed": "false" } });
+  const copyControl = iconButton({ icon: "copy", label: t("docCopy") });
+  const privacy = h("span", { class: "doc-private" }, icon("lock-keyhole"), bind(h("span"), "docPrivate"));
+  const copyStatus = h("span", { class: "visually-hidden", role: "status" });
+  track(() => {
+    copyControl.setLabel(t("docCopy"));
+    splitControl.setLabel(t("docSplitTranscript"));
   });
-  const transcriptToggle = actionButton({ icon: "file-text", label: bind(h("span"), "docTranscript"), class: "doc-transcript-button", attributes: { "aria-pressed": "false" } });
+  copyControl.button.addEventListener("click", () => {
+    if (!meeting) return;
+    const id = meeting.id;
+    void canLeave().then(async saved => {
+      if (!saved) return;
+      await desktop.copyMeeting(id, host.language());
+      setText(copyStatus, t("docCopied"));
+    }).catch(host.fail);
+  });
+  favoriteControl.button.addEventListener("click", () => {
+    if (meeting) void toggleMeetingFavorite(meeting.id).catch(host.fail);
+  });
+  onMeetingFavoritesChanged(() => drawToolbar());
   // The document's own actions sit in the one More menu of the app; `choices` is read each time it opens.
   const failed = (error: unknown) => host.fail(error);
   const more = moreMenu({ label: t("docMenu"), fail: failed, choices: () => menuChoices(), refreshIcons: () => host.refreshIcons() });
   track(() => more.setLabel(t("docMenu")));
   const menuBox = more.root;
-  const top = h("div", { class: "doc-top" }, back, h("span", { class: "doc-top-end" }, transcriptToggle, editable && menuBox));
+  const top = h("div", { class: "doc-top" },
+    h("div", { class: "doc-crumb" }, back, h("span", { class: "doc-crumb-divider", "aria-hidden": "true" }, "/"), crumb),
+    h("div", { class: "doc-top-end" }, privacy, editable && coverControl.root, editable && favoriteControl.root,
+      editable && copyControl.root, splitControl.root, editable && menuBox, copyStatus));
+  const cover = h("div", { class: "doc-cover" }, h("img", { src: coverImage, alt: "" }));
+  const coverBox = collapse(cover);
+  coverControl.button.addEventListener("click", () => {
+    if (!meeting) return;
+    const visible = coverIsVisible();
+    meeting.cover = !visible;
+    queue({ cover: !visible });
+    drawToolbar();
+    void flush();
+  });
 
   // --- Title and properties ----------------------------------------------------------------------------------------
 
@@ -155,9 +208,12 @@ export function mountMeetingDocument(host: Host) {
     area.style.height = "auto";
     area.style.height = `${area.scrollHeight}px`;
   };
+  title.readOnly = !editable;
   title.addEventListener("input", () => {
     grow(title);
-    queue({ title: title.value.replace(/\s+/g, " ").trim() });
+    const name = title.value.replace(/\s+/g, " ").trim();
+    setText(crumb, name);
+    queue({ title: name });
   });
   title.addEventListener("keydown", event => {
     if (event.key === "Enter") {
@@ -194,7 +250,7 @@ export function mountMeetingDocument(host: Host) {
   });
   function showSuggestion(): void {
     const suggestion = editable ? meeting?.suggestedTitle ?? null : null;
-    if (suggestion) setText(suggestText, fill(t("liveTitleSuggested"), { title: suggestion }));
+    setText(suggestText, suggestion ? fill(t("liveTitleSuggested"), { title: suggestion }) : "");
     suggestBox.set(suggestion !== null);
   }
 
@@ -237,7 +293,7 @@ export function mountMeetingDocument(host: Host) {
     });
     input.addEventListener("blur", commit);
     function draw(): void {
-      list.replaceChildren(...items.map(word => {
+      list.replaceChildren(...items.map((word, index) => {
         const remove = h("button", { type: "button", class: "doc-token-x", "aria-label": `${t("docRemoveToken")}: ${word}` }, icon("x"));
         remove.addEventListener("click", () => {
           items = items.filter(other => other !== word);
@@ -245,13 +301,16 @@ export function mountMeetingDocument(host: Host) {
           changed(items);
         });
         setHidden(remove, !editable);
-        return h("span", { class: "doc-token" }, h("span", { class: "doc-token-text" }, `${prefix}${word}`), tipped(remove, `${t("docRemoveToken")}: ${word}`));
+        const initial = prefix ? undefined : h("span", {
+          class: "doc-person-initial", "aria-hidden": "true", "data-tone": String(index % 4),
+        }, Array.from(word.trim())[0]?.toLocaleUpperCase(host.language()) ?? "");
+        return h("span", { class: "doc-token", title: word }, initial, h("span", { class: "doc-token-text" }, `${prefix}${word}`), tipped(remove, `${t("docRemoveToken")}: ${word}`));
       }));
       host.refreshIcons();
     }
     const root = h("span", { class: "doc-tokens-box" }, list, addTip, input);
     for (const node of [add, addTip]) setHidden(node, !editable);
-    return { root, set(next: string[]) { items = [...next]; draw(); }, retranslate() { add.setAttribute("aria-label", t(addKey)); addTip.dataset.tip = t(addKey); input.setAttribute("aria-label", t(addKey)); } };
+    return { root, set(next: string[]) { input.value = ""; items = [...next]; draw(); }, retranslate() { add.setAttribute("aria-label", t(addKey)); addTip.dataset.tip = t(addKey); input.setAttribute("aria-label", t(addKey)); } };
   }
 
   const people = tokens("", "docAddPerson", items => {
@@ -299,17 +358,13 @@ export function mountMeetingDocument(host: Host) {
     void flush();
   }
 
-  /** The properties on one line under the title: when, who, where, and the tags. The words are text, whoever wrote them. */
   function drawMeta(): void {
-    if (!meeting) return;
-    const folder = meeting.folder ? host.folders().find(known => known.id === meeting!.folder)?.name : undefined;
-    const parts = [dateValue.textContent ?? "", meeting.people.join(", "), folder ?? "", meeting.tags.map(tag => `#${tag}`).join(" ")].filter(Boolean);
-    setText(metaText, parts.join(" · "));
+    if (meeting) properties.toggleAttribute("data-tags", meeting.tags.length > 0);
   }
 
   function showFolder(): void {
     const name = meeting?.folder ? host.folders().find(folder => folder.id === meeting!.folder)?.name : undefined;
-    setText(folderButton.querySelector<HTMLElement>(".doc-folder-name")!, name ?? t("docNoFolder"));
+    setText(folderButton.querySelector<HTMLElement>(".doc-folder-name")!, name ?? (meeting?.folder ? "…" : t("docNoFolder")));
     folderPanel.replaceChildren(...folderList(meeting?.folder ?? null, folder => {
       folderPopover.close();
       moveTo(folder);
@@ -319,29 +374,14 @@ export function mountMeetingDocument(host: Host) {
   }
 
   const property = (glyph: string, key: Message, value: HTMLElement) =>
-    h("div", { class: "doc-prop" }, h("span", { class: "doc-prop-label" }, icon(glyph), bind(h("span"), key)), value);
-  const properties = h("div", { class: "doc-props" },
-    property("calendar", "docDate", dateValue), property("users", "docPeople", people.root),
+    h("div", { class: "doc-prop", "data-property": key }, h("span", { class: "doc-prop-label" }, icon(glyph), bind(h("span"), key)), value);
+  const properties = h("div", { class: "doc-props", role: "group", "aria-label": t("docProperties") },
+    property("calendar-days", "docDate", dateValue), property("users-round", "docParticipants", people.root),
     property("folder", "docFolder", folderBox), property("tag", "docTags", tags.root));
-  // One inline line under the title says it all; pressing it opens the shared popover with the four rows to edit.
-  const metaText = h("span", { class: "doc-meta-text" });
-  const metaButton = h("button", { type: "button", class: "doc-meta-line" }, icon("calendar"), metaText, icon("pencil"));
-  const metaPanel = h("div", { class: "doc-meta-pop", role: "group", "aria-label": t("docProperties") }, properties);
-  const metaTip = tipped(metaButton, t("docProperties"));
-  metaTip.classList.add("doc-meta-tip");
-  track(() => {
-    metaButton.setAttribute("aria-label", t("docProperties"));
-    metaPanel.setAttribute("aria-label", t("docProperties"));
-    metaTip.dataset.tip = t("docProperties");
-  });
-  const metaBox = h("div", { class: "doc-meta" }, metaTip, metaPanel);
-  mountPopover(metaButton, metaPanel);
+  track(() => properties.setAttribute("aria-label", t("docProperties")));
 
   // --- The summary -------------------------------------------------------------------------------------------------
 
-  // The summary header: its title and "Regenerar resumen", which opens a small form under it (engine, model, effort).
-  const regenButton = actionButton({ icon: "refresh-cw", label: bind(h("span"), "docRegenerate"), class: "doc-regen-button" });
-  const summaryHead = h("div", { class: "doc-summary-head" }, bind(h("h2"), "docSummary"), regenButton);
   const engineSelect = h("select", { "aria-label": t("docRegenEngine") });
   const modelInput = h("input", { class: "doc-regen-model", type: "text", maxlength: "100", autocomplete: "off", spellcheck: "false", "aria-label": t("docRegenModel") });
   const effortGroup = segmentsGroup({
@@ -365,8 +405,13 @@ export function mountMeetingDocument(host: Host) {
   const regenFields = h("div", { class: "doc-regen-fields" },
     field("docRegenEngine", h("span", { class: "group-by-control" }, engineSelect, icon("chevron-down"))), modelField,
     h("div", { class: "doc-regen-field" }, bind(h("span", { class: "doc-regen-label" }), "docRegenEffort"), effortGroup));
-  const regenForm = collapse(h("div", { class: "doc-regen" }, regenFields, h("div", { class: "doc-regen-actions" }, regenRun), askBox.root));
-  const regenDisclosure = mountDisclosure(regenButton, regenForm.root);
+  const regenCancel = actionButton({ icon: "x", label: bind(h("span"), "cancel") });
+  const regenForm = collapse(h("div", { class: "doc-regen" }, bind(h("h2"), "docRegenerate"), regenFields,
+    h("div", { class: "doc-regen-actions" }, regenCancel, regenRun), askBox.root));
+  regenCancel.addEventListener("click", () => {
+    regenForm.set(false);
+    more.button.focus({ preventScroll: true });
+  });
   let engineOptions: EngineOption[] = [];
   let effort: Effort = "low";
 
@@ -401,15 +446,16 @@ export function mountMeetingDocument(host: Host) {
   });
   const tasksList = mountTasks({
     translate: t, refreshIcons: host.refreshIcons, editable,
-    strip: ids => strip(ids, ITEM_PICTURES),
+    source: (ids, unsourced) => source(ids, unsourced, ITEM_PICTURES),
     changed: next => {
       if (meeting) meeting.tasks = next;
       queue({ tasks: next });
     },
   });
-  const tasksSection = h("section", { class: "doc-section doc-section-tasks" }, bind(h("h2"), "docTasks"), tasksList.root);
+  const tasksSection = h("section", { class: "doc-section doc-section-tasks" },
+    h("div", { class: "doc-section-heading" }, bind(h("h2"), "docNextSteps"), tasksList.add), tasksList.root);
   // Decisiones, Pendientes, Preguntas abiertas, Puntos clave, as in the mockup.
-  const ordered = [summaryHead, regenForm.root, progress.root, status, sections[0], tasksSection, sections[1], sections[2]];
+  const ordered = [regenForm.root, progress.root, status, sections[0], tasksSection, sections[1], sections[2]];
 
   const notes = h("textarea", { class: "doc-notes", rows: "3", spellcheck: "true", "aria-labelledby": "doc-notes-title" });
   notes.addEventListener("input", () => {
@@ -419,10 +465,30 @@ export function mountMeetingDocument(host: Host) {
   notes.addEventListener("blur", () => void flush());
   notes.readOnly = !editable;
   track(() => { notes.placeholder = t("docNotesPlaceholder"); });
-  const notesSection = h("section", { class: "doc-section doc-section-notes" }, bind(h("h2", { id: "doc-notes-title" }), "docNotes"), notes);
-
-  // The top line (the way back, the transcript, the menu) is the first line of the document's own pane.
-  const article = h("article", { class: "doc" }, top, title, suggestBox.root, metaBox, ...ordered, notesSection);
+  const notesSection = h("section", { class: "doc-section doc-section-notes" }, bind(h("h2", { id: "doc-notes-title", class: "visually-hidden" }), "docNotes"), notes);
+  const summaryPanel = h("div", { class: "doc-tab-summary" }, ...ordered);
+  const notesPanel = h("div", { class: "doc-tab-notes" }, notesSection);
+  const transcriptPanel = h("div", { class: "doc-tab-transcript" });
+  const lossPanel = h("div", { class: "doc-loss", hidden: true });
+  const tabs = tabset({
+    id: host.remote ? "remote-acta" : "acta", className: "doc-tabs", label: t("docSections"), labelKey: "docSections", translate: t,
+    natural: true,
+    tabs: [
+      { id: "summary", title: "docSummary", icon: "align-left", panel: summaryPanel },
+      { id: "notes", title: "docMyNotes", icon: "square-pen", panel: notesPanel },
+      { id: "transcript", title: "docTranscript", icon: "audio-lines", panel: transcriptPanel },
+    ],
+    onSelect: id => {
+      summaryPanel.inert = id !== "summary";
+      notesPanel.inert = id !== "notes";
+      transcriptPanel.inert = id !== "transcript";
+      if (id === "transcript") dockTranscript();
+      else if (!layout.hasAttribute("data-panel")) panel.inert = true;
+    },
+  });
+  const tabBar = h("div", { class: "doc-tab-bar" }, tabs.bar);
+  const page = h("div", { class: "doc-page" }, title, suggestBox.root, properties, lossPanel, tabBar, tabs.panels);
+  const article = h("article", { class: "doc" }, coverBox.root, page);
   // The title and the notes grow with their text, and again when the width of the document changes (the transcript opens beside it).
   // It grows on the next frame: a change of height inside the callback would loop the observer.
   new ResizeObserver(() => requestAnimationFrame(() => {
@@ -436,7 +502,18 @@ export function mountMeetingDocument(host: Host) {
 
   const transcriptList = h("div", { class: "doc-transcript-list", role: "log", "aria-live": "off" });
   const transcriptEmpty = h("p", { class: "doc-transcript-empty setting-note", hidden: true });
-  const closeControl = iconButton({ icon: "x", label: t("close") });
+  const returnSource = h("button", { type: "button", class: "doc-source-return", hidden: true }, icon("arrow-left"), bind(h("span"), "docReturnSource"));
+  returnSource.addEventListener("click", () => {
+    const origin = activeSource;
+    activeSource = undefined;
+    setHidden(returnSource, true);
+    tabs.select("summary");
+    afterReveal(summaryPanel, () => {
+      article.scrollTop = origin?.scrollTop ?? 0;
+      origin?.button.focus({ preventScroll: true });
+    });
+  });
+  const closeControl = iconButton({ icon: "x", label: t("close"), class: "doc-close-transcript" });
   const panelClose = closeControl.button;
   const closeTip = closeControl.root;
   track(() => closeControl.setLabel(t("close")));
@@ -446,11 +523,18 @@ export function mountMeetingDocument(host: Host) {
   const expandTip = expandControl.root;
   const panel = h("aside", { class: "doc-transcript", "aria-labelledby": "doc-transcript-title", inert: true },
     h("div", { class: "doc-transcript-head" }, bind(h("h2", { id: "doc-transcript-title" }), "docTranscript"), h("span", { class: "doc-transcript-tools" }, expandTip, closeTip)),
-    h("div", { class: "doc-transcript-scroll" }, transcriptList, transcriptEmpty));
+    h("div", { class: "doc-transcript-scroll" }, returnSource, transcriptList, transcriptEmpty));
   const drawTranscript = transcriptDrawer(transcriptList);
   const viewer = pictureViewer({ translate: t });
 
+  function dockTranscript(): void {
+    setPanel(false);
+    transcriptPanel.append(panel);
+    panel.inert = false;
+  }
+
   function setPanel(open: boolean): void {
+    if (open && panel.parentElement !== layout) layout.append(panel);
     panel.toggleAttribute("data-open", open);
     panel.inert = !open;
     divider.inert = !open;
@@ -484,7 +568,6 @@ export function mountMeetingDocument(host: Host) {
     if (on === layout.hasAttribute("data-wide")) return;
     layout.toggleAttribute("data-wide", on);
     article.inert = on;
-    if (on) closeQuote();
     setAttribute(expand, "aria-pressed", String(on));
     drawExpandWords();
   }
@@ -494,8 +577,15 @@ export function mountMeetingDocument(host: Host) {
     expandTip.dataset.tip = words;
   }
   track(drawExpandWords);
-  transcriptToggle.addEventListener("click", () => setPanel(!panel.hasAttribute("data-open")));
-  panelClose.addEventListener("click", () => setPanel(false));
+  transcriptToggle.addEventListener("click", () => {
+    if (tabs.selected() === "transcript") tabs.select("summary");
+    setPanel(!panel.hasAttribute("data-open"));
+    if (panel.hasAttribute("data-open")) panelClose.focus({ preventScroll: true });
+  });
+  panelClose.addEventListener("click", () => {
+    setPanel(false);
+    transcriptToggle.focus({ preventScroll: true });
+  });
   expand.addEventListener("click", () => {
     autoWide = false;
     setWide(!layout.hasAttribute("data-wide"));
@@ -580,7 +670,17 @@ export function mountMeetingDocument(host: Host) {
     const names = now ? now.names : new Map(Object.entries(meeting.voices.names));
     const proposals = now ? now.proposals : new Map(Object.entries(meeting.voices.proposals));
     const pictures = now ? now.pictures : meeting.pictures;
-    drawTranscript(now ? now.turns : turnsOf(lines.values()), {
+    const turns = now ? now.turns : turnsOf(lines.values());
+    const id = meeting.id;
+    const applied = (next: MeetingDocument["voices"]) => {
+      if (meeting?.id !== id) return;
+      now?.voicesEvent({ kind: "voices", meeting: id, voices: next });
+      void refreshVoices().catch(failed);
+    };
+    participants?.draw(meeting.summaryOnly ? null : {
+      meeting: id, turns: now ? now.settledTurns : turns, voices: now ? now.voiceState : meeting.voices, applied,
+    });
+    drawTranscript(turns, {
       translate: t, names, proposals,
       marked: markedIds(lines.values(), now ? now.marks : meeting.marks, now ? now.marked : new Set(meeting.marked)),
       onMark: editable && !meeting.summaryOnly ? markLine : undefined,
@@ -589,9 +689,9 @@ export function mountMeetingDocument(host: Host) {
         const voice = turn.speaker;
         if (!voice || !meeting) return;
         voices.open(head, {
-          meeting: meeting.id, voice, label: speakerName(voice, t, names), name: names.get(voice) ?? null,
-          proposal: proposals.get(voice) ?? null, quotes: quotesOf(now ? now.settledTurns : turnsOf(lines.values()), voice),
-          applied: next => now ? now.voicesEvent({ kind: "voices", meeting: meeting!.id, voices: next }) : void refreshVoices().catch(failed),
+          meeting: meeting.id, voice, voiceState: now?.voiceState ?? meeting.voices, label: speakerName(voice, t, names), name: names.get(voice) ?? null,
+          proposal: proposals.get(voice) ?? null, quotes: quotesOf(now ? now.settledTurns : turns, voice),
+          applied,
         });
       } : undefined,
       pictures: pictures.length === 0 ? undefined : {
@@ -649,8 +749,10 @@ export function mountMeetingDocument(host: Host) {
   /** The names changed (a voice was named, or two became one): the lines, the people and the proposals are read again. */
   async function refreshVoices(): Promise<void> {
     if (!meeting) return;
-    await flush();
-    const next = await desktop.getMeeting(meeting.id);
+    const current = meeting;
+    if (!await canLeave() || meeting !== current) return;
+    const next = await desktop.getMeeting(current.id);
+    if (meeting !== current) return;
     meeting.voices = next.voices;
     meeting.segments = next.segments;
     meeting.people = next.people;
@@ -658,59 +760,55 @@ export function mountMeetingDocument(host: Host) {
     meeting.waiting = next.waiting;
     segments = new Map(next.segments.map(line => [line.id, line]));
     people.set(meeting.people);
+    drawSourceNames();
     drawSegments();
     host.changed();
   }
 
-  /** Opens the panel on the cited lines, marks them, and brings the first one into view. */
-  function showLines(ids: number[]): void {
-    setPanel(true);
+  /** Reveals a source in the transcript and keeps the place to return to from that tab. */
+  function showLines(ids: number[], from?: HTMLElement): void {
+    activeSource = from ? { button: from, scrollTop: article.scrollTop } : undefined;
+    setHidden(returnSource, !activeSource);
+    if (tabs.selected() !== "transcript") tabs.select("transcript");
+    else dockTranscript();
     transcriptList.querySelectorAll("[data-cited]").forEach(line => line.removeAttribute("data-cited"));
-    let first: Element | undefined;
-    for (const id of ids) {
-      const line = transcriptList.querySelector(`[data-segment="${id}"]`);
-      if (!line) continue;
-      line.setAttribute("data-cited", "");
-      first ??= line;
-    }
-    window.setTimeout(() => first?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), 60);
-  }
-
-  // --- The quote that a source marker shows -------------------------------------------------------------------------
-
-  const quote = h("div", { class: "doc-quote popover", role: "dialog", inert: true, "aria-label": t("docSourceLines") });
-  let quoteFor: Element | null = null;
-  let quoteTimer = 0;
-
-  function closeQuote(): void {
-    quote.removeAttribute("data-open");
-    quote.inert = true;
-    quoteFor = null;
-  }
-
-  function openQuote(marker: Element): void {
-    window.clearTimeout(quoteTimer);
-    if (quoteFor === marker) return;
-    quoteFor = marker;
-    const ids = marker.hasAttribute("data-unsourced") || sourcesOf(marker).length === 0 ? [] : sourcesOf(marker);
-    const found = ids.map(id => segments.get(id)).filter((line): line is LiveSegment => !!line).sort((a, b) => a.startMs - b.startMs);
-    const lines = found.slice(0, QUOTE_LINES).map(line => h("p", { class: "doc-quote-line" },
-      h("span", { class: "doc-quote-who", style: `--speaker: ${speakerColor(line.speaker)}` }, speakerName(line.speaker, t, new Map(Object.entries(meeting?.voices.names ?? {})))),
-      h("span", { class: "doc-quote-time" }, ` · ${clock(line.startMs / 1000)}`), " — ", line.text));
-    if (found.length === 0) lines.push(h("p", { class: "doc-quote-line doc-quote-none" }, t(meeting?.summaryOnly ? "docSourceGone" : "docUnsourced")));
-    const see = h("button", { type: "button", class: "doc-quote-link" }, t("docSeeInTranscript"));
-    see.addEventListener("click", () => {
-      closeQuote();
-      showLines(found.map(line => line.id));
+    const cited = ids.map(id => transcriptList.querySelector<HTMLElement>(`[data-segment="${id}"]`)).filter(line => line !== null);
+    for (const line of cited) line.setAttribute("data-cited", "");
+    afterReveal(transcriptPanel, () => {
+      const first = cited[0];
+      if (!first?.isConnected) {
+        transcriptPanel.tabIndex = -1;
+        transcriptPanel.focus({ preventScroll: true });
+        return;
+      }
+      first.tabIndex = -1;
+      first.focus({ preventScroll: true });
+      first.scrollIntoView({ block: "center" });
     });
-    const slot = thumbnails(picturesOf(found, QUOTE_PICTURES), "doc-quote-pictures", true);
-    quote.replaceChildren(...lines, found.length > 0 ? see : "", ...(slot ? [slot] : []));
-    const box = marker.getBoundingClientRect();
-    const frame = layout.getBoundingClientRect();
-    quote.style.top = `${box.bottom - frame.top + 6}px`;
-    quote.style.left = `${Math.max(8, Math.min(box.left - frame.left - 12, frame.width - 380))}px`;
-    quote.setAttribute("data-open", "");
-    quote.inert = false;
+  }
+
+  /** The evidence shown inline under the statement it supports. */
+  function source(ids: number[], unsourced: boolean, pictureLimit: number): HTMLElement | undefined {
+    if (ids.length === 0 && !unsourced) return;
+    const lines = [...new Set(ids)].flatMap(id => segments.get(id) ?? []).sort((a, b) => a.startMs - b.startMs);
+    const time = lines[0] ? clock(lines[0].startMs / 1000) : "";
+    const label = h("span", { "data-source-time": time });
+    setText(label, time ? `${t("docViewSource")} · ${time}` : t("docViewSource"));
+    const button = h("button", { type: "button", class: "doc-source-toggle" }, icon("quote"), label, icon("chevron-down"));
+    const names = new Map(Object.entries(meeting?.voices.names ?? {}));
+    const quotes = lines.slice(0, QUOTE_LINES).map(line => {
+      const name = speakerName(line.speaker, t, names);
+      return h("div", { class: "doc-source-line" },
+        h("div", { class: "doc-source-by" }, h("strong", { "data-source-line": String(line.id) }, name), h("span", {}, clock(line.startMs / 1000))),
+        h("p", {}, line.text));
+    });
+    if (quotes.length === 0) quotes.push(h("p", { class: "doc-source-line doc-quote-none" }, t(meeting?.summaryOnly ? "docSourceGone" : "docUnsourced")));
+    const jump = h("button", { type: "button", class: "doc-quote-link" }, bind(h("span"), "docSeeInTranscript"), icon("arrow-right"));
+    jump.addEventListener("click", () => showLines(lines.map(line => line.id), button));
+    const shots = thumbnails(picturesOf(lines, pictureLimit), "doc-quote-pictures", true);
+    const body = collapse(h("blockquote", { class: "doc-source-text" }, ...quotes, lines.length > 0 && jump, shots));
+    mountDisclosure(button, body.root);
+    return h("div", { class: "doc-source", contenteditable: "false" }, button, body.root);
   }
 
   /**
@@ -748,43 +846,60 @@ export function mountMeetingDocument(host: Host) {
     }));
   }
 
-  /** Under an item of the summary: the screens shared at the moments that it cites. */
-  function strip(ids: number[], limit: number): HTMLElement | undefined {
-    const lines = ids.map(id => segments.get(id)).filter((line): line is LiveSegment => !!line);
-    return thumbnails(picturesOf(lines, limit), "doc-item-pictures", false);
+  const layout = h("div", { class: "doc-layout" }, article, divider, panel);
+  const participants = editable ? meetingParticipants({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail, buttonLabelKey: "voiceParticipants" }, layout) : null;
+  if (participants) tabBar.append(participants.root);
+  const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
+  const root = h("div", { class: "doc-view", "data-cover": "auto", hidden: true }, layout);
+
+  function coverIsVisible(): boolean {
+    return meeting?.cover ?? layout.clientWidth >= 900;
   }
 
-  const holdQuote = () => window.clearTimeout(quoteTimer);
-  const leaveQuote = () => {
-    window.clearTimeout(quoteTimer);
-    quoteTimer = window.setTimeout(closeQuote, 220);
-  };
-  quote.addEventListener("pointerenter", holdQuote);
-  quote.addEventListener("pointerleave", leaveQuote);
-  article.addEventListener("pointerover", event => {
-    const marker = (event.target as Element).closest(".source-marker");
-    if (marker) openQuote(marker);
-  });
-  article.addEventListener("pointerout", event => {
-    if ((event.target as Element).closest(".source-marker")) leaveQuote();
-  });
-  article.addEventListener("click", event => {
-    const marker = (event.target as Element).closest(".source-marker");
-    if (marker) openQuote(marker);
-  });
-  document.addEventListener("pointerdown", event => {
-    if (quoteFor && !quote.contains(event.target as Node) && !(event.target as Element).closest?.(".source-marker")) closeQuote();
-  });
+  function drawToolbar(): void {
+    if (!meeting) return;
+    setText(backText, t(host.backLabel()));
+    setText(crumb, title.value || meetingTitle(meeting, t));
+    const favorite = isMeetingFavorite(meeting.id);
+    setAttribute(favoriteControl.button, "aria-pressed", String(favorite));
+    favoriteControl.setLabel(t(favorite ? "docRemoveFavorite" : "docAddFavorite"));
+    const showing = coverIsVisible();
+    root.dataset.cover = meeting.cover === undefined ? "auto" : String(meeting.cover);
+    setAttribute(coverControl.button, "aria-pressed", String(showing));
+    coverControl.setLabel(t(showing ? "docRemoveCover" : "docAddCover"));
+    coverBox.set(showing);
+  }
 
-  const layout = h("div", { class: "doc-layout" }, article, divider, panel, quote);
-  // The transcript may take the whole width (`--layout-width`), so the panel and the document grow and shrink in pixels.
   new ResizeObserver(() => {
     layout.style.setProperty("--layout-width", `${layout.clientWidth}px`);
     setWidth(panelWidth);
     fitPanel();
+    if (meeting && !root.hidden) drawToolbar();
   }).observe(layout);
-  const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
-  const root = h("div", { class: "doc-view", hidden: true }, layout);
+
+  function drawSourceNames(): void {
+    if (!meeting) return;
+    const names = new Map(Object.entries(meeting.voices.names));
+    for (const label of root.querySelectorAll<HTMLElement>("[data-source-line]")) {
+      const line = segments.get(Number(label.dataset.sourceLine));
+      if (line) setText(label, speakerName(line.speaker, t, names));
+    }
+  }
+
+  function drawLoss(): void {
+    const losses = meeting?.losses ?? [];
+    lossPanel.replaceChildren(...(losses.length > 0 ? [
+      notice({ icon: "triangle-alert", text: t("docLossWarning") }),
+      h("ul", {}, ...losses.map(loss => {
+        const reason = loss.reason as string;
+        const reasons: Record<string, Message> = {
+          capture: "docLossCapture", queue: "docLossQueue", model: "docLossModel", storage: "docLossStorage", interrupted: "docLossInterrupted",
+        };
+        return h("li", {}, `${clock(loss.startMs / 1000)}–${clock(loss.endMs / 1000)} · ${t(reasons[reason] ?? "docLossInterrupted")}`);
+      })),
+    ] : []));
+    setHidden(lossPanel, losses.length === 0);
+  }
 
   // --- The menu ----------------------------------------------------------------------------------------------------
 
@@ -796,36 +911,39 @@ export function mountMeetingDocument(host: Host) {
     if (!meeting) return [];
     const id = meeting.id;
     return [
+      ...(!meeting.summaryOnly && meeting.segments.length > 0 && poll === 0 ? [{
+        glyph: "refresh-cw", label: t("docRegenerate"), run: showRegen,
+      }] : []),
       {
-        glyph: "copy", label: t("docCopy"), done: { glyph: "check", label: t("docCopied") },
-        run: async () => {
-          await flush();
-          await desktop.copyMeeting(id, host.language());
+        glyph: "tag", label: t("docTags"),
+        run: () => {
+          properties.setAttribute("data-edit-tags", "");
+          tags.root.querySelector<HTMLButtonElement>(".doc-token-add")?.focus({ preventScroll: true });
         },
       },
       {
         glyph: "upload", label: t("docExport"), question: t("docExportAsk"),
         run: async () => {
-          await flush();
-          await desktop.exportMeeting(id, host.language());
+          if (await canLeave()) await desktop.exportMeeting(id, host.language());
         },
       },
       ...(meeting.summaryOnly ? [] : [{
         glyph: "scissors", label: t("docKeepSummary"), question: t("docKeepAsk"), danger: true, rule: true,
         run: async () => {
-          await flush();
+          const epoch = saveEpoch;
+          if (!await canLeave() || epoch !== saveEpoch) return;
           await desktop.keepOnlyMeetingSummary(id);
-          await reload();
+          if (epoch === saveEpoch) await reload();
           host.changed();
         },
       }]),
       {
         glyph: "trash-2", label: t("docDelete"), question: t("docDeleteAsk"), danger: true, rule: meeting.summaryOnly,
         run: async () => {
-          pending = {};
-          docDirty = false;
+          const epoch = saveEpoch;
+          if (!await canLeave() || epoch !== saveEpoch) return;
           await desktop.deleteMeeting(id);
-          host.gone();
+          if (epoch === saveEpoch) host.gone();
         },
       },
     ];
@@ -854,7 +972,7 @@ export function mountMeetingDocument(host: Host) {
       editors.set(section, sectionEditor(box, saved?.[section] ?? fromSummary(meeting.summary, section), editable, t(SECTION_TITLES[section]), () => {
         docDirty = true;
         queue({});
-      }, ids => strip(ids, ITEM_PICTURES)));
+      }, (ids, unsourced) => source(ids, unsourced, ITEM_PICTURES)));
     }
     host.refreshIcons();
   }
@@ -870,9 +988,7 @@ export function mountMeetingDocument(host: Host) {
     progress.set(writing);
     setHidden(makeSummary, writing || !editable || meeting.segments.length === 0 || line === undefined);
     const noRegen = !editable || meeting.summaryOnly || meeting.segments.length === 0;
-    setHidden(regenButton, noRegen);
-    regenButton.disabled = writing;
-    if (writing || noRegen) regenDisclosure.set(false);
+    if (writing || noRegen) regenForm.set(false);
   }
 
   /** The engines to choose from: this device, the plans that are signed in, and the provider servers. */
@@ -906,11 +1022,18 @@ export function mountMeetingDocument(host: Host) {
     modelInput.value = "";
     drawEngine();
   });
-  regenButton.addEventListener("click", () => {
+  async function showRegen(): Promise<void> {
+    tabs.select("summary");
     askBox.set(false);
+    regenRun.disabled = true;
+    regenForm.set(true);
+    await loadEngines();
     regenRun.disabled = false;
-    if (regenDisclosure.open) void loadEngines().catch(failed);
-  });
+    afterReveal(summaryPanel, () => {
+      engineSelect.focus({ preventScroll: true });
+      engineSelect.scrollIntoView({ block: "nearest" });
+    });
+  }
   regenRun.addEventListener("click", () => {
     // A summary that exists is replaced with its edits: the person confirms in place.
     askBox.set(true);
@@ -934,9 +1057,11 @@ export function mountMeetingDocument(host: Host) {
     const id = meeting.id;
     const option = engineOptions.find(known => known.key === engineSelect.value) ?? engineOptions[0];
     const model = modelInput.value.trim();
-    await flush();
-    regenDisclosure.set(false);
+    const epoch = saveEpoch;
+    if (!await canLeave() || epoch !== saveEpoch) return;
+    regenForm.set(false);
     if (meeting.summaryDoc || meeting.edited) await desktop.updateMeeting(id, { resetSummary: true });
+    if (epoch !== saveEpoch) return;
     await summarize({ engine: option.engine, ...(option.engine.kind !== "local" && model ? { model } : {}), effort }, true);
   }
 
@@ -955,19 +1080,22 @@ export function mountMeetingDocument(host: Host) {
 
   /** Shows what the vault holds of a meeting, with new editors for the summary. */
   function show(next: MeetingDocument): void {
+    const changedDocument = meeting?.id !== next.id;
     meeting = next;
     segments = new Map(next.segments.map(line => [line.id, line]));
-    if (title !== document.activeElement) {
+    if (changedDocument || title !== document.activeElement) {
       // A title that is still the recorder's shows as "Reunión de Zoom"; nothing is saved until the person types.
       title.value = meetingTitle(next, t);
       grow(title);
     }
-    if (notes !== document.activeElement) {
+    if (changedDocument || notes !== document.activeElement) {
       notes.value = next.notes;
       grow(notes);
     }
     showProperties();
     showSuggestion();
+    drawLoss();
+    drawToolbar();
     mountEditors();
     tasksList.set(next.tasks);
     drawSegments();
@@ -978,7 +1106,12 @@ export function mountMeetingDocument(host: Host) {
 
   async function reload(): Promise<void> {
     if (!meeting) return;
-    show(await desktop.getMeeting(meeting.id));
+    // A new document, a lock, or even a completed save during this read invalidates the snapshot.
+    const current = meeting;
+    if (!await canLeave() || meeting !== current) return;
+    const saved = chain;
+    const next = await desktop.getMeeting(current.id);
+    if (meeting === current && chain === saved && !docDirty && Object.keys(pending).length === 0) show(next);
   }
 
   /**
@@ -988,32 +1121,37 @@ export function mountMeetingDocument(host: Host) {
   async function summarize(again?: { engine: MeetingEngine; model?: string; effort: Effort }, afterReset = false): Promise<void> {
     if (!meeting) return;
     const id = meeting.id;
+    const epoch = saveEpoch;
     const before = meeting.summary?.updatedAt ?? 0;
     failedPass = false;
     drawProgress();
     if (again) await desktop.regenerateMeetingSummary(id, again);
     else await desktop.updateMeetingSummary(id);
+    if (epoch !== saveEpoch) return;
     window.clearInterval(poll);
     polls = 0;
-    poll = window.setInterval(async () => {
+    const interval = window.setInterval(async () => {
       polls += 1;
       try {
         const next = await desktop.getMeeting(id);
-        if (meeting?.id !== id) return stop();
+        if (poll !== interval || epoch !== saveEpoch) return;
         const done = !!next.summary && next.summary.updatedAt !== before && !next.summary.live;
         if (done || polls >= POLL_LIMIT) {
           stop();
-          if (!docDirty && Object.keys(pending).length === 0) show(next);
-          else showStatus();
+          await reload();
         }
-      } catch {
+      } catch (error) {
+        if (epoch !== saveEpoch) return;
         stop();
+        if (error === "meetingsLocked" || error === "vaultKeyMissing") host.fail(error);
       }
     }, POLL_MS);
+    poll = interval;
     // After a reset the model's summary shows at once, with the edits gone.
     if (afterReset) await reload();
     showStatus();
     function stop(): void {
+      if (poll !== interval) return;
       window.clearInterval(poll);
       poll = 0;
       showStatus();
@@ -1022,47 +1160,92 @@ export function mountMeetingDocument(host: Host) {
 
   const api = {
     root,
-    /** Opens a meeting. The one that was open saves first. */
-    async open(id: string): Promise<void> {
-      await flush();
+    top,
+    /** Opens a meeting after the library has saved the previous one. */
+    async open(id: string, tab: MeetingDocumentTab = "summary", current = () => true): Promise<void> {
+      root.inert = top.inert = true;
       window.clearInterval(poll);
       poll = 0;
-      closeQuote();
       setPanel(false);
       failedPass = false;
-      regenDisclosure.set(false);
+      regenForm.set(false);
       const next = await desktop.getMeeting(id);
+      if (!current()) return;
       setHidden(root, false);
+      root.inert = top.inert = false;
+      participants?.draw(null);
+      voices.close();
+      viewer.close();
+      saveEpoch += 1;
       pending = {};
       docDirty = false;
+      activeSource = undefined;
+      properties.removeAttribute("data-edit-tags");
+      setHidden(returnSource, true);
+      tabs.select(tab);
+      if (tab === "transcript") dockTranscript();
+      article.scrollTop = 0;
       show(next);
       void follow(id).catch(() => {});
     },
     /** Saves what is queued and drops the meeting from memory: the editors, the lines, and the summary. */
-    async close(): Promise<void> {
-      await flush();
+    async close(locked = false): Promise<boolean> {
+      const closing = saveEpoch;
+      if (locked) {
+        window.clearTimeout(timer);
+        pending = {};
+        docDirty = false;
+      } else if (!(await canLeave())) return false;
+      if (closing !== saveEpoch) return true;
+      root.inert = top.inert = true;
+      if (!locked) await conceal(root);
+      if (closing !== saveEpoch) return true;
+      saveEpoch += 1;
       window.clearInterval(poll);
       poll = 0;
-      closeQuote();
       stopLive();
       more.close();
+      more.root.querySelector(".more-menu-panel")?.replaceChildren();
       folderPopover.close();
+      participants?.draw(null);
+      voices.close();
+      voices.root.replaceChildren();
+      viewer.close();
       for (const editor of editors.values()) editor.destroy();
       editors = new Map();
       for (const box of sectionBoxes.values()) box.replaceChildren();
       transcriptList.replaceChildren();
       segments = new Map();
       meeting = null;
+      activeSource = undefined;
+      title.value = "";
+      notes.value = "";
+      people.set([]);
+      tags.set([]);
+      tasksList.set([]);
+      folderPanel.replaceChildren();
+      setText(crumb, "");
+      setText(dateValue, "");
+      setText(folderButton.querySelector<HTMLElement>(".doc-folder-name")!, "");
+      setText(copyStatus, "");
+      showSuggestion();
+      drawLoss();
       setHidden(root, true);
+      return true;
     },
+    canLeave,
     /** The id of the meeting that is open. */
     id: () => meeting?.id ?? null,
+    /** Redraw only the folder. A library refresh must leave an unfinished edit alone. */
+    foldersChanged: showFolder,
     /** Saves now. */
     flush,
     /** Shows the cited line in the transcript panel. */
     reveal: (line: number) => showLines([line]),
+    focus: () => afterReveal(root, () => back.focus({ preventScroll: true })),
     retranslate(): void {
       retitle();
+      tabs.retranslate();
       people.retranslate();
       tags.retranslate();
       tasksList.retranslate();
@@ -1070,6 +1253,13 @@ export function mountMeetingDocument(host: Host) {
         showProperties();
         showStatus();
         drawSegments();
+        drawToolbar();
+        drawLoss();
+        drawSourceNames();
+        for (const label of root.querySelectorAll<HTMLElement>("[data-source-time]")) {
+          const time = label.dataset.sourceTime;
+          setText(label, time ? `${t("docViewSource")} · ${time}` : t("docViewSource"));
+        }
       }
       setText(transcriptEmpty, t(meeting?.summaryOnly ? "docSourceGone" : "docTranscriptEmpty"));
     },

@@ -504,4 +504,4 @@ impl Screens {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

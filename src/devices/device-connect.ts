@@ -319,6 +319,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
 
   addDone.addEventListener("click", () => addOverlay.close());
   const addOverlay = mountWindow(addWindow, addClose, { onClose: () => {
+    // A successful pairing opened the detail and hid the old trigger.
+    if (step === "done") ctx.detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")?.focus();
     addResult.stop();
     scanSequence += 1;
     window.clearTimeout(rescanTimer);

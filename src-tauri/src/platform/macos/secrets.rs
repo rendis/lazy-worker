@@ -74,7 +74,9 @@ impl Keychain {
 }
 
 fn service(service: &str, own: bool) -> Cow<'_, str> {
-    if own {
+    if own && cfg!(feature = "local-preview") {
+        Cow::Owned(format!("{service}.preview"))
+    } else if own {
         Cow::Owned(format!("{service}.dev"))
     } else {
         Cow::Borrowed(service)
@@ -145,7 +147,8 @@ mod tests {
     #[test]
     fn a_copy_that_is_not_a_release_has_names_of_its_own() {
         assert_eq!(service("com.rendis.lazyworker.meetings", false), "com.rendis.lazyworker.meetings");
-        assert_eq!(service("com.rendis.lazyworker.meetings", true), "com.rendis.lazyworker.meetings.dev");
+        let suffix = if cfg!(feature = "local-preview") { "preview" } else { "dev" };
+        assert_eq!(service("com.rendis.lazyworker.meetings", true), format!("com.rendis.lazyworker.meetings.{suffix}"));
         // The requirement parses, and a test binary, signed ad hoc by the linker, is not a release.
         assert!(SecRequirement::from_str(&release_requirement()).is_ok());
         assert!(!released());

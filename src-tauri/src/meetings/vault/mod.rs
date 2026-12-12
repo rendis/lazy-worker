@@ -218,6 +218,19 @@ impl Vault {
         Ok(())
     }
 
+    pub fn busy(&self) -> bool {
+        self.recordings.load(Ordering::SeqCst) > 0
+    }
+
+    /// An explicit lock must not discard keys while a writer still needs them.
+    pub fn lock_if_idle(&self) -> Result<(), Code> {
+        if self.busy() {
+            return Err(crate::meetings::recorder::BUSY);
+        }
+        self.lock();
+        Ok(())
+    }
+
     /// Drops every key and every property from memory. The next read asks again.
     pub fn lock(&self) {
         // A poisoned lock still drops the keys: the vault must lock whatever panicked before.
@@ -370,7 +383,14 @@ impl Vault {
         // A meeting whose properties cannot be read stays out of the library; the others open.
         for meeting in unlocked.container.meetings().into_iter().filter(|meeting| *meeting != LIBRARY) {
             if let Ok(mut found) = unlocked.container.read(meeting, &[records::META]) {
-                let meta = found.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
+                let mut meta: Meta = found.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
+                if meta.transcribing {
+                    // A previous process stopped before the writer sealed its last segments. Nothing can
+                    // recover unprocessed audio. Keep the warning even in a read-only recovery.
+                    use crate::meetings::capture::losses::{Loss, Reason};
+                    meta.transcribing = false;
+                    meta.losses.push(Loss { start_ms: 0, end_ms: meta.seconds.saturating_mul(1000), reason: Reason::Interrupted });
+                }
                 unlocked.index.insert(meeting, meta);
             }
         }
@@ -546,6 +566,38 @@ impl Vault {
     /// a killed app loses the last few seconds, never more.
     pub fn append_segment(&self, id: &str, segment: &Segment) -> Result<(), Code> {
         self.append(id, records::SEGMENT, &records::encode(segment))
+    }
+
+    /// Compare and write under one vault lock. An automatic pass may arrive after a person moved a phrase,
+    /// confirmed its speaker or combined voices. Work only from the most recent sealed records.
+    pub fn relabel_speakers(&self, id: &str, change: impl Fn(&Segment) -> Option<String>) -> Result<Vec<Segment>, Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut voices = Voices::default();
+            let mut segments = BTreeMap::new();
+            for (kind, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::VOICES])? {
+                if kind == records::VOICES {
+                    voices = records::decode(&data).ok_or(container::FAILED)?;
+                } else {
+                    let segment: Segment = records::decode(&data).ok_or(container::FAILED)?;
+                    segments.insert(segment.id, segment);
+                }
+            }
+            let mut changed = Vec::new();
+            for mut segment in segments.into_values() {
+                if segment.speaker.as_deref().is_some_and(|speaker| voices.confirmed(speaker)) {
+                    continue;
+                }
+                let Some(target) = change(&segment) else { continue };
+                let target = voices.resolve(&target);
+                if segment.speaker.as_deref() != Some(target) {
+                    segment.speaker = Some(target.to_owned());
+                    unlocked.container.append(meeting, records::SEGMENT, &records::encode(&segment))?;
+                    changed.push(segment);
+                }
+            }
+            Ok(changed)
+        })
     }
 
     /// The formatted text of phrases, apart from the real text: the segments stay what was heard.
@@ -768,7 +820,7 @@ impl Vault {
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view() })
+            Ok(Meeting { item: meta.item(id_of(meeting)), transcribing: meta.transcribing, summary_only: meta.summary_only, losses: meta.losses.clone(), segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view() })
         })
     }
 
@@ -791,11 +843,26 @@ impl Vault {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            if let Some(base) = &change.expected_notes {
+                let next = change.notes.as_deref().ok_or("badRequest")?;
+                let saved = unlocked.container.read(meeting, &[records::NOTES])?.pop()
+                    .map(|(_, _, data)| data).unwrap_or_default();
+                // A retry may find its own write already committed. Reject a different edit before writing any field.
+                if saved.as_slice() != base.as_bytes() && saved.as_slice() != next.as_bytes() {
+                    return Err("meetingNotesConflict");
+                }
+            }
             if let Some(title) = &change.title {
                 meta.title = title.clone();
                 // Accepting the proposal and typing a title are the same: the title is the person's from now on.
                 meta.title_auto = false;
                 meta.suggested_title = None;
+            }
+            if change.cover.is_some() {
+                meta.cover = change.cover;
+            }
+            if let Some(favorite) = change.favorite {
+                meta.favorite = favorite;
             }
             if let Some(folder) = &change.folder {
                 if !folder.is_empty() && !unlocked.folders.iter().any(|known| &known.id == folder) {

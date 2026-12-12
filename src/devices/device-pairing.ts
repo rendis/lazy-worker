@@ -271,10 +271,12 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     if (!ctx.overview) return;
     const needsTurnOn = accessMissing();
     const open = ctx.overview.thisDevice.pairing.open;
+    const isolated = ctx.overview.thisDevice.socket.error === "previewControlDisabled";
+    allowButton.disabled = isolated;
     fadeText(allowLabel, t(open ? "showCode" : "pairButton"));
     // Without remote access it stays on: it leads to the place that turns it on.
-    setTip(allowTip, t(needsTurnOn ? "allowControlNeedsAccess" : "allowControlTip"));
-    setAttribute(allowButton, "aria-label", t(needsTurnOn ? "allowControlNeedsAccess" : open ? "showCode" : "pairButton"));
+    setTip(allowTip, t(isolated ? "previewControlDisabled" : needsTurnOn ? "allowControlNeedsAccess" : "allowControlTip"));
+    setAttribute(allowButton, "aria-label", t(isolated ? "previewControlDisabled" : needsTurnOn ? "allowControlNeedsAccess" : open ? "showCode" : "pairButton"));
     setTip(addTip, t("addDeviceTip"));
   }
   allowButton.setAttribute("aria-haspopup", "dialog");

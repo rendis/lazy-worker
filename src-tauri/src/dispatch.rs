@@ -183,6 +183,7 @@ pub enum MeetingPermission {
 pub enum Request {
     GetPreferences,
     GetFirstRun,
+    MaximizeAfterSetup,
     GetSystemLanguage,
     /// What this app shows its viewer in: the language and the theme.
     GetViewer,
@@ -499,14 +500,21 @@ pub enum Request {
     // Meetings (`src-tauri/src/meetings`). Recording, settings, the vault, and every change are Local-only: only the
     // person at this device starts a recording, and a device with `Capability::Meetings` only reads what is saved.
     GetMeetingsState,
-    StartMeetingRecording,
+    GetMeetingSources,
+    CreateMeetingNotes,
+    RetryMeetingTranscription { id: String },
+    StartMeetingRecording { source: String },
     StopMeetingRecording,
     PauseMeetingRecording { paused: bool },
     /// What the live views open with: the recording, its lines and summary so far, the marks, the notes, and the window.
     GetMeetingLive,
     /// The floating window: the mode and the size that its page chose.
     SetMeetingWindow { mode: Option<meetings::settings::FloatingMode>, size: Option<meetings::floating::Size> },
+    EditFloatingNotes { editing: bool },
+    SetFloatingOpacity { opacity: u8 },
+    SaveFloatingNotes { id: String, base: String, notes: String },
     ShowMeetingWindow,
+    PreviewMeetingWindow,
     HideMeetingWindow,
     /// "Abrir": the panel comes forward and opens the meeting.
     OpenMeetingInApp { id: String },
@@ -592,6 +600,7 @@ pub enum Request {
     GetMeetingGlossary,
     SaveMeetingGlossary { words: Vec<String> },
     /// Names a voice of one meeting. The same name on two voices makes them one.
+    AssignMeetingSpeaker { meeting: String, voice: String, target: meetings::naming::Target },
     NameMeetingSpeaker { meeting: String, voice: String, name: String },
     /// "No" to the name that the meeting window showed for a voice: that name is not proposed again for it.
     RejectMeetingName { meeting: String, voice: String },
@@ -841,12 +850,19 @@ impl Request {
             | Self::MailboxSetFolder { .. }
             | Self::MailboxCopySecret { .. }
             | Self::GetMeetingsState
-            | Self::StartMeetingRecording
+            | Self::GetMeetingSources
+            | Self::RetryMeetingTranscription { .. }
+            | Self::CreateMeetingNotes
+            | Self::StartMeetingRecording { .. }
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
+            | Self::EditFloatingNotes { .. }
+            | Self::SetFloatingOpacity { .. }
+            | Self::SaveFloatingNotes { .. }
             | Self::ShowMeetingWindow
+            | Self::PreviewMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
@@ -894,8 +910,10 @@ impl Request {
             | Self::DeleteMyMeetingVoice
             | Self::GetMeetingGlossary
             | Self::SaveMeetingGlossary { .. }
+            | Self::AssignMeetingSpeaker { .. }
             | Self::NameMeetingSpeaker { .. }
             | Self::RejectMeetingName { .. }
+            | Self::MaximizeAfterSetup
             | Self::RequestActivityAccessibility => Access::LocalOnly,
             Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
@@ -1082,12 +1100,18 @@ impl Request {
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
             | Self::MailboxSetFolder { .. }
-            | Self::StartMeetingRecording
+            | Self::RetryMeetingTranscription { .. }
+            | Self::CreateMeetingNotes
+            | Self::StartMeetingRecording { .. }
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
+            | Self::EditFloatingNotes { .. }
+            | Self::SetFloatingOpacity { .. }
+            | Self::SaveFloatingNotes { .. }
             | Self::ShowMeetingWindow
+            | Self::PreviewMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
@@ -1130,18 +1154,21 @@ impl Request {
             | Self::CancelMyMeetingVoice
             | Self::DeleteMyMeetingVoice
             | Self::SaveMeetingGlossary { .. }
+            | Self::AssignMeetingSpeaker { .. }
             | Self::NameMeetingSpeaker { .. }
             | Self::RejectMeetingName { .. }
             // A device that reads a meeting reads its content, so the log keeps a line for each read.
             | Self::ListMeetings { .. }
             | Self::GetMeeting { .. }
             | Self::SearchMeetings { .. }
+            | Self::MaximizeAfterSetup
             | Self::WindowReady => false,
             Self::MailboxPoll
             | Self::MailboxPollSecrets
             | Self::MailboxRead { .. }
             | Self::MailboxList { .. }
             | Self::GetMeetingsState
+            | Self::GetMeetingSources
             | Self::ListMeetingVoices
             | Self::GetMyMeetingVoice
             | Self::ListMyMeetingVoiceInputs
@@ -1168,6 +1195,7 @@ impl Request {
             Self::SetHubShare { .. } | Self::SetHubShares { .. } | Self::GetHubShares | Self::CheckHubPassThrough { .. } => false,
             Self::GetPreferences
             | Self::GetFirstRun
+            | Self::MaximizeAfterSetup
             | Self::GetSession
             | Self::GetStatuses
             | Self::GetLidStatus
@@ -1332,12 +1360,19 @@ impl Request {
             | Self::MailboxSetFolder { .. }
             // Meetings belong to the device of the window: a window that controls a device shows that device's.
             | Self::GetMeetingsState
-            | Self::StartMeetingRecording
+            | Self::GetMeetingSources
+            | Self::RetryMeetingTranscription { .. }
+            | Self::CreateMeetingNotes
+            | Self::StartMeetingRecording { .. }
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
+            | Self::EditFloatingNotes { .. }
+            | Self::SetFloatingOpacity { .. }
+            | Self::SaveFloatingNotes { .. }
             | Self::ShowMeetingWindow
+            | Self::PreviewMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
@@ -1388,6 +1423,7 @@ impl Request {
             | Self::DeleteMyMeetingVoice
             | Self::GetMeetingGlossary
             | Self::SaveMeetingGlossary { .. }
+            | Self::AssignMeetingSpeaker { .. }
             | Self::NameMeetingSpeaker { .. }
             | Self::RejectMeetingName { .. } => false,
         }
@@ -1502,6 +1538,7 @@ enum Route {
     /// The floating window of a recording: this device's own, with the rights of the person here, but only for the
     /// few requests that its controls need.
     Floating,
+    Preview,
     Device(String),
 }
 
@@ -1514,6 +1551,9 @@ impl Route {
         }
         if label == meetings::floating::LABEL {
             return Ok(Self::Floating);
+        }
+        if label == meetings::floating::PREVIEW {
+            return Ok(Self::Preview);
         }
         match label.strip_prefix("remote-") {
             Some(id) if is_device_id(id) && controls(id) => Ok(Self::Device(id.to_owned())),
@@ -1534,6 +1574,7 @@ enum Plan {
     Here,
     /// It goes to the device with this id, which checks it as for any paired device.
     Forward(String),
+    Preview,
     Refuse,
 }
 
@@ -1544,12 +1585,16 @@ fn floating_may(request: &Request) -> bool {
         Request::WindowReady
             | Request::GetMeetingsState
             | Request::GetMeetingLive
+            | Request::RetryMeetingTranscription { .. }
             | Request::PauseMeetingRecording { .. }
             | Request::StopMeetingRecording
             | Request::UpdateMeetingSummary { .. }
             | Request::RegenerateMeetingSummary { .. }
             | Request::ListMeetingModels { .. }
             | Request::SetMeetingWindow { .. }
+            | Request::EditFloatingNotes { .. }
+            | Request::SetFloatingOpacity { .. }
+            | Request::SaveFloatingNotes { .. }
             | Request::HideMeetingWindow
             | Request::OpenMeetingInApp { .. }
             | Request::OpenMeetingAudioSettings
@@ -1559,10 +1604,19 @@ fn floating_may(request: &Request) -> bool {
 
 fn plan(route: &Route, request: &Request) -> Plan {
     match route {
+        Route::Local | Route::Device(_) if matches!(request,
+            Request::EditFloatingNotes { .. } | Request::SetFloatingOpacity { .. } | Request::SaveFloatingNotes { .. }
+        ) => Plan::Refuse,
         Route::Local => Plan::Here,
         Route::Floating if floating_may(request) => Plan::Here,
         Route::Floating => Plan::Refuse,
-        Route::Device(_) if request.is_controller_side() => Plan::Refuse,
+        Route::Preview => match request {
+            Request::WindowReady => Plan::Here,
+            Request::SetMeetingWindow { .. } | Request::HideMeetingWindow
+            | Request::EditFloatingNotes { .. } | Request::SetFloatingOpacity { .. } => Plan::Preview,
+            _ => Plan::Refuse,
+        },
+        Route::Device(_) if request.is_controller_side() || matches!(request, Request::MaximizeAfterSetup | Request::PreviewMeetingWindow | Request::AssignMeetingSpeaker { .. }) => Plan::Refuse,
         Route::Device(_) if request.runs_on_viewer() => Plan::Here,
         Route::Device(id) => Plan::Forward(id.clone()),
     }
@@ -1587,6 +1641,13 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
             }
             Ok(Value::Null)
         }
+        Plan::Preview => match parsed {
+            Request::SetMeetingWindow { mode, size } => json(meetings::floating::set_layout(app, meetings::floating::PREVIEW, mode, size)),
+            Request::EditFloatingNotes { editing } => meetings::floating::edit_notes(app, meetings::floating::PREVIEW, editing).await.map(|()| Value::Null),
+            Request::SetFloatingOpacity { opacity } => meetings::floating::set_opacity(app, meetings::floating::PREVIEW, opacity).await.map(|()| Value::Null),
+            Request::HideMeetingWindow => meetings::floating::close_preview(app).map(|()| Value::Null),
+            _ => Err("notPermitted"),
+        },
         Plan::Here => handle(app, Origin::Local, parsed).await,
         Plan::Forward(id) => forward(app, &id, request, parsed.may_wait_for_person()).await,
         Plan::Refuse => Err("notPermitted"),
@@ -1738,6 +1799,7 @@ async fn run(
             | Request::CopyText { .. }
             | Request::OpenLink { .. }
             | Request::GetFirstRun
+            | Request::MaximizeAfterSetup
             | Request::GetLoginLaunch
             | Request::GetPreferences
             | Request::GetSystemLanguage
@@ -1952,6 +2014,7 @@ async fn run(
             | Request::ListMeetings { .. }
             | Request::ListMyMeetingVoiceInputs
             | Request::LockMeetings
+            | Request::AssignMeetingSpeaker { .. }
             | Request::NameMeetingSpeaker { .. }
             | Request::OpenMeetingAudioSettings
             | Request::OpenMeetingInApp { .. }
@@ -1971,10 +2034,17 @@ async fn run(
             | Request::SearchMeetings { .. }
             | Request::SetMeetingEngine { .. }
             | Request::SetMeetingWindow { .. }
+            | Request::EditFloatingNotes { .. }
+            | Request::SetFloatingOpacity { .. }
+            | Request::SaveFloatingNotes { .. }
             | Request::ShowMeetingWindow
+            | Request::PreviewMeetingWindow
             | Request::SignOutMeetingPlan { .. }
             | Request::StartMeetingPlanSignIn { .. }
-            | Request::StartMeetingRecording
+            | Request::GetMeetingSources
+            | Request::RetryMeetingTranscription { .. }
+            | Request::CreateMeetingNotes
+            | Request::StartMeetingRecording { .. }
             | Request::StopMeetingRecording
             | Request::TestMeetingEngine { .. }
             | Request::UnlockMeetings

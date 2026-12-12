@@ -737,19 +737,25 @@ pub(crate) mod tests {
         }
     }
 
+    pub struct Refusal {
+        code: &'static str,
+        attempts: Vec<Instant>,
+    }
+
     /// Opens links straight into the `HubChannels` of a device in this process, as the helper and
     /// the app socket do, without SSH. It keeps the device's end of each, so a test can drop one.
     pub struct Loopback {
         pub channels: Arc<HubChannels>,
         pub opened: Arc<AtomicUsize>,
-        pub refuse: Arc<Mutex<Option<&'static str>>>,
+        pub refuse: Arc<Mutex<Option<Refusal>>>,
         pub ends: Arc<Mutex<Vec<UnixStream>>>,
     }
 
     impl LinkOpener for Loopback {
         fn open(&self, device: &str, service: &Service) -> Result<DeviceStream, &'static str> {
-            if let Some(code) = *self.refuse.lock().unwrap() {
-                return Err(code);
+            if let Some(refusal) = self.refuse.lock().unwrap().as_mut() {
+                refusal.attempts.push(Instant::now());
+                return Err(refusal.code);
             }
             self.opened.fetch_add(1, Ordering::SeqCst);
             let (hub, app) = UnixStream::pair().map_err(|_| "streamFailed")?;
@@ -823,7 +829,7 @@ pub(crate) mod tests {
         pub log: Arc<Mutex<Vec<(String, String)>>>,
         pub pushed: Arc<Mutex<Vec<Value>>>,
         pub opened: Arc<AtomicUsize>,
-        pub refuse_link: Arc<Mutex<Option<&'static str>>>,
+        pub refuse_link: Arc<Mutex<Option<Refusal>>>,
         pub refuse_stream: Arc<Mutex<Option<&'static str>>>,
         pub ends: Arc<Mutex<Vec<UnixStream>>>,
     }
@@ -984,16 +990,24 @@ pub(crate) mod tests {
 
     #[test]
     fn a_device_that_refuses_is_tried_again_later_and_each_failure_is_logged() {
-        let rig = rig(vec![Service::PassThrough]);
-        *rig.refuse_link.lock().unwrap() = Some("sshUnreachable");
-        thread::sleep(Duration::from_millis(300));
+        // The worker starts in rig(). Make the device refuse before the worker can see a share.
+        let rig = rig(vec![]);
+        *rig.refuse_link.lock().unwrap() = Some(Refusal { code: "sshUnreachable", attempts: Vec::new() });
+        rig.shared.lock().unwrap().push(Service::PassThrough);
+        rig.hub.sync();
+        until("four refused attempts", || rig.refuse_link.lock().unwrap().as_ref().unwrap().attempts.len() >= 4);
         assert!(!rig.channels.ready(DEVICE, &Service::PassThrough));
         assert!(rig.pushed.lock().unwrap().is_empty(), "a device that never answered is not told");
-        let failures = rig.log.lock().unwrap().iter().filter(|entry| **entry == ("hubChannelFailed".into(), "sshUnreachable".into())).count();
-        // 50, 100, 200, 200 ms: a few tries, not one per tick.
-        assert!((2..=6).contains(&failures), "{failures}");
-        *rig.refuse_link.lock().unwrap() = None;
+        let attempts = rig.refuse_link.lock().unwrap().take().unwrap().attempts;
         until("recovered", || rig.channels.ready(DEVICE, &Service::PassThrough));
+        let failures = rig.log.lock().unwrap().iter().filter(|entry| **entry == ("hubChannelFailed".into(), "sshUnreachable".into())).count();
+        assert_eq!(failures, attempts.len());
+        // Check the actual retry intervals even if a loaded Mac took a long time to schedule us.
+        let mut delay = fast().backoff;
+        for pair in attempts.windows(2) {
+            assert!(pair[1].duration_since(pair[0]) >= delay, "retried before {delay:?}");
+            delay = (delay * 2).min(fast().backoff_max);
+        }
         rig.hub.stop();
     }
 

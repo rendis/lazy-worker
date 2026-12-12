@@ -20,17 +20,17 @@ impl Drop for Folder {
     }
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     screens: Arc<Screens>,
-    recorder: Arc<Recorder>,
-    vault: Arc<Vault>,
+    pub(crate) recorder: Arc<Recorder>,
+    pub(crate) vault: Arc<Vault>,
     naming: Arc<Naming>,
     screen: Arc<fake::MeetingScreen>,
     events: Arc<Mutex<Vec<Event>>>,
     /// The statuses that the view heard, in order.
     statuses: Arc<Mutex<Vec<Status>>>,
     warnings: Arc<Mutex<Vec<Code>>>,
-    meeting: String,
+    pub(crate) meeting: String,
     _folder: Folder,
 }
 
@@ -64,13 +64,26 @@ fn fixture(shared_screens: bool, propose_names: bool, script: Vec<Message>) -> F
 
 /// The same, with the answer of the store of models (`None`: no models, no complaint).
 fn fixture_with(shared_screens: bool, propose_names: bool, script: Vec<Message>, models: Option<Code>) -> Fixture {
+    prepared(shared_screens, propose_names, script, models, Arc::new(MeetingAudio::default()), |_, _| {})
+}
+
+fn prepared(
+    shared_screens: bool,
+    propose_names: bool,
+    script: Vec<Message>,
+    models: Option<Code>,
+    audio: Arc<MeetingAudio>,
+    prepare: impl FnOnce(&Recorder, Arc<Vault>),
+) -> Fixture {
     let folder = Folder(crate::test_support::fresh_path("lw-screens"));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
-    let recorder = Recorder::new(Arc::new(MeetingAudio::default()), vault.clone());
+    let recorder = Recorder::new(audio, vault.clone());
+    prepare(&recorder, vault.clone());
     let settings = Settings { shared_screens, propose_names, require_touch_id: false, ..Settings::default() };
     recorder.set_settings(Arc::new(move || settings.clone()));
     let naming = Naming::new(vault.clone());
+    let app = if matches!(script.first(), Some(Message::Event(ScreenEvent::Window(Layout::Teams)))) { "teams" } else { "zoom" };
     let screen = Arc::new(fake::MeetingScreen::scripted(script));
     let screens = Screens::start(screen.clone(), recorder.clone(), vault.clone(), naming.clone());
     screens.set_analyze_every(Duration::ZERO);
@@ -91,12 +104,12 @@ fn fixture_with(shared_screens: bool, propose_names: bool, script: Vec<Message>,
     let log = warnings.clone();
     screens.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
     // The recording starts once the watcher has its settings, as in the app, where the settings are set at launch.
-    let zoom = detect::KNOWN.iter().find(|app| app.key == "zoom").unwrap();
-    let meeting = recorder.start(Source::Apps(zoom.ids()), Some(zoom)).unwrap().id;
+    let program = detect::KNOWN.iter().find(|known| known.key == app).unwrap();
+    let meeting = recorder.start(Source::Apps(program.ids()), Some(program)).unwrap().id;
     Fixture { screens, recorder, vault, naming, screen, events, statuses, warnings, meeting, _folder: folder }
 }
 
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+pub(crate) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !done() {
         assert!(Instant::now() < until, "timed out waiting for {what}");
@@ -270,4 +283,23 @@ fn missing_screen_models_are_told_once_and_the_session_still_opens() {
     let quiet = fixture_with(false, true, Vec::new(), Some(crate::meetings::models::MISSING));
     wait_for("the watch", || !quiet.screen.commands.all().is_empty());
     assert!(quiet.warnings.lock().unwrap().is_empty());
+}
+
+/// Play the native model test's decoded meeting into the watcher. The last marker is a barrier:
+/// no check races a frame that the watcher has not processed yet.
+pub(crate) fn check_video(mut script: Vec<Message>, expected: Picture, audio: Arc<MeetingAudio>, prepare: impl FnOnce(&Recorder, Arc<Vault>)) -> Fixture {
+    script.push(Message::Event(ScreenEvent::Call { open: true, title: Some("End of video".into()) }));
+    let f = prepared(true, false, script, None, audio, prepare);
+    wait_for("the end of the video", || f.vault.read(&f.meeting).unwrap().item.suggested_title.as_deref() == Some("End of video"));
+    let commands = f.screen.commands.all();
+    let analyzed: Vec<_> = commands.iter().filter_map(|c| if let Command::Analyze { frame } = c { Some(*frame) } else { None }).collect();
+    assert_eq!(analyzed, [1, 3, 4], "the duplicate should not reach the model");
+    assert!(commands.iter().any(|c| matches!(c, Command::Screen { frame: 3, .. })), "the face gate was exercised");
+    assert_eq!(keeps(&f), [expected.frame], "only the slide can be kept");
+    assert_eq!(f.vault.read(&f.meeting).unwrap().pictures.len(), 1);
+    let (_, bytes) = f.vault.picture(&f.meeting, 1).unwrap();
+    let (width, height, rgba) = super::picture::decode(&bytes).unwrap();
+    assert_eq!((width, height), (expected.width, expected.height));
+    assert!(rgba == expected.rgba, "the vault must return the exact cut");
+    f
 }

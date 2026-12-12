@@ -1,0 +1,78 @@
+/* Keep action and status slots in place across language changes and permission updates. */
+.settings-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.settings-panel > h2 {
+  margin: 28px 0 8px;
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -.025em;
+}
+.settings-panel > .settings-row, .settings-fold > div > .settings-row, .settings-about-app {
+  min-height: 54px;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.settings-row { display: flex; align-items: center; gap: 18px; }
+.settings-row[hidden] { display: none; }
+.settings-row > :not(.settings-text) { flex: none; }
+.settings-text { flex: 1; min-width: 0; }
+.settings-title { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 15px; font-weight: 450; }
+.settings-title label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+label.settings-title { cursor: pointer; }
+.settings-title .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
+/* The words under a title start where its text starts, after the icon. */
+.settings-text > :not(.settings-title) { margin-inline-start: 28px; }
+.settings-row > .segments { width: 330px; max-width: 52%; }
+/* A slider of Settings: its words at both ends, a thin track filled up to the thumb in the accent, a round thumb. */
+.settings-slider { display: flex; align-items: center; gap: 10px; width: 330px; max-width: 52%; color: var(--secondary); font-size: var(--text-xs); white-space: nowrap; }
+.settings-slider input { flex: 1; min-width: 0; height: 22px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.settings-slider input::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat left / var(--fill, 50%) 100%, var(--track);
+}
+.settings-slider input::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%;
+  border: 1px solid var(--line); background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+  transition: scale var(--motion-fast) var(--selection-easing);
+}
+.settings-slider input:active::-webkit-slider-thumb { scale: 1.12; }
+.settings-slider input:focus-visible { outline: none; }
+.settings-slider input:focus-visible::-webkit-slider-thumb { outline: var(--focus-ring); outline-offset: 2px; }
+.settings-switch-description {
+  margin-top: 3px;
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+/* About: the app and its version, then one row for updates and one for the changes. The waiting update opens inside the Updates row. */
+.settings-about-app { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; }
+.settings-about-app img { flex: none; border-radius: 11px; }
+.settings-about-app strong { font-size: 17px; font-weight: 750; }
+.settings-about-app p { margin-top: 1px; color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+#update-check-status:not(:empty) + .update-automatic { display: none; }
+.settings-row .access-action[aria-disabled="true"] { opacity: .5; cursor: default; }
+/* The two lines and the two actions of Updates each share one place, so the swap is a crossfade. */
+.settings-update-line { display: grid; }
+.settings-update-line > *, .settings-update-action > * { grid-area: 1 / 1; }
+.settings-update-action { display: grid; justify-items: end; align-items: center; }
+/* A question in place of the action keeps the text beside it: it wraps over its two buttons within a fixed width. */
+.settings-update-action > .confirm-inline { max-width: 320px; justify-content: flex-end; margin: 0; }
+
+/* Accessibility is a row like the others: its lock is the icon of the row, and its help opens under the row. */
+.settings-permissions { position: relative; }
+.settings-permissions h2 { font-size: 15px; font-weight: 450; }
+.settings-title.permission-heading-title { flex-wrap: wrap; }
+#accessibility-status { transition: color var(--theme-ink-motion, 0s); }
+.settings-permissions .permission-symbol { display: inline-grid; width: 16px; height: 16px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--secondary); }
+.settings-permissions .permission-symbol .lucide { width: 16px; height: 16px; }
+/* A granted permission reads at a glance: an open lock and the status in green. */
+.settings-preferences[data-permission-granted] .permission-symbol { color: var(--online); }
+.settings-preferences[data-permission-granted] .permission-symbol .lucide:first-child { display: none; }
+.settings-preferences[data-permission-granted] .permission-symbol .lucide:last-child { display: block; }
+.settings-preferences[data-permission-granted] #accessibility-status { color: var(--online); font-weight: 650; }
+.settings-preferences[data-permission-pending] .settings-presentation .switch { opacity: .76; }
+.settings-preferences[data-permission-pending] .permission-symbol { color: var(--pending-color); }
+.settings-preferences[data-permission-pending] #accessibility-status { color: var(--pending-color); }

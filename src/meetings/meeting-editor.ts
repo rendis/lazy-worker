@@ -43,37 +43,46 @@ const Source = Node.create({
   },
   renderHTML({ node, HTMLAttributes }) {
     const ids = node.attrs.ids as number[];
-    return ["sup", mergeAttributes({ class: "source-marker", contenteditable: "false" }, HTMLAttributes), ids.length > 0 ? String(ids.length) : "?"];
+    return ["sup", mergeAttributes({ class: "source-marker", contenteditable: "false", "aria-hidden": "true" }, HTMLAttributes), ids.length > 0 ? String(ids.length) : "?"];
   },
 });
 
-/** What shows under an item: the thumbnails of the screens shared at the moments it cites, or nothing. */
-export type ItemStrip = (ids: number[]) => HTMLElement | undefined;
+/** Renders the evidence underneath each summary item that carries source markers. */
+export type ItemSource = (ids: number[], unsourced: boolean) => HTMLElement | undefined;
 
-/**
- * A widget under each list item that cites lines of the transcript (a ProseMirror decoration, so the editor keeps its own
- * DOM): `strip` makes it from the ids of the item's source markers. A widget with the same key keeps its element.
- * Source: https://prosemirror.net/docs/ref/#view.Decoration^widget
- */
-const itemStrips = (strip: ItemStrip) => Extension.create({
-  name: "itemStrips",
+const itemSources = (source: ItemSource) => Extension.create({
+  name: "itemSources",
   addProseMirrorPlugins() {
-    const has = new Map<string, boolean>();
     return [new Plugin({
-      key: new PluginKey("itemStrips"),
+      key: new PluginKey("itemSources"),
       props: {
         decorations: state => {
           const widgets: Decoration[] = [];
-          state.doc.descendants((node, pos) => {
-            if (node.type.name !== "listItem") return;
+          state.doc.descendants((node, pos, parent) => {
+            if (node.type.name !== "listItem" && !(node.type.name === "paragraph" && parent?.type.name !== "listItem")) return;
             const ids: number[] = [];
-            node.descendants(child => {
-              if (child.type.name === "source") ids.push(...(child.attrs.ids as number[]));
+            let unsourced = false;
+            // Each nested bullet carries its own sources. Only inspect the direct text of this item.
+            node.forEach(child => {
+              if (child.type.name === "source") {
+                ids.push(...(child.attrs.ids as number[]));
+                unsourced ||= child.attrs.unsourced;
+              } else if (child.type.name === "paragraph") {
+                child.forEach(mark => {
+                  if (mark.type.name === "source") {
+                    ids.push(...(mark.attrs.ids as number[]));
+                    unsourced ||= mark.attrs.unsourced;
+                  }
+                });
+              }
             });
-            if (ids.length === 0) return;
-            const key = ids.join(",");
-            if (!has.has(key)) has.set(key, strip(ids) !== undefined);
-            if (has.get(key)) widgets.push(Decoration.widget(pos + node.nodeSize - 1, () => strip(ids)!, { key: `strip:${key}`, side: 1, ignoreSelection: true }));
+            if (ids.length === 0 && !unsourced) return;
+            const at = pos + node.nodeSize - 1;
+            const key = `source:${ids.join(",")}:${unsourced}`;
+            widgets.push(Decoration.widget(at, () => source(ids, unsourced) ?? document.createElement("span"), {
+              key, side: 1, ignoreSelection: true,
+              stopEvent: event => event.type !== "wheel",
+            }));
           });
           return DecorationSet.create(state.doc, widgets);
         },
@@ -92,7 +101,7 @@ export type SectionEditor = {
  * One editor for one section, in `host`. `onEdit` runs for each change that the person makes, never for the first
  * content. With `editable` false (a window that reads another device's meeting) nobody can type.
  */
-export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable: boolean, label: string, onEdit: () => void, strip?: ItemStrip): SectionEditor {
+export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable: boolean, label: string, onEdit: () => void, source?: ItemSource): SectionEditor {
   const editor = new Editor({
     element: host,
     editable,
@@ -103,7 +112,7 @@ export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable
         link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow", target: null } },
       }),
       Source,
-      ...(strip ? [itemStrips(strip)] : []),
+      ...(source ? [itemSources(source)] : []),
     ],
     content: { type: "doc", content: blocks.length > 0 ? blocks : [emptyList()] },
     editorProps: { attributes: { class: "doc-prose", "aria-label": label, role: "textbox", "aria-multiline": "true", spellcheck: "true" } },
@@ -153,9 +162,4 @@ export function disassemble(saved: string): Record<Section, JSONContent[]> {
   }
   for (const section of SECTIONS) if (sections[section].length === 0) sections[section] = [emptyList()];
   return sections;
-}
-
-/** The ids of lines in a marker element, or none. */
-export function sourcesOf(marker: Element): number[] {
-  return (marker.getAttribute("data-sources") ?? "").split(",").filter(Boolean).map(Number).filter(Number.isFinite);
 }

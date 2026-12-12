@@ -63,7 +63,7 @@ pub fn start(app: &AppHandle) {
                 .as_str()
                 .is_some_and(|key| !key.trim().is_empty())
     });
-    if !configured {
+    if !configured || cfg!(feature = "local-preview") {
         return;
     }
 
@@ -169,11 +169,17 @@ pub fn get_update_status(app: AppHandle) -> UpdateStatus {
 }
 
 pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, &'static str> {
+    if cfg!(feature = "local-preview") {
+        return Err("previewUpdatesDisabled");
+    }
     check(&app).await.map_err(|_| "updateCheckFailed")?;
     Ok(get_update_status(app))
 }
 
 pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
+    if cfg!(feature = "local-preview") {
+        return Err("previewUpdatesDisabled");
+    }
     // A newer release can appear after the app found this one. Look again first, so one restart reaches the latest.
     // Without an answer, for example with no network, the update the app already found is installed.
     let _ = check(&app).await;

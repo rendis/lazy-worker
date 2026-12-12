@@ -14,6 +14,7 @@ import { setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from
 import { mountSegments } from "../ui/segments";
 import { mountUi } from "../ui/ui";
 import { mountSidebar } from "./sidebar";
+import { mountNavigation } from "./navigation";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
 import { mountHome } from "../home/home";
 import { mountOperationProgress } from "./operation-progress";
@@ -54,11 +55,11 @@ const windowButtons = desktop.onWindowButtons(({ center, end }) => {
 setIconRenderer(() => renderIcons());
 const translateSidebar = mountSidebar();
 mountSegments();
-mountTools();
+const openView = mountTools();
 // Inicio leads into the other views; those are made below, and its links run only on a click.
 const home = mountHome({
   refreshIcons: () => renderIcons(),
-  openMeeting: id => meetings.open(id),
+  openMeeting: id => { openView("meetings"); meetings.open(id); },
   showDevice: id => devices.showDevice(id),
 });
 const homeQuick = document.getElementById("home-quick")!;
@@ -128,7 +129,6 @@ const permissionTitle = element("permission-notice-title");
 const permissionAccessibility = element<HTMLButtonElement>("permission-notice-accessibility");
 const permissionDismiss = element<HTMLButtonElement>("permission-notice-dismiss");
 const permissionWarnings = document.querySelectorAll<HTMLButtonElement>("[data-permission-warning]");
-const activityWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="activity"]')!;
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
@@ -246,6 +246,13 @@ const onboarding = mountOnboarding({
   openAccessibility: () => { void openAccessibility("settings"); },
   onClose: () => {
     markVersionSeen();
+    if (preferences.quickStart.meetings && canChangeTool("meetings", true)) {
+      updateWorker("tools", async () => {
+        if (!savedPreferences.quickStart.meetings) throw "saveFailed";
+        await setToolActive("meetings", true);
+      }, { fallback: "workerUnavailable" });
+    }
+    activeView().querySelector("h1")?.focus({ preventScroll: true });
     // The update notice waits for the setup guide to close.
     updates.render();
   },
@@ -278,13 +285,12 @@ function openRoute(route: string): void {
   // Only an update sends people to Settings, and its section is under About.
   if (route === "settings") settings.select("about");
   // A notification of Meetings leads to its library, where Grabar is, also from its settings.
-  if (route === "meetings") meetings.showLibrary();
   document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
 }
 if (!remote) {
   // "Abrir" in the floating window brings the panel to the Reuniones view, where the meeting runs.
   void desktop.onMeetingOpen(id => {
-    openRoute("meetings");
+    openView("meetings");
     meetings.open(id);
   }).catch(() => {});
 }
@@ -319,6 +325,10 @@ function quickStartHint(): string {
 }
 
 const proxy = mountProxy({
+  openDeviceShare: id => {
+    document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+    devices.showShare(id);
+  },
   translate,
   quickStartHint,
   update: apply => updatePreference("proxy", {
@@ -340,6 +350,13 @@ const proxy = mountProxy({
 
 const meetings = mountMeetings({
   translate,
+  openMeetings: () => openView("meetings"),
+  async saveBeforeRecording() {
+    const requested = JSON.stringify(preferences.meetings);
+    await queue;
+    // A failed save rolls the form back. Never capture a different source or share setting than the one just confirmed.
+    if (requested !== JSON.stringify(savedPreferences.meetings)) throw "saveFailed";
+  },
   language: preferredLanguage,
   refreshIcons: renderIcons,
   remote: !!remote,
@@ -355,6 +372,7 @@ const meetings = mountMeetings({
   },
 });
 
+const navigation = mountNavigation({ translate, openView, meetings, remote: !!remote });
 const devices = mountDevices({
   translate,
   language: preferredLanguage,
@@ -406,7 +424,7 @@ function renderFeedback(): void {
     const informational = lines.every(({ message }) => calmMessages.has(message));
     if (!canOpenAccessibility && document.activeElement === noticeAccessibility) view.querySelector("h1")?.focus();
     setHidden(noticeAccessibility, !canOpenAccessibility);
-    setAttribute(noticeRegion, "data-tone", informational ? "info" : "error");
+    setAttribute(noticeRegion, "data-tone", informational ? "info" : canOpenAccessibility ? "permission" : "error");
     setText(noticeTitle, titleText);
     setText(noticeDescription, description);
     setText(noticeAnnouncement, `${titleText}. ${description}`);
@@ -657,6 +675,7 @@ function applyLanguage(language: Language): void {
     changelog.render();
     bell?.render();
     meetings.retranslate();
+    navigation.retranslate();
     renderStatus();
   }
 }
@@ -972,9 +991,12 @@ powerButtons.forEach(button => button.addEventListener("click", () => {
   const id = button.dataset.toolPower as ToolId;
   const active = statuses[id].mode === "off";
   const target = button.closest('[data-module-view="tools"]') ? "tools" : id;
-  if (target === "activity" && active && needsAccessibility()) {
-    showPermissionNotice(activityWarning, true);
-    return;
+  if (id === "activity" && active && needsAccessibility()) {
+    const warning = button.closest("[data-module-view]")?.querySelector<HTMLButtonElement>('[data-permission-warning="activity"]');
+    if (warning) {
+      showPermissionNotice(warning, true);
+      return;
+    }
   }
   updateWorker(target, async requested => {
     if (id === "activity" && active && JSON.stringify(requested.activityRun) !== JSON.stringify(savedPreferences.activityRun)) throw "saveFailed";
@@ -992,14 +1014,15 @@ powerButtons.forEach(button => button.addEventListener("click", () => {
     }]);
   }, { fallback: active ? startFailures[id] : "workerUnavailable" });
 }));
-includeSwitches.forEach(toggle => toggle.addEventListener("change", () => {
-  const id = toggle.dataset.toolInclude as ToolId;
-  const checked = toggle.checked;
-  const target = toggle.closest('[data-module-view="tools"]') ? "tools" : id;
+function setQuickStart(target: FeedbackTarget, id: ToolId, checked: boolean): void {
   updatePreference(target, {
     key: id,
     apply: current => ({ ...current, quickStart: { ...current.quickStart, [id]: checked } }),
   });
+}
+includeSwitches.forEach(toggle => toggle.addEventListener("change", () => {
+  const id = toggle.dataset.toolInclude as ToolId;
+  setQuickStart(toggle.closest('[data-module-view="tools"]') ? "tools" : id, id, toggle.checked);
 }));
 function changeSelected(active: boolean): void {
   updateWorker("tools", async requested => {
@@ -1213,8 +1236,12 @@ async function initialize(): Promise<void> {
   if (!remote) {
     void devices.refresh();
     runningVersion = await desktop.getVersion().catch(() => undefined);
-    if (await desktop.getFirstRun().catch(() => false)) onboarding.open();
-    else if (loaded && runningVersion && preferences.seenVersion !== runningVersion) {
+    if (await desktop.getFirstRun().catch(() => false)) {
+      // Offer detection only on a new, supported device. Even Skip waits until setup closes to start it.
+      await refreshStatus();
+      if (loaded && ready && statuses.meetings.supported) setQuickStart("meetings", "meetings", true);
+      onboarding.open();
+    } else if (loaded && runningVersion && preferences.seenVersion !== runningVersion) {
       const news = releasesSince(preferences.seenVersion, runningVersion);
       if (news.length) changelog.open(news);
       else markVersionSeen();
@@ -1223,7 +1250,7 @@ async function initialize(): Promise<void> {
   // The panel stays hidden until here, so a new installation never shows the tools before the setup guide.
   showWorkspace();
   if (!remote) void updates.start();
-  await refreshStatus();
+  if (!ready) await refreshStatus();
   refreshPermissions();
   window.setInterval(() => { void refreshStatus(); }, 1000);
   window.setInterval(() => refreshPermissions(true), 1800);

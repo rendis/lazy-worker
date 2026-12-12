@@ -1,9 +1,9 @@
 import { type RemoteDevice, desktop, type DevicesOverview } from "../bridge/desktop";
 import { mailboxBlocked } from "./mailbox";
-import { h, fill, setText, setAttribute } from "../ui/dom";
+import { h, icon, fill, setText, setAttribute } from "../ui/dom";
 import { reducedMotion, fadeText, only, setHidden } from "../ui/motion";
 import { moreMenu } from "../ui/menus";
-import { tip } from "../ui/ui";
+import { textLink, tip } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
 import { type Item, type Row } from "./device-context";
 
@@ -12,6 +12,7 @@ const refreshShown = 500;
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type CardsApi = {
   detailHost: HTMLDivElement;
+  listHost: HTMLDivElement;
   selfList: { sync(items: readonly Item[]): void; };
   groupTitle: HTMLHeadingElement;
   groupCount: HTMLSpanElement;
@@ -53,12 +54,12 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
   function deviceRow(item: Item): Row<Item> {
     if (item.leaving) return leavingRow(item);
     const name = h("strong", {}, item.name || t("thisDevice"));
-    const paneName = h("strong", {}, item.name || t("thisDevice"));
+    const paneName = h("h1", { tabindex: "-1" }, item.name || t("thisDevice"));
     // The state of a paired device, in the card and in its pane. A device that does not let this one in says why in a line of its own.
     const state = h("span", { class: "device-state" });
     const paneState = h("span", { class: "device-state" });
     const why = h("span", { class: "device-why", hidden: true });
-    // One labeled action on the card: Open, the window of that device. Screen and Files are rows of its Connect tab.
+    // Open launches a separate window. Selecting the row stays here and opens the device details.
     const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     // Screen and Files are rows of the Connect tab, and the mailbox is in the actions bar of the open device.
@@ -121,7 +122,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
         item.self ? h("span", { class: "device-line" }, oneLine(paneName), h("span", { class: "device-badge" }, t("thisDevice"))) : oneLine(paneName),
         paneSub),
       !item.self && bar);
-    const pane = h("section", { class: "device-pane", "data-kind": item.self ? "this" : "other" }, paneHead, content.root);
+    const pane = h("section", { class: "device-pane", "data-kind": item.self ? "this" : "other" }, kindTile(item.kind), paneHead, content.root);
     const toggle = deviceSelect(item.id, head, name, pane);
     const root = h("div", { class: item.self ? "device device-self-row" : "device" }, head);
     let onCard: boolean | undefined;
@@ -204,13 +205,15 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
   const groupCount = h("span", { class: "setting-note" });
   const groupEmpty = h("p", { class: "setting-note device-none" });
   const groupHost = h("div", { class: "device-group" });
-  // The list is a column of cards, and the pane of the selected device stands beside it and takes the height of the view.
-  const detailHost = h("div", { class: "device-detail" });
-  deviceList.append(
-    h("div", { class: "device-master" }, selfHost, h("div", { class: "device-section" }, groupTitle, groupCount), groupEmpty, groupHost),
-    detailHost);
+  const back = textLink({ label: [icon("arrow-left"), ctx.bind(h("span"), "devicesBack")] });
+  back.addEventListener("click", () => ctx.closeDetail());
+  const detailHost = h("div", { class: "device-detail", hidden: true }, back);
+  const listHost = h("div", { class: "device-master" },
+    h("div", { class: "device-section" }, groupTitle, groupCount), groupEmpty, groupHost,
+    h("div", { class: "device-section" }, ctx.bind(h("h2"), "devicesControllers")), selfHost);
+  deviceList.append(listHost, detailHost);
   const rowSignature = (item: Item) => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]);
   const selfList = list<Item>(selfHost, rowSignature, deviceRow);
   const devices = list<Item>(groupHost, rowSignature, deviceRow);
-  return { detailHost, selfList, groupTitle, groupCount, groupEmpty, groupHost, devices };
+  return { detailHost, listHost, selfList, groupTitle, groupCount, groupEmpty, groupHost, devices };
 }

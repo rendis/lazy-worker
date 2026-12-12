@@ -17,8 +17,16 @@ export type Release = { version: string; date: string; changes: readonly Change[
 export const releases: readonly Release[] = [
   {
     version: "1.0.0",
-    date: "2026-12-03",
+    date: "2026-12-12",
     changes: [
+      { en: "The new sidebar keeps your favorite meetings close. Find follow-ups in Meetings and switch between the summary, notes and transcript.",
+        es: "La nueva barra lateral deja a mano tus reuniones favoritas. En Reuniones puedes revisar pendientes y pasar del resumen a las notas y la transcripción." },
+      { en: "Pick Whisper or Cohere Nano for local transcription. Search saved voices, name participants and merge duplicate voices directly in a meeting.",
+        es: "Elige Whisper o Cohere Nano para transcribir en tu equipo. Busca voces guardadas, asigna nombres y une voces duplicadas en la misma reunión.",
+        tool: "meetings" },
+      { en: "Try the floating panel before recording. Adjust its transparency and text size, highlight notes and see the transcript and summary together.",
+        es: "Prueba el panel flotante antes de grabar. Ajusta la transparencia y el tamaño del texto, resalta notas y consulta la transcripción y el resumen a la vez.",
+        tool: "meetings" },
       { en: "The first release of Lazy Worker: a toolbox in the menu bar for the small chores of a working day.",
         es: "La primera versión de Lazy Worker: una caja de herramientas en la barra de menús para las pequeñas tareas del día de trabajo." },
       { en: "Meetings follows a meeting on this device and keeps a private record of who said what, the shared screens, and a summary with linked sources. It asks before it records, keeps no audio, and encrypts everything it keeps. It needs an Apple silicon chip and macOS 14.2 or later.",

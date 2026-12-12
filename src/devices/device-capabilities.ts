@@ -25,7 +25,7 @@ export const levels: { kind: LevelKind; icon: string; label: Message; hint: Mess
 /** The words and icon of each capability. A capability that the app adds needs its line here and in `messages.ts`. */
 const capabilityText: Record<CapabilityId, { icon: string; label: Message }> = {
   tools: { icon: "layout-grid", label: "capTools" },
-  awake: { icon: "coffee", label: "capAwake" },
+  awake: { icon: "sun", label: "capAwake" },
   passThrough: { icon: "globe", label: "capPassThrough" },
   providers: { icon: "server", label: "capProviders" },
   hub: { icon: "share-2", label: "capHub" },

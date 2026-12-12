@@ -109,8 +109,13 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     return { root, title: titleNode, detail: detailNode, time, go, entry };
   }
 
+  function urgent(entry: AppNotification): boolean {
+    return entry.kind === "error" && !!entry.live && entry.params.detail !== "permissionRequired";
+  }
+
   function update(row: Row, entry: AppNotification): void {
     row.entry = entry;
+    row.root.toggleAttribute("data-urgent", urgent(entry));
     row.title.textContent = title(entry);
     row.detail.textContent = detail(entry);
     setHidden(row.detail, row.detail.textContent === "");
@@ -121,6 +126,8 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   function renderCount(): void {
     // Every entry is still new, so the count is the list.
     const shown = entries.length;
+    count.toggleAttribute("data-alert", entries.some(entry => entry.kind === "error"));
+    count.toggleAttribute("data-urgent", entries.some(urgent));
     setHidden(count, shown === 0);
     count.textContent = shown > 99 ? "99+" : String(shown);
     button.setAttribute("aria-label", shown ? fill(translate("notificationsUnread"), { n: shown }) : translate("notifications"));
