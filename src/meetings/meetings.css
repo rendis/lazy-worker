@@ -48,6 +48,8 @@
 .meetings-custom-every .setting-note { flex-basis: 100%; }
 
 /* A model of "Modelos en este dispositivo": its words, its state and actions at the end, and the question of Cancel or Delete under it. */
+.meetings-engine-radio { width: 16px; height: 16px; margin: 0; accent-color: var(--choice); }
+.meetings-speech-models label.meetings-job { cursor: pointer; }
 .meetings-speech-models { border-bottom: 1px solid var(--hairline); }
 .meetings-speech-models > .meetings-row { border-bottom: 0; }
 .meetings-speech-models .meetings-model-row { min-height: 0; padding-block: var(--space-s); border-bottom: 0; }

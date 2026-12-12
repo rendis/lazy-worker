@@ -15,7 +15,8 @@ import { speechModels } from "../bridge/meeting-asr";
  * the person at the device may send. Cancel and Delete ask in place: the first press arms a bin, the second deletes.
  */
 export type ModelsHost = {
-  /** The engine choice with its two downloads grouped below it. */
+  chooseEngine(engine: MeetingsSettings["transcriptionEngine"]): void;
+  canChooseEngine(): boolean;
   transcription: HTMLElement;
   translate(key: Message): string;
   language(): Language;
@@ -37,9 +38,9 @@ export type ModelsHost = {
  * The models in the order of the section: each with its icon, its job as its name, and what it does behind the info icon
  * beside the name. The line under the name says whether the model is needed or in use, and which model it is.
  */
-const kinds: readonly { kind: MeetingModelKind; glyph?: string; job?: Message; detail: Message }[] = [
-  { kind: "transcription", detail: "meetingsDetailTranscription" },
-  { kind: "cohereNano", detail: "meetingsDetailTranscription" },
+const kinds: readonly { kind: MeetingModelKind; engine?: MeetingsSettings["transcriptionEngine"]; glyph?: string; job?: Message; detail: Message }[] = [
+  { kind: "transcription", engine: "whisper", detail: "meetingsDetailTranscription" },
+  { kind: "cohereNano", engine: "cohereNano", detail: "meetingsDetailTranscription" },
   { kind: "voices", glyph: "audio-lines", job: "meetingsJobVoices", detail: "meetingsDetailVoices" },
   { kind: "screens", glyph: "monitor", job: "meetingsJobScreens", detail: "meetingsDetailScreens" },
   { kind: "embedding", glyph: "search", job: "meetingsJobSearch", detail: "meetingsDetailSearch" },
@@ -138,11 +139,14 @@ export function mountModels(host: ModelsHost) {
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
   panel.append(host.transcription);
-  const rows = kinds.map(({ kind, glyph, job, detail }) => {
-    const speech = kind === "transcription" || kind === "cohereNano";
+  const rows = kinds.map(({ kind, engine, glyph, job, detail }) => {
+    const speech = engine !== undefined;
+    const group = host.transcription.id;
+    const radio = engine && h("input", { type: "radio", name: group, id: group + "-" + engine, value: engine, class: "meetings-engine-radio" });
+    if (radio && engine) radio.addEventListener("change", () => { if (radio.checked) host.chooseEngine(engine); });
     // A row is named for the job it does. Its size stands apart from the words, and the model's own name and what it does
     // sit behind the info icon.
-    const name = h("span", { class: "meetings-job" });
+    const name = radio ? h("label", { class: "meetings-job", for: radio.id }) : h("span", { class: "meetings-job" });
     const info = infoTip();
     const sizeText = h("span", { class: "meetings-model-size" });
     const label = h("span", { class: "setting-label meetings-label-line meetings-item-name" }, name, info, sizeText);
@@ -187,7 +191,7 @@ export function mountModels(host: ModelsHost) {
     const movingLine = h("span", { class: "meetings-end-line" }, progress, stack(pauseTip, resumeTip), stack(cancelTip, discardTip));
     const here = h("span", { class: "meetings-end-line" }, ready, removeTip);
     const end = h("span", { class: "meetings-end meetings-stack" }, download, here, movingLine);
-    const row = settingRow({ icon: glyph, label, plain: true, note: about, class: "meetings-row meetings-model-row", control: end });
+    const row = settingRow({ icon: radio ?? glyph, label, plain: true, note: about, class: "meetings-row meetings-model-row", control: end });
     row.querySelector(".option-text")!.append(failure.root, memoryShort.root, armedNote.root);
 
     let armed: "cancel" | "delete" | undefined;
@@ -230,7 +234,12 @@ export function mountModels(host: ModelsHost) {
       if (waiting.get(kind) !== undefined && waiting.get(kind) !== model.status) waiting.delete(kind);
       const busy = waiting.has(kind) || !host.enabled();
       setText(name, job ? t(job) : model.name);
-      const said = fill(t(detail), { model: model.name });
+      if (radio) {
+        radio.checked = (host.settings().transcriptionEngine ?? "whisper") === engine;
+        radio.disabled = !host.canChooseEngine();
+      }
+      const said = engine === "cohereNano" ? t("asrPairHint")
+        : engine === "whisper" ? t("asrWhisperHint") : fill(t(detail), { model: model.name });
       info.setAttribute("data-tip", said);
       info.setAttribute("aria-label", said);
       setText(sizeText, size(model.status === "ready" ? model.disk : model.bytes));
