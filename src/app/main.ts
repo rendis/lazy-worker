@@ -12,7 +12,7 @@ import {
 import { messages, type Language, type Message } from "../i18n/messages";
 import { setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from "../ui/dom";
 import { mountSegments } from "../ui/segments";
-import { mountUi } from "../ui/ui";
+import { fitBulkActions, mountUi } from "../ui/ui";
 import { mountSidebar } from "./sidebar";
 import { mountNavigation } from "./navigation";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
@@ -661,6 +661,9 @@ function applyLanguage(language: Language): void {
     document.documentElement.lang = language;
     // A module may take over a node's words after this list was read (Apps de IA sets its description per tab).
     document.querySelectorAll<HTMLElement>("[data-text]").forEach(node => { if (node.dataset.text) setText(node, translate(node.dataset.text as Message)); });
+    const bulk = element("quick-start-actions");
+    fitBulkActions(bulk);
+    void document.fonts.ready.then(() => fitBulkActions(bulk));
     settings.retranslate();
     document.querySelectorAll<HTMLElement>("[data-label]").forEach(node => setAttribute(node, "aria-label", translate(node.dataset.label as Message)));
     translatedTips().forEach(node => {
