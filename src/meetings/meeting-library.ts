@@ -632,16 +632,14 @@ export function mountLibrary(host: Host) {
     filterPanel.setAttribute("aria-label", t("libFilters"));
   });
   const filterDisclosure = mountDisclosure(funnel, filterBox.root);
-  // The toggle of the left column has one place, open or closed: the first button of the column's tools, and over that
-  // same spot of the library while the column is closed, so the pointer finds it where it pressed it.
-  const columnControl = iconButton({ icon: "panel-left-close", label: t("libColumnClose"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
+  // The toggle of the left column is one button that never moves: it stands over the library, at the start of the
+  // column's tools, which keep its room. Open or closed only its icon crossfades, so the pointer finds it where it
+  // pressed it, and nothing of the sliding column passes under it.
+  const columnIcons = h("span", { class: "lib-toggle-icons" }, icon("panel-left-close"), icon("panel-left-open"));
+  const columnControl = iconButton({ icon: columnIcons, label: t("libColumnClose"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
   const columnToggle = columnControl.button;
-  const columnTip = columnControl.root;
-  tools.prepend(columnTip);
-  const reopenControl = iconButton({ icon: "panel-left-open", label: t("libColumnOpen"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
-  const columnReopen = reopenControl.button;
-  const reopenTip = reopenControl.root;
-  const reopenBox = h("div", { class: "lib-reopen" }, reopenTip);
+  const toggleBox = h("div", { class: "lib-toggle" }, columnControl.root);
+  tools.prepend(h("span", { class: "lib-toggle-room", "aria-hidden": "true" }));
   const searchRow = h("div", { class: "lib-search-row" }, searchBox);
   const find = h("div", { class: "lib-find" }, searchRow, filterBox.root);
   const searchToggle = iconButton({ icon: "search", label: t("libMeetingSearch") });
@@ -875,7 +873,7 @@ export function mountLibrary(host: Host) {
     class: "lib-resizer", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "lib-column",
     "aria-valuemin": String(COLUMN.min), "aria-valuemax": String(COLUMN.max),
   });
-  const root = h("div", { class: "lib" }, column, resizer, main, lockScreen, reopenBox);
+  const root = h("div", { class: "lib" }, column, resizer, main, lockScreen, toggleBox);
   let columnWidth: number = stored<number>(STORE.width, COLUMN.fallback);
   /** The width the column can have now: the limits, and room for the main area in a small window. */
   function fit(width: number): number {
@@ -927,16 +925,14 @@ export function mountLibrary(host: Host) {
   function drawColumnState(): void {
     root.toggleAttribute("data-collapsed", !columnOpen);
     column.inert = !columnOpen || view.kind === "live";
-    // The way back to the list shows only while the column is closed and no recording takes the whole width.
-    const reopen = !columnOpen && view.kind !== "live" && lock === null;
-    reopenBox.toggleAttribute("data-open", reopen);
-    reopenBox.inert = !reopen;
-    for (const [control, key] of [[columnControl, "libColumnClose"], [reopenControl, "libColumnOpen"]] as const) {
-      control.button.setAttribute("aria-expanded", String(columnOpen));
-      control.setLabel(t(key));
-    }
+    // The toggle steps aside only while a recording takes the whole width or the vault is locked.
+    const shown = view.kind !== "live" && lock === null;
+    toggleBox.toggleAttribute("data-open", shown);
+    toggleBox.inert = !shown;
+    columnToggle.setAttribute("aria-expanded", String(columnOpen));
+    columnControl.setLabel(t(columnOpen ? "libColumnClose" : "libColumnOpen"));
   }
-  for (const button of [columnToggle, columnReopen]) {
+  for (const button of [columnToggle]) {
     button.addEventListener("click", () => {
       columnOpen = !columnOpen;
       store(STORE.column, columnOpen);

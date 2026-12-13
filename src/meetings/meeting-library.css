@@ -19,19 +19,21 @@
 .lib[data-resizing] { transition: none; cursor: col-resize; -webkit-user-select: none; user-select: none; }
 /* A recording takes the whole width: the column folds away the same way and comes back with the library. */
 .lib:is([data-collapsed], [data-live]) { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
-/* The column is a drawer. Its content keeps its open width, so its lines never reflow, and slides out to the left by
-   that width while the pane narrows on the same time and curve, so the content, the edge and the main area move as
-   one, with nothing that appears or goes at once. Hidden only once it is out of sight: closed, after the slide;
-   open, before it starts. */
-.lib-column > * {
-  min-width: calc(var(--lib-column-width, 260px) - 22px);
-  transition: transform var(--motion-move) var(--selection-easing);
+/* The column is a drawer. Its lists keep their open width, so their lines never reflow, and slide out to the left by
+   that width while the pane, its padding and its edge narrow to nothing on the same time and curve, so the lists, the
+   edge and the main area move as one. The edge fades as it travels, the tools fade where they stand (the toggle stays
+   over them, so nothing slides under it), and the column is hidden only once it is out of sight. */
+.lib-column > * { min-width: calc(var(--lib-column-width, 260px) - 22px); }
+.lib-column > :not(.lib-tools) { transition: transform var(--motion-move) var(--selection-easing); }
+.lib:is([data-collapsed], [data-live]) .lib-column > :not(.lib-tools) { transform: translateX(calc(-1 * var(--lib-column-width, 260px))); }
+.lib-tools > :not(.lib-toggle-room) { transition: opacity var(--motion-move) var(--selection-easing); }
+.lib:is([data-collapsed], [data-live]) .lib-tools > :not(.lib-toggle-room) { opacity: 0; }
+.lib-column {
+  transition: padding var(--motion-move) var(--selection-easing), border-color var(--motion-move) var(--selection-easing), visibility 0s;
 }
-.lib:is([data-collapsed], [data-live]) .lib-column > * { transform: translateX(calc(-1 * var(--lib-column-width, 260px))); }
-.lib-column { transition: visibility 0s; }
 .lib:is([data-collapsed], [data-live]) .lib-column {
-  visibility: hidden; border-color: transparent; overflow: hidden; pointer-events: none;
-  transition: visibility 0s linear var(--motion-move), border-color 0s linear var(--motion-move);
+  padding-inline: 0; border-color: transparent; visibility: hidden; overflow: hidden; pointer-events: none;
+  transition: padding var(--motion-move) var(--selection-easing), border-color var(--motion-move) var(--selection-easing), visibility 0s linear var(--motion-move);
 }
 /* The edge between the two panes: a short grip shows at rest that it can be dragged, and a thin line shows where, on
    hover, on focus and while dragging. */
@@ -55,14 +57,19 @@
 .lib:not([data-collapsed], [data-live], [data-locked]) .lib-resizer { transition: opacity var(--motion-fast) ease var(--motion-move); }
 .lib:is([data-collapsed], [data-live], [data-locked]) .lib-resizer { opacity: 0; pointer-events: none; visibility: hidden; }
 .lib-column-toggle .lucide { width: 18px; height: 18px; }
-/* Over the first button of the column's tools (the column's padding), so the toggle never moves. It shows once the column
-   has faded, and goes before the column comes back. */
-.lib-reopen {
+/* The one toggle of the column, over the start of its tools (the column's padding), where `.lib-toggle-room` keeps its
+   place. Its two icons share one cell and crossfade. */
+.lib-toggle {
   position: absolute; z-index: 2; top: 12px; left: 10px; display: flex;
   opacity: 0; visibility: hidden;
   transition: opacity var(--motion-fade-out) ease-in, visibility 0s linear var(--motion-fade-out);
 }
-.lib-reopen[data-open] { opacity: 1; visibility: visible; transition: opacity var(--motion-fade-in) var(--selection-easing) var(--motion-fade-out), visibility 0s; }
+.lib-toggle[data-open] { opacity: 1; visibility: visible; transition: opacity var(--motion-fade-in) var(--selection-easing), visibility 0s; }
+.lib-toggle-room { flex: none; width: 30px; height: 30px; }
+.lib-toggle-icons { display: grid; }
+.lib-toggle-icons > .lucide { grid-area: 1 / 1; transition: opacity var(--motion-move) var(--selection-easing); }
+.lib-column-toggle[aria-expanded="true"] .lib-toggle-icons > .lucide:last-child,
+.lib-column-toggle[aria-expanded="false"] .lib-toggle-icons > .lucide:first-child { opacity: 0; }
 
 /* Vault access stands alone in the middle of the view, both ways. */
 .lib[data-locked] { grid-template-columns: minmax(0, 1fr); }
@@ -100,7 +107,7 @@
 .lib-notices .notice-wash { flex-wrap: wrap; align-items: flex-start; }
 .lib-notices .notice-wash > span { flex-basis: calc(100% - 32px); font-size: var(--text-s); }
 .lib-notices .notice-wash .access-action { margin-inline-start: 24px; }
-:is(.lib-tools, .lib-reopen) .tip[data-tip]::after { right: auto; left: 0; }
+:is(.lib-tools, .lib-toggle) .tip[data-tip]::after { right: auto; left: 0; }
 .lib-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .lib-head {
   margin: 14px 0 2px 8px;
