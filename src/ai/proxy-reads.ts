@@ -104,5 +104,5 @@ export function refreshInstalls(ctx: ProxyContext): void {
 export function refreshEnvironment(ctx: ProxyContext): void {
   const s = ctx.state;
   refreshInstalls(ctx);
-  if (s.devicesAsked && s.settings?.role === "client") void refreshDevices(ctx, false);
+  if (s.devicesAsked && (s.settings?.role === "client" || (!desktop.remote && !ctx.view.hidden))) void refreshDevices(ctx, false);
 }

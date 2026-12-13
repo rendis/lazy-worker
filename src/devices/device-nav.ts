@@ -1,4 +1,4 @@
-import { swap } from "../ui/motion";
+import { setHidden, swap } from "../ui/motion";
 import { h } from "../ui/dom";
 import { type TabSpec, tabset } from "../ui/tabs";
 import type { DevicesContext } from "./device-context";
@@ -22,7 +22,8 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
 
   const view = deviceList.closest<HTMLElement>("[data-module-view]")!;
   const header = view.querySelector<HTMLElement>(".devices-header")!;
-  /** Which device is open. Every device starts closed, also this one, and all close when the person leaves the view. */
+  /** The selected device is cleared on exit. Narrow views start on the list. */
+  let split = false;
   let opened: string | undefined;
   /** The last tab of each device, by key. */
   let tabChoices = storedState.tabs;
@@ -32,12 +33,24 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
     return opened === key;
   }
 
-  // Leaving the view closes every device, so it opens again with all of them closed. The view is hidden then, so
-  // nothing animates.
+  // Measure available content after sidebar and page gutters, including a change of sidebar width.
+  function layout(): void {
+    if (view.hidden) return;
+    const wide = deviceList.clientWidth >= 860;
+    if (wide === split) return;
+    split = wide;
+    deviceList.toggleAttribute("data-split", wide);
+    if (opened) showDetail(true, false);
+    else ensureSelected();
+  }
+  new ResizeObserver(layout).observe(deviceList);
+
+  // Stop watching the selection when the view closes.
   new MutationObserver(() => {
     if (!view.hidden) {
+      layout();
       ensureSelected();
-      if (opened) ctx.detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")?.focus({ preventScroll: true });
+      if (opened && !split) ctx.detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")?.focus({ preventScroll: true });
       return;
     }
     if (opened) setOpen(opened, false);
@@ -69,34 +82,26 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
 
   /** Show just the selected pane. Return to the same row by keyboard after the fade. */
   let returnTo: HTMLButtonElement | undefined;
-  let pendingFocus: MutationObserver | undefined;
-  function showDetail(open: boolean): void {
+  function showDetail(open: boolean, focus = true): void {
     const { listHost, detailHost } = ctx;
-    const next = open ? detailHost : listHost;
     const index = [header, listHost];
-    for (const node of index) node.inert = open;
+    for (const node of index) node.inert = open && !split;
     detailHost.inert = !open;
-    pendingFocus?.disconnect();
-    if (open) swap([detailHost], index);
-    else swap(index, [detailHost]);
-    if (view.hidden) return;
-    const focus = (): void => {
-      if (next.hidden || view.hidden) return;
-      pendingFocus?.disconnect();
-      // Pairing can select the newly connected device while its confirmation still holds the focus.
+    const show = open ? (split ? [...index, detailHost] : [detailHost]) : index;
+    const hide = open ? (split ? [] : index) : [detailHost];
+    swap(show, hide, () => {
+      if (!focus || view.hidden || split || open !== !!opened) return;
+      // Pairing can select a device while its confirmation still holds the focus.
       if (ctx.addOverlay.isOpen() || ctx.pairOverlay.isOpen()) return;
       const target = open ? detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")
         : returnTo?.isConnected && !returnTo.disabled ? returnTo : ctx.addButton;
       target?.focus();
-    };
-    if (next.hidden) {
-      pendingFocus = new MutationObserver(focus);
-      pendingFocus.observe(next, { attributes: true, attributeFilter: ["hidden"] });
-    } else focus();
+    });
   }
 
   function closeDetail(): void {
     if (!opened) return;
+    if (split) { returnTo?.focus(); return; }
     ctx.confirming = undefined;
     ctx.pairAfterAccess = false;
     setOpen(opened, false);
@@ -119,15 +124,17 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
   /** The devices whose pane can show: this one, and each paired device that lets this one in. */
   function selectable(): string[] {
     const leaving = new Set((ctx.overview?.leaving ?? []).map(({ id }) => id));
-    return ["this", ...(ctx.overview?.devices ?? [])
+    return [...(ctx.overview?.devices ?? [])
       .filter(device => !leaving.has(device.id) && device.refusal == null)
-      .map(device => `r:${device.id}`)];
+      .map(device => `r:${device.id}`), "this"];
   }
 
   /** A forgotten or newly unavailable device must not leave an empty detail pane behind. */
   function ensureSelected(): void {
     if (!ctx.overview || view.hidden) return;
-    if (opened && !selectable().includes(opened)) setOpen(opened, false);
+    const choices = selectable();
+    if (opened && !choices.includes(opened)) setOpen(opened, false);
+    if (!opened && split) select(choices[0]);
   }
 
   /** The tab that shows in a device now: the last one chosen, or the first when that one is not a tab of the device. */
@@ -156,9 +163,7 @@ export function mountDeviceNav(ctx: DevicesContext): NavApi {
     });
     const apply = (open: boolean): void => {
       if (open) returnTo = toggle;
-      // Keep the last pane painted while its parent fades out. Only one pane may carry the outgoing state.
-      if (open) ctx.detailHost.querySelector("[data-outgoing]")?.removeAttribute("data-outgoing");
-      pane.toggleAttribute("data-outgoing", !open && pane.hasAttribute("data-open"));
+      setHidden(pane, !open);
       pane.toggleAttribute("data-open", open);
       pane.inert = !open;
       toggle.setAttribute("aria-pressed", String(open));

@@ -1,11 +1,13 @@
-import { desktop, type Controller, type DevicesOverview, type MeetingItem, type MeetingsState, type RemoteDevice } from "../bridge/desktop";
+import { desktop, type Controller, type DevicesOverview, type MeetingItem, type MeetingTask, type MeetingsState, type RemoteDevice } from "../bridge/desktop";
 import { h, icon, setText } from "../ui/dom";
-import { actionButton, countBadge, emptyState, iconButton, segments, tip } from "../ui/ui";
+import { actionButton, emptyState, tip } from "../ui/ui";
 import type { Message } from "../i18n/messages";
 import { formatMeetingLength, formatMoment, formatRecent, formatSession, isToday } from "../ui/time";
 import { clearMeetingFavorites, meetingGeneration, meetingTaskCount, onMeetingFavoritesChanged, syncMeetingFavorites } from "../bridge/meeting-favorites";
+import { saveMeetingTask } from "../bridge/meeting-task";
 import { meetingTitle } from "../bridge/meeting-title";
-import { setHidden } from "../ui/motion";
+import { fadeThrough, setHidden } from "../ui/motion";
+import { refreshGreeting } from "./greeting";
 import { mountHomeTools } from "./home-tools";
 
 /** How often Inicio reads the meetings and the devices while it shows. Tool statuses come from main every second. */
@@ -13,9 +15,10 @@ const MEETINGS_EVERY = 3000;
 const DEVICES_EVERY = 10000;
 /** The meetings a pane lists, newest first; the library holds the rest, with its search and folders. */
 const MEETINGS_SHOWN = 3;
+const TASKS_SHOWN = 4;
+const DEVICES_SHOWN = 3;
 
 type Translate = (message: Message) => string;
-type Side = "all" | "control" | "controlled";
 
 export type HomeHost = {
   refreshIcons(): void;
@@ -26,7 +29,7 @@ export type HomeHost = {
 };
 
 /**
- * A single page of tools, recent meetings and devices. The activity strip and detailed controls are optional.
+ * A dashboard of tools, open tasks, recent meetings and devices.
  * Reading shortcuts must never open a locked vault or prompt the person.
  */
 export function mountHome(host: HomeHost): { render: (translate: Translate) => void; refreshTools: () => void } {
@@ -42,7 +45,6 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   let meetingsGap: "locked" | "none" | "unsupported" | undefined;
   let devices: DevicesOverview | undefined;
   let lastDevices = 0;
-  let side: Side = "all";
 
   const t = (message: Message) => translate?.(message) ?? message;
   const locale = () => document.documentElement.lang || "en";
@@ -56,45 +58,19 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     setHidden(el("home-options"), !open);
   }
   manage.addEventListener("click", () => toggleOptions(!page.hasAttribute("data-manage")));
-  const overview = el("home-overview");
-  overview.addEventListener("click", () => {
-    const open = overview.getAttribute("aria-expanded") !== "true";
-    overview.setAttribute("aria-expanded", String(open));
-    setHidden(el("home-stats"), !open);
+  el("home-active").addEventListener("click", () => {
+    toggleOptions(true);
+    tools.showActive();
   });
 
-  // The direction of the devices: all, the ones this device controls, the ones that control it, each with its count.
-  const sideCounts = { all: countBadge(), control: countBadge(), controlled: countBadge() };
-  const sideChoice = (value: Side, glyph: string, key: Message) => ({
-    value, icon: glyph, tip: true, attributes: { "data-tip": t(key), "aria-label": t(key) }, label: [h("span", { "data-text": key }, t(key)), sideCounts[value]],
-  });
-  const sides = segments({
-    name: "home-side", icons: true, fit: true, class: "home-filter",
-    choices: [sideChoice("all", "layers", "homeSideAll"), sideChoice("control", "arrow-up-right", "homeSideControl"), sideChoice("controlled", "arrow-down-left", "homeSideControlled")],
-  });
-  // Its words are whole phrases, so the choice shows its icons and counts, with the phrase as its tip; the labels of the
-  // groups in the list below say them in full.
-  sides.toggleAttribute("data-compact", true);
-  el("home-devices-side").replaceWith(sides);
-  const setSide = (next: Side) => {
-    side = next;
-    for (const button of sides.querySelectorAll<HTMLButtonElement>("[data-home-side]")) button.setAttribute("aria-pressed", String(button.dataset.homeSide === next));
-    paintDevices();
-  };
-  sides.addEventListener("click", event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>("[data-home-side]");
-    if (button) setSide(button.dataset.homeSide as Side);
-  });
-  // Its two ways in, as the header of Devices names them.
-  const connect = iconButton({ icon: "link", label: t("addDevice"), attributes: { "data-pair": "add-device" } });
-  const allow = iconButton({ icon: "lock-keyhole-open", label: t("pairButton"), attributes: { "data-pair": "allow-control" } });
-  el("home-devices-actions").replaceChildren(allow.root, connect.root);
-
+  // A poll started before a task edit must never restore an older task list.
+  let taskRevision = 0;
   async function readMeetings(): Promise<void> {
+    const revision = taskRevision;
     const readAt = meetingGeneration();
     try {
       const next = await desktop.getMeetingsState();
-      if (readAt !== meetingGeneration()) return;
+      if (revision !== taskRevision || readAt !== meetingGeneration()) return;
       state = next;
       stateAt = Date.now();
       // The entry of a recording shows only while one runs, and Record only while none does.
@@ -109,13 +85,13 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       else if (view.hidden) { meetingsGap = undefined; meetings = undefined; }
       else {
         const items = (await desktop.listMeetings()).meetings;
-        if (readAt !== meetingGeneration()) return;
+        if (revision !== taskRevision || readAt !== meetingGeneration()) return;
         syncMeetingFavorites(items, readAt);
-        meetings = view.hidden ? undefined : items;
+        meetings = view.hidden ? undefined : [...items].sort((a, b) => b.startedAt - a.startedAt);
         meetingsGap = undefined;
       }
     } catch (error) {
-      if (readAt !== meetingGeneration()) return;
+      if (revision !== taskRevision || readAt !== meetingGeneration()) return;
       meetings = undefined;
       meetingsGap = error === "meetingsLocked" || error === "vaultKeyMissing" ? "locked" : "unsupported";
       clearMeetingFavorites();
@@ -169,6 +145,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     const known = new Set([...controlled().map(device => device.id), ...controllers().map(peer => peer.id)]);
     stat("devices", String(online.size), known.size ? t("homeDevicesOf").replace("{count}", String(known.size)) : t("homeNoDevicesShort"));
     paintMeetings();
+    paintTasks();
     paintDevices();
   }
 
@@ -182,16 +159,89 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   }
 
   /** A line that says why a list is empty, with the one action that changes it. */
-  function empty(text: Message, action?: { words: Message; icon: string; id?: string; pair?: string }): HTMLElement {
+  function empty(text: Message, action?: { words: Message; icon: string; id: string }): HTMLElement {
     const line = h("div", { class: "home-empty" }, h("span", {}, t(text)));
     if (action) {
-      line.append(actionButton({ icon: action.icon, label: h("span", {}, t(action.words)), class: "home-link", attributes: { id: action.id, "data-pair": action.pair } }));
+      line.append(actionButton({ icon: action.icon, label: h("span", {}, t(action.words)), class: "home-link", attributes: { id: action.id } }));
     }
     return line;
   }
 
-  /** The label of a group inside a pane's list: its name and its count. */
-  const groupLabel = (text: string, count: number) => h("p", { class: "home-group-label" }, h("span", {}, text), countBadge(String(count), { class: "home-group-count" }));
+  const taskList = el("home-task-list");
+  const taskEmpty = el("home-task-empty");
+  let taskError = false;
+  let writes = Promise.resolve();
+
+  type Task = { id: string; title: string; index: number; task: MeetingTask };
+
+  function taskRow({ id, title, index, task }: Task): HTMLElement {
+    const epoch = meetingGeneration();
+    const current = () => epoch === meetingGeneration();
+    const check = h("input", { type: "checkbox", "aria-label": task.text, disabled: !!desktop.remote });
+    const source = h("button", { class: "home-meeting-text", type: "button", "data-meeting": id },
+      h("span", { class: "home-row-title", title: task.text }, task.text),
+      h("span", { class: "home-row-meta", title }, title));
+    check.addEventListener("change", () => {
+      if (desktop.remote || !current()) return;
+      // Keep keyboard focus on the row until it fades away.
+      if (document.activeElement === check) source.focus({ preventScroll: true });
+      check.disabled = true;
+      // Serialize rapid clicks, including two tasks from the same meeting.
+      writes = writes.then(async () => {
+        if (!current()) return;
+        try {
+          const result = await saveMeetingTask(id, index, task, { done: true }, current);
+          if (!current()) return;
+          taskRevision++;
+          taskError = result === "conflict";
+          await readMeetings();
+          paint();
+        } catch (error) {
+          if (!current()) return;
+          check.checked = false;
+          check.disabled = false;
+          taskError = true;
+          if (error === "meetingsLocked" || error === "vaultKeyMissing") clearMeetingFavorites();
+          else paintTasks();
+        }
+      });
+    });
+    return h("div", { class: "home-row home-task" }, check, source);
+  }
+
+  /** Use the same order as Meetings → Tasks. Stop as soon as the dashboard is full. */
+  function paintTasks(): void {
+    const pending: Task[] = [];
+    for (const item of meetings ?? []) {
+      for (const [index, task] of item.tasks.entries()) {
+        if (!task.done) pending.push({ id: item.id, title: meetingTitle(item, t), index, task });
+        if (pending.length === TASKS_SHOWN) break;
+      }
+      if (pending.length === TASKS_SHOWN) break;
+    }
+    const reason = meetingsGap === "locked" ? t("homeLocked") : meetingsGap === "unsupported" ? t("homeMeetingsUnsupported")
+      : taskError ? t("homeTaskFailed") : meetings && !pending.length ? t("homeNoTasks") : "";
+    setText(taskEmpty, reason);
+    setHidden(taskEmpty, !reason);
+    if (!meetings) {
+      shown.delete(taskList);
+      taskList.replaceChildren();
+      return;
+    }
+    const signature = JSON.stringify(pending);
+    if (shown.get(taskList) === signature) return;
+    shown.set(taskList, signature);
+    fadeThrough(taskList, () => {
+      // A lock or navigation during the fade discards sensitive content immediately.
+      if (shown.get(taskList) !== signature) return;
+      const focus = [...taskList.children].findIndex(row => row.contains(document.activeElement));
+      taskList.replaceChildren(...pending.map(taskRow));
+      if (focus >= 0) {
+        const checks = taskList.querySelectorAll("input");
+        (checks[Math.min(focus, checks.length - 1)] ?? el("home-pending-pane").querySelector("button"))?.focus({ preventScroll: true });
+      }
+    });
+  }
 
   function paintMeetings(): void {
     const box = el("home-meetings");
@@ -207,17 +257,16 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       fill(box, "reading", () => []);
       return;
     }
-    const sorted = [...meetings].sort((a, b) => b.startedAt - a.startedAt);
     const recording = state?.recording ?? null;
     // The meeting that is recorded has its own row at the top, so it is not listed again under its day.
-    const recent = sorted.filter(item => item.id !== recording?.id).slice(0, MEETINGS_SHOWN);
+    const recent = meetings.filter(item => item.id !== recording?.id).slice(0, MEETINGS_SHOWN);
     if (!recent.length && !recording) {
       fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings")]);
       return;
     }
     const words = { today: `${t("homeGroupToday")}, {time}`, yesterday: `${t("homeGroupYesterday")}, {time}` };
     const liveTitle = recording ? recording.title || meetingTitle({ title: "", titleAuto: true, app: recording.app ?? null }, t) : "";
-    const signature = JSON.stringify([locale(), t("homeGroupToday"), recording?.id ?? null, liveTitle, sorted.length, recent.map(item => [item.id, meetingTitle(item, t), item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
+    const signature = JSON.stringify([locale(), t("homeGroupToday"), recording?.id ?? null, liveTitle, meetings.length, recent.map(item => [item.id, meetingTitle(item, t), item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
     fill(box, signature, () => {
       const rows: HTMLElement[] = [];
       if (recording) {
@@ -267,9 +316,15 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       state: peer.connected ? "online" : "offline",
       words: peer.connected ? t("homeConnectedNow") : peer.lastAccess ? t("homeLastSeen").replace("{time}", formatMoment(peer.lastAccess, locale())) : t("homeNeverConnected"),
     }));
-    // By name, never by state: a device that goes offline stays where it is.
-    const byName = (a: Row, b: Row) => a.name.localeCompare(b.name, locale(), { sensitivity: "base" });
-    return [...mine.sort(byName), ...theirs.sort(byName)];
+    // A device paired in both directions takes one place, as in the online count.
+    const sorted = [...mine, ...theirs].sort((a, b) => Number(b.state === "online") - Number(a.state === "online")
+      || a.name.localeCompare(b.name, locale(), { sensitivity: "base" }));
+    const seen = new Set<string>();
+    return sorted.filter(row => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    }).slice(0, DEVICES_SHOWN);
   }
 
   function paintDevices(): void {
@@ -279,13 +334,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       return;
     }
     const rows = deviceRows();
-    const mine = rows.filter(row => row.direction === "control");
-    const theirs = rows.filter(row => row.direction === "controlled");
-    setText(sideCounts.all, String(rows.length));
-    setText(sideCounts.control, String(mine.length));
-    setText(sideCounts.controlled, String(theirs.length));
-    setHidden(sides, rows.length === 0);
-    const signature = JSON.stringify([side, t("homeOnline"), rows]);
+    const signature = JSON.stringify([t("homeOnline"), rows]);
     fill(box, signature, () => {
       if (!rows.length) {
         return [emptyState({
@@ -295,22 +344,16 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
             actionButton({ icon: "link", label: h("span", {}, t("addDevice")), tone: "secondary", attributes: { "data-pair": "add-device" } }))],
         })];
       }
-      const row = (item: Row) => h("button", { type: "button", class: "home-row home-device", "data-device": item.direction === "control" ? item.id : "this" },
+      return rows.map(item => h("button", { type: "button", class: "home-row home-device",
+        "aria-label": [item.name, item.words, t(item.direction === "control" ? "homeSideControl" : "homeSideControlled")].join(", "),
+        "data-device": item.direction === "control" ? item.id : "this" },
         h("span", { class: "home-badge", "data-tone": "devices" }, icon(item.kind === "laptop" ? "laptop" : "monitor"),
           h("span", { class: "home-direction", "aria-hidden": "true" }, icon(item.direction === "control" ? "arrow-up-right" : "arrow-down-left"))),
         // Names come from other devices, so they go in as text only; one line with an ellipsis, and the full name as its tip.
         h("span", { class: "home-meeting-text" },
           tip({ class: "home-row-name", text: item.name }, h("span", { class: "home-row-title" }, item.name)),
           h("span", { class: "home-presence", "data-state": item.state }, item.words)),
-        icon("chevron-right"));
-      const section = (items: Row[], label: Message, none: HTMLElement) =>
-        [...(side === "all" ? [groupLabel(t(label), items.length)] : []), ...(items.length ? items.map(row) : [none])];
-      const noMine = empty("homeNoDevices", { words: "addDevice", icon: "link", pair: "add-device" });
-      const noTheirs = empty("homeNoControllers", { words: "pairButton", icon: "lock-keyhole-open", pair: "allow-control" });
-      return [
-        ...(side !== "controlled" ? section(mine, "homeGroupControl", noMine) : []),
-        ...(side !== "control" ? section(theirs, "homeGroupControlled", noTheirs) : []),
-      ];
+        icon("chevron-right")));
     });
   }
 
@@ -356,15 +399,17 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
 
   // When the toolbar gets narrow, keep the filter icons and their accessible labels.
   const filter = view.querySelector<HTMLElement>(".home-tools-pane .home-filter")!;
+  const toolsPane = view.querySelector<HTMLElement>(".home-tools-pane")!;
   new ResizeObserver(() => {
-    const width = page.clientWidth;
+    const width = toolsPane.clientWidth;
     if (width) filter.toggleAttribute("data-compact", width < 735);
-  }).observe(page);
+  }).observe(toolsPane);
 
   // A vault lock can arrive through search or the library while the device list is still loading.
   onMeetingFavoritesChanged(() => {
     if (meetingTaskCount() !== undefined) return;
     meetings = undefined;
+    taskError = false;
     meetingsGap ??= "locked";
     paint();
   });
@@ -376,25 +421,17 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     else {
       toggleOptions(false);
       meetings = undefined;
+      taskError = false;
       paintMeetings();
-      setSide("all");
+      paintTasks();
     }
   }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
-  setSide("all");
 
   return {
     render(nextTranslate) {
       translate = nextTranslate;
-      connect.setLabel(t("addDevice"));
-      allow.setLabel(t("pairButton"));
-      for (const node of sides.querySelectorAll<HTMLElement>("[data-text]")) setText(node, t(node.dataset.text as Message));
-      for (const button of sides.querySelectorAll<HTMLElement>("[data-home-side]")) {
-        const words = button.querySelector<HTMLElement>("[data-text]")!.textContent ?? "";
-        button.dataset.tip = words;
-        button.setAttribute("aria-label", words);
-      }
+      refreshGreeting(t);
       tools.retranslate();
-      shown.clear();
       paint();
     },
     refreshTools: () => tools.refresh(),

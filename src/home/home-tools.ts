@@ -19,6 +19,7 @@ const REGROUP_AFTER = 900;
 export function mountHomeTools(options: { translate: () => ((message: Message) => string) | undefined; refreshIcons: () => void }) {
   const t = (message: Message) => options.translate()?.(message) ?? message;
   const list = document.getElementById("home-tools")!;
+  const active = document.getElementById("home-active-value")!;
   const view = list.closest<HTMLElement>("[data-module-view]")!;
 
   // Each row sits in a fold of its own, so a filter opens and closes it in place.
@@ -165,7 +166,9 @@ export function mountHomeTools(options: { translate: () => ((message: Message) =
 
     // The counts say what each choice would show, whatever the search.
     setText(counts.all, String(slots.length));
-    setText(counts.on, String(slots.filter(slot => slot.on()).length));
+    const running = String(slots.filter(slot => slot.on()).length);
+    setText(counts.on, running);
+    setText(active, running);
     setText(counts.quick, String(slots.filter(slot => slot.quick()).length));
 
     // Nothing matches: say why, with the one way back.
@@ -184,6 +187,11 @@ export function mountHomeTools(options: { translate: () => ((message: Message) =
   return {
     /** The statuses and the bolts changed: the counts and the filter follow at once, the order a moment later. */
     refresh: () => apply(false),
+    showActive(): void {
+      clearSearch();
+      setFilter("on");
+      filterGroup.querySelector<HTMLButtonElement>('[data-home-filter="on"]')?.focus();
+    },
     retranslate(): void {
       search.setWords(t("homeSearchTools"), t("homeClearSearch"));
       filterGroup.setAttribute("aria-label", t("homeTools"));

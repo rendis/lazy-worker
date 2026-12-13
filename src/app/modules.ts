@@ -243,12 +243,12 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   mountStatus(rowStatus, tool.id);
   label(name, tool.row?.title ?? tool.title);
   row.dataset.homeTool = tool.id;
-  if (tool.id === "meetings") {
-    const record = document.getElementById("home-record")!;
-    record.prepend(icon("mic"));
-    row.append(record);
+  if (tool.id === "proxy" || tool.id === "meetings") {
+    const running = tool.id === "proxy" ? "homeSharing" : "homeDetecting";
+    row.append(h("span", { class: "home-tool-state" },
+      h("span", { "data-text": "open" }, messages.en.open),
+      h("span", { "data-text": running }, messages.en[running]), icon("chevron-right")));
   }
-  if (tool.id === "proxy") row.append(h("span", { class: "home-open-apps" }, h("span", { "data-text": "open" }, messages.en.open), icon("chevron-right")));
   list.append(row);
 
   // Its status, timer, Quick start and power: in the header of its own view, or in the head of its card in a shared view.
@@ -313,11 +313,6 @@ type ViewHeader = {
 export function mountViewHeader(id: string, options: ViewHeader): HTMLElement {
   const header = instantiate("view-header-template");
   const heading = header.querySelector("h1")!;
-  if (id === "activity" || id === "proxy" || id === "devices") {
-    const symbol = icon(id === "activity" ? "sun" : id === "devices" ? "monitor" : "boxes");
-    symbol.classList.add("page-symbol");
-    header.prepend(symbol);
-  }
   heading.id = `${id}-heading`;
   label(heading, options.title);
   const description = header.querySelector<HTMLElement>(".module-description")!;
@@ -386,7 +381,11 @@ export function mountTools(): (view: string) => void {
   // The entry of a recording sits under Meetings.
   navigation.querySelector('[data-view="meetings"]')?.after(document.getElementById("live-nav")!);
   mountSectionTabs();
-  mountViewHeader("tools", { title: "home", actions: document.getElementById("home-actions")! });
+  const homeHeader = mountViewHeader("tools", { title: "home", actions: document.getElementById("home-actions")! });
+  const greeting = homeHeader.querySelector("h1")!;
+  delete greeting.dataset.text;
+  greeting.before(h("span", { class: "home-date" }, icon("calendar-days"), h("span", { id: "home-day" })));
+  document.getElementById("home-record")!.prepend(icon("mic"));
   mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("devices-actions")! })
     .classList.add("devices-header");
   mountViewHeader("settings", { title: "settings", description: "settingsDescription" });

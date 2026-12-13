@@ -614,7 +614,11 @@ function renderControls(): void {
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
   home.render(translate);
   // With no tool marked for Quick start, Inicio says how to mark one instead of showing a button that cannot start anything.
-  const noneMarked = !tools.some(({ id }) => preferences.quickStart[id]) && !proxy.hasQuickStart();
+  const selectedNames = tools
+    .filter(({ id }) => preferences.quickStart[id] || (id === "proxy" && proxy.hasQuickStart()))
+    .map(tool => translate(tool.row?.title ?? tool.title));
+  const noneMarked = selectedNames.length === 0;
+  setText(element("home-quick-selection"), [translate("quickStart"), ...selectedNames].join(" · "));
   homeQuick.toggleAttribute("data-empty", noneMarked);
   element("quick-start-actions").inert = noneMarked;
   if (!workerAction?.keepQuickStartLayout) {

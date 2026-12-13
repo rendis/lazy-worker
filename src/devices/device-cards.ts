@@ -62,15 +62,19 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
     // Open launches a separate window. Selecting the row stays here and opens the device details.
     const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
-    // Screen and Files are rows of the Connect tab, and the mailbox is in the actions bar of the open device.
+    // The tools tab and the action bar share the same mailbox permission and action.
     const mailbox = mailboxButton();
     // What is new in the mailbox shows on the card as a count on the tile.
     const unread = tip({ class: "device-unread", attributes: { hidden: true } });
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
-    mailbox.button.addEventListener("click", () => {
-      if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
-    });
+    const quickMail = labelButton(t("mailbox"), "mail");
+    for (const trigger of [mailbox.button, quickMail.button]) {
+      trigger.setAttribute("aria-haspopup", "dialog");
+      trigger.addEventListener("click", () => {
+        if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, trigger);
+      });
+    }
     // Check again and Forget are the one More menu of the device. Forget asks in its row what happens on the other device:
     // its access goes now, or when it is back online. A device that refuses this one offers Forget only, and Check again
     // stays on its card, because that is what its line tells the person to do.
@@ -106,23 +110,23 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
       sub.append(state);
       paneSub.append(paneState);
     }
-    const cardEnd = h("span", { class: "device-card-end" }, !item.self && unread, !item.self && open.root);
+    const cardEnd = h("span", { class: "device-card-end" }, !item.self && unread);
     const head = h("div", { class: "device-head" },
       kindTile(item.kind),
       h("span", { class: "device-name" },
-        item.self ? h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))) : nameTip,
+        nameTip,
         sub),
       cardEnd, !item.self && why);
     // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
     // select, so they move to its card.
-    const bar = h("div", { class: "device-actions" }, mailbox.root, more.root);
-    const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
-    const paneHead = h("div", { class: "pane-head" },
+    const bar = h("div", { class: "device-actions" }, mailbox.root, open.root, more.root);
+    const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice, quickMail.root);
+    const paneHead = h("div", { class: "pane-head" }, kindTile(item.kind),
       h("div", { class: "pane-title" },
         item.self ? h("span", { class: "device-line" }, oneLine(paneName), h("span", { class: "device-badge" }, t("thisDevice"))) : oneLine(paneName),
         paneSub),
       !item.self && bar);
-    const pane = h("section", { class: "device-pane", "data-kind": item.self ? "this" : "other" }, kindTile(item.kind), paneHead, content.root);
+    const pane = h("section", { class: "device-pane", "data-kind": item.self ? "this" : "other" }, paneHead, content.root);
     const toggle = deviceSelect(item.id, head, name, pane);
     const root = h("div", { class: item.self ? "device device-self-row" : "device" }, head);
     let onCard: boolean | undefined;
@@ -168,8 +172,10 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
         const reason = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
         // A device that allows it but was not reached keeps the button on, so what came before stays readable. A
         // device that refuses this Mac takes no message either.
-        mailbox.set(box?.unread ?? 0, reason ?? (box?.granted === true ? undefined
-          : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name })));
+        const mailReason = reason ?? (box?.granted === true ? undefined
+          : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name }));
+        mailbox.set(box?.unread ?? 0, mailReason);
+        quickMail.disable(mailReason);
         const news = box?.unread ?? 0;
         setText(unread, news > 99 ? "99+" : String(news));
         setTip(unread, fill(t("mailboxUnread"), { n: news }));
@@ -210,7 +216,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
   const detailHost = h("div", { class: "device-detail", hidden: true }, back);
   const listHost = h("div", { class: "device-master" },
     h("div", { class: "device-section" }, groupTitle, groupCount), groupEmpty, groupHost,
-    h("div", { class: "device-section" }, ctx.bind(h("h2"), "devicesControllers")), selfHost);
+    h("div", { class: "device-section" }, ctx.bind(h("h2"), "thisDevice")), selfHost);
   deviceList.append(listHost, detailHost);
   const rowSignature = (item: Item) => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]);
   const selfList = list<Item>(selfHost, rowSignature, deviceRow);

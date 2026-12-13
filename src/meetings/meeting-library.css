@@ -171,7 +171,7 @@
 .lib-main { min-width: 0; min-height: 0; overflow: hidden auto; }
 .lib-sheet {
   container: meeting-library / inline-size;
-  width: min(1040px, calc(100% - 2 * var(--page-gutter, 42px)));
+  width: calc(100% - 2 * var(--page-gutter, 42px));
   margin: 0 auto;
   padding: clamp(36px, 6vh, 76px) 0 var(--scroll-end);
 }

@@ -1,16 +1,21 @@
 /* Keep action and status slots in place across language changes and permission updates. */
 .settings-panel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr));
+  align-items: start;
+  column-gap: var(--workspace-gap);
+  margin-top: var(--workspace-section-gap);
 }
-.settings-panel > h2 {
-  margin: 28px 0 8px;
+.settings-panel > * { min-width: 0; }
+.settings-column { container: settings-column / inline-size; }
+.settings-column > h2 {
+  margin: 0 0 8px;
   font-size: 19px;
   font-weight: 620;
   letter-spacing: -.025em;
 }
-.settings-panel > .settings-row, .settings-fold > div > .settings-row, .settings-about-app {
+.settings-column > .settings-row:not([hidden]) + h2 { margin-top: var(--workspace-section-gap); }
+.settings-row, .settings-about-app {
   min-height: 54px;
   padding-block: 12px;
   border-bottom: 1px solid var(--hairline);
@@ -48,7 +53,7 @@ label.settings-title { cursor: pointer; }
   line-height: 1.4;
 }
 /* About: the app and its version, then one row for updates and one for the changes. The waiting update opens inside the Updates row. */
-.settings-about-app { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; }
+.settings-about-app { display: flex; align-items: center; gap: 14px; }
 .settings-about-app img { flex: none; border-radius: 11px; }
 .settings-about-app strong { font-size: 17px; font-weight: 750; }
 .settings-about-app p { margin-top: 1px; color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -57,6 +62,7 @@ label.settings-title { cursor: pointer; }
 /* The two lines and the two actions of Updates each share one place, so the swap is a crossfade. */
 .settings-update-line { display: grid; }
 .settings-update-line > *, .settings-update-action > * { grid-area: 1 / 1; }
+.settings-update-action .tip[data-tip]::after { right: 0; }
 .settings-update-action { display: grid; justify-items: end; align-items: center; }
 /* A question in place of the action keeps the text beside it: it wraps over its two buttons within a fixed width. */
 .settings-update-action > .confirm-inline { max-width: 320px; justify-content: flex-end; margin: 0; }
@@ -76,3 +82,14 @@ label.settings-title { cursor: pointer; }
 .settings-preferences[data-permission-pending] .settings-presentation .switch { opacity: .76; }
 .settings-preferences[data-permission-pending] .permission-symbol { color: var(--pending-color); }
 .settings-preferences[data-permission-pending] #accessibility-status { color: var(--pending-color); }
+
+/* Independent groups return to reading order on narrow pages. A closed fold takes no space. */
+#settings-panel-general { row-gap: var(--workspace-section-gap); }
+.settings-column > #notification-permission .notification-permission { margin: 12px 0; }
+@container settings-column (width < 650px) {
+  .settings-column .settings-row:has(> .segments) { flex-wrap: wrap; row-gap: var(--space-s); }
+  .settings-column .settings-row:has(> .segments) .settings-text { flex-basis: 100%; }
+  .settings-column .settings-row > .segments { width: 100%; max-width: 100%; }
+  .settings-column .settings-update-action { max-width: 58%; }
+  .settings-column .settings-update-action > .confirm-inline { max-width: 100%; }
+}

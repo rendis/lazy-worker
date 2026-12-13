@@ -1,5 +1,14 @@
+/* Keep the running session and power switch above the two independent groups. */
+.awake-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr));
+  align-items: start;
+  gap: var(--workspace-section-gap) var(--workspace-gap);
+  margin-top: var(--workspace-section-gap);
+}
+.awake-group { container: awake-group / inline-size; }
 .awake-card h2 {
-  margin: 28px 0 8px;
+  margin: 0 0 8px;
   font-size: 19px;
   font-weight: 620;
   letter-spacing: -.025em;
@@ -12,3 +21,17 @@
 .awake-card .setting-label { font-size: 15px; font-weight: 450; }
 
 .awake-card .run-for-modes label, .awake-card .radio-segments label { padding-inline: 10px; font-weight: 520; }
+
+/* A segmented choice moves below its label before the longest translation loses room. */
+@container awake-group (width < 700px) {
+  /* Open tips around the info glyph so a long translated label cannot widen the page. */
+  .awake-group .option-info[data-tip]::after { left: 50%; transform: translateX(-50%); }
+  .awake-group .setting-row:has(> .segments) { grid-template-columns: 20px minmax(0, 1fr); }
+  .awake-group .setting-row > .segments { grid-column: 1 / -1; }
+}
+@container awake-group (width < 550px) {
+  .awake-group .run-for-field[data-run-field="process"] { grid-template-columns: 20px minmax(0, 1fr); }
+  .awake-group .run-for-process-entry { grid-column: 2; }
+  .awake-group .run-for-process-picker { flex: 1; min-width: 0; }
+  .awake-group .run-for-modes label { padding-inline: 4px; }
+}
