@@ -270,8 +270,8 @@ p, h1, h2 { margin: 0; }
 }
 .nav-button:hover { background: var(--track); }
 .devices-button { padding-inline-end: 32px; }
-/* Anchored by `left` in both widths, so it glides into the rail. There it takes the place of every dot of the rail: its left
-   edge and its middle are the dot's, so a count and a dot read as one column. */
+/* Anchored by `left` in both widths, so it glides into the rail. There it takes the place of every dot of the rail: its
+   center is the dot's, across and down, so a count and a dot read as one column whatever the count's width. */
 .devices-online {
   position: absolute; left: calc(100% - 8px); top: 9px; display: grid; place-items: center;
   transform: translateX(-100%); transform-origin: top left;
@@ -281,11 +281,12 @@ p, h1, h2 { margin: 0; }
   transition: opacity var(--motion-fast) ease, transform var(--sidebar-motion), left var(--sidebar-motion), top var(--sidebar-motion);
 }
 .devices-online:empty { opacity: 0; }
-/* The dots of the rail sit at `top: 7px` with 7 px: middle 10.5 px. The count at .85 is 15.3 px high, so it starts at 3 px. */
+/* The dots of the rail are 7 px at `top: 7px` and `left: --rail-entry / 2 + 5px`: their middle is 10.5 px down and
+   `--rail-entry / 2 + 8.5px` across. The count at .85 is 15.3 px high, so it starts at 3 px, and it centers on that line. */
 .workspace[data-sidebar="collapsed"] .devices-online {
-  left: calc(var(--rail-entry) / 2 + 5px);
+  left: calc(var(--rail-entry) / 2 + 8.5px);
   top: 3px;
-  transform: scale(.85);
+  transform: scale(.85) translateX(-50%);
 }
 /* Center against the final rail, never a percentage of the moving column. */
 .workspace[data-sidebar="collapsed"] .nav-button { padding-inline: calc((var(--rail-entry) - 17px) / 2); }
