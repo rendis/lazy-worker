@@ -19,12 +19,20 @@
 .lib[data-resizing] { transition: none; cursor: col-resize; -webkit-user-select: none; user-select: none; }
 /* A recording takes the whole width: the column folds away the same way and comes back with the library. */
 .lib:is([data-collapsed], [data-live]) { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
-/* The content of the column keeps its open width while the pane folds, so its lines never reflow: the pane only clips
-   it. The pane, its content and its edge move as one: the content fades over the same time and curve as the grid, both
-   ways, so the column slides in or out whole and never arrives in parts. */
-.lib-column > * { min-width: calc(var(--lib-column-width, 260px) - 22px); }
-.lib-column { transition: opacity var(--motion-move) var(--selection-easing), border-color var(--motion-move) var(--selection-easing); }
-.lib:is([data-collapsed], [data-live]) .lib-column { opacity: 0; border-color: transparent; overflow: hidden; pointer-events: none; }
+/* The column is a drawer. Its content keeps its open width, so its lines never reflow, and slides out to the left by
+   that width while the pane narrows on the same time and curve, so the content, the edge and the main area move as
+   one, with nothing that appears or goes at once. Hidden only once it is out of sight: closed, after the slide;
+   open, before it starts. */
+.lib-column > * {
+  min-width: calc(var(--lib-column-width, 260px) - 22px);
+  transition: transform var(--motion-move) var(--selection-easing);
+}
+.lib:is([data-collapsed], [data-live]) .lib-column > * { transform: translateX(calc(-1 * var(--lib-column-width, 260px))); }
+.lib-column { transition: visibility 0s; }
+.lib:is([data-collapsed], [data-live]) .lib-column {
+  visibility: hidden; border-color: transparent; overflow: hidden; pointer-events: none;
+  transition: visibility 0s linear var(--motion-move), border-color 0s linear var(--motion-move);
+}
 /* The edge between the two panes: a short grip shows at rest that it can be dragged, and a thin line shows where, on
    hover, on focus and while dragging. */
 .lib-resizer {
