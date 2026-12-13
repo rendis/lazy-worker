@@ -48,18 +48,18 @@
 .lib-column-close { margin-inline-start: auto; }
 .lib-reopen { display: flex; }
 
-/* Vault access occupies the same reading column as the Acta. */
+/* Vault access stands alone in the middle of the view, both ways. */
 .lib[data-locked] { grid-template-columns: minmax(0, 1fr); }
 .lib[data-locked] > .lib-lock {
   grid-row: 1;
-  align-self: start;
+  align-self: center;
   justify-self: center;
-  width: min(var(--reading-width, 760px), calc(100% - 2 * var(--page-gutter, 42px)));
+  width: min(560px, calc(100% - 2 * var(--page-gutter, 42px)));
   max-width: none;
-  padding: clamp(40px, 6vh, 76px) 0 var(--scroll-end);
-  align-items: start;
-  justify-items: start;
-  text-align: start;
+  padding: 0;
+  align-items: center;
+  justify-items: center;
+  text-align: center;
 }
 .lib-lock h2 { font-size: clamp(29px, 4vw, 36px); letter-spacing: -.04em; }
 

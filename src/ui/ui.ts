@@ -557,6 +557,23 @@ export function bulkActions(options: { class?: string; attributes?: Attributes }
     h("span", { class: "selected-action-surface", "aria-hidden": "true" }));
 }
 
+/**
+ * Sizes the bulk actions to their longest words on one line (`--selected-action-width`), measured on a copy outside the
+ * layout, so the surface keeps one width between Start selected and Stop selected. Call it once the words are set.
+ */
+export function fitBulkActions(root: HTMLElement): void {
+  const widths = [...root.querySelectorAll<HTMLButtonElement>(".selected-action")].map(button => {
+    const probe = button.cloneNode(true) as HTMLButtonElement;
+    probe.removeAttribute("id");
+    probe.style.cssText = "position: fixed; inset: auto; width: max-content; visibility: hidden; pointer-events: none;";
+    document.body.append(probe);
+    const width = Math.ceil(probe.getBoundingClientRect().width);
+    probe.remove();
+    return width;
+  });
+  if (widths.length) root.style.setProperty("--selected-action-width", `${Math.max(...widths)}px`);
+}
+
 // --- Windows ---------------------------------------------------------------------------------------------------------
 
 /**
