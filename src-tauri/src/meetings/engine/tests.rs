@@ -793,7 +793,7 @@ fn the_chatgpt_plan_gets_the_model_of_its_job_and_the_effort_as_codex_sends_it()
 #[test]
 fn the_models_of_a_plan_and_of_a_server_come_from_the_service_with_their_efforts() {
     let api = Fake::start(|seen| {
-        assert_eq!(seen.path(), "/models?client_version=0.0.0");
+        assert_eq!(seen.path(), "/models?client_version=0.177.4");
         ok(json!({"models": [
             {"slug": "gpt-6-luna", "display_name": "GPT-6 Luna", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]},
             {"slug": "old-hidden", "visibility": "hide"},
@@ -815,4 +815,42 @@ fn the_models_of_a_plan_and_of_a_server_come_from_the_service_with_their_efforts
     give_key(&rig, "p-test", "sk-test-list");
     let listed = rig.engines.list_models(&Choice::Provider { server: "p-test".into(), model: String::new() }).unwrap();
     assert_eq!(listed.iter().map(|model| model.efforts.len()).collect::<Vec<_>>(), vec![3, 0]);
+}
+
+#[test]
+fn the_models_of_a_plan_renew_an_old_token_and_a_refused_renewal_ends_the_sign_in() {
+    let auth = chatgpt_auth("");
+    let github = Fake::start(|_| Reply(404, "{}".into()));
+    let signed_in = |api: &Fake, refresh: &str| {
+        let rig = rig(plan_endpoints(&auth, &github, &api.base), |_| Err("unused"));
+        let access = jwt(json!({"exp": 4_000_000_000u64, "n": "old", "https://api.openai.com/auth": {"chatgpt_account_id": "acc-9"}}));
+        let stored = json!({"access": access, "refresh": refresh, "expiresAt": 4_000_000_000u64, "accountId": "acc-9"});
+        rig.secrets.set(SecretName { service: plans::SERVICE, account: "chatgpt" }, stored.to_string().as_bytes()).unwrap();
+        (rig, access)
+    };
+    let plan = Choice::Plan { plan: Plan::Chatgpt, model: None };
+    // The first list is refused (an old token); the second carries the renewed one.
+    let models = json!({"models": [{"slug": "gpt-6-luna", "visibility": "list"}]}).to_string();
+    let calls = Arc::new(Mutex::new(0u32));
+    let count = calls.clone();
+    let api = Fake::start(move |_| {
+        let mut calls = count.lock().unwrap();
+        *calls += 1;
+        if *calls == 1 { Reply(401, "{}".into()) } else { ok(models.clone()) }
+    });
+    let (rig, access) = signed_in(&api, "refresh-1");
+    assert_eq!(rig.engines.list_models(&plan).unwrap()[0].id, "gpt-6-luna");
+    let seen = api.requests();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].head.contains(&format!("bearer {access}").to_lowercase()));
+    assert!(!seen[1].head.contains(&format!("bearer {access}").to_lowercase()), "the second list uses the renewed token");
+    // A service that refuses the renewed token too has ended the sign-in.
+    let refused = Fake::start(|_| Reply(401, "{}".into()));
+    let (rig, _) = signed_in(&refused, "refresh-1");
+    assert_eq!(rig.engines.list_models(&plan).unwrap_err(), SIGNED_OUT);
+    // A renewal that the service refuses forgets the sign-in, so the state no longer says signed in.
+    let (rig, _) = signed_in(&refused, "refresh-revoked");
+    assert!(rig.engines.plans().state().chatgpt.signed_in);
+    assert_eq!(rig.engines.list_models(&plan).unwrap_err(), SIGNED_OUT);
+    assert!(!rig.engines.plans().state().chatgpt.signed_in);
 }
