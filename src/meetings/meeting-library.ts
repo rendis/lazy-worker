@@ -632,17 +632,16 @@ export function mountLibrary(host: Host) {
     filterPanel.setAttribute("aria-label", t("libFilters"));
   });
   const filterDisclosure = mountDisclosure(funnel, filterBox.root);
-  // The toggle of the left column sits in the main area, so it stays where the person left it when the column is closed.
-  // Closing the column is a button at the end of its tools. Open again, it is one row at the top of the main area, so it stays where the person left it.
+  // The toggle of the left column has one place, open or closed: the first button of the column's tools, and over that
+  // same spot of the library while the column is closed, so the pointer finds it where it pressed it.
   const columnControl = iconButton({ icon: "panel-left-close", label: t("libColumnClose"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
   const columnToggle = columnControl.button;
   const columnTip = columnControl.root;
-  columnTip.classList.add("lib-column-close");
-  tools.append(columnTip);
+  tools.prepend(columnTip);
   const reopenControl = iconButton({ icon: "panel-left-open", label: t("libColumnOpen"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
   const columnReopen = reopenControl.button;
   const reopenTip = reopenControl.root;
-  const reopenBox = collapse(h("div", { class: "lib-reopen" }, reopenTip));
+  const reopenBox = h("div", { class: "lib-reopen" }, reopenTip);
   const searchRow = h("div", { class: "lib-search-row" }, searchBox);
   const find = h("div", { class: "lib-find" }, searchRow, filterBox.root);
   const searchToggle = iconButton({ icon: "search", label: t("libMeetingSearch") });
@@ -815,7 +814,7 @@ export function mountLibrary(host: Host) {
     if (view.kind !== "tasks") showTasks();
   });
   const modes = h("div", { class: "lib-table-modes" }, allTab, favoritesTab, tasksTab);
-  const toolsBar = h("div", { class: "lib-table-tools" }, modes, funnelTip, searchToggle.root, reopenBox.root);
+  const toolsBar = h("div", { class: "lib-table-tools" }, modes, funnelTip, searchToggle.root);
   const taskSearch = searchField({ placeholder: t("libTaskSearch"), clearLabel: t("libClearQuery") });
   const taskStatus = bind(selectField({}), "libTaskStatus", "aria-label");
   for (const [value, label] of [["open", "libToDo"], ["done", "libCompleted"], ["all", "libAllTasks"]] as const) {
@@ -876,7 +875,7 @@ export function mountLibrary(host: Host) {
     class: "lib-resizer", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "lib-column",
     "aria-valuemin": String(COLUMN.min), "aria-valuemax": String(COLUMN.max),
   });
-  const root = h("div", { class: "lib" }, column, resizer, main, lockScreen);
+  const root = h("div", { class: "lib" }, column, resizer, main, lockScreen, reopenBox);
   let columnWidth: number = stored<number>(STORE.width, COLUMN.fallback);
   /** The width the column can have now: the limits, and room for the main area in a small window. */
   function fit(width: number): number {
@@ -929,7 +928,9 @@ export function mountLibrary(host: Host) {
     root.toggleAttribute("data-collapsed", !columnOpen);
     column.inert = !columnOpen || view.kind === "live";
     // The way back to the list shows only while the column is closed and no recording takes the whole width.
-    reopenBox.set(!columnOpen && view.kind !== "live" && lock === null);
+    const reopen = !columnOpen && view.kind !== "live" && lock === null;
+    reopenBox.toggleAttribute("data-open", reopen);
+    reopenBox.inert = !reopen;
     for (const [control, key] of [[columnControl, "libColumnClose"], [reopenControl, "libColumnOpen"]] as const) {
       control.button.setAttribute("aria-expanded", String(columnOpen));
       control.setLabel(t(key));

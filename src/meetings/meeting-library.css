@@ -45,8 +45,14 @@
 .lib-resizer:is(:hover, :focus-visible)::after, .lib[data-resizing] .lib-resizer::after { opacity: 0; }
 .lib:is([data-collapsed], [data-live], [data-locked]) .lib-resizer { opacity: 0; pointer-events: none; visibility: hidden; }
 .lib-column-toggle .lucide { width: 18px; height: 18px; }
-.lib-column-close { margin-inline-start: auto; }
-.lib-reopen { display: flex; }
+/* Over the first button of the column's tools (the column's padding), so the toggle never moves. It shows once the column
+   has faded, and goes before the column comes back. */
+.lib-reopen {
+  position: absolute; z-index: 2; top: 12px; left: 10px; display: flex;
+  opacity: 0; visibility: hidden;
+  transition: opacity var(--motion-fade-out) ease-in, visibility 0s linear var(--motion-fade-out);
+}
+.lib-reopen[data-open] { opacity: 1; visibility: visible; transition: opacity var(--motion-fade-in) var(--selection-easing) var(--motion-fade-out), visibility 0s; }
 
 /* Vault access stands alone in the middle of the view, both ways. */
 .lib[data-locked] { grid-template-columns: minmax(0, 1fr); }
@@ -84,7 +90,7 @@
 .lib-notices .notice-wash { flex-wrap: wrap; align-items: flex-start; }
 .lib-notices .notice-wash > span { flex-basis: calc(100% - 32px); font-size: var(--text-s); }
 .lib-notices .notice-wash .access-action { margin-inline-start: 24px; }
-.lib-tools .tip[data-tip]::after { right: auto; left: 0; }
+:is(.lib-tools, .lib-reopen) .tip[data-tip]::after { right: auto; left: 0; }
 .lib-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .lib-head {
   margin: 14px 0 2px 8px;
