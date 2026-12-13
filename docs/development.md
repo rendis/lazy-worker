@@ -1,22 +1,24 @@
 # Development
 
-This guide covers running, building, and releasing Lazy Worker. To propose a change, start with [Contributing](../CONTRIBUTING.md).
+This guide covers running, building, and releasing Lazy Worker. See [System design](design/README.md) for request routing, the meeting pipeline and data storage. To propose a change, start with [Contributing](../CONTRIBUTING.md).
 
 ## Project layout
 
 | Path | Holds |
 | --- | --- |
-| `src/` | The panel: TypeScript and CSS, no framework. One folder per feature (`home`, `meetings`, `devices`, `ai`, `awake`, `settings`), the component library in `ui`, the bridge to the native app (`desktop.ts`, with the browser-preview samples in `bridge/preview`) in `bridge`, the English and Spanish strings (`messages.ts`) in `i18n`, and the frame in `app` (`modules.ts` registers each tool). A feature imports only `ui`, `bridge`, `i18n` and its own folder, and `npm run check:layers` enforces it. |
+| `src/` | The panel: TypeScript and CSS, no framework. One folder per feature (`home`, `meetings`, `devices`, `ai`, `awake`, `settings`), the component library in `ui`, the bridge to the native app (`desktop.ts`, with the browser-preview samples in `bridge/preview`) in `bridge`, the English and Spanish strings (`messages.ts`) in `i18n`, and the frame in `app` (`modules.ts` registers each tool). Features can import their own folder, `ui`, `bridge`, `i18n` and the registry in `app/modules.ts`. Run `npm run check:layers` to check the boundaries. |
 | `src-tauri/src/` | The native app in Rust: the menu bar, the panel window, preferences, updates, and one module per tool. |
 | `src-tauri/src/platform/` | Every system concern: one trait per intent, the macOS adapters, the unsupported adapter for other systems, and the test fakes. |
-| `src-tauri/native/` | The Swift helper. It posts Activity's pointer events and detects screen sharing. |
+| `src-tauri/native/` | The Swift Activity helper posts pointer events and detects screen sharing. The separate meeting capture helper lives in `capture/`. |
 | `docs/` | The user guide, this guide, the README images, and the [clay workshop](design/clay-workshop/README.md) that makes the tool clips. |
 | `scripts/` | The release command and its update verifier. |
 | [`AGENTS.md`](../AGENTS.md) | The project rules. They apply to every change, by people or by agents. |
 
 ## Run locally
 
-Install Node.js 22.12 or newer, Rust stable, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. macOS needs the Xcode command-line tools, including Swift, `cmake` (`brew install cmake`), which builds whisper.cpp inside the model helper of Meetings (`src-tauri/src/platform/macos/transcriber/helper`, built by `src-tauri/build.rs`; its first build downloads the static sherpa-onnx libraries, about 100 MB), and `meson` and `ninja` (`brew install meson ninja`), which build the echo canceller of Meetings. The first build of that library downloads the source of abseil, pinned by hash; `.cargo/config.toml` makes it link statically and target macOS 12. `build.rs` runs cargo for the two model helpers from `src-tauri`, so Cargo reads that file and not the helper's own; it sets `MACOSX_DEPLOYMENT_TARGET=14.2` for them itself. Check with `otool -l <helper> | grep -A4 LC_BUILD_VERSION` (`minos 14.2`).
+Install Node.js 22.12 or newer, Rust stable and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On macOS, install Xcode with its command-line tools. The Swift package for speaker recognition requires Swift 6.2. Install the native build tools with `brew install cmake meson ninja`. CMake builds whisper.cpp. Meson and Ninja build the WebRTC echo canceller.
+
+Allow time and network access for the first build. The echo canceller fetches Abseil and links it statically. On Apple silicon, [build.rs](../src-tauri/build.rs) also fetches pinned dependencies for the Meetings helpers, including sherpa-onnx, cohere-asr.c and FluidAudio. The app targets macOS 12. The build script sets `MACOSX_DEPLOYMENT_TARGET=14.2` for the Rust model helpers because Cargo reads the repository's `.cargo/config.toml` when launched from `src-tauri`.
 
 ```sh
 npm ci
@@ -25,13 +27,13 @@ npm run tauri -- dev
 
 Use `npm run dev` to open the interface in a browser. Browser mode simulates module sessions and saves preferences in browser storage. The installed desktop app runs the native helper and schedule. Add `?onboarding`, `?whatsnew`, `?update=<version>`, `?accessibility=granted` or `required`, or `?lid-external` to the address to see those states.
 
-Run the checks with `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml`. `npm run check:platform` counts the system code outside `platform/`. Every test is deterministic, also on a loaded Mac: `npm run test:stress` runs three suites at once for eight rounds (about 16 minutes) and must pass every time, so run it after a change to tests that wait. The tests of the real models take minutes each and measure this Mac, so they leave the suite: `npm run test:models` runs them alone, one at a time, with the models in `~/.cache/lazy-worker-poc/models`. The [Check workflow](../.github/workflows/check.yml) runs the same checks on macOS for every pull request.
+Run the [contributor checks](../CONTRIBUTING.md#workflow) before opening a pull request. For Rust changes, run `npm run check:rust` to check the app with Clippy. For changes to tests that wait, `npm run test:stress` runs three suites at once for eight rounds. For changes to capture window titles or speaker colors, `npm run test:capture` exercises the Swift classification rules.
 
-For a change to Meetings, two leak checks guard the rule that nothing of a meeting reaches the disk in plain. The first runs in `cargo test`: it puts random markers into a meeting, and looks for them in the vault folder and the system's temporary folder, with a positive control (`nothing_of_a_meeting_reaches_the_disk_in_plain`). The second drives the floating window's page in WebKit and looks for a marker in every file of the browser profile, also with a control: `npm run build`, then `npm run check:leak`. It needs Playwright with its WebKit build, which is not a dependency. Name its package with `PLAYWRIGHT_DIR` (the folder of the `playwright` package) and, when the browser is already downloaded, `PLAYWRIGHT_WEBKIT` (its `pw_run.sh`). Without Playwright it says so and passes. The real transcription, summary and search tests (`npm run test:models`) use the models in `~/.cache/lazy-worker-poc/models` and skip when they are missing.
+For a change to Meetings, two leak checks guard the rule that nothing of a meeting reaches the disk in plain. The first runs in `cargo test`: it puts random markers into a meeting, and looks for them in the vault folder and the system's temporary folder, with a positive control (`nothing_of_a_meeting_reaches_the_disk_in_plain`). The second drives the floating window's page in WebKit and looks for a marker in every file of the browser profile, also with a control: `npm run build`, then `npm run check:leak`. It needs Playwright with its WebKit build, which is not a dependency. Name its package with `PLAYWRIGHT_DIR` (the folder of the `playwright` package) and, when the browser is already downloaded, `PLAYWRIGHT_WEBKIT` (its `pw_run.sh`). A skipped WebKit check means the browser profile was not tested. Look for the positive control and the final `check-meeting-leak: ok`.
 
 A development launch may require enabling the terminal or the helper under Accessibility.
 
-The isolated Preview uses an independent app identifier, data folder, Keychain services, helper identities and SSH sockets. To build it with the signing identity in `.release.local.json`, run the following from the repository root.
+The isolated Preview uses an independent app identifier, data folder, Keychain services, helper identities and SSH sockets. To build it with the signing identity in [the release configuration](#publish-a-macos-release), run the following from the repository root.
 
 ```sh
 npm run build:dev -- --preview
@@ -39,7 +41,11 @@ npm run build:dev -- --preview
 
 Open `Lazy Worker Preview.app` directly from the target's `release/bundle/macos` directory. This command never installs, publishes or replaces an app. The preview disables updates, incoming device control and changes to the system's Remote Login, Screen Sharing and closed-lid sleep settings. To go back, quit Preview and open the installed app. Switching the speech engine in the settings of Meetings is independent of the app build.
 
-For the optional local speech tests, point `LW_MEETING_TEST_COHERE` at the verified models directory containing `speech/cohere-nano` and `LW_MEETING_TEST_SPEAKERS` at its `speakers` folder. The public meeting fixtures live under `~/.cache/lazy-worker-poc/data`. Run the models one at a time. The tests below compare the same audio with both engines. The attribution test scores the same correctly recognized words and reports missing labels separately.
+### Local model tests
+
+`npm run test:models` runs the ignored `real_tests` suites one test at a time. The default model cache is `~/.cache/lazy-worker-poc/models`. Some tests skip when files are missing. The speaker attribution comparison requires the Whisper, voice and Cohere files and the AMI fixtures.
+
+For the paired speech tests, set `LW_MEETING_TEST_COHERE` to the models directory containing `speech/cohere-nano` on the same filesystem as the test folder. Set `LW_MEETING_TEST_SPEAKERS` to the `speakers` folder to use FluidAudio. The corpus tests read public recordings from `~/.cache/lazy-worker-poc/data` or `P1_DATA`. The attribution test compares the same correctly recognized words and reports missing labels separately.
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml cohere_real_tests -- --ignored --test-threads=1 --nocapture
@@ -51,11 +57,13 @@ The video replay uses an H.264 fixture, local model helpers and a temporary encr
 cargo test --manifest-path src-tauri/Cargo.toml a_shared_video_saves_only_the_slide -- --ignored --test-threads=1 --nocapture
 ```
 
-The Home and meeting cover uses [Zhang liven’s mountain photograph](https://unsplash.com/photos/misty-blue-mountains-rise-above-calm-water-BiLh-YznD0I). The sandboxed transcription helper links the pinned [cohere-asr.c](https://github.com/antirez/cohere-asr.c) runtime. Its MIT notice ships with the app.
+### Assets and attribution
+
+The optional Home and meeting covers use [Zhang liven’s mountain photograph](https://unsplash.com/photos/misty-blue-mountains-rise-above-calm-water-BiLh-YznD0I). The sandboxed transcription helper links the pinned [cohere-asr.c](https://github.com/antirez/cohere-asr.c) runtime. Its MIT notice ships with the app.
 
 ## Build for macOS
 
-The app bundle and Swift helper target macOS 12.0 (Monterey) and later on Intel and Apple silicon.
+The app and Activity helper target macOS 12.0 (Monterey) on Intel and Apple silicon. Meetings requires Apple silicon and macOS 14.2 or later. The Intel bundle includes stubs for the model and speaker helpers.
 
 ```sh
 rustup target add x86_64-apple-darwin
@@ -64,7 +72,7 @@ npm run tauri -- build --target x86_64-apple-darwin --bundles app
 
 Use `aarch64-apple-darwin` to build for Apple silicon. Find the app under `src-tauri/target/<target>/release/bundle/macos/`.
 
-Tauri signs every helper in the bundle again without its entitlements. That removes the sandbox of the two model helpers of Meetings (the app then refuses them) and the microphone entitlement of the capture helper. After a local bundle, sign them with their own entitlements, then the app (`scripts/sign-helpers.mjs`, ad hoc by default; the release command does the same with the Developer ID):
+Tauri signs the bundled helpers with the app's entitlements. After a local build, run [sign-helpers.mjs](../scripts/sign-helpers.mjs) to restore each helper's entitlements and sign the app last. The capture helper needs microphone access. The transcription, language model and speaker helpers each need the App Sandbox. The script uses ad hoc signing by default. The release command supplies the Developer ID.
 
 ```sh
 node scripts/sign-helpers.mjs "src-tauri/target/<target>/release/bundle/macos/Lazy Worker.app"
@@ -87,24 +95,24 @@ macOS may keep an Accessibility entry enabled after an ad-hoc update even when i
 
 ### Publish a macOS release
 
-One command publishes a release from this Mac:
+Prepare a draft on a clean `main` after updating [the changelog](../src/app/changelog.ts) in both languages.
 
 ```sh
 npm run release -- 1.1.0 --summary "One line about the release"
 ```
 
-A version is stable (`1.1.0`) or a beta (`1.1.0-beta.1`). A beta shows the changelog entry of the release it leads to, so add its changes to the `1.1.0` entry. Run it on a clean `main`. It does these steps in order and stops at the first one that fails:
+A version is stable (`1.1.0`) or a beta (`1.1.0-beta.1`). A beta shows the changelog entry of the release it leads to, so add its changes to the `1.1.0` entry. The release command stops at the first failure.
 
 1. Checks the branch, the tools, the signing identity, both Rust targets, and that the updater key matches the last release.
 2. Runs the build and the tests.
 3. Sets the version in the five files that hold it and commits.
-4. Builds Apple silicon and Intel with Developer ID, signs the three Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target (the Meetings helpers: architecture and macOS 14.2).
+4. Builds Apple silicon and Intel with Developer ID, signs the four Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target (the Meetings helpers: architecture and macOS 14.2).
 5. Notarizes and staples each app.
 6. Packages each one as a notarized disk image and a ZIP for manual installation. The disk image opens on a window with Miga, the app, and the Applications folder; its picture and layout are in `scripts/disk-image`. It also packages each one as a signed `.app.tar.gz` for the updater, with `latest.json` and `SHA256SUMS.txt`.
 7. Rehearses the update: installs the last published release, beta or stable, in a scratch folder and updates it with the real Tauri updater. The first release has none and skips this step.
 8. Tags, pushes, and creates a draft release on GitHub. A beta is a draft prerelease.
 
-Review the draft, then publish it with the same command:
+Review the draft and its assets, then publish that version.
 
 ```sh
 npm run release -- publish 1.1.0
@@ -112,7 +120,7 @@ npm run release -- publish 1.1.0
 
 It makes the draft public and moves the beta channel. Installed copies see the update at their next check.
 
-There are two channels. **Stable**, the default in Settings › About, reads the latest release, which GitHub never sets to a prerelease, so it gets tested releases only. **Beta** reads `latest.json` of the release `channel-beta`, which `publish` keeps at the newest of the betas and the stable releases, so a beta tester also gets each stable release. Never delete `channel-beta`. A person on a beta can go back with **Go back to stable** in Settings › About: the app sets the channel to Stable and installs the newest stable release over the beta. So a beta writes only data that the last stable release reads (see `AGENTS.md`).
+There are two channels. **Stable**, the default in Settings › About, reads the latest release, which GitHub never sets to a prerelease, so it gets tested releases only. **Beta** reads `latest.json` of the release `channel-beta`, which `publish` keeps at the newest of the betas and the stable releases, so a beta tester also gets each stable release. Never delete `channel-beta`. To leave a beta, choose **Stable** in Settings › About. When a stable release is available, the app offers it as an update even if its version is older. A beta must therefore write only data that the last stable release can read. See [macOS releases](../AGENTS.md#macos-releases).
 
 If the command stops after step 3, fix the cause and run it again with the same version. It continues from its version commit, which is not on GitHub until the last step.
 
@@ -142,7 +150,7 @@ Devices lets one device control another over the system SSH server. [Devices](us
 | `src-tauri/src/remote/shell.rs`, `log.rs`, `icons.rs`, `window.rs`, `discovery.rs`, `identity.rs` | The full shell, the log, the application icons, the remote window, Bonjour discovery, and the device identity. |
 | `src-tauri/src/remote/attach.rs`, `terminal.rs` | The full shell through the app: the program that Terminal runs, the app's own ssh of the shell, and the frames and keystroke tick that both legs share. |
 | `src-tauri/src/actions.rs`, `actions/`, `apps.rs`, `apps/` | Saved actions with their schedules, and the application list of a device. |
-| `src/devices/devices.ts` and its `device-*.ts` parts, `device-actions.ts`, `remote.ts`, `remote-banner.ts` | The Devices view, the action forms, the rules that say why a control is off, and the banner of a remote window. |
+| `src/devices/devices.ts` and its `device-*.ts` parts, `src/bridge/remote.ts`, `src/app/remote-banner.ts` | The Devices view, the action forms, the rules that say why a control is off, and the banner of a remote window. |
 
 ### How a remote request flows
 
@@ -155,10 +163,10 @@ Devices lets one device control another over the system SSH server. [Devices](us
 
 ### Test on two devices
 
-1. On each device, open **Devices** and select **Turn on remote access**.
-2. On the device to control, select **Allow control**. On the other one, select **Connect a Mac** and enter the code.
-3. Select **Open interface** to open the remote window. Turn a tool on, open an application, and run an action.
-4. Check **Open the log** on the controlled device.
+1. On the Mac you want to control, open **Devices** and turn on remote access.
+2. On the device to control, select **Allow control**. On the other one, select **Connect a device** and enter the code.
+3. Select **Open** to open the remote window. Turn a tool on, open an application, and run an action.
+4. Check the **Log** tab on the controlled device.
 
 Use two devices. A device cannot pair with itself.
 
@@ -192,4 +200,4 @@ The in-process tests need no second device. `cargo test --manifest-path src-taur
 
 Build the project on Windows using the [Windows development prerequisites](https://v2.tauri.app/start/prerequisites/#windows). The shared UI, scheduling rules, and preferences already have a platform boundary. Activity and Caffeinate display an unavailable state on Windows until Windows adapters are added. Proxy detects and opens its clients only on macOS, in `src-tauri/src/proxy/apps.rs`.
 
-Implement the Windows worker alongside `src-tauri/src/activity/macos.rs` and select it by target in `src-tauri/src/activity/mod.rs`. A worker starts a session, reports whether it is running, and releases its resources when dropped. Keep the schedule and preferences outside that adapter.
+Add Windows adapters for the relevant traits in [platform](../src-tauri/src/platform/) and select the implementation in `platform/mod.rs`. Keep scheduling and preferences in the shared core. Check the platform boundary with `npm run check:platform`.

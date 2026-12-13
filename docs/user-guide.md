@@ -28,16 +28,15 @@ In **Settings**, choose Light or Dark and English or Spanish, or leave either se
 
 ## Menu bar
 
-Use the wind-up key in the menu bar to open the panel, start the selected tools, or start and stop individual tools. A terracotta dot appears beside the key while at least one tool is running. Menu actions use saved settings. Close the panel to leave Lazy Worker running in the menu bar. Opening Lazy Worker again brings back the existing panel. Choose **Quit** from the menu to exit and release its active sessions.
+Use the wind-up key in the menu bar to open the panel, start the selected tools, or start and stop individual tools. The key turns terracotta while a tool is running. A dot beside it means you have unread notifications. Menu actions use saved settings. Close the panel to leave Lazy Worker running in the menu bar. Opening Lazy Worker again brings back the existing panel. Choose **Quit** from the menu to exit and release its active sessions.
 
 ## Quick start
 
-**Home** brings together your tools, recent meetings and devices. **Record** opens the audio checks. **Today’s activity** shows the meeting, task and device counts. Select **Tools and quick start options** to search, group, filter and manage your tools. Use the star in a meeting to keep it in the sidebar. **Tasks** opens the pending items across meetings. Press **⌘K** to search tools and unlocked meetings. Locking the library clears meeting results, favorites and counts from the panel.
+**Home** brings together your tools, recent meetings and devices. **Record** opens the audio checks. **Today’s activity** shows the meeting, task and device counts. Select **Tools and quick start options** to search, group, filter and manage your tools. Use the star in a meeting to keep it in the sidebar. Select **Tasks to do** to open **Meetings → Tasks**. Press **⌘K** to search tools and unlocked meetings. Locking the library clears meeting results, favorites and counts from the panel.
 
 Home opens without a cover by default. In **Settings** under **General**, turn on **Home cover** to add the image or choose **Full width** for more room.
 
-Enable **Quick start** from a module header or its row in Home. Both share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the server. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
-
+In **Home**, open **Tools and quick start options** and select the bolt beside each tool you want to include in **Quick start**. **Turn on selected** starts the selected tools that are off, and **Turn off selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the server. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
 
 **Settings** has four tabs. **General** covers language, appearance and login. **Notifications**, **Privacy** and **About** have their own tabs. A dot marks a tab that needs your attention.
 
@@ -122,7 +121,7 @@ On the computer that uses the connection:
 - The **Command** row of a tool shows the exact line that its route runs. `•••` stands for a key, and `<port>` for a port that each launch gets. The built-in tools run as they ship, so their line cannot be edited. A command of your own can.
 - The copy button, on the card of a command-line tool and in its **Command** row, copies that line, to run in any terminal. When the route leaves from this device with your own plan, it copies the plain command. Any other route needs a key: the copy gets a listener and a key of its own, and only the clipboard gets the full line, marked so that clipboard managers skip it. The **Command** row then lists it under the line, with the time, the line with its key hidden, and **Revoke**. Treat it like an API key: anyone with the line can use this route from this device until you revoke it, nothing uses it for 30 minutes, the route stops being shared or the computer is removed, or Lazy Worker quits. A desktop app cannot use a copied line.
 - **Other command** adds a tool of your own. Enter a name and the command that starts it. The command runs as you write it. Through Shared internet, it gets the proxy in `HTTPS_PROXY`. **Delete** asks before it removes the command.
-- The Quick start switch works on the server and on each client. **Start selected** starts a marked server and opens each marked client. A desktop app that is open already stays as it is. **Stop selected** stops the server and leaves the clients open.
+- The Quick start switch works on the server and on each client. **Turn on selected** starts a marked server and opens each marked client. A desktop app that is open already stays as it is. **Turn off selected** stops the server and leaves the clients open.
 - Before this version, a client could reach another computer by a typed proxy address. That address is gone. Such a client now leaves from this device, and the bell says so once.
 
 ### Share with the computers you control
@@ -170,22 +169,24 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 ### Set it up
 
-Select **Record** in Home, Meetings or the menu bar. **Before you record** shows what Lazy Worker can hear and what is ready. Nothing records until you start it.
+Select **Record** in Home or Meetings, or choose **Record Meeting** from the menu bar. **Before you record** shows what Lazy Worker can hear and what is ready. Nothing records until you start it.
 
 1. Choose the meeting app and microphone, **Microphone only** for a room, or **All audio and microphone**. The last choice can pick up notifications and other apps. A browser can include sound from its other tabs.
 2. In a supported meeting app, choose separately whether to keep shared screens and suggest names from the active speaker. Both start off in a new profile. **Microphone only** and **All audio and microphone** never read a window, even with both options enabled in Settings. **Try the microphone** displays the input level without saving a sample.
 3. Download missing models if asked. The app checks every download against its pinned checksum. **Notes only** opens an encrypted document without using the microphone or recording the screen, even while models download.
 4. Select **Record** to start. **Voice and transcription** in the settings of Meetings also lets you enroll your voice, choose the meeting language and edit your vocabulary. Set the summary provider separately in **Summaries**.
 
-**Transcription engine** offers Whisper by default and Cohere Nano as an option. Both run locally. Whisper can use the saved vocabulary. For fixed English or Spanish, Nano runs without Whisper. In automatic or two-language mode, Whisper detects the language and handles speech in a language Nano does not support. In **Models → Transcription**, download either or both models and choose the primary engine. This updates the same setting in **Voice and transcription**. To switch back, choose Whisper before your next recording.
+In **Meetings settings → Models → Transcription**, select the circle or name in a model’s row to make it the primary engine. Use **Download** to keep either or both models on this device. The ⓘ beside each name explains how the model works. You can switch engines between recordings. **Voice and transcription → Processing → Transcription engine** shows the same choice.
+
+Both engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary. In automatic or two-language mode, download both models. Whisper detects the language and handles speech in languages Nano does not support.
 
 Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
 
 ### Record a meeting
 
-- **Press Record** in the header, or choose **Record Meeting** in the menu bar, at any time. This is how you record a call the app did not detect, or a meeting in a room.
+- To record a meeting in a room or a call the app missed, select **Record** and check the audio source before starting.
 - In **Meeting options** (•••), use **Detect meetings** to start or stop watching for calls now. **Quick start** controls whether detection starts with the other selected tools. When Zoom, Meet or Teams opens the microphone, a notice asks **Record** or **Not now**. It shows nothing of the meeting, so it is safe on a shared screen. It closes by itself after 20 seconds as **Not now**, so a missed notice never records. A video that only plays sound never asks. For a call in a browser, the notice adds that all the audio of that browser is heard.
-- **Record automatically**, under **Voice and transcription**, starts without asking. Choose it only when you are sure you tell the others.
+- In **Voice and transcription → Processing → When a meeting starts**, keep **Ask** for a prompt or choose **Record automatically** to start without a prompt. Make sure the other participants know before recording.
 - Only you, at this device, can start a recording. Another device never can.
 
 macOS keeps showing its microphone and audio indicators while a recording runs. Meetings never hides them.
@@ -194,7 +195,7 @@ To try the floating window, open **Meetings settings → Voice and transcription
 
 During a meeting, edit the title and take notes above the transcript and summary. You can leave and return through **Live**. The floating window leaves keyboard focus with your call until you click inside **Notes**. Write there, select text for bold or highlighting, or add a bulleted list. The main window and export keep this formatting as plain text with Markdown markers. Press Escape to return the keyboard to the call.
 
-Use **Reading settings** to adjust text size and transparency for the current window. The columns button shows the transcript and summary together. All three sizes keep Pause and Stop visible. In the compact view, choose **Expand** or **Minimize** directly. You can mark a line from the transcript and refresh the running summary.
+Use **Reading settings** to adjust text size and transparency for the current window. Select **Show transcript and summary together** to read both side by side. All three sizes keep Pause and Stop visible. In the compact view, choose **Expand** or **Minimize** directly. You can mark a line from the transcript and refresh the running summary.
 
 If transcription stops, **Retry** resumes it for new speech. The app keeps no audio to replay. The meeting shows the first gap and lists affected intervals in the document. Use **Stop** to end capture even if a save fails. **Recover notes** lets you retry or copy unsaved text before locking. After recording, choose **View my notes** or **Open meeting**.
 
@@ -216,7 +217,9 @@ In the main window, use **Participants** during a meeting or **Voices** in a sav
 
 If one person appears twice, confirm their name on one voice first. On the other voice, select the confirmed name marked **Merge**. Review the names before confirming. This combines their lines in this meeting and cannot be undone. When voiceprints are available, the app learns from both samples on this device. Future matches depend on the audio and may need confirmation.
 
-A voice with no name shows as **Person 1** with a dashed outline. When Meetings read a name highlighted on the meeting window while that voice spoke (Teams, Meet and Zoom, in the app or in a browser), the voice asks **Is it Laura?** with the proof. **Yes** names it, **No** stops proposing that name, and the search field accepts another name. Two voices with the same name become one. Names are kept as voiceprints only on this device. Teams and Zoom are found by their window titles in English, Spanish and the other main languages; in another language, type the names.
+An unnamed voice appears as **Person 1**. With **Suggest voice names** on, Meetings can use the name highlighted in Teams, Meet or Zoom while someone speaks. Select the speaker in the transcript to review the suggestion and examples of what they said. Choose **Yes** to accept, **No** to dismiss, or search for another name.
+
+To review saved names, open **Meetings settings → Voice and transcription → Local recognition → Known voices → Manage**. You can rename or delete a saved voice there. Voiceprints stay encrypted on this device.
 
 ### Choose the AI engine
 
@@ -226,9 +229,9 @@ Transcription always runs on this device. The engine only gets the text of the m
 - **Your providers:** the same list as [AI apps](#ai-apps), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
 - **On this device:** Gemma 4 E4B, about 8 GB, downloaded once. Nothing leaves the device. Turn on **If the engine does not answer, use this device** so a meeting is never left without a summary.
 
-With a cloud engine, the text of the meeting goes to that provider. Under **Connection**, **Output** chooses whether that connection leaves directly or through another of your devices. Use that only where you are allowed to.
+With a cloud engine, the meeting text goes to that provider. In **Summaries → Advanced → How it connects**, choose **Direct** or **Another device**. Use another device only where you have permission.
 
-**Running summary** sets when the summary updates by itself: every 5 minutes, every 10 minutes, at the end, or on request. A cloud engine uses your plan or your key each time.
+In **Summaries → Tasks → How often**, choose an interval or select **Custom** for any interval from 30 seconds to 4 hours. **Off** updates the summary on request and at the end of the meeting. Each cloud update uses your plan or key.
 
 ### Keep it private
 
@@ -236,8 +239,7 @@ With a cloud engine, the text of the meeting goes to that provider. Under **Conn
 - **Ask for Touch ID to open Meetings** (on by default) keeps them closed. Choose **Ask again** when the screen locks or after 10 minutes idle. The store always stays open while you record.
 - **Recovery phrase** gives you 24 words. Without them, if you lose this device you lose the meetings. They are shown once.
 - **Keep transcripts** keeps them always, or for 30 or 7 days. After that, only the summary stays: the transcript, the pictures and the voiceprints of that meeting are erased and the store is written again with a new key. A meeting that has no summary yet keeps its transcript. It runs when the store is open, never while you record.
-- **Hide when the screen is recorded** covers Meetings when another app captures the screen. The first two or three frames can still be captured before the cover shows.
-- **Known voices** lists the voices Meetings named on this device. Rename or delete them there.
+- **Hide when the screen is recorded** needs Accessibility. The first moments of a capture can appear before the cover shows. While Meetings reads shared screens, it cannot detect another app capturing the screen at the same time, so the cover stays off.
 - Another device can read your meetings only if you give it the **Meetings** permission, and it never sees a live transcript.
 
 ## Devices

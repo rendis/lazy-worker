@@ -1,5 +1,7 @@
 # Meetings: build plan for version 1
 
+> Historical design record. See the [current system design](../README.md) and [user guide](../../user-guide.md) for the shipped behavior.
+
 Status: plan, 2026-11-29. Branch `claude/meetings-poc` (main 0.9.0 merged in). Nothing of the tool is built yet.
 
 Read with:

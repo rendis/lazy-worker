@@ -1,5 +1,7 @@
 # Meetings: the user's story
 
+> Historical design record. See the [current system design](../README.md) and [user guide](../../user-guide.md) for the shipped behavior.
+
 Status: proposal, 2026-11-29 (second round). It describes version 1 from the user's side: every screen, every control, and why it exists. Technical choices are in [proposal.md](proposal.md).
 
 Owner decisions (second and third rounds):

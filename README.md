@@ -123,8 +123,11 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Follows a meeting and writes it down on this device. It hears the meeting app and your microphone, tells the voices apart, and keeps no audio. It needs an Apple silicon chip and macOS 14.2 or later.
 - Shows the audio source, microphone test, sharing choices and model status before recording. Notes only works even without the speech models.
 - Asks before it records when Zoom, Meet or Teams opens the microphone. A notice that closes by itself counts as "Not now". It can record automatically if you choose that. A Record button and a menu bar item start a recording at any time. Only the person at the device starts one.
-- Shows the transcript, notes or summary in a floating window that takes no keyboard focus. Pause or stop in all three sizes. View transcript and summary together in the wide window.
-- Transcribes locally with Whisper or Cohere Nano. Choose the language, name speakers and correct assignments. A partial transcript shows gaps and lets you retry during recording.
+- Previews the floating window with sample content before a call. Adjust transparency and text size, edit and highlight notes, or read the transcript and summary together.
+- Pauses, resumes and stops a recording from the floating window in all three sizes.
+- Transcribes locally with Whisper or Cohere Nano. Select the primary model in the download list. In automatic or two-language mode, Nano also needs Whisper.
+- Shows gaps in a partial transcript and lets you retry transcription during recording.
+- Lists participants alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me** or confirm a merge when one person appears twice.
 - Keeps favorites in the sidebar. Search unlocked meetings with **⌘K**, review sources beside the document and edit tasks across meetings.
 - Keeps the shared screens, cut to their area and only when they change. It never keeps people, and never sends pictures to the AI engine.
 - Writes a running summary and a final summary whose items link to the lines they come from. Choose how often it updates, and its language.
@@ -176,11 +179,11 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
   <tr>
     <td width="33%" valign="top">
       <h3>1 · Open</h3>
-      <p>Click the wind-up key in your menu bar. The panel shows every tool as a card.</p>
+      <p>Click the wind-up key in your menu bar. Home shows your tools, recent meetings and devices.</p>
     </td>
     <td width="33%" valign="top">
       <h3>2 · Start</h3>
-      <p>Each tool has its own power button. Quick start runs your selected tools together.</p>
+      <p>Open a tool from the sidebar or use Quick start to run your selected tools together.</p>
     </td>
     <td width="33%" valign="top">
       <h3>3 · Close</h3>
@@ -286,6 +289,7 @@ Bug reports, ideas for new tools, and pull requests are welcome. [Contributing](
 ## Learn more
 
 - [User guide](docs/user-guide.md) — Every tool, Quick start, permissions, and updates.
+- [System design](docs/design/README.md) — Device boundaries, meeting processing, voice matching and storage.
 - [Development guide](docs/development.md) — Project layout, local runs, builds, and releases.
 - [Contributing](CONTRIBUTING.md) — Workflow, guidelines, and the checklist for a new tool.
 - [Issues](https://github.com/rendis/lazy-worker/issues) — Report a problem or ask for a tool.
