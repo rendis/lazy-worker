@@ -6,7 +6,7 @@ Use this standard for every new or changed view. The first screen should make th
 
 | Task | With room | When space runs out |
 | --- | --- | --- |
-| Monitor and act, as in Home | A single summary strip links to real data. Pair tools with tasks and recent meetings with devices. | Stack sections in reading order. Keep one page scroll and a way to the full list. |
+| Monitor and act, as in Home | A single summary strip links to real data. Stack recent meetings below tools and devices below tasks in independently sized columns. | Stack sections in reading order. Keep one page scroll and a way to the full list. |
 | Manage services, as in AI apps | Keep primary controls together. Place status, connected devices and recent activity alongside. | Move secondary sections below the controls. Keep labels with their values. |
 | Browse and inspect, as in Devices and Meetings | Keep the list and selected detail visible together. Let long panes scroll. | Give detail the space it needs and preserve a keyboard route back to the list. |
 | Configure, as in Awake and Settings | Group related rows under short headings. Align actions at the end of each row. | Stack groups. Wrap explanations before shrinking controls. |

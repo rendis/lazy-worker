@@ -44,6 +44,8 @@ type Tool = {
   view?: ToolId;
 };
 
+const awakeSection = { id: "awake", title: "awake", icon: "activity" } as const;
+
 export const tools: readonly Tool[] = [
   {
     id: "meetings", title: "meetings", description: "meetingsDescription", note: "homeNoteMeetings", icon: "audio-lines",
@@ -53,13 +55,13 @@ export const tools: readonly Tool[] = [
   {
     id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", note: "homeNoteCaffeinate", icon: "coffee",
     help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
-    section: { id: "awake", title: "awake", icon: "sun" },
+    section: awakeSection,
     view: "activity",
   },
   {
     id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "mouse-pointer-2",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
-    section: { id: "awake", title: "awake", icon: "sun" },
+    section: awakeSection,
     view: "activity",
   },
   {
@@ -499,7 +501,7 @@ export function mountTools(): (view: string) => void {
     label(word, title);
     word.textContent = messages[document.documentElement.lang === "es" ? "es" : "en"][title];
     const symbol = view === "tools" ? "house" : view === "settings" ? "settings" : view === "devices" ? "monitor-smartphone"
-      : view === "activity" ? "sun" : view === "proxy" ? "boxes" : "audio-lines";
+      : view === "activity" ? awakeSection.icon : view === "proxy" ? "boxes" : "audio-lines";
     location.replaceChildren(icon(symbol), word);
     const entering = changed && !tabSwitch && !reducedMotion.matches
       ? document.querySelector<HTMLElement>(`[data-module-view="${view}"]`) : null;

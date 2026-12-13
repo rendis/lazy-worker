@@ -1,5 +1,5 @@
 import { desktop, type Controller, type DevicesOverview, type MeetingItem, type MeetingTask, type MeetingsState, type RemoteDevice } from "../bridge/desktop";
-import { h, icon, setText } from "../ui/dom";
+import { h, icon, setAttribute, setText } from "../ui/dom";
 import { actionButton, emptyState, tip } from "../ui/ui";
 import type { Message } from "../i18n/messages";
 import { formatMeetingLength, formatMoment, formatRecent, formatSession, isToday } from "../ui/time";
@@ -10,7 +10,7 @@ import { fadeThrough, setHidden } from "../ui/motion";
 import { refreshGreeting } from "./greeting";
 import { mountHomeTools } from "./home-tools";
 
-/** How often Inicio reads the meetings and the devices while it shows. Tool statuses come from main every second. */
+/** Home and the sidebar share device status. Tool statuses come from main every second. */
 const MEETINGS_EVERY = 3000;
 const DEVICES_EVERY = 10000;
 /** The meetings a pane lists, newest first; the library holds the rest, with its search and folders. */
@@ -32,7 +32,7 @@ export type HomeHost = {
  * A dashboard of tools, open tasks, recent meetings and devices.
  * Reading shortcuts must never open a locked vault or prompt the person.
  */
-export function mountHome(host: HomeHost): { render: (translate: Translate) => void; refreshTools: () => void } {
+export function mountHome(host: HomeHost): { render: (translate: Translate) => void; refreshTools: () => void; updateDevices: (overview: DevicesOverview) => void } {
   const view = document.querySelector<HTMLElement>('[data-module-view="tools"]')!;
   const el = (id: string) => document.getElementById(id)!;
   const live = document.getElementById("live-nav") as HTMLButtonElement;
@@ -98,19 +98,21 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     }
   }
 
-  async function readDevices(): Promise<void> {
-    try {
-      devices = await desktop.getDevices();
-      lastDevices = Date.now();
-    } catch {
-      // A window that controls another device has no devices of its own here.
-    }
+  function updateDevices(overview: DevicesOverview): void {
+    devices = overview;
+    lastDevices = Date.now();
+    paint();
   }
 
   async function poll(): Promise<void> {
     await readMeetings();
-    // Inicio reads the devices only while it shows, and not more often than DEVICES_EVERY.
-    if (!view.hidden && Date.now() - lastDevices > DEVICES_EVERY) await readDevices();
+    // The sidebar stays visible outside Home. Reuse the latest Devices refresh when available.
+    if (!desktop.remote && !document.hidden && Date.now() - lastDevices > DEVICES_EVERY) {
+      const previous = devices;
+      lastDevices = Date.now();
+      const next = await desktop.getDevices().catch(() => undefined);
+      if (next && devices === previous) devices = next;
+    }
     paint();
   }
 
@@ -141,7 +143,16 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
         : withTasks === 1 ? t("homeTasksFromOne") : t("homeTasksFrom").replace("{count}", String(withTasks)));
     }
     // A device in both directions counts once.
-    const online = new Set([...controlled().filter(device => device.online === true).map(device => device.id), ...controllers().filter(peer => peer.connected).map(peer => peer.id)]);
+    const online = new Set(controllers().filter(peer => peer.connected).map(peer => peer.id));
+    for (const device of controlled()) {
+      if (device.online && !device.refusal && !devices?.leaving.some(entry => entry.id === device.id)) online.add(device.id);
+    }
+    const badge = el("devices-online");
+    const button = badge.parentElement!;
+    const summary = online.size ? t("devices") + " · " + t("navDevicesOnline").replace("{count}", String(online.size)) : t("devices");
+    setText(badge, online.size > 9 ? "9+" : online.size ? String(online.size) : "");
+    setAttribute(button, "aria-label", summary);
+    setAttribute(badge, "title", summary);
     const known = new Set([...controlled().map(device => device.id), ...controllers().map(peer => peer.id)]);
     stat("devices", String(online.size), known.size ? t("homeDevicesOf").replace("{count}", String(known.size)) : t("homeNoDevicesShort"));
     paintMeetings();
@@ -435,6 +446,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       tools.retranslate();
       paint();
     },
+    updateDevices,
     refreshTools: () => tools.refresh(),
   };
 }

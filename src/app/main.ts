@@ -374,6 +374,7 @@ const meetings = mountMeetings({
 
 const navigation = mountNavigation({ translate, openView, meetings, remote: !!remote });
 const devices = mountDevices({
+  updateDevices: home.updateDevices,
   translate,
   language: preferredLanguage,
   refreshIcons: renderIcons,
@@ -399,7 +400,7 @@ function renderFeedback(): void {
 
   const view = activeView();
   renderPermissionNotice(view);
-  // A view that holds several modules (Despierto) shows the notice of the first of them that has one.
+  // A view that holds several modules (Awake) shows the notice of the first of them that has one.
   const holds = tools.filter(tool => tool.view === view.dataset.moduleView).map(({ id }) => id as FeedbackTarget);
   const target = (holds.find(id => feedback[id] || toolError(id as ToolId) || accessibilityRequestIssue === id
     || (workerAction?.running && workerAction.target === id)) ?? view.dataset.moduleView) as FeedbackTarget;
