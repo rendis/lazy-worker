@@ -269,6 +269,18 @@ p, h1, h2 { margin: 0; }
   transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--sidebar-motion);
 }
 .nav-button:hover { background: var(--track); }
+.devices-button { padding-inline-end: 32px; }
+.devices-online {
+  position: absolute; right: 8px; top: 9px; display: grid; place-items: center;
+  min-width: 18px; height: 18px; padding-inline: 4px; border-radius: 9px;
+  background: color-mix(in srgb, var(--online) 14%, transparent); color: var(--online);
+  font-size: 12px; font-weight: 620; font-variant-numeric: tabular-nums; line-height: 1;
+  transition: opacity var(--motion-fast) ease, transform var(--sidebar-motion);
+}
+.devices-online:empty { opacity: 0; }
+.workspace[data-sidebar="collapsed"] .devices-online {
+  transform: translate(10px, -10px) scale(.85); transform-origin: top right;
+}
 /* Center against the final rail, never a percentage of the moving column. */
 .workspace[data-sidebar="collapsed"] .nav-button { padding-inline: calc((var(--rail-entry) - 17px) / 2); }
 .nav-button { position: relative; }
@@ -2091,6 +2103,7 @@ main > [data-module-view="meetings"][data-view-wide] {
 .home-stat-words { min-width: 0; font-size: var(--text-m); line-height: 1.3; color: var(--secondary); }
 .home-stat-foot { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .home-panes { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr); gap: var(--workspace-section-gap) var(--workspace-gap); }
+.home-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--workspace-section-gap); min-width: 0; }
 .home-pane { min-width: 0; }
 .home-task { grid-template-columns: auto minmax(0, 1fr); }
 .home-task > input { width: 16px; height: 16px; margin: 0; accent-color: var(--control-accent); cursor: pointer; }
@@ -2280,6 +2293,7 @@ main > [data-module-view="meetings"][data-view-wide] {
 .home-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 4px 8px 8px; color: var(--secondary); font-size: var(--text-s); }
 /* The lock of the meetings pane: what is recorded stays encrypted here, said in its tip. */
 .home-privacy { margin-inline-start: auto; color: var(--secondary); }
+.home-privacy[data-tip]::after { left: auto; right: -4px; }
 .home-privacy .lucide { width: 14px; height: 14px; }
 
 /* The entry of a recording, under Meetings, with its red dot. */

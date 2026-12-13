@@ -210,14 +210,7 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   /** Keep a service in its original position even when another request arrives. */
   function renderActivity(rows: LogRow[]): void {
     const t = ctx.host.translate;
-    const groups = new Map<string, { total: number; issues: number }>();
-    for (const row of rows) {
-      const key = serviceKey(row);
-      const group = groups.get(key) ?? { total: 0, issues: 0 };
-      group.total++;
-      if (row.kind === "proxy" ? row.entry.outcome !== "ok" : row.entry.status <= 0 || row.entry.status >= 400) group.issues++;
-      groups.set(key, group);
-    }
+    const groups = new Set(rows.map(serviceKey));
     for (const [key, item] of activity) {
       if (groups.has(key)) continue;
       if (item.contains(document.activeElement)) history.focus({ preventScroll: true });
@@ -230,13 +223,13 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
       return;
     }
     noActivity.remove();
-    for (const [key, { total, issues }] of groups) {
+    for (const key of groups) {
       let item = activity.get(key);
       if (!item) {
         const button = settingRow({
           as: "button", icon: key === "proxy" ? "globe" : "server",
-          label: h("strong", { class: "proxy-log-target" }), note: h("span", { class: "setting-note" }),
-          control: [h("span", { class: "activity-result" }), icon("chevron-right")],
+          label: h("strong", { class: "proxy-log-target" }),
+          control: icon("chevron-right"),
           attributes: { "aria-haspopup": "dialog", "aria-controls": "proxy-log-window" },
         });
         button.addEventListener("click", () => setLogOpen(true, button, key));
@@ -248,10 +241,6 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
       const label = item.querySelector("strong")!;
       setText(label, serviceName(key));
       label.title = label.textContent;
-      setText(item.querySelector(".setting-note")!, t(total === 1 ? "aiRequestOne" : "aiRequests").replace("{count}", String(total)));
-      const result = item.querySelector<HTMLElement>(".activity-result")!;
-      result.toggleAttribute("data-warning", issues > 0);
-      setText(result, t(!issues ? "aiNoIssues" : issues === 1 ? "aiIssueOne" : "aiIssues").replace("{count}", String(issues)));
     }
   }
 

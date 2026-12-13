@@ -11,12 +11,12 @@ import { copyButton } from "../ui/ui";
 import type { ToolId } from "../bridge/tools";
 import { askPermission } from "../ui/permission";
 
-/** The places of a view that a notice can name, as far as Despierto uses them. */
+/** The places of a view that a notice can name, as far as Awake uses them. */
 type AwakeTarget = "activity" | "caffeinate";
-/** The settings of Despierto that the frame saves, with the pending changes of the view. */
+/** The settings of Awake that the frame saves, with the pending changes of the view. */
 type AwakeKey = "activityRun" | "schedule" | "activityAwake";
 
-/** What the frame gives Despierto: the words, the settings, the status, the save queue, and the notice of a view. */
+/** What the frame gives Awake: the words, the settings, the status, the save queue, and the notice of a view. */
 export type AwakeHost = {
   translate(key: Message): string;
   /** The settings as shown, with the changes that wait to be saved. */
@@ -53,7 +53,7 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 /**
- * Despierto: Keep awake (Caffeinate) and Appear active (Activity). Each keeps its own form, its own saves, and its own
+ * Awake: Keep awake (Caffeinate) and Appear active (Activity). Each keeps its own form, its own saves, and its own
  * Run for. The frame owns the settings, the status, and the notices, and this module reaches them through `host`.
  */
 export function mountAwake(host: AwakeHost) {

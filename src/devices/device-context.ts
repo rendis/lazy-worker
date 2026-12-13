@@ -24,6 +24,7 @@ export const RESULT_CLOSE = 8000;
 export const openKey = "lazy-worker-devices-open";
 
 export type Host = {
+  updateDevices(overview: DevicesOverview): void;
   translate(key: Message): string;
   language(): Language;
   refreshIcons(): void;

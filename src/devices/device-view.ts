@@ -144,6 +144,7 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
         shared: { passThrough: 0, providers: {} },
       };
     }
+    host.updateDevices(ctx.overview);
     render();
     void readLocalActions();
     void readLocalScreen();
