@@ -225,6 +225,15 @@ p, h1, h2 { margin: 0; }
 .sidebar-favorites .nav-button { font-size: var(--text-s); min-height: 33px; }
 .sidebar-favorites .nav-button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace[data-sidebar="collapsed"] :is(.sidebar-section, .nav-count) { opacity: 0; }
+/* In the rail the Tools heading gives its place to a line, so Home reads apart from the tools and the gap never looks empty.
+   The words fade through their color, because the line is drawn by the heading itself. */
+#tool-navigation > .sidebar-section { position: relative; transition: color var(--motion-fast) ease; }
+#tool-navigation > .sidebar-section::before {
+  content: ""; position: absolute; inset-inline: 0; top: 50%; height: 1px;
+  background: var(--hairline); opacity: 0; transition: opacity var(--motion-fast) ease;
+}
+.workspace[data-sidebar="collapsed"] #tool-navigation > .sidebar-section { opacity: 1; color: transparent; }
+.workspace[data-sidebar="collapsed"] #tool-navigation > .sidebar-section::before { opacity: 1; }
 .workspace[data-sidebar="collapsed"] .sidebar-favorites {
   opacity: 0;
   visibility: hidden;
