@@ -46,7 +46,7 @@ export function mountNavigation({ translate: t, remote, openView, meetings }: Ho
     openView("meetings");
     meetings.showTasks();
   }
-  document.querySelector("[data-home-tasks]")!.addEventListener("click", openTasks);
+  for (const entry of document.querySelectorAll("[data-home-tasks]")) entry.addEventListener("click", openTasks);
   element("appearance-button").addEventListener("click", () => {
     const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.querySelector<HTMLButtonElement>(`[data-theme-choice="${theme}"]`)?.click();

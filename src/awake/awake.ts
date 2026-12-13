@@ -88,6 +88,8 @@ export function mountAwake(host: AwakeHost) {
     host: element("activity-run-for"), id: "activity", offers: ["untilStopped", "timer", "process", "schedule"], schedule: scheduleForm,
     onChange: () => queueActivityRun(activityRun),
   });
+  // Let each duration take the space its translated name needs within the session column.
+  for (const modes of body.querySelectorAll(".run-for-modes")) modes.toggleAttribute("data-fit", true);
   // The setup guide offers every choice of the view, for both tools, and saves through the same settings.
   const onboardingStart = element<HTMLInputElement>("onboarding-start");
   const onboardingEnd = element<HTMLInputElement>("onboarding-end");

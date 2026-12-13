@@ -162,3 +162,9 @@ export function formatMeetingLength(seconds: number): string {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${pad(minutes % 60)} min`;
 }
 export const MEETING_LENGTH_WIDTH = 11;
+
+/** A local calendar heading. Allow a full line for “Miércoles, 30 de septiembre”. */
+export function formatHomeDay(now: Date, locale: string): string {
+  const day = now.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
+  return day.charAt(0).toLocaleUpperCase(locale) + day.slice(1);
+}

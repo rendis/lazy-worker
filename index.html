@@ -79,11 +79,15 @@
         <div data-module-view="tools">
           <span id="home-actions">
             <span class="home-place" data-local-only><i data-lucide="monitor"></i><span data-text="homeThisDevice">This device</span></span>
-            <span data-ui="iconButton" id="home-overview" data-ui-icon="activity" data-label="homeOverview" aria-expanded="false" aria-controls="home-stats"></span>
+            <span data-ui="recordButton" id="home-record" data-local-only data-ui-words="homeRecord"></span>
           </span>
           <section class="module-body home" aria-labelledby="tools-heading">
-            <!-- Three numbers of today, in one thin strip: each leads to its place. -->
-            <div class="home-strip" id="home-stats" hidden>
+            <div class="home-strip" id="home-stats" role="group" data-label="homeOverview">
+              <button class="home-stat" type="button" id="home-active" aria-controls="home-options home-tools">
+                <span class="home-badge"><i data-lucide="layers"></i></span>
+                <strong class="home-stat-value" id="home-active-value">—</strong>
+                <span class="home-stat-words" data-text="homeActive">Active tools</span>
+              </button>
               <button class="home-stat" type="button" data-view="meetings">
                 <span class="home-badge" data-tone="meetings"><i data-lucide="calendar-days"></i></span>
                 <strong class="home-stat-value" id="home-meetings-value">—</strong>
@@ -116,17 +120,24 @@
                 <!-- One row for each tool, with its note or status, its timer, Quick start and power (`mountTool` in src/app/modules.ts). -->
                 <div class="home-pane-list">
                   <div class="home-tools" id="home-tools"></div>
-                  <span data-ui="recordButton" id="home-record" data-local-only data-ui-words="meetingsRecord"></span>
                 </div>
                 <!-- Quick start: the bulk actions when a tool is marked, and how to mark one when none is. -->
                 <div class="home-quick" id="home-quick">
                   <!-- Both lines share one place and crossfade on `data-empty`, so the foot never jumps. -->
                   <span class="home-quick-hint">
-                    <span class="home-quick-marked" data-text="homeQuickStartHint">Turns on together the tools marked with the bolt.</span>
+                    <span class="home-quick-marked" id="home-quick-selection">Quick start</span>
                     <span class="home-quick-none" data-text="homeQuickStartEmpty">Mark the bolt of a tool to turn it on with the others.</span>
                   </span>
                   <div data-ui="bulkActions" id="quick-start-actions" class="quick-start-actions"></div>
                 </div>
+              </section>
+              <section class="home-pane" id="home-pending-pane" aria-labelledby="home-pending-title">
+                <div class="home-pane-head">
+                  <h2 class="home-pane-title" id="home-pending-title" data-text="homePending">To do</h2>
+                  <button class="home-more" type="button" data-home-tasks><span data-text="homeSeeAllTasks">See all</span><i data-lucide="chevron-right"></i></button>
+                </div>
+                <div class="home-list" id="home-task-list"></div>
+                <p class="home-empty" id="home-task-empty" role="status" aria-live="polite"></p>
               </section>
               <section class="home-pane home-meetings-pane" aria-labelledby="home-recent-title">
                 <div class="home-pane-head">
@@ -140,9 +151,8 @@
               <section class="home-pane home-devices-pane" aria-labelledby="home-devices-title" data-local-only>
                 <div class="home-pane-head">
                   <h2 class="home-pane-title" id="home-devices-title" data-text="homeDevicesPane">Devices</h2>
-                  <span class="home-pane-actions" id="home-devices-actions"></span>
+                  <button class="home-more" type="button" data-view="devices"><span data-text="homeSeeAllDevices">See all</span><i data-lucide="chevron-right"></i></button>
                 </div>
-                <div class="home-tools-bar"><span id="home-devices-side"></span></div>
                 <div class="home-pane-list home-list" id="home-devices"></div>
               </section>
             </div>
@@ -154,55 +164,59 @@
         <div data-module-view="activity" hidden>
           <section class="module-body awake" aria-labelledby="activity-heading">
             <section class="awake-card" data-tool-card="caffeinate" aria-labelledby="caffeinate-card-title">
-              <h2 id="caffeinate-card-title" data-text="awakeSession">Session</h2>
               <div class="awake-card-head" data-ui="settingRow" data-ui-icon="coffee" data-ui-words="awakePreventSleep" data-ui-label-id="caffeinate-action-title"></div>
-              <form id="caffeinate-form">
-                <div id="caffeinate-run-for"></div>
+              <form id="caffeinate-form" class="awake-options">
+                <div class="awake-group">
+                  <h2 id="caffeinate-card-title" data-text="awakeSession">Session</h2>
+                  <div id="caffeinate-run-for"></div>
 
-                <div id="caffeinate-quick" data-ui="settingRow" data-ui-icon="zap" data-ui-words="quickStart"></div>
-                <h2 data-text="awakeEnergy">Energy</h2>
-                <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="caffeinatePower" data-ui-label-id="caffeinate-power-label" data-ui-info="caffeinatePowerHelp">
-                  <div data-ui="segments" data-ui-name="caffeinate-power" data-ui-radio="caffeinate-power" data-ui-icons class="caffeinate-power-modes" aria-labelledby="caffeinate-power-label" data-selection="charger">
-                    <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
-                    <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinatePowerAlways"></span>
-                  </div>
-                  <!-- The choice above sets these two flags. -->
-                  <input type="checkbox" data-caffeinate-option="s" checked hidden />
-                  <input type="checkbox" data-caffeinate-option="i" hidden />
+                  <div id="caffeinate-quick" data-ui="settingRow" data-ui-icon="zap" data-ui-words="quickStart"></div>
                 </div>
-                <div data-ui="settingRow" data-ui-as="label" data-ui-icon="monitor" data-ui-words="caffeinateDisplay" data-ui-info="caffeinateDisplayHelp">
-                  <span data-ui="switch" data-caffeinate-option="d"></span>
-                </div>
-
-                <section class="caffeinate-lid" aria-labelledby="caffeinate-lid-label">
-                  <div data-ui="settingRow" data-ui-icon="laptop-minimal" data-ui-words="caffeinateLid" data-ui-label-id="caffeinate-lid-label" data-ui-info="caffeinateLidHelp">
-                    <div data-ui="segments" data-ui-name="caffeinate-lid" data-ui-radio="caffeinate-lid" data-ui-icons class="caffeinate-lid-modes" id="caffeinate-lid" aria-labelledby="caffeinate-lid-label" data-selection="sleep">
-                      <span data-ui-choice data-ui-value="sleep" data-ui-icon="moon" data-ui-words="caffeinateLidSleep" checked></span>
-                      <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinateLidCharger"></span>
-                      <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinateLidAlways"></span>
+                <div class="awake-group">
+                  <h2 data-text="awakeEnergy">Energy</h2>
+                  <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="caffeinatePower" data-ui-label-id="caffeinate-power-label" data-ui-info="caffeinatePowerHelp">
+                    <div data-ui="segments" data-ui-name="caffeinate-power" data-ui-radio="caffeinate-power" data-ui-icons class="caffeinate-power-modes" aria-labelledby="caffeinate-power-label" data-selection="charger">
+                      <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
+                      <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinatePowerAlways"></span>
                     </div>
+                    <!-- The choice above sets these two flags. -->
+                    <input type="checkbox" data-caffeinate-option="s" checked hidden />
+                    <input type="checkbox" data-caffeinate-option="i" hidden />
                   </div>
-                  <div class="collapse" id="caffeinate-lid-collapse" inert>
+                  <div data-ui="settingRow" data-ui-as="label" data-ui-icon="monitor" data-ui-words="caffeinateDisplay" data-ui-info="caffeinateDisplayHelp">
+                    <span data-ui="switch" data-caffeinate-option="d"></span>
+                  </div>
+
+                  <section class="caffeinate-lid" aria-labelledby="caffeinate-lid-label">
+                    <div data-ui="settingRow" data-ui-icon="laptop-minimal" data-ui-words="caffeinateLid" data-ui-label-id="caffeinate-lid-label" data-ui-info="caffeinateLidHelp">
+                      <div data-ui="segments" data-ui-name="caffeinate-lid" data-ui-radio="caffeinate-lid" data-ui-icons class="caffeinate-lid-modes" id="caffeinate-lid" aria-labelledby="caffeinate-lid-label" data-selection="sleep">
+                        <span data-ui-choice data-ui-value="sleep" data-ui-icon="moon" data-ui-words="caffeinateLidSleep" checked></span>
+                        <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinateLidCharger"></span>
+                        <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinateLidAlways"></span>
+                      </div>
+                    </div>
+                    <div class="collapse" id="caffeinate-lid-collapse" inert>
+                      <div>
+                        <p class="setting-note choice-note" id="lid-note-box" role="status"><i data-lucide="triangle-alert" aria-hidden="true"></i><span id="lid-note"></span></p>
+                      </div>
+                    </div>
+                  </section>
+
+                  <span data-ui="disclosureRow" id="caffeinate-advanced-toggle" aria-expanded="false" aria-controls="caffeinate-advanced" data-ui-words="caffeinateAdvanced" data-ui-note="caffeinateAdvancedNote"></span>
+                  <div class="collapse" id="caffeinate-advanced" inert>
                     <div>
-                      <p class="setting-note choice-note" id="lid-note-box" role="status"><i data-lucide="triangle-alert" aria-hidden="true"></i><span id="lid-note"></span></p>
-                    </div>
-                  </div>
-                </section>
-
-                <span data-ui="disclosureRow" id="caffeinate-advanced-toggle" aria-expanded="false" aria-controls="caffeinate-advanced" data-ui-words="caffeinateAdvanced" data-ui-note="caffeinateAdvancedNote"></span>
-                <div class="collapse" id="caffeinate-advanced" inert>
-                  <div>
-                    <div data-ui="settingRow" data-ui-as="label" data-ui-icon="database" data-ui-words="caffeinateDisk" data-ui-info="caffeinateDiskHelp">
-                      <span data-ui="switch" data-caffeinate-option="m"></span>
-                    </div>
-                    <div data-ui="settingRow" data-ui-as="label" data-ui-icon="sun" data-ui-words="caffeinateUser" data-ui-info="caffeinateUserHelp">
-                      <span data-ui="switch" data-caffeinate-option="u"></span>
-                    </div>
-                    <div data-ui="settingRow" data-ui-icon="square-terminal" data-ui-words="caffeinatePreview">
-                      <span class="command-copy">
-                        <code id="caffeinate-preview">/usr/bin/caffeinate -s</code>
-                        <span id="caffeinate-copy"></span>
-                      </span>
+                      <div data-ui="settingRow" data-ui-as="label" data-ui-icon="database" data-ui-words="caffeinateDisk" data-ui-info="caffeinateDiskHelp">
+                        <span data-ui="switch" data-caffeinate-option="m"></span>
+                      </div>
+                      <div data-ui="settingRow" data-ui-as="label" data-ui-icon="sun" data-ui-words="caffeinateUser" data-ui-info="caffeinateUserHelp">
+                        <span data-ui="switch" data-caffeinate-option="u"></span>
+                      </div>
+                      <div data-ui="settingRow" data-ui-icon="square-terminal" data-ui-words="caffeinatePreview">
+                        <span class="command-copy">
+                          <code id="caffeinate-preview">/usr/bin/caffeinate -s</code>
+                          <span id="caffeinate-copy"></span>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -210,26 +224,32 @@
             </section>
 
             <section class="awake-card" data-tool-card="activity" aria-labelledby="activity-card-title">
-              <h2 id="activity-card-title" data-text="awakeSession">Session</h2>
               <div class="awake-card-head" data-ui="settingRow" data-ui-icon="mouse-pointer-2" data-ui-words="activity" data-ui-label-id="activity-action-title"></div>
-              <div id="activity-run-for">
-                <!-- The content of the Schedule option of Run for. -->
-                <form class="schedule-form" id="schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
-                  <div data-ui="settingRow" data-ui-icon="sunrise" data-ui-words="start" data-ui-for="start">
-                    <input data-ui="field" type="time" id="start" value="09:00" required />
+              <div class="awake-options">
+                <div class="awake-group">
+                  <h2 id="activity-card-title" data-text="awakeSession">Session</h2>
+                  <div id="activity-run-for">
+                    <!-- The content of the Schedule option of Run for. -->
+                    <form class="schedule-form" id="schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
+                      <div data-ui="settingRow" data-ui-icon="sunrise" data-ui-words="start" data-ui-for="start">
+                        <input data-ui="field" type="time" id="start" value="09:00" required />
+                      </div>
+                      <div data-ui="settingRow" data-ui-icon="sunset" data-ui-words="end" data-ui-for="end">
+                        <input data-ui="field" type="time" id="end" value="17:00" required />
+                      </div>
+                      <p class="schedule-description"><span id="schedule-state" class="schedule-state" role="status"></span> <span id="schedule-description" data-text="scheduleDescription"></span></p>
+                    </form>
                   </div>
-                  <div data-ui="settingRow" data-ui-icon="sunset" data-ui-words="end" data-ui-for="end">
-                    <input data-ui="field" type="time" id="end" value="17:00" required />
+                  <div id="activity-quick" data-ui="settingRow" data-ui-icon="zap" data-ui-words="quickStart"></div>
+                </div>
+                <div class="awake-group">
+                  <h2 data-text="awakeEnergy">Energy</h2>
+                  <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="activityAwakeLabel" data-ui-label-id="activity-awake-label" data-ui-info="activityAwakeHelp">
+                    <div data-ui="segments" data-ui-name="activity-awake" data-ui-radio="activity-awake" data-ui-icons class="activity-awake-modes" id="activity-awake" aria-labelledby="activity-awake-label" data-selection="charger">
+                      <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
+                      <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinatePowerAlways"></span>
+                    </div>
                   </div>
-                  <p class="schedule-description"><span id="schedule-state" class="schedule-state" role="status"></span> <span id="schedule-description" data-text="scheduleDescription"></span></p>
-                </form>
-              </div>
-              <div id="activity-quick" data-ui="settingRow" data-ui-icon="zap" data-ui-words="quickStart"></div>
-              <h2 data-text="awakeEnergy">Energy</h2>
-              <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="activityAwakeLabel" data-ui-label-id="activity-awake-label" data-ui-info="activityAwakeHelp">
-                <div data-ui="segments" data-ui-name="activity-awake" data-ui-radio="activity-awake" data-ui-icons class="activity-awake-modes" id="activity-awake" aria-labelledby="activity-awake-label" data-selection="charger">
-                  <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
-                  <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinatePowerAlways"></span>
                 </div>
               </div>
             </section>
@@ -243,18 +263,32 @@
             </div>
 
             <div id="proxy-server">
-              <h2 data-text="roleServer">Share with my devices</h2>
-              <p class="setting-note proxy-legend">
-                <span><i data-lucide="zap"></i><span data-text="quickLegend">Quick start: turns on when the app opens</span></span>
-                <span><i data-lucide="power"></i><span data-text="powerLegend">Turn on or off</span></span>
-              </p>
-              <div class="proxy-rows" id="proxy-server-cards">
-                <!-- The Shared internet row, built by `mountPassThroughCard` in src/ai/proxy.ts. -->
+              <div class="proxy-dashboard">
+                <div class="proxy-services">
+                  <h2 data-text="aiSharedServices">Shared services</h2>
+                  <div class="proxy-rows" id="proxy-server-cards"></div>
+                  <section id="proxy-provider-summary" data-local-only>
+                    <div class="proxy-providers-heading">
+                      <h2 data-text="aiProvidersTab">Providers</h2>
+                      <span id="proxy-manage-providers"></span>
+                    </div>
+                    <div id="proxy-provider-switches"></div>
+                  </section>
+                </div>
+                <div id="proxy-share-overview" data-local-only>
+                  <section>
+                    <h2 data-text="aiLinkedDevices">Paired devices</h2>
+                    <div id="proxy-shared-devices"></div>
+                  </section>
+                  <section>
+                    <h2 data-text="aiRecentActivity">Recent activity</h2>
+                    <ul id="proxy-recent-activity"></ul>
+                  </section>
+                </div>
               </div>
-              <div id="proxy-shared-devices"></div>
               <!-- The requests are a technical log: their button moves to the tool group of the header (src/ai/proxy.ts). -->
               <span data-ui="tip" class="proxy-log-tip" id="proxy-log-tip">
-                <span data-ui="iconButton" class="proxy-log-button" id="proxy-log-toggle" data-label="proxyLogShow" aria-haspopup="dialog" aria-expanded="false"
+                <span data-ui="actionButton" data-ui-tone="secondary" id="proxy-log-toggle" data-ui-words="proxyLogShow" aria-haspopup="dialog" aria-expanded="false"
                   aria-controls="proxy-log-window" data-ui-icon="scroll-text"></span>
               </span>
             </div>
@@ -300,13 +334,13 @@
           <section class="module-body meetings" id="meetings-body" aria-labelledby="meetings-heading"></section>
         </div>
 
-        <div data-module-view="devices" hidden>
+        <div data-module-view="devices" data-view-wide hidden>
           <span class="devices-actions" id="devices-actions">
-            <span data-ui="tip" id="add-device-tip">
-              <span data-ui="actionButton" id="add-device" data-ui-icon="link" data-ui-words="addDevice"></span>
-            </span>
             <span data-ui="tip" id="allow-control-tip">
               <span data-ui="actionButton" data-ui-tone="secondary" id="allow-control" data-ui-icon="lock-keyhole-open" data-ui-label-id="allow-control-label">Allow control</span>
+            </span>
+            <span data-ui="tip" id="add-device-tip">
+              <span data-ui="actionButton" id="add-device" data-ui-icon="link" data-ui-words="addDevice"></span>
             </span>
           </span>
           <div class="module-body device-list" id="device-list"></div>
@@ -316,88 +350,94 @@
           <div class="module-body settings-preferences" id="settings-preferences">
             <!-- Tabs over one pane of rows, as in System Settings: every row is its words at the start and its control at the end. -->
             <div class="settings-panel" id="settings-panel-general">
-              <h2 data-local-only data-text="settingsInterface">Interface</h2>
-              <div class="settings-row" data-local-only>
-                <div class="settings-text"><p class="settings-title" id="settings-language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p></div>
-                <!-- The choices show at once, as in the setup guide: the same buttons drive the same setting. -->
-                <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="settings-language-label">
-                  <span data-ui-choice data-ui-value="en" lang="en">English</span>
-                  <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
-                  <span data-ui-choice data-ui-value="es" lang="es">Español</span>
+              <div class="settings-column" data-local-only>
+                <h2 data-local-only data-text="settingsInterface">Interface</h2>
+                <div class="settings-row" data-local-only>
+                  <div class="settings-text"><p class="settings-title" id="settings-language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p></div>
+                  <!-- The choices show at once, as in the setup guide: the same buttons drive the same setting. -->
+                  <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="settings-language-label">
+                    <span data-ui-choice data-ui-value="en" lang="en">English</span>
+                    <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
+                    <span data-ui-choice data-ui-value="es" lang="es">Español</span>
+                  </div>
+                </div>
+                <div class="settings-row" data-local-only>
+                  <div class="settings-text"><p class="settings-title" id="settings-appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p></div>
+                  <div data-ui="segments" data-ui-name="theme-choice" data-ui-icons role="group" aria-labelledby="settings-appearance-label">
+                    <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
+                    <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
+                    <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
+                  </div>
+                </div>
+                <div class="settings-row" id="glass-level-setting" data-local-only>
+                  <div class="settings-text">
+                    <p class="settings-title" id="glass-level-label"><i data-lucide="layers"></i><span data-text="glassLevel">Transparency</span></p>
+                    <p class="settings-switch-description" id="glass-level-description" data-text="glassLevelDescription">How much of what is behind the window shows through.</p>
+                  </div>
+                  <label class="settings-slider">
+                    <span data-text="glassClear" aria-hidden="true">Clear</span>
+                    <input type="range" class="glass-level" id="glass-level" min="15" max="98" step="1" value="76" aria-labelledby="glass-level-label" aria-describedby="glass-level-description" />
+                    <span data-text="glassSolid" aria-hidden="true">Solid</span>
+                  </label>
+                </div>
+                <div class="settings-row" data-local-only>
+                  <div class="settings-text">
+                    <label class="settings-title" for="home-cover"><i data-lucide="file-image"></i><span data-text="settingsHomeCover">Home cover</span></label>
+                  </div>
+                  <span data-ui="switch" id="home-cover"></span>
+                </div>
+                <div class="settings-row" data-local-only>
+                  <div class="settings-text">
+                    <label class="settings-title" for="wide-page"><i data-lucide="columns-2"></i><span data-text="settingsWidePage">Full width</span></label>
+                  </div>
+                  <span data-ui="switch" id="wide-page"></span>
                 </div>
               </div>
-              <div class="settings-row" data-local-only>
-                <div class="settings-text"><p class="settings-title" id="settings-appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p></div>
-                <div data-ui="segments" data-ui-name="theme-choice" data-ui-icons role="group" aria-labelledby="settings-appearance-label">
-                  <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
-                  <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
-                  <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
+              <div class="settings-column">
+                <h2 data-text="meetings" data-local-only>Meetings</h2>
+                <div class="settings-row" data-local-only>
+                  <div class="settings-text">
+                    <p class="settings-title"><i data-lucide="audio-lines"></i><span id="settings-voice-title" data-text="meetingVoiceSettings">Voice and transcription</span></p>
+                    <p class="settings-switch-description" data-text="settingsVoiceHint">Languages, vocabulary and voice recognition. Choose the audio source before recording.</p>
+                  </div>
+                  <span data-ui="actionButton" data-ui-tone="secondary" data-view="meetings" data-meetings-settings data-ui-icon-end="chevron-right" data-ui-words="settingsConfigure" aria-describedby="settings-voice-title"></span>
                 </div>
-              </div>
-              <div class="settings-row" id="glass-level-setting" data-local-only>
-                <div class="settings-text">
-                  <p class="settings-title" id="glass-level-label"><i data-lucide="layers"></i><span data-text="glassLevel">Transparency</span></p>
-                  <p class="settings-switch-description" id="glass-level-description" data-text="glassLevelDescription">How much of what is behind the window shows through.</p>
+                <h2 data-text="settingsStartup">On startup</h2>
+                <div class="settings-row" id="login-launch-setting" hidden>
+                  <div class="settings-text">
+                    <label class="settings-title" for="login-launch"><i data-lucide="laptop"></i><span data-text="loginLaunch">Open Lazy Worker at login</span></label>
+                    <p class="settings-switch-description" id="login-launch-description" data-text="loginLaunchDescription">Opens the app when you sign in to your Mac.</p>
+                  </div>
+                  <span data-ui="switch" id="login-launch" aria-describedby="login-launch-description" disabled></span>
                 </div>
-                <label class="settings-slider">
-                  <span data-text="glassClear" aria-hidden="true">Clear</span>
-                  <input type="range" class="glass-level" id="glass-level" min="15" max="98" step="1" value="76" aria-labelledby="glass-level-label" aria-describedby="glass-level-description" />
-                  <span data-text="glassSolid" aria-hidden="true">Solid</span>
-                </label>
-              </div>
-              <div class="settings-row" data-local-only>
-                <div class="settings-text">
-                  <label class="settings-title" for="home-cover"><i data-lucide="file-image"></i><span data-text="settingsHomeCover">Home cover</span></label>
+                <div class="settings-row">
+                  <div class="settings-text">
+                    <label class="settings-title" for="start-tools-on-launch"><i data-lucide="zap"></i><span data-text="startToolsOnLaunch">Run Quick start when the app opens</span></label>
+                    <p class="settings-switch-description" id="start-tools-on-launch-description" data-text="startToolsOnLaunchDescription">Starts the tools marked for Quick start with their saved settings.</p>
+                  </div>
+                  <span data-ui="switch" id="start-tools-on-launch" aria-describedby="start-tools-on-launch-description" disabled></span>
                 </div>
-                <span data-ui="switch" id="home-cover"></span>
-              </div>
-              <div class="settings-row" data-local-only>
-                <div class="settings-text">
-                  <label class="settings-title" for="wide-page"><i data-lucide="columns-2"></i><span data-text="settingsWidePage">Full width</span></label>
-                </div>
-                <span data-ui="switch" id="wide-page"></span>
-              </div>
-              <h2 data-text="meetings" data-local-only>Meetings</h2>
-              <div class="settings-row" data-local-only>
-                <div class="settings-text">
-                  <p class="settings-title"><i data-lucide="audio-lines"></i><span id="settings-voice-title" data-text="meetingVoiceSettings">Voice and transcription</span></p>
-                  <p class="settings-switch-description" data-text="settingsVoiceHint">Languages, vocabulary and voice recognition. Choose the audio source before recording.</p>
-                </div>
-                <span data-ui="actionButton" data-ui-tone="secondary" data-view="meetings" data-meetings-settings data-ui-icon-end="chevron-right" data-ui-words="settingsConfigure" aria-describedby="settings-voice-title"></span>
-              </div>
-              <h2 data-text="settingsStartup">On startup</h2>
-              <div class="settings-row" id="login-launch-setting" hidden>
-                <div class="settings-text">
-                  <label class="settings-title" for="login-launch"><i data-lucide="laptop"></i><span data-text="loginLaunch">Open Lazy Worker at login</span></label>
-                  <p class="settings-switch-description" id="login-launch-description" data-text="loginLaunchDescription">Opens the app when you sign in to your Mac.</p>
-                </div>
-                <span data-ui="switch" id="login-launch" aria-describedby="login-launch-description" disabled></span>
-              </div>
-              <div class="settings-row">
-                <div class="settings-text">
-                  <label class="settings-title" for="start-tools-on-launch"><i data-lucide="zap"></i><span data-text="startToolsOnLaunch">Run Quick start when the app opens</span></label>
-                  <p class="settings-switch-description" id="start-tools-on-launch-description" data-text="startToolsOnLaunchDescription">Starts the tools marked for Quick start with their saved settings.</p>
-                </div>
-                <span data-ui="switch" id="start-tools-on-launch" aria-describedby="start-tools-on-launch-description" disabled></span>
               </div>
             </div>
             <div class="settings-panel" id="settings-panel-notifications" data-local-only>
-              <div class="settings-row settings-notifications">
-                <div class="settings-text">
-                  <p class="settings-title" id="notifications-label"><i data-lucide="bell"></i><span data-text="notificationsWhere">Where to tell you</span></p>
-                  <p class="settings-switch-description" id="notifications-description" data-text="notificationsDescription">Where the app tells you about messages, problems and updates.</p>
+              <div class="settings-column">
+                <div class="settings-row settings-notifications">
+                  <div class="settings-text">
+                    <p class="settings-title" id="notifications-label"><i data-lucide="bell"></i><span data-text="notificationsWhere">Where to tell you</span></p>
+                    <p class="settings-switch-description" id="notifications-description" data-text="notificationsDescription">Where the app tells you about messages, problems and updates.</p>
+                  </div>
+                  <div data-ui="segments" data-ui-name="notification-mode" data-ui-fit role="group" aria-labelledby="notifications-label" aria-describedby="notifications-description">
+                    <span data-ui-choice data-ui-value="off" data-ui-icon="bell-off" data-ui-words="notificationsOff"></span>
+                    <span data-ui-choice data-ui-value="app" data-ui-icon="app-window" data-ui-words="notificationsApp"></span>
+                    <span data-ui-choice data-ui-value="system" data-ui-icon="bell" data-ui-words="notificationsSystem" aria-pressed="true"></span>
+                  </div>
                 </div>
-                <div data-ui="segments" data-ui-name="notification-mode" role="group" aria-labelledby="notifications-label" aria-describedby="notifications-description">
-                  <span data-ui-choice data-ui-value="off" data-ui-icon="bell-off" data-ui-words="notificationsOff"></span>
-                  <span data-ui-choice data-ui-value="app" data-ui-icon="app-window" data-ui-words="notificationsApp"></span>
-                  <span data-ui-choice data-ui-value="system" data-ui-icon="bell" data-ui-words="notificationsSystem" aria-pressed="true"></span>
-                </div>
-              </div>
-              <div class="collapse settings-fold" id="notification-permission" inert>
-                <div>
-                  <div data-ui="notice" class="notification-permission" id="notification-permission-box" role="status" data-ui-icon="triangle-alert">
-                    <span id="notification-permission-text"></span>
-                    <span data-ui="actionButton" id="notification-permission-action" data-ui-icon="bell"></span>
+                <div class="collapse settings-fold" id="notification-permission" inert>
+                  <div>
+                    <div data-ui="notice" class="notification-permission" id="notification-permission-box" role="status" data-ui-icon="triangle-alert">
+                      <span id="notification-permission-text"></span>
+                      <span data-ui="actionButton" id="notification-permission-action" data-ui-icon="bell"></span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -466,40 +506,44 @@
               </section>
             </div>
             <div class="settings-panel" id="settings-panel-about">
-              <div class="settings-about-app" id="settings-version" hidden>
-                <img src="/src/assets/logo.png" width="44" height="44" alt="" draggable="false" />
-                <div>
-                  <strong>Lazy Worker</strong>
-                  <p><span data-text="appVersion">Version</span> <span id="app-version"></span></p>
+              <div class="settings-column">
+                <div class="settings-about-app" id="settings-version" hidden>
+                  <img src="/src/assets/logo.png" width="44" height="44" alt="" draggable="false" />
+                  <div>
+                    <strong>Lazy Worker</strong>
+                    <p><span data-text="appVersion">Version</span> <span id="app-version"></span></p>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-text">
+                    <p class="settings-title"><i data-lucide="refresh-cw"></i><span data-text="updates">Updates</span></p>
+                    <!-- One line: when it last looked, or the update that waits. The two share one place and crossfade. -->
+                    <p class="settings-switch-description settings-update-line">
+                      <span id="update-check-line"><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></span>
+                      <span id="settings-update-description" hidden></span>
+                    </p>
+                  </div>
+                  <!-- One action at the end: Check for updates, or Restart to update while one waits. -->
+                  <span class="settings-update-action">
+                    <span data-local-only><span data-ui="iconButton" id="update-check" class="update-check" hidden data-ui-icon="refresh-cw" data-ui-tip data-label="checkForUpdates"></span></span>
+                    <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-icon="refresh-cw" data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
+                  </span>
                 </div>
               </div>
-              <div class="settings-row">
-                <div class="settings-text">
-                  <p class="settings-title"><i data-lucide="refresh-cw"></i><span data-text="updates">Updates</span></p>
-                  <!-- One line: when it last looked, or the update that waits. The two share one place and crossfade. -->
-                  <p class="settings-switch-description settings-update-line">
-                    <span id="update-check-line"><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></span>
-                    <span id="settings-update-description" hidden></span>
-                  </p>
+              <div class="settings-column" data-local-only>
+                <div class="settings-row" data-local-only>
+                  <div class="settings-text">
+                    <p class="settings-title" id="update-channel-label"><i data-lucide="tag"></i><span data-text="updateChannel">Kind of updates</span></p>
+                    <p class="settings-switch-description" id="update-channel-note"></p>
+                  </div>
+                  <div data-ui="segments" data-ui-name="update-channel" data-ui-icons role="group" aria-labelledby="update-channel-label">
+                    <span data-ui-choice data-ui-value="stable" data-ui-icon="shield-check" data-ui-words="updateChannelStable" aria-pressed="true"></span>
+                    <span data-ui-choice data-ui-value="beta" data-ui-icon="flask-conical" data-ui-words="updateChannelBeta"></span>
+                  </div>
                 </div>
-                <!-- One action at the end: Check for updates, or Restart to update while one waits. -->
-                <span class="settings-update-action">
-                  <span data-local-only><span data-ui="iconButton" id="update-check" class="update-check" hidden data-ui-icon="refresh-cw" data-ui-tip data-label="checkForUpdates"></span></span>
-                  <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-icon="refresh-cw" data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
-                </span>
+                <!-- What's new opens in place (`mountInlineChangelog` in src/app/changelog.ts). -->
+                <div id="whats-new"></div>
               </div>
-              <div class="settings-row" data-local-only>
-                <div class="settings-text">
-                  <p class="settings-title" id="update-channel-label"><i data-lucide="tag"></i><span data-text="updateChannel">Kind of updates</span></p>
-                  <p class="settings-switch-description" id="update-channel-note"></p>
-                </div>
-                <div data-ui="segments" data-ui-name="update-channel" data-ui-icons role="group" aria-labelledby="update-channel-label">
-                  <span data-ui-choice data-ui-value="stable" data-ui-icon="shield-check" data-ui-words="updateChannelStable" aria-pressed="true"></span>
-                  <span data-ui-choice data-ui-value="beta" data-ui-icon="flask-conical" data-ui-words="updateChannelBeta"></span>
-                </div>
-              </div>
-              <!-- What's new opens in place (`mountInlineChangelog` in src/app/changelog.ts). -->
-              <div id="whats-new"></div>
             </div>
           </div>
         </div>

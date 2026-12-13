@@ -23,12 +23,12 @@
 .proxy-app-card .tool-name { grid-area: name; }
 .proxy-card .tool-name strong, #proxy-shared-devices strong { font-size: 15px; font-weight: 480; }
 .proxy-app-card .tool-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#proxy-shared-devices .text-link {
+.proxy-dashboard .text-link {
   font-weight: 460;
   color: var(--secondary);
   text-decoration: none;
 }
-#proxy-shared-devices .text-link:hover { color: var(--accent); }
+.proxy-dashboard .text-link:hover { color: var(--accent); }
 .proxy-card-actions .access-action[data-action="open"] { font-weight: 500; color: var(--accent); border-color: transparent; background: transparent; box-shadow: none; }
 .proxy-card-actions .access-action[data-action="open"]:hover:enabled { background: var(--choice-wash); }
 .proxy-card-actions .access-action[data-action="open"] .lucide-play { display: none; }
@@ -92,10 +92,46 @@
 .proxy-empty-actions { display: flex; flex: none; gap: var(--space-s); }
 @media (max-width: 900px) { .proxy-empty-banner { flex-wrap: wrap; } }
 
-/* Shared internet and individual providers use the same control columns. */
-.proxy-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; margin: 0 4px var(--space-s); }
-.proxy-legend > span { display: inline-flex; align-items: center; gap: 6px; }
-.proxy-legend .lucide { flex: none; width: 14px; height: 14px; }
+/* Share keeps the controls on one side and the devices and last three requests on the other. */
+.proxy-dashboard { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--workspace-section-gap); margin-top: 28px; }
+.proxy-dashboard > *, #proxy-share-overview > section { min-width: 0; }
+[data-module-view="proxy"] .proxy-dashboard h2 { margin: 0 0 16px; }
+.proxy-dashboard section { margin-top: var(--workspace-section-gap); }
+#proxy-share-overview section:first-child { margin-top: 0; }
+.proxy-dashboard .setting-note { overflow-wrap: anywhere; }
+.proxy-dashboard .setting-note[data-warning] { color: var(--pending-color); }
+.proxy-dashboard .text-link { font-size: var(--text-s); }
+#proxy-log-toggle { background: transparent; border-color: transparent; color: var(--secondary); }
+#proxy-log-toggle:enabled:hover, #proxy-log-toggle[aria-expanded="true"] { background: var(--glass); color: var(--text); }
+#proxy-provider-switches .setting-row { grid-template-columns: 20px minmax(0, 1fr) minmax(0, auto) 36px; }
+#proxy-provider-switches .setting-note { max-width: 19ch; text-align: end; }
+#proxy-provider-switches > p.setting-note { max-width: none; text-align: start; }
+#proxy-provider-switches strong { font-weight: 500; }
+#proxy-provider-switches .brand-icon { height: 18px; width: 18px; }
+#proxy-shared-devices .setting-row { min-height: 70px; }
+#proxy-shared-devices .setting-note { display: flex; gap: 7px; align-items: center; }
+#proxy-shared-devices .setting-note::before { content: ""; flex: none; width: 7px; height: 7px; background: var(--secondary); border-radius: 50%; }
+#proxy-shared-devices .setting-note[data-online]::before { background: var(--online); }
+#proxy-recent-activity { list-style: none; padding: 0; margin: 0; }
+#proxy-recent-activity li:not(.setting-note) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  min-height: 48px; border-bottom: 1px solid var(--hairline); font-size: var(--text-m);
+  animation: view-in var(--motion-fade-in) ease;
+}
+#proxy-recent-activity time, #proxy-recent-activity li > span:last-child { color: var(--secondary); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+@container workspace (min-width: 880px) {
+  .proxy-dashboard:has(> #proxy-share-overview:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: calc(var(--workspace-gap) / 2);
+  }
+  #proxy-share-overview { border-inline-start: 1px solid var(--hairline); padding-inline-start: calc(var(--workspace-gap) / 2); }
+}
+@container workspace (min-width: 1230px) {
+  .proxy-apps { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--workspace-gap); }
+  #proxy-provider-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--workspace-gap); }
+}
+
+/* Session controls and provider rows share the standard switches, timer and status. */
 .proxy-rows {
   --catalog-power-size: 34px;
   position: relative;
@@ -145,6 +181,41 @@
     padding-inline: 16px;
   }
 }
+
+/* Only the top of the service opens settings. Controls keep their own click targets. */
+#proxy-passthrough-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name power" "status power" "connections usage" "elapsed timer" "quick include";
+  grid-template-rows: auto auto repeat(3, 48px);
+  gap: 0;
+  padding: 18px 20px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+}
+#proxy-passthrough-card:hover { background: transparent; }
+#proxy-passthrough-card > .tool-row-link { bottom: 148px; }
+#proxy-passthrough-card > .tool-row-link:hover { background: var(--glass); }
+#proxy-passthrough-card .tool-name { min-height: 26px; }
+#proxy-passthrough-card .tool-name strong { font-size: 17px; font-weight: 580; }
+#proxy-passthrough-card .proxy-card-line {
+  min-height: 24px; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 10px; margin-bottom: 14px;
+}
+#proxy-passthrough-card .status { flex: none; font-weight: 480; }
+#proxy-passthrough-card .status:not([data-mode="off"])::before { background: var(--online); }
+#proxy-passthrough-card > .power { margin-bottom: 14px; }
+#proxy-passthrough-card .proxy-metric {
+  display: flex; align-items: center; gap: 10px;
+  height: 100%; border-top: 1px solid var(--hairline);
+}
+#proxy-passthrough-card .proxy-metric .lucide { width: 17px; height: 17px; flex: none; color: var(--secondary); }
+#proxy-passthrough-card [data-metric="linkStreams"] { grid-area: connections / connections / connections / usage; }
+#proxy-passthrough-card [data-metric="elapsedTime"] { grid-area: elapsed / elapsed / elapsed / timer; }
+#proxy-passthrough-card [data-metric="quickStart"] { grid-area: quick / quick / quick / include; }
+#proxy-passthrough-card #proxy-passthrough-use { grid-area: usage; justify-self: end; min-width: 0; font-weight: 560; }
+#proxy-passthrough-card #proxy-passthrough-use.tip::after { right: 0; left: auto; }
+#proxy-passthrough-card > .session-timer, #proxy-passthrough-card .proxy-card-port:not([data-warning]) { color: var(--text); }
+#proxy-passthrough-card:not(:has(.session-timer[data-visible]))::after { content: "—"; grid-area: timer; justify-self: end; color: var(--secondary); }
+#proxy-passthrough-card .catalog-switch::after { right: 0; left: auto; }
 
 /* ---- The windows of this view share one width ---------------------------------------------------------------------- */
 .proxy-modal, .route-window, .provider-add-window { width: min(560px, 100%); }

@@ -33,6 +33,8 @@ export function mountPassThroughCard(): void {
   // How long the Pass-through has been on. The app sets it with the timers of the tools.
   const timer = sessionTimer();
   timer.dataset.toolTimer = "proxy";
+  const metric = (key: "linkStreams" | "elapsedTime" | "quickStart", glyph: string) =>
+    h("span", { class: "proxy-metric", "data-metric": key }, icon(glyph), h("span", { "data-text": key }, messages.en[key]));
   const passThrough = card({
     id: "proxy-passthrough",
     className: "proxy-card",
@@ -42,11 +44,12 @@ export function mountPassThroughCard(): void {
     afterName: infoTip({ textKey: "proxyPassThroughBuiltIn", glyph: "lock-keyhole", class: "proxy-built-in" }),
     middle: [
       h("span", { class: "proxy-card-line" },
-        h("span", { class: "proxy-card-port", id: "proxy-passthrough-use" }),
         statusLabel({ attributes: { "data-tool-status": "proxy" } }),
-        // What Shared internet does, in one line, because its name alone cannot say it.
-        h("span", { class: "provider-card-note proxy-card-about", "data-text": "sharedInternetAbout" }, messages.en.sharedInternetAbout),
         h("span", { class: "provider-card-note", id: "proxy-passthrough-shared" })),
+      metric("linkStreams", "users"),
+      h("span", { class: "proxy-card-port", id: "proxy-passthrough-use" }),
+      metric("elapsedTime", "clock"),
+      metric("quickStart", "zap"),
     ],
     quick: {
       input: h("input", { type: "checkbox", role: "switch", "data-tool-include": "proxy", disabled: true }),
@@ -249,7 +252,7 @@ export function mountProxy(host: Host) {
   function renderLists(): void {
     if (!s.settings) return;
     const serving = ctx.providers.anyOn();
-    const sharing = s.running || (!!desktop.remote && serving);
+    const sharing = s.running || serving;
     roles.summary("server", sharing ? ctx.host.translate("somethingOn") : "", sharing);
     roles.summary("providers", serving ? ctx.host.translate("somethingOn") : "", serving);
     share.render();
@@ -262,13 +265,18 @@ export function mountProxy(host: Host) {
     if (Number.isInteger(value) && value >= 1024 && value <= 65535) ctx.host.update(current => ({ ...current, port: value }));
     else port.value = String(s.settings?.port ?? "");
   });
-  // Leaving the view discards unsaved input, so it does not reappear later.
-  new MutationObserver(() => {
-    if (!view.hidden) return;
+  // Pairings may have changed in Devices since the last visit to Share.
+  const visibility = new MutationObserver(() => {
+    if (!view.hidden) {
+      if (!desktop.remote && !serverPanel.hidden && s.devicesAsked) void refreshDevices(ctx, false);
+      return;
+    }
+    // Leaving the view discards unsaved input, so it does not reappear later.
     share.setLogOpen(false);
     setPicker(undefined, false);
     setModal(undefined);
-  }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
+  });
+  for (const panel of [view, serverPanel]) visibility.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
   passthroughOpen.addEventListener("click", () => setModal({ kind: "server" }, passthroughOpen));
   // The server's row in Inicio leads to the server, whatever role was showing last.
   serverCard.addEventListener("click", event => {

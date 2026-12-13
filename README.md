@@ -128,7 +128,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Transcribes locally with Whisper or Cohere Nano. Select the primary model in the download list. In automatic or two-language mode, Nano also needs Whisper.
 - Shows gaps in a partial transcript and lets you retry transcription during recording.
 - Lists participants alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me** or confirm a merge when one person appears twice.
-- Keeps favorites in the sidebar. Search unlocked meetings with **⌘K**, review sources beside the document and edit tasks across meetings.
+- Keeps favorites in the sidebar. Search unlocked meetings with **⌘K**, review sources beside the document and edit tasks across meetings. Complete a task directly from Home.
 - Keeps the shared screens, cut to their area and only when they change. It never keeps people, and never sends pictures to the AI engine.
 - Writes a running summary and a final summary whose items link to the lines they come from. Choose how often it updates, and its language.
 - Uses the AI engine you choose: your ChatGPT plan, a provider with your own key (the same list as AI apps, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
@@ -144,6 +144,8 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 **Devices**
 
 See the [user guide](docs/user-guide.md#devices) for the steps.
+
+- Shows the selected device beside the list when space allows, with shortcuts to its screen, files and mailbox when permitted.
 
 - Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that. Turning it off keeps the paired devices, which cannot connect until it is on again.
 - Pairs two devices with a 6-digit code that works once. The code is never sent over the network. “Let another device control this one” lets another device control this one, and Connect a device controls another one.
@@ -179,7 +181,7 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
   <tr>
     <td width="33%" valign="top">
       <h3>1 · Open</h3>
-      <p>Click the wind-up key in your menu bar. Home shows your tools, recent meetings and devices.</p>
+      <p>Click the wind-up key in your menu bar. Home shows active tools, recent meetings, open tasks and online devices.</p>
     </td>
     <td width="33%" valign="top">
       <h3>2 · Start</h3>

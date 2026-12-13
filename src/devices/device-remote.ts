@@ -11,14 +11,14 @@ import { type AppItem } from "./device-context";
 
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type RemoteApi = {
-  remoteBody: (device: RemoteDevice) => { root: HTMLDivElement; update(current: RemoteDevice): void; };
+  remoteBody: (device: RemoteDevice, quickMail: HTMLElement) => { root: HTMLDivElement; update(current: RemoteDevice): void; };
 };
 
 export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
   const { list, host, toolRow, appRow, moreApps, openApps, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
 
 
-  function remoteBody(device: RemoteDevice) {
+  function remoteBody(device: RemoteDevice, quickMail: HTMLElement) {
     const key = `r:${device.id}`;
     const toolRows = h("div", {});
     const toolList = list<RemoteTool>(toolRows, tool => JSON.stringify([host.language(), tool.id, device.name]),
@@ -52,7 +52,8 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
       h("div", { class: "device-end" }, terminal.root, copy.root));
     const screenState = h("span", { class: "setting-note" });
     const screen = iconButton(t("openScreenTip"), "monitor-up", "outlined");
-    screen.button.addEventListener("click", () => {
+    const quickScreen = ctx.labelButton(t("connectScreen"), "monitor");
+    for (const trigger of [screen.button, quickScreen.button]) trigger.addEventListener("click", () => {
       void desktop.openScreen(latest.id).catch(error => host.fail(error));
     });
     const screenRow = h("div", { class: "device-row" },
@@ -61,16 +62,22 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
       h("div", { class: "device-end shell-buttons" }, screen.root));
     const filesState = h("span", { class: "setting-note" });
     const filesOpen = iconButton(t("openFilesTip"), "folder-open", "outlined");
-    filesOpen.button.addEventListener("click", () => explorer.open({ id: latest.id, name: latest.name }, filesOpen.button));
+    const quickFiles = ctx.labelButton(t("connectFiles"), "folder");
+    for (const trigger of [filesOpen.button, quickFiles.button]) {
+      trigger.addEventListener("click", () => explorer.open({ id: latest.id, name: latest.name }, trigger));
+    }
     const filesRow = h("div", { class: "device-row" },
       h("span", { class: "action-icon" }, icon("folder")),
       h("div", { class: "device-row-text" }, h("strong", {}, t("connectFiles")), filesState),
       h("div", { class: "device-end shell-buttons" }, filesOpen.root));
     const connectBody = tabBody(h("div", { class: "device-rows" }, terminalRow, screenRow, filesRow));
 
+    const toolsPanel = tabColumn(toolsBody);
+    toolsPanel.append(h("section", { class: "device-shortcuts" }, h("h3", {}, t("deviceShortcuts")),
+      h("div", {}, quickScreen.root, quickFiles.root, quickMail)));
     const share = shareTab(device);
     const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
-      { id: "tools", title: "tools", icon: "layout-grid", panel: tabColumn(toolsBody) },
+      { id: "tools", title: "tools", icon: "layout-grid", panel: toolsPanel },
       { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody) },
       { id: "actions", title: "sectionActions", icon: "square-terminal", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
       { id: "connect", title: "tabConnect", icon: "plug-zap", panel: tabColumn(connectBody) },
@@ -143,6 +150,8 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         copy.disable(on ? undefined : t("connectOff"), t("copyShellCommand"));
 
         fadeText(filesState, filesText);
+        quickFiles.disable(filesReady ? undefined : filesText);
+        quickScreen.disable(screenReady ? undefined : screenText);
         filesOpen.disable(filesReady ? undefined : filesText, t("openFilesTip"));
         setAttribute(filesOpen.button, "aria-label", filesReady ? t("openFilesTip") : filesText);
         fadeText(screenState, screenText);

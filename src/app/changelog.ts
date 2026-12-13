@@ -19,6 +19,10 @@ export const releases: readonly Release[] = [
     version: "1.0.0",
     date: "2026-12-12",
     changes: [
+      { en: "Home now shows active tools, today’s meetings, tasks and online devices at a glance. Finish a task or open its meeting right there.",
+        es: "Inicio muestra las herramientas activas, las reuniones de hoy, los pendientes y los dispositivos en línea. Puedes completar una tarea o abrir su reunión desde ahí." },
+      { en: "On wider screens, see device details beside the list and check shared AI services alongside recent activity. Smaller windows adapt as you resize them.",
+        es: "En pantallas amplias, revisa cada dispositivo junto a la lista y los servicios de IA junto a su actividad reciente. La distribución se adapta al tamaño de la ventana." },
       { en: "The new sidebar keeps your favorite meetings close. Find follow-ups in Meetings and switch between the summary, notes and transcript.",
         es: "La nueva barra lateral deja a mano tus reuniones favoritas. En Reuniones puedes revisar pendientes y pasar del resumen a las notas y la transcripción." },
       { en: "Pick Whisper or Cohere Nano for local transcription. Search saved voices, name participants and merge duplicate voices directly in a meeting.",

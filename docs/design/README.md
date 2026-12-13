@@ -1,6 +1,6 @@
 # Lazy Worker system design
 
-This is the implementation map for 1.0.0-beta.17. For setup and controls, see the [user guide](../user-guide.md). For builds, releases and the remote protocol, see [development](../development.md).
+This map follows the current source tree. See the [desktop interface standard](interface.md) for layout, interaction and review criteria. For setup and controls, see the [user guide](../user-guide.md). For builds, releases and the remote protocol, see [development](../development.md).
 
 ## From a window to a device
 

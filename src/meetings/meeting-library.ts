@@ -3,6 +3,7 @@ import {
   desktop, type MeetingFilter, type MeetingFolder, type MeetingItem, type MeetingLibrary, type MeetingTask, type MeetingsSettings, type MeetingsState, type SearchAnswer,
 } from "../bridge/desktop";
 import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setCollapse, setText } from "../ui/dom";
+import { saveMeetingTask } from "../bridge/meeting-task";
 import { formatBytes } from "../bridge/files";
 import { clearMeetingFavorites, isMeetingFavorite, meetingGeneration, onMeetingFavoritesChanged, syncMeetingFavorites, toggleMeetingFavorite } from "../bridge/meeting-favorites";
 import { mountMeetingDocument, type MeetingDocumentTab } from "./meeting-document";
@@ -1070,17 +1071,12 @@ export function mountLibrary(host: Host) {
     item: MeetingItem, task: MeetingTask, index: number, patch: Partial<MeetingTask>, focus: "check" | "edit",
   ): Promise<void> {
     const epoch = vaultEpoch;
-    const current = await desktop.getMeeting(item.id);
+    const result = await saveMeetingTask(item.id, index, task, patch, () => epoch === vaultEpoch);
     if (epoch !== vaultEpoch) return;
-    const latest = current.tasks[index];
-    if (latest?.text !== task.text || latest?.owner !== task.owner || latest?.due !== task.due) {
+    if (result === "conflict") {
       await reload();
       throw "libTaskConflict";
     }
-    await desktop.updateMeeting(item.id, {
-      tasks: current.tasks.map((entry, at) => at === index ? { ...entry, ...patch } : entry),
-    });
-    if (epoch !== vaultEpoch) return;
     const key = `${item.id}:${index}`;
     if (focus === "edit") taskDrafts.delete(key);
     await reload();

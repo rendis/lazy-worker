@@ -178,9 +178,11 @@ export function mountDeviceLive(ctx: DevicesContext): LiveApi {
     const name = t(definition.title);
     const status = statusLabel();
     const power = powerButton({ label: name });
-    const powerTip = tip({}, power);
-    const root = h("div", { class: "device-row" },
-      h("span", { class: "tool-name" }, icon(definition.icon), h("strong", {}, name)), status, powerTip);
+    const powerTip = tip({ class: "device-tool-power" }, power);
+    const root = h("div", { class: "device-row device-tool" },
+      h("span", { class: "tool-name" }, icon(definition.icon),
+        h("span", { class: "device-row-text" }, h("strong", {}, name), h("span", { class: "setting-note" }, t(definition.note)))),
+      status, powerTip);
     root.querySelector(".tool-name > i")!.classList.add("tool-icon");
     let latest = tool;
     power.addEventListener("click", () => void changeTool(device, latest));

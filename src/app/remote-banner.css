@@ -12,6 +12,3 @@
 .workspace[data-remote] .remote-banner[data-state="lost"] { background: var(--pending-panel); }
 .workspace[data-remote] .remote-banner-line { min-height: 24px; }
 .workspace[data-remote] .remote-banner-line strong { font-size: 13px; }
-/* Inicio: the stat cards and the tools card share the width that the hidden devices parts leave. */
-.workspace[data-remote] .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.workspace[data-remote] .home-grid { grid-template-columns: minmax(0, 1fr); }

@@ -1,16 +1,40 @@
 /* The two pairing actions stay available from the list and from this device's Access tab. */
 .devices-actions { display: flex; gap: 8px; }
-[data-module-view="devices"] .module-header > .module-actions { grid-column: 1 / -1; justify-self: start; }
+
 .device-list {
   --catalog-power-size: 34px;
   --scroll-end: 18px;
   min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
-.device-master, .device-detail { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.device-list[data-split] {
+  grid-template-columns: minmax(0, 36fr) minmax(0, 64fr);
+}
+.device-list[data-split] .device-master {
+  padding-inline-end: var(--workspace-gap);
+  border-inline-end: 1px solid var(--hairline);
+}
+.device-list[data-split] .device-detail {
+  grid-column: 2;
+  padding-inline-start: var(--workspace-gap);
+}
+.device-list[data-split] .device-detail > button { display: none; }
+.device-master, .device-detail {
+  grid-area: 1 / 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+.device-master { align-content: start; overflow: hidden auto; }
+.device-detail { grid-template-rows: auto minmax(0, 1fr); }
 .device-master[hidden], .device-detail[hidden] { display: none; }
 .device-self, .device-group { display: grid; grid-template-columns: minmax(0, 1fr); }
 .device-group[data-empty] { display: none; }
 .device-section { display: flex; align-items: baseline; gap: 10px; margin: 28px 0 8px; }
+.device-section:first-child { margin-top: 0; }
 .device-section h2 { color: var(--text); font-size: 19px; font-weight: 620; letter-spacing: -.025em; }
 .device-none { margin: 8px 0; }
 .device-none[hidden] { display: none; }
@@ -21,12 +45,13 @@
   align-items: center;
   gap: 4px 13px;
   min-height: 68px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--hairline);
+  padding: 12px;
+  border-radius: var(--radius-m);
   transition: background-color var(--motion-fast) ease;
 }
 .device-head:has(> .device-toggle:enabled):hover { background: var(--track); }
-.device-head:has(> .device-toggle:enabled)::after {
+.device-head:has(> .device-toggle[aria-pressed="true"]) { background: var(--choice-wash); }
+.device-list:not([data-split]) .device-head:has(> .device-toggle:enabled)::after {
   content: "";
   width: 6px;
   height: 6px;
@@ -35,7 +60,7 @@
   transform: rotate(45deg);
   margin-inline: 4px 8px;
 }
-.device-head:has(> .device-toggle:enabled):has(.device-card-end:not(:empty)) {
+.device-list:not([data-split]) .device-head:has(> .device-toggle:enabled):has(.device-card-end:not(:empty)) {
   grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 /* The toggle covers the card. The card's own buttons sit above it. */
@@ -124,9 +149,8 @@
 /* --- The pane of the selected device ------------------------------------------------------------------------------- */
 .device-detail > button {
   grid-area: 1 / 1;
-  justify-self: end;
-  align-self: start;
-  z-index: 1;
+  justify-self: start;
+  margin-bottom: var(--space-s);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -138,19 +162,18 @@
 .device-detail > button .lucide { width: 15px; height: 15px; }
 .device-detail > button:hover { color: var(--text); background: var(--track); }
 .device-pane {
-  grid-area: 1 / 1;
+  grid-area: 2 / 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
-.device-pane:not([data-open], [data-outgoing]) { display: none; }
-.device-pane > .device-tile { align-self: start; color: var(--accent); }
-.device-pane > .device-tile .lucide { width: 39px; height: 39px; }
-.pane-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 64px; padding: 15px 0 22px; }
+.device-pane[hidden] { display: none; }
+.pane-head > .device-tile .lucide { width: 36px; height: 36px; }
+.pane-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 64px; padding-block-end: var(--space-l); }
 .pane-title { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; gap: 8px; min-width: 0; }
 .pane-title .name-tip { max-width: 100%; }
-.pane-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-title h1 { font-size: clamp(22px, 3.6cqi, 30px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The actions of the device sit in the header of its pane, at the end. */
 .device-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; }
 /* A question in the header takes a line of its own under the name, and its words wrap. */
@@ -164,16 +187,27 @@
 /* The tabs of a device are plain text over a hairline, with a line under the selected one: no capsule in a pane. The
    panel under them takes the height that is left and scrolls inside itself. */
 .device-tabs { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.device-tabs > .tab-segments { overflow: auto hidden; scrollbar-width: none; }
+.device-tabs > .tab-segments { flex: none; overflow: auto hidden; scrollbar-width: none; }
 .device-tabs > .tab-segments button { --focus-offset: -3px; }
-.device-tabs .tab-panels { height: var(--tab-panel-height, 320px); }
+.device-tabs .tab-panels { flex: 1; min-height: 0; height: auto; }
+.device-tabs .tab-column:has(.device-shortcuts) > .tab-body:not([data-empty]) { flex: 0 1 auto; }
+.device-tabs .tab-column:has(.device-shortcuts) > .tab-body:not([data-empty]) > .tab-scroll { position: relative; height: 100%; }
+.device-shortcuts { flex: none; padding-block: var(--space-m); }
+.device-shortcuts h3 { margin: 0 0 var(--space-m); font-size: 18px; font-weight: 620; letter-spacing: -.025em; }
+.device-shortcuts > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-m); }
+.device-shortcuts .access-action { flex: 1; justify-content: center; min-height: 38px; }
+.device-shortcuts .tip[data-tip]::after { top: auto; bottom: calc(100% + 6px); }
+.device-shortcuts .tip:first-child::after { left: 0; right: auto; }
+.device-shortcuts .tip:last-child::after { right: 0; left: auto; }
+
 .device-tabs .tab-panel { height: 100%; }
 @container device-pane (max-width: 760px) {
   .device-tabs > .tab-segments button > .lucide { display: none; }
 }
 /* A narrow pane keeps the dots that say a way is on, and drops the counts. */
 @container device-pane (max-width: 600px) {
-  .device-tabs > .tab-segments button { padding-inline: 10px; }
+  .device-tabs > .tab-segments { --segment-gap: 8px; }
+  .device-tabs > .tab-segments button { padding-inline: 2px; }
   .device-tabs .tab-summary:not([data-dot]) { display: none; }
 }
 .device-pane { container: device-pane / inline-size; }
@@ -228,7 +262,8 @@
 .action-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description[hidden] { display: none; }
 .device-row > .lucide:last-child:not(.device-kind) { flex: none; width: 16px; height: 16px; color: var(--secondary); }
-.device-row .tool-name { flex: 1; }
+.device-tool { min-height: 68px; }
+.device-row .tool-name { flex: 1; gap: var(--space-m); }
 .device-row .tool-name strong, .device-row .status, .device-sub .device-state { font-weight: 470; }
 .device-row .tool-name .tool-icon { flex: none; }
 .device-row .status { min-inline-size: 5.5rem; }
@@ -583,8 +618,7 @@ select.field { padding-inline: 4px 2px; }
 .device-row .setting-note, .access-note, .access-icon .lucide, .run-icon .lucide, .shell-end { transition: color var(--selection-duration) ease; }
 .pin-button, .pin-button .lucide { transition: color var(--selection-duration) ease, fill var(--selection-duration) ease; }
 
-/* The tabs of a device. The bar is the app's segmented choice on one line. Every panel of a device has the same height, so a change
-   of tab only fades. Another device's panels hold a header line and four rows of 53px, and a panel that has more scrolls inside. */
+/* Each tab fills the available height. Only the body scrolls below its header. */
 .tab-column { display: flex; flex-direction: column; height: 100%; }
 .tab-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 0 2px; border-bottom: 1px solid var(--hairline); }
 .tab-head .section-summary { margin-inline-start: 0; white-space: nowrap; }
@@ -721,6 +755,8 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .mailbox-button { position: relative; }
 /* The mailbox of a controller row fades out and in when the level takes or gives it, and keeps its place. */
 .mailbox-tip { transition: opacity var(--motion-fast) ease, visibility 0s; }
+/* Tools has a named shortcut. Reserve its header slot so Open stays still across tabs. */
+.device-pane:has(.device-tabs:not([hidden]) [data-tab="tools"][aria-selected="true"]) .device-actions .mailbox-tip,
 .mailbox-tip[data-absent] { visibility: hidden; opacity: 0; transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast); }
 .mailbox-count {
   position: absolute;

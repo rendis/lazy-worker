@@ -44,7 +44,8 @@ A new tool touches the same places every time. Use this list, and see [AGENTS.md
 6. **Document it.** Add a section to the [user guide](docs/user-guide.md) with the clip at its top. Copy a tool card in the [README](README.md), with the poster of the clip, and link it to the new section. List what the tool can do under **What each tool can do** there, one line for each function. A change that adds a function to a tool adds its line too.
 7. **Announce it.** Add the tool to the next release in `src/app/changelog.ts` with its `tool`, so What’s new links to it. Add a settings row for it to the tools step of the setup guide in `index.html` when a new user should meet it there.
 8. **Work from another device.** Every new request runs on the device of the window that sent it. Declare its `access`, `is_read`, and `runs_on_viewer` in `src-tauri/src/dispatch.rs`, with the capability it needs (`Access::Capability`). A new tool declares its own capability in `src-tauri/src/capabilities.rs` (`Capability`, `ALL`, `module`), with its one plain line in `src/i18n/messages.ts` (`cap*`) and `src/devices/device-capabilities.ts`, and a request for it in `capability_requests` of the dispatch tests. Show its data as text, and keep a control that the device will not take from a remote window off with a reason (`src/bridge/remote.ts`). The tool must work when its data comes from another device. Reach another device only over SSH, and bind any server the tool runs to loopback.
-9. **Record what you learned.** Add one line to [AGENTS.md](AGENTS.md) for each new project rule.
+9. **Check the view.** Follow the [desktop interface standard](docs/design/interface.md) and exercise the layout and keyboard checks in both languages.
+10. **Record what you learned.** Add one line to [AGENTS.md](AGENTS.md) for each new project rule.
 
 ### Where a tool is registered
 
