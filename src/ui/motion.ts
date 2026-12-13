@@ -85,71 +85,33 @@ export function fadeThrough(node: HTMLElement, apply: () => void): void {
   });
 }
 
-const nextText = new WeakMap<HTMLElement, string>();
-const swapping = new WeakSet<HTMLElement>();
-
-/** Sets the text of a node. A text that shows fades out and the new one fades in, so the words do not jump. */
+/** Refresh visible text in place. Counters and timers never pulse or fade through a blank frame. */
 export function fadeText(node: HTMLElement, text: string): void {
-  if (!swapping.has(node) && node.textContent === text) return;
-  nextText.set(node, text);
-  if (swapping.has(node)) return;
-  if (node.textContent === "" || still(node)) {
-    nextText.delete(node);
-    node.textContent = text;
-    return;
-  }
-  swapping.add(node);
-  fadeOut(node, () => {
-    swapping.delete(node);
-    const latest = nextText.get(node);
-    nextText.delete(node);
-    if (latest !== undefined) node.textContent = latest;
-    node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
-  });
+  const before = node.textContent ?? "";
+  if (before === text) return;
+  node.textContent = text;
+  if (!before || !text || before.replace(/\d+/g, "#") === text.replace(/\d+/g, "#") || still(node)) return;
+  node.animate([{ opacity: .88 }, { opacity: 1 }], inTiming);
 }
 
-/**
- * Like `fadeText`, for a note whose new text may take another number of lines: its height glides to the new
- * one while the words crossfade, so the rows under it move instead of jumping. `apply` runs with the new text,
- * for example to change its tone at the same moment.
- */
+/** A note may also change height. Keep the words visible while the following rows move. */
 export function flowText(node: HTMLElement, text: string, apply?: () => void): void {
-  if (!swapping.has(node) && node.textContent === text) {
+  if (node.textContent === text) {
     apply?.();
     return;
   }
-  nextText.set(node, text);
-  nextApply.set(node, apply);
-  if (swapping.has(node)) return;
-  const set = (): void => {
-    const latest = nextText.get(node);
-    const run = nextApply.get(node);
-    nextText.delete(node);
-    nextApply.delete(node);
-    if (latest !== undefined) node.textContent = latest;
-    run?.();
-  };
-  if (still(node)) {
-    set();
-    return;
+  const before = still(node) ? undefined : node.getBoundingClientRect().height;
+  fadeText(node, text);
+  apply?.();
+  if (before === undefined) return;
+  const after = node.getBoundingClientRect().height;
+  if (Math.abs(after - before) > 0.5) {
+    node.animate(
+      [{ height: `${before}px`, overflow: "hidden" }, { height: `${after}px`, overflow: "hidden" }],
+      moveTiming,
+    );
   }
-  swapping.add(node);
-  fadeOut(node, () => {
-    swapping.delete(node);
-    const before = node.getBoundingClientRect().height;
-    set();
-    const after = node.getBoundingClientRect().height;
-    node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
-    if (Math.abs(after - before) > 0.5) {
-      node.animate(
-        [{ height: `${before}px`, overflow: "hidden" }, { height: `${after}px`, overflow: "hidden" }],
-        moveTiming,
-      );
-    }
-  });
 }
-
-const nextApply = new WeakMap<HTMLElement, (() => void) | undefined>();
 
 const hiddenTarget = new WeakMap<HTMLElement, boolean>();
 const targetOf = (node: HTMLElement): boolean => hiddenTarget.get(node) ?? node.hidden;

@@ -180,7 +180,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     const check = h("input", { type: "checkbox", "aria-label": task.text, disabled: !!desktop.remote });
     const source = h("button", { class: "home-meeting-text", type: "button", "data-meeting": id },
       h("span", { class: "home-row-title", title: task.text }, task.text),
-      h("span", { class: "home-row-meta", title }, title));
+      h("span", { class: "home-row-meta", title }, title), icon("chevron-right"));
     check.addEventListener("change", () => {
       if (desktop.remote || !current()) return;
       // Keep keyboard focus on the row until it fades away.
@@ -236,6 +236,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       if (shown.get(taskList) !== signature) return;
       const focus = [...taskList.children].findIndex(row => row.contains(document.activeElement));
       taskList.replaceChildren(...pending.map(taskRow));
+      host.refreshIcons();
       if (focus >= 0) {
         const checks = taskList.querySelectorAll("input");
         (checks[Math.min(focus, checks.length - 1)] ?? el("home-pending-pane").querySelector("button"))?.focus({ preventScroll: true });
@@ -283,7 +284,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
         rows.push(h("button", { type: "button", class: "home-row home-meeting", "data-meeting": item.id },
           icon(item.seconds ? "file-audio" : "file-text"),
           tip({ class: "home-row-name", text: title }, h("span", { class: "home-row-title" }, title)),
-          h("span", { class: "home-row-meta" }, formatRecent(item.startedAt, locale(), words))));
+          h("span", { class: "home-row-meta" }, formatRecent(item.startedAt, locale(), words)), icon("chevron-right")));
       }
       return rows;
     });

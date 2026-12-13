@@ -22,7 +22,8 @@ Use this standard for every new or changed view. The first screen should make th
 ## Interaction and data
 
 - Keep the hit areas for selecting, navigating and changing state distinct. Name icon controls, preserve visible keyboard focus and restore it when an item closes or disappears.
-- Show immediate feedback on a slow action. Use shared fades, collapses and reduced motion behavior. Reserve timer space and keep rows stable during updates.
+- Show immediate feedback on a slow action. Use shared fades, collapses and reduced motion behavior. Reserve timer space and keep rows stable during updates. Update live values in place without fading a row to zero. Preserve keyboard focus and the reading position while new entries arrive.
+- Give shortcuts a visible cue before hover. Use an outlined action for a command or a trailing chevron for a row that opens another view. Keep inline links underlined. A single-action row has one keyboard target.
 - Use the same permissions and data source as the destination. Show loading, empty, offline, denied and locked states explicitly. Clear sensitive content on lock. Keep sample values in the browser preview.
 - Put English and Spanish strings together in [messages.ts](../../src/i18n/messages.ts). Use [time.ts](../../src/ui/time.ts) for dates, durations and timestamps.
 
