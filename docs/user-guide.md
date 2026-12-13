@@ -174,9 +174,9 @@ Select **Record meeting** in Home or **Record** in Meetings, or choose **Record 
 1. Choose the meeting app and microphone, **Microphone only** for a room, or **All audio and microphone**. The last choice can pick up notifications and other apps. A browser can include sound from its other tabs.
 2. In a supported meeting app, choose separately whether to keep shared screens and suggest names from the active speaker. Both start off in a new profile. **Microphone only** and **All audio and microphone** never read a window, even with both options enabled in Settings. **Try the microphone** displays the input level without saving a sample.
 3. Download missing models if asked. The app checks every download against its pinned checksum. **Notes only** opens an encrypted document without using the microphone or recording the screen, even while models download.
-4. Select **Record** to start. **Voice and transcription** in the settings of Meetings also lets you enroll your voice, choose the meeting language and edit your vocabulary. Set the summary provider separately in **Summaries**.
+4. Select **Record** to start. **Voice and languages** in the settings of Meetings also lets you enroll your voice, choose the meeting language and edit your vocabulary. **Engines** holds everything that does the work: transcription, summaries, extras, and the space the models take. Its sections open one at a time, and each heading says what it holds now.
 
-In **Meetings settings → Models → Transcription**, select the circle or name in a model’s row to make it the primary engine. Use **Download** to keep either or both models on this device. The ⓘ beside each name explains how the model works. You can switch engines between recordings. **Voice and transcription → Processing → Transcription engine** shows the same choice.
+In **Meetings settings → Engines → Transcription**, select the circle or name in a model’s row to make it the primary engine. Use **Download** to keep either or both models on this device. The ⓘ beside each name explains how the model works. You can switch engines between recordings. **Engines → Space** shows what the models take and downloads what Meetings needs in one step.
 
 Both engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary. In automatic or two-language mode, download both models. Whisper detects the language and handles speech in languages Nano does not support.
 
@@ -186,12 +186,12 @@ Optional: allow **Screen Recording** to keep shared screens and to read speaker 
 
 - To record a meeting in a room or a call the app missed, select **Record** and check the audio source before starting.
 - In **Meeting options** (•••), use **Detect meetings** to start or stop watching for calls now. **Quick start** controls whether detection starts with the other selected tools. When Zoom, Meet or Teams opens the microphone, a notice asks **Record** or **Not now**. It shows nothing of the meeting, so it is safe on a shared screen. It closes by itself after 20 seconds as **Not now**, so a missed notice never records. A video that only plays sound never asks. For a call in a browser, the notice adds that all the audio of that browser is heard.
-- In **Voice and transcription → Processing → When a meeting starts**, keep **Ask** for a prompt or choose **Record automatically** to start without a prompt. Make sure the other participants know before recording.
+- In **Voice and languages → Processing → When a meeting starts**, keep **Ask** for a prompt or choose **Record automatically** to start without a prompt. Make sure the other participants know before recording.
 - Only you, at this device, can start a recording. Another device never can.
 
 macOS keeps showing its microphone and audio indicators while a recording runs. Meetings never hides them.
 
-To try the floating window, open **Meetings settings → Voice and transcription → Processing** and select **Try floating window**. The window shows **Test** and uses a sample meeting. It uses no microphone or screen capture. **End test** closes it without saving a meeting.
+To try the floating window, open **Meetings settings → Voice and languages → Processing** and select **Try floating window**. The window shows **Test** and uses a sample meeting. It uses no microphone or screen capture. **End test** closes it without saving a meeting.
 
 During a meeting, edit the title and take notes above the transcript and summary. You can leave and return through **Live**. The floating window leaves keyboard focus with your call until you click inside **Notes**. Write there, select text for bold or highlighting, or add a bulleted list. The main window and export keep this formatting as plain text with Markdown markers. Press Escape to return the keyboard to the call.
 
@@ -219,7 +219,7 @@ If one person appears twice, confirm their name on one voice first. On the other
 
 An unnamed voice appears as **Person 1**. With **Suggest voice names** on, Meetings can use the name highlighted in Teams, Meet or Zoom while someone speaks. Select the speaker in the transcript to review the suggestion and examples of what they said. Choose **Yes** to accept, **No** to dismiss, or search for another name.
 
-To review saved names, open **Meetings settings → Voice and transcription → Local recognition → Known voices → Manage**. You can rename or delete a saved voice there. Voiceprints stay encrypted on this device.
+To review saved names, open **Meetings settings → Voice and languages → Local recognition → Known voices → Manage**. You can rename or delete a saved voice there. Voiceprints stay encrypted on this device.
 
 ### Choose the AI engine
 
@@ -229,9 +229,9 @@ Transcription always runs on this device. The engine only gets the text of the m
 - **Your providers:** the same list as [AI apps](#ai-apps), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
 - **On this device:** Gemma 4 E4B, about 8 GB, downloaded once. Nothing leaves the device. Turn on **If the engine does not answer, use this device** so a meeting is never left without a summary.
 
-With a cloud engine, the meeting text goes to that provider. In **Summaries → Advanced → How it connects**, choose **Direct** or **Another device**. Use another device only where you have permission.
+With a cloud engine, the meeting text goes to that provider. In **Engines → Advanced → How it connects**, choose **Direct** or **Another device**. Use another device only where you have permission.
 
-In **Summaries → Tasks → How often**, choose an interval or select **Custom** for any interval from 30 seconds to 4 hours. **Off** updates the summary on request and at the end of the meeting. Each cloud update uses your plan or key.
+In **Engines → Summaries → How often**, choose an interval or select **Custom** for any interval from 30 seconds to 4 hours. **Off** updates the summary on request and at the end of the meeting. Each cloud update uses your plan or key.
 
 ### Keep it private
 

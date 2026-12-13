@@ -503,3 +503,10 @@
   font: inherit; line-height: 1.55; resize: vertical; box-sizing: border-box;
 }
 .meeting-notes-only:focus { border-color: var(--line); }
+
+/* What a section of an accordion holds now, at the end of its heading before the chevron: its words, then its dot. */
+.meetings-section-summary { display: inline-flex; align-items: center; gap: var(--space-s); flex: none; max-width: 45%; margin-inline-start: auto; color: var(--secondary); font-size: var(--text-s); white-space: nowrap; }
+.meetings-section-summary-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.meetings-section-trigger > .meetings-section-summary + :last-child { margin-inline-start: 0; }
+/* A group of rows inside a section is named by a small heading, never by one more section. */
+.meetings-subhead { margin: var(--space-m) 0 0; color: var(--secondary); font-size: var(--text-s); font-weight: 600; }

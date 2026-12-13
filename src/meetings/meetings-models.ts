@@ -7,8 +7,9 @@ import { setHidden } from "../ui/motion";
 import { speechModels } from "../bridge/meeting-asr";
 
 /**
- * The "Modelos en este dispositivo" section of the Meetings settings: every model that Meetings downloads, with what it is
- * for and its size, and at the end its state and actions (download, pause, resume, cancel, delete). A model on this list is
+ * The models that Meetings downloads, each a row with what it is for and its size, and at the end its state and actions
+ * (download, pause, resume, cancel, delete). `root` is the line with the total and the actions for all of them; the speech
+ * models join `transcription`, and `item` gives every other row to the section where its job is set. A model on this list is
  * a public file, and its name comes from the catalog of the app, so every text here is set as text.
  *
  * It sends only `downloadMeetingModel`, `pauseMeetingModel`, `cancelMeetingModel` and `deleteMeetingModel`, which only
@@ -138,7 +139,7 @@ export function mountModels(host: ModelsHost) {
   panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: h("span", { class: "meetings-end" }, downloadNeeded, pauseAll, resumeAll) }));
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
-  panel.append(host.transcription);
+  const items = new Map<MeetingModelKind, HTMLElement>();
   const rows = kinds.map(({ kind, engine, glyph, job, detail }) => {
     const speech = engine !== undefined;
     const group = host.transcription.id;
@@ -218,7 +219,9 @@ export function mountModels(host: ModelsHost) {
     });
 
     const item = h("div", { class: "meetings-model" }, row);
-    (speech ? host.transcription : panel).append(item);
+    // A speech model joins the choice of transcription; every other one goes where its job is set.
+    if (speech) host.transcription.append(item);
+    items.set(kind, item);
 
     /** The words that do not depend on the state. */
     const words = () => {
@@ -314,6 +317,8 @@ export function mountModels(host: ModelsHost) {
 
   return {
     root: panel,
+    /** The row of each model, for the place that sets its job. */
+    item: (kind: MeetingModelKind) => items.get(kind)!,
     render,
     retranslate(): void {
       for (const row of rows) row.words();

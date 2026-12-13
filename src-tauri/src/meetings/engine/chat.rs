@@ -67,8 +67,11 @@ const CHATGPT_AGENT: &str = "codex_cli_rs/0.0.0 (Unknown 0; unknown) unknown";
 /// chose Sol 6.2 with low effort for Resumen (2026-11-30); `gpt-6.2-sol` is in the OpenAI template (`providers/templates.rs`).
 pub const CHATGPT_MODEL: &str = "gpt-6.2-sol";
 pub const CHATGPT_FAST_MODEL: &str = "gpt-6-luna";
-/// What the Codex client sends with its model list (`GET /models?client_version=`).
-const CHATGPT_CLIENT_VERSION: &str = "0.0.0";
+/// What the Codex client sends with its model list (`GET /models?client_version=`): its own release. The backend lists only the
+/// models whose `minimal_client_version` this reaches, so `0.0.0` lists none. Codex 0.177.4, read 2026-12-13 on
+/// https://github.com/openai/codex/releases (its `models-manager/models.json` asks up to 0.177.0). Raise it when a newer model
+/// is missing from the list.
+const CHATGPT_CLIENT_VERSION: &str = "0.177.4";
 /// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/github_copilot (served on Chat Completions).
 pub const COPILOT_MODEL: &str = "claude-sonnet-5.5";
 
@@ -157,9 +160,12 @@ impl Chat {
     /// The models of the service, as its own list says (never a list of ours). A plan lists them for the account.
     pub fn list_models(&self) -> Result<Vec<ModelChoice>, Code> {
         let client = upstream_client(self.route.as_ref().map(EngineRoute::proxy), TIMEOUT_LIST).map_err(|_| FAILED)?;
-        let mut used = None;
+        self.renewing(|used| self.fetch_models(&client, used))
+    }
+
+    fn fetch_models(&self, client: &Client, used: &mut Option<String>) -> Result<Vec<ModelChoice>, Code> {
         let base = match &self.auth {
-            Auth::Plan(plans, _) if self.base.is_empty() => plans.copilot_base(&client)?,
+            Auth::Plan(plans, _) if self.base.is_empty() => plans.copilot_base(client)?,
             _ => self.base.clone(),
         };
         let (path, query) = match (&self.wire, self.template.as_str()) {
@@ -172,9 +178,26 @@ impl Chat {
         for (name, value) in &self.headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        let response = check_status(self.authorize(request, &mut used)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
+        let response = check_status(self.authorize(request, used)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
         let models = parse_models(&read_body(response)?, &self.template);
         if models.is_empty() { Err(FAILED) } else { Ok(models) }
+    }
+
+    /// Runs `attempt`, and once more after renewing the token of a plan that the service refused (HTTP 401): an access
+    /// token may only be old. Only the token that was refused is renewed; a call that renewed it meanwhile is not repeated.
+    /// A refusal after the renewal, or a refused renewal, means the sign-in ended (`SIGNED_OUT`).
+    fn renewing<T>(&self, attempt: impl Fn(&mut Option<String>) -> Result<T, Code>) -> Result<T, Code> {
+        let mut used = None;
+        match attempt(&mut used) {
+            Err(KEY_REJECTED) => match &self.auth {
+                Auth::Plan(plans, plan) => {
+                    plans.refresh(*plan, used.as_deref())?;
+                    attempt(&mut used).map_err(|code| if code == KEY_REJECTED { SIGNED_OUT } else { code })
+                }
+                _ => Err(KEY_REJECTED),
+            },
+            result => result,
+        }
     }
 
     /// The bound to send: the larger of the cap and the prompt's own.
@@ -343,19 +366,7 @@ impl Chat {
 impl Writer for Chat {
     fn complete(&self, prompt: &Prompt) -> Result<String, Code> {
         let client = upstream_client(self.route.as_ref().map(EngineRoute::proxy), TIMEOUT_CALL).map_err(|_| FAILED)?;
-        let mut used = None;
-        match self.call(&client, prompt, &mut used) {
-            // A token that the service refuses (HTTP 401) may only be old: renew it once, and ask again. Only the token that
-            // was refused is renewed; a call that renewed it meanwhile is not repeated.
-            Err(KEY_REJECTED) => match &self.auth {
-                Auth::Plan(plans, plan) => {
-                    plans.refresh(*plan, used.as_deref())?;
-                    self.call(&client, prompt, &mut used).map_err(|code| if code == KEY_REJECTED { SIGNED_OUT } else { code })
-                }
-                _ => Err(KEY_REJECTED),
-            },
-            result => result,
-        }
+        self.renewing(|used| self.call(&client, prompt, used))
     }
 
     fn budget(&self) -> usize {

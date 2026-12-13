@@ -19,6 +19,10 @@ export const releases: readonly Release[] = [
     version: "1.0.0",
     date: "2026-12-13",
     changes: [
+      { en: "Meetings settings put every engine in one Engines tab: transcription, summaries, extras and the space of the models, each model beside the job it does.",
+        es: "Los ajustes de Reuniones reúnen todos los motores en una pestaña, Motores: transcripción, resúmenes, extras y el espacio de los modelos, cada modelo junto a su tarea." },
+      { en: "ChatGPT lists all the models of your plan again, renews an expired session by itself, and turns off while you are signed out.",
+        es: "ChatGPT vuelve a listar todos los modelos de tu plan, renueva sola una sesión caducada y se desactiva mientras no hay sesión." },
       { en: "Home moves devices up when you have fewer tasks. The sidebar shows how many devices are online, even when collapsed.",
         es: "Inicio muestra los dispositivos más arriba cuando hay pocos pendientes. La barra lateral indica cuántos están en línea, incluso al contraerla." },
       { en: "Awake has a new pulse icon. In Spanish, the section is now called Actividad.",
