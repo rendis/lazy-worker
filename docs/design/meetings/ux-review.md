@@ -1,5 +1,7 @@
 # UX review: Reuniones (non-technical user)
 
+> Historical design record. See the [current system design](../README.md) and [user guide](../../user-guide.md) for the shipped behavior.
+
 Screens seen (1440x900 dark, Spanish, preview samples). Files are in `.claude/ux/`:
 01-empty-library, 02-settings-general (full page), 03-settings-intelligence, 04-settings-connection, 05-settings-privacy, 06-engine-add, 07-library-sample, 08-meeting-doc, 09-after-record, 10-live, 11-locked, 12-tu-voz, 13-floating.
 Not explored (preview offered no route): pictures viewer, ChatGPT sign-in window, real permission prompts, download progress.

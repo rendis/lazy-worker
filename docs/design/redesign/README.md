@@ -1,5 +1,7 @@
 # Lazy Worker redesign proposal ("Calma")
 
+> Historical design record. See the [current system design](../README.md) and [user guide](../../user-guide.md) for the shipped behavior.
+
 Status: proposal, 2026-11-30, waiting for the owner's approval. A full redesign of the whole app (not only Meetings), with no loyalty to the current UI. Images are generated mockups (`*.png`, each with a `.json` holding its prompt); `01-inicio.png` is the style anchor every other screen used as reference.
 
 ## Why
