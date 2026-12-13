@@ -19,6 +19,15 @@ import path from "node:path";
 import { appEntitlements, meetingHelpers, signMeetingHelpers } from "./sign-helpers.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
+/**
+ * Every release builds in one folder outside the checkout, so a release from a fresh clone or another worktree only
+ * builds what changed since the last one. Cargo decides that from the sources, and signing, notarization and the
+ * rehearsal check the finished app as before. `CARGO_TARGET_DIR` picks another folder. Past `BUILD_LIMIT` the folder
+ * starts over, so old versions of the dependencies never pile up.
+ */
+const buildTarget = path.resolve(process.env.CARGO_TARGET_DIR
+  ?? path.join(process.env.HOME, "Library/Caches/lazy-worker/release-target"));
+const BUILD_LIMIT = 40 * 1024 ** 3;
 const identifier = "com.rendis.lazyworker";
 const repository = "rendis/lazy-worker";
 const targets = [
@@ -216,7 +225,8 @@ function publish(version) {
   }
 
   step("Move the beta channel");
-  const work = fs.mkdtempSync(path.join(root, "src-tauri/target/channel-"));
+  fs.mkdirSync(buildTarget, { recursive: true });
+  const work = fs.mkdtempSync(path.join(buildTarget, "channel-"));
   try {
     const exists = run("gh", ["release", "view", betaChannel, "--repo", repository, "--json", "tagName"],
       { quiet: true, allowFailure: true }) !== undefined;
@@ -281,6 +291,7 @@ for (const key of ["signingIdentity", "notaryProfile", "updaterKeyService"]) {
 const rustHome = local.rustHome?.replace(/^~(?=\/)/, process.env.HOME);
 const buildEnvironment = {
   APPLE_SIGNING_IDENTITY: local.signingIdentity,
+  CARGO_TARGET_DIR: buildTarget,
   ...(rustHome && {
     CARGO_HOME: path.join(rustHome, "cargo"),
     RUSTUP_HOME: path.join(rustHome, "rustup"),
@@ -289,7 +300,7 @@ const buildEnvironment = {
 };
 
 const tag = `v${version}`;
-const stage = path.join(root, "src-tauri/target/release-candidate", version);
+const stage = path.join(buildTarget, "release-candidate", version);
 
 /**
  * The echo canceller of Meetings (`webrtc-audio-processing`) builds its C++ with meson, which takes no target from
@@ -401,6 +412,14 @@ console.log(previous ? `Checks passed. The update will be rehearsed from ${previ
   : "Checks passed. This is the first release, so there is no update to rehearse.");
 
 step("Build and test");
+fs.mkdirSync(buildTarget, { recursive: true });
+const buildSize = Number(run("du", ["-sk", buildTarget], { quiet: true }).split(/\s/)[0]) * 1024;
+if (buildSize > BUILD_LIMIT) {
+  console.log(`The build folder holds ${(buildSize / 1024 ** 3).toFixed(1)} GB, so it starts over.`);
+  fs.rmSync(buildTarget, { recursive: true, force: true });
+  fs.mkdirSync(buildTarget, { recursive: true });
+}
+console.log(`Building in ${buildTarget}.`);
 run("npm", ["run", "--silent", "build"]);
 await runTests(buildEnvironment);
 
@@ -433,7 +452,7 @@ for (const { arch, triple } of targets) {
   step(`Build ${arch}`);
   run("npm", ["run", "--silent", "tauri", "--", "build", "--target", triple, "--bundles", "app"],
     { env: { ...buildEnvironment, ...crossBuild(triple) }, quiet: true });
-  const built = path.join(root, "src-tauri/target", triple, "release/bundle/macos/Lazy Worker.app");
+  const built = path.join(buildTarget, triple, "release/bundle/macos/Lazy Worker.app");
   const app = path.join(stage, arch, "Lazy Worker.app");
   fs.mkdirSync(path.dirname(app), { recursive: true });
   run("ditto", [built, app]);
@@ -566,7 +585,7 @@ if (previous) {
   const rehearsal = path.join(stage, "rehearsal");
   fs.mkdirSync(rehearsal, { recursive: true });
   run("gh", ["release", "download", `v${previous}`, "--repo", repository, "--pattern", "*.zip", "--dir", rehearsal], { quiet: true });
-  const verifierTarget = path.join(root, "src-tauri/target/release-verifier");
+  const verifierTarget = path.join(buildTarget, "release-verifier");
   run("cargo", ["build", "--quiet", "--release", "--manifest-path", "scripts/release-verifier/Cargo.toml"],
     { env: { ...buildEnvironment, CARGO_TARGET_DIR: verifierTarget } });
   const verifier = path.join(verifierTarget, "release/lazy-worker-release-verification");
