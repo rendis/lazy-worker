@@ -17,8 +17,12 @@ export type Release = { version: string; date: string; changes: readonly Change[
 export const releases: readonly Release[] = [
   {
     version: "1.0.0",
-    date: "2026-12-12",
+    date: "2026-12-13",
     changes: [
+      { en: "Recent activity in AI apps groups requests by service and highlights issues. Select a service to see its requests or open the full history.",
+        es: "Actividad reciente en Apps de IA agrupa las solicitudes por servicio y destaca las incidencias. Selecciona un servicio para ver sus solicitudes o abre el historial completo." },
+      { en: "Live updates keep your place while you read. Shortcuts are easier to spot, and you can select an online device to review what you share with it.",
+        es: "Las actualizaciones conservan tu posición mientras lees. Los accesos directos se distinguen mejor y puedes seleccionar un dispositivo en línea para revisar qué compartes con él." },
       { en: "Home now shows active tools, today’s meetings, tasks and online devices at a glance. Finish a task or open its meeting right there.",
         es: "Inicio muestra las herramientas activas, las reuniones de hoy, los pendientes y los dispositivos en línea. Puedes completar una tarea o abrir su reunión desde ahí." },
       { en: "On wider screens, see device details beside the list and check shared AI services alongside recent activity. Smaller windows adapt as you resize them.",

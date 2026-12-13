@@ -411,6 +411,7 @@
 .lib-main > .collapse { animation: none; }
 
 .lib-task-edit {
+  display: inline-flex; align-items: center; gap: 7px;
   justify-self: start;
   min-width: 0;
   min-height: 32px;
@@ -421,6 +422,7 @@
   color: inherit;
   text-align: start;
 }
+.lib-task-edit .lucide { width: 14px; height: 14px; flex: none; color: var(--secondary); }
 .lib-task-edit:hover, .lib-task-edit[aria-expanded="true"] { color: var(--choice); }
 .lib-task-edit-box { grid-column: 2 / -1; }
 .lib-task-form { display: grid; gap: 10px; margin: 4px 0 8px; padding: 12px; background: var(--glass); border-radius: var(--radius-m); }

@@ -133,7 +133,7 @@ The computer that controls others is the hub. What you turn on at the hub, its S
 
 On the other computer, the window of a tool that leaves through the hub's Shared internet shows **Connections in use**, such as **37 of 512**. Near the limit its card says so in amber, and at the limit it says **All 512 connections in use**: close some tabs or windows of the app, and new connections work again.
 
-In **Share**, check which services are on, how many computers receive them and which devices are online. **Recent activity** shows the time, service and result. In the Shared internet window, **Internet access** turns Shared internet on or off for every computer the hub controls.
+In **Share**, check which services are on, how many computers receive them and which devices are online. Select an online device or **Permissions** to review what you share with it. **Recent activity** groups the requests still in the log by service and counts issues, including blocked connections. Select a service to inspect its requests or **View history** to see all services. Copying the list respects the current filter. In the Shared internet window, **Internet access** turns Shared internet on or off for every computer the hub controls.
 
 **Remote on and off**, in the Shared internet window, lets a computer whose access level here allows them turn this device's Shared internet and provider servers on or off. It is on by default. Turn it off to keep that to yourself: such a request is refused and logged, and the other computer shows no power button. A computer the hub controls never turns the hub's services on or off.
 

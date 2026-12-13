@@ -197,14 +197,14 @@ export async function getProxyLog(): Promise<ProxyLogEntry[]> {
   const session = previewSessions.get("proxy");
   if (!session) return [];
   const targets = ["api.anthropic.com:443", "statsig.anthropic.com:443", "api.openai.com:443", "192.168.1.1:443"];
-  const count = Math.min(200, Math.floor((performance.now() - session.started) / 2500) + 1);
-  const now = Math.floor(Date.now() / 1000);
-  return Array.from({ length: count }, (_, index): ProxyLogEntry => {
-    const id = count - 1 - index;
+  // A poll adds new requests without changing the timestamps of earlier ones.
+  const last = Math.floor((performance.now() - session.started) / 2500);
+  return Array.from({ length: Math.min(200, last + 1) }, (_, index): ProxyLogEntry => {
+    const id = last - index;
     const target = targets[id % targets.length];
     return {
       id,
-      time: now - index * 3,
+      time: Math.floor((performance.timeOrigin + session.started + id * 2500) / 1000),
       peer: "MacBook-work",
       target,
       outcome: target.startsWith("192.168.") ? "blocked" : "ok",
@@ -374,9 +374,8 @@ export async function setProviderActive(id: string, active: boolean): Promise<Pr
 
 export async function getProviderLog(): Promise<ProviderLogEntry[]> {
   previewGate("getProviderLog");
-  const now = Math.floor(Date.now() / 1000);
-  return [...previewProvidersOn.keys()].map((server, index): ProviderLogEntry => ({
-    id: index, time: now - index * 40, server, launch: "preview", method: "POST", path: "/anthropic/v1/messages",
+  return [...previewProvidersOn].map(([server, started], index): ProviderLogEntry => ({
+    id: index, time: Math.floor((performance.timeOrigin + started) / 1000), server, launch: "preview", method: "POST", path: "/anthropic/v1/messages",
     status: 200, bytesIn: 2048, bytesOut: 18_432,
   }));
 }

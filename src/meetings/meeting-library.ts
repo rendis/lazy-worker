@@ -1086,7 +1086,7 @@ export function mountLibrary(host: Host) {
 
   function editTask(item: MeetingItem, task: MeetingTask, index: number, key: string) {
     const edit = h("button", { type: "button", class: "lib-task-title lib-task-edit", "data-task-edit": key,
-      "aria-label": `${t("libTaskEdit")} · ${task.text}` }, task.text);
+      "aria-label": `${t("libTaskEdit")} · ${task.text}` }, h("span", {}, task.text), icon("pencil"));
     const name = textField({ attributes: { type: "text", value: task.text, maxlength: "600", required: true } });
     const owner = textField({ attributes: { type: "text", value: task.owner ?? "", maxlength: "100" } });
     const due = textField({ attributes: { type: "text", value: task.due ?? "", maxlength: "100" } });

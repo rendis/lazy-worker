@@ -87,21 +87,25 @@
                 <span class="home-badge"><i data-lucide="layers"></i></span>
                 <strong class="home-stat-value" id="home-active-value">—</strong>
                 <span class="home-stat-words" data-text="homeActive">Active tools</span>
+                <i data-lucide="chevron-right"></i>
               </button>
               <button class="home-stat" type="button" data-view="meetings">
                 <span class="home-badge" data-tone="meetings"><i data-lucide="calendar-days"></i></span>
                 <strong class="home-stat-value" id="home-meetings-value">—</strong>
                 <span class="home-stat-words"><span data-text="homeMeetingsToday">Meetings today</span><span class="home-stat-foot" id="home-meetings-foot"></span></span>
+                <i data-lucide="chevron-right"></i>
               </button>
               <button class="home-stat" type="button" data-home-tasks>
                 <span class="home-badge" data-tone="pending"><i data-lucide="list-checks"></i></span>
                 <strong class="home-stat-value" id="home-tasks-value">—</strong>
                 <span class="home-stat-words"><span data-text="homeTasks">Tasks to do</span><span class="home-stat-foot" id="home-tasks-foot"></span></span>
+                <i data-lucide="chevron-right"></i>
               </button>
               <button class="home-stat" type="button" data-view="devices" data-local-only>
                 <span class="home-badge" data-tone="devices"><i data-lucide="monitor-smartphone"></i></span>
                 <strong class="home-stat-value" id="home-devices-value">—</strong>
                 <span class="home-stat-words"><span data-text="homeDevicesTitle">Devices online</span><span class="home-stat-foot" id="home-devices-foot"></span></span>
+                <i data-lucide="chevron-right"></i>
               </button>
             </div>
 
@@ -281,7 +285,10 @@
                     <div id="proxy-shared-devices"></div>
                   </section>
                   <section>
-                    <h2 data-text="aiRecentActivity">Recent activity</h2>
+                    <div class="proxy-providers-heading">
+                      <h2 data-text="aiRecentActivity">Recent activity</h2>
+                      <span data-ui="actionButton" data-ui-tone="secondary" id="proxy-history" data-ui-words="aiHistory" data-ui-icon="history" aria-haspopup="dialog" aria-controls="proxy-log-window"></span>
+                    </div>
                     <ul id="proxy-recent-activity"></ul>
                   </section>
                 </div>

@@ -4,7 +4,7 @@ import { messages, type Message } from "../i18n/messages";
 import { fadeText, setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
 import { actionButton, copyButton, setTip, settingRow, switchControl, textLink, tip } from "../ui/ui";
-import { setCollapse, h, setText } from "../ui/dom";
+import { setCollapse, h, icon, setText } from "../ui/dom";
 import { anyIcon } from "../ui/cards";
 import { errorKey } from "../ui/model-picker";
 import { mountWindow } from "../ui/windows";
@@ -34,13 +34,18 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   const overview = element("proxy-share-overview");
   const providerSummary = element("proxy-provider-summary");
   const providerRows = element("proxy-provider-switches");
-  const manage = textLink({ label: "", onClick: () => {
+  const manageLabel = h("span");
+  const manage = actionButton({ label: manageLabel, trailing: "chevron-right", onClick: () => {
     showProviders();
     if (!ctx.providers.servers().length) ctx.providers.openPicker(providerAdd);
     else element("proxy-role-host").querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   } });
   element("proxy-manage-providers").append(manage);
   const recent = element("proxy-recent-activity");
+  const history = element<HTMLButtonElement>("proxy-history");
+  const activity = new Map<string, HTMLElement>();
+  const noActivity = h("li", { class: "setting-note" });
+  let selectedService: string | undefined;
   {
     const actions = view.querySelector<HTMLElement>(".module-actions")!;
     const logTipNode = element("proxy-log-tip");
@@ -66,6 +71,7 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   const windowNote = element("proxy-window-note");
   const logList = element("proxy-log");
   const logHead = element("proxy-log-head");
+  const logItems = new Map<string, HTMLElement>();
   const passthroughUse = element("proxy-passthrough-use");
   const streamsWrap = element("proxy-streams");
   const streamsInfo = element("proxy-streams-info");
@@ -163,6 +169,12 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   }
 
   /** The requests of the Pass-through and of the provider servers, newest first. */
+  const serviceKey = (row: LogRow) => row.kind === "proxy" ? "proxy" : "provider:" + row.entry.server;
+  function serviceName(key: string): string {
+    return key === "proxy" ? ctx.host.translate("proxyPassThrough")
+      : ctx.providers.servers().find(server => "provider:" + server.id === key)?.name ?? ctx.host.translate("aiProvidersTab");
+  }
+
   function logRows(): LogRow[] {
     return [
       ...s.log.map((entry): LogRow => ({ kind: "proxy", entry })),
@@ -180,7 +192,7 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
    * window shows and nothing else, for pasting somewhere to look at it.
    */
   function logText(): string {
-    return logRows().map(row => {
+    return logRows().filter(matchesService).map(row => {
       const when = new Date(row.entry.time * 1000).toISOString();
       if (row.kind === "provider") {
         const { entry } = row;
@@ -191,47 +203,111 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
     }).join("\n");
   }
 
-  /** The window over the view lists the requests, which a row cannot hold. */
+  function matchesService(row: LogRow): boolean {
+    return selectedService === undefined || serviceKey(row) === selectedService;
+  }
+
+  /** Keep a service in its original position even when another request arrives. */
+  function renderActivity(rows: LogRow[]): void {
+    const t = ctx.host.translate;
+    const groups = new Map<string, { total: number; issues: number }>();
+    for (const row of rows) {
+      const key = serviceKey(row);
+      const group = groups.get(key) ?? { total: 0, issues: 0 };
+      group.total++;
+      if (row.kind === "proxy" ? row.entry.outcome !== "ok" : row.entry.status <= 0 || row.entry.status >= 400) group.issues++;
+      groups.set(key, group);
+    }
+    for (const [key, item] of activity) {
+      if (groups.has(key)) continue;
+      if (item.contains(document.activeElement)) history.focus({ preventScroll: true });
+      item.remove();
+      activity.delete(key);
+    }
+    if (!groups.size) {
+      setText(noActivity, t(serving() ? "aiNoActivity" : "proxyLogOff"));
+      if (!noActivity.isConnected) recent.append(noActivity);
+      return;
+    }
+    noActivity.remove();
+    for (const [key, { total, issues }] of groups) {
+      let item = activity.get(key);
+      if (!item) {
+        const button = settingRow({
+          as: "button", icon: key === "proxy" ? "globe" : "server",
+          label: h("strong", { class: "proxy-log-target" }), note: h("span", { class: "setting-note" }),
+          control: [h("span", { class: "activity-result" }), icon("chevron-right")],
+          attributes: { "aria-haspopup": "dialog", "aria-controls": "proxy-log-window" },
+        });
+        button.addEventListener("click", () => setLogOpen(true, button, key));
+        item = h("li", {}, button);
+        activity.set(key, item);
+        recent.append(item);
+        ctx.host.refreshIcons();
+      }
+      const label = item.querySelector("strong")!;
+      setText(label, serviceName(key));
+      label.title = label.textContent;
+      setText(item.querySelector(".setting-note")!, t(total === 1 ? "aiRequestOne" : "aiRequests").replace("{count}", String(total)));
+      const result = item.querySelector<HTMLElement>(".activity-result")!;
+      result.toggleAttribute("data-warning", issues > 0);
+      setText(result, t(!issues ? "aiNoIssues" : issues === 1 ? "aiIssueOne" : "aiIssues").replace("{count}", String(issues)));
+    }
+  }
+
   function renderWindow(): void {
-    const rows = logRows();
-    const count = !serving() ? "" : ctx.host.translate(rows.length === 1 ? "proxyLogCountOne" : "proxyLogCount").replace("{count}", String(rows.length));
-    // The button names the requests; its tip adds how many there are.
-    const words = ctx.host.translate("proxyLogShow");
-    logTip.dataset.tip = s.locked ?? (count ? `${words} · ${count}` : words);
+    const all = logRows();
+    const t = ctx.host.translate;
+    const count = (n: number) => t(n === 1 ? "proxyLogCountOne" : "proxyLogCount").replace("{count}", String(n));
+    const words = t("proxyLogShow");
+    logTip.dataset.tip = s.locked ?? (serving() ? `${words} · ${count(all.length)}` : words);
     logToggle.disabled = s.locked !== undefined;
-    // Keep request targets and peers inside the explicit log window. The summary only shows service and outcome.
-    if (s.locked === undefined && !desktop.remote) {
-      const t = ctx.host.translate;
-      const latest = rows.slice(0, 3).map(({ kind, entry }) => {
-        const service = kind === "provider"
-          ? ctx.providers.servers().find(server => server.id === entry.server)?.name ?? t("aiProvidersTab")
-          : t("proxyPassThrough");
-        const outcome = kind === "proxy" ? t(logOutcomes[entry.outcome])
-          : entry.status > 0 && entry.status < 400 ? t("logAnswered") : t("logStatus").replace("{status}", String(entry.status));
-        return [formatMoment(entry.time, document.documentElement.lang), service, outcome];
-      });
-      const empty = t(serving() ? "aiNoActivity" : "proxyLogOff");
-      sync(ctx, "recent-activity", [latest, empty], () => {
-        recent.replaceChildren(...latest.map(([when, service, outcome]) =>
-          h("li", {}, h("time", {}, when), h("span", { class: "proxy-log-target", title: service }, service), h("span", {}, outcome))));
-        if (!latest.length) recent.append(h("li", { class: "setting-note" }, empty));
-      });
-    } else recent.replaceChildren();
+    if (s.locked === undefined && !desktop.remote) renderActivity(all);
+    else {
+      activity.clear();
+      recent.replaceChildren();
+    }
     if (!s.logOpen) return;
-    windowTitle.textContent = ctx.host.translate("proxyLog");
-    logWindowCount.textContent = count;
+    if (s.locked !== undefined) {
+      setLogOpen(false);
+      return;
+    }
+    const rows = all.filter(matchesService);
+    setText(windowTitle, selectedService === undefined ? t("proxyLog") : serviceName(selectedService));
+    setText(logWindowCount, count(rows.length));
     logCopyMade.setLabel(ctx.host.translate("proxyLogCopy"));
     logCopy.disabled = rows.length === 0;
-    windowNote.textContent = ctx.host.translate("proxyLogNote");
+    setText(windowNote, t("proxyLogNote"));
     setHidden(windowNote, false);
     setHidden(logHead, rows.length === 0);
-    sync(ctx, "window", [serving(), rows, ctx.host.translate("logOk")], () => {
+    sync(ctx, "window", [serving(), rows, t("logOk"), ctx.providers.servers().map(server => server.name)], () => {
       logList.dataset.mode = "log";
       if (rows.length === 0) {
+        logItems.clear();
         logList.replaceChildren(h("li", { class: "setting-note" }, ctx.host.translate(serving() ? "proxyLogEmpty" : "proxyLogOff")));
         return;
       }
-      logList.replaceChildren(...rows.map(logItem));
+      // Reuse existing entries. Keep the first visible request still while reading older ones.
+      if (!logItems.size) logList.replaceChildren();
+      const top = logList.getBoundingClientRect().top;
+      const anchor = logList.scrollTop > 0
+        ? Array.from(logList.children).find(item => item.getBoundingClientRect().bottom > top) : undefined;
+      const offset = anchor?.getBoundingClientRect().top;
+      const keep = new Set<string>();
+      rows.forEach((row, index) => {
+        const key = JSON.stringify([t("logOk"), row.kind === "provider" && serviceName(serviceKey(row)), row]);
+        keep.add(key);
+        const item = logItems.get(key) ?? logItem(row);
+        logItems.set(key, item);
+        const at = logList.children[index];
+        if (at !== item) logList.insertBefore(item, at ?? null);
+      });
+      for (const [key, item] of logItems) {
+        if (keep.has(key)) continue;
+        item.remove();
+        logItems.delete(key);
+      }
+      if (anchor?.isConnected && offset !== undefined) logList.scrollTop += anchor.getBoundingClientRect().top - offset;
     });
   }
 
@@ -239,7 +315,7 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   function renderProviders(): void {
     const t = ctx.host.translate;
     const servers = ctx.providers.servers();
-    setText(manage, t(servers.length ? "aiManageProviders" : "providerAddButton"));
+    setText(manageLabel, t(servers.length ? "aiManageProviders" : "providerAddButton"));
     manage.disabled = !s.enabled || !!ctx.host.providerLockTip?.();
     sync(ctx, "provider-switches", [servers.map(({ id, name, icon }) => [id, name, icon]), t("aiNoProviders")], () => {
       providerRows.replaceChildren(...servers.map(({ id, name, icon }) => {
@@ -269,27 +345,25 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
     sync(ctx, "sharing-devices", [devices.map(({ id, kind, name }) => [id, kind, name]), s.devicesLoaded, t("tabWho")], () => {
       deviceRows.replaceChildren(...devices.map(device => {
         const label = tip({ class: "name-tip", text: device.name }, h("strong", {}, device.name));
-        const link = textLink({
-          label: t("tabWho"),
-          attributes: { "aria-label": t("tabWho") + " · " + device.name },
-          onClick: () => ctx.host.openDeviceShare(device.id),
-        });
-        return settingRow({
-          icon: device.kind === "desktop" ? "monitor" : "laptop", label,
-          note: h("span", { class: "setting-note" }), control: link,
-        });
+        const row = settingRow({
+          as: "button", icon: device.kind === "desktop" ? "monitor" : "laptop", label,
+          note: h("span", { class: "setting-note" }),
+          control: h("span", { class: "device-permissions" }, icon("shield"), t("tabWho"), icon("chevron-right")),
+        }) as HTMLButtonElement;
+        row.addEventListener("click", () => ctx.host.openDeviceShare(device.id));
+        return row;
       }));
       if (!devices.length) deviceRows.append(h("p", { class: "setting-note" }, t(s.devicesLoaded ? "aiNoDevices" : "deviceChecking")));
     });
     devices.forEach((device, index) => {
-      const row = deviceRows.children[index];
+      const row = deviceRows.children[index] as HTMLButtonElement;
       const count = s.running ? s.linkStreams.devices[device.id] ?? 0 : 0;
       const online = count > 0 || (s.deviceOnline.get(device.id) ?? device.online);
       const note = row.querySelector<HTMLElement>(".setting-note")!;
       note.toggleAttribute("data-online", online === true);
       const status = t(online == null ? "deviceChecking" : online ? "deviceOnline" : "deviceOffline");
-      fadeText(note, count ? status + " · " + countText(ctx, "proxyInUse", count) : status);
-      setHidden(row.querySelector("button")!, !online);
+      setText(note, count ? status + " · " + countText(ctx, "proxyInUse", count) : status);
+      row.disabled = !online;
     });
   }
 
@@ -324,17 +398,25 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
     setCollapse(emptyBanner, empty);
   }
 
-  function setLogOpen(open: boolean): void {
+  function setLogOpen(open: boolean, trigger: HTMLElement = logToggle, service?: string): void {
     if (s.logOpen === open) return;
     const previous = s.windowTrigger;
+    if (open && s.locked !== undefined) return;
     s.logOpen = open;
-    s.windowTrigger = open ? logToggle : undefined;
+    selectedService = service;
+    s.windowTrigger = open ? trigger : undefined;
     if (open) logDialog.open();
-    else logDialog.close(false);
+    else {
+      logDialog.close(false);
+      logItems.clear();
+      delete s.signatures.window;
+    }
     logToggle.setAttribute("aria-expanded", String(open));
     ctx.calls.render();
-    if (open) logClose.focus();
-    else if (!ctx.view.hidden && previous?.isConnected) previous.focus();
+    if (open) {
+      logList.scrollTop = 0;
+      logClose.focus();
+    } else if (!ctx.view.hidden) (previous?.isConnected ? previous : overview.hidden ? logToggle : history).focus();
   }
 
   internet.addEventListener("change", () => {
@@ -358,6 +440,7 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
     document.querySelector<HTMLButtonElement>('[data-view="devices"]')?.click();
     requestAnimationFrame(() => document.getElementById("add-device")?.click());
   });
+  history.addEventListener("click", () => setLogOpen(true, history));
   logToggle.addEventListener("click", () => setLogOpen(true));
   streamsMore.addEventListener("click", () => linksDialog.open(streamsMore, element("proxy-links-close")));
 
