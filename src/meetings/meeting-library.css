@@ -20,11 +20,11 @@
 /* A recording takes the whole width: the column folds away the same way and comes back with the library. */
 .lib:is([data-collapsed], [data-live]) { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
 /* The content of the column keeps its open width while the pane folds, so its lines never reflow: the pane only clips
-   it. Closing, the content fades out first and the pane follows; opening, the pane opens first and the content fades in
-   once it has its room. */
+   it. The pane, its content and its edge move as one: the content fades over the same time and curve as the grid, both
+   ways, so the column slides in or out whole and never arrives in parts. */
 .lib-column > * { min-width: calc(var(--lib-column-width, 260px) - 22px); }
-.lib-column { transition: opacity var(--motion-fade-in) var(--selection-easing) var(--motion-move); }
-.lib:is([data-collapsed], [data-live]) .lib-column { opacity: 0; border-color: transparent; overflow: hidden; pointer-events: none; transition: opacity var(--motion-fade-out) ease-in; }
+.lib-column { transition: opacity var(--motion-move) var(--selection-easing), border-color var(--motion-move) var(--selection-easing); }
+.lib:is([data-collapsed], [data-live]) .lib-column { opacity: 0; border-color: transparent; overflow: hidden; pointer-events: none; }
 /* The edge between the two panes: a short grip shows at rest that it can be dragged, and a thin line shows where, on
    hover, on focus and while dragging. */
 .lib-resizer {
@@ -43,6 +43,8 @@
 .lib-resizer:is(:hover, :focus-visible)::before, .lib[data-resizing] .lib-resizer::before { opacity: .55; }
 .lib-resizer::after { content: ""; position: absolute; top: 50%; left: 50%; width: 4px; height: 32px; border-radius: 2px; background: var(--secondary); opacity: .4; translate: -50% -50%; transition: opacity var(--motion-fast) ease; }
 .lib-resizer:is(:hover, :focus-visible)::after, .lib[data-resizing] .lib-resizer::after { opacity: 0; }
+/* The grip stands at the open edge, so it comes once the edge is there and goes at once. */
+.lib:not([data-collapsed], [data-live], [data-locked]) .lib-resizer { transition: opacity var(--motion-fast) ease var(--motion-move); }
 .lib:is([data-collapsed], [data-live], [data-locked]) .lib-resizer { opacity: 0; pointer-events: none; visibility: hidden; }
 .lib-column-toggle .lucide { width: 18px; height: 18px; }
 /* Over the first button of the column's tools (the column's padding), so the toggle never moves. It shows once the column
