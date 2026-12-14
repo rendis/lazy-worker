@@ -199,15 +199,22 @@ export function mountSetup(host: Host) {
     const control = switchControl({ attributes: { "aria-label": t(title) } });
     control.input.addEventListener("change", () => write(control.input.checked));
     const state = stateLine();
+    // On with its model missing, the row offers the download itself, as Search does: its size alone read as a state.
+    const get = actionButton({ icon: "download", label: bind(h("span"), "meetingsDownload") });
+    get.addEventListener("click", () => void Promise.all(kinds.map(kind => desktop.downloadMeetingModel(kind))).then(() => host.refresh()).catch(host.fail));
     const noteWords = h("span", { class: "setting-note" });
-    const root = settingRow({ icon: glyph, label, note: noteWords, control: h("span", { class: "meetings-end" }, state.root, control.root), class: "meetings-row meetings-setup-row" });
+    const root = settingRow({ icon: glyph, label, note: noteWords, control: h("span", { class: "meetings-end" }, state.root, get, control.root), class: "meetings-row meetings-setup-row" });
     return {
       root,
       draw(): void {
-        control.input.checked = read();
+        const on = read();
+        control.input.checked = on;
         control.input.disabled = !host.enabled();
         setText(noteWords, kinds.length ? fill(t(note), { size: size(kinds.reduce((sum, kind) => sum + (models()?.[kind].bytes ?? 0), 0)) }) : t(note));
-        state.set(kinds.length && read() ? modelWords(kinds) : { ready: false, text: "" });
+        const model = modelWords(kinds);
+        const waiting = kinds.length > 0 && on && !model.ready && !kinds.some(kind => models()?.[kind].status === "downloading");
+        state.set(kinds.length && on && !waiting ? model : { ready: false, text: "" });
+        setHidden(get, !waiting);
       },
     };
   }
