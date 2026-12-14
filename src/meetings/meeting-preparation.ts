@@ -5,8 +5,7 @@ import type { Message } from "../i18n/messages";
 import { disclosure, fill, h, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
 import { actionButton, iconButton, notice, progressBar, setTone, settingRow, switchControl, textLink } from "../ui/ui";
-import { canRecord, progressOf, type Need } from "./meeting-readiness";
-import { setSlot } from "./meetings-models";
+import { canRecord, progressOf, setSlot, type Need } from "./meeting-readiness";
 
 type Host = {
   translate(key: Message): string;
@@ -166,7 +165,7 @@ export function mountPreparation(host: Host) {
       const missing = open.open;
       setText(waitTitle, fill(t("meetingPrepWaitsFor"), { jobs: [...new Set(missing.map(need => t(need.job)))].join(t("meetingPrepAnd")) }));
       setText(waitFigure, open.started ? `${Math.floor(100 * open.share)}%` : "");
-      setText(waitNote, `${missing.map(need => need.model.name).join(" · ")} · ${size(open.left)} · ${t("meetingPrepTurnsOn")}`);
+      setText(waitNote, `${size(open.left)} · ${t("meetingPrepTurnsOn")}`);
       waitBar.set(open.share);
       waitBar.paused(open.paused);
       setSlot(prepare, !open.started);

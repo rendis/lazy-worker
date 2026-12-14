@@ -169,19 +169,19 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 ### Set it up
 
-The first time, Meetings asks one question: **Where are your meetings processed?** The voice always turns into text on this device; what you choose is who writes the summary and the tasks.
+The first time, Meetings opens **What Meetings does, and with what**: one row per job, with who does it, how much it downloads and its state.
 
-- **Everything on this device**: nothing leaves this device, not even the text. Summaries are a bit simpler and slower, and it downloads the most.
-- **With your ChatGPT account**: the fullest summaries at no extra cost. Only the text is sent, never the audio. Sign in from its card.
-- **With your own key**: Claude, Gemini or another service you already use, paid by what you use.
+- **Turn the voice into text** and **Tell who speaks** always run on this device, and are all you need to record. **Change** picks another speech model.
+- **Write the summaries** starts unchosen, so nothing downloads for it. **Choose** opens one list: a model on this device (nothing leaves it; summaries are simpler and slower, and it is the largest download), your ChatGPT account (only the text is sent, never the audio; sign in from its row), or a provider with your own key, paid by what you use. A meeting recorded before you choose keeps its transcript and offers **Choose who writes it**.
+- **Keep the shared slides** and **Find meetings by topic** are switches, off at first. Each says what it would take.
 
-Each answer shows, under a line, the model that transcribes and the one that summarizes, and how much it downloads. Under the answers are the spoken language and two extras, already set: **Keep the slides that are shared** and **Search meetings by topic**. **Prepare** starts the downloads in the background, and you can close the window.
+**Prepare** downloads only what you chose, in the background; you can close the window. Each row shows its progress and pauses, resumes or cancels its download, and the foot does the same for all. The **···** of a row deletes a model that is here and says what stops working. The app checks every download against its published hash.
 
-While something is missing, a status chip shows in the header of Meetings: **Needs preparing**, **Preparing · %** or **Paused · %**. Select it to see each job with its model and state, and to start, pause, resume or cancel the downloads. You can record as soon as **Turn the voice into text** and **Tell who speaks** are ready; the rest joins by itself. The app checks every download against its published hash.
+While something waits, a status chip shows in the header of Meetings: **Needs preparing**, **Preparing · %**, **Paused · %**, **Needs attention** or **Summaries not chosen**. Select it to open the same table.
 
-**Meetings settings** (the sliders in the header) is one page: where your meetings are processed (**Change** opens the same question), languages and your voice, what happens during and after the meeting, and privacy. **Space** lists the models and what they take, and deletes one. **Advanced** holds the model and effort of each task, the other transcription engine, and how a cloud engine connects.
+**Meetings settings** (the sliders in the header) is one page: the same table first, then languages and your voice, what happens during and after the meeting, and privacy. **Advanced** holds the model and effort of each task and how a cloud engine connects.
 
-Both transcription engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano, under **Advanced**, runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary.
+Both transcription engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano, chosen from **Change** in the first row, runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary.
 
 Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
 

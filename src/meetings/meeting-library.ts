@@ -35,6 +35,8 @@ type Host = {
   /** True in a window that controls another device: the library is read only, with no live view. */
   remote: boolean;
   settings(): MeetingsSettings;
+  /** Who writes the summaries: whether the person chose it, and the place where they do. */
+  summaries?: { chosen(): boolean; choose(from: HTMLElement): void };
   beforeLock?(): Promise<boolean>;
   onLocked?(): void;
   /** The live view of the meeting that runs (`meeting-view.ts`). */
@@ -843,7 +845,7 @@ export function mountLibrary(host: Host) {
   const sheet = h("div", { class: "lib-sheet" }, head, notices, toolsBar, searchDisclosure.root, filterBox.root, searchModes, taskFilters.root, content);
   const doc = mountMeetingDocument({
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: reportFailure, remote: host.remote,
-    folders: () => data.folders, settings: host.settings,
+    folders: () => data.folders, settings: host.settings, summaries: host.summaries,
     back: () => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom, () => {
       const point = returnPoint;
       returnPoint = undefined;
@@ -1545,6 +1547,7 @@ export function mountLibrary(host: Host) {
     },
     showLibrary(): void { go({ kind: "dashboard" }); },
     showTasks,
+    summariesChanged: () => doc.summariesChanged(),
     retranslate(): void {
       retranslate();
       doc.retranslate();
