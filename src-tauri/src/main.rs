@@ -153,6 +153,22 @@ impl Tools {
         self.record_used(&before);
     }
 
+    /// A power that the person pressed (the panel or the menu). Detect meetings keeps what they chose for the next
+    /// launch; a stop at quit goes through `set_active` and keeps it.
+    fn choose(&mut self, tool: ToolId, active: bool) {
+        self.set_active(tool, active);
+        if tool == ToolId::Meetings {
+            let on = self.statuses().meetings.mode != "off";
+            let mut preferences = self.activity.preferences();
+            if preferences.quick_start.meetings != on {
+                preferences.quick_start.meetings = on;
+                if let Err(error) = self.activity.save_preferences(preferences) {
+                    eprintln!("Lazy Worker could not keep Detect meetings: {error}");
+                }
+            }
+        }
+    }
+
     fn switch(&mut self, tool: ToolId, active: bool) {
         match tool {
             ToolId::Activity => {
@@ -205,9 +221,6 @@ impl Tools {
         }
         if preferences.quick_start.proxy && current.proxy.mode == "off" {
             self.proxy.set_active(true, &preferences.proxy);
-        }
-        if preferences.quick_start.meetings && current.meetings.supported && current.meetings.mode == "off" {
-            self.meetings.set_active(true);
         }
         #[cfg(unix)]
         self.providers.start_quick(&preferences.providers);
@@ -300,6 +313,7 @@ fn main() {
                 let _ = preferences::save(&path, &preferences);
             }
             let start_tools_on_launch = preferences.start_tools_on_launch;
+            let detect_meetings = preferences.quick_start.meetings;
             let vault = Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone()));
             // A person who used Meetings before the first-use steps existed never sees them.
             if !preferences.meetings.first_use_done && vault.state().exists {
@@ -350,6 +364,10 @@ fn main() {
                         let _ = proxy::launch(&settings, &id);
                     }
                 });
+            }
+            // Detect meetings comes back as the person left it.
+            if detect_meetings {
+                tools.set_active(ToolId::Meetings, true);
             }
             // A desktop app that still runs keeps its listener, so Quick start leaves it as it is.
             #[cfg(unix)]

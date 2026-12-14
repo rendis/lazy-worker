@@ -21,6 +21,8 @@ export const releases: readonly Release[] = [
     changes: [
       { en: "Every tool shows its switch and Quick start the same way, with words: what it turns on, whether it is on and for how long. Meetings, Activity and AI apps all use it.",
         es: "Todas las herramientas muestran su interruptor e Inicio rápido igual y con palabras: qué encienden, si están encendidas y desde cuándo. Reuniones, Actividad y Apps de IA lo usan." },
+      { en: "Detect meetings stays as you leave it: on stays on when Lazy Worker opens again, so it no longer needs Quick start.",
+        es: "Detectar reuniones se queda como lo dejas: si está encendido, sigue encendido al abrir Lazy Worker, así que ya no necesita Inicio rápido." },
       { en: "Unlock your meetings right from Home, without going to Meetings.",
         es: "Desbloquea tus reuniones directamente desde Inicio, sin ir a Reuniones." },
       { en: "Meetings settings put every engine in one Engines tab: transcription, summaries, extras and the space of the models, each model beside the job it does.",

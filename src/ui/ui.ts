@@ -211,20 +211,20 @@ export function quickStartSwitch(options: { labelledBy?: string; hint?: string; 
 
 /**
  * The controls of anything that turns on (`.tool-pills`), one standard everywhere: a pill with what it does, its status
- * in words, how long it runs, and its switch; and a pill with Quick start and its switch. Each pill names itself, so
+ * in words, how long it runs, and its switch; and, unless `quick` is left out, a pill with Quick start and its switch. Each pill names itself, so
  * nothing reads as an unnamed control. `name` carries the id that labels the power and the Quick start switch.
  * `tip` says in plain words what turning it on does; leave it out when the power carries a tip of its own (a reason
  * it is off). `extra` follows the status, such as a permission warning.
  */
 export function pills(parts: {
   glyph: HTMLElement; name: HTMLElement; tip?: { key?: Message; text?: string }; status: HTMLElement; extra?: Child;
-  timer?: HTMLElement; power: Child; quick: HTMLInputElement; hint?: string;
-}): { root: HTMLElement; quickRoot: HTMLLabelElement } {
+  timer?: HTMLElement; power: Child; quick?: HTMLInputElement; hint?: string;
+}): { root: HTMLElement; quickRoot?: HTMLLabelElement } {
   parts.name.classList.add("tool-pill-name");
   const quickId = `${parts.name.id}-quick`;
-  const switched = quickStartSwitch({ input: parts.quick, labelledBy: `${quickId} ${parts.name.id}`, hint: parts.hint });
-  const quickRoot = h("label", { class: "tool-pill quick-switch" },
-    icon("zap"), h("span", { class: "tool-pill-name", id: quickId, "data-text": "quickStart" }, messages.en.quickStart), switched.root);
+  const quickRoot = parts.quick && h("label", { class: "tool-pill quick-switch" },
+    icon("zap"), h("span", { class: "tool-pill-name", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
+    quickStartSwitch({ input: parts.quick, labelledBy: `${quickId} ${parts.name.id}`, hint: parts.hint }).root);
   const content = [parts.glyph, parts.name, parts.status, parts.extra, parts.timer, parts.power];
   const main = parts.tip
     ? tip({ as: "div", class: "tool-pill", textKey: parts.tip.key, text: parts.tip.text ?? (parts.tip.key && messages.en[parts.tip.key]) }, ...content)
@@ -233,7 +233,8 @@ export function pills(parts: {
 }
 
 /** The `pills` of a tool, bound by the frame through their `data-tool-*`. Its name labels the power, `<id>-pill-name`. */
-export function toolPills(options: { id: string; icon: string; name: Message; tip: Message; tool: string; timer?: boolean; extra?: Child }): {
+/** `quick: false` leaves Quick start out, for a tool that stays as the person left it (Detect meetings). */
+export function toolPills(options: { id: string; icon: string; name: Message; tip: Message; tool: string; timer?: boolean; extra?: Child; quick?: boolean }): {
   root: HTMLElement; power: HTMLButtonElement; status: HTMLElement;
 } {
   const nameId = `${options.id}-pill-name`;
@@ -243,7 +244,7 @@ export function toolPills(options: { id: string; icon: string; name: Message; ti
     glyph: icon(options.icon), name: h("span", { id: nameId, "data-text": options.name }, messages.en[options.name]), tip: { key: options.tip },
     status, extra: options.extra, power,
     timer: options.timer === false ? undefined : h("span", { class: "session-timer", role: "timer", "aria-hidden": "true", "data-tool-timer": options.tool }),
-    quick: h("input", { type: "checkbox", role: "switch", disabled: true, "data-tool-include": options.tool }),
+    quick: options.quick === false ? undefined : h("input", { type: "checkbox", role: "switch", disabled: true, "data-tool-include": options.tool }),
   });
   return { root, power, status };
 }

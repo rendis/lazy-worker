@@ -244,8 +244,10 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
       tool.id === "activity" ? h("span", { class: "home-tool-title" }, name, permissionWarning({ feature: tool.id })) : name,
       h("span", { class: "home-tool-line" }, rowStatus, h("span", { class: "home-tool-note", "data-text": tool.note }, messages.en[tool.note]))),
     rowTimer,
-    quickStartSwitch({ labelledBy: `${quickId} ${nameId}`, attributes: { "data-tool-include": tool.id } }).root,
-    h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
+    // Detect meetings stays as the person left it, so its row has no bolt; the blank keeps the column.
+    tool.id === "meetings" ? h("span", { class: "home-quick-blank", "aria-hidden": "true" })
+      : quickStartSwitch({ labelledBy: `${quickId} ${nameId}`, attributes: { "data-tool-include": tool.id } }).root,
+    tool.id === "meetings" ? undefined : h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
     powerButton({ labelledBy: nameId, attributes: { "data-tool-power": tool.id, disabled: true } }));
   mountStatus(rowStatus, tool.id);
   label(name, tool.row?.title ?? tool.title);
@@ -272,6 +274,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     id: tool.id, tool: tool.id, icon: pill[tool.id].icon, name: pill[tool.id].name, tip: pill[tool.id].tip,
     timer: !(tool.serverTimers || tool.noHeaderTimer),
     extra: tool.id === "activity" ? permissionWarning({ feature: "activity" }) : undefined,
+    quick: tool.id !== "meetings",
   });
   if (card) card.querySelector(".awake-card-head")!.replaceWith(pills.root);
   else header!.append(pills.root);

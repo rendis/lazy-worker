@@ -18,7 +18,7 @@
 
 On first launch, choose your language and appearance. **Open Lazy Worker at login** starts off for a new installation. Turn it on and select **Continue** to register it. **Skip setup** closes the guide without applying a pending login change. You can grant [Accessibility](#accessibility) later in **Settings**.
 
-On supported devices, **Detect meetings** is selected for Quick start by default. Detection starts when you finish or skip setup and asks before recording. Turn it off in the tool selection step if you prefer to start meetings manually. You can also select **Appear active** or **Keep awake** and choose a duration.
+On supported devices, **Detect meetings** is on by default. Detection starts when you finish or skip setup and asks before recording. Turn it off in the tool selection step if you prefer to start meetings manually. Detection then stays as you leave it: turn it on or off in **Meetings** and Lazy Worker keeps that choice when it opens again. You can also select **Appear active** or **Keep awake** and choose a duration.
 
 When you finish or skip setup, Lazy Worker maximizes the window and opens **Home**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
 
@@ -36,7 +36,7 @@ Use the wind-up key in the menu bar to open the panel, start the selected tools,
 
 Home opens without a cover by default. In **Settings** under **General**, turn on **Home cover** to add the image or choose **Full width** for more room.
 
-In **Home**, open **Tools and quick start options** and select the bolt beside each tool you want to include in **Quick start**. **Turn on selected** starts the selected tools that are off, and **Turn off selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the AI workspace. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
+In **Home**, open **Tools and quick start options** and select the bolt beside each tool you want to include in **Quick start**. **Detect meetings** has no bolt, because it stays as you left it. **Turn on selected** starts the selected tools that are off, and **Turn off selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the AI workspace. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
 
 **Settings** has four tabs. **General** covers language, appearance and login. **Notifications**, **Privacy** and **About** have their own tabs. A dot marks a tab that needs your attention.
 

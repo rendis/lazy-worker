@@ -62,7 +62,7 @@ pub(super) async fn run(
         }
         Request::SetToolActive { tool, active } => {
             let mut tools = locked("workerUnavailable")?;
-            tools.set_active(tool, active);
+            tools.choose(tool, active);
             let statuses = tools.statuses();
             drop(tools);
             // A device that turns the Pass-through of this Mac on or off leaves a security event.
