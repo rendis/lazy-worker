@@ -19,6 +19,10 @@ export const releases: readonly Release[] = [
     version: "1.0.0",
     date: "2026-12-13",
     changes: [
+      { en: "Every tool shows its switch and Quick start the same way, with words: what it turns on, whether it is on and for how long. Meetings, Activity and AI apps all use it.",
+        es: "Todas las herramientas muestran su interruptor e Inicio rápido igual y con palabras: qué encienden, si están encendidas y desde cuándo. Reuniones, Actividad y Apps de IA lo usan." },
+      { en: "Unlock your meetings right from Home, without going to Meetings.",
+        es: "Desbloquea tus reuniones directamente desde Inicio, sin ir a Reuniones." },
       { en: "Meetings settings put every engine in one Engines tab: transcription, summaries, extras and the space of the models, each model beside the job it does.",
         es: "Los ajustes de Reuniones reúnen todos los motores en una pestaña, Motores: transcripción, resúmenes, extras y el espacio de los modelos, cada modelo junto a su tarea." },
       { en: "ChatGPT lists all the models of your plan again, renews an expired session by itself, and turns off while you are signed out.",
