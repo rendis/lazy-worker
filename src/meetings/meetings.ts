@@ -10,9 +10,8 @@ import { messages, type Language, type Message } from "../i18n/messages";
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, remember, rememberedModels } from "./meetings-engine";
-import { mountSetup } from "./meeting-setup";
-import { mountStatus, needs, profileOf, progressOf } from "./meeting-readiness";
-import { mountModels, setSlot } from "./meetings-models";
+import { mountJobs } from "./meeting-jobs";
+import { mountStatus, needs, setSlot, summariesChosen } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
@@ -222,22 +221,6 @@ export function mountMeetings(host: Host) {
     fold.set(opened && !peers.some(peer => peer.fold.open));
     if (options.accordion) accordions.set(options.accordion, [...peers, { id, fold }]);
     return { fold, name, root: h("section", { class: "meetings-section" }, h("h3", { class: "meetings-section-head" }, fold.trigger), fold.root) };
-  }
-
-  /** What a section holds now, beside its heading: words, and with `marked` a dot that is full while it is ready. */
-  function summaryMark(marked: boolean) {
-    const words = h("span", { class: "meetings-section-summary-words" });
-    const mark = marked ? h("span", { class: "meetings-state-mark" }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), h("span")) : undefined;
-    const root = h("span", { class: "meetings-section-summary" }, words, mark);
-    return {
-      root,
-      set(text: string, state?: { on: boolean; word: string }): void {
-        setText(words, text);
-        if (!mark || !state) return;
-        mark.setAttribute("data-on", String(state.on));
-        setText(mark.lastElementChild as HTMLElement, state.word);
-      },
-    };
   }
 
   // --- General -------------------------------------------------------------------------------------------------------
@@ -733,48 +716,13 @@ export function mountMeetings(host: Host) {
   const cloud = collapse(h("div", { class: "meetings-cloud-notice" }, notice({ icon: "cloud", text: bind(h("span"), "meetingsCloudNote") })));
   renders.push(() => cloud.set(settings.format.engine.kind !== "local" || settings.summary.engine.kind !== "local"));
 
-  // --- The models of this device -------------------------------------------------------------------------------------
-
-  const speech = h("section", { class: "meetings-speech-models", role: "radiogroup", "aria-label": t("asrTranscription") });
-  const modelsPanel = mountModels({
-    chooseEngine: transcriptionEngine => change(current => ({ ...current, transcriptionEngine })),
-    canChooseEngine: () => enabled && !state?.recording,
-    transcription: speech,
-    translate: t,
-    language: host.language,
-    refreshIcons: host.refreshIcons,
-    fail: error => host.fail(error),
-    settings: () => settings,
-    models: () => state?.models,
-    enabled: () => enabled,
-    refresh: () => api.refresh(),
-  });
-  renders.push(() => modelsPanel.render());
-
   /** A small heading inside a section, for a group of its rows. */
   const subhead = (key: Message) => bind(h("h4", { class: "meetings-subhead" }), key);
-  engines.insertBefore(modelsPanel.item("local"), addEngine);
-
-  // Shared screens sit with what happens during a meeting; their model opens under the switch while it is on, and
-  // while it is here, so it can be deleted.
-  const screens = row("monitor", "meetingsSharedScreens", "meetingsSharedScreensNote", undefined, "label");
-  screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens, firstUseDone: true }))));
-  const screenModel = collapse(modelsPanel.item("screens"));
-  renders.push(() => screenModel.set(settings.sharedScreens || (state?.models.screens.status ?? "missing") !== "missing"));
-
-  // The space of the models, folded: what each takes, and where one is deleted.
-  const spaceSummary = summaryMark(false);
-  const spaceGroup = section("space", "hard-drive", "meetingsSectionSpace", "meetingsSectionSpaceNote", [modelsPanel.root], true, { summary: spaceSummary.root });
-  renders.push(() => {
-    if (!state) return;
-    spaceSummary.set(size(Object.values(state.models).reduce((total, model) => total + (model.status === "ready" ? model.disk : model.done), 0)));
-  });
 
   // Advanced: what few people change. Another transcription model, who may write the summaries and the model and effort
   // of each job, how often the running summary updates, and how the connection leaves.
   const connection = h("div", { class: "meetings-rows" });
   const advancedSection = section("advanced", "sliders-horizontal", "meetingsSectionAdvanced", "meetingsAdvancedNote", [
-    subhead("asrTranscription"), h("div", { class: "meetings-rows" }, speech, modelsPanel.item("voices")),
     subhead("meetingsSectionEngines"), engines,
     subhead("meetingsSectionTasks"), h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, fallback.root, cloud.root),
     subhead("meetingsAdvancedConnection"), connection,
@@ -982,14 +930,28 @@ export function mountMeetings(host: Host) {
     },
   });
 
-  // The guided setup changes the same settings as these tabs, one question a step.
-  const setup = mountSetup({
+  // What Meetings does and with what: the one place where it is set, as a window and as the first block of this page.
+  /** The table of jobs opened by itself in this launch. */
+  let greeted = false;
+  /**
+   * The first time, the table of jobs opens by itself: once per launch, only while the library shows and nothing was
+   * prepared yet, so nobody has to find where Meetings is set up.
+   */
+  function greet(): void {
+    if (greeted || !state || !enabled || supported !== true || settings.firstUseDone || body.closest("[hidden]") || tabs.selected() !== "library") return;
+    if (!needs(settings, state.models).every(need => need.model.status === "missing")) return;
+    greeted = true;
+    jobs.open(status.chip);
+  }
+  const jobs = mountJobs({
     translate: t,
     language: () => host.language(),
     settings: () => settings,
     state: () => state,
     servers: () => servers,
     usable,
+    enabled: () => enabled,
+    canChooseSpeech: () => enabled && !state?.recording,
     change,
     useEngine(engine, from) {
       if (engine.kind !== "provider") {
@@ -1006,12 +968,12 @@ export function mountMeetings(host: Host) {
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
     addProvider: from => picker.openAdd(from, "summary"),
+    engineProblem,
     refresh: () => api.refresh(),
     refreshIcons: host.refreshIcons,
-    enabled: () => enabled,
     fail: error => host.fail(error),
   });
-  renders.push(setup.render);
+  renders.push(jobs.render);
 
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
@@ -1019,51 +981,15 @@ export function mountMeetings(host: Host) {
   // One page of blocks, each the answer to one question, in the order a person asks them; Advanced folds what few
   // people change. It is one pane of glass whose rows scroll inside it.
 
-  /** Where the meetings are processed: the choice of the person in their words, the models it uses, and a way to change it. */
-  const whereIcon = h("span", { class: "meetings-where-icon" });
-  const where = engineRow(whereIcon, undefined);
-  const whereChange = action("arrow-left-right", "meetingsWhereChange", () => setup.open(whereChange));
-  where.end.append(whereChange);
-  const whereState = h("p", { class: "setting-note meetings-where-state" });
-  renders.push(() => {
-    whereChange.disabled = !enabled;
-    const profile = profileOf(settings);
-    if (whereIcon.dataset.profile !== profile) {
-      whereIcon.dataset.profile = profile;
-      whereIcon.replaceChildren(icon(profile === "local" ? "hard-drive" : profile === "chatgpt" ? "message-circle" : "key-round"));
-      host.refreshIcons();
-    }
-    const server = settings.summary.engine.kind === "provider" ? servers.find(item => item.id === (settings.summary.engine as { server: string }).server) : undefined;
-    setText(where.label, t(profile === "local" ? "profileLocal" : profile === "chatgpt" ? "profileChatgpt" : "profileKey") + (server ? ` · ${server.name}` : ""));
-    const speechName = state?.models[settings.transcriptionEngine === "cohereNano" ? "cohereNano" : "transcription"].name ?? "";
-    setText(where.note, fill(t("profileLine"), { speech: speechName, summary: summaryModelName() }));
-    const all = needs(settings, state?.models);
-    const progress = progressOf(all);
-    const problem = engineProblem();
-    setText(whereState, problem ? t(problem) : progress.open.length === 0
-      ? fill(t("meetingsWhereReady"), { size: size(all.reduce((sum, need) => sum + need.model.disk, 0)) })
-      : progress.started ? fill(t("statusPreparing"), { percent: `${Math.floor(100 * progress.share)}%` })
-      : fill(t("statusMissingNote"), { size: size(progress.left) }));
-    whereState.toggleAttribute("data-warn", Boolean(problem) || (progress.open.length > 0 && !progress.started));
-  });
-
-  /** The name of the model that writes the summaries: the local one, the one saved for a plan or its suggested one, the provider's. */
-  function summaryModelName(): string {
-    const engine = settings.summary.engine;
-    if (engine.kind === "local") return state?.models.local.name ?? "";
-    if (engine.kind === "provider") return engine.model;
-    return engine.model ?? state?.suggested.summary[engine.plan] ?? "";
-  }
-
   const block = (key: Message, children: HTMLElement[]) =>
     h("section", { class: "meetings-block" }, bind(h("h3", { class: "meetings-block-title", tabindex: "-1" }), key), h("div", { class: "meetings-rows" }, ...children));
   const page = h("div", { class: "meetings-panel meetings-page" },
-    block("meetingsBlockWhere", [where.root, whereState]),
+    jobs.block,
     block("meetingsBlockVoice", blocks.voice),
-    block("meetingsBlockDuring", [...blocks.during.slice(0, 3), screens.root, screenModel.root, ...blocks.during.slice(3)]),
-    block("meetingsBlockAfter", [...blocks.after, instructions.root, modelsPanel.item("embedding")]),
+    block("meetingsBlockDuring", blocks.during),
+    block("meetingsBlockAfter", [...blocks.after, instructions.root]),
     block("meetingsBlockPrivacy", blocks.privacy),
-    spaceGroup.root, advancedSection.root);
+    advancedSection.root);
 
   // While a meeting runs, "En curso" in the library shows the live view. A window that controls another device never
   // shows it: the live text belongs to the person at the device.
@@ -1088,7 +1014,9 @@ export function mountMeetings(host: Host) {
   const library = mountLibrary({
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
     settings: () => settings, live, record: () => record.click(), beforeLock: prepareNotesForLock, onLocked: clearPrivatePages,
+    summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings, state.models), choose: from => jobs.open(from, "summary") },
   });
+  renders.push(() => library.summariesChanged());
   const settingsPanel = h("div", { class: "meetings-settings", id: "meetings-settings-page" }, h("div", { class: "meetings-pane" }, page));
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
@@ -1352,8 +1280,9 @@ export function mountMeetings(host: Host) {
   const { button: gear, root: gearTip } = gearIcon;
   // The status of Meetings sits before Grabar: what it prepares, or what waits, and the one place of the downloads.
   const status = mountStatus({
-    translate: t, language: () => host.language(), settings: () => settings, state: () => state, engineProblem,
-    choose: from => setup.open(from), refresh: () => api.refresh(), refreshIcons: host.refreshIcons, fail: host.fail,
+    translate: t, settings: () => settings, state: () => state, engineProblem,
+    // The status says what waits, so it opens on it: the summaries when they are what is missing.
+    open: from => jobs.open(from, engineProblem() || !summariesChosen(settings, state?.models) ? "summary" : undefined),
   });
   renders.push(status.render);
   const statusSlot = h("span", { class: "meetings-status-slot" }, status.root);
@@ -1613,6 +1542,7 @@ export function mountMeetings(host: Host) {
       const changed = supports !== supported;
       supported = supports;
       for (const apply of renders) apply();
+      greet();
       record.disabled = !available || supports === false;
       setAttribute(record, "aria-disabled", String(record.disabled));
       if (changed) showSupport();
@@ -1627,8 +1557,7 @@ export function mountMeetings(host: Host) {
       myVoice.retranslate();
       glossary.retranslate();
       picker.retranslate();
-      setup.retranslate();
-      modelsPanel.retranslate();
+      jobs.retranslate();
       status.retranslate();
       prep.retranslate();
       if (tabs.selected() === "finish") void updateFinish();
@@ -1673,6 +1602,7 @@ export function mountMeetings(host: Host) {
       showSupport();
       showRecording();
       picker.update();
+      greet();
       // What the vault keeps for the person: whether their voice is recorded, and their words.
       void myVoice.load();
       void glossary.load();

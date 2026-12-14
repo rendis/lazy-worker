@@ -50,6 +50,8 @@ type Host = {
   gone(): void;
   /** The recording that runs now, from the state that the view reads: a document of that meeting shows its live text. */
   recording(): LiveRecording | null;
+  /** Who writes the summaries: whether the person chose it, and the place where they do. */
+  summaries?: { chosen(): boolean; choose(from: HTMLElement): void };
 };
 
 const SAVE_DELAY = 1200;
@@ -428,10 +430,14 @@ export function mountMeetingDocument(host: Host) {
 
   const status = h("p", { class: "doc-status", role: "status", hidden: true });
   const statusText = h("span");
-  const makeSummary = actionButton({ icon: "sparkles", label: bind(h("span"), "docMakeSummary"), class: "doc-make-summary" });
+  const makeWords = h("span");
+  const makeSummary = actionButton({ icon: "sparkles", label: makeWords, class: "doc-make-summary" });
   status.append(icon("info"), statusText, makeSummary);
+  /** Nobody writes the summaries yet: the line says so, and its button leads to the place where that is chosen. */
+  const unchosen = () => host.summaries !== undefined && !host.summaries.chosen();
   makeSummary.addEventListener("click", () => {
-    summarize().catch((error: unknown) => host.fail(error));
+    if (unchosen()) host.summaries!.choose(makeSummary);
+    else summarize().catch((error: unknown) => host.fail(error));
   });
 
   const sectionBoxes = new Map<Section, HTMLElement>();
@@ -982,9 +988,10 @@ export function mountMeetingDocument(host: Host) {
     const writing = poll !== 0;
     const none = !meeting.summary && !meeting.summaryDoc && !meeting.summaryOnly;
     // While a pass works the bar says where it is. Without a summary, or after a pass that failed, the line says so.
-    const line = failedPass && !writing ? "liveSummaryFailed" : none && !writing ? "docNoSummary" : undefined;
+    const line = failedPass && !writing ? "liveSummaryFailed" : none && !writing ? (unchosen() ? "docNoSummaryUnchosen" : "docNoSummary") : undefined;
     setHidden(status, line === undefined);
     if (line) setText(statusText, t(line));
+    setText(makeWords, t(unchosen() ? "docChooseSummaries" : "docMakeSummary"));
     progress.set(writing);
     setHidden(makeSummary, writing || !editable || meeting.segments.length === 0 || line === undefined);
     const noRegen = !editable || meeting.summaryOnly || meeting.segments.length === 0;
@@ -1159,6 +1166,8 @@ export function mountMeetingDocument(host: Host) {
   }
 
   const api = {
+    /** Who writes the summaries changed: the line of a meeting without one says what its button does now. */
+    summariesChanged: showStatus,
     root,
     top,
     /** Opens a meeting after the library has saved the previous one. */
