@@ -242,6 +242,11 @@ function setNoticeOpen(region: HTMLElement, open: boolean): void {
 
 const onboarding = mountOnboarding({
   translate,
+  language: preferredLanguage,
+  meetings: {
+    settings: () => preferences.meetings,
+    change: apply => updatePreference("meetings", { key: "meetingsSettings", apply: current => ({ ...current, meetings: apply(current.meetings) }) }),
+  },
   accessibility: () => accessibility,
   openAccessibility: () => { void openAccessibility("settings"); },
   onClose: () => {
