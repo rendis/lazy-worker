@@ -1,204 +1,91 @@
-import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsState } from "../bridge/desktop";
+import { desktop, type MeetingsState } from "../bridge/desktop";
 import { formatBytes } from "../bridge/files";
 import type { MeetingSource } from "../bridge/meeting-types";
 import type { Message } from "../i18n/messages";
-import { fill, h, icon, labels, setText } from "../ui/dom";
+import { disclosure, fill, h, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
-import { actionButton, confirmInline, iconButton, notice, setTone, settingRow, switchControl, tip } from "../ui/ui";
+import { actionButton, iconButton, notice, progressBar, setTone, settingRow, switchControl, textLink } from "../ui/ui";
+import { canRecord, progressOf, type Need } from "./meeting-readiness";
 import { setSlot } from "./meetings-models";
 
 type Host = {
   translate(key: Message): string;
   state(): MeetingsState | undefined;
+  /** What is chosen needs on this device, from `meeting-readiness.ts`. */
+  needs(): Need[];
   refresh(): Promise<void>;
   sources(): Promise<MeetingSource[]>;
   start(source: string, capture: { screens: boolean; names: boolean } | null, from: HTMLElement): Promise<void>;
   notes(from: HTMLElement): Promise<void>;
   initialCapture(): { screens: boolean; names: boolean };
-  speechModels(): MeetingModelKind[];
   test(from: HTMLElement): Promise<void>;
-  /** Opens the guided setup of Meetings, or its settings. */
-  configure(from: HTMLElement): void;
   language(): string;
   fail(error: unknown): void;
 };
 
+/**
+ * The page before a recording: which call to record, as a list where a single call in progress is already chosen, the
+ * options of this meeting folded under it, and Grabar. It asks nothing about models: while the speech and voice models
+ * are not here it says what is missing in one place, how far it is, and Grabar turns on by itself once they are. What is
+ * not essential never holds a recording back.
+ */
 export function mountPreparation(host: Host) {
   const t = host.translate;
-  const { bind, retranslate, track } = labels(t);
+  const { bind, retranslate } = labels(t);
   let sources: MeetingSource[] = [];
-  const windowAvailable = () => sources.some(item => item.key === selected && item.shares);
   let selected = "";
   let loading = false;
   let didLoad = false;
   let busy = false;
   let generation = 0;
+  const windowAvailable = () => sources.some(item => item.key === selected && item.shares);
+  const size = (bytes: number) => formatBytes(bytes, host.language());
 
-  const title = bind(h("h2", { class: "meeting-page-title", tabindex: "-1", id: "meeting-prep-title" }), "meetingPrepTitle");
-  const intro = bind(h("p", { class: "meeting-page-intro" }), "meetingPrepIntro");
-  const sourceLabel = bind(h("span", { id: "meeting-prep-source" }), "meetingPrepAudio");
-  const sourceNote = h("span", { class: "setting-note" });
-  const source = h("select", { "aria-labelledby": sourceLabel.id });
-  const sourceRow = settingRow({
-    icon: "mic", label: sourceLabel, note: sourceNote, class: "meetings-row",
-    control: h("span", { class: "group-by-control meeting-prep-select" }, source, icon("chevron-down")),
-  });
-  source.addEventListener("change", () => {
-    selected = source.value;
-    if (!windowAvailable()) {
-      screens.input.checked = false;
-      names.input.checked = false;
-    }
-    render();
-  });
+  const title = bind(h("h2", { class: "meeting-page-title", tabindex: "-1", id: "meeting-prep-title" }), "meetingPrepWhich");
+  const list = h("div", { class: "meeting-prep-sources", role: "radiogroup", "aria-labelledby": title.id });
+  const searching = bind(h("p", { class: "setting-note meeting-prep-searching" }), "meetingPrepChecking");
 
-  const screenLabel = bind(h("span", { id: "meeting-prep-screen" }), "meetingsSharedScreens");
+  // The options of this meeting only: shared slides and the names of the voices, while the call has a window to read.
+  const screenLabel = bind(h("span", { id: "meeting-prep-screen" }), "setupSlides");
   const screens = switchControl({ attributes: { "aria-labelledby": screenLabel.id } });
-  const screensRow = settingRow({
-    icon: "monitor", label: screenLabel, class: "meetings-row",
-    note: bind(h("span", { class: "setting-note" }), "meetingPrepScreensNote"),
-    control: screens.root,
-  });
-  screens.input.addEventListener("change", render);
+  const screensRow = settingRow({ icon: "monitor", label: screenLabel, class: "meetings-row", note: bind(h("span", { class: "setting-note" }), "meetingPrepScreensNote"), control: screens.root });
   const namesLabel = bind(h("span", { id: "meeting-prep-names" }), "meetingsVoiceNames");
   const names = switchControl({ attributes: { "aria-labelledby": namesLabel.id } });
-  const namesRow = settingRow({
-    icon: "users", label: namesLabel, class: "meetings-row",
-    note: bind(h("span", { class: "setting-note" }), "meetingsVoiceNamesNote"),
-    control: names.root,
-  });
+  const namesRow = settingRow({ icon: "users", label: namesLabel, class: "meetings-row", note: bind(h("span", { class: "setting-note" }), "meetingsVoiceNamesNote"), control: names.root });
+  const optionsWords = h("span", { class: "setting-note" });
+  const options = disclosure({ label: [bind(h("span"), "meetingPrepThisMeeting"), optionsWords], chevron: "start" },
+    h("div", { class: "meetings-rows" }, screensRow, namesRow));
+  const optionsBox = h("div", { class: "meeting-prep-options" }, options.trigger, options.root);
+  screens.input.addEventListener("change", render);
+  names.input.addEventListener("change", render);
 
-  function check(glyph: string, word: Message, control?: HTMLElement, note?: HTMLElement) {
-    const value = h("span", { class: "meeting-check-state" });
-    const state = h("span", { class: "meeting-check", role: "status" }, value);
-    return {
-      row: settingRow({
-        icon: glyph, label: bind(h("span"), word), note, class: "meetings-row",
-        control: h("span", { class: "meetings-end" }, state, control),
-      }),
-      value,
-      state,
-    };
-  }
+  // The microphone, only while macOS has not allowed it.
+  const allow = actionButton({ icon: "mic", label: bind(h("span"), "primerAllow") });
+  const microphoneSettings = actionButton({ icon: "settings", label: bind(h("span"), "primerOpenSettings") });
+  const microphone = notice({ icon: "mic", text: bind(h("span"), "meetingPrepMicPermission"), action: h("span", {}, allow, microphoneSettings), class: "meeting-prep-notice" });
 
-  const allow = actionButton({ label: bind(h("span"), "primerAllow") });
-  const microphoneSettings = actionButton({ label: bind(h("span"), "primerOpenSettings") });
-  const permission = bind(h("span", { class: "setting-note", hidden: true }), "meetingPrepMicPermission");
-  const microphone = check("mic", "primerMicrophone", h("span", {}, allow, microphoneSettings), permission);
-
-  /**
-   * One model the meeting uses: what it does and how big it is, and its own way to download, pause or resume, so the
-   * person chooses what to fetch. `skip` turns off the option that needs it (only Shared screens does).
-   */
-  function modelRow(glyph: string, word: Message, kinds: () => MeetingModelKind[], noteKey: Message, skip?: () => void) {
-    const note = h("span", { class: "setting-note" });
-    const value = h("span", { class: "meeting-check-state" });
-    const state = h("span", { class: "meeting-check", role: "status" }, value);
-    const getWords = bind(h("span"), "meetingsDownload");
-    const get = actionButton({ label: getWords, icon: "download", class: "meetings-fade" });
-    // As everywhere a model downloads: Download, then pause (or resume) and cancel in one place that only crossfades,
-    // and cancel asks over the whole row.
-    const pause = iconButton({ icon: "pause", label: t("meetingPrepPause") });
-    const resume = iconButton({ icon: "play", label: t("meetingsModelResume") });
-    for (const control of [pause.root, resume.root]) control.classList.add("meetings-fade");
-    const askWords = h("span");
-    const yesWords = h("span");
-    const ask = confirmInline({
-      question: askWords, yes: yesWords, yesIcon: "circle-x", class: "meetings-row-ask meetings-fade",
-      onYes: () => {
-        setSlot(ask.root, false);
-        run(async () => {
-          await Promise.all(models().filter(([, model]) => model.status === "downloading" || model.status === "paused").map(([kind]) => desktop.cancelMeetingModel(kind)));
-          await host.refresh();
-        });
-      },
-      onNo: () => setSlot(ask.root, false),
-    });
-    setSlot(ask.root, false);
-    const cancel = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
-      const came = models().reduce((sum, [, model]) => sum + (model.status === "ready" ? 0 : model.done), 0);
-      setText(askWords, fill(t("meetingsModelCancelAsk"), { size: formatBytes(came, host.language()) }));
-      setText(yesWords, t("meetingsModelCancelYes"));
-      setSlot(ask.root, true);
-      ask.no.focus();
-    } });
-    const running = h("span", { class: "meetings-fade meetings-setup-running" }, h("span", { class: "meetings-stack" }, pause.root, resume.root), cancel.root);
-    const skipButton = skip ? actionButton({ label: bind(h("span"), "meetingPrepSkipScreens"), icon: "x" }) : undefined;
-    const skipTip = skipButton ? tip({ textKey: "meetingPrepSkipScreensTip" }, skipButton) : undefined;
-    const row = settingRow({
-      icon: glyph, label: bind(h("span"), word), note, class: "meetings-row meeting-prep-model",
-      control: h("span", { class: "meetings-end" }, state, h("span", { class: "meetings-stack" }, get, running), skipTip, ask.root),
-    });
-    const models = () => kinds().map(kind => [kind, host.state()?.models[kind]] as const)
-      .filter((entry): entry is readonly [MeetingModelKind, MeetingsModelState] => entry[1] !== undefined);
-    get.addEventListener("click", () => run(async () => {
-      await Promise.all(models().filter(([, model]) => model.status === "missing" || model.status === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)));
-      await host.refresh();
-    }));
-    pause.button.addEventListener("click", () => run(async () => {
-      await Promise.all(models().filter(([, model]) => model.status === "downloading").map(([kind]) => desktop.pauseMeetingModel(kind)));
-      await host.refresh();
-    }));
-    resume.button.addEventListener("click", () => run(async () => {
-      await Promise.all(models().filter(([, model]) => model.status === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)));
-      await host.refresh();
-    }));
-    skipButton?.addEventListener("click", () => skip?.());
-    return {
-      row,
-      draw(): void {
-        const list = models().map(([, model]) => model);
-        const bytes = list.reduce((sum, model) => sum + model.bytes, 0);
-        const done = list.reduce((sum, model) => sum + (model.status === "ready" ? model.bytes : model.done), 0);
-        const percent = Math.floor(100 * done / Math.max(1, bytes));
-        const ready = list.length > 0 && list.every(model => model.status === "ready");
-        const moving = list.some(model => model.status === "downloading");
-        const paused = !moving && list.some(model => model.status === "paused");
-        setText(note, fill(t(noteKey), { name: list.map(model => model.name).join(" · "), size: formatBytes(bytes, host.language()) }));
-        setText(value, !list.length ? t("meetingPrepChecking") : ready ? t("meetingPrepReady")
-          : fill(t(moving ? "meetingPrepProgress" : paused ? "meetingPrepPaused" : "meetingPrepMissing"), { percent }));
-        state.dataset.ready = String(ready);
-        setHidden(value, !ready && !moving && !paused && list.length > 0);
-        setSlot(get, !ready && !moving && !paused && list.length > 0);
-        setSlot(running, moving || paused);
-        setSlot(pause.root, moving);
-        setSlot(resume.root, paused);
-        if (!moving && !paused) setSlot(ask.root, false);
-        if (skipTip) setHidden(skipTip, ready);
-        for (const button of [get, pause.button, resume.button, cancel.button]) button.disabled = busy;
-        pause.setLabel(t("meetingPrepPause"));
-        resume.setLabel(t("meetingsModelResume"));
-        cancel.setLabel(t("meetingsModelCancel"));
-      },
-      ready: () => models().length > 0 && models().every(([, model]) => model.status === "ready"),
-      missing: () => models().filter(([, model]) => model.status !== "ready").reduce((sum, [, model]) => sum + model.bytes - model.done, 0),
-      moving: () => models().some(([, model]) => model.status === "downloading"),
-    };
-  }
-  const speech = modelRow("audio-lines", "meetingPrepSpeech", () => host.speechModels(), "meetingPrepSpeechNote");
-  const voices = modelRow("users", "meetingPrepVoices", () => ["voices"], "meetingPrepVoicesNote");
-  const screenModel = modelRow("monitor", "meetingPrepScreenModels", () => ["screens"], "meetingPrepScreensModelNote", () => {
-    screens.input.checked = false;
-    render();
-  });
-  const download = actionButton({ label: bind(h("span"), "meetingPrepDownloadAll"), icon: "download" });
-  const modelMessage = h("span");
-  const modelNotice = notice({ icon: "info", text: modelMessage, action: download, class: "meeting-prep-notice" });
+  // What a recording still waits for: its jobs, how far, and one way to start, pause or resume them.
+  const waitTitle = h("strong");
+  const waitFigure = h("span", { class: "meetings-status-figure" });
+  const waitNote = h("span", { class: "setting-note" });
+  const waitBar = progressBar({ class: "meetings-status-bar" });
+  const prepare = actionButton({ icon: "download", label: bind(h("span"), "statusPrepare"), class: "meetings-fade" });
+  const pause = iconButton({ icon: "pause", label: t("setupPauseAll") });
+  const resume = iconButton({ icon: "play", label: t("setupResumeAll") });
+  for (const control of [pause.root, resume.root]) control.classList.add("meetings-fade");
+  const waiting = h("div", { class: "meeting-prep-wait" },
+    h("span", { class: "meetings-status-text" }, h("span", { class: "meetings-status-line" }, waitTitle, waitFigure), waitBar.root, waitNote),
+    h("span", { class: "meetings-stack" }, prepare, pause.root, resume.root));
   const withoutScreens = bind(h("p", { class: "setting-note meeting-prep-status" }), "meetingPrepWithoutScreens");
-  const test = actionButton({ label: bind(h("span"), "meetingPrepTest"), icon: "mic" });
-  const notes = actionButton({ label: bind(h("span"), "meetingPrepNotes"), icon: "notebook-pen" });
-  const configure = actionButton({ label: bind(h("span"), "meetingPrepConfigure"), icon: "sliders-horizontal" });
-  const start = actionButton({ label: bind(h("span"), "meetingsRecord"), icon: "circle-dot", tone: "primary" });
-  configure.addEventListener("click", () => host.configure(configure));
 
+  const notes = textLink({ label: bind(h("span"), "meetingPrepNotesOnly") });
+  const test = textLink({ label: bind(h("span"), "meetingPrepTest") });
+  const start = actionButton({ label: bind(h("span"), "meetingsRecord"), icon: "circle-dot", tone: "primary" });
   const status = h("p", { class: "setting-note meeting-prep-status", role: "status" });
-  const panel = h("div", { class: "meeting-paper meeting-prep" }, title, intro,
-    h("section", { class: "meeting-page-section" }, bind(h("h3"), "meetingPrepCapture"), sourceRow, screensRow, namesRow),
-    h("section", { class: "meeting-page-section" }, bind(h("h3"), "meetingPrepChecks"), microphone.row, speech.row, voices.row, screenModel.row),
-    modelNotice, withoutScreens, status,
-    h("div", { class: "meeting-paper-actions" }, notes, h("span", { class: "meeting-paper-spacer" }), configure, test, start));
-  const root = h("div", { class: "meeting-paper-scroll", "aria-label": t("meetingPrepTitle") }, panel);
-  bind(root, "meetingPrepTitle", "aria-label");
+  const panel = h("div", { class: "meeting-paper meeting-prep" }, title, list, searching, optionsBox, microphone, waiting, withoutScreens, status,
+    h("div", { class: "meeting-paper-actions" }, notes, test, h("span", { class: "meeting-paper-spacer" }), start));
+  const root = h("div", { class: "meeting-paper-scroll" }, panel);
+  bind(root, "meetingPrepWhich", "aria-label");
 
   function run(action: () => Promise<void>): void {
     if (busy) return;
@@ -209,91 +96,93 @@ export function mountPreparation(host: Host) {
       render();
     });
   }
-
+  const send = (kinds: Need["kind"][], act: (kind: Need["kind"]) => Promise<void>) => run(async () => {
+    await Promise.all(kinds.map(act));
+    await host.refresh();
+  });
+  const essentials = () => host.needs().filter(need => need.essential);
+  const kindsWith = (...statuses: string[]) => essentials().filter(need => statuses.includes(need.model.status)).map(need => need.kind);
+  prepare.addEventListener("click", () => send(kindsWith("missing", "paused"), desktop.downloadMeetingModel));
+  pause.button.addEventListener("click", () => send(kindsWith("downloading"), desktop.pauseMeetingModel));
+  resume.button.addEventListener("click", () => send(kindsWith("paused"), desktop.downloadMeetingModel));
   allow.addEventListener("click", () => run(async () => {
     await desktop.askMeetingMicrophone();
     await host.refresh();
-    if (host.state()?.microphone === "allowed") start.focus({ preventScroll: true });
   }));
   microphoneSettings.addEventListener("click", () => run(() => desktop.openMeetingPrivacySettings("microphone")));
   test.addEventListener("click", () => run(() => host.test(test)));
   notes.addEventListener("click", () => run(() => host.notes(notes)));
-  download.addEventListener("click", () => run(async () => {
-    const models = host.state()?.models;
-    if (!models) return;
-    const missing = requiredKinds()
-      .filter(kind => models[kind].status === "missing" || models[kind].status === "paused");
-    await Promise.all(missing.map(kind => desktop.downloadMeetingModel(kind)));
-    await host.refresh();
-  }));
-  // Shared screens wait for their model only: without it this meeting records with no pictures, and says so.
   start.addEventListener("click", () => run(async () => {
-    const pictures = screens.input.checked && screenModel.ready();
-    await host.start(selected, windowAvailable() ? { screens: pictures, names: names.input.checked } : null, start);
+    const screensReady = host.state()?.models.screens.status === "ready";
+    await host.start(selected, windowAvailable() ? { screens: screens.input.checked && screensReady, names: names.input.checked } : null, start);
   }));
 
-  function showSources(): void {
-    source.replaceChildren(
-      ...(!selected ? [h("option", { value: "", disabled: true }, t(loading ? "meetingPrepChecking" : "meetingPrepChooseSource"))] : []),
-      ...sources.map(({ key, name }) => h("option", { value: key }, fill(t("meetingPrepAppSource"), { name }))),
-      h("option", { value: "microphone" }, t("meetingPrepMicSource")),
-      h("option", { value: "everything" }, t("meetingPrepAllSource")),
-    );
-    source.value = selected;
-  }
-  track(showSources, false);
-
-  /** What recording needs: the speech models and the voices (their voice detector feeds the transcription). */
-  function requiredKinds(): MeetingModelKind[] {
-    return [...host.speechModels(), "voices"];
+  /** The calls found, then this microphone alone and all the audio of the device. A press chooses one. */
+  function drawSources(): void {
+    const entries: [string, string, Message, boolean][] = [
+      ...sources.map(item => [item.key, item.name, item.browser ? "meetingPrepBrowserNote" : "meetingPrepAppNote", true] as [string, string, Message, boolean]),
+      ["microphone", t("meetingPrepMicOnly"), "meetingPrepMicNote", false],
+      ["everything", t("meetingPrepAllAudio"), "meetingPrepAllNote", false],
+    ];
+    list.replaceChildren(...entries.map(([key, name, note, call]) => {
+      const button = h("button", { type: "button", class: "meeting-prep-source", role: "radio", "aria-checked": String(key === selected), "data-call": call ? "" : undefined },
+        h("span", { class: "meeting-prep-source-dot", "aria-hidden": "true" }),
+        h("span", { class: "meeting-prep-source-words" }, h("span", { class: "meeting-prep-source-name" }, name), h("span", { class: "setting-note" }, t(note))));
+      button.addEventListener("click", () => {
+        selected = key;
+        if (!windowAvailable()) {
+          screens.input.checked = false;
+          names.input.checked = false;
+        }
+        for (const other of list.children) other.setAttribute("aria-checked", String(other === button));
+        render();
+      });
+      return button;
+    }));
   }
 
   function render(): void {
     const state = host.state();
     const mic = state?.microphone;
-    const models = state?.models;
-    const required = requiredKinds().map(kind => models?.[kind]);
-    const ready = required.every(model => model?.status === "ready");
-    const anyMissing = required.some(model => model?.status === "missing" || model?.status === "paused");
-    const toFetch = speech.missing() + voices.missing();
-    const needsPermission = mic === "notAsked" || mic === "denied";
+    const all = host.needs();
+    const ready = canRecord(all);
+    const open = progressOf(all.filter(need => need.essential));
+    setHidden(searching, !loading);
+    setHidden(list, loading);
 
-    function show(check: { value: HTMLElement; state: HTMLElement }, value: Message, done: boolean, percent?: number): void {
-      setText(check.value, percent === undefined ? t(value) : fill(t(value), { percent }));
-      check.state.dataset.ready = String(done);
-    }
-
-
-    setText(sourceNote, t(selected === "everything" ? "meetingPrepAllNote" : selected === "microphone" ? "meetingPrepMicNote"
-      : sources.some(item => item.key === selected && item.browser) ? "meetingPrepBrowserNote"
-      : !selected ? "meetingPrepChooseNote" : windowAvailable() ? "meetingPrepAppNote" : "meetingPrepNoWindow"));
-    show(microphone, mic === "allowed" ? "primerAllowed" : needsPermission ? "meetingPrepNeedsAccess" : "meetingPrepChecking", mic === "allowed");
-    speech.draw();
-    voices.draw();
-    screenModel.draw();
-    setHidden(screenModel.row, !screens.input.checked);
-    setText(modelMessage, fill(t("meetingPrepRequiredMissing"), { size: formatBytes(toFetch, host.language()) }));
-    setHidden(withoutScreens, !(screens.input.checked && windowAvailable() && !screenModel.ready()));
-    setHidden(allow, mic !== "notAsked");
-    setHidden(permission, mic !== "notAsked");
-    setHidden(microphoneSettings, mic !== "denied");
-    setHidden(modelNotice, !anyMissing);
-    source.disabled = loading || busy;
     const canWatch = windowAvailable();
+    setHidden(optionsBox, !canWatch);
+    setText(optionsWords, [screens.input.checked ? t("setupSlides") : "", names.input.checked ? t("meetingsVoiceNames") : ""].filter(Boolean).join(" · ") || t("meetingPrepNothingMore"));
     screens.input.disabled = busy || !canWatch;
     names.input.disabled = busy || !canWatch;
-    setHidden(namesRow, !canWatch);
-    setHidden(screensRow, !canWatch);
-    allow.disabled = busy;
-    microphoneSettings.disabled = busy;
-    download.disabled = busy;
+
+    setHidden(microphone, mic !== "notAsked" && mic !== "denied");
+    setHidden(allow, mic !== "notAsked");
+    setHidden(microphoneSettings, mic !== "denied");
+    allow.disabled = microphoneSettings.disabled = busy;
+
+    setHidden(waiting, ready || !state);
+    if (!ready) {
+      const missing = open.open;
+      setText(waitTitle, fill(t("meetingPrepWaitsFor"), { jobs: [...new Set(missing.map(need => t(need.job)))].join(t("meetingPrepAnd")) }));
+      setText(waitFigure, open.started ? `${Math.floor(100 * open.share)}%` : "");
+      setText(waitNote, `${missing.map(need => need.model.name).join(" · ")} · ${size(open.left)} · ${t("meetingPrepTurnsOn")}`);
+      waitBar.set(open.share);
+      waitBar.paused(open.paused);
+      setSlot(prepare, !open.started);
+      setSlot(pause.root, open.moving);
+      setSlot(resume.root, open.paused);
+      pause.setLabel(t("setupPauseAll"));
+      resume.setLabel(t("setupResumeAll"));
+      prepare.disabled = pause.button.disabled = resume.button.disabled = busy;
+    }
+    setHidden(withoutScreens, !(screens.input.checked && canWatch && state?.models.screens.status !== "ready"));
+
     test.disabled = busy || !ready || mic !== "allowed";
     notes.disabled = busy || !state?.supported;
     start.disabled = busy || !didLoad || !selected || !ready || mic !== "allowed" || !state?.supported;
-    setTone(notes, start.disabled ? "primary" : "secondary");
-    setTone(start, start.disabled ? "secondary" : "primary");
-    setText(status, t(busy ? "meetingPrepOpening" : loading ? "meetingPrepChecking" : !selected ? "meetingPrepChooseSource"
-      : !ready && !anyMissing ? "meetingPrepWaiting" : "meetingPrepEmpty"));
+    setTone(start, "primary");
+    setText(status, t(busy ? "meetingPrepOpening" : loading ? "meetingPrepChecking" : !selected ? "meetingPrepChooseSource" : "meetingPrepEmpty"));
   }
 
   return {
@@ -306,7 +195,7 @@ export function mountPreparation(host: Host) {
       sources = [];
       screens.input.checked = false;
       names.input.checked = false;
-      showSources();
+      options.set(false);
       render();
       try {
         const [found] = await Promise.all([host.sources(), host.refresh()]);
@@ -322,11 +211,11 @@ export function mountPreparation(host: Host) {
       } finally {
         if (open === generation) {
           loading = false;
-          showSources();
+          drawSources();
           render();
         }
       }
     },
-    retranslate(): void { retranslate(); render(); },
+    retranslate(): void { retranslate(); drawSources(); render(); },
   };
 }
