@@ -1392,6 +1392,9 @@ export function mountMeetings(host: Host) {
     attributes: { "aria-controls": settingsPanel.id },
   });
   const { button: gear, root: gearTip } = gearIcon;
+  // The guided setup is one press away from the library, beside the settings it changes; inside Settings it sits by the tabs.
+  const setupIcon = iconButton({ icon: "wand-sparkles", label: t("setupOpen"), onClick: () => setup.open(setupIcon.button) });
+  renders.push(() => { setupIcon.button.disabled = !enabled; });
   const help = heading.querySelector<HTMLElement>(".module-help")!;
   const backIcon = iconButton({ icon: "chevron-left", label: t("meetingsSettingsBack"), attributes: { tabindex: "-1" } });
   const { button: backButton, root: back } = backIcon;
@@ -1402,8 +1405,8 @@ export function mountMeetings(host: Host) {
   // every tool's are under its title. The header itself sits in the title bar.
   const controls = header.querySelector<HTMLElement>(".tool-pills")!;
   library.root.querySelector(".lib-heading")!.append(controls);
-  actions.append(gearTip);
-  track(() => gearIcon.setLabel(t("meetingsSettingsOpen")));
+  actions.append(setupIcon.root, gearTip);
+  track(() => { gearIcon.setLabel(t("meetingsSettingsOpen")); setupIcon.setLabel(t("setupOpen")); });
 
   /** While a recording shows, the title is the meeting's and the line under it says what it listens to; the capsule sits on the title line. */
   let liveWords: { title: string; source: string } | null = null;
@@ -1443,6 +1446,7 @@ export function mountMeetings(host: Host) {
     fadeThrough(header, () => {
       hideNow(help, !libraryTools);
       hideNow(gearTip, !libraryTools || host.remote);
+      hideNow(setupIcon.root, !libraryTools || host.remote);
       hideNow(controls, !libraryTools);
       hideNow(back, !canGoBack);
       backButton.tabIndex = canGoBack ? 0 : -1;
