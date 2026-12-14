@@ -654,7 +654,7 @@ main > [data-module-view="meetings"][data-view-wide] {
 .confirm-text > .lucide { flex: none; width: 15px; height: 15px; margin-block-start: 1px; color: var(--warning); }
 .confirm-inline[data-tone="primary"] .confirm-text > .lucide { color: var(--accent-em); }
 .confirm-question { flex: 1; min-width: 0; margin: 0; color: var(--text); font-size: var(--text-s); line-height: 1.35; white-space: normal; }
-.confirm-answers { display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto; }
+.confirm-answers { display: flex; flex: none; align-items: center; gap: var(--space-s); margin-inline-start: auto; }
 .confirm-answers > .confirm-yes { height: 28px; padding-inline: 11px; font-size: 13px; }
 .confirm-inline[data-tone="danger"] .confirm-yes { background: var(--warning); color: var(--accent-ink); }
 .confirm-inline[data-tone="danger"] .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--warning) 86%, var(--text)); }
