@@ -187,6 +187,6 @@ export function spotlight(...targets: HTMLElement[]): void {
     target.removeAttribute("data-spotlight");
     void target.offsetWidth;
     target.setAttribute("data-spotlight", "");
-    window.setTimeout(() => target.removeAttribute("data-spotlight"), 2200);
+    window.setTimeout(() => target.removeAttribute("data-spotlight"), 2400);
   }
 }

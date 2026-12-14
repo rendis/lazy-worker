@@ -3073,9 +3073,11 @@ main > [data-module-view="meetings"][data-view-wide] {
 .choice-card-foot:empty { display: none; }
 
 /* What a link opened lights for a moment, so the eye finds it (`spotlight` in motion.ts). */
-[data-spotlight] { border-radius: var(--radius-m); animation: spotlight 2.2s ease-out; }
+[data-spotlight] { border-radius: var(--radius-m); animation: spotlight 2.4s ease-in-out; }
+/* It comes on softly, holds, and goes, so the light never cuts in. */
 @keyframes spotlight {
-  0%, 35% { background-color: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+  0% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
+  22%, 52% { background-color: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
   100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
