@@ -960,6 +960,10 @@ Measured (M2 Max, real helpers, synthetic 1600x900 Teams-like window, p6 slide):
 - YuNet: 77-120 ms per picture (first 650 ms with load); resident 64-71 MB. Slide cut and the whole window: top score 0.08 (< 0.3 bar). Clay figure (cartoon face): 0.56, so it trips the gate. OpenCV 4.x on the same figure gave 0.31 at native size, so this pipeline is at least as sensitive.
 - Tests: helper units (vision.rs 4, faces.rs 4), wire 2 new, adapter 2 new, core 1 new; ignored real test `real_tests` in platform/macos/meeting_screen.rs (skips when models are not cached). cargo test 1023+ ok, npm run build, check:platform, test:capture ok.
 
+Qwen3-VL 2B against 4B (2026-12-14, `screen_model_benchmark` in `platform/macos/meeting_screen.rs`, ignored; `LW_SCREEN_MODEL=2b|4b`, `LW_SCREEN_SLIDES=<folder of .png>`): 19 synthetic windows (two slides and seven screenshots of the repo, each in a Teams-like and a Zoom-like layout, and one window of people only), official `Qwen/Qwen3-VL-2B-Instruct-GGUF` at commit 52d6c8ff (Q4_K_M 1.11 GB + Q8_0 projector 0.45 GB).
+- 4B: 14 of 19 right, box overlap 0.82 mean, 2.8 s a window, 3.83 GB resident, an answer every time.
+- 2B: 6 of 19 right, 1.3 s a window, 2.36 GB resident, no valid answer on 4 windows, and it called the window of people only shared content and gave it a box. The 2B is not good enough: the 4B stays.
+
 Device checks owed
 - No real human face image exists in the repo or on this Mac: run the gate on a real face (a photo in a slide, a Teams share with a video) to confirm YuNet scores a real face >= 0.3. Also try a real Teams/Zoom/Meet share (the frame is the real window, not a drawing).
 - Qwen box tightness on real windows (it boxed the slide, 0.85 overlap with a loose truth).
