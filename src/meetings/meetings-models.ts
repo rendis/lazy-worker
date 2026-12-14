@@ -3,7 +3,7 @@ import { collapse, fill, h, note, setText } from "../ui/dom";
 import { actionButton, confirmInline, iconButton, infoTip, progressBar, settingRow } from "../ui/ui";
 import { formatBytes } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
-import { setHidden, swap } from "../ui/motion";
+import { setHidden } from "../ui/motion";
 import { speechModels } from "../bridge/meeting-asr";
 
 /**
@@ -151,16 +151,18 @@ export function mountModels(host: ModelsHost) {
     // Cancel stops the download and deletes what came: it asks in the row first, in place of the controls.
     const cancelIcon = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
       setText(askWords, fill(t("meetingsModelCancelAsk"), { size: size(host.models()?.[kind].done ?? 0) }));
-      swap([ask.root], [controls]);
+      setSlot(ask.root, true);
       ask.no.focus();
     } });
+    // The question fades in over the row, at its end, so the row keeps its height and its controls stay where they are.
     const askWords = h("span");
     const yesWords = h("span");
     const ask = confirmInline({
-      question: askWords, yes: yesWords, yesIcon: "circle-x", hidden: true,
-      onYes: () => { swap([controls], [ask.root]); send(kind, () => desktop.cancelMeetingModel(kind)); },
-      onNo: () => swap([controls], [ask.root]),
+      question: askWords, yes: yesWords, yesIcon: "circle-x", class: "meetings-row-ask meetings-fade",
+      onYes: () => { setSlot(ask.root, false); send(kind, () => desktop.cancelMeetingModel(kind)); },
+      onNo: () => setSlot(ask.root, false),
     });
+    setSlot(ask.root, false);
     const controls = h("span", { class: "meetings-end" }, h("span", { class: "meetings-progress" }, bar.root, percentText), pauseIcon.root, resumeIcon.root, cancelIcon.root);
     const line = settingRow({
       icon: glyph ?? "audio-lines", label: name, note: sub, class: "meetings-row meetings-models-now-line",
@@ -173,6 +175,7 @@ export function mountModels(host: ModelsHost) {
         const model = host.models()?.[kind];
         const moving = model?.status === "downloading" || model?.status === "paused";
         box.set(Boolean(moving));
+        if (!moving) setSlot(ask.root, false);
         if (!model || !moving) return;
         setText(name, t(job ?? (engine === "cohereNano" ? "asrNano" : "asrWhisper")));
         setText(sub, fill(t(model.status === "paused" ? "meetingsModelNowPaused" : "meetingsModelNowRunning"), { model: model.name, size: size(model.bytes) }));
