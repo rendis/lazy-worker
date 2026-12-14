@@ -5,7 +5,7 @@ import {
   FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Languages, Laptop, LaptopMinimal,
   Layers, LayoutGrid, Link, List, ListChecks, ListPlus, ListX, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
   PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Puzzle, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
-  SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Users, Volume2, X, Zap,
+  SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Users, Volume2, WandSparkles, MessageCircle, X, Zap,
   createIcons,
 } from "lucide";
 
@@ -19,7 +19,7 @@ export function renderIcons(): void {
       LaptopMinimal, Layers, LayoutGrid, Link, List, ListChecks, ListPlus, ListX, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon,
       MousePointer2, Network, PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Puzzle, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
       Shield, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus,
-      UserRound, Users, Volume2, X, Zap,
+      UserRound, Users, Volume2, WandSparkles, MessageCircle, X, Zap,
     },
     attrs: { "aria-hidden": "true", "stroke-width": 1.75 },
   });
