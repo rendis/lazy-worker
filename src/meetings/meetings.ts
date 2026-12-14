@@ -1082,6 +1082,8 @@ export function mountMeetings(host: Host) {
     start: startRecording,
     notes: startNotes,
     test: async from => { await myVoice.open(from, "test"); },
+    configure: () => { showEngines("transcription"); openSettings(true); },
+    language: () => host.language(),
     fail: host.fail,
   });
   renders.push(prep.render);
