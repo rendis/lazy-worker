@@ -155,7 +155,7 @@ export function mountMeetingDocument(host: Host) {
 
   const backText = h("span");
   const crumb = h("span", { class: "doc-crumb-title" });
-  const back = h("button", { type: "button", class: "doc-back" }, icon("audio-lines"), backText);
+  const back = h("button", { type: "button", class: "doc-back" }, icon("chevron-left"), backText);
   back.addEventListener("click", host.back);
   const splitControl = iconButton({ icon: "panel-right", label: t("docSplitTranscript"), attributes: { "aria-pressed": "false" } });
   const transcriptToggle = splitControl.button;
