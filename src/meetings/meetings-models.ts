@@ -1,5 +1,5 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "../bridge/desktop";
-import { fill, h, note, setText } from "../ui/dom";
+import { collapse, fill, h, note, setText } from "../ui/dom";
 import { actionButton, iconButton, infoTip, progressBar, settingRow } from "../ui/ui";
 import { formatBytes } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
@@ -137,6 +137,44 @@ export function mountModels(host: ModelsHost) {
   } });
   for (const button of [pauseAll, resumeAll]) button.classList.add("meetings-slot");
   panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: h("span", { class: "meetings-end" }, downloadNeeded, pauseAll, resumeAll) }));
+
+  // What downloads now, each with its own progress and its pause or resume, under the total: the notice of the library
+  // leads here, so every running download shows where its model sits in the other sections too.
+  const nowList = h("div", { class: "meetings-models-now" });
+  const nowLines = host.only ? [] : kinds.map(({ kind, engine, glyph, job }) => {
+    const name = h("span", { class: "setting-label" });
+    const sub = h("span", { class: "setting-note" });
+    const bar = progressBar();
+    const percentText = h("span", { class: "meetings-percent" });
+    const pauseIcon = iconButton({ icon: "pause", label: t("meetingsModelPause"), onClick: () => send(kind, () => desktop.pauseMeetingModel(kind)) });
+    const resumeIcon = iconButton({ icon: "play", label: t("meetingsModelResume"), onClick: () => send(kind, () => desktop.downloadMeetingModel(kind)) });
+    const line = settingRow({
+      icon: glyph ?? "audio-lines", label: name, note: sub, class: "meetings-row meetings-models-now-line",
+      control: h("span", { class: "meetings-end" }, h("span", { class: "meetings-progress" }, bar.root, percentText), pauseIcon.root, resumeIcon.root),
+    });
+    const box = collapse(line);
+    nowList.append(box.root);
+    return {
+      render(): void {
+        const model = host.models()?.[kind];
+        const moving = model?.status === "downloading" || model?.status === "paused";
+        box.set(Boolean(moving));
+        if (!model || !moving) return;
+        setText(name, t(job ?? (engine === "cohereNano" ? "asrNano" : "asrWhisper")));
+        setText(sub, fill(t(model.status === "paused" ? "meetingsModelNowPaused" : "meetingsModelNowRunning"), { model: model.name, size: size(model.bytes) }));
+        const share = model.done / Math.max(1, model.bytes);
+        bar.set(share);
+        bar.paused(model.status === "paused");
+        setText(percentText, `${Math.floor(100 * share)}%`);
+        pauseIcon.setLabel(t("meetingsModelPause"));
+        resumeIcon.setLabel(t("meetingsModelResume"));
+        setHidden(pauseIcon.root, model.status !== "downloading");
+        setHidden(resumeIcon.root, model.status !== "paused");
+        for (const control of [pauseIcon.button, resumeIcon.button]) control.disabled = !host.enabled() || waiting.has(kind);
+      },
+    };
+  });
+  panel.append(nowList);
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
   const items = new Map<MeetingModelKind, HTMLElement>();
@@ -303,15 +341,18 @@ export function mountModels(host: ModelsHost) {
         : need > 0 ? fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(need) }) : fill(t("meetingsModelsTotalReady"), { total: size(sum(false)) }));
       setText(downloadNeeded.querySelector("span")!, fill(t("meetingsDownloadNeededSize"), { size: size(need) }));
       const missing = kinds.some(({ kind }) => isNeeded(kind) && models[kind].status === "missing");
-      setSlot(downloadNeeded, missing);
+      // While something downloads, its place pauses everything; once all is paused it resumes; else it downloads what is missing.
       const downloading = withStatus("downloading").length > 0;
-      setSlot(pauseAll, !missing && downloading);
-      setSlot(resumeAll, !missing && !downloading && withStatus("paused").length > 0);
+      const paused = !downloading && withStatus("paused").length > 0;
+      setSlot(downloadNeeded, missing && !downloading && !paused);
+      setSlot(pauseAll, downloading);
+      setSlot(resumeAll, paused);
       setText(pauseAll.querySelector("span")!, t("meetingsPauseAll"));
       setText(resumeAll.querySelector("span")!, t("meetingsResumeAll"));
       for (const button of [downloadNeeded, pauseAll, resumeAll]) button.disabled = !host.enabled();
     }
     for (const row of rows) row.render();
+    for (const line of nowLines) line.render();
     host.refreshIcons();
   }
 

@@ -103,7 +103,9 @@ export function mountSetup(host: Host) {
     if (list.every(model => model.status === "ready")) return { ready: true, text: t("meetingPrepReady"), missing: 0 };
     const bytes = list.reduce((sum, model) => sum + model.bytes, 0);
     const done = list.reduce((sum, model) => sum + (model.status === "ready" ? model.bytes : model.done), 0);
-    if (list.some(model => model.status === "downloading")) return { ready: false, text: fill(t("meetingPrepProgress"), { percent: Math.floor(100 * done / Math.max(1, bytes)) }), missing: bytes - done };
+    const percent = Math.floor(100 * done / Math.max(1, bytes));
+    if (list.some(model => model.status === "downloading")) return { ready: false, text: fill(t("meetingPrepProgress"), { percent }), missing: bytes - done };
+    if (list.some(model => model.status === "paused")) return { ready: false, text: fill(t("meetingPrepPaused"), { percent }), missing: bytes - done };
     return { ready: false, text: fill(t("setupDownloadSize"), { size: size(bytes - done) }), missing: bytes - done };
   }
 
@@ -114,6 +116,37 @@ export function mountSetup(host: Host) {
     const words = h("span");
     const root = h("span", { class: "meetings-setup-state" }, mark, words);
     return { root, set(state: { ready: boolean; text: string }): void { setText(words, state.text); setHidden(mark, !state.ready); root.dataset.ready = String(state.ready); } };
+  }
+
+  /**
+   * The download of some models in its place: its state in words, Pause while it runs, and Download (or Resume once
+   * paused) while it is not here. `draw(false)` leaves only `idle`, the words of a place that does not need it now.
+   */
+  function fetcher(kinds: () => MeetingModelKind[]) {
+    const state = stateLine();
+    const pause = iconButton({ icon: "pause", label: t("meetingPrepPause") });
+    const getWords = h("span");
+    const get = actionButton({ icon: "download", label: getWords });
+    const status = () => kinds().map(kind => [kind, models()?.[kind].status] as const);
+    pause.button.addEventListener("click", () => void Promise.all(status().filter(([, value]) => value === "downloading").map(([kind]) => desktop.pauseMeetingModel(kind)))
+      .then(() => host.refresh()).catch(host.fail));
+    get.addEventListener("click", () => void Promise.all(status().filter(([, value]) => value === "missing" || value === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)))
+      .then(() => host.refresh()).catch(host.fail));
+    const root = h("span", { class: "meetings-setup-fetch" }, state.root, pause.root, get);
+    return {
+      root,
+      draw(active: boolean, idle = ""): void {
+        const now = status().map(([, value]) => value);
+        const moving = now.includes("downloading");
+        const words = modelWords(kinds());
+        state.set(!active ? { ready: false, text: idle } : words.ready || moving || now.includes("paused") ? words : { ready: false, text: idle });
+        pause.setLabel(t("meetingPrepPause"));
+        setHidden(pause.root, !active || !moving);
+        setText(getWords, t(now.includes("paused") ? "meetingPrepResume" : "meetingsDownload"));
+        get.querySelector("[data-lucide], svg")?.setAttribute("data-lucide", now.includes("paused") ? "play" : "download");
+        setHidden(get, !active || words.ready || moving || !now.length);
+      },
+    };
   }
 
   /** A tag of a card whose words come from a key. */
@@ -145,7 +178,7 @@ export function mountSetup(host: Host) {
     ["whisper", "audio-lines", "asrWhisper", "setupWhisperNote", "setupWhisperPoint"],
     ["cohereNano", "zap", "asrNano", "setupNanoNote", "setupNanoPoint"],
   ] as const).map(([value, glyph, title, note, point]) => {
-    const state = stateLine();
+    const state = fetcher(() => speechModels({ ...settings(), transcriptionEngine: value }));
     const card = choiceCard({
       icon: glyph, title: bind(h("span"), title), note: bind(h("span"), note),
       tags: [tag("setupTagPrivate", "shield-check", "good"), tag(point, value === "whisper" ? "check" : "zap")], foot: state.root,
@@ -169,7 +202,7 @@ export function mountSetup(host: Host) {
     tags: [tag("setupTagInternet", "globe"), tag("setupTagText", "file-text")], foot: h("span", { class: "meetings-setup-foot-row" }, planState.root, planSignIn),
   });
   planCard.root.addEventListener("click", () => host.useEngine({ kind: "plan", plan: "chatgpt" }, planCard.root));
-  const localState = stateLine();
+  const localState = fetcher(() => ["local"]);
   const localSize = { label: h("span"), icon: "download", tone: "download" as const };
   const localCard = choiceCard({
     icon: "hard-drive", title: bind(h("span"), "setupLocalTitle"), note: bind(h("span"), "setupLocalNote"),
@@ -198,12 +231,10 @@ export function mountSetup(host: Host) {
     const label = bind(h("span", { class: "setting-label" }), title);
     const control = switchControl({ attributes: { "aria-label": t(title) } });
     control.input.addEventListener("change", () => write(control.input.checked));
-    const state = stateLine();
     // On with its model missing, the row offers the download itself, as Search does: its size alone read as a state.
-    const get = actionButton({ icon: "download", label: bind(h("span"), "meetingsDownload") });
-    get.addEventListener("click", () => void Promise.all(kinds.map(kind => desktop.downloadMeetingModel(kind))).then(() => host.refresh()).catch(host.fail));
+    const fetch = fetcher(() => kinds);
     const noteWords = h("span", { class: "setting-note" });
-    const root = settingRow({ icon: glyph, label, note: noteWords, control: h("span", { class: "meetings-end" }, state.root, get, control.root), class: "meetings-row meetings-setup-row" });
+    const root = settingRow({ icon: glyph, label, note: noteWords, control: h("span", { class: "meetings-end" }, fetch.root, control.root), class: "meetings-row meetings-setup-row" });
     return {
       root,
       draw(): void {
@@ -211,10 +242,7 @@ export function mountSetup(host: Host) {
         control.input.checked = on;
         control.input.disabled = !host.enabled();
         setText(noteWords, kinds.length ? fill(t(note), { size: size(kinds.reduce((sum, kind) => sum + (models()?.[kind].bytes ?? 0), 0)) }) : t(note));
-        const model = modelWords(kinds);
-        const waiting = kinds.length > 0 && on && !model.ready && !kinds.some(kind => models()?.[kind].status === "downloading");
-        state.set(kinds.length && on && !waiting ? model : { ready: false, text: "" });
-        setHidden(get, !waiting);
+        fetch.draw(kinds.length > 0 && on);
       },
     };
   }
@@ -225,13 +253,11 @@ export function mountSetup(host: Host) {
       proposeNames => host.change(current => ({ ...current, proposeNames, firstUseDone: true })), []),
   ];
   // Search by meaning has no setting: its model is the switch, downloaded when it is wanted.
-  const searchState = stateLine();
-  const searchGet = actionButton({ icon: "download", label: bind(h("span"), "meetingsDownload") });
-  searchGet.addEventListener("click", () => void desktop.downloadMeetingModel("embedding").then(() => host.refresh()).catch(host.fail));
+  const searchFetch = fetcher(() => ["embedding"]);
   const searchNote = h("span", { class: "setting-note" });
   const searchRow = settingRow({
     icon: "search", label: bind(h("span"), "setupSearch"), note: searchNote,
-    control: h("span", { class: "meetings-end" }, searchState.root, searchGet), class: "meetings-row meetings-setup-row",
+    control: h("span", { class: "meetings-end" }, searchFetch.root), class: "meetings-row meetings-setup-row",
   });
   const extrasPage = h("div", { class: "meetings-setup-page" }, h("div", { class: "meetings-rows" }, ...extras.map(extra => extra.root), searchRow));
 
@@ -252,8 +278,11 @@ export function mountSetup(host: Host) {
     const status = models()?.[kind].status;
     return status === "missing" || status === "paused";
   }).map(kind => desktop.downloadMeetingModel(kind))).then(() => host.refresh()).catch(host.fail));
+  const pauseAll = actionButton({ icon: "pause", label: bind(h("span"), "setupPauseAll") });
+  pauseAll.addEventListener("click", () => void Promise.all(needed().filter(kind => models()?.[kind].status === "downloading")
+    .map(kind => desktop.pauseMeetingModel(kind))).then(() => host.refresh()).catch(host.fail));
   const totalGlyph = h("span", { class: "meetings-setup-total-icon" }, icon("download"));
-  const total = h("div", { class: "meetings-setup-total" }, totalGlyph, h("span", { class: "meetings-setup-total-text" }, totalTitle, totalNote), totalBar.root, getAll);
+  const total = h("div", { class: "meetings-setup-total" }, totalGlyph, h("span", { class: "meetings-setup-total-text" }, totalTitle, totalNote), totalBar.root, getAll, pauseAll);
   const donePage = h("div", { class: "meetings-setup-page" },
     h("div", { class: "meetings-rows" }, review.speech.root, review.summary.root, review.screens.root, review.search.root), total);
 
@@ -336,9 +365,11 @@ export function mountSetup(host: Host) {
 
     const recording = Boolean(state?.recording);
     for (const { value, card, state: line } of speechCards) {
-      card.select((chosen.transcriptionEngine ?? "whisper") === value);
+      const chosenHere = (chosen.transcriptionEngine ?? "whisper") === value;
+      card.select(chosenHere);
       card.root.setAttribute("aria-disabled", String(recording || !host.enabled()));
-      line.set(modelWords(speechModels({ ...chosen, transcriptionEngine: value })));
+      const words = modelWords(speechModels({ ...chosen, transcriptionEngine: value }));
+      line.draw(chosenHere, words.ready ? t("meetingPrepReady") : fill(t("setupDownloadSize"), { size: size(words.missing) }));
     }
     setHidden(busyNote, !recording);
 
@@ -351,7 +382,7 @@ export function mountSetup(host: Host) {
     localCard.select(engine.kind === "local");
     const local = modelWords(["local"]);
     setText(localSize.label, size(models()?.local.bytes ?? 0));
-    localState.set(local.ready ? local : { ready: false, text: local.missing && models()?.local.status === "downloading" ? local.text : t("setupLocalSlower") });
+    localState.draw(engine.kind === "local", t("setupLocalSlower"));
     providerCard.select(engine.kind === "provider");
     const usable = host.servers().filter(host.usable);
     if (serverMenu.options.length !== usable.length || usable.some((server, index) => serverMenu.options[index]?.value !== server.id)) {
@@ -363,10 +394,9 @@ export function mountSetup(host: Host) {
 
     for (const extra of extras) extra.draw();
     const embedding = modelWords(["embedding"]);
-    const searching = embedding.ready || models()?.embedding.status === "downloading";
-    searchState.set(searching ? embedding : { ready: false, text: "" });
+    const searching = embedding.ready || models()?.embedding.status === "downloading" || models()?.embedding.status === "paused";
+    searchFetch.draw(true);
     setText(searchNote, fill(t("setupSearchNote"), { size: size(models()?.embedding.bytes ?? 0) }));
-    setHidden(searchGet, searching);
 
     // The review names each model of what is chosen, and what it still needs.
     setText(review.speech.label, `${t("setupStepTranscription")} · ${t(chosen.transcriptionEngine === "cohereNano" ? "asrNano" : "asrWhisper")}`);
@@ -391,6 +421,8 @@ export function mountSetup(host: Host) {
     totalBar.set(all ? 1 - left / all : 1);
     setHidden(totalBar.root, left === 0 || !moving);
     setHidden(getAll, left === 0 || moving);
+    setHidden(pauseAll, left === 0 || !moving);
+    setText(getAllWords, t(missing.some(model => model!.status === "paused") ? "setupResumeAll" : "setupDownloadAllShort"));
     host.refreshIcons();
   }
 
