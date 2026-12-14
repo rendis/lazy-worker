@@ -15,7 +15,7 @@ import { mountModels, percent, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden } from "../ui/motion";
+import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 import { actionButton, emptyState, iconButton, infoTip, notice, progressBar, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
@@ -1510,6 +1510,8 @@ export function mountMeetings(host: Host) {
     const bar = progressBar();
     const open = iconButton({ icon: "arrow-right", label: t("meetingsDownloadsOpen"), onClick: () => {
       showEngines();
+      // Once the section has opened, the eye goes to the downloads themselves.
+      window.setTimeout(() => spotlight(...modelsPanel.downloads()), durations.move + durations.fadeIn + 60);
     } });
     const line = notice({ class: "meetings-downloading", icon: "download", text: h("span", { class: "meetings-downloading-text" }, h("span", { class: "meetings-downloading-line" }, words, figure), bar.root), action: open.root });
     const box = collapse(line);

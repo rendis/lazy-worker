@@ -174,3 +174,19 @@ export function hideNow(node: HTMLElement, hide: boolean): void {
   hiddenTarget.set(node, hide);
   node.hidden = hide;
 }
+
+/**
+ * Leads the eye to what a link opened: scrolls it into view inside its pane, then lights it with a tint that fades
+ * (`[data-spotlight]` in style.css). Reduced motion only scrolls, at once, and keeps a still tint for the same time.
+ */
+export function spotlight(...targets: HTMLElement[]): void {
+  const shown = targets.filter(target => target.isConnected && target.getClientRects().length > 0);
+  if (!shown.length) return;
+  shown[0].scrollIntoView({ block: "nearest", behavior: reducedMotion.matches ? "auto" : "smooth" });
+  for (const target of shown) {
+    target.removeAttribute("data-spotlight");
+    void target.offsetWidth;
+    target.setAttribute("data-spotlight", "");
+    window.setTimeout(() => target.removeAttribute("data-spotlight"), 2200);
+  }
+}

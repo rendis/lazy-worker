@@ -3,7 +3,7 @@ import { type RemoteLogEntry, type Controller, type SavedAction, type DevicesOve
 import { formatBytes } from "../bridge/files";
 import { type Message, messages } from "../i18n/messages";
 import { h, icon, note, collapse, setAttribute, fill, setText } from "../ui/dom";
-import { reducedMotion, fadeText, only, setHidden, enterNode } from "../ui/motion";
+import { fadeText, only, setHidden, enterNode, spotlight } from "../ui/motion";
 import { infoTip, actionButton, tip, settingRow as settingRowOf, notice } from "../ui/ui";
 import { formatCountdown, formatMoment } from "../ui/time";
 import type { DevicesContext } from "./device-context";
@@ -163,7 +163,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     ctx.revealAccess = () => {
       tabs.select("access", true);
       window.setTimeout(() => {
-        enable.scrollIntoView({ block: "nearest", behavior: reducedMotion.matches ? "auto" : "smooth" });
+        spotlight(enable.closest<HTMLElement>(".setting-row, .settings-row, .notice-wash") ?? enable);
         enable.focus({ preventScroll: true });
       }, 320);
     };

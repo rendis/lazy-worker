@@ -1,9 +1,9 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "../bridge/desktop";
 import { collapse, fill, h, note, setText } from "../ui/dom";
-import { actionButton, iconButton, infoTip, progressBar, settingRow } from "../ui/ui";
+import { actionButton, confirmInline, iconButton, infoTip, progressBar, settingRow } from "../ui/ui";
 import { formatBytes } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
-import { setHidden } from "../ui/motion";
+import { setHidden, swap } from "../ui/motion";
 import { speechModels } from "../bridge/meeting-asr";
 
 /**
@@ -148,9 +148,23 @@ export function mountModels(host: ModelsHost) {
     const percentText = h("span", { class: "meetings-percent" });
     const pauseIcon = iconButton({ icon: "pause", label: t("meetingsModelPause"), onClick: () => send(kind, () => desktop.pauseMeetingModel(kind)) });
     const resumeIcon = iconButton({ icon: "play", label: t("meetingsModelResume"), onClick: () => send(kind, () => desktop.downloadMeetingModel(kind)) });
+    // Cancel stops the download and deletes what came: it asks in the row first, in place of the controls.
+    const cancelIcon = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
+      setText(askWords, fill(t("meetingsModelCancelAsk"), { size: size(host.models()?.[kind].done ?? 0) }));
+      swap([ask.root], [controls]);
+      ask.no.focus();
+    } });
+    const askWords = h("span");
+    const yesWords = h("span");
+    const ask = confirmInline({
+      question: askWords, yes: yesWords, yesIcon: "circle-x", hidden: true,
+      onYes: () => { swap([controls], [ask.root]); send(kind, () => desktop.cancelMeetingModel(kind)); },
+      onNo: () => swap([controls], [ask.root]),
+    });
+    const controls = h("span", { class: "meetings-end" }, h("span", { class: "meetings-progress" }, bar.root, percentText), pauseIcon.root, resumeIcon.root, cancelIcon.root);
     const line = settingRow({
       icon: glyph ?? "audio-lines", label: name, note: sub, class: "meetings-row meetings-models-now-line",
-      control: h("span", { class: "meetings-end" }, h("span", { class: "meetings-progress" }, bar.root, percentText), pauseIcon.root, resumeIcon.root),
+      control: h("span", { class: "meetings-end" }, controls, ask.root),
     });
     const box = collapse(line);
     nowList.append(box.root);
@@ -168,9 +182,11 @@ export function mountModels(host: ModelsHost) {
         setText(percentText, `${Math.floor(100 * share)}%`);
         pauseIcon.setLabel(t("meetingsModelPause"));
         resumeIcon.setLabel(t("meetingsModelResume"));
+        cancelIcon.setLabel(t("meetingsModelCancel"));
+        setText(yesWords, t("meetingsModelCancelYes"));
         setHidden(pauseIcon.root, model.status !== "downloading");
         setHidden(resumeIcon.root, model.status !== "paused");
-        for (const control of [pauseIcon.button, resumeIcon.button]) control.disabled = !host.enabled() || waiting.has(kind);
+        for (const control of [pauseIcon.button, resumeIcon.button, cancelIcon.button]) control.disabled = !host.enabled() || waiting.has(kind);
       },
     };
   });
@@ -360,6 +376,8 @@ export function mountModels(host: ModelsHost) {
     root: panel,
     /** The row of each model, for the place that sets its job. */
     item: (kind: MeetingModelKind) => items.get(kind)!,
+    /** The lines of what downloads now, for a link that leads to them. */
+    downloads: (): HTMLElement[] => [...nowList.querySelectorAll<HTMLElement>(".meetings-models-now-line")].filter(line => !line.closest("[inert]")),
     render,
     retranslate(): void {
       for (const row of rows) row.words();
