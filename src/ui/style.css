@@ -448,6 +448,8 @@ main {
   padding: 0 var(--content-inset);
   transition: background-color var(--theme-motion, 0s);
 }
+/* Over the glass the content pane lets the desktop through as the sidebar does, a little denser (its tint over the page's). */
+:root[data-glass] main { background: var(--panel-tint); }
 main > [data-module-view] { padding: var(--main-pad-top) 0 28px; }
 main > [data-module-view]:not([data-module-view="meetings"]) {
   width: calc(100% - 2 * (var(--page-gutter) - var(--content-inset)));

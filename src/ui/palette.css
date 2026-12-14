@@ -3,6 +3,8 @@
   --canvas-light: #f3f2ee;
   --canvas-dark: #2d3035;
   --glass-tint: rgba(235, 234, 229, var(--glass-alpha, .86));
+  /* The content pane over the glass: the panel color at the viewer's tint, so the slider reaches it too. */
+  --panel-tint: rgba(243, 242, 238, var(--glass-alpha, .86));
   --float-bar-tint: rgba(243, 242, 238, .73);
   --float-page-tint: rgba(243, 242, 238, .94);
   --float-glint: rgba(255, 255, 255, .75);
@@ -67,6 +69,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --glass-tint: rgba(39, 42, 47, var(--glass-alpha, .86));
+  --panel-tint: rgba(45, 48, 53, var(--glass-alpha, .86));
   --float-bar-tint: rgba(45, 48, 53, .77);
   --float-page-tint: rgba(45, 48, 53, .95);
   --float-glint: rgba(255, 255, 255, .16);

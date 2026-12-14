@@ -277,7 +277,7 @@
   text-align: start;
   transition: background-color var(--motion-fast) ease;
 }
-.lib-row:hover { background: var(--glass); }
+.lib-row:hover, .lib-table-line:hover > .lib-row { background: var(--glass); }
 .lib-row-text { display: grid; gap: 2px; min-width: 0; }
 .lib-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-l); font-weight: 700; }
 .lib-row-when { font-weight: 500; color: var(--secondary); }
@@ -460,3 +460,8 @@
   .lib-task-edit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lib-task-field:first-child { grid-column: 1 / -1; }
 }
+
+/* A meeting row and its More button, which shows under the pointer or the focus and while its menu is open. */
+.lib-table-line { position: relative; }
+.lib-table-line > .more-menu { position: absolute; inset-inline-end: 6px; top: 50%; translate: 0 -50%; opacity: 0; transition: opacity var(--motion-fast) ease; }
+.lib-table-line:is(:hover, :focus-within) > .more-menu, .lib-table-line > .more-menu:has([aria-expanded="true"]) { opacity: 1; }

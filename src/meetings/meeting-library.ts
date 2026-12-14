@@ -10,7 +10,7 @@ import { mountMeetingDocument, type MeetingDocumentTab } from "./meeting-documen
 import { messages, type Language, type Message } from "../i18n/messages";
 import { formatDay, formatHourMinute, formatMeetingLength, formatRecent, formatShortDay } from "../ui/time";
 import { meetingTitle } from "./meeting-live";
-import { withContextMenu, type MenuChoice } from "../ui/menus";
+import { moreMenu, withContextMenu, type MenuChoice } from "../ui/menus";
 import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, selectField, textField } from "../ui/ui";
 import { fadeThrough, hideNow, only, setHidden } from "../ui/motion";
 import { askPermission } from "../ui/permission";
@@ -1040,7 +1040,14 @@ export function mountLibrary(host: Host) {
       dragger(row, { kind: "meeting", id: item.id }, item.title);
       withContextMenu(row, { label: () => title, choices: () => meetingChoices(item), refreshIcons: host.refreshIcons, fail: host.fail });
     }
-    return row;
+    if (!editable) return row;
+    // The same choices as the secondary click, from a More button that shows on the row under the pointer or the focus,
+    // so a person who never right-clicks still finds Delete. It sits beside the row button, never inside it.
+    const more = moreMenu({
+      label: fill(t("libMeetingMore"), { meeting: title }), class: "lib-row-more",
+      choices: () => meetingChoices(item), refreshIcons: () => host.refreshIcons(), fail: error => host.fail(error),
+    });
+    return h("div", { class: "lib-table-line" }, row, more.root);
   }
 
   function meetingTable(items: MeetingItem[]): HTMLElement[] {
