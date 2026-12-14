@@ -359,6 +359,28 @@ export function iconButton(options: {
   };
 }
 
+/**
+ * One option of an exclusive choice told in full (`.choice-card`): its icon and name, a line of what it is, the facts
+ * that decide it (`points`: needs internet, its size), and a place at its foot (`foot`) for its state or its one action.
+ * The card is a radio of its group (`role="radiogroup"` on the parent), so a press anywhere on it chooses it; an action
+ * in its foot stops the press, so it never chooses by accident.
+ */
+export function choiceCard(options: { icon: string | HTMLElement; title: Label; note: Label; points?: Label[]; foot?: Child; class?: string; attributes?: Attributes }) {
+  const lead = typeof options.icon === "string" ? icon(options.icon) : options.icon;
+  const points = options.points?.length ? h("ul", { class: "choice-card-points" }, ...options.points.map(point => h("li", {}, point))) : undefined;
+  const foot = h("div", { class: "choice-card-foot" }, options.foot);
+  foot.addEventListener("click", event => { if ((event.target as HTMLElement).closest("button, select, a")) event.stopPropagation(); });
+  const root = h("div", { class: classes("choice-card", options.class), role: "radio", tabindex: "0", "aria-checked": "false", ...options.attributes },
+    h("div", { class: "choice-card-head" }, lead, h("span", { class: "choice-card-title" }, options.title)),
+    h("p", { class: "choice-card-note" }, options.note), points, foot);
+  root.addEventListener("keydown", event => {
+    if (event.target !== root || (event.key !== " " && event.key !== "Enter")) return;
+    event.preventDefault();
+    root.click();
+  });
+  return { root, foot, select(on: boolean): void { root.setAttribute("aria-checked", String(on)); root.tabIndex = 0; } };
+}
+
 /** A button in its tip (`root`), whose tip gives its name, or, while it is off, the reason why. */
 export type Explained = {
   button: HTMLButtonElement;

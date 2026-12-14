@@ -27,6 +27,7 @@ const OWNED = new Set([
   "radio-segments", "segment-indicator", "setting-row", "option-name", "option-text", "option-info", "notice-wash", "power", "catalog-power",
   "route-power", "status", "tool-pills", "tool-pill", "field", "text-link", "confirm-inline", "copy-button", "chip", "count-badge", "progress-bar", "empty-state",
   "tip", "help-button", "help-panel", "help-clip", "disclosure-row", "disclosure-link", "permission-warning", "selected-action", "selected-action-surface",
+  "choice-card",
 ]);
 
 /** The classes that only the library may put on an element, and the builder to use instead. */

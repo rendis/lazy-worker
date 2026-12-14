@@ -10,6 +10,7 @@ import { messages, type Language, type Message } from "../i18n/messages";
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, remember, rememberedModels } from "./meetings-engine";
+import { mountSetup } from "./meeting-setup";
 import { mountModels, percent, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
@@ -827,10 +828,7 @@ export function mountMeetings(host: Host) {
   /** Leads from the library to the summaries in the settings when a plan, provider or local model needs attention. */
   function readiness(): HTMLElement {
     const fix = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsEngineFix") });
-    fix.addEventListener("click", () => {
-      showEngines("summaries");
-      openSettings(true);
-    });
+    fix.addEventListener("click", () => setup.open(fix, "summaries"));
     const line = notice({ class: "meetings-readiness", text: bind(h("span"), "meetingsEngineMissing"), action: fix });
     const box = collapse(line);
     renders.push(() => box.set(engineMissing()));
@@ -1028,6 +1026,39 @@ export function mountMeetings(host: Host) {
     },
   });
 
+  // The guided setup changes the same settings as these tabs, one question a step.
+  const setup = mountSetup({
+    translate: t,
+    language: () => host.language(),
+    settings: () => settings,
+    state: () => state,
+    servers: () => servers,
+    usable,
+    change,
+    useEngine(engine, from) {
+      if (engine.kind !== "provider") {
+        chooseEngine("format", engine);
+        chooseEngine("summary", engine);
+        return;
+      }
+      const server = servers.find(item => item.id === engine.server);
+      const model = rememberedModels()[engine.server];
+      if (model) {
+        chooseEngine("format", { kind: "provider", server: engine.server, model });
+        chooseEngine("summary", { kind: "provider", server: engine.server, model });
+      } else if (server) picker.openServer(from, "summary", server);
+    },
+    signIn: (from, plan) => picker.openSignIn(from, plan),
+    addProvider: from => picker.openAdd(from, "summary"),
+    myVoice: from => myVoice.open(from, "enroll"),
+    hasMyVoice: () => myVoice.enrolled(),
+    refresh: () => api.refresh(),
+    refreshIcons: host.refreshIcons,
+    enabled: () => enabled,
+    fail: error => host.fail(error),
+  });
+  renders.push(setup.render);
+
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
   // Each tab is a pane of glass whose rows scroll inside it, a little within its edge, so its rounded border and the light
@@ -1068,7 +1099,11 @@ export function mountMeetings(host: Host) {
   });
   // The tabs fit their words, at the start, over one full-width pane of rows, as the Settings view.
   settingsTabs.bar.toggleAttribute("data-fit", true);
-  const settingsPanel = h("div", { class: "meetings-settings" }, settingsTabs.bar, settingsTabs.panels);
+  // The guided setup opens beside the tabs, for a person who would rather answer one question at a time.
+  const setupButton = actionButton({ icon: "wand-sparkles", label: bind(h("span"), "setupOpen") });
+  setupButton.addEventListener("click", () => setup.open(setupButton));
+  renders.push(() => { setupButton.disabled = !enabled; });
+  const settingsPanel = h("div", { class: "meetings-settings" }, h("div", { class: "meetings-settings-head" }, settingsTabs.bar, setupButton), settingsTabs.panels);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
   let stopInProgress = false;
@@ -1082,7 +1117,7 @@ export function mountMeetings(host: Host) {
     start: startRecording,
     notes: startNotes,
     test: async from => { await myVoice.open(from, "test"); },
-    configure: () => { showEngines("transcription"); openSettings(true); },
+    configure: from => setup.open(from),
     language: () => host.language(),
     fail: host.fail,
   });
@@ -1631,6 +1666,7 @@ export function mountMeetings(host: Host) {
       myVoice.retranslate();
       glossary.retranslate();
       picker.retranslate();
+      setup.retranslate();
       modelsPanel.retranslate();
       prep.retranslate();
       if (tabs.selected() === "finish") void updateFinish();

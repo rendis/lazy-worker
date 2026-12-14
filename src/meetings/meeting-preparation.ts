@@ -17,7 +17,7 @@ type Host = {
   speechModels(): MeetingModelKind[];
   test(from: HTMLElement): Promise<void>;
   /** Opens the guided setup of Meetings, or its settings. */
-  configure(): void;
+  configure(from: HTMLElement): void;
   language(): string;
   fail(error: unknown): void;
 };
@@ -155,7 +155,7 @@ export function mountPreparation(host: Host) {
   const notes = actionButton({ label: bind(h("span"), "meetingPrepNotes"), icon: "notebook-pen" });
   const configure = actionButton({ label: bind(h("span"), "meetingPrepConfigure"), icon: "sliders-horizontal" });
   const start = actionButton({ label: bind(h("span"), "meetingsRecord"), icon: "circle-dot", tone: "primary" });
-  configure.addEventListener("click", () => host.configure());
+  configure.addEventListener("click", () => host.configure(configure));
 
   const status = h("p", { class: "setting-note meeting-prep-status", role: "status" });
   const panel = h("div", { class: "meeting-paper meeting-prep" }, title, intro,
