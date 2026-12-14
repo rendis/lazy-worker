@@ -939,7 +939,8 @@ export function mountMeetings(host: Host) {
    */
   function greet(): void {
     if (greeted || !state || !enabled || supported !== true || settings.firstUseDone || body.closest("[hidden]") || tabs.selected() !== "library") return;
-    if (!needs(settings, state.models).every(need => need.model.status === "missing")) return;
+    // The speech model is the first thing the person chooses to download; what needs no choice already comes by itself.
+    if (!needs(settings, state.models).filter(need => need.job === "needSpeech").every(need => need.model.status === "missing")) return;
     greeted = true;
     jobs.open(status.chip);
   }

@@ -229,6 +229,9 @@ export async function retryMeetingTranscription(id: string): Promise<void> {
   previewRecording.resumeMs = elapsed(previewRecording);
 }
 
+// As the app does at launch: what Meetings always needs and offers no choice downloads by itself.
+if (previewModelsMissing) for (const kind of ["voices", "embedding"] as const) previewModels[kind].running = Date.now();
+
 export async function downloadMeetingModel(model: MeetingModelKind): Promise<void> {
   previewGate("downloadMeetingModel");
   previewModels[model].running = Date.now();

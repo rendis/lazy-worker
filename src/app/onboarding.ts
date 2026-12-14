@@ -42,6 +42,20 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     void desktop.allowKeychain().catch(() => {});
   }
   keychain.addEventListener("click", allowKeychain);
+  // What Meetings always needs downloads by itself from the launch; the last step says how far it is. It never holds the guide.
+  const meetingsRow = root.querySelector<HTMLElement>("#onboarding-meetings");
+  const meetingsNote = root.querySelector<HTMLElement>("#onboarding-meetings-note");
+  async function readMeetings(): Promise<void> {
+    if (!meetingsRow || !meetingsNote) return;
+    const state = await desktop.getMeetingsState().catch(() => undefined);
+    if (!state?.supported) return;
+    const required = [state.models.voices, state.models.embedding];
+    const [done, all] = [required.reduce((sum, model) => sum + (model.status === "ready" ? model.bytes : model.done), 0), required.reduce((sum, model) => sum + model.bytes, 0)];
+    meetingsNote.textContent = required.every(model => model.status === "ready") ? translate("onboardingMeetingsReady")
+      : translate("onboardingMeetingsNote").replace("{percent}", String(all ? Math.floor((done / all) * 100) : 0));
+    setHidden(meetingsRow, false);
+  }
+  const meetingsWatch = window.setInterval(() => { if (!root.hidden && steps[index]?.dataset.step === "ready") void readMeetings(); }, 1000);
   let index = 0;
   let closing = false;
   let watch: number | undefined;
@@ -147,6 +161,7 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     delete document.documentElement.dataset.onboarding;
     covered().forEach(element => { (element as HTMLElement).inert = false; });
     window.clearInterval(watch);
+    window.clearInterval(meetingsWatch);
     // A guide that closes before its Keychain step lets the waiting reads go on now.
     allowKeychain();
     onClose();

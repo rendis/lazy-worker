@@ -145,6 +145,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     const run = h("span", { class: "meetings-job-run meetings-fade" }, h("span", { class: "meetings-stack" }, pause.root, resume.root), cancel.root);
 
     /** Delete of each model of this job that is here, with what stops working without it. */
+    // What offers no choice (the voices, the search model) is never deleted here: the app would download it again.
     const deletes = (): MenuChoice[] => spec.all().filter(kind => models()?.[kind].status === "ready").map((kind, _, here) => {
       const model = models()![kind];
       const consequence = kind === "voices" || speechModels(settings()).includes(kind) ? "jobsDeleteRecording"
@@ -231,7 +232,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
 
   const voices = row({
     id: "voices", glyph: "users", title: "needVoices",
-    all: () => ["voices"], active: () => ["voices"],
+    all: () => [], active: () => ["voices"],
     line: () => names(["voices"]),
     idle: () => ({ text: "" }),
   });
@@ -297,25 +298,12 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     },
   });
 
-  // Search by topic has no setting: its model is the switch. On downloads it; off asks, then deletes it.
-  const searchSwitch = switchControl({ attributes: { "aria-label": t("needSearch") } });
-  searchSwitch.input.addEventListener("change", () => {
-    const model = models()?.embedding;
-    if (searchSwitch.input.checked) return send(["embedding"], desktop.downloadMeetingModel);
-    search.question(fill(t("jobsSearchOffAsk"), { size: size(model?.status === "ready" ? model.disk : model?.done ?? 0) }), t("jobsSearchOffYes"),
-      () => send(["embedding"], model?.status === "ready" ? desktop.deleteMeetingModel : desktop.cancelMeetingModel));
-  });
+  // Search by topic offers no choice: its model comes by itself, as the voices do.
   const search = row({
     id: "search", glyph: "search", title: "needSearch",
-    all: () => [],
-    active: () => ((models()?.embedding.status ?? "missing") !== "missing" ? ["embedding"] : []),
+    all: () => [], active: () => ["embedding"],
     line: () => fill(t("jobsSearchLine"), { model: names(["embedding"]) }),
-    idle: () => off("embedding"),
-    control: searchSwitch.root,
-    draw: () => {
-      searchSwitch.input.checked = (models()?.embedding.status ?? "missing") !== "missing";
-      searchSwitch.input.disabled = !host.enabled();
-    },
+    idle: () => ({ text: "" }),
   });
 
   const rows = [speech, voices, summary, slides, search];

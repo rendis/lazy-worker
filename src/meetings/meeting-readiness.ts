@@ -21,7 +21,7 @@ export function summariesChosen(settings: MeetingsSettings, models: MeetingsStat
 /**
  * The models of what is chosen, each with its job: the speech models and the voices always (a recording waits for them),
  * the model of this device once the person chose it for the summaries, the screens while shared screens are on, and the
- * search model once the person asked for it.
+ * search model always. The voices and the search model offer no choice, so the app downloads them by itself at launch.
  */
 export function needs(settings: MeetingsSettings, models: MeetingsState["models"] | undefined): Need[] {
   if (!models) return [];
@@ -31,7 +31,7 @@ export function needs(settings: MeetingsSettings, models: MeetingsState["models"
     ["voices", "needVoices", true],
     ...(local ? [["local", "needLocal", false] as [MeetingModelKind, Message, boolean]] : []),
     ...(settings.sharedScreens ? [["screens", "needScreens", false] as [MeetingModelKind, Message, boolean]] : []),
-    ...(models.embedding.status !== "missing" ? [["embedding", "needSearch", false] as [MeetingModelKind, Message, boolean]] : []),
+    ["embedding", "needSearch", false],
   ];
   return list.map(([kind, job, essential]) => ({ kind, job, essential, model: models[kind] }));
 }
