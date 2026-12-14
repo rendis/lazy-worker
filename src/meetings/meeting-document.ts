@@ -3,7 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings } from "../bridge/desktop";
 import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText, tipped } from "../ui/dom";
-import { actionButton, confirmInline, iconButton, notice, segments as segmentsGroup, suggestionBar } from "../ui/ui";
+import { actionButton, confirmInline, iconButton, notice, segments as segmentsGroup, suggestionBar, tip } from "../ui/ui";
 import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, type Section, type SectionEditor,
 } from "./meeting-editor";
@@ -157,26 +157,23 @@ export function mountMeetingDocument(host: Host) {
   const crumb = h("span", { class: "doc-crumb-title" });
   const back = h("button", { type: "button", class: "doc-back" }, icon("chevron-left"), backText);
   back.addEventListener("click", host.back);
-  const splitControl = iconButton({ icon: "panel-right", label: t("docSplitTranscript"), attributes: { "aria-pressed": "false" } });
-  const transcriptToggle = splitControl.button;
-  const coverControl = iconButton({ icon: "image", label: t("docAddCover"), attributes: { "aria-pressed": "false" } });
-  const favoriteControl = iconButton({ icon: "star", label: t("docAddFavorite"), class: "doc-favorite", attributes: { "aria-pressed": "false" } });
-  const copyControl = iconButton({ icon: "copy", label: t("docCopy") });
-  const privacy = h("span", { class: "doc-private" }, icon("lock-keyhole"), bind(h("span"), "docPrivate"));
-  const copyStatus = h("span", { class: "visually-hidden", role: "status" });
-  track(() => {
-    copyControl.setLabel(t("docCopy"));
-    splitControl.setLabel(t("docSplitTranscript"));
+  // The transcript beside the summary or the notes: it sits with the tabs it changes, in words, and goes while the
+  // Transcript tab shows, where it has nothing to add.
+  const transcriptToggle = actionButton({
+    icon: "panel-right", label: [bind(h("span", { class: "doc-split-label" }), "docSplitShort")], class: "doc-split",
+    attributes: { "aria-pressed": "false" },
   });
-  copyControl.button.addEventListener("click", () => {
+  const splitTip = tip({ textKey: "docSplitTranscript" }, transcriptToggle);
+  // The meeting's own actions sit beside its title: the star, and one More menu with the rest.
+  const favoriteControl = iconButton({ icon: "star", label: t("docAddFavorite"), class: "doc-favorite", attributes: { "aria-pressed": "false" } });
+  const copyStatus = h("span", { class: "visually-hidden", role: "status" });
+  async function copyDocument(): Promise<void> {
     if (!meeting) return;
     const id = meeting.id;
-    void canLeave().then(async saved => {
-      if (!saved) return;
-      await desktop.copyMeeting(id, host.language());
-      setText(copyStatus, t("docCopied"));
-    }).catch(host.fail);
-  });
+    if (!await canLeave()) return;
+    await desktop.copyMeeting(id, host.language());
+    setText(copyStatus, t("docCopied"));
+  }
   favoriteControl.button.addEventListener("click", () => {
     if (meeting) void toggleMeetingFavorite(meeting.id).catch(host.fail);
   });
@@ -187,19 +184,17 @@ export function mountMeetingDocument(host: Host) {
   track(() => more.setLabel(t("docMenu")));
   const menuBox = more.root;
   const top = h("div", { class: "doc-top" },
-    h("div", { class: "doc-crumb" }, back, h("span", { class: "doc-crumb-divider", "aria-hidden": "true" }, "/"), crumb),
-    h("div", { class: "doc-top-end" }, privacy, editable && coverControl.root, editable && favoriteControl.root,
-      editable && copyControl.root, splitControl.root, editable && menuBox, copyStatus));
+    h("div", { class: "doc-crumb" }, back, h("span", { class: "doc-crumb-divider", "aria-hidden": "true" }, "/"), crumb));
   const cover = h("div", { class: "doc-cover" }, h("img", { src: coverImage, alt: "" }));
   const coverBox = collapse(cover);
-  coverControl.button.addEventListener("click", () => {
+  function toggleCover(): void {
     if (!meeting) return;
     const visible = coverIsVisible();
     meeting.cover = !visible;
     queue({ cover: !visible });
     drawToolbar();
     void flush();
-  });
+  }
 
   // --- Title and properties ----------------------------------------------------------------------------------------
 
@@ -377,7 +372,8 @@ export function mountMeetingDocument(host: Host) {
     h("div", { class: "doc-prop", "data-property": key }, h("span", { class: "doc-prop-label" }, icon(glyph), bind(h("span"), key)), value);
   const properties = h("div", { class: "doc-props", role: "group", "aria-label": t("docProperties") },
     property("calendar-days", "docDate", dateValue), property("users-round", "docParticipants", people.root),
-    property("folder", "docFolder", folderBox), property("tag", "docTags", tags.root));
+    property("folder", "docFolder", folderBox), property("tag", "docTags", tags.root),
+    property("lock-keyhole", "docPrivacy", h("span", { class: "doc-prop-value" }, bind(h("span"), "docPrivateValue"))));
   track(() => properties.setAttribute("aria-label", t("docProperties")));
 
   // --- The summary -------------------------------------------------------------------------------------------------
@@ -482,12 +478,16 @@ export function mountMeetingDocument(host: Host) {
       summaryPanel.inert = id !== "summary";
       notesPanel.inert = id !== "notes";
       transcriptPanel.inert = id !== "transcript";
+      setHidden(splitTip, id === "transcript");
       if (id === "transcript") dockTranscript();
       else if (!layout.hasAttribute("data-panel")) panel.inert = true;
     },
   });
-  const tabBar = h("div", { class: "doc-tab-bar" }, tabs.bar);
-  const page = h("div", { class: "doc-page" }, title, suggestBox.root, properties, lossPanel, tabBar, tabs.panels);
+  const tabEnd = h("div", { class: "doc-tab-end" }, splitTip);
+  const tabBar = h("div", { class: "doc-tab-bar" }, tabs.bar, tabEnd);
+  const titleLine = h("div", { class: "doc-title-line" }, title,
+    editable && h("div", { class: "doc-title-tools" }, favoriteControl.root, menuBox, copyStatus));
+  const page = h("div", { class: "doc-page" }, titleLine, suggestBox.root, properties, lossPanel, tabBar, tabs.panels);
   const article = h("article", { class: "doc" }, coverBox.root, page);
   // The title and the notes grow with their text, and again when the width of the document changes (the transcript opens beside it).
   // It grows on the next frame: a change of height inside the callback would loop the observer.
@@ -848,7 +848,7 @@ export function mountMeetingDocument(host: Host) {
 
   const layout = h("div", { class: "doc-layout" }, article, divider, panel);
   const participants = editable ? meetingParticipants({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail, buttonLabelKey: "voiceParticipants" }, layout) : null;
-  if (participants) tabBar.append(participants.root);
+  if (participants) tabEnd.prepend(participants.root);
   const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
   const root = h("div", { class: "doc-view", "data-cover": "auto", hidden: true }, layout);
 
@@ -865,8 +865,6 @@ export function mountMeetingDocument(host: Host) {
     favoriteControl.setLabel(t(favorite ? "docRemoveFavorite" : "docAddFavorite"));
     const showing = coverIsVisible();
     root.dataset.cover = meeting.cover === undefined ? "auto" : String(meeting.cover);
-    setAttribute(coverControl.button, "aria-pressed", String(showing));
-    coverControl.setLabel(t(showing ? "docRemoveCover" : "docAddCover"));
     coverBox.set(showing);
   }
 
@@ -911,6 +909,14 @@ export function mountMeetingDocument(host: Host) {
     if (!meeting) return [];
     const id = meeting.id;
     return [
+      { glyph: "copy", label: t("docCopy"), run: copyDocument, done: { glyph: "check", label: t("docCopied") } },
+      {
+        glyph: "upload", label: t("docExport"), question: t("docExportAsk"),
+        run: async () => {
+          if (await canLeave()) await desktop.exportMeeting(id, host.language());
+        },
+      },
+      { glyph: "image", label: t(coverIsVisible() ? "docRemoveCover" : "docAddCover"), run: toggleCover },
       ...(!meeting.summaryOnly && meeting.segments.length > 0 && poll === 0 ? [{
         glyph: "refresh-cw", label: t("docRegenerate"), run: showRegen,
       }] : []),
@@ -919,12 +925,6 @@ export function mountMeetingDocument(host: Host) {
         run: () => {
           properties.setAttribute("data-edit-tags", "");
           tags.root.querySelector<HTMLButtonElement>(".doc-token-add")?.focus({ preventScroll: true });
-        },
-      },
-      {
-        glyph: "upload", label: t("docExport"), question: t("docExportAsk"),
-        run: async () => {
-          if (await canLeave()) await desktop.exportMeeting(id, host.language());
         },
       },
       ...(meeting.summaryOnly ? [] : [{
@@ -1100,7 +1100,7 @@ export function mountMeetingDocument(host: Host) {
     tasksList.set(next.tasks);
     drawSegments();
     showStatus();
-    setHidden(transcriptToggle, false);
+    setHidden(splitTip, tabs.selected() === "transcript");
     host.refreshIcons();
   }
 
