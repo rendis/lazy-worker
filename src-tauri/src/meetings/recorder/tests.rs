@@ -199,6 +199,19 @@ fn detection_asks_once_for_a_program_that_listens_and_never_for_a_video() {
 }
 
 #[test]
+fn a_call_that_runs_before_detection_turns_on_is_asked_about() {
+    // The preparation page read the programs, so the session is up and the helper will not send this list again.
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
+    let fixture = fixture(audio, Settings::default());
+    fixture.recorder.with_sources(|sources| {
+        assert_eq!(sources.len(), 1);
+        fixture.recorder.set_detecting(true);
+    });
+    wait_for("the question", || !fixture.host.asked.lock().unwrap().is_empty());
+    assert_eq!(*fixture.host.asked.lock().unwrap(), vec!["Zoom".to_owned()]);
+}
+
+#[test]
 fn grabar_starts_the_recording_of_the_program_that_asked() {
     let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.google.Chrome.helper", true)]))]);
     let fixture = fixture(audio, Settings::default());
