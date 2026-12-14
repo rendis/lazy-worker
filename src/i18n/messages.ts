@@ -3396,7 +3396,7 @@ export const messages = {
     meetingsModelNowPaused: "En pausa: {model} · {size}",
     meetingsModelResume: "Reanudar la descarga",
     meetingsModelCancel: "Cancelar la descarga",
-    meetingsModelCancelAsk: "¿Cancelarla? Se borra lo descargado ({size}).",
+    meetingsModelCancelAsk: "¿Cancelarla? Se elimina lo descargado ({size}).",
     meetingsModelCancelYes: "Cancelar descarga",
     meetingsModelDelete: "Eliminar el modelo",
     meetingsDeleteArmed: "Pulsa la papelera otra vez para eliminarlo y liberar {size}.",
