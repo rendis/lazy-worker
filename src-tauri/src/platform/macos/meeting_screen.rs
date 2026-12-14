@@ -558,10 +558,13 @@ mod real_tests {
         opened
     }
 
+    /// The model under test: the pinned 4B, or with `LW_SCREEN_MODEL=2b` the 2B of the same family, to compare them.
     fn models() -> Option<ScreenModels> {
+        let size = if std::env::var("LW_SCREEN_MODEL").is_ok_and(|size| size == "2b") { "2B" } else { "4B" };
+        let folder = format!("qwen3-vl-{}", size.to_lowercase());
         Some(ScreenModels {
-            vision: cached("qwen3-vl-4b", "Qwen3VL-4B-Instruct-Q4_K_M.gguf")?,
-            projector: cached("qwen3-vl-4b", "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf")?,
+            vision: cached(&folder, &format!("Qwen3VL-{size}-Instruct-Q4_K_M.gguf"))?,
+            projector: cached(&folder, &format!("mmproj-Qwen3VL-{size}-Instruct-Q8_0.gguf"))?,
             faces: cached("yunet", "face_detection_yunet_2023mar.onnx")?,
         })
     }
@@ -694,6 +697,96 @@ mod real_tests {
                 assert!(crate::meetings::screens::rule::faces_clear(Some(&scores)).is_ok(), "no face in {label}");
             }
         }
+    }
+
+    /// A 1600 by 900 window with the participants in a strip on top and the shared content under it, as Zoom lays it out.
+    fn zoom(content: &RgbaImage) -> (RgbaImage, Rect) {
+        let mut frame = RgbaImage::from_pixel(1600, 900, Rgba([20, 20, 20, 255]));
+        for n in 0..5u32 {
+            fill(&mut frame, 380 + n * 170, 12, 160, 96, [48, 48, 48, 255]);
+            disc(&mut frame, (460 + n * 170) as i32, 60, 30, [90 + n as u8 * 30, 130, 180, 255]);
+        }
+        fill(&mut frame, 0, 850, 1600, 50, [34, 34, 34, 255]);
+        let scaled = imageops::resize(content, 1240, 698, imageops::FilterType::Lanczos3);
+        imageops::overlay(&mut frame, &scaled, 180, 130);
+        (frame, Rect::new(180.0 / 1600.0, 130.0 / 900.0, 1240.0 / 1600.0, 698.0 / 900.0))
+    }
+
+    /// Compares the screen models on the same windows: `LW_SCREEN_MODEL=2b` or `4b` (default). It prints, for each
+    /// window, what the model said, how well its box covers the content, and its time; then the totals. It asserts nothing.
+    #[test]
+    #[ignore = "a measurement: needs the cached models and the built helpers"]
+    fn screen_model_benchmark() {
+        let Some(first) = models() else { return };
+        // A fresh helper with its model loaded: the first answer loads it, so it is asked once before any measure.
+        let start = |models: ScreenModels, warm: &RgbaImage| {
+            let (out, heard) = sync_channel(8);
+            let jobs = spawn_vision(models, out);
+            jobs.send(Job::Analyze(for_model(warm, 0))).unwrap();
+            next_event(&heard);
+            (jobs, heard)
+        };
+        // `LW_SCREEN_SLIDES`: a folder of slides to add (its `.png` files), outside the repository.
+        let slides: Vec<PathBuf> = std::env::var_os("LW_SCREEN_SLIDES").into_iter().flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
+            .map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|kind| kind == "png")).collect();
+        let contents = [
+            "docs/design/redesign/vidrio/capturas/light-reuniones.png",
+            "docs/design/redesign/vidrio/capturas/dark-inicio.png",
+            "docs/design/redesign/vidrio/capturas/dark-ia.png",
+            "docs/design/redesign/vidrio/capturas/light-despierto.png",
+            "docs/design/meetings/mockups/02-meeting.png",
+            "docs/design/meetings/mockups/05-list.png",
+            "docs/design/redesign/directions/B-monocromo.png",
+        ];
+        let mut windows: Vec<(String, RgbaImage, Option<Rect>)> = Vec::new();
+        let mut pictures: Vec<(String, RgbaImage)> = slides.iter().map(|path| (path.file_name().unwrap().to_string_lossy().into_owned(), image::open(path).expect("a slide").to_rgba8())).collect();
+        pictures.sort_by(|a, b| a.0.cmp(&b.0));
+        pictures.extend(contents.iter().map(|path| (path.rsplit('/').next().unwrap().to_owned(), load(path))));
+        for (name, picture) in &pictures {
+            let (name, picture) = (name.as_str(), picture);
+            let (frame, truth) = teams(Some(picture));
+            windows.push((format!("teams {name}"), frame, Some(truth)));
+            let (frame, truth) = zoom(picture);
+            windows.push((format!("zoom {name}"), frame, Some(truth)));
+        }
+        windows.push(("teams only people".into(), teams(None).0, None));
+        let (mut right, mut overlaps, mut times, mut silent) = (0, Vec::new(), Vec::new(), 0);
+        let (mut jobs, mut heard) = start(first, &windows[1].1);
+        for (number, (label, frame, truth)) in (1..).zip(&windows) {
+            let picture = for_model(frame, number);
+            let started = Instant::now();
+            jobs.send(Job::Analyze(picture)).unwrap();
+            let Event::Analysis { answer, .. } = next_event(&heard) else { panic!("analysis") };
+            let took = started.elapsed();
+            if answer.is_none() {
+                // No answer (the model wrote no valid object, or its program failed): the app drops that frame. The
+                // next window gets a fresh helper, so one failure does not spoil the rest of the measure.
+                silent += 1;
+                (jobs, heard) = start(models().expect("the models"), &windows[1].1);
+            }
+            times.push(took.as_secs_f32());
+            let shared = answer.as_ref().is_some_and(|answer| answer.shared);
+            let area = crate::meetings::screens::rule::shared_area(answer.as_ref());
+            let cover = match (truth, &area) {
+                (Some(truth), Ok(area)) => Some(overlap(*area, *truth)),
+                _ => None,
+            };
+            let ok = match truth {
+                Some(_) => cover.is_some_and(|cover| cover > 0.5),
+                None => !shared,
+            };
+            right += ok as u32;
+            if let Some(cover) = cover {
+                overlaps.push(cover);
+            }
+            eprintln!("{} {label}: shared {shared}, people {:?}, kept {}, overlap {:?}, {:.1} s", if ok { "ok  " } else { "MISS" },
+                answer.as_ref().map(|answer| answer.people), area.is_ok(), cover.map(|cover| (cover * 100.0).round() / 100.0), took.as_secs_f32());
+        }
+        overlaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        eprintln!("no answer on {silent} windows");
+        eprintln!("TOTAL {} of {} right; overlap mean {:.2}, least {:.2}; time mean {:.1} s, most {:.1} s; resident {} MB",
+            right, windows.len(), overlaps.iter().sum::<f32>() / overlaps.len().max(1) as f32, overlaps.first().copied().unwrap_or(0.0),
+            times.iter().sum::<f32>() / times.len() as f32, times.iter().cloned().fold(0.0, f32::max), resident("meetings-llm"));
     }
 
     /// Round-trip the simulated call through a real H.264 stream. Keep test media in pipes,
