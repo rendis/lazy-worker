@@ -51,7 +51,8 @@ export function formatBytes(bytes: number, locale: string): string {
     unit++;
   }
   const digits = unit === 0 || value >= 10 ? 0 : 1;
-  return `${value.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${units[unit]}`;
+  // A no-break space keeps a size on one line, so a number never sits apart from its unit.
+  return `${value.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits })}\u00a0${units[unit]}`;
 }
 
 /** A path inside a shared folder as its names, from `""` for the folder itself. */

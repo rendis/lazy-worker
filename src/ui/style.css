@@ -3034,6 +3034,8 @@ main > [data-module-view="meetings"][data-view-wide] {
 .choice-card {
   position: relative;
   display: grid;
+  /* One column that never grows past the card, so a line that does not wrap cuts with an ellipsis instead. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 10px;
   min-width: 0;
