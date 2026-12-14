@@ -11,13 +11,14 @@ import { messages, type Language, type Message } from "../i18n/messages";
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, remember, rememberedModels } from "./meetings-engine";
 import { mountSetup } from "./meeting-setup";
-import { mountModels, percent, setSlot } from "./meetings-models";
+import { mountStatus, needs, profileOf, progressOf } from "./meeting-readiness";
+import { mountModels, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight, swap } from "../ui/motion";
+import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden } from "../ui/motion";
 import { tabset } from "../ui/tabs";
-import { actionButton, confirmInline, emptyState, iconButton, infoTip, notice, progressBar, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
+import { actionButton, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -223,14 +224,6 @@ export function mountMeetings(host: Host) {
     return { fold, name, root: h("section", { class: "meetings-section" }, h("h3", { class: "meetings-section-head" }, fold.trigger), fold.root) };
   }
 
-  /** Opens one section of an accordion and closes the others, as a press on its heading does. */
-  function openSection(accordion: string, id: string): void {
-    for (const peer of accordions.get(accordion) ?? []) {
-      if (peer.fold.open !== (peer.id === id)) peer.fold.set(peer.id === id);
-    }
-    saveFolds(Object.fromEntries((accordions.get(accordion) ?? []).map(peer => [peer.id, peer.id === id])));
-  }
-
   /** What a section holds now, beside its heading: words, and with `marked` a dot that is full while it is ready. */
   function summaryMark(marked: boolean) {
     const words = h("span", { class: "meetings-section-summary-words" });
@@ -249,10 +242,8 @@ export function mountMeetings(host: Host) {
 
   // --- General -------------------------------------------------------------------------------------------------------
 
-  const general = h("div", { class: "meetings-panel" });
-  // Settings lead back to the checks used before a recording.
-  const firstSteps = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingPrepBreadcrumb"), tone: "primary" });
-  renders.push(() => { firstSteps.disabled = !enabled; });
+  /** The rows of each block of the settings page, by the question it answers. */
+  const blocks: Record<"voice" | "during" | "after" | "privacy", HTMLElement[]> = { voice: [], during: [], after: [], privacy: [] };
   const myVoice = mountMyVoice({
     translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled,
     language: () => host.language(),
@@ -344,14 +335,9 @@ export function mountMeetings(host: Host) {
     const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
     known.root.append(manage);
     // "Tu voz" and the words of the meetings feed the transcript, so they sit with the languages and the voices.
-    const overview = section("recognition", "audio-lines", "meetingVoiceRecognition", undefined,
-      [spoken.root, pairBox, myVoice.root, glossary.root, known.root]);
-    const processing = section("processing", "sliders-horizontal", "meetingVoiceProcessing", undefined,
-      [language.root, names.root, floating.root, demo.root, start.root]);
-    general.append(bind(h("h2", { class: "meeting-page-title" }), "meetingVoiceSettings"),
-      bind(h("p", { class: "meeting-page-intro" }), "meetingVoiceSettingsIntro"), overview.root, processing.root,
-      h("div", { class: "meeting-paper-actions" }, action("shield", "settingsPrivacy", () => settingsTabs.select("privacy")),
-        h("span", { class: "meeting-paper-spacer" }), firstSteps));
+    blocks.voice.push(spoken.root, pairBox, myVoice.root, glossary.root, known.root);
+    blocks.during.push(start.root, floating.root, demo.root, names.root);
+    blocks.after.push(language.root);
   }
 
   // --- Engines -------------------------------------------------------------------------------------------------------
@@ -723,7 +709,7 @@ export function mountMeetings(host: Host) {
     });
   }
 
-  const instructions = subRow("meetingsInstructions");
+  const instructions = row("pencil", "meetingsInstructions", undefined);
   const editInstructions: HTMLButtonElement = action("pencil", "meetingsInstructionsEdit", () => summaryInstructions.open(editInstructions));
   instructions.root.append(editInstructions);
   renders.push(() => {
@@ -749,7 +735,7 @@ export function mountMeetings(host: Host) {
 
   // --- The models of this device -------------------------------------------------------------------------------------
 
-  const speech = h("section", { class: "meetings-speech-models", role: "radiogroup" });
+  const speech = h("section", { class: "meetings-speech-models", role: "radiogroup", "aria-label": t("asrTranscription") });
   const modelsPanel = mountModels({
     chooseEngine: transcriptionEngine => change(current => ({ ...current, transcriptionEngine })),
     canChooseEngine: () => enabled && !state?.recording,
@@ -767,100 +753,46 @@ export function mountMeetings(host: Host) {
 
   /** A small heading inside a section, for a group of its rows. */
   const subhead = (key: Message) => bind(h("h4", { class: "meetings-subhead" }), key);
-  const enginesTab = h("div", { class: "meetings-panel meetings-intelligence" });
-  const inAccordion = { accordion: "engines" };
-
-  // Transcription: the speech model, chosen in place, and the model of the voices, which it always needs.
-  const transcriptionSummary = summaryMark(true);
-  const transcriptionGroup = section("transcription", "mic", "asrTranscription", "meetingsSectionTranscriptionNote",
-    [h("div", { class: "meetings-rows" }, speech, modelsPanel.item("voices"))], true, { ...inAccordion, summary: transcriptionSummary.root });
-  speech.setAttribute("aria-labelledby", transcriptionGroup.name.id);
-  renders.push(() => {
-    const engine = settings.transcriptionEngine ?? "whisper";
-    const model = state?.models[engine === "cohereNano" ? "cohereNano" : "transcription"];
-    if (!model) return;
-    const moving = model.status === "downloading" || model.status === "paused";
-    transcriptionSummary.set(t(engine === "cohereNano" ? "asrNano" : "asrWhisper"), {
-      on: model.status === "ready",
-      word: model.status === "ready" ? t("meetingsModelReady") : moving ? `${percent(model)}%` : t("meetingsSummaryToDownload"),
-    });
-  });
-
-  // Summaries: who writes them, with the model of this device among them, then what is done with each meeting.
   engines.insertBefore(modelsPanel.item("local"), addEngine);
-  const summariesSummary = summaryMark(true);
-  const summariesGroup = section("summaries", "sparkles", "meetingsTabSummaries", "meetingsSectionSummariesNote", [
-    subhead("meetingsSectionEngines"), engines,
-    subhead("meetingsSectionTasks"), h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root),
-  ], true, { ...inAccordion, summary: summariesSummary.root });
-  renders.push(() => {
-    const engine = settings.summary.engine;
-    const name = engine.kind === "local" ? t("meetingsEngineLocal")
-      : engine.kind === "plan" ? t(engine.plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0]
-      : servers.find(server => server.id === engine.server)?.name ?? engine.server;
-    const ready = !engineMissing();
-    summariesSummary.set(name, { on: ready, word: t(ready ? "meetingsModelReady" : "meetingsSummaryToSetUp") });
-  });
 
-  // Extras: what Meetings does only when the person wants it, each with the model it downloads.
+  // Shared screens sit with what happens during a meeting; their model opens under the switch while it is on, and
+  // while it is here, so it can be deleted.
   const screens = row("monitor", "meetingsSharedScreens", "meetingsSharedScreensNote", undefined, "label");
   screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens, firstUseDone: true }))));
-  // The model of shared screens opens under its switch while it is on, and while it is here, so it can be deleted.
   const screenModel = collapse(modelsPanel.item("screens"));
   renders.push(() => screenModel.set(settings.sharedScreens || (state?.models.screens.status ?? "missing") !== "missing"));
-  const extrasSummary = summaryMark(false);
-  const extrasGroup = section("extras", "puzzle", "meetingsSectionExtras", "meetingsSectionExtrasNote",
-    [h("div", { class: "meetings-rows" }, screens.root, screenModel.root, modelsPanel.item("embedding"))], true, { ...inAccordion, summary: extrasSummary.root });
-  renders.push(() => {
-    const on = Number(settings.sharedScreens) + Number(state?.models.embedding.status === "ready");
-    extrasSummary.set(fill(t("meetingsSummaryExtrasOn"), { n: on, total: 2 }));
-  });
 
-  // Space: what the models take, with one way to download what Meetings needs, or to pause and resume them all.
+  // The space of the models, folded: what each takes, and where one is deleted.
   const spaceSummary = summaryMark(false);
-  const spaceGroup = section("space", "hard-drive", "meetingsSectionSpace", "meetingsSectionSpaceNote", [modelsPanel.root], true,
-    { ...inAccordion, summary: spaceSummary.root });
+  const spaceGroup = section("space", "hard-drive", "meetingsSectionSpace", "meetingsSectionSpaceNote", [modelsPanel.root], true, { summary: spaceSummary.root });
   renders.push(() => {
     if (!state) return;
     spaceSummary.set(size(Object.values(state.models).reduce((total, model) => total + (model.status === "ready" ? model.disk : model.done), 0)));
   });
 
-  // How the connection to an AI service leaves, and a test of the services, are rare: they sit last.
+  // Advanced: what few people change. Another transcription model, who may write the summaries and the model and effort
+  // of each job, how often the running summary updates, and how the connection leaves.
   const connection = h("div", { class: "meetings-rows" });
-  const advancedSummary = summaryMark(false);
-  const advancedSection = section("advanced", "sliders-horizontal", "meetingsSectionAdvanced", "meetingsSectionAdvancedNote", [connection], true,
-    { ...inAccordion, summary: advancedSummary.root });
-  renders.push(() => advancedSummary.set(t(settings.output.kind === "device" ? "meetingsOutputDevice" : "meetingsOutputDirect")));
-  enginesTab.append(transcriptionGroup.root, summariesGroup.root, extrasGroup.root, spaceGroup.root, advancedSection.root);
-
-  /** Shows a section of the Engines tab: the space of the models by default, where their downloads pause and resume. */
-  function showEngines(id = "space"): void {
-    tabs.select("settings");
-    settingsTabs.select("engines");
-    openSection("engines", id);
-  }
+  const advancedSection = section("advanced", "sliders-horizontal", "meetingsSectionAdvanced", "meetingsAdvancedNote", [
+    subhead("asrTranscription"), h("div", { class: "meetings-rows" }, speech, modelsPanel.item("voices")),
+    subhead("meetingsSectionEngines"), engines,
+    subhead("meetingsSectionTasks"), h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, fallback.root, cloud.root),
+    subhead("meetingsAdvancedConnection"), connection,
+  ], true);
 
   // --- Whether the chosen engines can work -----------------------------------------------------------------------------
 
-  /** Whether a chosen engine misses something: the local model, a signed-in plan, or its server. */
-  function engineMissing(): boolean {
-    if (!state) return false;
-    return [settings.format.engine, settings.summary.engine].some(engine =>
-      engine.kind === "local" ? state!.models.local.status !== "ready"
-        : engine.kind === "plan" ? !state!.plans[engine.plan].signedIn
-        : !servers.some(server => server.id === engine.server));
+  /** What keeps a chosen service from working, apart from a model: a plan whose sign-in ended, a provider that is gone. */
+  function engineProblem(): Message | undefined {
+    if (!state) return undefined;
+    const engines = [settings.format.engine, settings.summary.engine];
+    if (engines.some(engine => engine.kind === "plan" && !state!.plans[engine.plan].signedIn)) return "problemSignedOut";
+    if (engines.some(engine => engine.kind === "provider" && !servers.some(server => server.id === engine.server))) return "problemProvider";
+    return undefined;
   }
 
 
-  /** Leads from the library to the summaries in the settings when a plan, provider or local model needs attention. */
-  function readiness(): HTMLElement {
-    const fix = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsEngineFix") });
-    fix.addEventListener("click", () => setup.open(fix, "summaries"));
-    const line = notice({ class: "meetings-readiness", text: bind(h("span"), "meetingsEngineMissing"), action: fix });
-    const box = collapse(line);
-    renders.push(() => box.set(engineMissing()));
-    return box.root;
-  }
+
 
   // --- Connection ----------------------------------------------------------------------------------------------------
 
@@ -953,7 +885,6 @@ export function mountMeetings(host: Host) {
 
   // --- Privacy -------------------------------------------------------------------------------------------------------
 
-  const privacy = h("div", { class: "meetings-panel" });
   {
     const hide = row("eye-off", "meetingsHideOnCapture", "meetingsHideOnCaptureNote", undefined, "label");
     const hideHead = h("span", { class: "meetings-label-line" });
@@ -1002,9 +933,7 @@ export function mountMeetings(host: Host) {
     const lock = action("lock-keyhole", "libLockNow", async () => { await library.lockNow(); await api.refresh(); });
     const vaultRow = row("lock-keyhole", "meetingVaultTitle", "meetingVaultNote", lock);
     renders.push(() => { lock.disabled = !state || state.vault.locked || !!state.recording; });
-    privacy.append(bind(h("h2", { class: "meeting-page-title" }), "settingsPrivacy"),
-      section("vault", "lock-keyhole", "meetingsTabLibrary", undefined, [vaultRow.root, touch.root, relockBox, recovery.root, retention.root]).root,
-      section("capture", "shield", "meetingPrepCapture", undefined, [hide.root, hideWarningBox]).root);
+    blocks.privacy.push(vaultRow.root, touch.root, relockBox, recovery.root, retention.root, hide.root, hideWarningBox);
   }
 
   // --- The recovery phrase window ------------------------------------------------------------------------------------
@@ -1077,8 +1006,6 @@ export function mountMeetings(host: Host) {
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
     addProvider: from => picker.openAdd(from, "summary"),
-    myVoice: from => myVoice.open(from, "enroll"),
-    hasMyVoice: () => myVoice.enrolled(),
     refresh: () => api.refresh(),
     refreshIcons: host.refreshIcons,
     enabled: () => enabled,
@@ -1088,17 +1015,55 @@ export function mountMeetings(host: Host) {
 
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
-  // Each tab is a pane of glass whose rows scroll inside it, a little within its edge, so its rounded border and the light
-  // line under it stay whole while the rows pass.
-  const pane = (content: HTMLElement) => h("div", { class: "meetings-pane" }, content);
-  const settingsTabs = tabset({
-    id: "meetings-settings", label: t("meetingsTabSettings"), labelKey: "meetingsTabSettings", translate: t, className: "settings-tabs",
-    tabs: [
-      { id: "general", title: "meetingVoiceSettings", panel: pane(general), icon: "audio-lines" },
-      { id: "engines", title: "meetingsTabEngines", panel: pane(enginesTab), icon: "cpu" },
-      { id: "privacy", title: "settingsPrivacy", panel: pane(privacy), icon: "shield" },
-    ],
+  // --- The page -----------------------------------------------------------------------------------------------------
+  // One page of blocks, each the answer to one question, in the order a person asks them; Advanced folds what few
+  // people change. It is one pane of glass whose rows scroll inside it.
+
+  /** Where the meetings are processed: the choice of the person in their words, the models it uses, and a way to change it. */
+  const whereIcon = h("span", { class: "meetings-where-icon" });
+  const where = engineRow(whereIcon, undefined);
+  const whereChange = action("arrow-left-right", "meetingsWhereChange", () => setup.open(whereChange));
+  where.end.append(whereChange);
+  const whereState = h("p", { class: "setting-note meetings-where-state" });
+  renders.push(() => {
+    whereChange.disabled = !enabled;
+    const profile = profileOf(settings);
+    if (whereIcon.dataset.profile !== profile) {
+      whereIcon.dataset.profile = profile;
+      whereIcon.replaceChildren(icon(profile === "local" ? "hard-drive" : profile === "chatgpt" ? "message-circle" : "key-round"));
+      host.refreshIcons();
+    }
+    const server = settings.summary.engine.kind === "provider" ? servers.find(item => item.id === (settings.summary.engine as { server: string }).server) : undefined;
+    setText(where.label, t(profile === "local" ? "profileLocal" : profile === "chatgpt" ? "profileChatgpt" : "profileKey") + (server ? ` · ${server.name}` : ""));
+    const speechName = state?.models[settings.transcriptionEngine === "cohereNano" ? "cohereNano" : "transcription"].name ?? "";
+    setText(where.note, fill(t("profileLine"), { speech: speechName, summary: summaryModelName() }));
+    const all = needs(settings, state?.models);
+    const progress = progressOf(all);
+    const problem = engineProblem();
+    setText(whereState, problem ? t(problem) : progress.open.length === 0
+      ? fill(t("meetingsWhereReady"), { size: size(all.reduce((sum, need) => sum + need.model.disk, 0)) })
+      : progress.started ? fill(t("statusPreparing"), { percent: `${Math.floor(100 * progress.share)}%` })
+      : fill(t("statusMissingNote"), { size: size(progress.left) }));
+    whereState.toggleAttribute("data-warn", Boolean(problem) || (progress.open.length > 0 && !progress.started));
   });
+
+  /** The name of the model that writes the summaries: the local one, the one saved for a plan or its suggested one, the provider's. */
+  function summaryModelName(): string {
+    const engine = settings.summary.engine;
+    if (engine.kind === "local") return state?.models.local.name ?? "";
+    if (engine.kind === "provider") return engine.model;
+    return engine.model ?? state?.suggested.summary[engine.plan] ?? "";
+  }
+
+  const block = (key: Message, children: HTMLElement[]) =>
+    h("section", { class: "meetings-block" }, bind(h("h3", { class: "meetings-block-title", tabindex: "-1" }), key), h("div", { class: "meetings-rows" }, ...children));
+  const page = h("div", { class: "meetings-panel meetings-page" },
+    block("meetingsBlockWhere", [where.root, whereState]),
+    block("meetingsBlockVoice", blocks.voice),
+    block("meetingsBlockDuring", [...blocks.during.slice(0, 3), screens.root, screenModel.root, ...blocks.during.slice(3)]),
+    block("meetingsBlockAfter", [...blocks.after, instructions.root, modelsPanel.item("embedding")]),
+    block("meetingsBlockPrivacy", blocks.privacy),
+    spaceGroup.root, advancedSection.root);
 
   // While a meeting runs, "En curso" in the library shows the live view. A window that controls another device never
   // shows it: the live text belongs to the person at the device.
@@ -1124,13 +1089,7 @@ export function mountMeetings(host: Host) {
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
     settings: () => settings, live, record: () => record.click(), beforeLock: prepareNotesForLock, onLocked: clearPrivatePages,
   });
-  // The tabs fit their words, at the start, over one full-width pane of rows, as the Settings view.
-  settingsTabs.bar.toggleAttribute("data-fit", true);
-  // The guided setup opens beside the tabs, for a person who would rather answer one question at a time.
-  const setupButton = actionButton({ icon: "wand-sparkles", label: bind(h("span"), "setupOpen") });
-  setupButton.addEventListener("click", () => setup.open(setupButton));
-  renders.push(() => { setupButton.disabled = !enabled; });
-  const settingsPanel = h("div", { class: "meetings-settings" }, h("div", { class: "meetings-settings-head" }, settingsTabs.bar, setupButton), settingsTabs.panels);
+  const settingsPanel = h("div", { class: "meetings-settings", id: "meetings-settings-page" }, h("div", { class: "meetings-pane" }, page));
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
   let stopInProgress = false;
@@ -1140,11 +1099,10 @@ export function mountMeetings(host: Host) {
     refresh: () => api.refresh(),
     sources: () => desktop.getMeetingSources(),
     initialCapture: () => ({ screens: settings.firstUseDone && settings.sharedScreens, names: settings.firstUseDone && settings.proposeNames }),
-    speechModels: () => speechModels(settings),
+    needs: () => needs(settings, state?.models),
     start: startRecording,
     notes: startNotes,
     test: async from => { await myVoice.open(from, "test"); },
-    configure: from => setup.open(from),
     language: () => host.language(),
     fail: host.fail,
   });
@@ -1392,9 +1350,13 @@ export function mountMeetings(host: Host) {
     attributes: { "aria-controls": settingsPanel.id },
   });
   const { button: gear, root: gearTip } = gearIcon;
-  // The guided setup is one press away from the library, beside the settings it changes; inside Settings it sits by the tabs.
-  const setupIcon = iconButton({ icon: "wand-sparkles", label: t("setupOpen"), onClick: () => setup.open(setupIcon.button) });
-  renders.push(() => { setupIcon.button.disabled = !enabled; });
+  // The status of Meetings sits before Grabar: what it prepares, or what waits, and the one place of the downloads.
+  const status = mountStatus({
+    translate: t, language: () => host.language(), settings: () => settings, state: () => state, engineProblem,
+    choose: from => setup.open(from), refresh: () => api.refresh(), refreshIcons: host.refreshIcons, fail: host.fail,
+  });
+  renders.push(status.render);
+  const statusSlot = h("span", { class: "meetings-status-slot" }, status.root);
   const help = heading.querySelector<HTMLElement>(".module-help")!;
   const backIcon = iconButton({ icon: "chevron-left", label: t("meetingsSettingsBack"), attributes: { tabindex: "-1" } });
   const { button: backButton, root: back } = backIcon;
@@ -1405,8 +1367,9 @@ export function mountMeetings(host: Host) {
   // every tool's are under its title. The header itself sits in the title bar.
   const controls = header.querySelector<HTMLElement>(".tool-pills")!;
   library.root.querySelector(".lib-heading")!.append(controls);
-  actions.append(setupIcon.root, gearTip);
-  track(() => { gearIcon.setLabel(t("meetingsSettingsOpen")); setupIcon.setLabel(t("setupOpen")); });
+  actions.prepend(statusSlot);
+  actions.append(gearTip);
+  track(() => gearIcon.setLabel(t("meetingsSettingsOpen")));
 
   /** While a recording shows, the title is the meeting's and the line under it says what it listens to; the capsule sits on the title line. */
   let liveWords: { title: string; source: string } | null = null;
@@ -1446,7 +1409,7 @@ export function mountMeetings(host: Host) {
     fadeThrough(header, () => {
       hideNow(help, !libraryTools);
       hideNow(gearTip, !libraryTools || host.remote);
-      hideNow(setupIcon.root, !libraryTools || host.remote);
+      hideNow(statusSlot, !libraryTools || host.remote);
       hideNow(controls, !libraryTools);
       hideNow(back, !canGoBack);
       backButton.tabIndex = canGoBack ? 0 : -1;
@@ -1471,7 +1434,7 @@ export function mountMeetings(host: Host) {
   function openSettings(open: boolean): void {
     focusGear = !open;
     tabs.select(open ? "settings" : "library");
-    if (open) focusPage(settingsPanel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!, "settings");
+    if (open) focusPage(page.querySelector<HTMLElement>(".meetings-block-title")!, "settings");
   }
   gear.addEventListener("click", () => openSettings(true));
   // The settings are a place visited from the library: leaving Meetings leaves them, so coming back shows the library.
@@ -1496,12 +1459,8 @@ export function mountMeetings(host: Host) {
     else api.showLibrary();
   });
   drawHeader();
-  firstSteps.addEventListener("click", () => void prepare());
   settingsPanel.classList.add("meeting-paper-settings");
-  document.querySelector("[data-meetings-settings]")?.addEventListener("click", () => {
-    settingsTabs.select("general");
-    openSettings(true);
-  });
+  document.querySelector("[data-meetings-settings]")?.addEventListener("click", () => openSettings(true));
 
 
 
@@ -1515,69 +1474,8 @@ export function mountMeetings(host: Host) {
     damagedBox.toggleAttribute("data-open", open);
     damagedBox.inert = !open;
   });
-  // The downloads that run, with how far they are, so the person follows them without the first steps or the settings
-  // open. The arrow leads to the models, where each one pauses or stops.
-  function downloading(): HTMLElement {
-    const words = h("span", { class: "meetings-downloading-words" });
-    // The percent keeps its own width beside the words, so a new figure moves nothing.
-    const figure = h("span", { class: "meetings-downloading-percent" });
-    const bar = progressBar();
-    const open = iconButton({ icon: "arrow-right", label: t("meetingsDownloadsOpen"), onClick: () => {
-      showEngines();
-      // Once the section has opened, the eye goes to the downloads themselves.
-      window.setTimeout(() => spotlight(...modelsPanel.downloads()), durations.move + durations.fadeIn + 60);
-    } });
-    // The downloads pause, resume and cancel from here too, each as an icon, before the way to their place.
-    const withStatus = (...statuses: string[]) => state
-      ? (Object.entries(state.models) as [MeetingModelKind, MeetingsState["models"][MeetingModelKind]][]).filter(([, model]) => statuses.includes(model.status)).map(([kind]) => kind)
-      : [];
-    const run = (kinds: MeetingModelKind[], act: (kind: MeetingModelKind) => Promise<void>) =>
-      void Promise.all(kinds.map(act)).then(() => api.refresh()).catch(host.fail);
-    const pauseAll = iconButton({ icon: "pause", label: t("meetingsPauseAll"), onClick: () => run(withStatus("downloading"), desktop.pauseMeetingModel) });
-    const resumeAll = iconButton({ icon: "play", label: t("meetingsResumeAll"), onClick: () => run(withStatus("paused"), desktop.downloadMeetingModel) });
-    const cancelAll = iconButton({ icon: "x", label: t("meetingsDownloadsCancel"), onClick: () => {
-      const done = withStatus("downloading", "paused").reduce((sum, kind) => sum + (state?.models[kind].done ?? 0), 0);
-      setText(askWords, fill(t("meetingsDownloadsCancelAsk"), { size: size(done) }));
-      setText(yesWords, t("meetingsDownloadsCancelYes"));
-      // The question takes the place of the words and the controls, so the notice keeps its one line.
-      swap([ask.root], [controls, text]);
-      ask.no.focus();
-    } });
-    const askWords = h("span");
-    const yesWords = h("span");
-    const ask = confirmInline({
-      question: askWords, yes: yesWords, yesIcon: "circle-x", hidden: true,
-      onYes: () => { swap([controls, text], [ask.root]); run(withStatus("downloading", "paused"), desktop.cancelMeetingModel); },
-      onNo: () => swap([controls, text], [ask.root]),
-    });
-    const controls = h("span", { class: "meetings-downloading-controls" }, pauseAll.root, resumeAll.root, cancelAll.root, open.root);
-    const text = h("span", { class: "meetings-downloading-text" }, h("span", { class: "meetings-downloading-line" }, words, figure), bar.root);
-    const line = notice({ class: "meetings-downloading", icon: "download", text, action: h("span", { class: "meetings-downloading-end" }, controls, ask.root) });
-    const box = collapse(line);
-    renders.push(() => {
-      const moving = state ? Object.values(state.models).filter(model => model.status === "downloading" || model.status === "paused") : [];
-      const running = moving.some(model => model.status === "downloading");
-      setHidden(pauseAll.root, !running);
-      setHidden(resumeAll.root, running);
-      pauseAll.setLabel(t("meetingsPauseAll"));
-      resumeAll.setLabel(t("meetingsResumeAll"));
-      cancelAll.setLabel(t("meetingsDownloadsCancel"));
-      box.set(moving.length > 0);
-      if (moving.length === 0) return;
-      const bytes = moving.reduce((sum, model) => sum + model.bytes, 0);
-      const done = moving.reduce((sum, model) => sum + model.done, 0);
-      const share = done / Math.max(1, bytes);
-      bar.set(share);
-      bar.paused(moving.every(model => model.status === "paused"));
-      setText(words, fill(t(moving.length === 1 ? "meetingsDownloadsOne" : "meetingsDownloadsMany"), { n: String(moving.length) }));
-      setText(figure, `${Math.floor(100 * share)}%`);
-      open.button.setAttribute("aria-label", t("meetingsDownloadsOpen"));
-      open.root.setAttribute("data-tip", t("meetingsDownloadsOpen"));
-    });
-    return box.root;
-  }
   // What the vault or the summaries still need is said in the column of the library, the pane it concerns, and in the settings of the engines.
-  library.notices.append(damagedBox, downloading(), readiness(), recoveryNotice.root);
+  library.notices.append(damagedBox, recoveryNotice.root);
   const shown = h("div", { class: "meetings-shown" }, tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
@@ -1723,7 +1621,6 @@ export function mountMeetings(host: Host) {
     retranslate(): void {
       retranslate();
       showRecording();
-      settingsTabs.retranslate();
       tabs.retranslate();
       library.retranslate();
       knownVoices.retranslate();
@@ -1732,6 +1629,7 @@ export function mountMeetings(host: Host) {
       picker.retranslate();
       setup.retranslate();
       modelsPanel.retranslate();
+      status.retranslate();
       prep.retranslate();
       if (tabs.selected() === "finish") void updateFinish();
       drawRecovery();
