@@ -560,7 +560,7 @@ export function mountProviders(host: ProvidersHost) {
       glyph: icon("power"), name: h("span", { id: nameId, "data-text": "providerPill" }, t("providerPill")),
       status, timer, power: powerTip, quick: quickInput, hint: host.quickStartHint(),
     });
-    const quickLabel = controls.quickRoot;
+    const quickLabel = controls.quickRoot!;
     const { root, link } = card({
       id: `provider-${server.id}`,
       className: "proxy-card provider-card",

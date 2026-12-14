@@ -210,6 +210,8 @@ pub struct QuickStart {
     pub activity: bool,
     pub caffeinate: bool,
     pub proxy: bool,
+    /// Detect meetings stays as the person left it: on at every launch while this is set, whatever the startup
+    /// setting. It is not part of Quick start; `Tools::choose` keeps it in step with the power.
     pub meetings: bool,
 }
 

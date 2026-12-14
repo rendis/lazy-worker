@@ -615,7 +615,7 @@ function renderControls(): void {
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
   home.render(translate);
   // With no tool marked for Quick start, Inicio says how to mark one instead of showing a button that cannot start anything.
-  const selectedNames = tools
+  const selectedNames = quickTools
     .filter(({ id }) => preferences.quickStart[id] || (id === "proxy" && proxy.hasQuickStart()))
     .map(tool => translate(tool.row?.title ?? tool.title));
   const noneMarked = selectedNames.length === 0;
@@ -624,8 +624,8 @@ function renderControls(): void {
   element("quick-start-actions").inert = noneMarked;
   if (!workerAction?.keepQuickStartLayout) {
     const canStartSelected = !unavailable &&
-      (tools.some(({ id }) => preferences.quickStart[id] && canChangeTool(id, true)) || proxy.hasQuickStart());
-    const canStopSelected = !unavailable && tools.some(({ id }) => preferences.quickStart[id] && canChangeTool(id, false));
+      (quickTools.some(({ id }) => preferences.quickStart[id] && canChangeTool(id, true)) || proxy.hasQuickStart());
+    const canStopSelected = !unavailable && quickTools.some(({ id }) => preferences.quickStart[id] && canChangeTool(id, false));
     if (canStartSelected) setDisabled(startSelected, false);
     if (canStopSelected) setDisabled(stopSelected, false);
     updateQuickStartMode(canStopSelected ? (canStartSelected ? "mixed" : "stop") : "start");
@@ -930,7 +930,15 @@ async function setToolActive(id: ToolId, active: boolean): Promise<void> {
   }
   setStatuses(await desktop.setToolActive(id, active), id === "activity" && active);
   if (id === "activity" && active) refreshPermissions();
+  // The app keeps Detect meetings as the person left it (`quickStart.meetings`), so the page follows what it saved.
+  if (id === "meetings") {
+    const on = statuses.meetings.mode !== "off";
+    savedPreferences = { ...savedPreferences, quickStart: { ...savedPreferences.quickStart, meetings: on } };
+    preferences = { ...preferences, quickStart: { ...preferences.quickStart, meetings: on } };
+  }
 }
+/** The tools of Quick start. Detect meetings is not one: it stays as the person left it. */
+const quickTools = tools.filter(({ id }) => id !== "meetings");
 
 async function runToolChanges(ids: readonly ToolId[], active: boolean, failureTitle: Message): Promise<void> {
   toolFailureTitle = failureTitle;
@@ -1034,9 +1042,9 @@ includeSwitches.forEach(toggle => toggle.addEventListener("change", () => {
 }));
 function changeSelected(active: boolean): void {
   updateWorker("tools", async requested => {
-    if (tools.some(({ id }) => requested.quickStart[id] !== savedPreferences.quickStart[id])) throw "saveFailed";
+    if (quickTools.some(({ id }) => requested.quickStart[id] !== savedPreferences.quickStart[id])) throw "saveFailed";
     setStatuses(await desktop.getStatuses());
-    const ids = tools.filter(({ id }) => requested.quickStart[id] && canChangeTool(id, active)).map(({ id }) => id);
+    const ids = quickTools.filter(({ id }) => requested.quickStart[id] && canChangeTool(id, active)).map(({ id }) => id);
     if (active && ids.includes("activity") && JSON.stringify(requested.activityRun) !== JSON.stringify(savedPreferences.activityRun)) throw "saveFailed";
     await runToolChanges(ids, active, active ? "selectedStartFailed" : "selectedStopFailed");
     if (active) await proxy.launchQuickStart();

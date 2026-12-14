@@ -27,11 +27,12 @@ export function mountHomeTools(options: { translate: () => ((message: Message) =
     const box = collapse(row);
     box.root.classList.add("home-tool-slot");
     list.append(box.root);
-    const quickInput = row.querySelector<HTMLInputElement>("[data-tool-include]")!;
+    // Detect meetings has no bolt: it is never in Quick start.
+    const quickInput = row.querySelector<HTMLInputElement>("[data-tool-include]");
     return {
       row,
       box,
-      quick: () => quickInput.checked,
+      quick: () => quickInput?.checked ?? false,
       on: () => (row.querySelector<HTMLElement>(".status")?.dataset.mode ?? "off") !== "off",
       words: () => (row.querySelector(".home-tool-name")?.textContent ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase(),
     };

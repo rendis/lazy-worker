@@ -93,8 +93,7 @@ impl MenuState {
                 || (preferences.quick_start.caffeinate
                     && caffeinate.supported
                     && !caffeinate.active)
-                || (preferences.quick_start.proxy && proxy.supported && !proxy.active)
-                || (preferences.quick_start.meetings && meetings.supported && !meetings.active),
+                || (preferences.quick_start.proxy && proxy.supported && !proxy.active),
             update_available: crate::updates::has_update(app),
             controlled_by: controlled_by(app),
             activity,
@@ -465,7 +464,7 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
                     };
                     // The tool can finish while AppKit is tracking the menu selection.
                     if supported && is_active != active {
-                        tools.set_active(tool, active);
+                        tools.choose(tool, active);
                     }
                 }
             }
