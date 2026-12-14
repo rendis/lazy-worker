@@ -508,30 +508,89 @@
 .meetings-settings-head > .tab-segments, .meetings-settings-head > [role="tablist"] { flex: 1 1 auto; min-width: 0; }
 .meetings-settings-head > .access-action { flex: none; }
 
-/* The guided setup: the steps, one question, its options, and the way forward. */
-.meetings-setup-window { grid-template-rows: auto minmax(0, 1fr); width: min(780px, 100%); height: auto; max-height: 100%; }
-.meetings-setup-body { display: grid; align-content: start; gap: var(--space-m); min-height: 0; padding: 4px 22px 18px; overflow: auto; }
-.meetings-setup-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; padding: 0; list-style: none; font-size: var(--text-s); color: var(--secondary); }
-.meetings-setup-step { display: inline-flex; align-items: center; gap: 6px; }
-.meetings-setup-step-mark {
-  display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
-  border: 1px solid var(--line); font-size: 11px; font-variant-numeric: tabular-nums;
+/* The guided setup: one size whatever the step holds, the steps at its side, the question, and the way back and on. */
+.meetings-setup-window { width: min(1000px, 100%); height: min(640px, 100%); padding: 0; overflow: hidden; grid-template-rows: minmax(0, 1fr); }
+.meetings-setup-body { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 0; height: 100%; }
+.meetings-setup-rail {
+  display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 18px 14px 16px;
+  border-right: 1px solid var(--line); background: color-mix(in srgb, var(--text) 3%, transparent);
 }
-.meetings-setup-step-mark > svg { width: 12px; height: 12px; }
-.meetings-setup-step[data-state="current"] { color: var(--text); font-weight: 600; }
-.meetings-setup-step[data-state="current"] .meetings-setup-step-mark { border-color: var(--choice); }
-.meetings-setup-step[data-state="done"] { color: var(--dot-on); cursor: pointer; }
-.meetings-setup-step[data-state="done"] .meetings-setup-step-mark { border-color: currentColor; }
-.meetings-setup-title { margin: 6px 0 0; font: 600 22px/1.2 var(--font-serif); outline: none; }
-.meetings-setup-lead { margin: -6px 0 0; color: var(--secondary); font-size: var(--text-s); }
-.meetings-setup-page { display: grid; gap: var(--space-m); min-width: 0; }
-.meetings-setup-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-.meetings-setup-two { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.meetings-setup-brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 16px; }
+.meetings-setup-brand > svg { width: 18px; height: 18px; color: var(--secondary); }
+.meetings-setup-name { margin: 0; font-size: var(--text-l); font-weight: 700; }
+.meetings-setup-list { display: grid; gap: 4px; }
+.meetings-setup-step {
+  position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start;
+  width: 100%; padding: 10px 8px; border: 0; border-radius: var(--radius-m); background: transparent; color: var(--text); text-align: start;
+  transition: background-color var(--motion-fast) ease;
+}
+.meetings-setup-step:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.meetings-setup-step[data-state="current"] { background: color-mix(in srgb, var(--choice) 12%, transparent); }
+/* The line that ties each step to the next, green once the step was seen. */
+.meetings-setup-step:not(:last-child)::after {
+  content: ""; position: absolute; left: 21px; top: 38px; bottom: -14px; width: 1.5px; background: var(--line);
+}
+.meetings-setup-step[data-state="done"]::after { background: color-mix(in srgb, var(--dot-on) 60%, transparent); }
+.meetings-setup-dot {
+  position: relative; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  border: 1.5px solid var(--line); background: var(--panel); color: var(--secondary); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.meetings-setup-dot > svg { width: 14px; height: 14px; stroke-width: 2.25; }
+.meetings-setup-step[data-state="done"] .meetings-setup-dot { border-color: var(--dot-on); color: var(--dot-on); }
+.meetings-setup-step[data-state="current"] .meetings-setup-dot { border-color: var(--choice); background: var(--choice); color: var(--choice-ink); }
+.meetings-setup-step-text { display: grid; gap: 2px; min-width: 0; padding-top: 3px; }
+.meetings-setup-step-name { font-weight: 500; }
+.meetings-setup-step[data-state="current"] .meetings-setup-step-name { font-weight: 650; }
+.meetings-setup-step-value { color: var(--secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.meetings-setup-step-value[data-warn] { color: var(--dot-pending); }
+.meetings-setup-saved { display: flex; align-items: center; gap: 7px; margin: auto 0 0; padding: 10px 8px 0; color: var(--secondary); font-size: var(--text-xs); }
+.meetings-setup-saved svg { width: 14px; height: 14px; color: var(--dot-on); }
+
+.meetings-setup-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.meetings-setup-top { display: flex; justify-content: flex-end; padding: 12px 14px 0; }
+.meetings-setup-content { min-height: 0; overflow: auto; padding: 0 44px 24px; }
+.meetings-setup-eyebrow { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; color: var(--secondary); font-size: var(--text-s); }
+.meetings-setup-eyebrow-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.meetings-setup-eyebrow-icon > svg { width: 17px; height: 17px; }
+.meetings-setup-title { margin: 0 0 8px; font: 600 27px/1.2 var(--font-serif); letter-spacing: -.01em; outline: none; }
+.meetings-setup-lead { margin: 0 0 26px; max-width: 560px; color: var(--secondary); }
+.meetings-setup-page { display: grid; gap: 22px; min-width: 0; }
+.meetings-setup-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.meetings-setup-two { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.meetings-setup-row { padding-block: 14px; }
 .meetings-setup-state { display: inline-flex; align-items: center; gap: 5px; color: var(--secondary); font-size: var(--text-s); }
 .meetings-setup-state[data-ready="true"] { color: var(--dot-on); }
 .meetings-setup-check { display: inline-flex; }
 .meetings-setup-check > svg { width: 14px; height: 14px; }
-.choice-card-foot > span { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.meetings-setup-downloads { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); }
-.meetings-setup-total { margin: 0; }
-.meetings-setup-footer { margin-top: 4px; }
+.meetings-setup-foot-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.meetings-setup-total {
+  display: flex; align-items: center; gap: 14px;
+  padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--dot-pending) 40%, transparent); border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--dot-pending) 8%, transparent);
+}
+.meetings-setup-total[data-state="ready"] { border-color: color-mix(in srgb, var(--dot-on) 40%, transparent); background: color-mix(in srgb, var(--dot-on) 8%, transparent); }
+.meetings-setup-total-icon { display: inline-flex; color: var(--dot-pending); }
+.meetings-setup-total[data-state="ready"] .meetings-setup-total-icon { color: var(--dot-on); }
+.meetings-setup-total-icon > svg { width: 18px; height: 18px; }
+.meetings-setup-total-text { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.meetings-setup-total > .progress-bar { flex: 0 1 160px; }
+.meetings-setup-total > .access-action { flex: none; }
+.meetings-setup-foot {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
+  padding: 14px 22px; border-top: 1px solid var(--line);
+}
+.meetings-setup-foot-start { justify-self: start; transition: opacity var(--motion-fast) ease; }
+.meetings-setup-foot-start[data-none] { opacity: 0; pointer-events: none; }
+.meetings-setup-foot-end { justify-self: end; display: inline-flex; }
+.meetings-setup-nav-word { opacity: .7; font-weight: 500; margin-inline-end: 6px; }
+.meetings-setup-nav-word::after { content: ":"; }
+.meetings-setup-dots { display: inline-flex; align-items: center; gap: 6px; }
+.meetings-setup-dots > i { display: block; width: 7px; height: 7px; border-radius: 4px; background: var(--line); transition: width var(--motion-move) ease, background-color var(--motion-fast) ease; }
+.meetings-setup-dots > i[data-state="done"] { background: var(--dot-on); }
+.meetings-setup-dots > i[data-state="current"] { width: 22px; background: var(--choice); }
+/* A narrow panel keeps the shape of the window and gives the room to the question. */
+@media (max-width: 1180px) {
+  .meetings-setup-body { grid-template-columns: 210px minmax(0, 1fr); }
+  .meetings-setup-content { padding-inline: 28px; }
+}

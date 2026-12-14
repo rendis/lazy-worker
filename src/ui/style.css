@@ -3030,25 +3030,44 @@ main > [data-module-view="meetings"][data-view-wide] {
 .changelog-more .lucide { width: 13px; height: 13px; }
 
 
-/* One option of a choice told in full: a quiet card that the chosen one rings in ink. */
+/* One option of a choice told in full: a quiet card that the chosen one rings in ink, with a check at its corner. */
 .choice-card {
+  position: relative;
   display: grid;
-  grid-template-rows: auto auto auto 1fr;
-  gap: var(--space-s);
   align-content: start;
+  gap: 10px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 18px 18px 16px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-l);
+  border-radius: var(--radius-xl);
   cursor: default;
-  transition: border-color var(--motion-fast, 150ms) ease, background-color var(--motion-fast, 150ms) ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
-.choice-card[aria-checked="true"] { border-color: var(--choice); background: color-mix(in srgb, var(--choice) 7%, transparent); }
+.choice-card:hover { border-color: color-mix(in srgb, var(--text) 22%, transparent); background: color-mix(in srgb, var(--text) 3%, transparent); }
+.choice-card[aria-checked="true"] {
+  border-color: var(--choice);
+  background: color-mix(in srgb, var(--choice) 8%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--choice) 9%, transparent);
+}
 .choice-card[aria-disabled="true"] { opacity: .55; }
-.choice-card-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--text-m); }
-.choice-card-head > svg { width: 17px; height: 17px; flex: none; }
-.choice-card-title { min-width: 0; }
+.choice-card-mark {
+  position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 22px; height: 22px;
+  border: 1.5px solid var(--line); border-radius: 50%; color: transparent;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.choice-card-mark > svg { width: 13px; height: 13px; stroke-width: 2.5; }
+.choice-card[aria-checked="true"] .choice-card-mark { background: var(--choice); border-color: var(--choice); color: var(--choice-ink); }
+.choice-card-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.choice-card-icon > svg, .choice-card-icon > img { width: 20px; height: 20px; }
+.choice-card-title { padding-right: 26px; font-weight: 650; font-size: var(--text-l); }
 .choice-card-note { margin: 0; color: var(--secondary); font-size: var(--text-s); }
-.choice-card-points { margin: 0; padding-left: 16px; color: var(--secondary); font-size: var(--text-xs); }
-.choice-card-foot { display: flex; align-items: end; gap: 8px; min-height: 32px; font-size: var(--text-s); }
+.choice-card-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.choice-card-tag {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 20px;
+  background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--secondary); font-size: var(--text-xs);
+}
+.choice-card-tag > svg { width: 12px; height: 12px; }
+.choice-card-tag[data-tone="good"] { color: var(--dot-on); background: color-mix(in srgb, var(--dot-on) 12%, transparent); }
+.choice-card-tag[data-tone="download"] { color: var(--dot-pending); background: color-mix(in srgb, var(--dot-pending) 13%, transparent); }
+.choice-card-foot { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 4px; font-size: var(--text-s); }
 .choice-card-foot:empty { display: none; }

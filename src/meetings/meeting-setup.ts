@@ -5,7 +5,7 @@ import type { Message } from "../i18n/messages";
 import { anyIcon } from "../ui/cards";
 import { fill, h, icon, labels, setText } from "../ui/dom";
 import { hideNow, setHidden, swap } from "../ui/motion";
-import { actionButton, choiceCard, selectField, setTone, settingRow, switchControl } from "../ui/ui";
+import { actionButton, choiceCard, iconButton, progressBar, selectField, settingRow, switchControl } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { planGlyph } from "./meetings-engine";
 
@@ -32,13 +32,18 @@ type Host = {
 
 type Step = "languages" | "transcription" | "summaries" | "extras" | "done";
 const steps: readonly Step[] = ["languages", "transcription", "summaries", "extras", "done"];
-const stepWords: Record<Step, Message> = {
-  languages: "setupStepLanguages", transcription: "setupStepTranscription", summaries: "setupStepSummaries", extras: "setupStepExtras", done: "setupStepDone",
+const stepInfo: Record<Step, { name: Message; glyph: string; title: Message; lead: Message }> = {
+  languages: { name: "setupStepLanguages", glyph: "languages", title: "setupLanguagesTitle", lead: "setupLanguagesLead" },
+  transcription: { name: "setupStepTranscription", glyph: "audio-lines", title: "setupTranscriptionTitle", lead: "setupTranscriptionLead" },
+  summaries: { name: "setupStepSummaries", glyph: "sparkles", title: "setupSummariesTitle", lead: "setupSummariesLead" },
+  extras: { name: "setupStepExtras", glyph: "puzzle", title: "setupExtrasTitle", lead: "setupExtrasLead" },
+  done: { name: "setupStepDone", glyph: "list-checks", title: "setupDoneTitle", lead: "setupDoneLead" },
 };
 
 /**
- * The guided setup of Meetings: one question a step, each option told in plain words (whether it needs internet, what
- * it downloads), then what was chosen with the downloads it needs. It changes the same settings as the Settings of
+ * The guided setup of Meetings: a window of one size, its steps listed at its side with what each holds now (any step
+ * opens with a press), one question a step with its options told in plain words (whether it needs internet, what it
+ * downloads), and the way back and forward together at its foot. It changes the same settings as the Settings of
  * Meetings, at once, so it can be opened again whenever the person wants to change something.
  */
 export function mountSetup(host: Host) {
@@ -46,44 +51,63 @@ export function mountSetup(host: Host) {
   const { bind, retranslate } = labels(t);
   const shell = document.getElementById("meetings-setup-window")!;
   const body = document.getElementById("meetings-setup-body")!;
-  const back = document.getElementById("meetings-setup-back") as HTMLButtonElement;
-  const dialog = mountWindow(shell, document.getElementById("meetings-setup-close") ?? undefined);
   const size = (bytes: number) => formatBytes(bytes, host.language());
   const settings = () => host.settings();
   const models = () => host.state()?.models;
   let step: Step = "languages";
+  /** The steps the person has seen in this opening: they carry their check. */
+  const seen = new Set<Step>();
 
-  // --- The steps bar: where the person is, and the steps behind, which lead back ----------------------------------
-  const bar = h("ol", { class: "meetings-setup-steps" });
-  const crumbs = steps.map((id, at) => {
-    const mark = h("span", { class: "meetings-setup-step-mark" });
-    const words = bind(h("span"), stepWords[id]);
-    const item = h("li", { class: "meetings-setup-step" }, mark, words);
-    item.addEventListener("click", () => { if (steps.indexOf(step) > at) show(id); });
-    bar.append(item);
-    return { id, item, mark };
+  // --- The side: every step, what it holds now, and where the person is -------------------------------------------
+  const name = bind(h("h2", { class: "meetings-setup-name", id: "meetings-setup-name" }), "setupTitle");
+  const railSteps = steps.map((id, at) => {
+    const mark = h("span", { class: "meetings-setup-dot", "aria-hidden": "true" });
+    const words = bind(h("span", { class: "meetings-setup-step-name" }), stepInfo[id].name);
+    const value = h("span", { class: "meetings-setup-step-value" });
+    const button = h("button", { type: "button", class: "meetings-setup-step" }, mark, h("span", { class: "meetings-setup-step-text" }, words, value));
+    button.addEventListener("click", () => show(id));
+    return { id, at, button, mark, value };
   });
+  const saved = h("p", { class: "meetings-setup-saved" }, h("span", { class: "meetings-setup-check" }, icon("circle-check")), bind(h("span"), "setupSavedAtOnce"));
+  const rail = h("nav", { class: "meetings-setup-rail", "aria-labelledby": name.id },
+    h("div", { class: "meetings-setup-brand" }, icon("wand-sparkles"), name),
+    h("div", { class: "meetings-setup-list" }, ...railSteps.map(entry => entry.button)), saved);
 
+  // --- The question: its step, its title and lead, and its options ---------------------------------------------------
+  const close = iconButton({ icon: "x", label: t("close"), tip: false, attributes: { id: "meetings-setup-close", "data-label": "close" } }).button;
+  const eyebrowIcon = h("span", { class: "meetings-setup-eyebrow-icon", "aria-hidden": "true" });
+  const eyebrowText = h("span");
   const heading = h("h3", { class: "meetings-setup-title", tabindex: "-1" });
   const lead = h("p", { class: "meetings-setup-lead" });
   const pages = h("div", { class: "meetings-setup-pages" });
-  const next = actionButton({ label: bind(h("span"), "setupNext"), trailing: "arrow-right", tone: "primary" });
-  const finish = actionButton({ label: bind(h("span"), "setupFinish"), icon: "check", tone: "primary" });
-  const footer = h("div", { class: "action-footer meetings-setup-footer" }, h("span", { class: "action-spacer" }), next, finish);
-  body.append(bar, heading, lead, pages, footer);
+  const content = h("div", { class: "meetings-setup-content" },
+    h("div", { class: "meetings-setup-eyebrow" }, eyebrowIcon, eyebrowText), heading, lead, pages);
 
-  /** A model's line: ready, how far its download is, or its size to download. */
-  function modelWords(kinds: MeetingModelKind[]): { ready: boolean; text: string } {
+  // --- The foot: back and forward together, each naming the step it leads to, and the progress between them --------
+  const backWords = h("span");
+  const back = actionButton({ icon: "arrow-left", label: [h("span", { class: "meetings-setup-nav-word" }, bind(h("span"), "setupBack")), backWords] });
+  const nextWords = h("span");
+  const next = actionButton({ tone: "primary", trailing: "arrow-right", label: [h("span", { class: "meetings-setup-nav-word" }, bind(h("span"), "setupNextWord")), nextWords] });
+  const finish = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "setupFinish") });
+  const dots = h("span", { class: "meetings-setup-dots", "aria-hidden": "true" }, ...steps.map(() => h("i")));
+  const backSlot = h("span", { class: "meetings-setup-foot-start" }, back);
+  const foot = h("div", { class: "meetings-setup-foot" }, backSlot, dots,
+    h("span", { class: "meetings-setup-foot-end" }, next, finish));
+  body.append(rail, h("div", { class: "meetings-setup-main" }, h("div", { class: "meetings-setup-top" }, close), content, foot));
+  const dialog = mountWindow(shell, close);
+
+  /** A model's state: ready, how far its download is, or its size to download. */
+  function modelWords(kinds: MeetingModelKind[]): { ready: boolean; text: string; missing: number } {
     const list = kinds.map(kind => models()?.[kind]).filter(model => model !== undefined);
-    if (!list.length) return { ready: false, text: "" };
-    if (list.every(model => model.status === "ready")) return { ready: true, text: t("meetingPrepReady") };
+    if (!list.length) return { ready: false, text: "", missing: 0 };
+    if (list.every(model => model.status === "ready")) return { ready: true, text: t("meetingPrepReady"), missing: 0 };
     const bytes = list.reduce((sum, model) => sum + model.bytes, 0);
     const done = list.reduce((sum, model) => sum + (model.status === "ready" ? model.bytes : model.done), 0);
-    if (list.some(model => model.status === "downloading")) return { ready: false, text: fill(t("meetingPrepProgress"), { percent: Math.floor(100 * done / Math.max(1, bytes)) }) };
-    return { ready: false, text: fill(t("setupDownloadSize"), { size: size(bytes - done) }) };
+    if (list.some(model => model.status === "downloading")) return { ready: false, text: fill(t("meetingPrepProgress"), { percent: Math.floor(100 * done / Math.max(1, bytes)) }), missing: bytes - done };
+    return { ready: false, text: fill(t("setupDownloadSize"), { size: size(bytes - done) }), missing: bytes - done };
   }
 
-  /** A foot that says the state of a model in words, with its check when it is here. */
+  /** The state of a model in words, with its check when it is here. */
   function stateLine() {
     // The check sits in a span of its own: the icon is drawn over its placeholder, which a reference would lose.
     const mark = h("span", { class: "meetings-setup-check" }, icon("check"));
@@ -92,40 +116,45 @@ export function mountSetup(host: Host) {
     return { root, set(state: { ready: boolean; text: string }): void { setText(words, state.text); setHidden(mark, !state.ready); root.dataset.ready = String(state.ready); } };
   }
 
+  /** A tag of a card whose words come from a key. */
+  const tag = (key: Message, glyph: string, tone?: "good" | "download") => ({ label: bind(h("span"), key), icon: glyph, tone });
+
   // --- 1. Languages and your voice ------------------------------------------------------------------------------------
   const languageCards = ([
-    ["auto", "languages", "setupLanguageAuto", "setupLanguageAutoNote"],
-    ["es", "message-circle", "meetingsLanguageEs", "setupLanguageOneNote"],
-    ["en", "message-circle", "meetingsLanguageEn", "setupLanguageOneNote"],
-  ] as const).map(([value, glyph, title, note]) => {
-    const card = choiceCard({ icon: glyph, title: bind(h("span"), title), note: bind(h("span"), note) });
+    ["auto", "languages", "setupLanguageAuto", "setupLanguageAutoNote", "setupTagTwo"],
+    ["es", "message-circle", "meetingsLanguageEs", "setupLanguageOneNote", "setupTagPrecise"],
+    ["en", "message-circle", "meetingsLanguageEn", "setupLanguageOneNote", "setupTagPrecise"],
+  ] as const).map(([value, glyph, title, note, label]) => {
+    const card = choiceCard({ icon: glyph, title: bind(h("span"), title), note: bind(h("span"), note), tags: [tag(label, value === "auto" ? "repeat" : "check")] });
     card.root.addEventListener("click", () => host.change(current => ({ ...current, spokenLanguage: value })));
     return { value, card };
   });
   const voiceState = stateLine();
-  const voiceButton = actionButton({ icon: "mic", label: bind(h("span"), "setupVoiceRecord") });
+  const voiceWords = bind(h("span"), "setupVoiceRecord");
+  const voiceButton = actionButton({ icon: "mic", label: voiceWords });
   voiceButton.addEventListener("click", () => void host.myVoice(voiceButton).catch(host.fail));
   const voiceRow = settingRow({
     icon: "user-round", label: bind(h("span"), "setupVoice"), note: bind(h("span", { class: "setting-note" }), "setupVoiceNote"),
-    control: h("span", { class: "meetings-end" }, voiceState.root, voiceButton), class: "meetings-row",
+    control: h("span", { class: "meetings-end" }, voiceState.root, voiceButton), class: "meetings-row meetings-setup-row",
   });
   const languagesPage = h("div", { class: "meetings-setup-page" },
     h("div", { class: "meetings-setup-cards", role: "radiogroup" }, ...languageCards.map(entry => entry.card.root)), voiceRow);
 
   // --- 2. Transcription -----------------------------------------------------------------------------------------------
   const speechCards = ([
-    ["whisper", "audio-lines", "asrWhisper", "setupWhisperNote", ["setupWhisperPoint", "setupOnDevice"], "transcription"],
-    ["cohereNano", "zap", "asrNano", "setupNanoNote", ["setupNanoPoint", "setupOnDevice"], "cohereNano"],
-  ] as const).map(([value, glyph, title, note, points, kind]) => {
+    ["whisper", "audio-lines", "asrWhisper", "setupWhisperNote", "setupWhisperPoint"],
+    ["cohereNano", "zap", "asrNano", "setupNanoNote", "setupNanoPoint"],
+  ] as const).map(([value, glyph, title, note, point]) => {
     const state = stateLine();
     const card = choiceCard({
-      icon: glyph, title: bind(h("span"), title), note: bind(h("span"), note), points: points.map(point => bind(h("span"), point)), foot: state.root,
+      icon: glyph, title: bind(h("span"), title), note: bind(h("span"), note),
+      tags: [tag("setupTagPrivate", "shield-check", "good"), tag(point, value === "whisper" ? "check" : "zap")], foot: state.root,
     });
     card.root.addEventListener("click", () => {
       if (card.root.getAttribute("aria-disabled") === "true") return;
       host.change(current => ({ ...current, transcriptionEngine: value }));
     });
-    return { value, card, state, kind };
+    return { value, card, state };
   });
   const busyNote = bind(h("p", { class: "setting-note" }), "setupBusyRecording");
   const transcriptionPage = h("div", { class: "meetings-setup-page" },
@@ -137,22 +166,23 @@ export function mountSetup(host: Host) {
   planSignIn.addEventListener("click", () => host.signIn(planSignIn, "chatgpt"));
   const planCard = choiceCard({
     icon: anyIcon(planGlyph.chatgpt), title: bind(h("span"), "setupPlanTitle"), note: bind(h("span"), "setupPlanNote"),
-    points: [bind(h("span"), "setupNeedsInternet"), bind(h("span"), "setupSendsText")], foot: h("span", {}, planState.root, planSignIn),
+    tags: [tag("setupTagInternet", "globe"), tag("setupTagText", "file-text")], foot: h("span", { class: "meetings-setup-foot-row" }, planState.root, planSignIn),
   });
   planCard.root.addEventListener("click", () => host.useEngine({ kind: "plan", plan: "chatgpt" }, planCard.root));
   const localState = stateLine();
+  const localSize = { label: h("span"), icon: "download", tone: "download" as const };
   const localCard = choiceCard({
     icon: "hard-drive", title: bind(h("span"), "setupLocalTitle"), note: bind(h("span"), "setupLocalNote"),
-    points: [bind(h("span"), "setupNoInternet"), bind(h("span"), "setupLocalSlower")], foot: localState.root,
+    tags: [tag("setupTagPrivate", "shield-check", "good"), localSize], foot: localState.root,
   });
   localCard.root.addEventListener("click", () => host.useEngine({ kind: "local" }, localCard.root));
-  const serverMenu = selectField({ attributes: { "aria-label": t("setupProviderPick") } }) as HTMLSelectElement;
+  const serverMenu = selectField({ attributes: { "aria-label": t("setupProviderPick") } });
   serverMenu.addEventListener("change", () => host.useEngine({ kind: "provider", server: serverMenu.value }, serverMenu));
   const addKey = actionButton({ icon: "plus", label: bind(h("span"), "setupProviderAdd") });
   addKey.addEventListener("click", () => host.addProvider(addKey));
   const providerCard = choiceCard({
     icon: "key-round", title: bind(h("span"), "setupProviderTitle"), note: bind(h("span"), "setupProviderNote"),
-    points: [bind(h("span"), "setupNeedsInternet"), bind(h("span"), "setupProviderPays")], foot: h("span", {}, serverMenu, addKey),
+    tags: [tag("setupTagInternet", "globe"), tag("setupProviderPays", "receipt")], foot: h("span", { class: "meetings-setup-foot-row" }, serverMenu, addKey),
   });
   providerCard.root.addEventListener("click", () => {
     const usable = host.servers().filter(host.usable);
@@ -170,15 +200,14 @@ export function mountSetup(host: Host) {
     control.input.addEventListener("change", () => write(control.input.checked));
     const state = stateLine();
     const noteWords = h("span", { class: "setting-note" });
-    const root = settingRow({ icon: glyph, label, note: noteWords, control: h("span", { class: "meetings-end" }, state.root, control.root), class: "meetings-row" });
+    const root = settingRow({ icon: glyph, label, note: noteWords, control: h("span", { class: "meetings-end" }, state.root, control.root), class: "meetings-row meetings-setup-row" });
     return {
       root,
       draw(): void {
         control.input.checked = read();
         control.input.disabled = !host.enabled();
-        const model = kinds.length ? modelWords(kinds) : undefined;
         setText(noteWords, kinds.length ? fill(t(note), { size: size(kinds.reduce((sum, kind) => sum + (models()?.[kind].bytes ?? 0), 0)) }) : t(note));
-        state.set(model && read() ? model : { ready: false, text: "" });
+        state.set(kinds.length && read() ? modelWords(kinds) : { ready: false, text: "" });
       },
     };
   }
@@ -195,41 +224,33 @@ export function mountSetup(host: Host) {
   const searchNote = h("span", { class: "setting-note" });
   const searchRow = settingRow({
     icon: "search", label: bind(h("span"), "setupSearch"), note: searchNote,
-    control: h("span", { class: "meetings-end" }, searchState.root, searchGet), class: "meetings-row",
+    control: h("span", { class: "meetings-end" }, searchState.root, searchGet), class: "meetings-row meetings-setup-row",
   });
   const extrasPage = h("div", { class: "meetings-setup-page" }, h("div", { class: "meetings-rows" }, ...extras.map(extra => extra.root), searchRow));
 
-  // --- 5. Done: what was chosen, and the downloads it needs ---------------------------------------------------------
-  function summaryRow(glyph: string, title: Message, to: Step) {
-    const value = h("span", { class: "setting-note" });
-    const change = actionButton({ label: bind(h("span"), "setupChange") });
-    change.addEventListener("click", () => show(to));
-    return { root: settingRow({ icon: glyph, label: bind(h("span"), title), note: value, control: change, class: "meetings-row" }), value };
+  // --- 5. Review: each model of what was chosen, and the downloads it needs ------------------------------------------
+  function reviewRow(glyph: string) {
+    const label = h("span", { class: "setting-label" });
+    const note = h("span", { class: "setting-note" });
+    const state = stateLine();
+    return { root: settingRow({ icon: glyph, label, note, control: state.root, class: "meetings-row meetings-setup-row" }), label, note, state };
   }
-  const summary = {
-    languages: summaryRow("languages", "setupStepLanguages", "languages"),
-    transcription: summaryRow("audio-lines", "setupStepTranscription", "transcription"),
-    summaries: summaryRow("sparkles", "setupStepSummaries", "summaries"),
-    extras: summaryRow("puzzle", "setupStepExtras", "extras"),
-  };
-  const total = h("p", { class: "setting-note meetings-setup-total" });
-  const getAll = actionButton({ icon: "download", label: h("span") });
+  const review = { speech: reviewRow("audio-lines"), summary: reviewRow("sparkles"), screens: reviewRow("monitor"), search: reviewRow("search") };
+  const totalTitle = h("strong");
+  const totalNote = bind(h("span", { class: "setting-note" }), "setupCloseWhileDownloading");
+  const totalBar = progressBar({ class: "meetings-setup-bar" });
+  const getAllWords = bind(h("span"), "setupDownloadAllShort");
+  const getAll = actionButton({ icon: "download", label: getAllWords });
   getAll.addEventListener("click", () => void Promise.all(needed().filter(kind => {
     const status = models()?.[kind].status;
     return status === "missing" || status === "paused";
   }).map(kind => desktop.downloadMeetingModel(kind))).then(() => host.refresh()).catch(host.fail));
+  const totalGlyph = h("span", { class: "meetings-setup-total-icon" }, icon("download"));
+  const total = h("div", { class: "meetings-setup-total" }, totalGlyph, h("span", { class: "meetings-setup-total-text" }, totalTitle, totalNote), totalBar.root, getAll);
   const donePage = h("div", { class: "meetings-setup-page" },
-    h("div", { class: "meetings-rows" }, summary.languages.root, summary.transcription.root, summary.summaries.root, summary.extras.root),
-    h("div", { class: "meetings-setup-downloads" }, total, getAll));
+    h("div", { class: "meetings-rows" }, review.speech.root, review.summary.root, review.screens.root, review.search.root), total);
 
   const pageOf: Record<Step, HTMLElement> = { languages: languagesPage, transcription: transcriptionPage, summaries: summariesPage, extras: extrasPage, done: donePage };
-  const titles: Record<Step, [Message, Message]> = {
-    languages: ["setupLanguagesTitle", "setupLanguagesLead"],
-    transcription: ["setupTranscriptionTitle", "setupTranscriptionLead"],
-    summaries: ["setupSummariesTitle", "setupSummariesLead"],
-    extras: ["setupExtrasTitle", "setupExtrasLead"],
-    done: ["setupDoneTitle", "setupDoneLead"],
-  };
   for (const page of Object.values(pageOf)) {
     hideNow(page, true);
     pages.append(page);
@@ -248,31 +269,69 @@ export function mountSetup(host: Host) {
     return host.servers().find(server => server.id === engine.server)?.name ?? engine.server;
   }
 
+  /** What each step holds now, for its line at the side; `warn` when it still waits for something. */
+  function values(): Record<Step, { text: string; warn: boolean }> {
+    const chosen = settings();
+    const state = host.state();
+    const spoken = chosen.spokenLanguage === "pair"
+      ? chosen.spokenPair.map(code => new Intl.DisplayNames([host.language()], { type: "language" }).of(code) ?? code).join(" · ")
+      : t(chosen.spokenLanguage === "es" ? "meetingsLanguageEs" : chosen.spokenLanguage === "en" ? "meetingsLanguageEn" : "setupLanguageAuto");
+    const speech = modelWords(speechModels(chosen));
+    const engine = chosen.summary.engine;
+    const summaryState = engine.kind === "local" ? modelWords(["local"])
+      : engine.kind === "plan" ? { ready: Boolean(state?.plans[engine.plan].signedIn), text: t(state?.plans[engine.plan].signedIn ? "meetingsPlanConnected" : "setupNotSignedIn"), missing: 0 }
+      : { ready: true, text: "", missing: 0 };
+    const on = Number(chosen.sharedScreens) + Number(chosen.proposeNames) + Number(models()?.embedding.status === "ready");
+    const missing = needed().map(kind => models()?.[kind]).filter(model => model && model.status !== "ready")
+      .reduce((sum, model) => sum + model!.bytes - model!.done, 0);
+    const join = (...parts: string[]) => parts.filter(Boolean).join(" · ");
+    return {
+      languages: { text: join(spoken, t(host.hasMyVoice() ? "setupVoiceSavedShort" : "setupVoiceMissing")), warn: false },
+      transcription: { text: join(t(chosen.transcriptionEngine === "cohereNano" ? "asrNano" : "asrWhisper"), speech.text), warn: !speech.ready },
+      summaries: { text: join(engineName(engine), summaryState.text), warn: !summaryState.ready },
+      extras: { text: fill(t("setupExtrasOn"), { n: on, total: 3 }), warn: false },
+      done: { text: missing ? fill(t("setupToDownload"), { size: size(missing) }) : t("setupAllHere"), warn: missing > 0 },
+    };
+  }
+
   function render(): void {
     const chosen = settings();
     const state = host.state();
     const at = steps.indexOf(step);
-    for (const [index, crumb] of crumbs.entries()) {
-      crumb.item.dataset.state = index < at ? "done" : index === at ? "current" : "next";
-      crumb.item.setAttribute("aria-current", index === at ? "step" : "false");
-      crumb.mark.replaceChildren(index < at ? icon("check") : String(index + 1));
+    const now = values();
+    for (const entry of railSteps) {
+      const current = entry.id === step;
+      const done = !current && seen.has(entry.id);
+      entry.button.dataset.state = current ? "current" : done ? "done" : "next";
+      if (current) entry.button.setAttribute("aria-current", "step");
+      else entry.button.removeAttribute("aria-current");
+      entry.mark.replaceChildren(done ? icon("check") : String(entry.at + 1));
+      setText(entry.value, now[entry.id].text);
+      entry.value.toggleAttribute("data-warn", now[entry.id].warn);
     }
-    setText(heading, t(titles[step][0]));
-    setText(lead, t(titles[step][1]));
-    setHidden(back, at === 0);
+    eyebrowIcon.replaceChildren(icon(stepInfo[step].glyph));
+    setText(eyebrowText, fill(t("setupStepOf"), { n: at + 1, total: steps.length }));
+    setText(heading, t(stepInfo[step].title));
+    setText(lead, t(stepInfo[step].lead));
+    [...dots.children].forEach((dot, index) => { (dot as HTMLElement).dataset.state = index === at ? "current" : seen.has(steps[index]) ? "done" : "next"; });
+    // The first step has nowhere to go back to: its button fades and keeps its place, so the foot never moves.
+    back.disabled = at === 0;
+    backSlot.toggleAttribute("data-none", at === 0);
+    setText(backWords, at > 0 ? t(stepInfo[steps[at - 1]].name) : "");
+    setText(nextWords, at < steps.length - 1 ? t(stepInfo[steps[at + 1]].name) : "");
     setHidden(next, step === "done");
     setHidden(finish, step !== "done");
 
     for (const { value, card } of languageCards) card.select(chosen.spokenLanguage === value || (value === "auto" && chosen.spokenLanguage === "pair"));
     voiceState.set(host.hasMyVoice() ? { ready: true, text: t("setupVoiceSaved") } : { ready: false, text: "" });
-    setText(voiceButton.querySelector("span")!, t(host.hasMyVoice() ? "setupVoiceAgain" : "setupVoiceRecord"));
+    setText(voiceWords, t(host.hasMyVoice() ? "setupVoiceAgain" : "setupVoiceRecord"));
     voiceButton.disabled = !host.enabled();
 
     const recording = Boolean(state?.recording);
-    for (const { value, card, state: line, kind } of speechCards) {
+    for (const { value, card, state: line } of speechCards) {
       card.select((chosen.transcriptionEngine ?? "whisper") === value);
       card.root.setAttribute("aria-disabled", String(recording || !host.enabled()));
-      line.set(modelWords(kind === "cohereNano" ? speechModels({ ...chosen, transcriptionEngine: "cohereNano" }) : ["transcription"]));
+      line.set(modelWords(speechModels({ ...chosen, transcriptionEngine: value })));
     }
     setHidden(busyNote, !recording);
 
@@ -283,7 +342,9 @@ export function mountSetup(host: Host) {
     planState.set(plan?.signedIn ? { ready: true, text: t("meetingsPlanConnected") } : { ready: false, text: "" });
     setHidden(planSignIn, Boolean(plan?.signedIn));
     localCard.select(engine.kind === "local");
-    localState.set(modelWords(["local"]));
+    const local = modelWords(["local"]);
+    setText(localSize.label, size(models()?.local.bytes ?? 0));
+    localState.set(local.ready ? local : { ready: false, text: local.missing && models()?.local.status === "downloading" ? local.text : t("setupLocalSlower") });
     providerCard.select(engine.kind === "provider");
     const usable = host.servers().filter(host.usable);
     if (serverMenu.options.length !== usable.length || usable.some((server, index) => serverMenu.options[index]?.value !== server.id)) {
@@ -295,41 +356,48 @@ export function mountSetup(host: Host) {
 
     for (const extra of extras) extra.draw();
     const embedding = modelWords(["embedding"]);
-    searchState.set(embedding.ready || models()?.embedding.status === "downloading" ? embedding : { ready: false, text: "" });
+    const searching = embedding.ready || models()?.embedding.status === "downloading";
+    searchState.set(searching ? embedding : { ready: false, text: "" });
     setText(searchNote, fill(t("setupSearchNote"), { size: size(models()?.embedding.bytes ?? 0) }));
-    setHidden(searchGet, embedding.ready || models()?.embedding.status === "downloading");
+    setHidden(searchGet, searching);
 
-    const spoken = chosen.spokenLanguage === "pair"
-      ? chosen.spokenPair.map(code => new Intl.DisplayNames([host.language()], { type: "language" }).of(code) ?? code).join(" · ")
-      : t(chosen.spokenLanguage === "es" ? "meetingsLanguageEs" : chosen.spokenLanguage === "en" ? "meetingsLanguageEn" : "setupLanguageAuto");
-    setText(summary.languages.value, `${spoken} · ${t(host.hasMyVoice() ? "setupVoiceSaved" : "setupVoiceMissing")}`);
-    const speech = modelWords(speechModels(chosen));
-    setText(summary.transcription.value, `${t(chosen.transcriptionEngine === "cohereNano" ? "asrNano" : "asrWhisper")} · ${speech.text}`);
-    setText(summary.summaries.value, engineName(engine));
-    const on = [chosen.sharedScreens && t("meetingsSharedScreens"), chosen.proposeNames && t("meetingsVoiceNames"), embedding.ready && t("setupSearch")].filter(Boolean);
-    setText(summary.extras.value, on.length ? on.join(" · ") : t("setupExtrasNone"));
-    const missing = needed().map(kind => models()?.[kind]).filter(model => model && model.status !== "ready")
-      .reduce((sum, model) => sum + model!.bytes - model!.done, 0);
-    const moving = needed().some(kind => models()?.[kind].status === "downloading");
-    setText(total, missing === 0 ? t("setupAllHere") : fill(t(moving ? "setupDownloading" : "setupToDownload"), { size: size(missing) }));
-    setText(getAll.querySelector("span")!, fill(t("setupDownloadAll"), { size: size(missing) }));
-    setHidden(getAll, missing === 0 || moving);
-    setTone(getAll, "secondary");
+    // The review names each model of what is chosen, and what it still needs.
+    setText(review.speech.label, `${t("setupStepTranscription")} · ${t(chosen.transcriptionEngine === "cohereNano" ? "asrNano" : "asrWhisper")}`);
+    setText(review.speech.note, [...speechModels(chosen), "voices" as const].map(kind => models()?.[kind].name ?? "").filter(Boolean).join(" · "));
+    review.speech.state.set(modelWords([...speechModels(chosen), "voices"]));
+    setText(review.summary.label, `${t("setupStepSummaries")} · ${engineName(engine)}`);
+    setText(review.summary.note, engine.kind === "local" ? models()?.local.name ?? "" : t("setupNoDownload"));
+    review.summary.state.set(engine.kind === "local" ? local : now.summaries.warn ? { ready: false, text: now.summaries.text.split(" · ").pop() ?? "" } : { ready: true, text: t("meetingPrepReady") });
+    setText(review.screens.label, t("meetingsSharedScreens"));
+    setText(review.screens.note, models()?.screens.name ?? "");
+    review.screens.state.set(chosen.sharedScreens ? modelWords(["screens"]) : { ready: false, text: t("meetingsLiveOff") });
+    setText(review.search.label, t("setupSearch"));
+    setText(review.search.note, models()?.embedding.name ?? "");
+    review.search.state.set(searching ? embedding : { ready: false, text: t("meetingsLiveOff") });
+    const missing = needed().map(kind => models()?.[kind]).filter(model => model && model.status !== "ready");
+    const left = missing.reduce((sum, model) => sum + model!.bytes - model!.done, 0);
+    const all = missing.reduce((sum, model) => sum + model!.bytes, 0);
+    const moving = missing.some(model => model!.status === "downloading");
+    setText(totalTitle, left === 0 ? t("setupAllHere") : fill(t(moving ? "setupDownloading" : "setupToDownload"), { size: size(left) }));
+    total.dataset.state = left === 0 ? "ready" : moving ? "moving" : "waiting";
+    setHidden(totalNote, left === 0);
+    totalBar.set(all ? 1 - left / all : 1);
+    setHidden(totalBar.root, left === 0 || !moving);
+    setHidden(getAll, left === 0 || moving);
     host.refreshIcons();
   }
 
   function show(to: Step): void {
     const from = pageOf[step];
+    seen.add(step);
     step = to;
     render();
     if (from !== pageOf[to]) swap([pageOf[to]], [from]);
+    content.scrollTop = 0;
     heading.focus({ preventScroll: true });
   }
 
-  back.addEventListener("click", () => {
-    const at = steps.indexOf(step);
-    if (at > 0) show(steps[at - 1]);
-  });
+  back.addEventListener("click", () => show(steps[Math.max(0, steps.indexOf(step) - 1)]));
   next.addEventListener("click", () => show(steps[Math.min(steps.length - 1, steps.indexOf(step) + 1)]));
   finish.addEventListener("click", () => {
     host.change(current => ({ ...current, firstUseDone: true }));
@@ -340,6 +408,8 @@ export function mountSetup(host: Host) {
     render(): void { if (dialog.isOpen()) render(); },
     open(from: HTMLElement, at: Step = "languages"): void {
       for (const page of Object.values(pageOf)) hideNow(page, page !== pageOf[at]);
+      seen.clear();
+      for (const earlier of steps.slice(0, steps.indexOf(at))) seen.add(earlier);
       step = at;
       render();
       dialog.open(from, heading);
