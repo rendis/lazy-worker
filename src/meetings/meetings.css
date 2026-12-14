@@ -364,15 +364,8 @@
 .meetings-label-line .option-info { display: inline-grid; }
 /* A notice is thin and quiet: a light amber wash, no border, and its way forward as a secondary button. */
 
-.meetings-gear, .meetings-options .icon-button { width: 32px; height: 32px; }
-.meetings-options { position: relative; }
-.meetings-options .icon-button[aria-expanded="true"] { color: var(--text); background: var(--track); }
-.meetings-options-panel { top: calc(100% + 7px); right: 0; width: max-content; min-width: 245px; padding: 4px 14px; }
-.meetings-detection, .meetings-options-panel .quick-switch {
-  display: flex; align-items: center; gap: 12px; justify-content: space-between; min-height: 48px; font-size: var(--text-m);
-}
-.meetings-detection .module-status { margin-left: auto; }
-.meetings-options-panel .quick-switch { border-top: 1px solid var(--hairline); }
+.meetings-gear { width: 32px; height: 32px; }
+.meetings-controls { display: flex; align-items: center; gap: inherit; }
 
 /* The meeting flows share the same reading frame as the main workspace. */
 .meeting-paper-scroll,

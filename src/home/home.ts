@@ -1,7 +1,7 @@
 import { desktop, type Controller, type DevicesOverview, type MeetingItem, type MeetingTask, type MeetingsState, type RemoteDevice } from "../bridge/desktop";
 import { h, icon, setAttribute, setText } from "../ui/dom";
 import { actionButton, emptyState, tip } from "../ui/ui";
-import type { Message } from "../i18n/messages";
+import { messages, type Message } from "../i18n/messages";
 import { formatMeetingLength, formatMoment, formatRecent, formatSession, isToday } from "../ui/time";
 import { clearMeetingFavorites, meetingGeneration, meetingTaskCount, onMeetingFavoritesChanged, syncMeetingFavorites } from "../bridge/meeting-favorites";
 import { saveMeetingTask } from "../bridge/meeting-task";
@@ -30,7 +30,7 @@ export type HomeHost = {
 
 /**
  * A dashboard of tools, open tasks, recent meetings and devices.
- * Reading shortcuts must never open a locked vault or prompt the person.
+ * Reading shortcuts must never open a locked vault or prompt the person: only Unlock does, when the person presses it.
  */
 export function mountHome(host: HomeHost): { render: (translate: Translate) => void; refreshTools: () => void; updateDevices: (overview: DevicesOverview) => void } {
   const view = document.querySelector<HTMLElement>('[data-module-view="tools"]')!;
@@ -43,6 +43,8 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   let meetings: MeetingItem[] | undefined;
   /** Why the meetings cannot be read: locked by Touch ID, none yet, or not on this device. */
   let meetingsGap: "locked" | "none" | "unsupported" | undefined;
+  /** Why the last Unlock pressed on Home failed, shown on the line until the next press. */
+  let unlockError: Message | undefined;
   let devices: DevicesOverview | undefined;
   let lastDevices = 0;
 
@@ -258,7 +260,8 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   function paintMeetings(): void {
     const box = el("home-meetings");
     if (meetingsGap === "locked") {
-      fill(box, `locked:${t("homeUnlockMeetings")}`, () => [empty("homeUnlockMeetings", { words: "homeUnlock", icon: "fingerprint", id: "home-unlock" })]);
+      const line = unlockError ?? "homeUnlockMeetings";
+      fill(box, `locked:${t(line)}`, () => [empty(line, { words: "homeUnlock", icon: "fingerprint", id: "home-unlock" })]);
       return;
     }
     if (meetingsGap === "unsupported") {
@@ -380,8 +383,8 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   view.addEventListener("click", event => {
     const target = event.target as Element;
     if (target.closest("#home-record")) return record();
-    // The library owns the prompt, password fallback and recovery flow.
-    if (target.closest("#home-unlock")) return go("meetings");
+    const unlock = target.closest<HTMLButtonElement>("#home-unlock");
+    if (unlock) return void unlockHere(unlock);
     // The two ways into pairing open their windows in Devices, as its header does.
     const pair = target.closest<HTMLElement>("[data-pair]");
     if (pair) {
@@ -405,6 +408,27 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     const link = target.closest<HTMLElement>("[data-go]");
     if (link) go(link.dataset.go!);
   });
+  /**
+   * Opens the vault from Home, the same call as the Unlock of the library, so the meetings show here without a second
+   * press there. Recovery with the phrase lives in the library, so a missing key leads there; another failure says why
+   * on the line.
+   */
+  async function unlockHere(button: HTMLButtonElement): Promise<void> {
+    if (button.getAttribute("aria-busy") === "true") return;
+    button.setAttribute("aria-busy", "true");
+    unlockError = undefined;
+    try {
+      await desktop.unlockMeetings();
+      await poll();
+    } catch (error) {
+      if (typeof error === "string" && error !== "vaultKeyMissing" && error in messages.en) {
+        unlockError = error as Message;
+        paint();
+      } else go("meetings");
+    } finally {
+      button.removeAttribute("aria-busy");
+    }
+  }
   live.addEventListener("click", () => {
     if (state?.recording) host.openMeeting(state.recording.id);
   });
