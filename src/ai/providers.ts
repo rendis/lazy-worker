@@ -7,7 +7,7 @@ import { anyIcon, card, enter, glide, leave, places } from "../ui/cards";
 import { disclosure, h, icon, setCollapse } from "../ui/dom";
 import { flowText, inTiming, only, reducedMotion, setHidden } from "../ui/motion";
 import { sessionTimer, setSessionTimer } from "../ui/session-timer";
-import { actionButton, confirmInline, fillSegments, iconButton, infoTip, powerButton, segments, segmentsGroup, settingRow, setTip, statusLabel, switchControl, textField, textLink, tip } from "../ui/ui";
+import { actionButton, confirmInline, fillSegments, iconButton, infoTip, powerButton, segments, segmentsGroup, settingRow, setTip, statusLabel, switchControl, textField, textLink, tip, pills } from "../ui/ui";
 import { moreMenu } from "../ui/menus";
 import { mountWindow } from "../ui/windows";
 import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
@@ -551,19 +551,24 @@ export function mountProviders(host: ProvidersHost) {
     const quickInput = h("input", {
       type: "checkbox", role: "switch", "data-quick-start": true, "data-provider-quick": server.id,
     });
-    const power = powerButton({ labelledBy: `provider-${server.id}-name`, attributes: { "data-provider-power": server.id } });
+    // Its own switch and Quick start, as every thing that turns on has them (`pills`). A reason it is off is the tip
+    // of its power.
+    const nameId = `provider-${server.id}-pill-name`;
+    const power = powerButton({ size: "header", labelledBy: `${nameId} provider-${server.id}-name`, attributes: { "data-provider-power": server.id } });
     const powerTip = tip({ class: "provider-power" }, power);
-    const { root, link, quick: quickLabel } = card({
+    const controls = pills({
+      glyph: icon("power"), name: h("span", { id: nameId, "data-text": "providerPill" }, t("providerPill")),
+      status, timer, power: powerTip, quick: quickInput, hint: host.quickStartHint(),
+    });
+    const quickLabel = controls.quickRoot;
+    const { root, link } = card({
       id: `provider-${server.id}`,
       className: "proxy-card provider-card",
       link: { "data-provider": server.id, "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
       icon: anyIcon(server.icon),
       name: server.name,
       afterName: tag,
-      middle: [h("span", { class: "proxy-card-line" }, status, note)],
-      timer,
-      quick: { input: quickInput, hint: host.quickStartHint(), label: t("quickStart") },
-      end: [powerTip],
+      middle: [controls.root, h("span", { class: "proxy-card-line" }, note)],
     });
     return {
       root,

@@ -365,7 +365,6 @@
 /* A notice is thin and quiet: a light amber wash, no border, and its way forward as a secondary button. */
 
 .meetings-gear { width: 32px; height: 32px; }
-.meetings-controls { display: flex; align-items: center; gap: inherit; }
 
 /* The meeting flows share the same reading frame as the main workspace. */
 .meeting-paper-scroll,

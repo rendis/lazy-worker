@@ -10,7 +10,7 @@ import proxyPoster from "../assets/clips/proxy-poster.jpg";
 import type { Status } from "../bridge/desktop";
 import type { ToolId } from "../bridge/tools";
 import { h, icon } from "../ui/dom";
-import { permissionWarning, powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip } from "../ui/ui";
+import { permissionWarning, powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip, toolPills } from "../ui/ui";
 import { messages, type Message } from "../i18n/messages";
 import { closeWindows } from "../ui/windows";
 import { sessionTimer } from "../ui/session-timer";
@@ -116,8 +116,6 @@ export function updateToolStatus(status: HTMLElement, mode: Status["mode"], text
   const oldText = current.textContent;
   const modeChanged = status.dataset.mode !== mode;
   if (oldText !== text) current.textContent = text;
-  // A header shows the dot only, beside the Quick start switch, and its word as a tip.
-  if (status.classList.contains("status-dot") && status.dataset.tip !== text) status.dataset.tip = text;
   if (!modeChanged) return;
 
   status.dataset.mode = mode;
@@ -206,6 +204,13 @@ function mountSectionTabs(): void {
   }
 }
 
+/** What the switch of each tool does, named on its pill (`toolPills`), with a plain line for its tip. */
+const pill: Record<Exclude<ToolId, "proxy">, { icon: string; name: Message; tip: Message }> = {
+  meetings: { icon: "radio", name: "meetingsDetection", tip: "meetingsDetectionTip" },
+  caffeinate: { icon: "coffee", name: "awakePreventSleep", tip: "homeNoteCaffeinate" },
+  activity: { icon: "mouse-pointer-2", name: "activity", tip: "homeNoteActivity" },
+};
+
 function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void {
   // The modules of one section share one sidebar entry. It opens the tab that was open last.
   const shared = tool.section && navigation.querySelector<HTMLElement>(`[data-section="${tool.section.id}"]`);
@@ -253,40 +258,27 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   }
   list.append(row);
 
-  // Its status, timer, Quick start and power: in the header of its own view, or in the head of its card in a shared view.
+  // Its controls (`toolPills`): what it does, its status in words, how long it runs, its switch, and Quick start. In
+  // the head of its card in a shared view, under the header of its own view, or, for the Pass-through, in its card.
   const card = tool.view && document.querySelector<HTMLElement>(`[data-tool-card="${tool.id}"]`);
-  let header: HTMLElement;
-  let heading: HTMLElement;
-  if (card) {
-    header = instantiate("view-header-template").querySelector<HTMLElement>(".module-actions")!;
-    card.querySelector(".awake-card-head")!.append(header);
-    heading = card.querySelector("h2")!;
-  } else {
-    // The title of a view is the name of its sidebar entry; a module that shares its section with others keeps its own.
-    const alone = tool.section && tools.filter(other => other.section?.id === tool.section!.id).length === 1;
-    header = mountViewHeader(tool.id, { title: alone ? tool.section!.title : tool.title, description: tool.description, help: tool.help, actions: "tool" });
-    heading = header.querySelector("h1")!;
-  }
-  const power = header.querySelector<HTMLButtonElement>("[data-tool-power]")!;
-  const status = header.querySelector<HTMLElement>("[data-tool-status]")!;
-  const timer = header.querySelector<HTMLElement>("[data-tool-timer]")!;
-  const headerSwitchLabel = header.querySelector<HTMLElement>(".quick-switch-label")!;
-  const headerSwitch = header.querySelector("input")!;
-  headerSwitchLabel.id = `${tool.id}-header-quick-start`;
-  headerSwitch.dataset.toolInclude = tool.id;
-  headerSwitch.setAttribute("aria-labelledby", `${headerSwitchLabel.id} ${heading.id}`);
-  power.dataset.toolPower = tool.id;
-  power.setAttribute("aria-labelledby", heading.id);
-  mountStatus(status, tool.id);
-  if (tool.serverTimers || tool.noHeaderTimer) timer.remove();
-  else timer.dataset.toolTimer = tool.id;
-  // Recording works with detection off, so the button sits beside the power button that turns detection on.
-  if (tool.id === "meetings") header.querySelector(".module-actions")!.prepend(recordButton());
+  const alone = tool.section && tools.filter(other => other.section?.id === tool.section!.id).length === 1;
+  const header = card ? undefined : mountViewHeader(tool.id, {
+    title: alone ? tool.section!.title : tool.title, description: tool.description, help: tool.help,
+    // Recording works with detection off, so Record keeps its place on the title line.
+    actions: h("div", {}, tool.id === "meetings" ? recordButton() : undefined),
+  });
+  if (tool.id === "proxy") return;
+  const pills = toolPills({
+    id: tool.id, tool: tool.id, icon: pill[tool.id].icon, name: pill[tool.id].name, tip: pill[tool.id].tip,
+    timer: !(tool.serverTimers || tool.noHeaderTimer),
+    extra: tool.id === "activity" ? permissionWarning({ feature: "activity" }) : undefined,
+  });
+  if (card) card.querySelector(".awake-card-head")!.replaceWith(pills.root);
+  else header!.append(pills.root);
+  mountStatus(pills.status, tool.id);
   if (tool.id === "activity") {
-    power.id = "power";
-    status.id = "status";
-  } else {
-    header.querySelector("[data-permission-warning]")?.remove();
+    pills.power.id = "power";
+    pills.status.id = "status";
   }
 }
 

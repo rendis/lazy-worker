@@ -274,7 +274,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   });
   const installTip = tip({ class: "proxy-install-tip", text: t("installHowTip"), attributes: { hidden: true } }, install);
   cardOpen.root.classList.add("proxy-card-open");
-  const { root, link, quick: cardQuickLabel } = card({
+  const { root, link } = card({
     id: `proxy-app-${app.id}`,
     className: "proxy-card proxy-app-card",
     link: { "data-action": "toggle", "data-app": app.id, "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
@@ -282,12 +282,9 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
     name: app.name,
     afterName: quickMark,
     middle: [sub, chipWrap, statusTip],
-    quick: { input: cardQuick.input, hint: ctx.host.quickStartHint(), label: t("quickStart") },
     end: [h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, installTip, cardOpen.root)],
   });
   // Quick start lives in the app's window, so a card holds only what it is, where it goes, and its action.
-  cardQuickLabel.nextElementSibling?.remove();
-  cardQuickLabel.remove();
   sub.id = `proxy-app-${app.id}-kind`;
   link.setAttribute("aria-describedby", sub.id);
   // The route also changes from inside the window, first among its rows.

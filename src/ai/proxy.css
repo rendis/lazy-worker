@@ -144,10 +144,10 @@
 .proxy-rows > .tool-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--session-width, 9ch) 44px var(--catalog-power-size);
-  grid-template-areas: "name timer include power" "status timer include power";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "name" "pills" "status";
   align-items: center;
-  gap: 4px 14px;
+  gap: 8px 14px;
   padding: 14px 0;
   border-bottom: 1px solid var(--hairline);
   transition: background-color var(--motion-fast) ease;
@@ -155,12 +155,9 @@
 .proxy-rows > .tool-row:hover { background: var(--track); }
 .proxy-rows .tool-name { grid-area: name; font-size: var(--text-l); }
 .proxy-rows .tool-name .lucide, .proxy-rows .tool-name .brand-icon { flex: none; }
-.proxy-rows .proxy-card-line { grid-area: status; margin-inline-start: 28px; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.proxy-rows .proxy-card-line { grid-area: status; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .proxy-rows .proxy-card-about { white-space: normal; }
 .proxy-rows .provider-card-note { flex-basis: auto; max-width: 100%; }
-.proxy-rows .catalog-switch { grid-area: include; justify-self: end; }
-.proxy-rows .catalog-power, .proxy-rows .provider-power { grid-area: power; justify-self: end; }
-.proxy-rows .session-timer { grid-area: timer; justify-self: end; }
 .proxy-built-in { z-index: 2; flex: none; }
 .proxy-built-in[data-tip]::after { left: -4px; right: auto; }
 /* The plan of a provider, beside its name: gray text, with its full name in the tip. */
@@ -177,47 +174,35 @@
   white-space: nowrap;
 }
 @media (max-width: 860px) {
-  .proxy-rows > .tool-row {
-    grid-template-columns: minmax(0, 1fr) auto 44px var(--catalog-power-size, 34px);
-    grid-template-areas: "name timer include power" "status status status status";
-    padding-inline: 16px;
-  }
+  .proxy-rows > .tool-row { padding-inline: 16px; }
 }
 
 /* Only the top of the service opens settings. Controls keep their own click targets. */
 #proxy-passthrough-card {
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "name power" "status power" "connections usage" "elapsed timer" "quick include";
-  grid-template-rows: auto auto repeat(3, 48px);
+  grid-template-areas: "name name" "pills pills" "status status" "connections usage";
+  grid-template-rows: auto auto auto 48px;
   gap: 0;
   padding: 18px 20px 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius-l);
 }
 #proxy-passthrough-card:hover { background: transparent; }
-#proxy-passthrough-card > .tool-row-link { bottom: 148px; }
+#proxy-passthrough-card > .tool-row-link { bottom: auto; height: 50px; }
 #proxy-passthrough-card > .tool-row-link:hover { background: var(--glass); }
-#proxy-passthrough-card .tool-name { min-height: 26px; }
+#proxy-passthrough-card .tool-name { min-height: 26px; margin-bottom: 12px; }
 #proxy-passthrough-card .tool-name strong { font-size: 17px; font-weight: 580; }
-#proxy-passthrough-card .proxy-card-line {
-  min-height: 24px; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 10px; margin-bottom: 14px;
-}
-#proxy-passthrough-card .status { flex: none; font-weight: 480; }
-#proxy-passthrough-card .status:not([data-mode="off"])::before { background: var(--online); }
-#proxy-passthrough-card > .power { margin-bottom: 14px; }
+#proxy-passthrough-card > .tool-pills, .proxy-rows > .tool-row > .tool-pills { grid-area: pills; position: relative; z-index: 2; }
+#proxy-passthrough-card .proxy-card-line { min-height: 24px; margin: 8px 0 10px; }
 #proxy-passthrough-card .proxy-metric {
   display: flex; align-items: center; gap: 10px;
   height: 100%; border-top: 1px solid var(--hairline);
 }
 #proxy-passthrough-card .proxy-metric .lucide { width: 17px; height: 17px; flex: none; color: var(--secondary); }
 #proxy-passthrough-card [data-metric="linkStreams"] { grid-area: connections / connections / connections / usage; }
-#proxy-passthrough-card [data-metric="elapsedTime"] { grid-area: elapsed / elapsed / elapsed / timer; }
-#proxy-passthrough-card [data-metric="quickStart"] { grid-area: quick / quick / quick / include; }
 #proxy-passthrough-card #proxy-passthrough-use { grid-area: usage; justify-self: end; min-width: 0; font-weight: 560; }
 #proxy-passthrough-card #proxy-passthrough-use.tip::after { right: 0; left: auto; }
-#proxy-passthrough-card > .session-timer, #proxy-passthrough-card .proxy-card-port:not([data-warning]) { color: var(--text); }
-#proxy-passthrough-card:not(:has(.session-timer[data-visible]))::after { content: "—"; grid-area: timer; justify-self: end; color: var(--secondary); }
-#proxy-passthrough-card .catalog-switch::after { right: 0; left: auto; }
+#proxy-passthrough-card .proxy-card-port:not([data-warning]) { color: var(--text); }
 
 /* ---- The windows of this view share one width ---------------------------------------------------------------------- */
 .proxy-modal, .route-window, .provider-add-window { width: min(560px, 100%); }

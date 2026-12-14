@@ -25,25 +25,26 @@ export function card(parts: {
   /** What follows the name, such as its category. */
   afterName?: Child;
   middle: Child[];
-  /** The Quick start switch. `hint` says when the tool starts. `label` is the text "Quick start" in the current language. */
-  quick: { input: HTMLInputElement; hint: string; label: string };
-  end: Child[];
+  /** The Quick start switch. `hint` says when the tool starts. `label` is the text "Quick start" in the current language. A card
+   * whose controls are `pills` (in `middle`) has none. */
+  quick?: { input: HTMLInputElement; hint: string; label: string };
+  end?: Child[];
   /** A `sessionTimer`, between Quick start and power, for how long it has been on. */
   timer?: HTMLElement;
-}): { root: HTMLElement; link: HTMLButtonElement; name: HTMLElement; quick: HTMLLabelElement } {
+}): { root: HTMLElement; link: HTMLButtonElement; name: HTMLElement; quick?: HTMLLabelElement } {
   const nameId = `${parts.id}-name`;
   const quickId = `${parts.id}-quick`;
   const link = h("button", { type: "button", class: "tool-row-link", ...parts.link, "aria-labelledby": nameId });
   const name = h("strong", { id: nameId }, parts.name);
-  const quick = quickStartSwitch({ input: parts.quick.input, labelledBy: `${quickId} ${nameId}`, hint: parts.quick.hint }).root;
+  const quick = parts.quick && quickStartSwitch({ input: parts.quick.input, labelledBy: `${quickId} ${nameId}`, hint: parts.quick.hint }).root;
   const root = h("div", { class: `tool-row ${parts.className ?? ""}`.trim() },
     link,
     h("span", { class: "tool-name" }, parts.icon, name, parts.afterName),
     ...parts.middle,
     quick,
-    h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, parts.quick.label),
+    parts.quick && h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, parts.quick.label),
     parts.timer,
-    ...parts.end);
+    ...(parts.end ?? []));
   return { root, link, name, quick };
 }
 
