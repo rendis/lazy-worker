@@ -8,6 +8,7 @@ import { hideNow, setHidden, swap } from "../ui/motion";
 import { actionButton, choiceCard, confirmInline, iconButton, progressBar, selectField, settingRow, switchControl } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { planGlyph } from "./meetings-engine";
+import { setSlot } from "./meetings-models";
 
 type Host = {
   translate(key: Message): string;
@@ -119,60 +120,60 @@ export function mountSetup(host: Host) {
   }
 
   /**
-   * The download of some models in its place: its state in words, Pause while it runs, and Download (or Resume once
-   * paused) while it is not here. `draw(false)` leaves only `idle`, the words of a place that does not need it now.
+   * The download of some models in its place: its state in words, then one place for its action that only crossfades,
+   * so nothing beside it moves: Download while it is not here, or Pause (Resume once paused) with Cancel while it runs.
+   * Cancel asks over the row (`.meetings-row-ask`), so the row keeps its height. `draw(false)` leaves only `idle`.
    */
   function fetcher(kinds: () => MeetingModelKind[]) {
     const state = stateLine();
+    state.root.classList.add("meetings-fade");
     const pause = iconButton({ icon: "pause", label: t("meetingPrepPause") });
-    const getWords = h("span");
-    const get = actionButton({ icon: "download", label: getWords });
-    // A paused download resumes from an icon, as it pauses from one.
     const resume = iconButton({ icon: "play", label: t("meetingsModelResume") });
+    const getWords = h("span");
+    const get = actionButton({ icon: "download", label: getWords, class: "meetings-fade" });
     const status = () => kinds().map(kind => [kind, models()?.[kind].status] as const);
-    pause.button.addEventListener("click", () => void Promise.all(status().filter(([, value]) => value === "downloading").map(([kind]) => desktop.pauseMeetingModel(kind)))
-      .then(() => host.refresh()).catch(host.fail));
-    const fetchMissing = () => void Promise.all(status().filter(([, value]) => value === "missing" || value === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)))
-      .then(() => host.refresh()).catch(host.fail);
-    get.addEventListener("click", fetchMissing);
-    resume.button.addEventListener("click", fetchMissing);
-    // Cancel stops the download and deletes what came: it asks in place of the controls first, as in Space.
+    const send = (want: string[], act: (kind: MeetingModelKind) => Promise<void>) =>
+      void Promise.all(status().filter(([, value]) => value !== undefined && want.includes(value)).map(([kind]) => act(kind))).then(() => host.refresh()).catch(host.fail);
+    pause.button.addEventListener("click", () => send(["downloading"], desktop.pauseMeetingModel));
+    get.addEventListener("click", () => send(["missing", "paused"], desktop.downloadMeetingModel));
+    resume.button.addEventListener("click", () => send(["paused"], desktop.downloadMeetingModel));
+    const askWords = h("span");
+    const yesWords = h("span");
+    const ask = confirmInline({
+      question: askWords, yes: yesWords, yesIcon: "circle-x", class: "meetings-row-ask meetings-fade",
+      onYes: () => { setSlot(ask.root, false); send(["downloading", "paused"], desktop.cancelMeetingModel); },
+      onNo: () => setSlot(ask.root, false),
+    });
+    setSlot(ask.root, false);
     const cancel = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
       const done = kinds().reduce((sum, kind) => sum + (models()?.[kind].done ?? 0), 0);
       setText(askWords, fill(t("meetingsModelCancelAsk"), { size: size(done) }));
       setText(yesWords, t("meetingsModelCancelYes"));
-      swap([ask.root], [controls]);
+      setSlot(ask.root, true);
       ask.no.focus();
     } });
-    const askWords = h("span");
-    const yesWords = h("span");
-    const ask = confirmInline({
-      question: askWords, yes: yesWords, yesIcon: "circle-x", hidden: true,
-      onYes: () => {
-        swap([controls], [ask.root]);
-        void Promise.all(status().filter(([, value]) => value === "downloading" || value === "paused").map(([kind]) => desktop.cancelMeetingModel(kind)))
-          .then(() => host.refresh()).catch(host.fail);
-      },
-      onNo: () => swap([controls], [ask.root]),
-    });
-    const controls = h("span", { class: "meetings-setup-fetch" }, state.root, pause.root, resume.root, get, cancel.root);
-    const root = h("span", { class: "meetings-setup-fetch" }, controls, ask.root);
+    for (const control of [pause.root, resume.root]) control.classList.add("meetings-fade");
+    const running = h("span", { class: "meetings-fade meetings-setup-running" }, h("span", { class: "meetings-stack" }, pause.root, resume.root), cancel.root);
+    const root = h("span", { class: "meetings-setup-fetch" }, state.root, h("span", { class: "meetings-stack" }, get, running), ask.root);
     return {
       root,
       draw(active: boolean, idle = ""): void {
         const now = status().map(([, value]) => value);
         const moving = now.includes("downloading");
-        const words = modelWords(kinds());
-        state.set(!active ? { ready: false, text: idle } : words.ready || moving || now.includes("paused") ? words : { ready: false, text: idle });
-        pause.setLabel(t("meetingPrepPause"));
-        setHidden(pause.root, !active || !moving);
         const paused = !moving && now.includes("paused");
+        const words = modelWords(kinds());
+        const shown = !active ? { ready: false, text: idle } : words.ready || moving || paused ? words : { ready: false, text: idle };
+        state.set(shown);
+        setSlot(state.root, shown.text !== "");
         setText(getWords, t("meetingsDownload"));
+        pause.setLabel(t("meetingPrepPause"));
         resume.setLabel(t("meetingsModelResume"));
-        setHidden(resume.root, !active || !paused);
-        setHidden(get, !active || words.ready || moving || paused || !now.length);
         cancel.setLabel(t("meetingsModelCancel"));
-        setHidden(cancel.root, !active || !(moving || now.includes("paused")));
+        setSlot(get, active && !words.ready && !moving && !paused && now.length > 0);
+        setSlot(running, active && (moving || paused));
+        setSlot(pause.root, moving);
+        setSlot(resume.root, paused);
+        if (!active || !(moving || paused)) setSlot(ask.root, false);
       },
     };
   }
