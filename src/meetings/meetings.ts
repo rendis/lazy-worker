@@ -76,8 +76,9 @@ export function mountMeetings(host: Host) {
   let pollTimer = 0;
 
   /**
-   * Changes the settings. A choice that no longer uses a model pauses its download (shared screens off, the summaries
-   * away from this device), so turning an option off stops what it was fetching; the part already here stays for later.
+   * Changes the settings. Choosing what needs a model starts its download at once (shared screens on, the summaries on
+   * this device, another transcription model): the choice is the person's yes, and the option cannot work without it.
+   * A choice that no longer uses a model pauses its download, and the part already here stays for later.
    */
   const change = (apply: (current: MeetingsSettings) => MeetingsSettings) => {
     host.update(current => {
@@ -89,6 +90,15 @@ export function mountMeetings(host: Host) {
       ];
       for (const kind of dropped) {
         if (state?.models[kind].status === "downloading") void desktop.pauseMeetingModel(kind).then(() => api.refresh()).catch(host.fail);
+      }
+      const added: MeetingModelKind[] = [
+        ...(!current.sharedScreens && next.sharedScreens ? ["screens" as const] : []),
+        ...(!local(current) && local(next) ? ["local" as const] : []),
+        ...speechModels(next).filter(kind => !speechModels(current).includes(kind)),
+      ];
+      for (const kind of added) {
+        const status = state?.models[kind].status;
+        if (status === "missing" || status === "paused") void desktop.downloadMeetingModel(kind).then(() => api.refresh()).catch(host.fail);
       }
       return next;
     });
