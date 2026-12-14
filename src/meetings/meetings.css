@@ -595,3 +595,5 @@
   .meetings-setup-body { grid-template-columns: 210px minmax(0, 1fr); }
   .meetings-setup-content { padding-inline: 28px; }
 }
+/* A question in a row takes no more room than its controls would: its words wrap and its answers go under them. */
+.meetings-setup-fetch .confirm-inline, .meetings-models-now-line .confirm-inline { max-width: 330px; }
