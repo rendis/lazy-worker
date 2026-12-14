@@ -5,7 +5,7 @@ import type { Message } from "../i18n/messages";
 import { anyIcon } from "../ui/cards";
 import { fill, h, icon, labels, setText } from "../ui/dom";
 import { hideNow, setHidden, swap } from "../ui/motion";
-import { actionButton, choiceCard, iconButton, progressBar, selectField, settingRow, switchControl } from "../ui/ui";
+import { actionButton, choiceCard, confirmInline, iconButton, progressBar, selectField, settingRow, switchControl } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { planGlyph } from "./meetings-engine";
 
@@ -132,7 +132,27 @@ export function mountSetup(host: Host) {
       .then(() => host.refresh()).catch(host.fail));
     get.addEventListener("click", () => void Promise.all(status().filter(([, value]) => value === "missing" || value === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)))
       .then(() => host.refresh()).catch(host.fail));
-    const root = h("span", { class: "meetings-setup-fetch" }, state.root, pause.root, get);
+    // Cancel stops the download and deletes what came: it asks in place of the controls first, as in Space.
+    const cancel = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
+      const done = kinds().reduce((sum, kind) => sum + (models()?.[kind].done ?? 0), 0);
+      setText(askWords, fill(t("meetingsModelCancelAsk"), { size: size(done) }));
+      setText(yesWords, t("meetingsModelCancelYes"));
+      swap([ask.root], [controls]);
+      ask.no.focus();
+    } });
+    const askWords = h("span");
+    const yesWords = h("span");
+    const ask = confirmInline({
+      question: askWords, yes: yesWords, yesIcon: "circle-x", hidden: true,
+      onYes: () => {
+        swap([controls], [ask.root]);
+        void Promise.all(status().filter(([, value]) => value === "downloading" || value === "paused").map(([kind]) => desktop.cancelMeetingModel(kind)))
+          .then(() => host.refresh()).catch(host.fail);
+      },
+      onNo: () => swap([controls], [ask.root]),
+    });
+    const controls = h("span", { class: "meetings-setup-fetch" }, state.root, pause.root, get, cancel.root);
+    const root = h("span", { class: "meetings-setup-fetch" }, controls, ask.root);
     return {
       root,
       draw(active: boolean, idle = ""): void {
@@ -145,6 +165,8 @@ export function mountSetup(host: Host) {
         setText(getWords, t(now.includes("paused") ? "meetingPrepResume" : "meetingsDownload"));
         get.querySelector("[data-lucide], svg")?.setAttribute("data-lucide", now.includes("paused") ? "play" : "download");
         setHidden(get, !active || words.ready || moving || !now.length);
+        cancel.setLabel(t("meetingsModelCancel"));
+        setHidden(cancel.root, !active || !(moving || now.includes("paused")));
       },
     };
   }
