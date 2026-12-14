@@ -183,11 +183,6 @@ export function statusLabel(options: { class?: string; attributes?: Attributes }
   return h("span", { class: classes("status", options.class), "data-mode": "off", role: "status", ...options.attributes }, "Off");
 }
 
-/** The status as its dot alone (`.status-dot`), with its word as a tip: the header of a tool, where a word would read as a label. */
-export function statusDot(options: { attributes?: Attributes } = {}): HTMLElement {
-  return statusLabel({ class: "tip status-dot", attributes: { tabindex: "0", ...options.attributes } });
-}
-
 /**
  * The power button of a tool, a card or a server (`.power`): a switch that stays recessed in teal while on. `busy` adds
  * the spinner that takes the place of the power mark while a change runs. `route` is the small size of a route list, and `header` the size of a view header.
@@ -212,6 +207,45 @@ export function quickStartSwitch(options: { labelledBy?: string; hint?: string; 
     input.setAttribute("aria-labelledby", options.labelledBy);
   }
   return { input, root: h("label", { class: "switch catalog-switch", "data-quick-start-hint": options.hint ?? "" }, input, h("span", { "aria-hidden": "true" })) };
+}
+
+/**
+ * The controls of anything that turns on (`.tool-pills`), one standard everywhere: a pill with what it does, its status
+ * in words, how long it runs, and its switch; and a pill with Quick start and its switch. Each pill names itself, so
+ * nothing reads as an unnamed control. `name` carries the id that labels the power and the Quick start switch.
+ * `tip` says in plain words what turning it on does; leave it out when the power carries a tip of its own (a reason
+ * it is off). `extra` follows the status, such as a permission warning.
+ */
+export function pills(parts: {
+  glyph: HTMLElement; name: HTMLElement; tip?: { key?: Message; text?: string }; status: HTMLElement; extra?: Child;
+  timer?: HTMLElement; power: Child; quick: HTMLInputElement; hint?: string;
+}): { root: HTMLElement; quickRoot: HTMLLabelElement } {
+  parts.name.classList.add("tool-pill-name");
+  const quickId = `${parts.name.id}-quick`;
+  const switched = quickStartSwitch({ input: parts.quick, labelledBy: `${quickId} ${parts.name.id}`, hint: parts.hint });
+  const quickRoot = h("label", { class: "tool-pill quick-switch" },
+    icon("zap"), h("span", { class: "tool-pill-name", id: quickId, "data-text": "quickStart" }, messages.en.quickStart), switched.root);
+  const content = [parts.glyph, parts.name, parts.status, parts.extra, parts.timer, parts.power];
+  const main = parts.tip
+    ? tip({ as: "div", class: "tool-pill", textKey: parts.tip.key, text: parts.tip.text ?? (parts.tip.key && messages.en[parts.tip.key]) }, ...content)
+    : h("div", { class: "tool-pill" }, ...content);
+  return { root: h("div", { class: "tool-pills", role: "group", "aria-labelledby": parts.name.id }, main, quickRoot), quickRoot };
+}
+
+/** The `pills` of a tool, bound by the frame through their `data-tool-*`. Its name labels the power, `<id>-pill-name`. */
+export function toolPills(options: { id: string; icon: string; name: Message; tip: Message; tool: string; timer?: boolean; extra?: Child }): {
+  root: HTMLElement; power: HTMLButtonElement; status: HTMLElement;
+} {
+  const nameId = `${options.id}-pill-name`;
+  const status = statusLabel({ attributes: { "data-tool-status": options.tool } });
+  const power = powerButton({ size: "header", labelledBy: nameId, attributes: { "data-tool-power": options.tool, disabled: true } });
+  const { root } = pills({
+    glyph: icon(options.icon), name: h("span", { id: nameId, "data-text": options.name }, messages.en[options.name]), tip: { key: options.tip },
+    status, extra: options.extra, power,
+    timer: options.timer === false ? undefined : h("span", { class: "session-timer", role: "timer", "aria-hidden": "true", "data-tool-timer": options.tool }),
+    quick: h("input", { type: "checkbox", role: "switch", disabled: true, "data-tool-include": options.tool }),
+  });
+  return { root, power, status };
 }
 
 /**
@@ -696,7 +730,6 @@ const SLOTS: Record<string, (slot: HTMLElement) => Node> = {
   },
   infoTip: slot => infoTip({ textKey: option(slot, "text"), glyph: option(slot, "icon"), class: slot.className || undefined, attributes: carried(slot) }),
   field: slot => textField({ class: slot.className || undefined, attributes: carried(slot) }),
-  statusDot: slot => statusDot({ attributes: carried(slot) }),
   powerButton: slot => powerButton({ size: "header", attributes: carried(slot) }),
   switch: slot => {
     const hint = slot.getAttribute("data-quick-start-hint");

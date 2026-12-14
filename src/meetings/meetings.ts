@@ -1334,20 +1334,12 @@ export function mountMeetings(host: Host) {
   back.classList.add("view-back");
   title.before(back);
 
-  // Detecting meetings and Quick start are the tool's own controls, so they stand in the header as every tool's do: the
-  // status, the bolt switch of Quick start and the power of detection, which says what it turns on.
-  const status = actions.querySelector<HTMLElement>(".module-status")!;
-  const power = actions.querySelector<HTMLButtonElement>("[data-tool-power]")!;
-  const quick = actions.querySelector<HTMLElement>(".quick-switch")!;
-  const detection = bind(h("span", { id: "meetings-detection", class: "visually-hidden" }), "meetingsDetection");
-  power.setAttribute("aria-labelledby", detection.id);
-  const powerTip = tip({ textKey: "meetingsDetection", text: t("meetingsDetection") }, power);
-  const controls = h("div", { class: "meetings-controls", role: "group" }, detection, status, quick, powerTip);
-  actions.append(controls, gearTip);
-  track(() => {
-    gearIcon.setLabel(t("meetingsSettingsOpen"));
-    controls.setAttribute("aria-label", t("meetingsOptions"));
-  });
+  // Detecting meetings and Quick start are the tool's own controls (`toolPills`), under the title of the library as
+  // every tool's are under its title. The header itself sits in the title bar.
+  const controls = header.querySelector<HTMLElement>(".tool-pills")!;
+  library.root.querySelector(".lib-heading")!.append(controls);
+  actions.append(gearTip);
+  track(() => gearIcon.setLabel(t("meetingsSettingsOpen")));
 
   /** While a recording shows, the title is the meeting's and the line under it says what it listens to; the capsule sits on the title line. */
   let liveWords: { title: string; source: string } | null = null;

@@ -3,9 +3,8 @@ import { desktop, type ProxySettings } from "../bridge/desktop";
 import { messages } from "../i18n/messages";
 import { mountStatus } from "../app/modules";
 import { only, setHidden } from "../ui/motion";
-import { sessionTimer } from "../ui/session-timer";
 import { tabset } from "../ui/tabs";
-import { infoTip, powerButton, statusLabel } from "../ui/ui";
+import { infoTip, toolPills } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { anyIcon, card } from "../ui/cards";
 import { mountProviders } from "./providers";
@@ -30,11 +29,10 @@ const APP_CHECK_MS = 2000;
  * is built before the app binds the controls of every tool, and its words are translated with the rest of the markup.
  */
 export function mountPassThroughCard(): void {
-  // How long the Pass-through has been on. The app sets it with the timers of the tools.
-  const timer = sessionTimer();
-  timer.dataset.toolTimer = "proxy";
-  const metric = (key: "linkStreams" | "elapsedTime" | "quickStart", glyph: string) =>
+  const metric = (key: "linkStreams", glyph: string) =>
     h("span", { class: "proxy-metric", "data-metric": key }, icon(glyph), h("span", { "data-text": key }, messages.en[key]));
+  // Its switch, status, time on and Quick start are the controls of every tool (`toolPills`).
+  const controls = toolPills({ id: "proxy", tool: "proxy", icon: "globe", name: "proxyShareInternet", tip: "homeNoteProxy" });
   const passThrough = card({
     id: "proxy-passthrough",
     className: "proxy-card",
@@ -43,21 +41,11 @@ export function mountPassThroughCard(): void {
     name: messages.en.proxyPassThrough,
     afterName: infoTip({ textKey: "proxyPassThroughBuiltIn", glyph: "lock-keyhole", class: "proxy-built-in" }),
     middle: [
-      h("span", { class: "proxy-card-line" },
-        statusLabel({ attributes: { "data-tool-status": "proxy" } }),
-        h("span", { class: "provider-card-note", id: "proxy-passthrough-shared" })),
+      controls.root,
+      h("span", { class: "proxy-card-line" }, h("span", { class: "provider-card-note", id: "proxy-passthrough-shared" })),
       metric("linkStreams", "users"),
       h("span", { class: "proxy-card-port", id: "proxy-passthrough-use" }),
-      metric("elapsedTime", "clock"),
-      metric("quickStart", "zap"),
     ],
-    quick: {
-      input: h("input", { type: "checkbox", role: "switch", "data-tool-include": "proxy", disabled: true }),
-      hint: "",
-      label: messages.en.quickStart,
-    },
-    timer,
-    end: [powerButton({ labelledBy: "proxy-passthrough-name", attributes: { "data-tool-power": "proxy", disabled: true } })],
   });
   passThrough.root.id = "proxy-passthrough-card";
   passThrough.name.dataset.text = "proxyPassThrough";

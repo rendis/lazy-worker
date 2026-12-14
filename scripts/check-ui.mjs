@@ -25,7 +25,7 @@ const el = tag => String.raw`\bh\(\s*${tag}\s*,\s*\{[^}]*?class:\s*[\x60"][^\x60
 const OWNED = new Set([
   "log-overlay", "log-window", "access-action", "record-button", "icon-button", "switch", "catalog-switch", "segments", "segment-icons",
   "radio-segments", "segment-indicator", "setting-row", "option-name", "option-text", "option-info", "notice-wash", "power", "catalog-power",
-  "route-power", "status", "status-dot", "field", "text-link", "confirm-inline", "copy-button", "chip", "count-badge", "progress-bar", "empty-state",
+  "route-power", "status", "tool-pills", "tool-pill", "field", "text-link", "confirm-inline", "copy-button", "chip", "count-badge", "progress-bar", "empty-state",
   "tip", "help-button", "help-panel", "help-clip", "disclosure-row", "disclosure-link", "permission-warning", "selected-action", "selected-action-surface",
 ]);
 

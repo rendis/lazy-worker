@@ -205,6 +205,7 @@
 .lib-page-icon { display: inline-grid; margin-bottom: 16px; color: var(--accent); }
 .lib-page-icon .lucide { width: 42px; height: 42px; stroke-width: 1.8; }
 .lib-heading-line { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.lib-heading > .tool-pills { margin-top: 14px; }
 .lib-heading h2 { margin: 0; font-size: clamp(29px, 3vw, 36px); letter-spacing: -.044em; line-height: 1.12; overflow-wrap: anywhere; }
 .lib-table-tools {
   display: flex;

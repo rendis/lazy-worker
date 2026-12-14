@@ -60,19 +60,13 @@ export function mountAwake(host: AwakeHost) {
   const caffeinate = mountCaffeinateForm();
   const body = document.querySelector<HTMLElement>(".module-body.awake")!;
   const tools = ["caffeinate", "activity"] as const;
-  // The frame has mounted each tool's controls. Move Quick start beside its label, keeping one input per tool.
+  // The frame has mounted each tool's controls (`toolPills`) at the head of its card.
   const tabs = tabset({
     id: "awake", natural: true, summaries: true, label: messages.en.awake,
     // Preferences load after this view mounts. The page translates the tab titles along with its other data-text.
     translate: key => messages.en[key],
     tabs: tools.map(id => {
       const panel = body.querySelector<HTMLElement>(`[data-tool-card="${id}"]`)!;
-      const quick = panel.querySelector<HTMLElement>(".quick-switch")!;
-      quick.querySelector("input")!.setAttribute("aria-labelledby", `${id}-header-quick-start ${id}-action-title`);
-      // The containing form saves duration and power on input. Quick start has its own change handler.
-      quick.addEventListener("input", event => event.stopPropagation());
-      element(`${id}-quick`).append(quick);
-      panel.querySelector("[data-tool-power]")!.setAttribute("aria-labelledby", `${id}-action-title`);
       return { id, title: id, panel };
     }),
   });

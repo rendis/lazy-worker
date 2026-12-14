@@ -13,7 +13,6 @@
   font-weight: 620;
   letter-spacing: -.025em;
 }
-.awake-card-head .module-actions { gap: 10px; }
 .awake-card :is(.setting-row, .disclosure-row) { min-height: 54px; }
 .awake-card .caffeinate-lid { padding-bottom: 0; }
 .awake-card .run-for-modes { max-width: 100%; }
@@ -35,3 +34,4 @@
   .awake-group .run-for-process-picker { flex: 1; min-width: 0; }
   .awake-group .run-for-modes label { padding-inline: 4px; }
 }
+.awake-card > .tool-pills { margin: 16px 0 4px; }
