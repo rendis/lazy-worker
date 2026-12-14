@@ -597,3 +597,7 @@
 }
 /* A question in a row takes no more room than its controls would: its words wrap and its answers go under them. */
 .meetings-setup-fetch .confirm-inline, .meetings-models-now-line .confirm-inline { max-width: 330px; }
+.meetings-downloading-end, .meetings-downloading-controls { display: inline-flex; align-items: center; gap: 2px; }
+.lib-notices .notice-wash.meetings-downloading > .meetings-downloading-end { flex: none; }
+.lib-notices .notice-wash.meetings-downloading > .meetings-downloading-end:has(> .confirm-inline:not([hidden])) { flex: 1 1 auto; }
+.meetings-downloading-end > .confirm-inline { flex: 1 1 auto; }

@@ -127,11 +127,15 @@ export function mountSetup(host: Host) {
     const pause = iconButton({ icon: "pause", label: t("meetingPrepPause") });
     const getWords = h("span");
     const get = actionButton({ icon: "download", label: getWords });
+    // A paused download resumes from an icon, as it pauses from one.
+    const resume = iconButton({ icon: "play", label: t("meetingsModelResume") });
     const status = () => kinds().map(kind => [kind, models()?.[kind].status] as const);
     pause.button.addEventListener("click", () => void Promise.all(status().filter(([, value]) => value === "downloading").map(([kind]) => desktop.pauseMeetingModel(kind)))
       .then(() => host.refresh()).catch(host.fail));
-    get.addEventListener("click", () => void Promise.all(status().filter(([, value]) => value === "missing" || value === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)))
-      .then(() => host.refresh()).catch(host.fail));
+    const fetchMissing = () => void Promise.all(status().filter(([, value]) => value === "missing" || value === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)))
+      .then(() => host.refresh()).catch(host.fail);
+    get.addEventListener("click", fetchMissing);
+    resume.button.addEventListener("click", fetchMissing);
     // Cancel stops the download and deletes what came: it asks in place of the controls first, as in Space.
     const cancel = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
       const done = kinds().reduce((sum, kind) => sum + (models()?.[kind].done ?? 0), 0);
@@ -151,7 +155,7 @@ export function mountSetup(host: Host) {
       },
       onNo: () => swap([controls], [ask.root]),
     });
-    const controls = h("span", { class: "meetings-setup-fetch" }, state.root, pause.root, get, cancel.root);
+    const controls = h("span", { class: "meetings-setup-fetch" }, state.root, pause.root, resume.root, get, cancel.root);
     const root = h("span", { class: "meetings-setup-fetch" }, controls, ask.root);
     return {
       root,
@@ -162,9 +166,11 @@ export function mountSetup(host: Host) {
         state.set(!active ? { ready: false, text: idle } : words.ready || moving || now.includes("paused") ? words : { ready: false, text: idle });
         pause.setLabel(t("meetingPrepPause"));
         setHidden(pause.root, !active || !moving);
-        setText(getWords, t(now.includes("paused") ? "meetingPrepResume" : "meetingsDownload"));
-        get.querySelector("[data-lucide], svg")?.setAttribute("data-lucide", now.includes("paused") ? "play" : "download");
-        setHidden(get, !active || words.ready || moving || !now.length);
+        const paused = !moving && now.includes("paused");
+        setText(getWords, t("meetingsDownload"));
+        resume.setLabel(t("meetingsModelResume"));
+        setHidden(resume.root, !active || !paused);
+        setHidden(get, !active || words.ready || moving || paused || !now.length);
         cancel.setLabel(t("meetingsModelCancel"));
         setHidden(cancel.root, !active || !(moving || now.includes("paused")));
       },

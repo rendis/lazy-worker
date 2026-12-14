@@ -15,9 +15,9 @@ import { mountModels, percent, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight } from "../ui/motion";
+import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight, swap } from "../ui/motion";
 import { tabset } from "../ui/tabs";
-import { actionButton, emptyState, iconButton, infoTip, notice, progressBar, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
+import { actionButton, confirmInline, emptyState, iconButton, infoTip, notice, progressBar, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -1513,10 +1513,41 @@ export function mountMeetings(host: Host) {
       // Once the section has opened, the eye goes to the downloads themselves.
       window.setTimeout(() => spotlight(...modelsPanel.downloads()), durations.move + durations.fadeIn + 60);
     } });
-    const line = notice({ class: "meetings-downloading", icon: "download", text: h("span", { class: "meetings-downloading-text" }, h("span", { class: "meetings-downloading-line" }, words, figure), bar.root), action: open.root });
+    // The downloads pause, resume and cancel from here too, each as an icon, before the way to their place.
+    const withStatus = (...statuses: string[]) => state
+      ? (Object.entries(state.models) as [MeetingModelKind, MeetingsState["models"][MeetingModelKind]][]).filter(([, model]) => statuses.includes(model.status)).map(([kind]) => kind)
+      : [];
+    const run = (kinds: MeetingModelKind[], act: (kind: MeetingModelKind) => Promise<void>) =>
+      void Promise.all(kinds.map(act)).then(() => api.refresh()).catch(host.fail);
+    const pauseAll = iconButton({ icon: "pause", label: t("meetingsPauseAll"), onClick: () => run(withStatus("downloading"), desktop.pauseMeetingModel) });
+    const resumeAll = iconButton({ icon: "play", label: t("meetingsResumeAll"), onClick: () => run(withStatus("paused"), desktop.downloadMeetingModel) });
+    const cancelAll = iconButton({ icon: "x", label: t("meetingsDownloadsCancel"), onClick: () => {
+      const done = withStatus("downloading", "paused").reduce((sum, kind) => sum + (state?.models[kind].done ?? 0), 0);
+      setText(askWords, fill(t("meetingsDownloadsCancelAsk"), { size: size(done) }));
+      setText(yesWords, t("meetingsDownloadsCancelYes"));
+      // The question takes the place of the words and the controls, so the notice keeps its one line.
+      swap([ask.root], [controls, text]);
+      ask.no.focus();
+    } });
+    const askWords = h("span");
+    const yesWords = h("span");
+    const ask = confirmInline({
+      question: askWords, yes: yesWords, yesIcon: "circle-x", hidden: true,
+      onYes: () => { swap([controls, text], [ask.root]); run(withStatus("downloading", "paused"), desktop.cancelMeetingModel); },
+      onNo: () => swap([controls, text], [ask.root]),
+    });
+    const controls = h("span", { class: "meetings-downloading-controls" }, pauseAll.root, resumeAll.root, cancelAll.root, open.root);
+    const text = h("span", { class: "meetings-downloading-text" }, h("span", { class: "meetings-downloading-line" }, words, figure), bar.root);
+    const line = notice({ class: "meetings-downloading", icon: "download", text, action: h("span", { class: "meetings-downloading-end" }, controls, ask.root) });
     const box = collapse(line);
     renders.push(() => {
       const moving = state ? Object.values(state.models).filter(model => model.status === "downloading" || model.status === "paused") : [];
+      const running = moving.some(model => model.status === "downloading");
+      setHidden(pauseAll.root, !running);
+      setHidden(resumeAll.root, running);
+      pauseAll.setLabel(t("meetingsPauseAll"));
+      resumeAll.setLabel(t("meetingsResumeAll"));
+      cancelAll.setLabel(t("meetingsDownloadsCancel"));
       box.set(moving.length > 0);
       if (moving.length === 0) return;
       const bytes = moving.reduce((sum, model) => sum + model.bytes, 0);
