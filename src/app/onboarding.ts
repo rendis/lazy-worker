@@ -1,15 +1,20 @@
-import { desktop, type ActivityAccessibility } from "../bridge/desktop";
+import { desktop, type ActivityAccessibility, type MeetingsSettings, type MeetingsState } from "../bridge/desktop";
+import { formatBytes } from "../bridge/files";
+import { speechModels } from "../bridge/meeting-asr";
 import type { Message } from "../i18n/messages";
 import { h, setCollapse } from "../ui/dom";
 import { messages } from "../i18n/messages";
-import { setTone, textLink } from "../ui/ui";
+import { choiceCard, setTone, textLink } from "../ui/ui";
 import { fadeText, hideNow, inTiming, outTiming, setHidden, still, swap } from "../ui/motion";
 
 // The first-run setup. Each control drives the control of the same setting in Settings,
 // so a choice made here is saved through the same path.
 
-export function mountOnboarding({ translate, accessibility, openAccessibility, onClose }: {
+export function mountOnboarding({ translate, language, meetings, accessibility, openAccessibility, onClose }: {
   translate: (message: Message) => string;
+  language: () => string;
+  /** The Meetings settings, saved through the same path as in Meetings. */
+  meetings: { settings(): MeetingsSettings; change(apply: (current: MeetingsSettings) => MeetingsSettings): void };
   accessibility: () => ActivityAccessibility | undefined;
   openAccessibility: () => void;
   onClose: () => void;
@@ -55,7 +60,59 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
       : translate("onboardingMeetingsNote").replace("{percent}", String(all ? Math.floor((done / all) * 100) : 0));
     setHidden(meetingsRow, false);
   }
-  const meetingsWatch = window.setInterval(() => { if (!root.hidden && steps[index]?.dataset.step === "ready") void readMeetings(); }, 1000);
+  // The speech model has an alternative, so the person picks it here: the pick saves the setting and starts its download.
+  // Nothing is picked until they do, and a guide that goes on without a pick downloads nothing for it.
+  const speech = root.querySelector<HTMLElement>("#onboarding-speech")!;
+  type Engine = MeetingsSettings["transcriptionEngine"];
+  let picked: Engine | undefined;
+  let meetingsState: MeetingsState | undefined;
+  const speechCards = (["whisper", "cohereNano"] as const).map(engine => {
+    const [size, recommended] = [h("span"), h("span", { "data-text": "setupTagRecommended" }, messages.en.setupTagRecommended)];
+    const title = h("span");
+    const card = choiceCard({
+      icon: "audio-lines", title, note: h("span", { "data-text": engine === "whisper" ? "jobsWhisperNote" : "jobsNanoNote" }),
+      tags: [...(engine === "whisper" ? [{ label: recommended, tone: "good" as const }] : []), { label: size, icon: "download", tone: "download" as const }],
+    });
+    card.root.addEventListener("click", () => pick(engine));
+    return { engine, kind: engine === "whisper" ? "transcription" as const : "cohereNano" as const, card, title, size };
+  });
+  speech.replaceChildren(...speechCards.map(({ card }) => card.root));
+  function drawSpeech(): void {
+    for (const { engine, kind, card, title, size } of speechCards) {
+      const model = meetingsState?.models[kind];
+      title.textContent = model?.name ?? "";
+      size.textContent = model ? formatBytes(model.bytes, language()) : "";
+      card.select(picked === engine);
+    }
+  }
+  function pick(engine: Engine): void {
+    picked = engine;
+    drawSpeech();
+    meetings.change(current => ({ ...current, transcriptionEngine: engine, firstUseDone: true }));
+    const wanted = speechModels({ ...meetings.settings(), transcriptionEngine: engine });
+    for (const { kind } of speechCards) {
+      const status = meetingsState?.models[kind].status;
+      if (wanted.includes(kind)) {
+        if (status === "missing" || status === "paused") void desktop.downloadMeetingModel(kind).catch(() => {});
+      } else if (status === "downloading") void desktop.pauseMeetingModel(kind).catch(() => {});
+    }
+  }
+  /** Reads what this device can do. A device without Meetings has no such step. */
+  async function readSupport(): Promise<void> {
+    meetingsState = await desktop.getMeetingsState().catch(() => undefined);
+    const at = steps.findIndex(step => step.dataset.step === "meetings");
+    if (!meetingsState?.supported && at > index) {
+      steps.splice(at, 1);
+      dots();
+      render();
+    }
+    drawSpeech();
+  }
+  const meetingsWatch = window.setInterval(() => {
+    if (root.hidden) return;
+    if (steps[index]?.dataset.step === "ready") void readMeetings();
+    if (steps[index]?.dataset.step === "meetings") void desktop.getMeetingsState().then(state => { meetingsState = state; drawSpeech(); }).catch(() => {});
+  }, 1000);
   let index = 0;
   let closing = false;
   let watch: number | undefined;
@@ -88,7 +145,8 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     }
   }
 
-  progress.replaceChildren(...steps.map(() => document.createElement("span")));
+  const dots = () => progress.replaceChildren(...steps.map(() => document.createElement("span")));
+  dots();
 
   function target(mirror: HTMLInputElement): HTMLInputElement {
     return document.getElementById(mirror.dataset.mirror!) as HTMLInputElement;
@@ -205,6 +263,7 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
       covered().forEach(element => { (element as HTMLElement).inert = true; });
       setHidden(root, false);
       show(0);
+      void readSupport();
     },
   };
 }

@@ -169,7 +169,9 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 ### Set it up
 
-The first time, Meetings opens **What Meetings does, and with what**: one row per job, with who does it, how much it downloads and its state.
+The setup guide asks who turns the voice into text (Whisper, or the lighter Cohere Nano) and starts that download; you can change it later.
+
+The first time with nothing chosen, Meetings opens **What Meetings does, and with what**: one row per job, with who does it, how much it downloads and its state.
 
 - **Turn the voice into text** and **Tell who speaks** always run on this device, and are all you need to record. **Change** picks another speech model.
 - **Write the summaries** starts unchosen, so nothing downloads for it. **Choose** opens one list: a model on this device (nothing leaves it; summaries are simpler and slower, and it is the largest download), your ChatGPT account (only the text is sent, never the audio; sign in from its row), or a provider with your own key, paid by what you use. A meeting recorded before you choose keeps its transcript and offers **Choose who writes it**.
