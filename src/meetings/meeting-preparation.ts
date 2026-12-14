@@ -4,7 +4,8 @@ import type { MeetingSource } from "../bridge/meeting-types";
 import type { Message } from "../i18n/messages";
 import { fill, h, icon, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
-import { actionButton, iconButton, notice, setTone, settingRow, switchControl, tip } from "../ui/ui";
+import { actionButton, confirmInline, iconButton, notice, setTone, settingRow, switchControl, tip } from "../ui/ui";
+import { setSlot } from "./meetings-models";
 
 type Host = {
   translate(key: Message): string;
@@ -94,13 +95,39 @@ export function mountPreparation(host: Host) {
     const value = h("span", { class: "meeting-check-state" });
     const state = h("span", { class: "meeting-check", role: "status" }, value);
     const getWords = bind(h("span"), "meetingsDownload");
-    const get = actionButton({ label: getWords, icon: "download" });
+    const get = actionButton({ label: getWords, icon: "download", class: "meetings-fade" });
+    // As everywhere a model downloads: Download, then pause (or resume) and cancel in one place that only crossfades,
+    // and cancel asks over the whole row.
     const pause = iconButton({ icon: "pause", label: t("meetingPrepPause") });
+    const resume = iconButton({ icon: "play", label: t("meetingsModelResume") });
+    for (const control of [pause.root, resume.root]) control.classList.add("meetings-fade");
+    const askWords = h("span");
+    const yesWords = h("span");
+    const ask = confirmInline({
+      question: askWords, yes: yesWords, yesIcon: "circle-x", class: "meetings-row-ask meetings-fade",
+      onYes: () => {
+        setSlot(ask.root, false);
+        run(async () => {
+          await Promise.all(models().filter(([, model]) => model.status === "downloading" || model.status === "paused").map(([kind]) => desktop.cancelMeetingModel(kind)));
+          await host.refresh();
+        });
+      },
+      onNo: () => setSlot(ask.root, false),
+    });
+    setSlot(ask.root, false);
+    const cancel = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
+      const came = models().reduce((sum, [, model]) => sum + (model.status === "ready" ? 0 : model.done), 0);
+      setText(askWords, fill(t("meetingsModelCancelAsk"), { size: formatBytes(came, host.language()) }));
+      setText(yesWords, t("meetingsModelCancelYes"));
+      setSlot(ask.root, true);
+      ask.no.focus();
+    } });
+    const running = h("span", { class: "meetings-fade meetings-setup-running" }, h("span", { class: "meetings-stack" }, pause.root, resume.root), cancel.root);
     const skipButton = skip ? actionButton({ label: bind(h("span"), "meetingPrepSkipScreens"), icon: "x" }) : undefined;
     const skipTip = skipButton ? tip({ textKey: "meetingPrepSkipScreensTip" }, skipButton) : undefined;
     const row = settingRow({
       icon: glyph, label: bind(h("span"), word), note, class: "meetings-row meeting-prep-model",
-      control: h("span", { class: "meetings-end" }, state, pause.root, get, skipTip),
+      control: h("span", { class: "meetings-end" }, state, h("span", { class: "meetings-stack" }, get, running), skipTip, ask.root),
     });
     const models = () => kinds().map(kind => [kind, host.state()?.models[kind]] as const)
       .filter((entry): entry is readonly [MeetingModelKind, MeetingsModelState] => entry[1] !== undefined);
@@ -110,6 +137,10 @@ export function mountPreparation(host: Host) {
     }));
     pause.button.addEventListener("click", () => run(async () => {
       await Promise.all(models().filter(([, model]) => model.status === "downloading").map(([kind]) => desktop.pauseMeetingModel(kind)));
+      await host.refresh();
+    }));
+    resume.button.addEventListener("click", () => run(async () => {
+      await Promise.all(models().filter(([, model]) => model.status === "paused").map(([kind]) => desktop.downloadMeetingModel(kind)));
       await host.refresh();
     }));
     skipButton?.addEventListener("click", () => skip?.());
@@ -128,13 +159,16 @@ export function mountPreparation(host: Host) {
           : fill(t(moving ? "meetingPrepProgress" : paused ? "meetingPrepPaused" : "meetingPrepMissing"), { percent }));
         state.dataset.ready = String(ready);
         setHidden(value, !ready && !moving && !paused && list.length > 0);
-        setHidden(pause.root, !moving);
-        setHidden(get, ready || moving || !list.length);
-        setText(getWords, t(paused ? "meetingPrepResume" : "meetingsDownload"));
+        setSlot(get, !ready && !moving && !paused && list.length > 0);
+        setSlot(running, moving || paused);
+        setSlot(pause.root, moving);
+        setSlot(resume.root, paused);
+        if (!moving && !paused) setSlot(ask.root, false);
         if (skipTip) setHidden(skipTip, ready);
-        get.disabled = busy;
-        pause.button.disabled = busy;
+        for (const button of [get, pause.button, resume.button, cancel.button]) button.disabled = busy;
         pause.setLabel(t("meetingPrepPause"));
+        resume.setLabel(t("meetingsModelResume"));
+        cancel.setLabel(t("meetingsModelCancel"));
       },
       ready: () => models().length > 0 && models().every(([, model]) => model.status === "ready"),
       missing: () => models().filter(([, model]) => model.status !== "ready").reduce((sum, [, model]) => sum + model.bytes - model.done, 0),

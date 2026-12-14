@@ -566,7 +566,7 @@
 .meetings-setup-fetch { display: inline-flex; align-items: center; gap: 8px; }
 .meetings-setup-foot-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .meetings-setup-total {
-  display: flex; align-items: center; gap: 14px;
+  position: relative; display: flex; align-items: center; gap: 14px;
   padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--dot-pending) 40%, transparent); border-radius: var(--radius-l);
   background: color-mix(in srgb, var(--dot-pending) 8%, transparent);
 }
@@ -574,9 +574,14 @@
 .meetings-setup-total-icon { display: inline-flex; color: var(--dot-pending); }
 .meetings-setup-total[data-state="ready"] .meetings-setup-total-icon { color: var(--dot-on); }
 .meetings-setup-total-icon > svg { width: 18px; height: 18px; }
-.meetings-setup-total-text { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
-.meetings-setup-total > .progress-bar { flex: 0 1 160px; }
-.meetings-setup-total > .access-action { flex: none; }
+.meetings-setup-total-text { display: grid; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.meetings-setup-total-head { display: flex; align-items: baseline; gap: var(--space-s); min-width: 0; }
+.meetings-setup-total-head > strong { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meetings-setup-total-figure { flex: none; font-variant-numeric: tabular-nums; font-size: var(--text-s); }
+.meetings-setup-total-under { display: grid; justify-items: stretch; align-items: center; min-height: 18px; }
+.meetings-setup-total-under > .setting-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meetings-setup-total > .meetings-stack { flex: none; }
+.meetings-setup-total > .meetings-row-ask { inset: 0; border-radius: inherit; }
 .meetings-setup-foot {
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
   padding: 14px 22px; border-top: 1px solid var(--line);
@@ -598,19 +603,51 @@
 /* A question in a row takes no more room than its controls would: its words wrap and its answers go under them. */
 /* A download's question takes the whole row in its place, as the notice of the library does: it fades in over the
    row from edge to edge, one line with room for its words, so nothing is covered in part, squeezed, or moved. */
-.meetings-setup-row, .meetings-models-now-line { position: relative; }
+.meetings-setup-row, .meetings-models-now-line, .meeting-prep-model { position: relative; }
 .meetings-row-ask {
   position: absolute; z-index: 2; inset: 6px 0; margin: 0; max-width: none; flex-wrap: nowrap; animation: none;
   background: linear-gradient(var(--warning-panel), var(--warning-panel)), var(--panel);
 }
-.choice-card .meetings-row-ask { inset: 0; border-radius: inherit; }
+/* A card is too narrow for one line: there the question fills the card as a small panel, its words whole and its
+   answers centered under them. */
+.choice-card .meetings-row-ask {
+  inset: 0; flex-direction: column; flex-wrap: nowrap; justify-content: center; align-items: center; gap: 14px;
+  padding: 20px; border-radius: inherit; text-align: center;
+}
+.choice-card .meetings-row-ask .confirm-text { flex: none; flex-direction: column; align-items: center; gap: 8px; }
+.choice-card .meetings-row-ask .confirm-text > .lucide { width: 18px; height: 18px; }
+.choice-card .meetings-row-ask .confirm-answers { margin-inline-start: 0; }
 .meetings-row-ask .confirm-text { flex: 1 1 auto; align-items: center; }
-.meetings-row-ask .confirm-text > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meetings-row-ask .confirm-question { white-space: normal; }
 .meetings-setup-running { display: inline-flex; align-items: center; gap: 2px; }
 .meetings-setup-fetch { position: static; }
 .meetings-downloading-end, .meetings-downloading-controls { display: inline-flex; align-items: center; gap: 2px; }
 .lib-notices .notice-wash.meetings-downloading > .meetings-downloading-end { flex: none; }
 .lib-notices .notice-wash.meetings-downloading > .meetings-downloading-end:has(> .confirm-inline:not([hidden])) { flex: 1 1 auto; }
 .meetings-downloading-end > .confirm-inline { flex: 1 1 auto; }
-/* A row keeps the room of its longest state ("Descargando · 100 %"), so the words beside it wrap the same in every state. */
-.meetings-setup-row .meetings-setup-fetch > .meetings-setup-state { min-width: 17ch; justify-content: flex-end; }
+/* A row keeps the room of its widest state ("Descargando · 100 %" with its two controls), so the words beside it wrap the
+   same in every state; the controls take only the room of what shows. */
+.meetings-setup-row .meetings-setup-fetch { min-width: 200px; justify-content: flex-end; }
+.meeting-prep-model .meetings-end { min-width: 200px; justify-content: flex-end; }
+
+/* In a card, a download keeps its words at the start and its controls at the end of the foot, in one line that never
+   changes height between its states: the words of a state that runs never wrap. */
+.choice-card-foot > .meetings-setup-fetch { flex: 1 1 auto; justify-content: space-between; min-width: 0; }
+.choice-card-foot .meetings-setup-state { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.choice-card-foot .meetings-setup-state > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* While a question shows, what it covers fades out at the same time, so the two never show through each other. Only
+   the question and the elements that hold it stay. The parts keep the transitions they had besides their opacity. */
+:is(.meetings-setup-row, .meetings-models-now-line, .choice-card, .choice-card-foot, .meetings-setup-fetch, .meetings-setup-total, .meeting-prep-model, .meeting-prep-model .meetings-end) > :not(.meetings-row-ask) {
+  transition: opacity var(--motion-fade-in) ease, background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+:is(.meetings-setup-row, .meetings-models-now-line, .choice-card, .meetings-setup-total, .meeting-prep-model):has(.meetings-row-ask:not([data-hidden]))
+  :is(.meetings-setup-row, .meetings-models-now-line, .choice-card, .choice-card-foot, .meetings-setup-fetch, .meeting-prep-model, .meeting-prep-model .meetings-end) > :not(.meetings-row-ask, :has(.meetings-row-ask)),
+:is(.meetings-setup-row, .meetings-models-now-line, .choice-card, .meetings-setup-total, .meeting-prep-model):has(.meetings-row-ask:not([data-hidden])) > :not(.meetings-row-ask, :has(.meetings-row-ask)) {
+  opacity: 0; transition-duration: var(--motion-fade-out);
+}
+
+/* In a card the controls sit at the end of the foot, so their place may follow what shows: a control that fades out
+   leaves the room at once and the words of the state keep it. */
+:is(.choice-card-foot, .meetings-setup-row, .meeting-prep-model) .meetings-stack { position: relative; }
+:is(.choice-card-foot, .meetings-setup-row, .meeting-prep-model) .meetings-stack > [data-hidden] { position: absolute; inset-inline-end: 0; top: 50%; translate: 0 -50%; }

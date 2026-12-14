@@ -300,18 +300,45 @@ export function mountSetup(host: Host) {
   const review = { speech: reviewRow("audio-lines"), summary: reviewRow("sparkles"), screens: reviewRow("monitor"), search: reviewRow("search") };
   const totalTitle = h("strong");
   const totalNote = bind(h("span", { class: "setting-note" }), "setupCloseWhileDownloading");
+  /*
+   * The total keeps one height and one place for each part, as the downloads notice of the library: its words, then
+   * under them the note while nothing runs or the bar once something came, and at the end Download all, or pause or
+   * resume with cancel. Every part only crossfades; cancel asks over the whole total.
+   */
   const totalBar = progressBar({ class: "meetings-setup-bar" });
+  totalBar.root.classList.add("meetings-fade");
+  totalNote.classList.add("meetings-fade");
+  const totalFigure = h("span", { class: "meetings-setup-total-figure" });
+  const totalHead = h("span", { class: "meetings-setup-total-head" }, totalTitle, totalFigure);
+  const missingKinds = (...want: string[]) => needed().filter(kind => want.includes(models()?.[kind].status ?? ""));
+  const sendAll = (kinds: MeetingModelKind[], act: (kind: MeetingModelKind) => Promise<void>) =>
+    void Promise.all(kinds.map(act)).then(() => host.refresh()).catch(host.fail);
   const getAllWords = bind(h("span"), "setupDownloadAllShort");
-  const getAll = actionButton({ icon: "download", label: getAllWords });
-  getAll.addEventListener("click", () => void Promise.all(needed().filter(kind => {
-    const status = models()?.[kind].status;
-    return status === "missing" || status === "paused";
-  }).map(kind => desktop.downloadMeetingModel(kind))).then(() => host.refresh()).catch(host.fail));
-  const pauseAll = actionButton({ icon: "pause", label: bind(h("span"), "setupPauseAll") });
-  pauseAll.addEventListener("click", () => void Promise.all(needed().filter(kind => models()?.[kind].status === "downloading")
-    .map(kind => desktop.pauseMeetingModel(kind))).then(() => host.refresh()).catch(host.fail));
+  const getAll = actionButton({ icon: "download", label: getAllWords, class: "meetings-fade" });
+  getAll.addEventListener("click", () => sendAll(missingKinds("missing", "paused"), desktop.downloadMeetingModel));
+  const pauseAll = iconButton({ icon: "pause", label: t("setupPauseAll"), onClick: () => sendAll(missingKinds("downloading"), desktop.pauseMeetingModel) });
+  const resumeAll = iconButton({ icon: "play", label: t("setupResumeAll"), onClick: () => sendAll(missingKinds("paused"), desktop.downloadMeetingModel) });
+  for (const control of [pauseAll.root, resumeAll.root]) control.classList.add("meetings-fade");
+  const cancelAskWords = h("span");
+  const cancelYesWords = h("span");
+  const cancelAsk = confirmInline({
+    question: cancelAskWords, yes: cancelYesWords, yesIcon: "circle-x", class: "meetings-row-ask meetings-fade",
+    onYes: () => { setSlot(cancelAsk.root, false); sendAll(missingKinds("downloading", "paused"), desktop.cancelMeetingModel); },
+    onNo: () => setSlot(cancelAsk.root, false),
+  });
+  setSlot(cancelAsk.root, false);
+  const cancelAll = iconButton({ icon: "x", label: t("setupCancelAll"), onClick: () => {
+    const done = missingKinds("downloading", "paused").reduce((sum, kind) => sum + (models()?.[kind].done ?? 0), 0);
+    setText(cancelAskWords, fill(t("setupCancelAllAsk"), { size: size(done) }));
+    setText(cancelYesWords, t("setupCancelAllYes"));
+    setSlot(cancelAsk.root, true);
+    cancelAsk.no.focus();
+  } });
+  const totalRunning = h("span", { class: "meetings-fade meetings-setup-running" }, h("span", { class: "meetings-stack" }, pauseAll.root, resumeAll.root), cancelAll.root);
   const totalGlyph = h("span", { class: "meetings-setup-total-icon" }, icon("download"));
-  const total = h("div", { class: "meetings-setup-total" }, totalGlyph, h("span", { class: "meetings-setup-total-text" }, totalTitle, totalNote), totalBar.root, getAll, pauseAll);
+  const total = h("div", { class: "meetings-setup-total" }, totalGlyph,
+    h("span", { class: "meetings-setup-total-text" }, totalHead, h("span", { class: "meetings-stack meetings-setup-total-under" }, totalNote, totalBar.root)),
+    h("span", { class: "meetings-stack" }, getAll, totalRunning), cancelAsk.root);
   const donePage = h("div", { class: "meetings-setup-page" },
     h("div", { class: "meetings-rows" }, review.speech.root, review.summary.root, review.screens.root, review.search.root), total);
 
@@ -411,7 +438,7 @@ export function mountSetup(host: Host) {
     localCard.select(engine.kind === "local");
     const local = modelWords(["local"]);
     setText(localSize.label, size(models()?.local.bytes ?? 0));
-    localState.draw(engine.kind === "local", t("setupLocalSlower"));
+    localState.draw(engine.kind === "local");
     providerCard.select(engine.kind === "provider");
     const usable = host.servers().filter(host.usable);
     if (serverMenu.options.length !== usable.length || usable.some((server, index) => serverMenu.options[index]?.value !== server.id)) {
@@ -444,14 +471,24 @@ export function mountSetup(host: Host) {
     const left = missing.reduce((sum, model) => sum + model!.bytes - model!.done, 0);
     const all = missing.reduce((sum, model) => sum + model!.bytes, 0);
     const moving = missing.some(model => model!.status === "downloading");
-    setText(totalTitle, left === 0 ? t("setupAllHere") : fill(t(moving ? "setupDownloading" : "setupToDownload"), { size: size(left) }));
+    const paused = !moving && missing.some(model => model!.status === "paused");
+    const started = moving || paused;
+    setText(totalTitle, left === 0 ? t("setupAllHere") : fill(t(moving ? "setupDownloading" : paused ? "setupPausedLeft" : "setupToDownload"), { size: size(left) }));
     total.dataset.state = left === 0 ? "ready" : moving ? "moving" : "waiting";
-    setHidden(totalNote, left === 0);
-    totalBar.set(all ? 1 - left / all : 1);
-    setHidden(totalBar.root, left === 0 || !moving);
-    setHidden(getAll, left === 0 || moving);
-    setHidden(pauseAll, left === 0 || !moving);
-    setText(getAllWords, t(missing.some(model => model!.status === "paused") ? "setupResumeAll" : "setupDownloadAllShort"));
+    const share = all ? 1 - left / all : 1;
+    totalBar.set(share);
+    totalBar.paused(paused);
+    setText(totalFigure, started ? `${Math.floor(100 * share)}%` : "");
+    setSlot(totalNote, left > 0 && !started);
+    setSlot(totalBar.root, started);
+    setSlot(getAll, left > 0 && !started);
+    setSlot(totalRunning, started);
+    setSlot(pauseAll.root, moving);
+    setSlot(resumeAll.root, paused);
+    pauseAll.setLabel(t("setupPauseAll"));
+    resumeAll.setLabel(t("setupResumeAll"));
+    cancelAll.setLabel(t("setupCancelAll"));
+    if (!started) setSlot(cancelAsk.root, false);
     host.refreshIcons();
   }
 
