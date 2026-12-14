@@ -1,5 +1,5 @@
 import "./meetings.css";
-import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingPlan, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
+import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
 import { meetingTitle } from "../bridge/meeting-title";
 import { speechModels } from "../bridge/meeting-asr";
@@ -75,7 +75,24 @@ export function mountMeetings(host: Host) {
   const uid = () => `meetings-label-${++counter}`;
   let pollTimer = 0;
 
-  const change = (apply: (current: MeetingsSettings) => MeetingsSettings) => host.update(apply);
+  /**
+   * Changes the settings. A choice that no longer uses a model pauses its download (shared screens off, the summaries
+   * away from this device), so turning an option off stops what it was fetching; the part already here stays for later.
+   */
+  const change = (apply: (current: MeetingsSettings) => MeetingsSettings) => {
+    host.update(current => {
+      const next = apply(current);
+      const local = (value: MeetingsSettings) => value.summary.engine.kind === "local" || value.format.engine.kind === "local";
+      const dropped: MeetingModelKind[] = [
+        ...(current.sharedScreens && !next.sharedScreens ? ["screens" as const] : []),
+        ...(local(current) && !local(next) ? ["local" as const] : []),
+      ];
+      for (const kind of dropped) {
+        if (state?.models[kind].status === "downloading") void desktop.pauseMeetingModel(kind).then(() => api.refresh()).catch(host.fail);
+      }
+      return next;
+    });
+  };
 
   // --- Pieces of a row -----------------------------------------------------------------------------------------------
 

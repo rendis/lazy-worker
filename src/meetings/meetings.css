@@ -563,6 +563,7 @@
 .meetings-setup-state[data-ready="true"] { color: var(--dot-on); }
 .meetings-setup-check { display: inline-flex; }
 .meetings-setup-check > svg { width: 14px; height: 14px; }
+.meetings-setup-fetch { display: inline-flex; align-items: center; gap: 8px; }
 .meetings-setup-foot-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .meetings-setup-total {
   display: flex; align-items: center; gap: 14px;
