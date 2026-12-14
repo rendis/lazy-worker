@@ -653,7 +653,11 @@ impl Engine {
     fn control(&mut self, control: Control) {
         match control {
             Control::Detecting(on) => {
-                if !on {
+                if on {
+                    // A call that already runs is in the last list, and the helper sends a list again only when it
+                    // changes: look at it now, or that call waits for another program to come or go.
+                    self.detect();
+                } else {
                     self.detector = Detector::default();
                     self.recorder.host().withdraw();
                 }
