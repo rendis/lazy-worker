@@ -3071,3 +3071,13 @@ main > [data-module-view="meetings"][data-view-wide] {
 .choice-card-tag[data-tone="download"] { color: var(--dot-pending); background: color-mix(in srgb, var(--dot-pending) 13%, transparent); }
 .choice-card-foot { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 4px; font-size: var(--text-s); }
 .choice-card-foot:empty { display: none; }
+
+/* What a link opened lights for a moment, so the eye finds it (`spotlight` in motion.ts). */
+[data-spotlight] { border-radius: var(--radius-m); animation: spotlight 2.2s ease-out; }
+@keyframes spotlight {
+  0%, 35% { background-color: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-spotlight] { background-color: color-mix(in srgb, var(--accent) 12%, transparent); }
+}

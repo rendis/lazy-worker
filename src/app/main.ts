@@ -23,7 +23,7 @@ import { mountOnboarding } from "./onboarding";
 import { mountMeetings } from "../meetings/meetings";
 import { mountPassThroughCard, mountProxy } from "../ai/proxy";
 import { mountRemoteBanner } from "./remote-banner";
-import { setHidden, swapPage } from "../ui/motion";
+import { setHidden, spotlight, swapPage } from "../ui/motion";
 import { isLinkError, refusal, type Reason, type Session } from "../bridge/remote";
 import { SESSION_WIDTH } from "../ui/time";
 import { setSessionTimer } from "../ui/session-timer";
@@ -286,6 +286,10 @@ function openRoute(route: string): void {
   if (route === "settings") settings.select("about");
   // A notification of Meetings leads to its library, where Grabar is, also from its settings.
   document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
+  // The update lights its row once the view and the tab are in, so the eye finds Restart to update.
+  if (route === "settings") {
+    window.setTimeout(() => spotlight(document.getElementById("settings-update-restart")?.closest<HTMLElement>(".settings-row") ?? document.body), 420);
+  }
 }
 if (!remote) {
   // "Abrir" in the floating window brings the panel to the Reuniones view, where the meeting runs.
