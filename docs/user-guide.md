@@ -173,7 +173,8 @@ The first time, Meetings opens **What Meetings does, and with what**: one row pe
 
 - **Turn the voice into text** and **Tell who speaks** always run on this device, and are all you need to record. **Change** picks another speech model.
 - **Write the summaries** starts unchosen, so nothing downloads for it. **Choose** opens one list: a model on this device (nothing leaves it; summaries are simpler and slower, and it is the largest download), your ChatGPT account (only the text is sent, never the audio; sign in from its row), or a provider with your own key, paid by what you use. A meeting recorded before you choose keeps its transcript and offers **Choose who writes it**.
-- **Keep the shared slides** and **Find meetings by topic** are switches, off at first. Each says what it would take.
+- **Keep the shared slides** is a switch, off at first, and says what it would take.
+- **Tell who speaks** and **Find meetings by topic** have no choice to make, so Lazy Worker downloads their models by itself from the first launch (about 390 MB).
 
 **Prepare** downloads only what you chose, in the background; you can close the window. Each row shows its progress and pauses, resumes or cancels its download, and the foot does the same for all. The **···** of a row deletes a model that is here and says what stops working. The app checks every download against its published hash.
 

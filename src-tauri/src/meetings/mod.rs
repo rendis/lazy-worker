@@ -227,6 +227,20 @@ impl Meetings {
     }
 
     /// The models on this device. A download runs in the background, so a caller holds no lock of the app for it.
+    /// Starts by itself the downloads that Meetings always needs and that offer no choice: the voice models and the
+    /// search model. Called once at launch; a download that the person stopped goes on at the next one.
+    pub fn prepare_required(&self) {
+        if !self.support.support().is_supported() {
+            return;
+        }
+        let state = self.models.state();
+        for (kind, model) in [(model::ModelKind::Voices, state.voices), (model::ModelKind::Embedding, state.embedding)] {
+            if model.status == model::ModelStatus::Missing {
+                let _ = self.models.download(kind);
+            }
+        }
+    }
+
     pub fn models(&self) -> Arc<ModelStore> {
         self.models.clone()
     }
