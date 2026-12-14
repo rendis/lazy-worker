@@ -35,7 +35,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub const MISSING: Code = "meetingsModelsMissing";
@@ -48,6 +48,21 @@ const STALL: Duration = Duration::from_secs(30);
 /// How many times one file asks again for the rest after a cut connection.
 const RETRIES: u32 = 5;
 /// What a running download is asked to do (the `AtomicU8` of its entry in `Shared::running`): go on, pause (keep the part), or cancel (delete it).
+/// A failed download tries again by itself. A test never waits for one: there a failure ends the download.
+const RETRY_ALONE: bool = !cfg!(test);
+
+/// How long a failed download waits before try `attempt` (from 0): 10 s, 30 s, 2 min, 10 min, then every hour, so a
+/// source that stays wrong costs one download an hour at most.
+fn retry_after(attempt: u32) -> Duration {
+    Duration::from_secs(match attempt {
+        0 => 10,
+        1 => 30,
+        2 => 120,
+        3 => 600,
+        _ => 3600,
+    })
+}
+
 const GO: u8 = 0;
 const PAUSE: u8 = 1;
 const CANCEL: u8 = 2;
@@ -114,7 +129,8 @@ pub const VOICE_SEGMENTATION: Item = Item {
 
 pub const VOICE_EMBEDDING: Item = Item {
     file: "voices/embedding.onnx",
-    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+    // The file at a fixed commit: the release asset of sherpa-onnx with this name was replaced on 2026-12-07.
+    url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f/wespeaker_en_voxceleb_resnet34_LM.onnx",
     sha256: "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
     size: 26_530_550,
     archive: None,
@@ -466,7 +482,25 @@ impl ModelStore {
         }
         let this = self.clone();
         thread::spawn(move || {
-            let result = missing.iter().try_for_each(|item| this.fetch(item, &done, &stop));
+            // A download that fails tries again by itself, later each time, until it is done or the person stops it:
+            // the state stays "downloading", and nobody has to press anything.
+            let mut attempt = 0;
+            let result = loop {
+                let result = missing.iter().filter(|item| !this.present(item)).try_for_each(|item| this.fetch(item, &done, &stop));
+                if result.is_ok() || stop.load(Ordering::Relaxed) != GO || !RETRY_ALONE {
+                    break result;
+                }
+                let until = Instant::now() + retry_after(attempt);
+                attempt += 1;
+                while Instant::now() < until && stop.load(Ordering::Relaxed) == GO {
+                    thread::sleep(Duration::from_millis(250));
+                }
+                if stop.load(Ordering::Relaxed) != GO {
+                    break result;
+                }
+                // What is here counts as done; `fetch` adds each unfinished part again.
+                done.store(missing.iter().filter(|item| this.present(item)).map(|item| item.size).sum(), Ordering::Relaxed);
+            };
             let (ended, remaining) = {
                 let mut shared = this.shared.lock().unwrap();
                 shared.running.remove(&kind);
@@ -824,8 +858,11 @@ mod tests {
         let member = by_file("sherpa-onnx-pyannote-segmentation-3-0/model.onnx");
         assert_eq!((member["sha256"].as_str(), member["size"].as_u64()), (Some(VOICE_SEGMENTATION.sha256), Some(VOICE_SEGMENTATION.size)));
         // The embedding model is the one of pyannote's `speaker-diarization-3.1` (WeSpeaker ResNet34 VoxCeleb LM), as
-        // sherpa-onnx ships it. Its hash is the one in `checksum.txt` of the `speaker-recongition-models` release.
-        assert!(VOICE_EMBEDDING.url.ends_with("/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"));
+        // sherpa-onnx shipped it: the hash is the one that `checksum.txt` of its `speaker-recongition-models` release
+        // had until the asset was replaced on 2026-12-07. The address is the same file at a fixed commit of the
+        // publisher's repository, which cannot be replaced.
+        assert!(VOICE_EMBEDDING.url.ends_with("/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f/wespeaker_en_voxceleb_resnet34_LM.onnx"));
+        assert_eq!(VOICE_EMBEDDING.sha256, "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012");
         let activity = by_file("silero_vad.onnx");
         assert_eq!((activity["url"].as_str(), activity["sha256"].as_str(), activity["size"].as_u64()), (Some(VOICE_ACTIVITY.url), Some(VOICE_ACTIVITY.sha256), Some(VOICE_ACTIVITY.size)));
         for item in TRANSCRIPTION.iter().chain(&COHERE).chain(&VOICE_FILES) {
