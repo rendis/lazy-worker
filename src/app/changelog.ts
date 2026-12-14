@@ -25,6 +25,8 @@ export const releases: readonly Release[] = [
         es: "Detectar reuniones se queda como lo dejas: si está encendido, sigue encendido al abrir Lazy Worker, así que ya no necesita Inicio rápido." },
       { en: "Each meeting in the list has a More button with Delete and its other actions, and a meeting has a clear way back to the list.",
         es: "Cada reunión de la lista tiene un botón Más con Eliminar y sus otras acciones, y una reunión tiene una forma clara de volver a la lista." },
+      { en: "A meeting keeps its actions beside its title: the star and one menu with copy, export, cover and delete. Its privacy is a property, and Transcript beside sits with the tabs.",
+        es: "Una reunión tiene sus acciones junto al título: la estrella y un menú con copiar, exportar, portada y eliminar. Su privacidad es una propiedad, y Transcripción al lado va con las pestañas." },
       { en: "Transparency reaches the whole window, not only the sidebar.",
         es: "La transparencia llega a toda la ventana, no solo a la barra lateral." },
       { en: "Unlock your meetings right from Home, without going to Meetings.",
