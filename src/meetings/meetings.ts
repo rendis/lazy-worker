@@ -22,7 +22,6 @@ import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
 import { mountPreparation } from "./meeting-preparation";
 import { mountGlossary } from "./meeting-glossary";
-import { mountPopover } from "../ui/menus";
 import { mountWindow } from "../ui/windows";
 import { askPermission } from "../ui/permission";
 
@@ -1335,25 +1334,19 @@ export function mountMeetings(host: Host) {
   back.classList.add("view-back");
   title.before(back);
 
-  const more = iconButton({ icon: "ellipsis", label: t("meetingsOptions"), attributes: { "aria-controls": "meetings-options" } });
+  // Detecting meetings and Quick start are the tool's own controls, so they stand in the header as every tool's do: the
+  // status, the bolt switch of Quick start and the power of detection, which says what it turns on.
   const status = actions.querySelector<HTMLElement>(".module-status")!;
   const power = actions.querySelector<HTMLButtonElement>("[data-tool-power]")!;
   const quick = actions.querySelector<HTMLElement>(".quick-switch")!;
-  quick.querySelector(".quick-switch-label")!.classList.remove("visually-hidden");
-  const detection = bind(h("span", { id: "meetings-detection" }), "meetingsDetection");
+  const detection = bind(h("span", { id: "meetings-detection", class: "visually-hidden" }), "meetingsDetection");
   power.setAttribute("aria-labelledby", detection.id);
-  const panel = h("div", { class: "meetings-options-panel", id: "meetings-options", role: "group" },
-    h("div", { class: "meetings-detection" }, detection, status, power), quick);
-  const options = h("div", { class: "meetings-options" }, more.root, panel);
-  const popover = mountPopover(more.button, panel);
-  options.addEventListener("focusout", event => {
-    if (event.relatedTarget instanceof Node && !options.contains(event.relatedTarget)) popover.close();
-  });
-  actions.append(gearTip, options);
+  const powerTip = tip({ textKey: "meetingsDetection", text: t("meetingsDetection") }, power);
+  const controls = h("div", { class: "meetings-controls", role: "group" }, detection, status, quick, powerTip);
+  actions.append(controls, gearTip);
   track(() => {
     gearIcon.setLabel(t("meetingsSettingsOpen"));
-    more.setLabel(t("meetingsOptions"));
-    panel.setAttribute("aria-label", t("meetingsOptions"));
+    controls.setAttribute("aria-label", t("meetingsOptions"));
   });
 
   /** While a recording shows, the title is the meeting's and the line under it says what it listens to; the capsule sits on the title line. */
@@ -1389,13 +1382,12 @@ export function mountMeetings(host: Host) {
     const next = [libraryTools, canGoBack, button].join(" ");
     if (next === headerLayout) return;
     headerLayout = next;
-    if (!libraryTools) popover.close();
     // The controls share one row. Change its width and hit targets only while the whole row is faded.
     header.inert = true;
     fadeThrough(header, () => {
       hideNow(help, !libraryTools);
       hideNow(gearTip, !libraryTools || host.remote);
-      hideNow(options, !libraryTools);
+      hideNow(controls, !libraryTools);
       hideNow(back, !canGoBack);
       backButton.tabIndex = canGoBack ? 0 : -1;
       hideNow(recordTip, !showRecord);
@@ -1427,7 +1419,6 @@ export function mountMeetings(host: Host) {
   if (meetingsView) {
     new MutationObserver(() => {
       if (!meetingsView.hidden) return;
-      popover.close();
       if (tabs.selected() === "settings") tabs.select("library");
     }).observe(meetingsView, { attributes: true, attributeFilter: ["hidden"] });
   }
