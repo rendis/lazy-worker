@@ -20,9 +20,11 @@ type Options = {
    * whose window is part of its own state passes the function that changes that state, which then calls `close`.
    */
   dismiss?: () => void;
+  /** What a change of view does, when it differs from `dismiss`: a window whose `dismiss` keeps it open must still go. */
+  leave?: () => void;
 };
 
-type Entry = { shell: HTMLElement; escape?: () => boolean; dismiss: () => void; trigger: () => HTMLElement | undefined };
+type Entry = { shell: HTMLElement; escape?: () => boolean; dismiss: () => void; leave: () => void; trigger: () => HTMLElement | undefined };
 
 /** The open windows, the last one on top. */
 const stack: Entry[] = [];
@@ -81,7 +83,8 @@ function nearestFocusable(node: HTMLElement | null): HTMLElement | null {
 export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undefined, options: Options = {}): AppWindow {
   let trigger: HTMLElement | undefined;
   let findTrigger: (() => HTMLElement | null) | undefined;
-  const entry: Entry = { shell, escape: options.escape, dismiss: () => (options.dismiss ?? (() => api.close()))(), trigger: () => trigger };
+  const dismiss = () => (options.dismiss ?? (() => api.close()))();
+  const entry: Entry = { shell, escape: options.escape, dismiss, leave: () => (options.leave ?? dismiss)(), trigger: () => trigger };
   const api: AppWindow = {
     isOpen: () => shell.hasAttribute("data-open"),
     open(from?: HTMLElement, focus?: HTMLElement): void {
@@ -118,7 +121,7 @@ export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undef
 
 /** Closes every open window, the top one first, through the same path as its close button, so its cleanup runs. */
 export function closeWindows(): void {
-  for (const entry of [...stack].reverse()) entry.dismiss();
+  for (const entry of [...stack].reverse()) entry.leave();
 }
 
 // A press on a control outside every window, such as one of the title bar that the dim does not cover, closes the window
