@@ -340,9 +340,14 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     // Older builds reject extra fields inside Meetings. Keep the engine at the root on disk.
     // The preview already wrote it inside Meetings, which Settings still accepts directly.
     let engine = saved.remove("meetingTranscriptionEngine").and_then(|value| serde_json::from_value(value).ok());
+    // The same for what to do when a plan has little left.
+    let limit = saved.remove("meetingPlanLimit").and_then(|value| serde_json::from_value(value).ok());
     let mut preferences = read_parts(saved)?;
     if let Some(engine) = engine {
         preferences.meetings.transcription_engine = engine;
+    }
+    if let Some(limit) = limit {
+        preferences.meetings.plan_limit = limit;
     }
     Ok(preferences)
 }
@@ -382,6 +387,8 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     let mut saved = serde_json::to_value(preferences).map_err(|_| "saveFailed")?;
     let engine = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("transcriptionEngine")).ok_or("saveFailed")?;
     saved["meetingTranscriptionEngine"] = engine;
+    let limit = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("planLimit")).ok_or("saveFailed")?;
+    saved["meetingPlanLimit"] = limit;
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {
@@ -513,6 +520,22 @@ mod tests {
         save(&path, &fresh).unwrap();
         let saved = load(&path).unwrap();
         assert!(saved.meetings.propose_names && !saved.meetings.shared_screens);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_plan_limit_is_kept_at_the_root_where_the_previous_reader_ignores_it() {
+        use crate::meetings::settings::{LimitAction, PlanLimit};
+        let directory = crate::remote::testing::scratch("preferences-plan-limit");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert_eq!(chosen.meetings.plan_limit, PlanLimit { action: LimitAction::Warn, percent: 20 });
+        chosen.meetings.plan_limit = PlanLimit { action: LimitAction::Stop, percent: 35 };
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("planLimit").is_none(), "the Meetings part holds only what the last stable release reads");
+        assert_eq!(disk["meetingPlanLimit"], serde_json::json!({"action": "stop", "percent": 35}));
+        assert_eq!(load(&path).unwrap().meetings.plan_limit, chosen.meetings.plan_limit);
         fs::remove_dir_all(directory).unwrap();
     }
 

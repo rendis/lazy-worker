@@ -285,7 +285,13 @@ export type MeetingEffort = "low" | "medium" | "high";
 export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | null };
 export type MeetingRole = "format" | "summary";
 /** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
-export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[] };
+export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost };
+/** What a model costs in a Copilot plan, as its list says it: `multiplier` premium requests for one request (0 is included), or credits for a million tokens read (`input`) and written (`output`). */
+export type MeetingModelCost = { multiplier: number | null; input: number | null; output: number | null };
+/** How much of a plan is left: the measure with the least left. `resetsAt` is in seconds since the Unix epoch. */
+export type MeetingUsage = { left: number; window: "credits" | "session" | "week"; resetsAt: number | null; unlimited: boolean };
+/** What happens when a plan has less than `percent` left: nothing, the bell says it, or the plan is not used. */
+export type MeetingPlanLimit = { action: "off" | "warn" | "stop"; percent: number };
 export type MeetingsSettings = {
   transcriptionEngine: "whisper" | "cohereNano";
   onStart: "ask" | "record";
@@ -306,6 +312,7 @@ export type MeetingsSettings = {
   /** The running summary, the final summary and the title. An older file called it `engine`. */
   summary: MeetingProfile;
   fallbackLocal: boolean;
+  planLimit: MeetingPlanLimit;
   output: { kind: "direct" } | { kind: "device"; device: string };
   hideOnCapture: boolean;
   requireTouchId: boolean;
@@ -320,7 +327,8 @@ export type MeetingModelKind = "transcription" | "cohereNano" | "voices" | "loca
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. No token reaches the view. */
-export type MeetingsPlans = { chatgpt: { signedIn: boolean }; copilot: { signedIn: boolean }; flow: MeetingPlanFlow | null };
+export type MeetingPlanState = { signedIn: boolean; /** As of the last read; `null` while not known. */ usage: MeetingUsage | null };
+export type MeetingsPlans = { chatgpt: MeetingPlanState; copilot: MeetingPlanState; flow: MeetingPlanFlow | null };
 /** What the Meetings view reads about this device (`meetings::State`). `reason` says why a device cannot follow meetings. */
 export type MeetingsState = {
   supported: boolean;
@@ -333,8 +341,8 @@ export type MeetingsState = {
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean; /** The system offers Touch ID now. */ biometrics: boolean };
   /** The original text of the summary instructions. */
   summaryInstructions: string;
-  /** The model that each plan suggests for each job. */
-  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string> };
+  /** The model that each plan suggests for each job, and the effort that goes with it. */
+  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string>; effort: Record<MeetingRole, Record<MeetingPlan, MeetingEffort>> };
   /** Whether the system lets Lazy Worker use the microphone. */
   microphone: "allowed" | "notAsked" | "denied";
   /** Whether the system already lets the app read the screen. A recording that keeps shared screens explains it first. */
@@ -676,6 +684,7 @@ export const defaults: Preferences = {
     format: { engine: { kind: "local" }, effort: null },
     summary: { engine: { kind: "local" }, effort: null },
     fallbackLocal: false,
+    planLimit: { action: "warn", percent: 20 },
     output: { kind: "direct" },
     hideOnCapture: true,
     requireTouchId: true,

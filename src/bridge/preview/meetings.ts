@@ -103,7 +103,17 @@ function previewPlanState(): MeetingsPlans {
   const flow: MeetingPlanFlow | null = previewFlow
     ? { plan: previewFlow.plan, userCode: previewFlow.plan === "chatgpt" ? "ABCD-1234" : "WXYZ-5678", url: previewFlow.plan === "chatgpt" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device", failed: null, secondsLeft: 900 }
     : null;
-  return { chatgpt: { signedIn: previewPlans.chatgpt }, copilot: { signedIn: previewPlans.copilot }, flow };
+  // `?usage=low` shows a plan with little left.
+  const low = previewQuery.get("usage") === "low";
+  return {
+    chatgpt: { signedIn: previewPlans.chatgpt, usage: previewPlans.chatgpt ? { left: low ? 12 : 64, window: "week", resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400, unlimited: false } : null },
+    copilot: { signedIn: previewPlans.copilot, usage: previewPlans.copilot ? { left: low ? 8 : 41, window: "credits", resetsAt: Math.floor(Date.now() / 1000) + 16 * 86400, unlimited: false } : null },
+    flow,
+  };
+}
+
+export async function refreshMeetingPlanUsage(): Promise<MeetingsPlans> {
+  return previewPlanState();
 }
 
 export async function saveMeetingsSettings(settings: MeetingsSettings): Promise<void> {
@@ -135,7 +145,10 @@ export async function getMeetingsState(): Promise<MeetingsState> {
       embedding: previewModel("embedding"),
       screens: previewModel("screens"),
     },
-    suggested: { format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" } },
+    suggested: {
+      format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" },
+      effort: { format: { chatgpt: "low", copilot: "low" }, summary: { chatgpt: "low", copilot: "medium" } },
+    },
     plans: previewPlanState(),
     microphone: previewMicrophone,
     // `?screen-off` shows a device that has not allowed the screen yet.
@@ -261,9 +274,21 @@ export async function testMeetingEngine(): Promise<{ millis: number }> {
   return { millis: 640 };
 }
 
-export async function listMeetingModels(): Promise<MeetingModel[]> {
+export async function listMeetingModels(from: { plan: MeetingPlan } | { server: string }): Promise<MeetingModel[]> {
   previewGate("listMeetingModels");
   await new Promise(resolve => setTimeout(resolve, 300));
+  // A Copilot plan lists what each model costs, the cheapest first.
+  if ("plan" in from && from.plan === "copilot") {
+    const cost = (multiplier: number) => ({ multiplier, input: null, output: null });
+    return [
+      { id: "gpt-5-mini", name: "GPT-5 mini", efforts: ["low", "medium", "high"], cost: cost(0) },
+      { id: "gpt-4.1", name: "GPT-4.1", efforts: [], cost: cost(0) },
+      { id: "claude-haiku-5.5", name: "Claude Haiku 5.5", efforts: ["low", "medium"], cost: cost(0.33) },
+      { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"], cost: cost(1) },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high"], cost: cost(1) },
+      { id: "claude-opus-5.5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"], cost: cost(3) },
+    ];
+  }
   return [
     { id: "fast-model", name: "Fast model", efforts: [] },
     { id: "main-model", name: "Main model", efforts: ["low", "medium", "high"] },

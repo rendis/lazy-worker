@@ -14,6 +14,7 @@ import { actionButton, confirmInline, iconButton, progressBar, switchControl, te
 import { mountWindow } from "../ui/windows";
 import { needs, progressOf, setSlot, summariesChosen } from "./meeting-readiness";
 import { planGlyph } from "./meetings-engine";
+import { isLow, usageText } from "./meeting-plans";
 
 /** A job of Meetings: one row of the table, whatever does it. A new job is one more row. */
 export type Job = "speech" | "voices" | "summary" | "slides" | "search";
@@ -34,6 +35,8 @@ type Host = {
   /** Uses an engine for the formatting and the summary. A server used for the first time asks its model in its window. */
   useEngine(engine: MeetingEngine | { kind: "provider"; server: string }, from: HTMLElement): void;
   signIn(from: HTMLElement, plan: MeetingPlan): void;
+  /** Opens the models of a plan that is signed in: which one writes, and with how much effort. */
+  chooseModels(from: HTMLElement, plan: MeetingPlan): void;
   addProvider(from: HTMLElement): void;
   /** What keeps the summaries from working now, apart from a model. */
   engineProblem(): Message | undefined;
@@ -106,6 +109,8 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     line(): string;
     /** What its state says while it uses no model here. */
     idle(): { text: string; tone?: Tone };
+    /** The line of the row warns: a plan with little left. */
+    warn?(): boolean;
     control?: HTMLElement;
     draw?(): void;
   };
@@ -178,7 +183,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
         : open.some(model => model.status === "downloading") ? "downloading" : open.some(model => model.status === "paused") ? "paused" : "missing";
       const failed = active.find(model => model.status === "missing" && model.error);
       setText(line, failed ? t(failed.error as Message) : spec.line());
-      line.toggleAttribute("data-warn", Boolean(failed));
+      line.toggleAttribute("data-warn", Boolean(failed) || Boolean(spec.warn?.()));
       const idle = spec.idle();
       const bytes = open.reduce((sum, model) => sum + model.bytes, 0);
       const done = open.reduce((sum, model) => sum + model.done, 0);
@@ -248,6 +253,11 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   /** A model of a service by its name, never its id. */
   const named = (id: string | undefined | null) => (id ? modelName(id) : "");
   const planName = (plan: MeetingPlan) => t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
+  /** The plan that writes the summaries has less left than the limit of the person. */
+  const lowPlan = () => {
+    const engine = settings().summary.engine;
+    return engine.kind === "plan" && isLow(host.state()?.plans[engine.plan].usage, settings().planLimit);
+  };
   const summary = row({
     id: "summary", glyph: "sparkles", title: "jobsSummary",
     all: () => ["local"],
@@ -258,10 +268,16 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
       if (problem) return t(problem);
       if (!chosen()) return t("jobsUnchosen");
       if (engine.kind === "local") return fill(t("jobsLocalLine"), { model: names(["local"]) });
-      if (engine.kind === "plan") return [planName(engine.plan), named(engine.model ?? host.state()?.suggested.summary[engine.plan])].filter(Boolean).join(" · ");
+      if (engine.kind === "plan") {
+        // A plan says its model, its effort and how much of it is left: what the person pays with.
+        const effort = settings().summary.effort;
+        const word = effort ? fill(t("meetingsEffortWord"), { effort: t(effort === "low" ? "meetingsEffortLow" : effort === "medium" ? "meetingsEffortMedium" : "meetingsEffortHigh").toLowerCase() }) : "";
+        return [planName(engine.plan), named(engine.model ?? host.state()?.suggested.summary[engine.plan]), word, usageText(host.state()?.plans[engine.plan].usage, t, host.language())].filter(Boolean).join(" · ");
+      }
       return [host.servers().find(server => server.id === engine.server)?.name, named(engine.model)].filter(Boolean).join(" · ");
     },
-    idle: () => host.engineProblem() ? { text: t("statusAttention"), tone: "warn" }
+    warn: () => lowPlan(),
+    idle: () => host.engineProblem() || lowPlan() ? { text: t("statusAttention"), tone: "warn" }
       : !chosen() ? { text: "" }
       : { text: t(settings().summary.engine.kind === "plan" ? "meetingsPlanConnected" : "jobsReadyPlain"), tone: "good" },
     control: summaryChoose,
@@ -411,8 +427,9 @@ type Option = {
   id: string; group: Message; glyph: string; name: string; note: string;
   tags: { text: string; tone?: "good" }[];
   chosen: boolean;
-  /** What a press does first, when it is not yet a choice: a sign-in. */
+  /** What a press does first, when it is not yet a choice: a sign-in, or the models of a plan. */
   end?: string;
+  endIcon?: string;
   pick(from: HTMLElement): void;
 };
 
@@ -434,8 +451,6 @@ function mountPicker(host: Host) {
   filter.addEventListener("input", () => render());
 
   let job: "speech" | "summary" = "summary";
-  /** The plan chosen before its sign-in: once signed in, it becomes the engine. */
-  let wantPlan: MeetingPlan | undefined;
   /** What was chosen when the list opened: the list closes once that changes. */
   let before = "";
   let drawn = "";
@@ -479,15 +494,12 @@ function mountPicker(host: Host) {
       const on = engine.kind === "plan" && engine.plan === plan;
       options.push({
         id: plan, group: "jobsGroupAccount", glyph: planGlyph[plan], name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0],
-        note: mine.signedIn ? [t("meetingsPlanConnected"), modelName(((on ? engine.model : undefined) ?? state.suggested.summary[plan]) || "")].filter(Boolean).join(" · ") : t("jobsPlanNote"),
+        note: mine.signedIn ? [t("meetingsPlanConnected"), on ? modelName((engine.model ?? state.suggested.summary[plan]) || "") : "", usageText(mine.usage, t, host.language())].filter(Boolean).join(" · ") : t("jobsPlanNote"),
+        end: mine.signedIn ? t("meetingsModelChange") : t("meetingsPlanSignIn"), endIcon: mine.signedIn ? "box" : "log-in",
         tags: plan === "chatgpt" ? [{ text: t("setupTagRecommended"), tone: "good" }] : [], chosen: on && mine.signedIn,
-        end: mine.signedIn ? undefined : t("meetingsPlanSignIn"),
-        pick: from => {
-          if (on && mine.signedIn) return dialog.close();
-          if (mine.signedIn) return host.useEngine({ kind: "plan", plan }, from);
-          wantPlan = plan;
-          host.signIn(from, plan);
-        },
+        // A plan that is signed in opens its models, also the one in use: that is where its model and effort change.
+        // A sign-in leads there by itself once it ends.
+        pick: from => (mine.signedIn ? host.chooseModels(from, plan) : host.signIn(from, plan)),
       });
     }
     for (const server of host.servers().filter(host.usable)) {
@@ -506,12 +518,6 @@ function mountPicker(host: Host) {
 
   function render(): void {
     if (!dialog.isOpen()) return;
-    const state = host.state();
-    if (wantPlan && state?.plans[wantPlan]?.signedIn) {
-      const plan = wantPlan;
-      wantPlan = undefined;
-      host.useEngine({ kind: "plan", plan }, listBox);
-    }
     // The choice was saved: the list has done its job. It waits a moment, so a window over it closes first.
     if (choice() !== before) {
       before = choice();
@@ -526,7 +532,7 @@ function mountPicker(host: Host) {
     // A short list needs no search: it comes once a job has more options than fit in view.
     setHidden(filter, every.length <= 6);
     const locked = !host.enabled() || (job === "speech" && !host.canChooseSpeech());
-    const signature = JSON.stringify([options.map(option => [option.id, option.name, option.note, option.tags, option.chosen, option.end]), locked, host.language()]);
+    const signature = JSON.stringify([options.map(option => [option.id, option.name, option.note, option.tags, option.chosen, option.end, option.endIcon]), locked, host.language()]);
     if (signature === drawn) return;
     drawn = signature;
     const focused = (document.activeElement as HTMLElement | null)?.dataset.option;
@@ -542,7 +548,7 @@ function mountPicker(host: Host) {
         h("span", { class: "meetings-pick-text" },
           h("span", { class: "meetings-pick-name" }, h("span", {}, option.name), ...option.tags.map(tag => h("span", { class: "meetings-pick-tag", "data-tone": tag.tone }, tag.text))),
           h("span", { class: "setting-note" }, option.note)),
-        h("span", { class: "meetings-pick-end" }, option.chosen ? icon("check") : option.end ? h("span", { class: "meetings-pick-action" }, icon("log-in"), option.end) : undefined));
+        h("span", { class: "meetings-pick-end" }, option.chosen && icon("check"), option.end && !option.chosen ? h("span", { class: "meetings-pick-action" }, icon(option.endIcon ?? "log-in"), option.end) : undefined));
       button.disabled = locked;
       button.addEventListener("click", () => option.pick(button));
       nodes.push(button);
@@ -555,7 +561,6 @@ function mountPicker(host: Host) {
   return {
     open(which: "speech" | "summary", from: HTMLElement): void {
       job = which;
-      wantPlan = undefined;
       filter.value = "";
       drawn = "";
       before = choice();

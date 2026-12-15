@@ -59,8 +59,8 @@ const BAD_REQUEST: Code = "meetingsEngineBadRequest";
 
 pub const CHATGPT_API: &str = "https://chatgpt.com/backend-api/codex";
 /// What LiteLLM's ChatGPT provider sends, which the backend of the Codex client accepts.
-const CHATGPT_ORIGINATOR: &str = "codex_cli_rs";
-const CHATGPT_AGENT: &str = "codex_cli_rs/0.0.0 (Unknown 0; unknown) unknown";
+pub const CHATGPT_ORIGINATOR: &str = "codex_cli_rs";
+pub const CHATGPT_AGENT: &str = "codex_cli_rs/0.0.0 (Unknown 0; unknown) unknown";
 /// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/chatgpt (the page names `gpt-6.1-sol` and `gpt-6-luna`). A plan
 /// may not offer them: the call then fails with `meetingsEngineFailed`, and the list of the plan (`Chat::list_models`) shows
 /// what it offers. They are the suggested picks of `effort::suggested_model`; the person's own choice is saved. The owner
@@ -151,8 +151,8 @@ impl Chat {
             Place::Copilot => (Wire::Chat("max_tokens"), String::new(), "copilot"),
         };
         let cap = matches!(wire, Wire::Chat(_)).then_some(CAP_DEFAULT);
-        // Only the ChatGPT backend documents effort for its plan (`reasoning.effort`, as Codex sends it).
-        let effort = effort.filter(|_| place == Place::Chatgpt);
+        // The ChatGPT backend takes `reasoning.effort`, as Codex sends it, and Copilot `reasoning_effort`, as its extension of
+        // VS Code sends it. The view offers only the levels that the list of the plan names for the model.
         Self {
             wire, base, model: model.to_owned(), auth: Auth::Plan(plans, plan), headers: Vec::new(), route, cap, structured: false,
             anthropic_version: "2023-06-01", template: template.to_owned(), effort,
@@ -426,12 +426,16 @@ fn read_body(response: Response) -> Result<Vec<u8>, Code> {
 
 /// The models of a list in any of its shapes: `{"data": [{"id"}]}` (OpenAI, Anthropic, OpenRouter, Gemini, Copilot) or the
 /// ChatGPT backend's `{"models": [{"slug", "display_name", "visibility", "supported_reasoning_levels": [{"effort"}]}]}`, which
-/// Codex reads. A model that the service hides from pickers is left out. Copilot lists only chat models.
+/// Codex reads. A model that the service hides from pickers is left out. Copilot lists only the chat models that answer
+/// on Chat Completions, each with its efforts and its cost, the cheapest first (`copilot_cost`).
 pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else { return Vec::new() };
     let Some(list) = value.get("data").or_else(|| value.get("models")).and_then(Value::as_array) else { return Vec::new() };
+    let copilot = template == "copilot";
+    let levels = |named: &dyn Fn(Effort) -> bool| [Effort::Low, Effort::Medium, Effort::High].into_iter().filter(|effort| named(*effort)).collect::<Vec<_>>();
     let mut seen = std::collections::HashSet::new();
-    list.iter()
+    let mut models: Vec<ModelChoice> = list
+        .iter()
         .filter_map(|entry| {
             let id = ["id", "slug", "name"].iter().find_map(|key| entry.get(key).and_then(Value::as_str))?;
             let id = id.strip_prefix("models/").unwrap_or(id);
@@ -441,20 +445,60 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
             if matches!(entry.get("visibility").and_then(Value::as_str), Some("hide" | "none")) {
                 return None;
             }
-            if template == "copilot" && (entry.pointer("/capabilities/type").and_then(Value::as_str).is_some_and(|kind| kind != "chat") || entry.get("model_picker_enabled") == Some(&Value::Bool(false))) {
+            if copilot && !copilot_serves(entry) {
                 return None;
             }
             let name = ["display_name", "displayName"].iter().find_map(|key| entry.get(key).and_then(Value::as_str)).unwrap_or(id);
-            let efforts = match entry.get("supported_reasoning_levels").and_then(Value::as_array) {
-                Some(levels) => [Effort::Low, Effort::Medium, Effort::High]
-                    .into_iter()
-                    .filter(|effort| levels.iter().any(|level| level.get("effort").and_then(Value::as_str) == Some(effort.as_str())))
-                    .collect(),
-                None => effort::choices(template, id),
+            let efforts = match (entry.get("supported_reasoning_levels").and_then(Value::as_array), copilot) {
+                (Some(named), _) => levels(&|effort| named.iter().any(|level| level.get("effort").and_then(Value::as_str) == Some(effort.as_str()))),
+                (None, true) => {
+                    let named = entry.pointer("/capabilities/supports/reasoning_effort").and_then(Value::as_array);
+                    levels(&|effort| named.is_some_and(|named| named.iter().any(|level| level.as_str() == Some(effort.as_str()))))
+                }
+                (None, false) => effort::choices(template, id),
             };
-            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts })
+            let cost = if copilot { entry.get("billing").and_then(copilot_cost) } else { None };
+            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost })
         })
-        .collect()
+        .collect();
+    if copilot {
+        // The cheapest first; a model with no cost in the list goes last. The order of the service breaks a tie.
+        let weight = |model: &ModelChoice| model.cost.map_or(f64::MAX, |cost| cost.weight());
+        models.sort_by(|a, b| weight(a).total_cmp(&weight(b)));
+    }
+    models
+}
+
+/// Whether Copilot offers the model for a chat on Chat Completions, the wire of this engine: a chat model, shown in its
+/// pickers, whose `supported_endpoints` (when the list has them) name `/chat/completions`.
+fn copilot_serves(entry: &Value) -> bool {
+    let chat = entry.pointer("/capabilities/type").and_then(Value::as_str).is_none_or(|kind| kind == "chat");
+    let shown = entry.get("model_picker_enabled") != Some(&Value::Bool(false));
+    let wire = entry.get("supported_endpoints").and_then(Value::as_array).is_none_or(|paths| paths.iter().any(|path| path.as_str() == Some("/chat/completions")));
+    chat && shown && wire
+}
+
+/// The cost of a Copilot model from its `billing`, as the Copilot extension of VS Code reads it (`normalizeCAPIBilling`, read
+/// 2026-12-15): `multiplier` for a plan billed by request, and `token_prices` for one billed by tokens, in credits for
+/// `batch_size` tokens under `default`, or in billionths of a credit for a million tokens in the older flat shape.
+fn copilot_cost(billing: &Value) -> Option<effort::Cost> {
+    let number = |value: Option<&Value>| value.and_then(Value::as_f64).filter(|number| number.is_finite() && *number >= 0.0);
+    let multiplier = number(billing.get("multiplier"));
+    let prices = billing.get("token_prices").filter(|prices| prices.is_object());
+    let (input, output) = match prices {
+        None => (None, None),
+        Some(prices) => {
+            let batch = number(prices.get("batch_size")).filter(|size| *size > 0.0).unwrap_or(1_000_000.0);
+            let scale = 1_000_000.0 / batch;
+            let price = |name: &str| match prices.get("default").filter(|tier| tier.is_object()) {
+                Some(tier) => number(tier.get(name)),
+                None => number(prices.get(name)).map(|nano| nano / 1_000_000_000.0),
+            }
+            .map(|credits| credits * scale);
+            (price("input_price"), price("output_price"))
+        }
+    };
+    (multiplier.is_some() || input.is_some() || output.is_some()).then_some(effort::Cost { multiplier, input, output })
 }
 
 /// The text of a Chat Completions answer: `choices[0].message.content`, a string or a list of text parts.
@@ -539,6 +583,48 @@ mod tests {
         assert_eq!(completions_text(br#"{"choices":[]}"#), None);
         assert_eq!(messages_text(br#"{"content":[{"type":"thinking","thinking":"x"},{"type":"text","text":"hi"}]}"#).as_deref(), Some("hi"));
         assert_eq!(messages_text(b"not json"), None);
+    }
+
+    #[test]
+    fn copilot_lists_its_chat_models_with_their_efforts_and_cost_the_cheapest_first() {
+        let body = json!({"data": [
+            {"id": "claude-opus-5.5", "name": "Claude Opus 5.5", "model_picker_enabled": true, "capabilities": {"type": "chat", "supports": {"reasoning_effort": ["low", "medium", "high", "xhigh"]}},
+             "billing": {"multiplier": 3.0}, "supported_endpoints": ["/chat/completions", "/v1/messages"]},
+            {"id": "claude-sonnet-5.5", "name": "Claude Sonnet 5.5", "capabilities": {"type": "chat", "supports": {"reasoning_effort": ["low", "medium"]}}, "billing": {"multiplier": 1}},
+            {"id": "gpt-5-mini", "name": "GPT-5 mini", "capabilities": {"type": "chat", "supports": {}}, "billing": {"multiplier": 0, "is_premium": false}},
+            {"id": "plain", "capabilities": {"type": "chat"}},
+            {"id": "codex-only", "capabilities": {"type": "chat"}, "billing": {"multiplier": 0}, "supported_endpoints": ["/responses"]},
+            {"id": "embed", "capabilities": {"type": "embeddings"}},
+            {"id": "hidden", "capabilities": {"type": "chat"}, "model_picker_enabled": false},
+        ]});
+        let models = parse_models(body.to_string().as_bytes(), "copilot");
+        assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), vec!["gpt-5-mini", "claude-sonnet-5.5", "claude-opus-5.5", "plain"]);
+        assert_eq!(models[0].cost, Some(effort::Cost { multiplier: Some(0.0), input: None, output: None }));
+        assert!(models[0].efforts.is_empty() && models[3].cost.is_none());
+        assert_eq!(models[1].efforts, vec![Effort::Low, Effort::Medium]);
+        assert_eq!(models[2].efforts, vec![Effort::Low, Effort::Medium, Effort::High], "a level that the app does not offer is left out");
+        // An account billed by tokens: credits for `batch_size` tokens become credits for a million, and the older flat
+        // shape counts billionths of a credit.
+        let tokens = json!({"data": [
+            {"id": "dear", "billing": {"token_prices": {"batch_size": 1000, "default": {"input_price": 0.003, "output_price": 0.015}}}},
+            {"id": "cheap", "billing": {"token_prices": {"input_price": 250_000_000u64, "output_price": 2_000_000_000u64}}},
+        ]});
+        let models = parse_models(tokens.to_string().as_bytes(), "copilot");
+        assert_eq!(models[0].id, "cheap");
+        let round = |cost: Option<effort::Cost>| cost.map(|cost| ((cost.input.unwrap() * 1000.0).round(), (cost.output.unwrap() * 1000.0).round()));
+        assert_eq!((round(models[0].cost), round(models[1].cost)), (Some((250.0, 2000.0)), Some((3000.0, 15000.0))));
+        // Another service has no cost in its list.
+        assert!(parse_models(br#"{"data":[{"id":"gpt-6.1-sol","billing":{"multiplier":1}}]}"#, "openai")[0].cost.is_none());
+    }
+
+    #[test]
+    fn copilot_gets_the_effort_as_its_extension_sends_it() {
+        let secrets = crate::platform::fake::system().secrets;
+        let chat = Chat::plan(Plans::new(secrets), Plan::Copilot, Place::Copilot, "claude-sonnet-5.5", None, Some(Effort::Medium));
+        assert_eq!(chat.effort, Some(Effort::Medium));
+        let mut body = json!({"model": "claude-sonnet-5.5"});
+        chat.apply_effort(&mut body, Effort::Medium);
+        assert_eq!(body, json!({"model": "claude-sonnet-5.5", "reasoning_effort": "medium"}));
     }
 
     #[test]

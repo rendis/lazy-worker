@@ -10,7 +10,7 @@ import {
   type CaffeinateSettings, type CommandLine, type CopiedLine, type DevicesOverview, type DiscoveredDevice, type HubShare,
   type HubShareList, type LidMode, type LidStatus, type LinkStreams, type LostLaunch, type MailboxConversation, type MailboxParty, type MailboxPasted, type UpdateChannel,
   type MailboxSummary, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFilter, type MeetingFolder,
-  type MeetingLibrary, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingRole,
+  type MeetingLibrary, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingRole, type MeetingsPlans,
   type MeetingVoice, type MeetingVoices, type MeetingsSettings, type MeetingsState, type NotificationPermission, type NotificationSettings,
   type OpenedPairing, type PairingPermissions, type PassThroughCheck, type Preferences, type ProviderLogEntry, type ProviderModelList,
   type ProviderServer, type ProviderServerState, type ProviderStatus, type ProviderTemplate, type ProviderTest, type ProxyApp,
@@ -466,7 +466,7 @@ export const desktop = {
   /** The models that a plan or a provider server lists for the account, with the efforts each one takes. */
   async listMeetingModels(from: { plan: MeetingPlan } | { server: string }): Promise<MeetingModel[]> {
     if (native) return call("listMeetingModels", from);
-    return preview.meetings.listMeetingModels();
+    return preview.meetings.listMeetingModels(from);
   },
   /** Starts the sign-in of a plan and answers the code that the person types. The app waits for them and finishes by itself. */
   async startMeetingPlanSignIn(plan: MeetingPlan): Promise<MeetingPlanFlow> {
@@ -504,6 +504,11 @@ export const desktop = {
   /** The window has focus again: asks the service now, because the person may have just finished. */
   async pollMeetingPlanSignIn(): Promise<void> {
     if (native) return call("pollMeetingPlanSignIn");
+  },
+  /** Asks each signed-in plan how much of it is left (at most once a minute) and answers the plans. */
+  async refreshMeetingPlanUsage(): Promise<MeetingsPlans> {
+    if (native) return call("refreshMeetingPlanUsage");
+    return preview.meetings.refreshMeetingPlanUsage();
   },
   async signOutMeetingPlan(plan: MeetingPlan): Promise<void> {
     if (native) return call("signOutMeetingPlan", { plan });

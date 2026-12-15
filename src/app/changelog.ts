@@ -19,6 +19,12 @@ export const releases: readonly Release[] = [
     version: "1.0.0",
     date: "2026-12-13",
     changes: [
+      { en: "With ChatGPT or Copilot you choose the model that writes your summaries and how much it thinks, right after you sign in and whenever you want. Copilot lists what each model costs, the cheapest first.",
+        es: "Con ChatGPT o Copilot eliges el modelo que escribe tus resúmenes y cuánto piensa, justo al iniciar sesión y cuando quieras. Copilot muestra lo que cuesta cada modelo, del más barato al más caro." },
+      { en: "Meetings shows how much of your ChatGPT or Copilot plan is left and when it renews, beside Detect meetings, and you decide what happens when it runs low: nothing, a warning, or stop using it.",
+        es: "Reuniones muestra cuánto queda de tu plan de ChatGPT o Copilot y cuándo se renueva, junto a Detectar reuniones, y tú decides qué pasa cuando queda poco: nada, un aviso o dejar de usarlo." },
+      { en: "The settings of Meetings are tabs (General, Voice, Meeting, Summaries, Privacy) that use the whole window, as Settings does, in place of one long list.",
+        es: "Los ajustes de Reuniones son pestañas (General, Voz, Reunión, Resúmenes, Privacidad) que usan toda la ventana, como Ajustes, en lugar de una lista larga." },
       { en: "Every tool shows its switch and Quick start the same way, with words: what it turns on, whether it is on and for how long. Meetings, Activity and AI apps all use it.",
         es: "Todas las herramientas muestran su interruptor e Inicio rápido igual y con palabras: qué encienden, si están encendidas y desde cuándo. Reuniones, Actividad y Apps de IA lo usan." },
       { en: "Detect meetings stays as you leave it: on stays on when Lazy Worker opens again, so it no longer needs Quick start.",
