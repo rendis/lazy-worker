@@ -394,7 +394,7 @@ fn chatgpt_signs_in_with_a_device_code_and_the_token_stays_in_the_keychain_and_r
 }
 
 #[test]
-fn copilot_needs_its_app_and_signs_in_with_githubs_device_flow() {
+fn copilot_signs_in_with_githubs_device_flow() {
     let auth = Fake::start(|_| Reply(404, "{}".into()));
     let polls = Arc::new(Mutex::new(0u32));
     let count = polls.clone();
@@ -414,14 +414,8 @@ fn copilot_needs_its_app_and_signs_in_with_githubs_device_flow() {
         _ => Reply(404, "{}".into()),
     });
     *github.lock().unwrap() = github_server.base.clone();
-    // Without the client id of Lazy Worker's app, the plan cannot sign in, and says so.
-    let unset = rig(plans::Endpoints { copilot_client_id: String::new(), ..plan_endpoints(&auth, &github_server, "http://127.0.0.1:1") }, |_| Err("unused"));
-    assert!(unset.engines.plans().state().copilot.needs_setup);
-    assert_eq!(unset.engines.plans().start(Plan::Copilot).err(), Some(plans::NEEDS_SETUP));
-    assert!(github_server.requests().is_empty());
     let rig = rig(plan_endpoints(&auth, &github_server, "http://127.0.0.1:1"), |_| Err("unused"));
     let plans = rig.engines.plans().clone();
-    assert!(!plans.state().copilot.needs_setup);
     let flow = plans.start(Plan::Copilot).unwrap();
     assert_eq!(flow.user_code, "WXYZ-5678");
     wait_for(|| plans.state().copilot.signed_in);

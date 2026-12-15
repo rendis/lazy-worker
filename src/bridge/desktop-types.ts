@@ -319,8 +319,8 @@ export type MeetingsModelState = { name: string; status: "missing" | "downloadin
 export type MeetingModelKind = "transcription" | "cohereNano" | "voices" | "local" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
-/** The plans that sign in inside the app. `needsSetup` is true until the owner registers the GitHub app of Lazy Worker. No token reaches the view. */
-export type MeetingsPlans = { chatgpt: { signedIn: boolean; needsSetup: boolean }; copilot: { signedIn: boolean; needsSetup: boolean }; flow: MeetingPlanFlow | null };
+/** The plans that sign in inside the app. No token reaches the view. */
+export type MeetingsPlans = { chatgpt: { signedIn: boolean }; copilot: { signedIn: boolean }; flow: MeetingPlanFlow | null };
 /** What the Meetings view reads about this device (`meetings::State`). `reason` says why a device cannot follow meetings. */
 export type MeetingsState = {
   supported: boolean;

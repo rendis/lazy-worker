@@ -74,6 +74,8 @@ pub const CHATGPT_FAST_MODEL: &str = "gpt-6-luna";
 const CHATGPT_CLIENT_VERSION: &str = "0.177.4";
 /// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/github_copilot (served on Chat Completions).
 pub const COPILOT_MODEL: &str = "claude-sonnet-5.5";
+/// The integration that Copilot serves the tokens of `plans::COPILOT_CLIENT_ID` as (LiteLLM's `copilot_integration_id`).
+pub const COPILOT_INTEGRATION: &str = "vscode-chat";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -330,9 +332,9 @@ impl Chat {
                             None => request,
                         }
                     }
-                    // Headers that LiteLLM sends for a custom GitHub App (read 2026-11-29, docs.litellm.ai/docs/providers/github_copilot).
+                    // Headers that LiteLLM sends with its default client (`get_copilot_default_headers`, read 2026-12-15).
                     Plan::Copilot => request
-                        .header("copilot-integration-id", "copilot-developer-cli")
+                        .header("copilot-integration-id", COPILOT_INTEGRATION)
                         .header("editor-version", "vscode/1.95.0")
                         .header("editor-plugin-version", "copilot-chat/0.26.7")
                         .header("user-agent", "GitHubCopilotChat/0.26.7")

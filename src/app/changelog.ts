@@ -41,6 +41,8 @@ export const releases: readonly Release[] = [
         es: "La transparencia llega a toda la ventana, no solo a la barra lateral." },
       { en: "Unlock your meetings right from Home, without going to Meetings.",
         es: "Desbloquea tus reuniones directamente desde Inicio, sin ir a Reuniones." },
+      { en: "Summaries can be written with your GitHub Copilot plan: sign in with a code, as with ChatGPT.",
+        es: "Los resúmenes se pueden escribir con tu plan de GitHub Copilot: inicia sesión con un código, como con ChatGPT." },
       { en: "ChatGPT lists all the models of your plan again, renews an expired session by itself, and turns off while you are signed out.",
         es: "ChatGPT vuelve a listar todos los modelos de tu plan, renueva sola una sesión caducada y se desactiva mientras no hay sesión." },
       { en: "Home moves devices up when you have fewer tasks. The sidebar shows how many devices are online, even when collapsed.",

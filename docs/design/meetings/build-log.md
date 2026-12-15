@@ -289,7 +289,7 @@ Webview: `src/meetings-engine.ts` (the picker window: list with radios, catalog 
 
 ### Open items
 
-- **Register the GitHub App** (not an OAuth App; device flow on, organization permission "Copilot Requests" read-only, token expiry on) and put its client id in `COPILOT_CLIENT_ID` (`meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". Business and enterprise accounts need the same app approved by the organization.
+- **Register the GitHub App** (not an OAuth App; device flow on, organization permission "Copilot Requests" read-only, token expiry on) and put its client id in `COPILOT_CLIENT_ID` (`meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". Business and enterprise accounts need the same app approved by the organization. **Superseded 2026-12-15:** no app to register; Copilot signs in with LiteLLM's default client (`COPILOT_CLIENT_ID`, integration `vscode-chat`). The GitHub App that LiteLLM's page describes is only for a custom client id.
 - **Decision for the owner**: the ChatGPT plan calls the Codex backend as LiteLLM does, with the `originator` and user agent of the Codex client (`codex_cli_rs`). That is how LiteLLM's documented flow works, but it presents Lazy Worker as that client. The backend may refuse an unknown one. Say if you want an honest `originator`, and test what it answers.
 - The page of a sign-in cannot be opened from the app: `platform/` has no open-URL primitive (`Documents::open` takes a path). The view shows the address and the code (with a copy button). Add `Documents::open_page` (fixed hosts only) if wanted.
 - Release signing: `scripts/release.mjs` must sign `meetings-llm` after the bundle with its entitlements, like `meetings-models` (S3 open item), and check that `app-sandbox` is the only one.
@@ -538,7 +538,7 @@ On the development Mac (Apple M2 Max, macOS 26.6.2), by tests: the vault (kill, 
 ### Decisions of the owner
 
 1. **ChatGPT client header.** Decided 2026-12-03: version 1 uses the ChatGPT plan, with the header of LiteLLM's documented flow (`originator: codex_cli_rs`, the Codex user agent), the one known to work. Step 10 checks it. If the backend refuses it, the plan stays off until a header that works.
-2. **Copilot GitHub App.** Register a GitHub App for Lazy Worker, not an OAuth App (device flow on, organization permission "Copilot Requests" read-only, token expiry on; its 8-hour tokens renew by themselves) and put its client id in `COPILOT_CLIENT_ID` (`src-tauri/src/meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". An organization account needs the app approved there.
+2. **Copilot GitHub App.** Register a GitHub App for Lazy Worker, not an OAuth App (device flow on, organization permission "Copilot Requests" read-only, token expiry on; its 8-hour tokens renew by themselves) and put its client id in `COPILOT_CLIENT_ID` (`src-tauri/src/meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". An organization account needs the app approved there. **Superseded 2026-12-15:** no app to register; Copilot signs in with LiteLLM's default client (`COPILOT_CLIENT_ID`, integration `vscode-chat`). The GitHub App that LiteLLM's page describes is only for a custom client id.
 3. **Teams support.** Done in code (2026-11-30): detection, voices told apart and known voices as in every program, its call window, stage and speaker label read. Only the device checks of steps 8 and 9 remain.
 4. **PDF export.** Decided 2026-12-03: out of version 1.
 5. **The clip.** Done (README poster, help popover, user guide, setup guide card).
