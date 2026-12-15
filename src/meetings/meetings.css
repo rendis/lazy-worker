@@ -373,7 +373,6 @@
 :is(.meeting-page-section, .meetings-panel) .meetings-row:has(.setting-note:not(:empty)) { min-height: 63px; }
 .meeting-paper-actions { display: flex; align-items: center; gap: 10px; margin-top: 23px; }
 .meeting-paper-spacer { flex: 1; }
-.meeting-prep .meeting-paper-actions { position: sticky; inset-block-end: 0; z-index: 2; padding-block: 9px; background: var(--panel); }
 .meeting-check { color: var(--secondary); font-size: var(--text-s); text-align: end; }
 .meeting-check[data-ready="true"] { color: var(--online); }
 .meeting-check[data-ready="true"]::before { content: "✓"; margin-inline-end: 8px; }
@@ -604,8 +603,11 @@
 
 /* The page before a recording: which call, as a list a press chooses; the options of this meeting folded under it; what
    a recording still waits for in one box; and Grabar. */
-.meeting-prep { --reading-width: 620px; }
-.meeting-prep-sources { display: grid; gap: 6px; margin-top: 20px; }
+/* Record's own window: which call, or what it still waits for. Small, one column, its actions in its foot. */
+.meetings-record-window { width: min(480px, 100%); height: auto; max-height: 100%; }
+.meetings-record-body { min-height: 0; overflow: hidden auto; }
+.meeting-prep-title { margin: 0; font-size: var(--text-m); font-weight: 650; outline: none; }
+.meeting-prep-sources { display: grid; gap: 6px; margin-top: 12px; }
 .meeting-prep-source {
   display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px;
   border: 1px solid var(--line); border-radius: var(--radius-xl); background: transparent; color: inherit; font: inherit; text-align: start;
@@ -623,15 +625,18 @@
   display: flex; align-items: center; gap: var(--space-m); margin-top: 16px; padding: 14px 16px;
   border: 1px solid color-mix(in srgb, var(--dot-pending) 40%, transparent); border-radius: var(--radius-xl); background: var(--pending-wash);
 }
-.meeting-prep-wait .meetings-status-text { gap: 6px; }
+.meeting-prep-wait .meetings-status-text { flex: 1 1 auto; min-width: 0; display: grid; gap: 6px; }
+.meeting-prep-wait .meetings-status-line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-m); }
+.meeting-prep-wait .meetings-status-figure { flex: none; font-weight: 650; font-variant-numeric: tabular-nums; }
+.meeting-prep-wait .progress-bar { width: 100%; }
 .meeting-prep-wait .meetings-stack { flex: none; position: relative; }
 .meeting-prep-wait .meetings-stack > [data-hidden] { position: absolute; inset-inline-end: 0; top: 50%; translate: 0 -50%; }
-.meeting-prep .meeting-paper-actions { gap: 16px; }
-.meeting-prep .meeting-page-title { outline: none; }
-.meeting-prep-options { margin-top: 14px; }
 
 /* The whole of the downloads in one bar under the head, and the advanced mode: the models that come by themselves. */
 .meetings-jobs-bar { padding-bottom: var(--space-m); }
 .meetings-jobs-bar .progress-bar { width: 100%; }
 .meetings-jobs-advanced-words { grid-column: 2 / -1; min-width: 0; display: grid; gap: 2px; }
 .meetings-jobs > .collapse > * > .meetings-jobs-rows { border-top: 0; }
+/* The status names a service, whose name may be long: it cuts itself and never pushes Record away. */
+.meetings-status-chip { max-width: 290px; }
+.meetings-status-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

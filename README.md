@@ -121,7 +121,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 **Meetings**
 
 - Follows a meeting and writes it down on this device. It hears the meeting app and your microphone, tells the voices apart, and keeps no audio. It needs an Apple silicon chip and macOS 14.2 or later.
-- Shows the audio source, microphone test, sharing choices and model status before recording. Notes only works even without the speech models.
+- Records a call in progress with one click, and asks for the audio source only when it sees no call or several. Notes only works even without the speech models.
 - Asks before it records when Zoom, Meet or Teams opens the microphone. A notice that closes by itself counts as "Not now". It can record automatically if you choose that. A Record button and a menu bar item start a recording at any time. Only the person at the device starts one.
 - Previews the floating window with sample content before a call. Adjust transparency and text size, edit and highlight notes, or read the transcript and summary together.
 - Pauses, resumes and stops a recording from the floating window in all three sizes.

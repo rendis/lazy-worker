@@ -180,7 +180,7 @@ The first time, Meetings opens **Meetings prepares itself**, with one bar for th
 
 Each row shows its progress and pauses, resumes or cancels its download, and the foot does the same for all; **Prepare** starts again what you cancelled. The **···** of a row deletes a model that is here and says what stops working. The app checks every download against its published hash.
 
-While something waits, a status chip shows in the header of Meetings: **Needs preparing**, **Preparing · %**, **Paused · %**, **Needs attention** or **Summaries not chosen**. Select it to open the same table.
+A status chip always shows in the header of Meetings: **Needs preparing**, **Preparing · %**, **Paused · %**, **Needs attention**, **Ready · summaries not chosen**, or **Ready** with who writes the summaries. Select it to open the same table.
 
 **Meetings settings** (the sliders in the header) is one page: the same table first, then languages and your voice, what happens during and after the meeting, and privacy. **Advanced** holds the model and effort of each task and how a cloud engine connects.
 
@@ -190,9 +190,8 @@ Optional: allow **Screen Recording** to keep shared screens and to read speaker 
 
 ### Record a meeting
 
-Select **Record meeting** in Home or **Record** in Meetings, or choose **Record Meeting** from the menu bar. **Which call do I record?** lists the calls found, **My microphone only** for a room, and **All the audio of this device**, which can pick up notifications and other apps. A single call in progress is already chosen. **This meeting only** holds the slides and voice names for this call. **Try the microphone** displays the input level without saving a sample, and **Take notes without recording** opens an encrypted document with no capture. Nothing records until you select **Record**.
+Select **Record meeting** in Home or **Record** in Meetings, or choose **Record Meeting** from the menu bar. With one call in progress, the recording starts at once: that call and your microphone. With no call in sight, or with several, a small window asks: it lists the calls found, **What plays on this device and my microphone** (chosen when it sees no call; it can pick up notifications and other apps) and **My microphone only** for a meeting in person. The same window says what a recording still waits for, and there **Try the microphone** displays the input level without saving a sample and **Take notes without recording** opens an encrypted document with no capture. Shared slides and voice names follow your settings.
 
-- To record a meeting in a room or a call the app missed, select **Record** and check the audio source before starting.
 - Under the title of Meetings, **Detect meetings** turns watching for calls on or off, and it stays as you left it the next time the app opens. When Zoom, Meet or Teams opens the microphone, a notice asks **Record** or **Not now**. It shows nothing of the meeting, so it is safe on a shared screen. It closes by itself after 20 seconds as **Not now**, so a missed notice never records. A video that only plays sound never asks. For a call in a browser, the notice adds that all the audio of that browser is heard.
 - In **Meetings settings → During the meeting → When a meeting starts**, keep **Ask** for a prompt or choose **Record automatically** to start without a prompt. Make sure the other participants know before recording.
 - Only you, at this device, can start a recording. Another device never can.

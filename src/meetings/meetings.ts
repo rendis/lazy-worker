@@ -1026,7 +1026,6 @@ export function mountMeetings(host: Host) {
     state: () => state,
     refresh: () => api.refresh(),
     sources: () => desktop.getMeetingSources(),
-    initialCapture: () => ({ screens: settings.firstUseDone && settings.sharedScreens, names: settings.firstUseDone && settings.proposeNames }),
     needs: () => needs(settings, state?.models),
     start: startRecording,
     notes: startNotes,
@@ -1103,7 +1102,7 @@ export function mountMeetings(host: Host) {
   const notesSaved = h("span", { class: "setting-note", role: "status" });
   const notesBack = actionButton({ label: bind(h("span"), "meetingNotesBack"), onClick: () => {
     void saveScratch();
-    void prepare().catch(host.fail);
+    tabs.select("library");
   } });
   const notesPanel = h("div", { class: "meeting-paper-scroll" },
     h("div", { class: "meeting-paper meeting-finish" }, icon("notebook-pen"), notesHeading,
@@ -1242,7 +1241,6 @@ export function mountMeetings(host: Host) {
       { id: "library", title: "meetingsTabLibrary", panel: library.root, icon: "calendar-days" },
       { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },
       ...(!host.remote ? [
-        { id: "prepare", title: "meetingPrepBreadcrumb", panel: prep.root },
         { id: "finish", title: "meetingFinishBreadcrumb", panel: finishPanel },
         { id: "notes", title: "meetingPrepNotes", panel: notesPanel },
         { id: "recover-notes", title: "meetingNotesRecover", panel: recoveryPanel },
@@ -1253,8 +1251,7 @@ export function mountMeetings(host: Host) {
       if (id !== "finish") window.clearTimeout(finishPoll);
       if (id !== "notes" && notesId) {
         void saveScratch();
-        // Going back to preparation may resume these notes. A new visit from the library starts a new document.
-        if (id !== "prepare") clearScratch();
+        clearScratch();
       }
       if (id !== "recover-notes") {
         lockWarning.set(false);
@@ -1281,6 +1278,11 @@ export function mountMeetings(host: Host) {
   // The status of Meetings sits before Grabar: what it prepares, or what waits, and the one place of the downloads.
   const status = mountStatus({
     translate: t, settings: () => settings, state: () => state, engineProblem,
+    summariesBy: () => {
+      const engine = settings.summary.engine;
+      return engine.kind === "local" ? undefined : engine.kind === "plan" ? t(engine.plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0]
+        : servers.find(server => server.id === engine.server)?.name;
+    },
     // The status says what waits, so it opens on it: the summaries when they are what is missing.
     open: from => jobs.open(from, engineProblem() || !summariesChosen(settings, state?.models) ? "summary" : undefined),
   });
@@ -1308,11 +1310,10 @@ export function mountMeetings(host: Host) {
   function drawHeader(): void {
     const page = tabs.selected();
     const settingsOpen = page === "settings";
-    const preparation = page === "prepare";
     const ending = page === "finish";
     const scratch = page === "notes";
     const recoveringNotes = page === "recover-notes";
-    const subpage = preparation || ending || scratch || recoveringNotes;
+    const subpage = ending || scratch || recoveringNotes;
     setAttribute(actions, "data-meeting-page", page);
     const recording = liveWords !== null && page === "library";
     const libraryTools = page === "library" && !recording;
@@ -1324,7 +1325,7 @@ export function mountMeetings(host: Host) {
       title.dataset.text = titleKey;
       description.dataset.text = settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription";
     }
-    fadeText(title, preparation ? t("meetingPrepBreadcrumb") : ending ? t("meetingFinishBreadcrumb") : scratch ? t("meetingPrepNotes") : recoveringNotes ? t("meetingNotesRecover") : recording ? liveWords!.title : t(titleKey));
+    fadeText(title, ending ? t("meetingFinishBreadcrumb") : scratch ? t("meetingPrepNotes") : recoveringNotes ? t("meetingNotesRecover") : recording ? liveWords!.title : t(titleKey));
     fadeText(description, subpage ? "" : recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
     const canGoBack = !host.remote && (settingsOpen || recording || subpage);
     backIcon.setLabel(t(recording ? "meetingsLiveBack" : "meetingsSettingsBack"));
@@ -1456,34 +1457,29 @@ export function mountMeetings(host: Host) {
     }, durations.fadeOut + 20);
   }
 
+  /** Record was pressed, here, in Inicio or in the menu of the menu bar: it starts, or asks what it cannot know. */
   async function prepare(): Promise<void> {
     if (host.remote || supported === false || state?.recording) return;
-    tabs.select("prepare");
-    focusPage(prep.title, "prepare");
-    await prep.open();
+    await prep.open(record);
   }
 
-  async function startRecording(source: string, capture: { screens: boolean; names: boolean } | null, from: HTMLElement): Promise<void> {
+  async function startRecording(source: string, watched: boolean, from: HTMLElement): Promise<void> {
     if (!state || !(await openVault(from, state.vault))) return;
-    if (capture && (capture.screens || capture.names) && !state.screenRecording) {
+    // Shared slides and voice names follow the settings; macOS asks for the screen only once they read a window.
+    if (watched && (settings.sharedScreens || settings.proposeNames) && !state.screenRecording) {
       const go = await askPermission({
         from, glyph: "monitor", title: t("permScreenTitle"), why: t("permScreenWhy"), next: t("permScreenNext"), action: t("permissionRequest"),
       });
       if (!go) return;
     }
-    change(current => ({
-      ...current,
-      firstUseDone: true,
-      sharedScreens: capture?.screens ?? current.sharedScreens,
-      proposeNames: capture?.names ?? current.proposeNames,
-    }));
+    if (!settings.firstUseDone) change(current => ({ ...current, firstUseDone: true }));
     await host.saveBeforeRecording?.();
     try {
       await desktop.startMeetingRecording(source);
       void saveScratch();
       clearScratch();
     } catch (error) {
-      if (error === "meetingSourceUnavailable") await prep.open();
+      if (error === "meetingSourceUnavailable") await prep.open(record);
       throw error;
     }
     await api.refresh();
@@ -1514,7 +1510,7 @@ export function mountMeetings(host: Host) {
     void (state?.recording ? stopRecording() : prepare()).catch(host.fail);
   });
   window.addEventListener("focus", () => {
-    if (tabs.selected() === "prepare" && !body.closest("[hidden]")) void api.refresh().catch(host.fail);
+    if (prep.isOpen()) void api.refresh().catch(host.fail);
   });
   live.stop.addEventListener("click", () => void stopRecording().catch(host.fail));
   void desktop.onMeetingRecordRequested(() => {
