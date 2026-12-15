@@ -65,8 +65,7 @@ export function mountNavigation({ translate: t, remote, openView, meetings }: Ho
     } else {
       const word = location.querySelector<HTMLElement>("span");
       if (!word) return;
-      const [key, glyph] = page === "prepare" ? ["meetingPrepBreadcrumb", "mic"] as const
-        : page === "notes" ? ["meetingPrepNotes", "notebook-pen"] as const
+      const [key, glyph] = page === "notes" ? ["meetingPrepNotes", "notebook-pen"] as const
         : page === "recover-notes" ? ["meetingNotesRecover", "notebook-pen"] as const
         : page === "finish" ? ["meetingFinishBreadcrumb", "file-text"] as const
         : page === "settings" ? ["meetingsSettingsOpen", "sliders-horizontal"] as const

@@ -61,14 +61,16 @@ type Host = {
   state(): MeetingsState | undefined;
   /** What keeps the summaries from working now, apart from a model: a plan that is signed out, a provider that is gone. */
   engineProblem(): Message | undefined;
+  /** The service that writes the summaries, by its name; none when this device writes them. */
+  summariesBy(): string | undefined;
   /** Opens the table of what Meetings does and with what, the one place where it is set. */
   open(from: HTMLElement): void;
 };
 
 /**
- * The status of Meetings in the header of the library: hidden while everything is ready, amber while it prepares (its
- * percent), waits for a download or for the person, plain while nobody writes the summaries yet, green for a moment
- * once it is done. A press opens the table of jobs.
+ * The status of Meetings in the header of the library, always there so the person knows how it stands: green once it
+ * is ready, with who writes the summaries; amber while it prepares (its percent), waits for a download or for the
+ * person; plain while it is ready and nobody writes the summaries yet. A press opens the table of jobs.
  */
 export function mountStatus(host: Host) {
   const t = host.translate;
@@ -79,26 +81,16 @@ export function mountStatus(host: Host) {
   chip.addEventListener("click", () => host.open(chip));
   const root = h("span", { class: "meetings-status" }, chip);
 
-  /** The state of the last render: a status that turns ready shows "Ready" for a moment, then goes. */
-  let was = "";
-  let readyUntil = 0;
-  let readyTimer = 0;
-
   function render(): void {
     const progress = progressOf(needs(host.settings(), host.state()?.models));
     const now = progress.moving ? "moving" : progress.paused ? "paused" : progress.open.length ? "missing"
       : host.engineProblem() ? "attention" : host.state() && !summariesChosen(host.settings(), host.state()?.models) ? "unset" : "ready";
-    if (was && was !== "ready" && now === "ready") {
-      readyUntil = Date.now() + 4000;
-      window.clearTimeout(readyTimer);
-      readyTimer = window.setTimeout(render, 4100);
-    }
-    was = now;
     const percent = `${Math.floor(100 * progress.share)}%`;
     chip.dataset.state = now;
     setText(words, now === "moving" ? fill(t("statusPreparing"), { percent }) : now === "paused" ? fill(t("statusPaused"), { percent })
-      : now === "missing" ? t("statusMissing") : now === "attention" ? t("statusAttention") : now === "unset" ? t("statusNoSummaries") : t("statusReady"));
-    setHidden(root, now === "ready" && Date.now() >= readyUntil);
+      : now === "missing" ? t("statusMissing") : now === "attention" ? t("statusAttention") : now === "unset" ? t("statusNoSummaries")
+      : host.summariesBy() ? fill(t("statusReadyWith"), { who: host.summariesBy()! }) : t("statusReadyLocal"));
+    setHidden(root, !host.state());
   }
 
   return { root, chip, render, retranslate(): void { retranslate(); render(); } };
