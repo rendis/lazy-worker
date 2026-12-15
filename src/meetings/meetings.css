@@ -292,11 +292,7 @@
 
 /* A task: its name and what it does with the suggested values, then three menus and the way back to the suggestion. */
 .meetings-task-controls { gap: var(--space-s); justify-content: end; }
-.meetings-task-controls .meetings-menu { flex: 0 1 auto; min-width: 0; }
-.meetings-menu select { width: 100%; }
-.meetings-task-controls .meetings-menu:nth-child(1) { width: 168px; }
-.meetings-task-controls .meetings-menu:nth-child(2) { width: 178px; }
-.meetings-task-controls .meetings-menu:nth-child(3) { width: 104px; }
+.meetings-task-now { display: block; margin-top: 2px; color: var(--text); font-weight: 560; }
 .meetings-task-row .setting-note { overflow-wrap: anywhere; }
 /* A line under a task has no icon: it lines up with the name above. */
 .meetings-sub-row { min-height: 52px; }
@@ -636,28 +632,46 @@
 .meetings-models-foot { position: sticky; bottom: 0; z-index: 2; margin-top: var(--space-s); padding-bottom: 2px; border-top: 1px solid var(--hairline); background: var(--panel); }
 /* The select of the live text is as wide as its words, so its chevron stays inside it. */
 .meetings-form-row.meetings-models-select > :last-child { flex: none; width: auto; }
+/* The models of an engine: one list, each row a whole name with what it costs at the end. A list entry stays still under a press. */
+.meetings-models-jobs { width: 100%; }
+.meetings-model-search { width: 100%; }
+.meetings-model-list { display: grid; gap: 2px; max-height: 248px; overflow: auto; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-m); }
+.meetings-model {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px 5px 6px;
+  border: 0; border-radius: var(--radius-s); background: none; color: var(--text); font: inherit; font-size: var(--text-s); text-align: start;
+}
+.meetings-model:active { scale: 1; }
+.meetings-model[hidden], .meetings-model-none[hidden] { display: none; }
+.meetings-model:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.meetings-model[aria-selected="true"] { background: var(--selected); font-weight: 620; }
+.meetings-model-check { display: grid; place-items: center; }
+.meetings-model-check .lucide { width: 15px; height: 15px; }
+.meetings-model-name { min-width: 0; overflow-wrap: anywhere; }
+.meetings-model-mark { padding: 1px 8px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
+.meetings-model-cost { grid-column: 4; max-width: 220px; color: var(--secondary); font-size: var(--text-xs); font-weight: 400; font-variant-numeric: tabular-nums; text-align: end; }
+.meetings-model-none { margin: 6px; }
 .meetings-models-select .group-by-control select { max-width: 300px; text-overflow: ellipsis; }
 
-/* How much is left of the plan that writes the summaries, beside the pills of the tool: the plan, which limit it is and
-   when it renews, a bar of what is left, and its percent. It turns amber under the person's limit. */
+/* How much is left of the plan that writes the summaries, on the line of the pills: one small capsule with the plan, a
+   bar of what is left, its percent and the day it renews. It turns amber under the person's limit. */
 .meetings-heading-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-m); margin-top: 14px; }
 .meetings-heading-tools > .tool-pills { margin-top: 0; }
-.meetings-meters { display: flex; flex-wrap: wrap; gap: var(--space-s); margin-inline-start: auto; }
+.meetings-meters { display: flex; margin-inline-start: auto; }
 .meetings-meters:empty { display: none; }
 .meetings-meter {
-  display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 14px 6px 10px;
-  border: 1px solid var(--glass-edge); border-radius: var(--radius-l); background: var(--glass); color: var(--text); font: inherit; text-align: start;
+  display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 11px 0 9px;
+  border: 1px solid var(--glass-edge); border-radius: 14px; background: none; color: var(--text); font: inherit; font-size: var(--text-xs); white-space: nowrap;
   transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 .meetings-meter:hover { border-color: var(--secondary); }
-.meetings-meter-glyph { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--choice-wash); }
-.meetings-meter-glyph > * { width: 16px; height: 16px; }
-.meetings-meter-words { display: grid; gap: 1px; min-width: 0; }
-.meetings-meter-name { font-size: var(--text-s); font-weight: 650; line-height: 1.2; }
-.meetings-meter-detail { color: var(--secondary); font-size: var(--text-xs); line-height: 1.25; white-space: nowrap; }
-.meetings-meter-bar { flex: none; width: 84px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--track); }
+.meetings-meter-glyph { display: grid; place-items: center; flex: none; color: var(--secondary); }
+.meetings-meter-glyph > * { width: 14px; height: 14px; }
+.meetings-meter-name { font-weight: 620; }
+.meetings-meter-bar { flex: none; width: 44px; height: 3px; overflow: hidden; border-radius: 2px; background: var(--track); }
 .meetings-meter-bar > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transform: scaleX(var(--left, 0)); transition: transform var(--motion-slow, .4s) ease, background-color var(--motion-fade-in); }
-.meetings-meter-figure { flex: none; min-width: 4ch; font-size: var(--text-m); font-weight: 680; font-variant-numeric: tabular-nums; text-align: end; }
+.meetings-meter-figure { font-weight: 650; font-variant-numeric: tabular-nums; }
+.meetings-meter-figure:empty, .meetings-meter-detail:empty { display: none; }
+.meetings-meter-detail { color: var(--secondary); }
 .meetings-meter[data-low] { border-color: color-mix(in srgb, var(--dot-pending) 50%, transparent); background: var(--pending-wash); }
 .meetings-meter[data-low] .meetings-meter-bar > span { background: var(--dot-pending); }
 .meetings-meter[data-low] .meetings-meter-figure { color: var(--pending-color); }
