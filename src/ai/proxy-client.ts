@@ -45,7 +45,9 @@ export function quickInput(ctx: ProxyContext, app: ProxyApp): HTMLInputElement {
 
 export function quickSwitch(ctx: ProxyContext, app: ProxyApp): { root: HTMLElement; input: HTMLInputElement } {
   const input = quickInput(ctx, app);
-  return quickStartSwitch({ input, hint: ctx.host.quickStartHint() });
+  const made = quickStartSwitch({ input, hint: ctx.host.quickStartHint() });
+  made.root.dataset.quickName = title(app);
+  return made;
 }
 
 /**

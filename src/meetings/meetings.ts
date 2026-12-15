@@ -1566,6 +1566,11 @@ export function mountMeetings(host: Host) {
       tabs.select("library");
       library.showLibrary();
     },
+    /** Opens the table of jobs, where the downloads run, from a link such as the bell's. */
+    showDownloads(): void {
+      if (tabs.selected() !== "library") tabs.select("library");
+      jobs.open(status.root);
+    },
     showTasks(): void {
       tabs.select("library");
       library.showTasks();

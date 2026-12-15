@@ -480,6 +480,7 @@ export function mountProviders(host: ProvidersHost) {
     usePort.textContent = t("providerUsePort").replace("{port}", String(replacement ?? ""));
     usePort.dataset.port = String(replacement ?? "");
     quick.checked = server.quickStart;
+    quickSwitch.dataset.quickName = server.name;
     quickSwitch.dataset.quickStartHint = host.quickStartHint();
     headerInputs.dataset.selection = server.keyHeader;
     headerInputs.setAttribute("aria-label", t("providerKeyHeader"));
@@ -558,7 +559,7 @@ export function mountProviders(host: ProvidersHost) {
     const powerTip = tip({ class: "provider-power" }, power);
     const controls = pills({
       glyph: icon("power"), name: h("span", { id: nameId, "data-text": "providerPill" }, t("providerPill")),
-      status, timer, power: powerTip, quick: quickInput, hint: host.quickStartHint(),
+      status, timer, power: powerTip, quick: quickInput, hint: host.quickStartHint(), quickName: server.name,
     });
     const quickLabel = controls.quickRoot!;
     const { root, link } = card({
@@ -586,8 +587,9 @@ export function mountProviders(host: ProvidersHost) {
         quickInput.checked = current.quickStart;
         quickInput.disabled = Boolean(locked);
         quickLabel.classList.toggle("reason", Boolean(locked));
+        // Locked, the pill says why; else the frame writes what Quick start does for this provider.
+        quickLabel.dataset.quickName = current.name;
         if (locked) quickLabel.dataset.tip = locked;
-        else delete quickLabel.dataset.tip;
         power.setAttribute("aria-checked", String(current.on));
         power.setAttribute("aria-busy", String(pending.has(current.id)));
         power.disabled = Boolean(locked) || pending.has(current.id) || (reason !== undefined && !current.on);

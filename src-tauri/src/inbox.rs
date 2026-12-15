@@ -822,7 +822,7 @@ mod tests {
         let at = |percent: &str| NewEntry {
             live: true,
             params: [("percent".to_owned(), percent.to_owned())].into(),
-            ..routed(Kind::Info, "meetingsDownloadsLive", "meetings")
+            ..routed(Kind::Info, "meetingsDownloadsLive", "meetings:downloads")
         };
         assert!(inbox.set_live(at("5%"), true).unwrap());
         let id = inbox.list()[0].id.clone();

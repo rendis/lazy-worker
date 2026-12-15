@@ -22,7 +22,7 @@ type Options = {
   dismiss?: () => void;
 };
 
-type Entry = { shell: HTMLElement; escape?: () => boolean; dismiss: () => void };
+type Entry = { shell: HTMLElement; escape?: () => boolean; dismiss: () => void; trigger: () => HTMLElement | undefined };
 
 /** The open windows, the last one on top. */
 const stack: Entry[] = [];
@@ -81,7 +81,7 @@ function nearestFocusable(node: HTMLElement | null): HTMLElement | null {
 export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undefined, options: Options = {}): AppWindow {
   let trigger: HTMLElement | undefined;
   let findTrigger: (() => HTMLElement | null) | undefined;
-  const entry: Entry = { shell, escape: options.escape, dismiss: () => (options.dismiss ?? (() => api.close()))() };
+  const entry: Entry = { shell, escape: options.escape, dismiss: () => (options.dismiss ?? (() => api.close()))(), trigger: () => trigger };
   const api: AppWindow = {
     isOpen: () => shell.hasAttribute("data-open"),
     open(from?: HTMLElement, focus?: HTMLElement): void {
@@ -120,6 +120,16 @@ export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undef
 export function closeWindows(): void {
   for (const entry of [...stack].reverse()) entry.dismiss();
 }
+
+// A press on a control outside every window, such as one of the title bar that the dim does not cover, closes the window
+// on top first, so a window never stays over what that control opens. The control that opened it decides for itself.
+document.addEventListener("pointerdown", event => {
+  const top = stack[stack.length - 1];
+  const target = event.target instanceof Element ? event.target : null;
+  if (!top || !target || target.closest(".log-overlay") || !target.closest(FOCUSABLE)) return;
+  if (top.trigger()?.contains(target)) return;
+  top.dismiss();
+}, true);
 
 // Escape closes the window on top only. A control inside a window that uses Escape itself, such as an open list or a
 // field being renamed, stops the event first. This listener is added before any module mounts, so when it closes a
