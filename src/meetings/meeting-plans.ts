@@ -2,6 +2,7 @@ import type { MeetingEffort, MeetingModel, MeetingPlan, MeetingUsage } from "../
 import type { Message } from "../i18n/messages";
 import { fill, h, setAttribute, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
+import { setTip } from "../ui/ui";
 import { formatHourMinute, formatShortDay } from "../ui/time";
 
 /**
@@ -53,24 +54,18 @@ export function effortFor(model: MeetingModel | undefined, wanted: MeetingEffort
   return model.efforts.includes(suggested) ? suggested : model.efforts[0];
 }
 
-/** The name of a model in a menu, with what it costs after it. */
-export function modelLabel(model: MeetingModel, t: Translate, language: string): string {
-  const cost = costText(model, t, language);
-  return cost ? `${model.name} · ${cost}` : model.name;
-}
-
 type MeterPlan = { plan: MeetingPlan; name: string; usage: MeetingUsage | null; low: boolean };
 
 /**
- * The meters of the plans, in the heading of the library: for each signed-in plan, its name, how much of it is left as
- * a bar and a percent, which limit that is and when it renews. A meter turns amber under the limit of the person. A
- * press leads to the summaries settings. A plan shows once its service said how much is left. The longest text of a
- * meter is the plan name (14 characters) over "weekly limit · renews 28 sept".
+ * The meter of the plan that writes the summaries, in the heading of the library beside the pills: one small capsule
+ * with the plan, a bar of what is left, its percent and the day it renews. Its tip says the whole (which limit, when).
+ * It turns amber under the limit of the person, and a press leads to the summaries settings. It shows once the service
+ * said how much is left. Its longest text is "ChatGPT", "100%" and "· 28 sept".
  */
 export function mountPlanMeter(host: {
   translate: Translate;
   language(): string;
-  /** The signed-in plans, the one that writes the summaries first. */
+  /** The plan that writes the summaries, while it is signed in. */
   plans(): MeterPlan[];
   glyph(plan: MeetingPlan): HTMLElement;
   open(): void;
@@ -81,28 +76,30 @@ export function mountPlanMeter(host: {
 
   function meter(plan: MeetingPlan) {
     const name = h("span", { class: "meetings-meter-name" });
-    const detail = h("span", { class: "meetings-meter-detail" });
     const fillBar = h("span");
     const bar = h("span", { class: "meetings-meter-bar", "aria-hidden": "true" }, fillBar);
     const figure = h("span", { class: "meetings-meter-figure" });
+    const detail = h("span", { class: "meetings-meter-detail" });
     const button = h("button", { type: "button", class: "meetings-meter" },
-      h("span", { class: "meetings-meter-glyph", "aria-hidden": "true" }, host.glyph(plan)), h("span", { class: "meetings-meter-words" }, name, detail), bar, figure);
+      h("span", { class: "meetings-meter-glyph", "aria-hidden": "true" }, host.glyph(plan)), name, bar, figure, detail);
+    setTip(button, true);
     button.addEventListener("click", () => host.open());
     const draw = (now: MeterPlan | undefined) => {
       const usage = now?.usage;
       setHidden(button, !now || !usage);
       if (!now || !usage) return;
       setText(name, now.name);
-      const window = t(usage.window === "credits" ? "meetingsMeterCredits" : usage.window === "week" ? "meetingsMeterWeek" : "meetingsMeterSession");
-      const renews = usage.resetsAt && usage.resetsAt * 1000 > Date.now()
-        ? fill(t("meetingsUsageRenews"), { when: usage.resetsAt * 1000 - Date.now() < 24 * 3600 * 1000 ? formatHourMinute(usage.resetsAt, host.language()) : formatShortDay(usage.resetsAt, host.language()) })
-        : "";
-      setText(detail, usage.unlimited ? t("meetingsUsageUnlimited") : [window, renews].filter(Boolean).join(" · "));
+      const renews = usage.resetsAt && usage.resetsAt * 1000 > Date.now();
+      // Within a day the hour says it; after that, the day.
+      const when = !renews ? "" : usage.resetsAt! * 1000 - Date.now() < 24 * 3600 * 1000 ? formatHourMinute(usage.resetsAt!, host.language()) : formatShortDay(usage.resetsAt!, host.language());
       setText(figure, usage.unlimited ? "" : `${usage.left}%`);
+      setText(detail, usage.unlimited ? t("meetingsUsageUnlimited") : when ? `· ${when}` : "");
       setHidden(bar, usage.unlimited);
       fillBar.style.setProperty("--left", String(usage.left / 100));
       button.toggleAttribute("data-low", now.low);
-      setAttribute(button, "aria-label", `${now.name}: ${usageText(usage, t, host.language())}`);
+      const whole = `${now.name}: ${usageText(usage, t, host.language())}`;
+      setAttribute(button, "data-tip", whole);
+      setAttribute(button, "aria-label", whole);
     };
     return { button, draw };
   }
@@ -112,7 +109,6 @@ export function mountPlanMeter(host: {
     for (const entry of now) {
       if (!meters.has(entry.plan)) meters.set(entry.plan, meter(entry.plan));
     }
-    // The plan that writes the summaries comes first.
     const order = now.map(entry => meters.get(entry.plan)!.button);
     if (order.some((button, at) => root.children[at] !== button)) root.append(...order);
     for (const [plan, drawn] of meters) drawn.draw(now.find(entry => entry.plan === plan));

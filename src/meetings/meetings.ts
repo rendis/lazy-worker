@@ -9,9 +9,9 @@ import { messages, type Language, type Message } from "../i18n/messages";
 
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
-import { mountEnginePicker, planGlyph, remember, rememberedModels } from "./meetings-engine";
+import { mountEnginePicker, planGlyph, rememberedModels } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
-import { effortFor, isLow, modelLabel, mountPlanMeter, usageText } from "./meeting-plans";
+import { costText, isLow, mountPlanMeter, usageText } from "./meeting-plans";
 import { mountStatus, needs, setSlot, summariesChosen } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
@@ -403,57 +403,19 @@ export function mountMeetings(host: Host) {
     }).catch(() => {});
   }
 
-  /** A menu of a task row, as the Group by select of Tools draws it. Its options are set by `render` from what exists. */
-  function menu(label: Message, write: (value: string) => void) {
-    const control = h("select");
-    bind(control, label, "aria-label");
-    control.addEventListener("change", () => write(control.value));
-    const slot = h("span", { class: "group-by-control meetings-slot meetings-menu" }, control, icon("chevron-down"));
-    /** Sets the options when they changed, and the chosen one unless the person is using the menu. */
-    const show = (options: readonly (readonly [string, string])[], value: string) => {
-      if (control.options.length !== options.length || options.some(([id, text], at) => control.options[at]?.value !== id || control.options[at]?.textContent !== text)) {
-        control.replaceChildren(...options.map(([id, text]) => h("option", { value: id }, text)));
-      }
-      if (document.activeElement !== control) control.value = value;
-    };
-    return { slot, control, show };
-  }
-
-  /** The engine of one job in a row: its engine, model and effort as three menus, and what the app suggests with a way
-      back to it. The model list comes from the service of the engine, and the effort menu hides for a model that does not
-      reason. */
+  /** The engine of one job in a row: who does it now in words (engine, model with its cost, effort), Change, which opens
+      the window that chooses the three, and a way back to what the app suggests. The model list comes from the service
+      of the engine. */
   const efforts = [["low", "meetingsEffortLow"], ["medium", "meetingsEffortMedium"], ["high", "meetingsEffortHigh"]] as const;
   function task(role: MeetingRole, glyph: string, titleKey: Message, noteKey: Message) {
     const label = bind(h("span", { class: "setting-label" }), titleKey);
-    const note = h("span", { class: "setting-note" });
+    // What the job is, then who does it now: the engine, its model with what it costs, and the effort.
+    const now = h("span", { class: "meetings-task-now" });
+    const note = h("span", { class: "setting-note" }, bind(h("span"), noteKey), now);
     const set = (apply: (current: { engine: MeetingEngine; effort: MeetingEffort | null }) => { engine: MeetingEngine; effort: MeetingEffort | null }) =>
       change(current => ({ ...current, [role]: apply(current[role]) }));
-
-    const engineMenu = menu("meetingsEngineRow", value => pickEngine(value));
-    function pickEngine(value: string): void {
-      if (value === "local") return chooseEngine(role, { kind: "local" });
-      const at = value.indexOf(":");
-      const [kind, id] = [value.slice(0, at), value.slice(at + 1)];
-      if (kind === "plan") return chooseEngine(role, { kind: "plan", plan: id as MeetingPlan });
-      const model = rememberedModels()[id];
-      const server = servers.find(item => item.id === id);
-      if (model && server) return chooseEngine(role, { kind: "provider", server: id, model });
-      // A server never used here asks its model in its own window, and the menu keeps the engine it had.
-      if (server) picker.openServer(engineMenu.control, role, server);
-      for (const apply of renders) apply();
-    }
-    const modelMenu = menu("meetingsModel", id => {
-      const entry = listed.find(found => found.id === id);
-      const engine = settings[role].engine;
-      if (engine.kind === "provider") remember(engine.server, id);
-      set(current => {
-        const next: MeetingEngine = current.engine.kind === "provider" ? { ...current.engine, model: id }
-          : current.engine.kind === "plan" ? { kind: "plan", plan: current.engine.plan, ...(id ? { model: id } : {}) } : current.engine;
-        // A model that takes the effort of the profile keeps it; another gets the suggested one, or none when it does not reason.
-        return { engine: next, effort: effortFor(entry, current.effort, suggestedEffort(role, next)) };
-      });
-    });
-    const effortMenu = menu("meetingsEffort", value => set(current => ({ ...current, effort: value as MeetingEffort })));
+    // One window chooses the engine, the model and the effort of the job: a list has room for a whole name and its cost.
+    const choose: HTMLButtonElement = actionButton({ icon: "sliders-horizontal", label: bind(h("span"), "jobsChange"), onClick: () => picker.openModels(choose, undefined, role) });
     const resetIcon = iconButton({
       icon: "rotate-ccw", label: t("meetingsResetSuggested"),
       onClick: () => {
@@ -463,7 +425,7 @@ export function mountMeetings(host: Host) {
     });
     const { button: reset, root: resetTip } = resetIcon;
     track(() => reset.setAttribute("aria-label", t("meetingsResetSuggested")));
-    const controls = h("span", { class: "meetings-end meetings-task-controls" }, engineMenu.slot, modelMenu.slot, effortMenu.slot, resetTip);
+    const controls = h("span", { class: "meetings-end meetings-task-controls" }, choose, resetTip);
     const root = settingRow({ icon: glyph, label, note, class: "meetings-row meetings-task-row", control: controls });
 
     // The list of the engine in use, read from its service once for each engine.
@@ -503,21 +465,10 @@ export function mountMeetings(host: Host) {
 
     const render = () => {
       const saved = settings[role];
-      // The engines that exist, and the one in use even when it is gone, so the menu never shows another one in its place.
       const engineName = (engine: MeetingEngine) => engine.kind === "local" ? t("meetingsEngineLocal")
         : engine.kind === "plan" ? t(engine.plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0]
         : servers.find(server => server.id === engine.server)?.name ?? engine.server;
-      const keyOf = (engine: MeetingEngine) => engine.kind === "local" ? "local" : engine.kind === "plan" ? `plan:${engine.plan}` : `provider:${engine.server}`;
-      const options: [string, string][] = [];
-      for (const plan of ["chatgpt", "copilot"] as const) {
-        if (state?.plans[plan].signedIn) options.push([`plan:${plan}`, engineName({ kind: "plan", plan })]);
-      }
-      for (const server of servers) if (usable(server)) options.push([`provider:${server.id}`, server.name]);
-      options.push(["local", t("meetingsEngineLocal")]);
-      const inUse = keyOf(saved.engine);
-      if (!options.some(([id]) => id === inUse)) options.unshift([inUse, engineName(saved.engine)]);
-      engineMenu.show(options, inUse);
-      engineMenu.control.disabled = !enabled;
+      choose.disabled = !enabled;
 
       // A plan whose sign-in ended offers nothing: its model, effort and suggestion wait for a new sign-in.
       const signedOut = saved.engine.kind === "plan" && state?.plans[saved.engine.plan].signedIn === false;
@@ -543,39 +494,25 @@ export function mountMeetings(host: Host) {
           });
         }
       }
-      // A plan with no model of its own uses the suggested one of this job. A server needs a model, and shows the saved one.
-      const chosen = current();
-      const models: [string, string][] = [];
-      if (saved.engine.kind === "plan") {
-        const id = state?.suggested[role][saved.engine.plan] ?? "";
-        models.push(["", `${t("meetingsModelSuggested")} · ${listed.find(entry => entry.id === id)?.name ?? id}`]);
-      }
-      // A list that says what each model costs (Copilot) shows it beside the name.
-      for (const entry of listed) models.push([entry.id, modelLabel(entry, t, host.language())]);
-      if (chosen && !models.some(([id]) => id === chosen)) models.push([chosen, chosen]);
-      modelMenu.show(models, chosen ?? "");
-      modelMenu.control.disabled = !enabled || signedOut;
-      setSlot(modelMenu.slot, saved.engine.kind !== "local");
-
-      // A plan on its suggested model has none saved, so its effort is read for the suggested id.
-      const takes = takesOf(saved.engine.kind === "plan" && !chosen ? state?.suggested[role][saved.engine.plan] : chosen);
-      const levels: [string, string][] = efforts.filter(([value]) => takes.includes(value)).map(([value, word]) => [value, t(word)]);
-      if (!saved.effort) levels.unshift(["", t("meetingsEffort")]);
-      effortMenu.show(levels, saved.effort ?? "");
-      effortMenu.control.disabled = !enabled || signedOut;
-      setSlot(effortMenu.slot, takes.length > 0);
+      // A plan with no model of its own uses the suggested one of this job.
+      const id = current() || (saved.engine.kind === "plan" ? state?.suggested[role][saved.engine.plan] ?? "" : "");
+      const model = listed.find(entry => entry.id === id);
+      const words = [engineName(saved.engine)];
+      if (saved.engine.kind === "local") words.push(state?.models.local.name ?? "");
+      else words.push(model?.name ?? id, costText(model, t, host.language()));
+      if (saved.effort) words.push(fill(t("meetingsEffortWord"), { effort: t(efforts.find(([value]) => value === saved.effort)![1]).toLowerCase() }));
+      const why = unlisted ? fill(t("meetingsModelsUnlisted"), { reason: t(unlisted) }) : "";
+      setText(now, [words.filter(Boolean).join(" · "), why].filter(Boolean).join(" "));
 
       // The suggestion, and whether the profile is already it. A plan with no model saved uses the suggested one.
       const suggestedNow = suggestion();
-      const why = unlisted ? ` ${fill(t("meetingsModelsUnlisted"), { reason: t(unlisted) })}` : "";
-      setText(note, (suggestedNow ? `${t(noteKey)} ${suggestedNow.text}` : t(noteKey)) + why);
       const target = suggestedNow?.target.engine;
       const sameEngine = target !== undefined && (saved.engine.kind === "plan" && target.kind === "plan"
         ? saved.engine.plan === target.plan && (saved.engine.model ?? target.model) === target.model
         : JSON.stringify(target) === JSON.stringify(saved.engine));
       const same = suggestedNow !== undefined && sameEngine && suggestedNow.target.effort === saved.effort;
       reset.disabled = !enabled || signedOut || same || suggestedNow === undefined;
-      resetTip.setAttribute("data-tip", same || suggestedNow === undefined ? t("meetingsResetSuggestedDone") : t("meetingsResetSuggested"));
+      resetTip.setAttribute("data-tip", same || suggestedNow === undefined ? t("meetingsResetSuggestedDone") : `${t("meetingsResetSuggested")} · ${suggestedNow.text}`);
     };
     renders.push(render);
     return root;
@@ -906,6 +843,7 @@ export function mountMeetings(host: Host) {
     engine: role => settings[role].engine,
     choose: chooseEngine,
     profile: role => settings[role],
+    usable,
     useProfiles: (profiles: Record<MeetingRole, MeetingProfile>) => change(current => ({ ...current, ...profiles })),
     refreshUsage,
     state: () => state,
@@ -1308,16 +1246,15 @@ export function mountMeetings(host: Host) {
   // Detecting meetings and Quick start are the tool's own controls (`toolPills`), under the title of the library as
   // every tool's are under its title. The header itself sits in the title bar.
   const controls = header.querySelector<HTMLElement>(".tool-pills")!;
-  // Beside them, how much is left of each signed-in plan: what the person pays with stays in sight.
+  // Beside them, how much is left of the plan that writes the summaries: what the person pays with stays in sight.
   const meter = mountPlanMeter({
     translate: t, language: host.language,
     plans: () => {
       const engine = settings.summary.engine;
       const writes = engine.kind === "plan" ? engine.plan : undefined;
-      return (["chatgpt", "copilot"] as const)
-        .filter(plan => state?.plans[plan].signedIn)
-        .sort((a, b) => Number(b === writes) - Number(a === writes))
-        .map(plan => ({ plan, name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0], usage: state!.plans[plan].usage, low: isLow(state!.plans[plan].usage, settings.planLimit) }));
+      if (!writes || !state?.plans[writes].signedIn) return [];
+      const usage = state.plans[writes].usage;
+      return [{ plan: writes, name: t(writes === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0], usage, low: isLow(usage, settings.planLimit) }];
     },
     glyph: plan => anyIcon(planGlyph[plan]),
     open: () => api.showSummaries(),

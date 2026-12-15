@@ -9,7 +9,7 @@ import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
 import { actionButton, chip as chipOf, copyButton, segments, settingRow, textField } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { setHidden } from "../ui/motion";
-import { effortFor, modelLabel, usageText } from "./meeting-plans";
+import { costText, effortFor, usageText } from "./meeting-plans";
 
 /**
  * The window that adds an AI engine (mockups 13 to 15): the catalog of Proxy with the plans that sign in inside the app,
@@ -35,6 +35,8 @@ export type EnginePickerHost = {
   choose(role: MeetingRole, engine: MeetingEngine): void;
   /** The saved engine and effort of a job. */
   profile(role: MeetingRole): MeetingProfile;
+  /** Whether a provider server can answer: it has its key, or needs none. */
+  usable(server: ProviderServerState): boolean;
   /** Saves the engine and the effort of both jobs at once. */
   useProfiles(profiles: Record<MeetingRole, MeetingProfile>): void;
   /** Asks the plans how much of each is left; the state follows. */
@@ -48,12 +50,11 @@ export type EnginePickerHost = {
 };
 
 type View = "add" | "form" | "plan" | "models";
-/** What the model view holds: the list of the plan, and the model and effort chosen for each job. */
+/** What the model view holds: the job that shows, the engine, model and effort chosen for each job, and the list of each engine once read. */
 type Models = {
-  plan: MeetingPlan;
-  list?: MeetingModel[];
-  error?: Message;
-  chosen: Record<MeetingRole, { model: string; effort: MeetingEffort | null }>;
+  role: MeetingRole;
+  chosen: Record<MeetingRole, MeetingProfile>;
+  lists: Map<string, { list?: MeetingModel[]; error?: Message }>;
   apply?: () => void;
 };
 type Checked = { ok: boolean; models: string[]; error: Message | null; seconds: number };
@@ -213,115 +214,204 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   const planName = (plan: MeetingPlan) => t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
   const roles = ["summary", "format"] as const;
+  const keyOf = (engine: MeetingEngine) => (engine.kind === "local" ? "local" : engine.kind === "plan" ? `plan:${engine.plan}` : `provider:${engine.server}`);
+  const sourceOf = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
+  const engineName = (engine: MeetingEngine) => (engine.kind === "local" ? t("meetingsEngineLocal") : engine.kind === "plan" ? planName(engine.plan)
+    : host.servers().find(server => server.id === engine.server)?.name ?? engine.server);
+  const modelOf = (engine: MeetingEngine) => (engine.kind === "local" ? "" : engine.model ?? "");
+  const suggestedEffort = (role: MeetingRole, engine: MeetingEngine): MeetingEffort => (engine.kind === "plan" ? host.state()?.suggested.effort[role][engine.plan] ?? "low" : "low");
+  /** The model that the app suggests for a job on an engine: the cheapest of a list with costs for the live text, a light job; else the one of the plan. */
+  const suggestedModel = (role: MeetingRole, engine: MeetingEngine, list: MeetingModel[]) => (engine.kind !== "plan" ? undefined
+    : role === "format" && list[0]?.cost ? list[0].id : host.state()?.suggested[role][engine.plan]);
 
-  /** Opens the list of a plan. What each job uses now is chosen; a job on another engine gets the suggestion. */
-  function openModels(plan: MeetingPlan): void {
-    const current = { plan, chosen: { summary: { model: "", effort: null }, format: { model: "", effort: null } } } as Models;
+  /**
+   * Opens the model and effort of the two jobs, on the one that `role` names. With a plan, as after its sign-in, both
+   * jobs move to that plan; a job that was on it keeps its model.
+   */
+  function openModels(role: MeetingRole, plan?: MeetingPlan): void {
+    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map() };
+    if (plan) {
+      for (const job of roles) {
+        const engine = current.chosen[job].engine;
+        if (engine.kind !== "plan" || engine.plan !== plan) current.chosen[job] = { engine: { kind: "plan", plan }, effort: null };
+      }
+    }
     models = current;
     host.refreshUsage();
+    for (const job of roles) load(current, current.chosen[job].engine);
     showModels();
-    desktop.listMeetingModels({ plan }).then(list => {
-      if (models !== current) return;
-      current.list = list;
-      const suggested = host.state()?.suggested;
-      for (const role of roles) {
-        const saved = host.profile(role);
-        const mine = saved.engine.kind === "plan" && saved.engine.plan === plan ? saved : undefined;
-        const wanted = suggested?.[role][plan] ?? "";
-        // A list with costs comes the cheapest first, and the live text is a light job: it takes the cheapest.
-        const light = role === "format" && list[0]?.cost ? list[0].id : undefined;
-        const id = (mine && mine.engine.kind === "plan" ? mine.engine.model : undefined) ?? light ?? wanted;
-        const model = list.find(entry => entry.id === id) ?? list.find(entry => entry.id === wanted) ?? list[0];
-        current.chosen[role] = { model: model.id, effort: effortFor(model, mine?.effort ?? null, suggested?.effort[role][plan] ?? "low") };
-      }
-      if (view === "models") showModels();
+  }
+
+  /** Reads the list of an engine once, then gives each job on it a model of that list. */
+  function load(current: Models, engine: MeetingEngine): void {
+    const from = sourceOf(engine);
+    const key = keyOf(engine);
+    if (!from || current.lists.has(key)) return settle(current);
+    current.lists.set(key, {});
+    desktop.listMeetingModels(from).then(list => {
+      current.lists.set(key, { list });
+      settle(current);
+      if (models === current && view === "models") showModels();
     }, (error: unknown) => {
-      if (models !== current) return;
-      current.error = typeof error === "string" ? errorKey(error, "meetingsEngineFailed") : "meetingsEngineFailed";
+      current.lists.set(key, { error: typeof error === "string" ? errorKey(error, "meetingsEngineFailed") : "meetingsEngineFailed" });
       if (error === "meetingsEngineSignedOut") void host.refresh().catch(() => {});
-      if (view === "models") showModels();
+      if (models === current && view === "models") showModels();
     });
   }
 
+  /** A job with no model, or with one that its engine does not list, takes the suggested one, else the first; its effort follows the model. */
+  function settle(current: Models): void {
+    for (const job of roles) {
+      const chosen = current.chosen[job];
+      const engine = chosen.engine;
+      const list = current.lists.get(keyOf(engine))?.list;
+      if (engine.kind === "local" || !list?.length) continue;
+      const wanted = modelOf(engine) || (engine.kind === "provider" ? rememberedModels()[engine.server] : undefined);
+      // A model that the person typed for a server stays, even when the list does not hold it.
+      if (engine.kind === "provider" && engine.model) continue;
+      const model = list.find(entry => entry.id === wanted) ?? list.find(entry => entry.id === suggestedModel(job, engine, list)) ?? list[0];
+      current.chosen[job] = { engine: { ...engine, model: model.id }, effort: effortFor(model, chosen.effort, suggestedEffort(job, engine)) };
+    }
+  }
+
+  /** Whether a job can be saved as chosen: a server needs its model. */
+  const ready = (profile: MeetingProfile) => profile.engine.kind !== "provider" || Boolean(profile.engine.model);
+
   function saveModels(): void {
     const current = models;
-    if (!current?.list) return;
-    const profile = (role: MeetingRole): MeetingProfile => ({ engine: { kind: "plan", plan: current.plan, model: current.chosen[role].model }, effort: current.chosen[role].effort });
-    host.useProfiles({ summary: profile("summary"), format: profile("format") });
+    if (!current) return;
+    const next = { summary: host.profile("summary"), format: host.profile("format") };
+    for (const job of roles) {
+      const chosen = current.chosen[job];
+      if (!ready(chosen)) continue;
+      if (chosen.engine.kind === "provider") remember(chosen.engine.server, chosen.engine.model);
+      next[job] = chosen;
+    }
+    host.useProfiles(next);
     dialog.close();
   }
 
   const effortWords = [["low", "meetingsEffortLow"], ["medium", "meetingsEffortMedium"], ["high", "meetingsEffortHigh"]] as const;
 
+  /** Draws the view again and puts the focus back on the control that changed it. */
+  function redraw(focus: string): void {
+    showModels();
+    body.querySelector<HTMLElement>(`[data-models-focus="${focus}"]`)?.focus();
+  }
+
   function showModels(): void {
     const current = models;
     if (!current) return show("add");
     view = "models";
-    heading(fill(t("meetingsModelsTitle"), { plan: planName(current.plan) }));
-    const usage = h("p", { class: "setting-note meetings-plan-state meetings-plan-usage" }, icon("gauge"), h("span"));
-    const parts: HTMLElement[] = [h("p", { class: "setting-note meetings-engine-about" }, t("meetingsModelsNote")), usage];
-    const applies: (() => void)[] = [() => {
-      const words = usageText(host.state()?.plans[current.plan].usage, t, host.language());
-      setText(usage.lastElementChild as HTMLElement, words);
-      setHidden(usage, !words);
-    }];
-    if (!current.list) {
-      parts.push(current.error
-        ? h("p", { class: "setting-note meetings-plan-state", "data-tone": "bad", role: "status" }, icon("circle-alert"), h("span", {}, t(current.error)))
+    heading(t("meetingsModelChange"));
+    const role = current.role;
+    const chosen = current.chosen[role];
+    const engine = chosen.engine;
+
+    // The job: both choose the same way, one at a time.
+    const jobs = segments({ name: "job", fit: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, label: t(job === "summary" ? "meetingsModelsSummary" : "meetingsModelsFormat") })) });
+    [...jobs.querySelectorAll("button")].forEach((button, at) => {
+      button.setAttribute("aria-pressed", String(roles[at] === role));
+      button.setAttribute("data-models-focus", `job:${roles[at]}`);
+      button.addEventListener("click", () => {
+        current.role = roles[at];
+        redraw(`job:${roles[at]}`);
+      });
+    });
+
+    // Who does it: the plans that are signed in, the providers that can answer, and this device.
+    const engines: MeetingEngine[] = [];
+    for (const plan of ["chatgpt", "copilot"] as const) if (host.state()?.plans[plan].signedIn) engines.push({ kind: "plan", plan });
+    for (const server of host.servers()) if (host.usable(server)) engines.push({ kind: "provider", server: server.id, model: "" });
+    engines.push({ kind: "local" });
+    if (!engines.some(entry => keyOf(entry) === keyOf(engine))) engines.unshift(engine);
+    const who = h("select", { "aria-label": t("meetingsEngineRow"), "data-models-focus": "who" }, ...engines.map(entry => h("option", { value: keyOf(entry) }, engineName(entry))));
+    who.value = keyOf(engine);
+    who.addEventListener("change", () => {
+      const next = engines.find(entry => keyOf(entry) === who.value)!;
+      current.chosen[role] = { engine: next, effort: null };
+      load(current, next);
+      redraw("who");
+    });
+    const usage = h("span", { class: "setting-note" });
+    const whoRow = settingRow({ icon: "cpu", label: h("span", {}, t("meetingsEngineRow")), note: usage, class: "meetings-form-row meetings-models-select", control: h("span", { class: "group-by-control" }, who, icon("chevron-down")) });
+    const parts: HTMLElement[] = [jobs, whoRow];
+    current.apply = () => {
+      const now = current.chosen[current.role].engine;
+      setText(usage, now.kind === "plan" ? usageText(host.state()?.plans[now.plan].usage, t, host.language()) : "");
+    };
+
+    const listed = current.lists.get(keyOf(engine));
+    if (engine.kind === "local") {
+      parts.push(h("p", { class: "setting-note meetings-plan-state", role: "status" }, icon("laptop"), h("span", {}, fill(t("meetingsModelsLocal"), { model: host.state()?.models.local.name ?? "" }))));
+    } else if (!listed?.list) {
+      parts.push(listed?.error
+        ? h("p", { class: "setting-note meetings-plan-state", "data-tone": "bad", role: "status" }, icon("circle-alert"), h("span", {}, t(listed.error)))
         : h("p", { class: "setting-note meetings-plan-state", "data-waiting": "", role: "status" }, icon("loader-circle"), h("span", {}, t("meetingsModelsLoading"))));
-      if (current.error) {
-        parts.push(h("div", { class: "meetings-form-actions" }, actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), tone: "primary", onClick: () => openModels(current.plan) })));
+      if (listed?.error) {
+        parts.push(h("div", { class: "meetings-form-actions" }, actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), onClick: () => {
+          current.lists.delete(keyOf(engine));
+          load(current, engine);
+          showModels();
+        } })));
       }
     } else {
-      const list = current.list;
-      const suggested = host.state()?.suggested;
-      const priced = list.some(entry => entry.cost);
-      if (priced) parts.push(h("p", { class: "setting-note meetings-engine-about" }, t("meetingsModelsCostNote")));
-      for (const role of roles) {
-        const chosen = current.chosen[role];
-        const titleId = `meetings-models-${role}`;
-        const title = h("h3", { class: "section-label meetings-group-head", id: titleId }, h("span", {}, t(role === "summary" ? "meetingsModelsSummary" : "meetingsModelsFormat")));
-        // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
-        const group = segments({ name: "effort", fit: true, class: "meetings-choice meetings-models-effort", label: t("meetingsEffort"), choices: effortWords.map(([value, word]) => ({ value, label: t(word) })) });
-        const levels = [...group.querySelectorAll("button")];
-        const none = h("span", { class: "setting-note" });
-        levels.forEach((button, at) => button.addEventListener("click", () => {
-          chosen.effort = effortWords[at][0];
-          applyModels();
-        }));
-        const effortRow = settingRow({ icon: "brain", label: h("span", {}, t("meetingsEffort")), note: none, class: "meetings-form-row", control: group });
-        const pick = (id: string) => {
-          const model = list.find(entry => entry.id === id);
-          chosen.model = id;
-          chosen.effort = effortFor(model, chosen.effort, suggested?.effort[role][current.plan] ?? "low");
-          applyModels();
-        };
-        // Both jobs choose the same way: one menu of the plan's models, each with what it costs, the suggested one marked.
-        const select = h("select", { "aria-labelledby": titleId }, ...list.map(model => h("option", { value: model.id },
-          [modelLabel(model, t, host.language()), role === "summary" && model.id === suggested?.summary[current.plan] ? t("meetingsModelSuggested") : ""].filter(Boolean).join(" · "))));
-        select.addEventListener("change", () => pick(select.value));
-        const control = settingRow({
-          icon: "box", label: h("span", {}, t("meetingsModel")), note: t(role === "summary" ? "meetingsSummaryEngineNote" : "meetingsFormatNote"),
-          class: "meetings-form-row meetings-models-select", control: h("span", { class: "group-by-control" }, select, icon("chevron-down")),
+      const list = listed.list;
+      const picked = modelOf(engine);
+      const suggested = suggestedModel(role, engine, list);
+      // One list of the engine's models: the whole name, what it costs at the end, the suggested one marked.
+      const rows = list.map(model => {
+        const cost = costText(model, t, host.language());
+        const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "data-models-focus": `model:${model.id}` },
+          h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
+          h("span", { class: "meetings-model-name" }, model.name),
+          model.id === suggested ? h("span", { class: "meetings-model-mark" }, t("meetingsModelSuggested")) : undefined,
+          cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined);
+        row.addEventListener("click", () => {
+          current.chosen[role] = { engine: { ...engine, model: model.id }, effort: effortFor(model, chosen.effort, suggestedEffort(role, engine)) };
+          redraw(`model:${model.id}`);
         });
-        const mark = () => { if (document.activeElement !== select) select.value = chosen.model; };
-        parts.push(title, control, effortRow);
-        applies.push(() => {
-          mark();
-          const takes = list.find(entry => entry.id === chosen.model)?.efforts ?? [];
-          levels.forEach((button, at) => {
-            const value = effortWords[at][0];
-            button.setAttribute("aria-pressed", String(chosen.effort === value));
-            button.disabled = !takes.includes(value);
-          });
-          setText(none, takes.length ? "" : t("meetingsEffortNone"));
+        return { model, row };
+      });
+      const none = h("p", { class: "setting-note meetings-model-none", hidden: "" }, t("meetingsModelsNone"));
+      const box = h("div", { class: "meetings-model-list", role: "listbox", "aria-label": t("meetingsModel") }, ...rows.map(entry => entry.row), none);
+      // A long list is searched: the rows that do not match fold away, and the list keeps its place.
+      if (list.length > 6) {
+        const search = textField({ class: "meetings-model-search", attributes: { type: "search", placeholder: t("meetingsModelsSearch"), "aria-label": t("meetingsModelsSearch") } }) as HTMLInputElement;
+        search.addEventListener("input", () => {
+          const words = search.value.trim().toLowerCase();
+          let shown = 0;
+          for (const { model, row } of rows) {
+            const match = !words || model.name.toLowerCase().includes(words) || model.id.toLowerCase().includes(words);
+            setHidden(row, !match);
+            if (match) shown += 1;
+          }
+          setHidden(none, shown > 0);
         });
+        parts.push(search);
       }
-      const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), onClick: saveModels });
-      parts.push(h("div", { class: "meetings-form-actions meetings-models-foot" }, use));
+      parts.push(box);
+
+      // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
+      const takes = list.find(entry => entry.id === picked)?.efforts ?? [];
+      const group = segments({ name: "effort", fit: true, class: "meetings-choice meetings-models-effort", label: t("meetingsEffort"), choices: effortWords.map(([value, word]) => ({ value, label: t(word) })) });
+      [...group.querySelectorAll("button")].forEach((button, at) => {
+        const value = effortWords[at][0];
+        button.setAttribute("aria-pressed", String(chosen.effort === value));
+        button.setAttribute("data-models-focus", `effort:${value}`);
+        button.disabled = !takes.includes(value);
+        button.addEventListener("click", () => {
+          current.chosen[role] = { ...chosen, effort: value };
+          redraw(`effort:${value}`);
+        });
+      });
+      parts.push(settingRow({ icon: "brain", label: h("span", {}, t("meetingsEffort")), note: takes.length ? undefined : t("meetingsEffortNone"), class: "meetings-form-row", control: group }));
     }
-    current.apply = () => { for (const apply of applies) apply(); };
+    const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), onClick: saveModels });
+    parts.push(h("div", { class: "meetings-form-actions meetings-models-foot" }, use));
     body.replaceChildren(...parts);
+    // The chosen model shows without a scroll of the person.
+    body.querySelector<HTMLElement>('.meetings-model[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     applyModels();
     host.refreshIcons();
   }
@@ -571,7 +661,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
           const plan = signing;
           signing = undefined;
           fromCatalog = false;
-          openModels(plan);
+          openModels("summary", plan);
           return;
         }
         if (view === "plan") show(view);
@@ -622,9 +712,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     openSignIn(from: HTMLElement, plan: MeetingPlan): void {
       openWith(from, undefined, () => startSignIn(plan));
     },
-    /** The model and effort of a plan that is signed in, for both jobs. */
-    openModels(from: HTMLElement, plan: MeetingPlan): void {
-      openWith(from, undefined, () => openModels(plan));
+    /** The model and effort of the two jobs, on the one that `role` names. With a plan, both jobs move to it. */
+    openModels(from: HTMLElement, plan?: MeetingPlan, role: MeetingRole = "summary"): void {
+      openWith(from, undefined, () => openModels(role, plan));
     },
     /** The model of a server that Proxy lists: its form asks for the model, and the job gets the engine when it is saved. */
     openServer(from: HTMLElement, forRole: MeetingRole, server: ProviderServerState): void {
