@@ -343,7 +343,7 @@ export function mountMeetings(host: Host) {
     return h("span", { class: "meetings-state-mark meetings-slot", "data-on": String(on) }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), bind(h("span"), key));
   }
 
-  /** The plans that sign in inside the app: connected with a way out, or a way in. Copilot says it is not available yet. */
+  /** The plans that sign in inside the app: connected with a way out, or a way in. */
   function planRow(plan: MeetingPlan) {
     const row = engineRow(anyIcon(planGlyph[plan]), plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot", "meetingsEnginesPlanNote");
     const connected = stateMark(true, "meetingsPlanConnected");
@@ -358,12 +358,9 @@ export function mountMeetings(host: Host) {
     row.end.append(connected, signOutTip, disconnected, signInSlot);
     renders.push(() => {
       const known = state?.plans[plan];
-      const setup = Boolean(known?.needsSetup) && !known?.signedIn;
       const on = Boolean(known?.signedIn);
       const uses = (engine: MeetingEngine) => engine.kind === "plan" && engine.plan === plan;
       const used = uses(settings.format.engine) || uses(settings.summary.engine);
-      // A plan that this build cannot sign in to (its app is not registered yet) is not offered at all.
-      setHidden(row.root, setup);
       setSlot(connected, on);
       setSlot(signOutTip, on);
       setSlot(disconnected, !on);

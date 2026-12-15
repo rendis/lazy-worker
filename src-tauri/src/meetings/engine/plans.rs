@@ -8,12 +8,11 @@
 //!   renews with the refresh token (`grant_type=refresh_token`). The account id is in the token's
 //!   `https://api.openai.com/auth` claim.
 //! - Copilot, GitHub's device flow (https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps):
-//!   `POST {github}/login/device/code`, then `POST {github}/login/oauth/access_token` until the person finishes. It uses Lazy
-//!   Worker's own GitHub App (`COPILOT_CLIENT_ID`), because "Copilot Requests" is a permission of GitHub Apps
-//!   (docs.litellm.ai/docs/providers/github_copilot); while that is empty the plan shows "needs setup". The user token of a
-//!   GitHub App ends after 8 hours and comes with a refresh token that works once
-//!   (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens):
-//!   it is renewed before it ends, with the client id only (no secret after a device flow), and the new refresh token is saved
+//!   `POST {github}/login/device/code`, then `POST {github}/login/oauth/access_token` until the person finishes. It uses the
+//!   client that LiteLLM uses by default (`COPILOT_CLIENT_ID`, its `DEFAULT_GITHUB_CLIENT_ID`, read 2026-12-15), so nobody
+//!   registers an app, and the token goes to the Copilot API as it is. A token that comes with an end and a refresh token
+//!   (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
+//!   is renewed before it ends, with the client id only (no secret after a device flow), and the new refresh token is saved
 //!   at once.
 //!
 //! The tokens are in the login Keychain (`SecretStore`, service `SERVICE`), and in memory while the app runs. They never go to
@@ -43,13 +42,11 @@ use zeroize::Zeroize;
 pub const SERVICE: &str = "com.rendis.lazyworker.meetings-plan";
 /// The public client of the Codex sign-in, as LiteLLM's ChatGPT provider uses it (`litellm/llms/chatgpt/common_utils.py`).
 pub const CHATGPT_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-/// Lazy Worker's own GitHub App (not an OAuth App): "Enable Device Flow" on, organization permission "Copilot Requests" set to
-/// read-only, "Expire user authorization tokens" left on, and no callback URL or webhook needed.
-/// TODO(owner): register the GitHub App, and put its client id here. Empty means "needs setup" in the picker. An organization
-/// owner approves the permission on the app's installation.
-pub const COPILOT_CLIENT_ID: &str = "";
+/// The public client of the Copilot sign-in, as LiteLLM's Copilot provider uses it by default
+/// (`DEFAULT_GITHUB_CLIENT_ID` in `litellm/llms/github_copilot/common_utils.py`). Copilot serves its tokens as the
+/// integration `chat::COPILOT_INTEGRATION`; another client needs another integration there.
+pub const COPILOT_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
 
-pub const NEEDS_SETUP: Code = "meetingsPlanNeedsSetup";
 pub const DENIED: Code = "meetingsPlanDenied";
 pub const EXPIRED: Code = "meetingsPlanExpired";
 pub const SIGN_IN_FAILED: Code = "meetingsPlanFailed";
@@ -151,8 +148,6 @@ impl Token {
 #[serde(rename_all = "camelCase")]
 pub struct PlanState {
     pub signed_in: bool,
-    /// The plan cannot sign in until the owner registers Lazy Worker's GitHub App.
-    pub needs_setup: bool,
 }
 
 /// The sign-in that waits for the person, as the picker shows it.
@@ -232,10 +227,6 @@ impl Plans {
         SecretName { service: SERVICE, account: account(plan) }
     }
 
-    fn needs_setup(&self, plan: Plan) -> bool {
-        plan == Plan::Copilot && self.endpoints.copilot_client_id.is_empty()
-    }
-
     /// The saved sign-in, from memory or the Keychain.
     fn load(&self, plan: Plan) -> Option<Stored> {
         let mut inner = self.inner.lock().unwrap();
@@ -269,7 +260,7 @@ impl Plans {
     }
 
     pub fn state(&self) -> PlansState {
-        let state = |plan| PlanState { signed_in: self.load(plan).is_some(), needs_setup: self.needs_setup(plan) };
+        let state = |plan| PlanState { signed_in: self.load(plan).is_some() };
         let flow = self.inner.lock().unwrap().flow.as_ref().map(|flow| FlowView {
             plan: flow.plan,
             user_code: flow.user_code.clone(),
@@ -355,9 +346,6 @@ impl Plans {
     /// Starts the sign-in of a plan. The call returns the code that the person types; a thread waits for them to finish. A
     /// new start replaces the one that waits.
     pub fn start(self: &Arc<Self>, plan: Plan) -> Result<FlowView, Code> {
-        if self.needs_setup(plan) {
-            return Err(NEEDS_SETUP);
-        }
         self.nudge.store(false, Ordering::Relaxed);
         let client = upstream_client(None, CALL).map_err(|_| FAILED)?;
         let (code, wait) = match plan {

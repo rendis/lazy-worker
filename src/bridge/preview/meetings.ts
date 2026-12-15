@@ -27,7 +27,7 @@ type Sample = {
 let previewRecording: Sample | undefined;
 const elapsed = (recording: Sample) => (recording.pausedAt ?? Date.now()) - recording.startedAt;
 let nextMeeting = 32768;
-/** The plans of a sample device: ChatGPT signs in four seconds after the code shows, and Copilot needs the app that is not registered. */
+/** The plans of a sample device: a plan signs in four seconds after its code shows. */
 const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: false };
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 /**
@@ -103,7 +103,7 @@ function previewPlanState(): MeetingsPlans {
   const flow: MeetingPlanFlow | null = previewFlow
     ? { plan: previewFlow.plan, userCode: previewFlow.plan === "chatgpt" ? "ABCD-1234" : "WXYZ-5678", url: previewFlow.plan === "chatgpt" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device", failed: null, secondsLeft: 900 }
     : null;
-  return { chatgpt: { signedIn: previewPlans.chatgpt, needsSetup: false }, copilot: { signedIn: false, needsSetup: true }, flow };
+  return { chatgpt: { signedIn: previewPlans.chatgpt }, copilot: { signedIn: previewPlans.copilot }, flow };
 }
 
 export async function saveMeetingsSettings(settings: MeetingsSettings): Promise<void> {
@@ -274,7 +274,6 @@ export async function listMeetingModels(): Promise<MeetingModel[]> {
 
 export async function startMeetingPlanSignIn(plan: MeetingPlan): Promise<MeetingPlanFlow> {
   previewGate("startMeetingPlanSignIn");
-  if (plan === "copilot") throw "meetingsPlanNeedsSetup";
   previewFlow = { plan, startedAt: Date.now() };
   return previewPlanState().flow!;
 }

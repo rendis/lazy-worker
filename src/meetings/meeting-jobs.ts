@@ -475,7 +475,7 @@ function mountPicker(host: Host) {
     }];
     for (const plan of Object.keys(state.plans) as MeetingPlan[]) {
       const mine = state.plans[plan];
-      if (!mine || (mine.needsSetup && !mine.signedIn)) continue;
+      if (!mine) continue;
       const on = engine.kind === "plan" && engine.plan === plan;
       options.push({
         id: plan, group: "jobsGroupAccount", glyph: planGlyph[plan], name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0],

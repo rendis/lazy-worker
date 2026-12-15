@@ -125,12 +125,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
     fromCatalog = true;
     heading(t("meetingsEngineAdd"));
     const planChip = (plan: MeetingPlan) => {
-      const state = host.state()?.plans[plan];
-      const chip = chipOf({
+      return chipOf({
         icon: anyIcon(planGlyph[plan]), label: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0],
         trailing: "log-in", class: "meetings-plan-chip", onClick: () => startSignIn(plan),
       });
-      return state?.needsSetup && !state.signedIn ? [] : [chip];
     };
     // The catalog of Proxy: the plans of one provider share a chip that opens the first of them.
     const seen = new Set<string>();
@@ -145,7 +143,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     body.replaceChildren(
       h("p", { class: "setting-note meetings-engine-about" }, t("meetingsEngineAddNote")),
       h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("meetingsEnginePlans"))),
-      h("div", { class: "provider-templates" }, ...planChip("chatgpt"), ...planChip("copilot")),
+      h("div", { class: "provider-templates" }, planChip("chatgpt"), planChip("copilot")),
       h("div", { class: "provider-templates meetings-catalog" }, ...chips),
     );
     host.refreshIcons();
