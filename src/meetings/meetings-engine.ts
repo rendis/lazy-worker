@@ -6,10 +6,10 @@ import { anyIcon } from "../ui/cards";
 import { fill, h, icon, setText } from "../ui/dom";
 import type { Language, Message } from "../i18n/messages";
 import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
-import { actionButton, chip as chipOf, copyButton, segments, settingRow, textField } from "../ui/ui";
+import { actionButton, chip as chipOf, copyButton, iconButton, segments, settingRow, textField } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { setHidden } from "../ui/motion";
-import { costText, effortFor, effortMark, usageText } from "./meeting-plans";
+import { costText, costWeight, effortFor, effortMark, tokenPrices, usageText } from "./meeting-plans";
 
 /**
  * The window that adds an AI engine (mockups 13 to 15): the catalog of Proxy with the plans that sign in inside the app,
@@ -55,6 +55,8 @@ type Models = {
   role: MeetingRole;
   chosen: Record<MeetingRole, MeetingProfile>;
   lists: Map<string, { list?: MeetingModel[]; error?: Message }>;
+  /** The dearest first; the list of the service comes the cheapest first. */
+  dearFirst: boolean;
   apply?: () => void;
 };
 type Checked = { ok: boolean; models: string[]; error: Message | null; seconds: number };
@@ -229,7 +231,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
    * jobs move to that plan; a job that was on it keeps its model.
    */
   function openModels(role: MeetingRole, plan?: MeetingPlan): void {
-    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map() };
+    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false };
     if (plan) {
       for (const job of roles) {
         const engine = current.chosen[job].engine;
@@ -348,13 +350,23 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const picked = modelOf(engine);
     const suggested = list ? suggestedModel(role, engine, list) : undefined;
     // One list of the engine's models: the whole name, what it costs at the end, the suggested one marked.
-    const rows = (list ?? []).map(model => {
-      const cost = costText(model, t, host.language());
-      const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "data-models-focus": `model:${model.id}` },
+    // A list billed by tokens shows two numbers in two columns, named once at the top of the box, in place of a sentence
+    // in every row. The person orders it by cost; a model with no cost stays last.
+    const priced = (list ?? []).some(model => costWeight(model) !== undefined);
+    const byTokens = (list ?? []).some(model => tokenPrices(model, host.language()));
+    const ordered = [...(list ?? [])];
+    if (priced && current.dearFirst) {
+      ordered.sort((a, b) => (costWeight(b) ?? -1) - (costWeight(a) ?? -1));
+    }
+    const rows = ordered.map(model => {
+      const prices = byTokens ? tokenPrices(model, host.language()) : undefined;
+      const cost = byTokens ? "" : costText(model, t, host.language());
+      const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "data-models-focus": `model:${model.id}`, "data-prices": byTokens ? "" : undefined },
         h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
         h("span", { class: "meetings-model-name" }, model.name),
         model.id === suggested ? h("span", { class: "meetings-model-mark" }, t("meetingsModelSuggested")) : undefined,
-        cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined);
+        cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined,
+        prices ? h("span", { class: "meetings-model-price", "aria-label": costText(model, t, host.language()) }, h("span", {}, prices.input), h("span", {}, prices.output)) : undefined);
       row.addEventListener("click", () => {
         current.chosen[role] = { engine: { ...engine, model: model.id } as MeetingEngine, effort: effortFor(model, chosen.effort, suggestedEffort(role, engine)) };
         redraw(`model:${model.id}`);
@@ -373,7 +385,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
             showModels();
           } }))
         : h("p", { class: "setting-note meetings-model-wait", "data-waiting": "", role: "status" }, icon("loader-circle"), h("span", {}, t("meetingsModelsLoading")));
-    const box = h("div", { class: "meetings-model-list", role: "listbox", "aria-label": t("meetingsModel"), "aria-busy": String(!list && engine.kind !== "local") }, ...rows.map(entry => entry.row), none, status);
+    const box = h("div", { class: "meetings-model-list", role: "listbox", "aria-label": t("meetingsModel"), "aria-busy": String(!list && engine.kind !== "local") },
+      byTokens ? h("div", { class: "meetings-model-head", "aria-hidden": "true" }, h("span", {}, t("meetingsCostUnit")), h("span", {}, t("meetingsCostIn")), h("span", {}, t("meetingsCostOut"))) : undefined,
+      ...rows.map(entry => entry.row), none, status);
     const search = textField({ class: "meetings-model-search", attributes: { type: "search", placeholder: t("meetingsModelsSearch"), "aria-label": t("meetingsModelsSearch") } }) as HTMLInputElement;
     search.disabled = !list;
     // The rows that do not match fold away, and the list keeps its place.
@@ -387,7 +401,18 @@ export function mountEnginePicker(host: EnginePickerHost) {
       }
       setHidden(none, shown > 0);
     });
-    parts.push(search, box);
+    // The order by cost sits beside the search, and keeps its place when a list says no cost.
+    const order = iconButton({
+      icon: current.dearFirst ? "arrow-down-wide-narrow" : "arrow-up-narrow-wide", label: t(current.dearFirst ? "meetingsModelsDearFirst" : "meetingsModelsCheapFirst"),
+      attributes: { "data-models-focus": "order" },
+      onClick: () => {
+        current.dearFirst = !current.dearFirst;
+        redraw("order");
+      },
+    });
+    order.root.classList.toggle("meetings-model-order-off", !priced);
+    order.button.disabled = !priced;
+    parts.push(h("div", { class: "meetings-model-tools" }, search, order.root), box);
 
     // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
     const takes = list?.find(entry => entry.id === picked)?.efforts ?? [];

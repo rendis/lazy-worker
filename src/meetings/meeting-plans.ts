@@ -19,6 +19,20 @@ export function effortMark(effort: MeetingEffort): HTMLElement {
 
 const number = (value: number, language: string) => new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(value);
 
+/** The two prices of a model billed by tokens, as numbers alone for the columns of a list: credits for a million tokens in and out. */
+export function tokenPrices(model: MeetingModel, language: string): { input: string; output: string } | undefined {
+  const cost = model.cost;
+  return cost && (cost.input !== null || cost.output !== null) ? { input: number(cost.input ?? 0, language), output: number(cost.output ?? 0, language) } : undefined;
+}
+
+/** What orders the models by cost: the multiplier of a use, else the credits of a million tokens in and out. None when the list does not say it. */
+export function costWeight(model: MeetingModel): number | undefined {
+  const cost = model.cost;
+  if (!cost) return undefined;
+  if (cost.input !== null || cost.output !== null) return (cost.input ?? 0) + (cost.output ?? 0);
+  return cost.multiplier ?? undefined;
+}
+
 /** What a model costs in its plan, in a few words: "Included", "1× per use", or its credits for a million tokens. Empty when the list does not say it. */
 export function costText(model: MeetingModel | undefined, t: Translate, language: string): string {
   const cost = model?.cost;
