@@ -125,7 +125,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Asks before it records when Zoom, Meet or Teams opens the microphone. A notice that closes by itself counts as "Not now". It can record automatically if you choose that. A Record button and a menu bar item start a recording at any time. Only the person at the device starts one.
 - Previews the floating window with sample content before a call. Adjust transparency and text size, edit and highlight notes, or read the transcript and summary together.
 - Pauses, resumes and stops a recording from the floating window in all three sizes.
-- Transcribes locally with Whisper or Cohere Nano. Select the primary model in the download list. In automatic or two-language mode, Nano also needs Whisper.
+- Transcribes locally with Whisper or Cohere Nano. Whisper downloads by itself; choose the other under Advanced mode. In automatic or two-language mode, Nano also needs Whisper.
 - Shows gaps in a partial transcript and lets you retry transcription during recording.
 - Lists participants alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me** or confirm a merge when one person appears twice.
 - Keeps favorites in the sidebar. Search unlocked meetings with **⌘K**, review sources beside the document and edit tasks across meetings. Complete a task directly from Home.

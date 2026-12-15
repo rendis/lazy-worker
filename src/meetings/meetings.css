@@ -629,3 +629,9 @@
 .meeting-prep .meeting-paper-actions { gap: 16px; }
 .meeting-prep .meeting-page-title { outline: none; }
 .meeting-prep-options { margin-top: 14px; }
+
+/* The whole of the downloads in one bar under the head, and the advanced mode: the models that come by themselves. */
+.meetings-jobs-bar { padding-bottom: var(--space-m); }
+.meetings-jobs-bar .progress-bar { width: 100%; }
+.meetings-jobs-advanced-words { grid-column: 2 / -1; min-width: 0; display: grid; gap: 2px; }
+.meetings-jobs > .collapse > * > .meetings-jobs-rows { border-top: 0; }

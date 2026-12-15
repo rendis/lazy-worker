@@ -934,15 +934,14 @@ export function mountMeetings(host: Host) {
   /** The table of jobs opened by itself in this launch. */
   let greeted = false;
   /**
-   * The first time, the table of jobs opens by itself: once per launch, only while the library shows and nothing was
-   * prepared yet, so nobody has to find where Meetings is set up.
+   * The first time Meetings shows, the table of jobs opens by itself, once: it says that Meetings prepares itself and
+   * asks the one thing that waits for the person, who writes the summaries.
    */
   function greet(): void {
     if (greeted || !state || !enabled || supported !== true || settings.firstUseDone || body.closest("[hidden]") || tabs.selected() !== "library") return;
-    // The speech model is the first thing the person chooses to download; what needs no choice already comes by itself.
-    if (!needs(settings, state.models).filter(need => need.job === "needSpeech").every(need => need.model.status === "missing")) return;
     greeted = true;
-    jobs.open(status.chip);
+    change(current => ({ ...current, firstUseDone: true }));
+    if (!summariesChosen(settings, state.models)) jobs.open(status.chip, "summary");
   }
   const jobs = mountJobs({
     translate: t,
