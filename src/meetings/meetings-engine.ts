@@ -9,7 +9,7 @@ import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
 import { actionButton, chip as chipOf, copyButton, segments, settingRow, textField } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { setHidden } from "../ui/motion";
-import { costText, effortFor, usageText } from "./meeting-plans";
+import { costText, effortFor, effortMark, usageText } from "./meeting-plans";
 
 /**
  * The window that adds an AI engine (mockups 13 to 15): the catalog of Proxy with the plans that sign in inside the app,
@@ -334,79 +334,75 @@ export function mountEnginePicker(host: EnginePickerHost) {
       redraw("who");
     });
     const usage = h("span", { class: "setting-note" });
-    const whoRow = settingRow({ icon: "cpu", label: h("span", {}, t("meetingsEngineRow")), note: usage, class: "meetings-form-row meetings-models-select", control: h("span", { class: "group-by-control" }, who, icon("chevron-down")) });
+    const whoRow = settingRow({ icon: "cpu", label: h("span", {}, t("meetingsEngineRow")), note: usage, class: "meetings-form-row meetings-models-select meetings-models-who", control: h("span", { class: "group-by-control" }, who, icon("chevron-down")) });
     const parts: HTMLElement[] = [jobs, whoRow];
     current.apply = () => {
       const now = current.chosen[current.role].engine;
       setText(usage, now.kind === "plan" ? usageText(host.state()?.plans[now.plan].usage, t, host.language()) : "");
     };
 
+    // The window keeps one size whatever the engine: the search, the list box and the effort are always there. While a
+    // list loads, or for this device, the box says so in its middle, and the search and the effort wait.
     const listed = current.lists.get(keyOf(engine));
-    if (engine.kind === "local") {
-      parts.push(h("p", { class: "setting-note meetings-plan-state", role: "status" }, icon("laptop"), h("span", {}, fill(t("meetingsModelsLocal"), { model: host.state()?.models.local.name ?? "" }))));
-    } else if (!listed?.list) {
-      parts.push(listed?.error
-        ? h("p", { class: "setting-note meetings-plan-state", "data-tone": "bad", role: "status" }, icon("circle-alert"), h("span", {}, t(listed.error)))
-        : h("p", { class: "setting-note meetings-plan-state", "data-waiting": "", role: "status" }, icon("loader-circle"), h("span", {}, t("meetingsModelsLoading"))));
-      if (listed?.error) {
-        parts.push(h("div", { class: "meetings-form-actions" }, actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), onClick: () => {
-          current.lists.delete(keyOf(engine));
-          load(current, engine);
-          showModels();
-        } })));
-      }
-    } else {
-      const list = listed.list;
-      const picked = modelOf(engine);
-      const suggested = suggestedModel(role, engine, list);
-      // One list of the engine's models: the whole name, what it costs at the end, the suggested one marked.
-      const rows = list.map(model => {
-        const cost = costText(model, t, host.language());
-        const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "data-models-focus": `model:${model.id}` },
-          h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
-          h("span", { class: "meetings-model-name" }, model.name),
-          model.id === suggested ? h("span", { class: "meetings-model-mark" }, t("meetingsModelSuggested")) : undefined,
-          cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined);
-        row.addEventListener("click", () => {
-          current.chosen[role] = { engine: { ...engine, model: model.id }, effort: effortFor(model, chosen.effort, suggestedEffort(role, engine)) };
-          redraw(`model:${model.id}`);
-        });
-        return { model, row };
+    const list = engine.kind === "local" ? undefined : listed?.list;
+    const picked = modelOf(engine);
+    const suggested = list ? suggestedModel(role, engine, list) : undefined;
+    // One list of the engine's models: the whole name, what it costs at the end, the suggested one marked.
+    const rows = (list ?? []).map(model => {
+      const cost = costText(model, t, host.language());
+      const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "data-models-focus": `model:${model.id}` },
+        h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
+        h("span", { class: "meetings-model-name" }, model.name),
+        model.id === suggested ? h("span", { class: "meetings-model-mark" }, t("meetingsModelSuggested")) : undefined,
+        cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined);
+      row.addEventListener("click", () => {
+        current.chosen[role] = { engine: { ...engine, model: model.id } as MeetingEngine, effort: effortFor(model, chosen.effort, suggestedEffort(role, engine)) };
+        redraw(`model:${model.id}`);
       });
-      const none = h("p", { class: "setting-note meetings-model-none", hidden: "" }, t("meetingsModelsNone"));
-      const box = h("div", { class: "meetings-model-list", role: "listbox", "aria-label": t("meetingsModel") }, ...rows.map(entry => entry.row), none);
-      // A long list is searched: the rows that do not match fold away, and the list keeps its place.
-      if (list.length > 6) {
-        const search = textField({ class: "meetings-model-search", attributes: { type: "search", placeholder: t("meetingsModelsSearch"), "aria-label": t("meetingsModelsSearch") } }) as HTMLInputElement;
-        search.addEventListener("input", () => {
-          const words = search.value.trim().toLowerCase();
-          let shown = 0;
-          for (const { model, row } of rows) {
-            const match = !words || model.name.toLowerCase().includes(words) || model.id.toLowerCase().includes(words);
-            setHidden(row, !match);
-            if (match) shown += 1;
-          }
-          setHidden(none, shown > 0);
-        });
-        parts.push(search);
+      return { model, row };
+    });
+    const none = h("p", { class: "setting-note meetings-model-none", hidden: "" }, t("meetingsModelsNone"));
+    const status = engine.kind === "local"
+      ? h("p", { class: "setting-note meetings-model-wait", role: "status" }, icon("laptop"), h("span", {}, fill(t("meetingsModelsLocal"), { model: host.state()?.models.local.name ?? "" })))
+      : list ? undefined
+      : listed?.error
+        ? h("p", { class: "setting-note meetings-model-wait", "data-tone": "bad", role: "status" }, icon("circle-alert"), h("span", {}, t(listed.error)),
+          actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), onClick: () => {
+            current.lists.delete(keyOf(engine));
+            load(current, engine);
+            showModels();
+          } }))
+        : h("p", { class: "setting-note meetings-model-wait", "data-waiting": "", role: "status" }, icon("loader-circle"), h("span", {}, t("meetingsModelsLoading")));
+    const box = h("div", { class: "meetings-model-list", role: "listbox", "aria-label": t("meetingsModel"), "aria-busy": String(!list && engine.kind !== "local") }, ...rows.map(entry => entry.row), none, status);
+    const search = textField({ class: "meetings-model-search", attributes: { type: "search", placeholder: t("meetingsModelsSearch"), "aria-label": t("meetingsModelsSearch") } }) as HTMLInputElement;
+    search.disabled = !list;
+    // The rows that do not match fold away, and the list keeps its place.
+    search.addEventListener("input", () => {
+      const words = search.value.trim().toLowerCase();
+      let shown = 0;
+      for (const { model, row } of rows) {
+        const match = !words || model.name.toLowerCase().includes(words) || model.id.toLowerCase().includes(words);
+        setHidden(row, !match);
+        if (match) shown += 1;
       }
-      parts.push(box);
+      setHidden(none, shown > 0);
+    });
+    parts.push(search, box);
 
-      // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
-      const takes = list.find(entry => entry.id === picked)?.efforts ?? [];
-      const group = segments({ name: "effort", fit: true, class: "meetings-choice meetings-models-effort", label: t("meetingsEffort"), choices: effortWords.map(([value, word]) => ({ value, label: t(word) })) });
-      [...group.querySelectorAll("button")].forEach((button, at) => {
-        const value = effortWords[at][0];
-        button.setAttribute("aria-pressed", String(chosen.effort === value));
-        button.setAttribute("data-models-focus", `effort:${value}`);
-        button.disabled = !takes.includes(value);
-        button.addEventListener("click", () => {
-          current.chosen[role] = { ...chosen, effort: value };
-          redraw(`effort:${value}`);
-        });
+    // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
+    const takes = list?.find(entry => entry.id === picked)?.efforts ?? [];
+    const group = segments({ name: "effort", fit: true, class: "meetings-choice meetings-models-effort", label: t("meetingsEffort"), choices: effortWords.map(([value, word]) => ({ value, label: [effortMark(value), h("span", {}, t(word))] })) });
+    [...group.querySelectorAll("button")].forEach((button, at) => {
+      const value = effortWords[at][0];
+      button.setAttribute("aria-pressed", String(chosen.effort === value));
+      button.setAttribute("data-models-focus", `effort:${value}`);
+      button.disabled = !takes.includes(value);
+      button.addEventListener("click", () => {
+        current.chosen[role] = { ...chosen, effort: value };
+        redraw(`effort:${value}`);
       });
-      parts.push(settingRow({ icon: "brain", label: h("span", {}, t("meetingsEffort")), note: takes.length ? undefined : t("meetingsEffortNone"), class: "meetings-form-row", control: group }));
-    }
+    });
+    parts.push(settingRow({ icon: "brain", label: h("span", {}, t("meetingsEffort")), note: list && !takes.length ? t("meetingsEffortNone") : undefined, class: "meetings-form-row meetings-models-effort-row", control: group }));
     const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), onClick: saveModels });
     parts.push(h("div", { class: "meetings-form-actions meetings-models-foot" }, use));
     body.replaceChildren(...parts);

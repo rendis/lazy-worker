@@ -3173,7 +3173,7 @@ export const messages = {
     meetingsSuggestedModel: "Sugerido: {model}",
     meetingsResetSuggested: "Restablecer sugerido",
     meetingsResetSuggestedDone: "Ya usas los valores sugeridos.",
-    meetingsLiveCustom: "Personalizado",
+    meetingsLiveCustom: "Otro",
     meetingsLiveCustomLabel: "Cada",
     meetingsLiveCustomNote: "Mínimo 30 segundos, máximo 4 horas.",
     meetingsLiveCloudWarn: "Un intervalo corto con un motor en la nube envía más solicitudes, así que gasta antes tu plan o tu clave.",
