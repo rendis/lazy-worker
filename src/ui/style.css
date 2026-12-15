@@ -939,6 +939,9 @@ main > [data-module-view="meetings"][data-view-wide] {
 .disclosure-row > .disclosure-chevron { justify-self: center; color: var(--secondary); }
 .disclosure-row .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .disclosure-link { display: inline-flex; align-items: center; gap: 2px; text-decoration: none; }
+/* What a disclosure row opens belongs to it: it sits under the row's words, with a line down from its chevron, so it
+   never reads as a sibling of the row above. */
+.disclosure-row + .collapse > * { margin-inline-start: 12px; padding-inline-start: 21px; border-inline-start: 1px solid var(--hairline); }
 
 .setting-row {
   display: grid;
@@ -2844,7 +2847,8 @@ main > [data-module-view="meetings"][data-view-wide] {
 .bell-list li[data-urgent] .bell-kind { color: var(--warning); border-color: var(--warning-border); background: var(--warning-panel); }
 .bell-kind .lucide { width: 16px; height: 16px; }
 .bell-text { display: grid; min-width: 0; gap: 2px; }
-.bell-text strong, .bell-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A notification is a sentence, so it shows whole: its words wrap and the list scrolls. */
+.bell-text strong, .bell-text span { overflow-wrap: anywhere; }
 .bell-text strong { font-size: 13.5px; font-weight: 700; }
 .bell-text span { color: var(--secondary); font-size: 12.5px; }
 .bell-text span[hidden] { display: none; }

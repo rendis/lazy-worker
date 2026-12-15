@@ -10,7 +10,7 @@ import {
   defaults, desktop, offStatus, type ActivityAccessibility, type Preferences, type ProxySettings, type Statuses,
 } from "../bridge/desktop";
 import { messages, type Language, type Message } from "../i18n/messages";
-import { setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from "../ui/dom";
+import { fill, setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from "../ui/dom";
 import { mountSegments } from "../ui/segments";
 import { fitBulkActions, mountUi } from "../ui/ui";
 import { mountSidebar } from "./sidebar";
@@ -282,6 +282,12 @@ function openRoute(route: string): void {
     devices.showAccess();
     return;
   }
+  // `meetings:downloads` opens Meetings on its table of jobs, where the downloads run and can be paused or canceled.
+  if (route === "meetings:downloads" && !remote) {
+    openView("meetings");
+    window.setTimeout(() => meetings.showDownloads(), 320);
+    return;
+  }
   if (!/^[a-z]+$/.test(route)) return;
   // Only an update sends people to Settings, and its section is under About.
   if (route === "settings") settings.select("about");
@@ -325,8 +331,36 @@ const updates = mountUpdateNotice({
   showWaiting: waiting => settings.pending("about", waiting ? translate("updates") : ""),
 });
 
-function quickStartHint(): string {
-  return translate(preferences.startToolsOnLaunch ? "quickStartOnLaunch" : "quickStartOnDemand");
+/** What Quick start turns on for each tool, in the words its tip uses. */
+const quickNames: Partial<Record<ToolId, Message>> = { caffeinate: "caffeinate", activity: "activity", proxy: "proxyPassThrough" };
+/**
+ * What a Quick start control says: with a name, what happens to that thing, by whether it is marked (`on`), the
+ * startup setting, and where the person is (in Inicio, "Turn on selected" is on the page).
+ */
+function quickStartHint(name?: string, on = true): string {
+  const launch = preferences.startToolsOnLaunch;
+  if (!name) return translate(launch ? "quickStartOnLaunch" : "quickStartOnDemand");
+  const key: Message = launch ? (on ? "quickTipOnLaunch" : "quickTipOffLaunch") : (on ? "quickTipOnDemand" : "quickTipOffDemand");
+  const home = document.querySelector('[data-module-view="tools"]:not([hidden])') ? "" : translate("quickTipInHome");
+  return fill(translate(key), { name, home });
+}
+const QUICK_TIPS = "[data-quick-start-hint], [data-quick-tip]";
+/** Writes the tip of one Quick start control from what it shows now. A pill that says why it is off keeps that. */
+function writeQuickTip(node: HTMLElement): void {
+  if (node.classList.contains("reason")) return;
+  const input = node.querySelector<HTMLInputElement>("input");
+  const tool = input?.dataset.toolInclude as ToolId | undefined;
+  const toolName = tool && quickNames[tool];
+  const labelled = input?.getAttribute("aria-labelledby")?.split(" ").pop();
+  const name = node.dataset.quickName || (toolName ? translate(toolName) : labelled ? document.getElementById(labelled)?.textContent?.trim() : undefined);
+  setAttribute(node, node.hasAttribute("data-quick-tip") ? "data-tip" : "data-quick-start-hint", quickStartHint(name, input?.checked ?? true));
+}
+// A control whose module drew it since the last render, or whose switch just moved, says the truth when looked at.
+for (const type of ["pointerover", "focusin", "change"] as const) {
+  document.addEventListener(type, event => {
+    const node = event.target instanceof Element ? event.target.closest<HTMLElement>(QUICK_TIPS) : null;
+    if (node) writeQuickTip(node);
+  }, true);
 }
 
 const proxy = mountProxy({
@@ -613,8 +647,7 @@ function renderControls(): void {
   }
   // Every Quick start switch, the cards built later included, takes its hint here, so a change of the startup setting
   // only changes this attribute and never rebuilds a card.
-  const hint = quickStartHint();
-  for (const node of document.querySelectorAll<HTMLElement>("[data-quick-start-hint]")) setAttribute(node, "data-quick-start-hint", hint);
+  for (const node of document.querySelectorAll<HTMLElement>(QUICK_TIPS)) writeQuickTip(node);
   proxy.render(preferences.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);

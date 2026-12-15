@@ -476,7 +476,7 @@ fn main() {
                                 ("detail".to_owned(), "meetingsDownloadsLiveDetail".to_owned()),
                             ]
                             .into(),
-                            route: Some("meetings".into()),
+                            route: Some("meetings:downloads".into()),
                             live: true,
                         },
                         !running.is_empty(),

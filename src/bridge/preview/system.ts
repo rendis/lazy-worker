@@ -10,6 +10,10 @@ let previewNotifications: AppNotification[] = previewQuery.has("bell-empty") ? [
   { id: "p1", at: previewNow - 10, kind: "update", key: "notifyUpdate", params: { version: "0.9.2", detail: "restartToUpdate" }, route: "settings", live: true },
   { id: "p2", at: previewNow - 480, kind: "error", key: "caffeinate", params: { detail: "workerUnavailable" }, route: "caffeinate", live: true },
   { id: "p4", at: previewNow - 3 * 3600, kind: "info", key: "peerLeft", params: { name: "MacBook Air" }, route: "devices" },
+  // The live entry of the downloads of Meetings, while the preview has them running.
+  ...(previewQuery.get("meetings") === "models-missing"
+    ? [{ id: "p5", at: previewNow - 180, kind: "info" as const, key: "meetingsDownloadsLive", params: { percent: "46%", detail: "meetingsDownloadsLiveDetail" }, route: "meetings:downloads", live: true }]
+    : []),
 ];
 const notificationListeners = new Set<() => void>();
 function previewNotificationsChanged(): void {

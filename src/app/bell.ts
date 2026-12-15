@@ -203,6 +203,8 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   }
 
   button.addEventListener("click", () => {
+    // The bell closes its own window too.
+    if (dialog.isOpen()) return dialog.close();
     setOpen();
     void refresh();
   });

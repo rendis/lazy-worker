@@ -200,31 +200,36 @@ export function powerButton(options: { label?: string; labelledBy?: string; size
  * The Quick start switch of a tool (`.switch.catalog-switch`): `labelledBy` names the word and the tool it belongs to,
  * and `hint` is what its tip says. Give `input` to adopt one that is made already. The input is returned to be wired.
  */
-export function quickStartSwitch(options: { labelledBy?: string; hint?: string; attributes?: Attributes; input?: HTMLInputElement }): { root: HTMLLabelElement; input: HTMLInputElement } {
+export function quickStartSwitch(options: { labelledBy?: string; hint?: string | false; attributes?: Attributes; input?: HTMLInputElement }): { root: HTMLLabelElement; input: HTMLInputElement } {
   const input = options.input ?? h("input", { type: "checkbox", role: "switch", disabled: true, ...options.attributes });
   if (options.labelledBy) {
     input.removeAttribute("aria-label");
     input.setAttribute("aria-labelledby", options.labelledBy);
   }
-  return { input, root: h("label", { class: "switch catalog-switch", "data-quick-start-hint": options.hint ?? "" }, input, h("span", { "aria-hidden": "true" })) };
+  // `hint: false` leaves the tip to what holds the switch: the Quick start pill carries it over its whole surface.
+  return { input, root: h("label", { class: "switch catalog-switch", "data-quick-start-hint": options.hint === false ? undefined : options.hint ?? "" }, input, h("span", { "aria-hidden": "true" })) };
 }
 
 /**
  * The controls of anything that turns on (`.tool-pills`), one standard everywhere: a pill with what it does, its status
  * in words, how long it runs, and its switch; and, unless `quick` is left out, a pill with Quick start and its switch. Each pill names itself, so
  * nothing reads as an unnamed control. `name` carries the id that labels the power and the Quick start switch.
- * `tip` says in plain words what turning it on does; leave it out when the power carries a tip of its own (a reason
+ * The Quick start pill carries its tip over its whole surface, and the frame writes it for what it turns on, whether it
+ * is marked, and the startup setting. `tip` says in plain words what turning it on does; leave it out when the power carries a tip of its own (a reason
  * it is off). `extra` follows the status, such as a permission warning.
  */
 export function pills(parts: {
   glyph: HTMLElement; name: HTMLElement; tip?: { key?: Message; text?: string }; status: HTMLElement; extra?: Child;
   timer?: HTMLElement; power: Child; quick?: HTMLInputElement; hint?: string;
+  /** What Quick start turns on, in words, when it is not a tool (a provider's name). Its tip names it. */
+  quickName?: string;
 }): { root: HTMLElement; quickRoot?: HTMLLabelElement } {
   parts.name.classList.add("tool-pill-name");
   const quickId = `${parts.name.id}-quick`;
-  const quickRoot = parts.quick && h("label", { class: "tool-pill quick-switch" },
+  // The whole pill carries the tip (`data-quick-tip`), which the frame writes for what it turns on and its state.
+  const quickRoot = parts.quick && h("label", { class: "tool-pill quick-switch tip", "data-quick-tip": true, "data-quick-name": parts.quickName, "data-tip": parts.hint },
     icon("zap"), h("span", { class: "tool-pill-name", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
-    quickStartSwitch({ input: parts.quick, labelledBy: `${quickId} ${parts.name.id}`, hint: parts.hint }).root);
+    quickStartSwitch({ input: parts.quick, labelledBy: `${quickId} ${parts.name.id}`, hint: false }).root);
   const content = [parts.glyph, parts.name, parts.status, parts.extra, parts.timer, parts.power];
   const main = parts.tip
     ? tip({ as: "div", class: "tool-pill", textKey: parts.tip.key, text: parts.tip.text ?? (parts.tip.key && messages.en[parts.tip.key]) }, ...content)
