@@ -848,3 +848,85 @@ fn the_models_of_a_plan_renew_an_old_token_and_a_refused_renewal_ends_the_sign_i
     assert_eq!(rig.engines.list_models(&plan).unwrap_err(), SIGNED_OUT);
     assert!(!rig.engines.plans().state().chatgpt.signed_in);
 }
+
+// --- How much of a plan is left, and the limit of the person ---------------------------------------------------------
+
+/// A ChatGPT backend that answers a call, and says that `used` percent of the week is spent.
+fn chatgpt_with_usage(used: u8) -> Fake {
+    Fake::start(move |seen| match seen.path() {
+        "/wham/usage" => ok(json!({"plan_type": "plus", "rate_limit": {
+            "primary_window": {"used_percent": 10, "limit_window_seconds": 18000, "reset_at": 1_800_000_000u64},
+            "secondary_window": {"used_percent": used, "limit_window_seconds": 604_800, "reset_at": 1_800_500_000u64},
+        }}).to_string()),
+        _ => ok("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"),
+    })
+}
+
+#[test]
+fn what_is_left_of_a_plan_is_read_from_its_service_and_goes_with_the_sign_in() {
+    let api = chatgpt_with_usage(88);
+    let rig = signed_in_chatgpt(&api);
+    assert_eq!(rig.engines.plans().state().chatgpt.usage, None, "nothing is asked until someone reads it");
+    let read = rig.engines.read_usage(Plan::Chatgpt, Duration::ZERO).unwrap();
+    assert_eq!((read.left, read.window, read.resets_at, read.unlimited), (12, usage::Window::Week, Some(1_800_500_000), false));
+    let seen = &api.requests()[0];
+    assert!(seen.head.contains("authorization: bearer ") && seen.head.contains("chatgpt-account-id: acc-9"), "{}", seen.head);
+    assert_eq!(rig.engines.plans().state().chatgpt.usage, Some(read));
+    // A read that is still fresh asks nothing, and signing out forgets it.
+    rig.engines.read_usage(Plan::Chatgpt, Duration::from_secs(600));
+    assert_eq!(api.requests().len(), 1);
+    rig.engines.plans().sign_out(Plan::Chatgpt);
+    assert_eq!(rig.engines.plans().state().chatgpt.usage, None);
+    assert_eq!(rig.engines.read_usage(Plan::Chatgpt, Duration::ZERO), None);
+
+    // Copilot says it where its API address is read, with GitHub's token header.
+    let auth = Fake::start(|_| Reply(404, "{}".into()));
+    let github = Fake::start(|seen| match seen.path() {
+        "/copilot_internal/user" => ok(json!({"quota_reset_date": "2027-01-01", "quota_snapshots": {
+            "chat": {"percent_remaining": 100.0, "unlimited": true},
+            "premium_interactions": {"percent_remaining": 37.5, "unlimited": false},
+        }}).to_string()),
+        _ => Reply(404, "{}".into()),
+    });
+    let copilot = super::tests::rig(plan_endpoints(&auth, &github, "http://127.0.0.1:1"), |_| Err("unused"));
+    let rig = copilot;
+    rig.secrets.set(SecretName { service: plans::SERVICE, account: "copilot" }, json!({"access": "gho_usage", "expiresAt": 0}).to_string().as_bytes()).unwrap();
+    let read = rig.engines.read_usage(Plan::Copilot, Duration::ZERO).unwrap();
+    assert_eq!((read.left, read.window, read.unlimited), (37, usage::Window::Credits, false));
+    assert!(github.requests()[0].head.contains("authorization: token gho_usage"));
+    // A service that does not answer keeps what was known.
+    drop(github);
+    assert_eq!(rig.engines.read_usage(Plan::Copilot, Duration::ZERO), Some(read));
+}
+
+#[test]
+fn a_plan_under_the_limit_is_not_called_when_the_person_chose_to_stop_and_only_then() {
+    use crate::meetings::settings::{LimitAction, PlanLimit};
+    let api = chatgpt_with_usage(88);
+    let rig = signed_in_chatgpt(&api);
+    rig.settings.lock().unwrap().summary = profile(Choice::Plan { plan: Plan::Chatgpt, model: Some("gpt-6.2-sol".into()) }, Some(Effort::Low));
+    let calls = |api: &Fake| api.requests().iter().filter(|seen| seen.path() == "/responses").count();
+    // The default only warns: the plan writes, nothing is asked before the call, and the bell has what to say once it is read.
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "ok");
+    assert_eq!((calls(&api), api.requests().len()), (1, 1));
+    let (plan, left, action) = rig.engines.low_plan().map(|(plan, usage, action)| (plan, usage.left, action)).unwrap();
+    assert_eq!((plan, left, action), (Plan::Chatgpt, 12, LimitAction::Warn));
+    // Stop: nothing is sent, and the person is told why.
+    rig.settings.lock().unwrap().plan_limit = PlanLimit { action: LimitAction::Stop, percent: 20 };
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(PLAN_LOW));
+    assert_eq!(calls(&api), 1);
+    // This device writes instead when the person asked for that.
+    rig.settings.lock().unwrap().fallback_local = true;
+    rig.models.pretend_local();
+    assert!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).is_err(), "the local model of this rig answers with an error");
+    assert_eq!((calls(&api), rig.language.asked.lock().unwrap().len()), (1, 1));
+    // A lower limit lets it through again, and with the limit off the bell has nothing to say.
+    rig.settings.lock().unwrap().plan_limit = PlanLimit { action: LimitAction::Stop, percent: 10 };
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "ok");
+    assert!(rig.engines.low_plan().is_none());
+    rig.settings.lock().unwrap().plan_limit = PlanLimit { action: LimitAction::Off, percent: 50 };
+    assert!(rig.engines.low_plan().is_none());
+    assert!(rig.settings.lock().unwrap().validate().is_ok());
+    rig.settings.lock().unwrap().plan_limit.percent = 100;
+    assert!(rig.settings.lock().unwrap().validate().is_err());
+}

@@ -483,6 +483,36 @@ fn main() {
                     );
                     thread::sleep(Duration::from_secs(1));
                 });
+                // While a plan that writes for Meetings has less left than the limit of the person, the bell holds one live
+                // entry that says how much and what happens then. It reads the Keychain by itself, so it waits for the gate.
+                let engines = tools.meetings.engines();
+                let low = app.handle().clone();
+                thread::spawn(move || loop {
+                    let found = if keychain_gate::is_open() { engines.low_plan() } else { None };
+                    let (plan, left, detail) = match found {
+                        Some((plan, usage, action)) => (
+                            match plan {
+                                meetings::settings::Plan::Chatgpt => "ChatGPT",
+                                meetings::settings::Plan::Copilot => "GitHub Copilot",
+                            },
+                            usage.left,
+                            if action == meetings::settings::LimitAction::Stop { "meetingsPlanLowStopDetail" } else { "meetingsPlanLowWarnDetail" },
+                        ),
+                        None => ("", 0, ""),
+                    };
+                    inbox::set_live(
+                        &low,
+                        inbox::NewEntry {
+                            kind: inbox::Kind::Info,
+                            key: "meetingsPlanLowLive".into(),
+                            params: [("plan".to_owned(), plan.to_owned()), ("left".to_owned(), format!("{left}%")), ("detail".to_owned(), detail.to_owned())].into(),
+                            route: Some("meetings:summaries".into()),
+                            live: true,
+                        },
+                        found.is_some(),
+                    );
+                    thread::sleep(Duration::from_secs(60));
+                });
                 // A download of Meetings that ends while the person is elsewhere reaches the bell: one entry when the last
                 // download ends well, and one for each that fails. Each is news, which goes when Meetings opens.
                 let bell = app.handle().clone();

@@ -7,6 +7,8 @@
 //!   out of models that do not reason, so it is sent to all.
 //! - Anthropic: `output_config.effort` (https://platform.claude.com/docs/en/build-with-claude/effort), on the models it lists.
 //! - The ChatGPT backend: `reasoning.effort`, as the Codex client sends it.
+//! - Copilot: `reasoning_effort`, with the levels that its model list names for each model
+//!   (`capabilities.supports.reasoning_effort`), as the Copilot extension of VS Code sends it (read 2026-12-15).
 //!
 //! A model that is not here gets no effort, and the control is hidden for it.
 
@@ -17,12 +19,39 @@ use crate::meetings::settings::Engine;
 use serde::Serialize;
 
 /// A model of a service. `efforts` is empty for a model that does not reason.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelChoice {
     pub id: String,
     pub name: String,
     pub efforts: Vec<Effort>,
+    /// What the model costs in its plan, when the service's list says it (Copilot).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<Cost>,
+}
+
+/// What a model costs in a Copilot plan, as its model list says it. A plan bills by request (`multiplier`) or by tokens
+/// (`input` and `output`), and the list carries the one of the account.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cost {
+    /// How many premium requests one request counts as. 0 is a model that the plan includes.
+    pub multiplier: Option<f64>,
+    /// Credits for a million tokens read.
+    pub input: Option<f64>,
+    /// Credits for a million tokens written.
+    pub output: Option<f64>,
+}
+
+impl Cost {
+    /// One number to put the models of a list in order, the cheapest first. A summary reads a whole meeting and writes a
+    /// page, so the tokens read weigh four times those written.
+    pub fn weight(&self) -> f64 {
+        match (self.input, self.output) {
+            (None, None) => self.multiplier.unwrap_or(f64::MAX),
+            (input, output) => input.unwrap_or(0.0) * 4.0 + output.unwrap_or(0.0),
+        }
+    }
 }
 
 /// Whether the model of a server of this template reasons, so that effort may be sent to it.
@@ -66,16 +95,41 @@ pub struct ByPlan {
     pub copilot: &'static str,
 }
 
-/// The suggested model of each plan for each job, which the settings name next to "Restablecer sugerido".
+/// The effort that goes with the suggested model of a plan for a job, where that model takes it. The owner chose low for
+/// ChatGPT (2026-11-30) and medium for the summaries of Copilot (2026-12-15); the live formatting is a light job.
+pub fn suggested_effort(plan: Plan, role: Role) -> Effort {
+    match (plan, role) {
+        (Plan::Copilot, Role::Summary) => Effort::Medium,
+        _ => Effort::Low,
+    }
+}
+
+/// The suggested effort of each plan for one job.
+#[derive(Serialize)]
+pub struct EffortByPlan {
+    pub chatgpt: Effort,
+    pub copilot: Effort,
+}
+
+/// The suggested effort of each plan for each job.
+#[derive(Serialize)]
+pub struct SuggestedEffort {
+    pub format: EffortByPlan,
+    pub summary: EffortByPlan,
+}
+
+/// The suggested model and effort of each plan for each job, which the settings name next to "Restablecer sugerido".
 #[derive(Serialize)]
 pub struct Suggested {
     pub format: ByPlan,
     pub summary: ByPlan,
+    pub effort: SuggestedEffort,
 }
 
 pub fn suggested() -> Suggested {
     let by_plan = |role| ByPlan { chatgpt: suggested_model(Plan::Chatgpt, role), copilot: suggested_model(Plan::Copilot, role) };
-    Suggested { format: by_plan(Role::Format), summary: by_plan(Role::Summary) }
+    let effort = |role| EffortByPlan { chatgpt: suggested_effort(Plan::Chatgpt, role), copilot: suggested_effort(Plan::Copilot, role) };
+    Suggested { format: by_plan(Role::Format), summary: by_plan(Role::Summary), effort: SuggestedEffort { format: effort(Role::Format), summary: effort(Role::Summary) } }
 }
 
 /// A plan that names no model gets the suggested one of the job. Other engines name their model already.

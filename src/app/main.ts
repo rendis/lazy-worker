@@ -288,6 +288,12 @@ function openRoute(route: string): void {
     window.setTimeout(() => meetings.showDownloads(), 320);
     return;
   }
+  // `meetings:summaries` opens the settings of Meetings on the summaries: who writes them and what happens when a plan has little left.
+  if (route === "meetings:summaries" && !remote) {
+    openView("meetings");
+    window.setTimeout(() => meetings.showSummaries(), 320);
+    return;
+  }
   if (!/^[a-z]+$/.test(route)) return;
   // Only an update sends people to Settings, and its section is under About.
   if (route === "settings") settings.select("about");

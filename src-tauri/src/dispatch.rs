@@ -549,6 +549,8 @@ pub enum Request {
     CancelMeetingPlanSignIn,
     /// The window of the sign-in has focus again: the person may have finished, so ask the service now.
     PollMeetingPlanSignIn,
+    /// Asks each signed-in plan how much of it is left, unless it was asked less than a minute ago, and answers the plans.
+    RefreshMeetingPlanUsage,
     SignOutMeetingPlan { plan: meetings::settings::Plan },
     /// "Actualizar resumen": updates the running summary of a meeting that runs, or writes the final one again.
     UpdateMeetingSummary { id: String },
@@ -878,6 +880,7 @@ impl Request {
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
+            | Self::RefreshMeetingPlanUsage
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
@@ -1127,6 +1130,7 @@ impl Request {
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
+            | Self::RefreshMeetingPlanUsage
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
@@ -1388,6 +1392,7 @@ impl Request {
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
+            | Self::RefreshMeetingPlanUsage
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
@@ -2024,6 +2029,7 @@ async fn run(
             | Request::PauseMeetingModel { .. }
             | Request::PauseMeetingRecording { .. }
             | Request::PollMeetingPlanSignIn
+            | Request::RefreshMeetingPlanUsage
             | Request::RecoverMeetings { .. }
             | Request::RegenerateMeetingSummary { .. }
             | Request::RejectMeetingName { .. }

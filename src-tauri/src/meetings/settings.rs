@@ -144,10 +144,14 @@ pub struct Profile {
 
 impl Profile {
     /// The documented pick for a job when the person chooses an engine: the fast model for formatting, the main one for
-    /// the summary, both at low effort (`engine::effort`).
+    /// the summary, with the effort that goes with it (`engine::effort`).
     #[cfg(test)]
     pub fn suggested(engine: Engine, role: Role) -> Self {
-        Self { engine: super::engine::effort::with_suggested_model(engine, role), effort: Some(Effort::Low) }
+        let effort = match &engine {
+            Engine::Plan { plan, .. } => super::engine::effort::suggested_effort(*plan, role),
+            _ => Effort::Low,
+        };
+        Self { engine: super::engine::effort::with_suggested_model(engine, role), effort: Some(effort) }
     }
 
     /// This profile with what "Regenerar resumen" chose: another engine, another model of it, another effort.
@@ -252,6 +256,9 @@ pub struct Settings {
     pub summary: Profile,
     /// When the engine does not answer, write the summary on this device.
     pub fallback_local: bool,
+    /// What to do when a plan has little left. On disk it sits at the root of the preferences (`preferences::save`), so a
+    /// version that does not know it still reads the rest.
+    pub plan_limit: PlanLimit,
     // Conexión
     pub output: Output,
     // Privacidad
@@ -281,6 +288,7 @@ impl Default for Settings {
             format: Profile::default(),
             summary: Profile::default(),
             fallback_local: false,
+            plan_limit: PlanLimit::default(),
             output: Output::default(),
             hide_on_capture: true,
             require_touch_id: true,
@@ -290,6 +298,35 @@ impl Default for Settings {
         }
     }
 }
+
+/// What happens when a plan (ChatGPT, Copilot) has less than `percent` left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitAction {
+    Off,
+    /// The bell says it, and the plan is still used.
+    #[default]
+    Warn,
+    /// The plan is not called: the summary is written on this device when the person asked for that, or waits.
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PlanLimit {
+    pub action: LimitAction,
+    /// Percent left under which `action` applies.
+    pub percent: u8,
+}
+
+impl Default for PlanLimit {
+    fn default() -> Self {
+        Self { action: LimitAction::Warn, percent: 20 }
+    }
+}
+
+pub const PLAN_LIMIT_MIN: u8 = 5;
+pub const PLAN_LIMIT_MAX: u8 = 90;
 
 /// The longest id of a server, a model or a device that a setting names.
 const NAME_MAX: usize = 200;
@@ -341,6 +378,9 @@ impl Settings {
         }
         if let Output::Device { device } = &self.output {
             word(device)?;
+        }
+        if !(PLAN_LIMIT_MIN..=PLAN_LIMIT_MAX).contains(&self.plan_limit.percent) {
+            return Err("saveFailed");
         }
         Ok(())
     }

@@ -7,6 +7,7 @@
 //!   Pass-through of a paired device (`Output::Device`). No engine program is run.
 //! - `plans`: the sign-in of a plan (ChatGPT, Copilot) and its tokens, kept in the Keychain and renewed by themselves.
 //! - `local`: Gemma 4 E4B on this device, in a sandboxed helper with no network (`platform::LanguageModel`).
+//! - `usage`: how much of a plan is left, as its service says it, and `Settings::plan_limit`: what to do when little is.
 //! - `effort`: which models think, how each service takes the effort, and the suggested pick of each job.
 //! - `Engines`: picks the engine of the profile of a job (`Role::Format` or `Role::Summary`), and the local one when it does not answer and the person asked for
 //!   that. Model output is text only: nothing here runs it or follows it.
@@ -15,10 +16,11 @@ pub mod chat;
 pub mod effort;
 pub mod local;
 pub mod plans;
+pub mod usage;
 
 use super::{
     models::ModelStore,
-    settings::{Effort, Engine as Choice, Output, Plan, Role, Settings},
+    settings::{Effort, Engine as Choice, LimitAction, Output, Plan, Role, Settings},
 };
 use crate::{
     platform::{Code, LanguageModel, PromptPart as Part, SecretName, SecretStore},
@@ -27,7 +29,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     sync::{Arc, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// The Keychain service of the provider keys (`providers::keys`), which Meetings reads for the servers it shares with Proxy.
@@ -46,6 +48,11 @@ pub const FORBIDDEN: Code = "meetingsEngineForbidden";
 /// The answer stopped at the limit of its length, so it is cut.
 pub const TRUNCATED: Code = "meetingsEngineTruncated";
 pub const NO_LOCAL_MODEL: Code = "meetingsLocalMissing";
+/// The plan has less left than the person's limit, and they asked to stop using it then. Nothing was sent.
+pub const PLAN_LOW: Code = "meetingsPlanLow";
+/// How old the known usage of a plan may be when a call decides on it.
+pub const USAGE_AGE: Duration = Duration::from_secs(10 * 60);
+const USAGE_CALL: Duration = Duration::from_secs(20);
 
 /// How many characters of transcript one call takes. The local model has a 32 K token window and shares the device with a
 /// call, so it takes less; a service takes a long meeting in one call (a window of 100 K tokens is about 300 K characters).
@@ -256,11 +263,72 @@ impl Engines {
                 Role::Summary => settings.summary = profile.clone(),
             }
         }
-        let first = self.resolve(&source, &settings, role).and_then(|engine| work(engine.as_ref()));
+        let first = match self.held_back(&source, &settings, role) {
+            Some(code) => Err(code),
+            None => self.resolve(&source, &settings, role).and_then(|engine| work(engine.as_ref())),
+        };
         match first {
             Err(_) if self.fallback(&settings, role) => work(&self.local),
             result => result,
         }
+    }
+
+    /// How much of a plan is left, asked again when the last read is older than `max_age`. The read leaves the way the
+    /// calls do: through the device of the setting, or not at all when that way cannot open.
+    pub fn read_usage(&self, plan: Plan, max_age: Duration) -> Option<usage::Usage> {
+        let source = self.source();
+        let settings = (source.settings)();
+        self.usage_of(&source, &settings, plan, max_age)
+    }
+
+    fn usage_of(&self, source: &Source, settings: &Settings, plan: Plan, max_age: Duration) -> Option<usage::Usage> {
+        let route = match &settings.output {
+            Output::Direct => None,
+            Output::Device { device } => match (source.route)(device) {
+                Ok(route) => Some(route),
+                Err(_) => return self.plans.usage(plan),
+            },
+        };
+        let client = crate::providers::upstream_client(route.as_ref().map(EngineRoute::proxy), USAGE_CALL).ok()?;
+        self.plans.read_usage(plan, &client, max_age)
+    }
+
+    /// Whether a plan has less left than the limit of the person. A plan with no limit, or whose usage is not known, never has.
+    pub fn low(settings: &Settings, usage: Option<usage::Usage>) -> bool {
+        settings.plan_limit.action != LimitAction::Off && usage.is_some_and(|usage| !usage.unlimited && usage.left < settings.plan_limit.percent)
+    }
+
+    /// Why the engine of a job is not called at all: its plan is under the limit and the person chose to stop using it then.
+    /// Only that choice asks the service how much is left before a call.
+    fn held_back(&self, source: &Source, settings: &Settings, role: Role) -> Option<Code> {
+        let Choice::Plan { plan, .. } = &settings.profile(role).engine else { return None };
+        if settings.plan_limit.action != LimitAction::Stop {
+            return None;
+        }
+        Self::low(settings, self.usage_of(source, settings, *plan, USAGE_AGE)).then_some(PLAN_LOW)
+    }
+
+    /// The plan in use that has the least left under the limit of the person, with what the limit does: what the bell says
+    /// while it is true. It asks a service again only when what is known is older than `USAGE_AGE`.
+    pub fn low_plan(&self) -> Option<(Plan, usage::Usage, LimitAction)> {
+        let source = self.source();
+        let settings = (source.settings)();
+        if settings.plan_limit.action == LimitAction::Off {
+            return None;
+        }
+        let mut plans = Vec::new();
+        for role in [Role::Format, Role::Summary] {
+            if let Choice::Plan { plan, .. } = &settings.profile(role).engine {
+                if !plans.contains(plan) {
+                    plans.push(*plan);
+                }
+            }
+        }
+        plans
+            .into_iter()
+            .filter_map(|plan| self.usage_of(&source, &settings, plan, USAGE_AGE).filter(|usage| Self::low(&settings, Some(*usage))).map(|usage| (plan, usage)))
+            .min_by_key(|(_, usage)| usage.left)
+            .map(|(plan, usage)| (plan, usage, settings.plan_limit.action))
     }
 
     /// "Probar conexión": one short question to the engine of the profile of `role`, with no fallback, so it shows whether

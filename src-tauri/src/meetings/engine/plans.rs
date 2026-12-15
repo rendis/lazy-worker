@@ -15,11 +15,14 @@
 //!   is renewed before it ends, with the client id only (no secret after a device flow), and the new refresh token is saved
 //!   at once.
 //!
+//! How much of a plan is left (`usage`) is read with the same token from the address that each service's own client asks, and
+//! kept in memory only.
+//!
 //! The tokens are in the login Keychain (`SecretStore`, service `SERVICE`), and in memory while the app runs. They never go to
 //! a log, an argument, an environment, a file or the webview. The webview sees the code the person types, and nothing else.
 //! A plan's token is not an official API: the provider can change or block it.
 
-use super::{Code, FAILED, SIGNED_OUT, TIMEOUT, UNREACHABLE};
+use super::{usage::{self, Usage}, Code, FAILED, SIGNED_OUT, TIMEOUT, UNREACHABLE};
 use crate::{
     meetings::settings::Plan,
     platform::{SecretName, SecretStore},
@@ -148,6 +151,8 @@ impl Token {
 #[serde(rename_all = "camelCase")]
 pub struct PlanState {
     pub signed_in: bool,
+    /// How much of the plan is left, as of the last read. `None` while it was never read or the service does not say it.
+    pub usage: Option<Usage>,
 }
 
 /// The sign-in that waits for the person, as the picker shows it.
@@ -187,6 +192,8 @@ struct Inner {
     flow: Option<Flow>,
     next: u64,
     copilot_base: Option<String>,
+    /// How much of each plan is left, and when it was read.
+    usage: HashMap<&'static str, (Usage, Instant)>,
 }
 
 pub struct Plans {
@@ -197,6 +204,8 @@ pub struct Plans {
     renewing: Mutex<()>,
     /// Set when the person comes back to the window: the waiting thread asks the service at once.
     nudge: AtomicBool,
+    /// One read of the usage at a time, so two callers that find it old ask the service once.
+    measuring: Mutex<()>,
 }
 
 fn account(plan: Plan) -> &'static str {
@@ -216,7 +225,7 @@ impl Plans {
     }
 
     pub fn with(secrets: Arc<dyn SecretStore>, endpoints: Endpoints) -> Arc<Self> {
-        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()), renewing: Mutex::new(()), nudge: AtomicBool::new(false) })
+        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()), renewing: Mutex::new(()), nudge: AtomicBool::new(false), measuring: Mutex::new(()) })
     }
 
     pub fn chatgpt_api(&self) -> String {
@@ -250,6 +259,7 @@ impl Plans {
         let _ = self.secrets.delete(Self::name(plan));
         let mut inner = self.inner.lock().unwrap();
         inner.stored.insert(account(plan), None);
+        inner.usage.remove(account(plan));
         if plan == Plan::Copilot {
             inner.copilot_base = None;
         }
@@ -260,7 +270,10 @@ impl Plans {
     }
 
     pub fn state(&self) -> PlansState {
-        let state = |plan| PlanState { signed_in: self.load(plan).is_some() };
+        let state = |plan| {
+            let signed_in = self.load(plan).is_some();
+            PlanState { signed_in, usage: self.usage(plan).filter(|_| signed_in) }
+        };
         let flow = self.inner.lock().unwrap().flow.as_ref().map(|flow| FlowView {
             plan: flow.plan,
             user_code: flow.user_code.clone(),
@@ -514,25 +527,88 @@ impl Plans {
     /// The Copilot API address of the account: `endpoints.api` of `GET /copilot_internal/user`, as LiteLLM reads it. A
     /// business or enterprise plan has its own. An answer that is not an HTTPS address of `githubcopilot.com` is ignored.
     pub fn copilot_base(&self, client: &reqwest::blocking::Client) -> Result<String, Code> {
-        const DEFAULT: &str = "https://api.githubcopilot.com";
         if let Some(base) = self.inner.lock().unwrap().copilot_base.clone() {
             return Ok(base);
         }
         let token = self.token(Plan::Copilot)?;
-        let found = (|| {
-            let url = upstream_target(&self.endpoints.github_api, "/copilot_internal/user", None).ok()?;
-            let mut authorization = reqwest::header::HeaderValue::from_str(&format!("token {}", token.bearer())).ok()?;
-            authorization.set_sensitive(true);
-            let response = client.get(url).header("authorization", authorization).header("accept", "application/json").header("user-agent", "GithubCopilot/1.155.0").send().ok()?;
-            let body = read_json(response).ok()?;
+        let user = self.copilot_user(client, &token);
+        Ok(self.keep_copilot(user.as_ref()))
+    }
+
+    /// What GitHub says about the Copilot of the account: its API address and how much of the plan is left.
+    fn copilot_user(&self, client: &reqwest::blocking::Client, token: &Token) -> Option<Value> {
+        let url = upstream_target(&self.endpoints.github_api, "/copilot_internal/user", None).ok()?;
+        let mut authorization = reqwest::header::HeaderValue::from_str(&format!("token {}", token.bearer())).ok()?;
+        authorization.set_sensitive(true);
+        let response = client.get(url).header("authorization", authorization).header("accept", "application/json").header("user-agent", "GithubCopilot/1.155.0").send().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        read_json(response).ok()
+    }
+
+    /// Keeps the API address and the usage of an answer of `copilot_user`, and returns the address.
+    fn keep_copilot(&self, user: Option<&Value>) -> String {
+        const DEFAULT: &str = "https://api.githubcopilot.com";
+        let found = user.and_then(|body| {
             let base = body.pointer("/endpoints/api")?.as_str()?.trim_end_matches('/').to_owned();
             let url = reqwest::Url::parse(&base).ok()?;
             let host = url.host_str()?;
             (url.scheme() == "https" && (host == "githubcopilot.com" || host.ends_with(".githubcopilot.com")) && url.path() == "/").then_some(base)
-        })();
+        });
         let base = found.unwrap_or_else(|| DEFAULT.to_owned());
-        self.inner.lock().unwrap().copilot_base = Some(base.clone());
-        Ok(base)
+        let mut inner = self.inner.lock().unwrap();
+        inner.copilot_base = Some(base.clone());
+        if let Some(usage) = user.and_then(usage::copilot) {
+            inner.usage.insert(account(Plan::Copilot), (usage, Instant::now()));
+        }
+        base
+    }
+
+    /// How much of a plan is left, as of the last read.
+    pub fn usage(&self, plan: Plan) -> Option<Usage> {
+        self.inner.lock().unwrap().usage.get(account(plan)).map(|(usage, _)| *usage)
+    }
+
+    /// How much of a plan is left, asked again when the last read is older than `max_age`. It goes out through `client`, as
+    /// the calls of the engine do. A read that fails keeps what was known: the usage is information, never an error.
+    pub fn read_usage(&self, plan: Plan, client: &reqwest::blocking::Client, max_age: Duration) -> Option<Usage> {
+        let _one_at_a_time = self.measuring.lock().unwrap();
+        let known = self.inner.lock().unwrap().usage.get(account(plan)).copied();
+        if known.is_some_and(|(_, at)| at.elapsed() < max_age) {
+            return known.map(|(usage, _)| usage);
+        }
+        let token = self.token(plan).ok()?;
+        match plan {
+            Plan::Copilot => {
+                if let Some(user) = self.copilot_user(client, &token) {
+                    self.keep_copilot(Some(&user));
+                }
+            }
+            Plan::Chatgpt => {
+                if let Some(usage) = self.chatgpt_usage(client, &token) {
+                    self.inner.lock().unwrap().usage.insert(account(plan), (usage, Instant::now()));
+                }
+            }
+        }
+        self.usage(plan)
+    }
+
+    /// `GET /wham/usage` of the ChatGPT backend, beside the `/codex` address of the calls, with the headers of a call.
+    fn chatgpt_usage(&self, client: &reqwest::blocking::Client, token: &Token) -> Option<Usage> {
+        let base = self.endpoints.chatgpt_api.trim_end_matches('/');
+        let url = upstream_target(base.strip_suffix("/codex").unwrap_or(base), "/wham/usage", None).ok()?;
+        let mut authorization = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", token.bearer())).ok()?;
+        authorization.set_sensitive(true);
+        let mut request = client.get(url).header("authorization", authorization).header("accept", "application/json").header("originator", super::chat::CHATGPT_ORIGINATOR).header("user-agent", super::chat::CHATGPT_AGENT);
+        if let Some(account) = token.account_id() {
+            request = request.header("chatgpt-account-id", account);
+        }
+        let response = request.send().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        usage::chatgpt(&read_json(response).ok()?)
     }
 }
 

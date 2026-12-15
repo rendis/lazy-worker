@@ -406,6 +406,13 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().poll_now();
             Ok(Value::Null)
         }
+        RefreshMeetingPlanUsage => {
+            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            for plan in [settings::Plan::Chatgpt, settings::Plan::Copilot] {
+                engines.read_usage(plan, std::time::Duration::from_secs(60));
+            }
+            json(engines.plans().state())
+        }
         SignOutMeetingPlan { plan } => {
             controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().sign_out(plan);
             Ok(Value::Null)

@@ -77,6 +77,7 @@ pub(super) async fn run(
         | Request::StartMeetingPlanSignIn { .. }
         | Request::CancelMeetingPlanSignIn
         | Request::PollMeetingPlanSignIn
+        | Request::RefreshMeetingPlanUsage
         | Request::SignOutMeetingPlan { .. }
         | Request::UpdateMeetingSummary { .. }
             | Request::RegenerateMeetingSummary { .. }

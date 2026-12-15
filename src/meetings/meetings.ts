@@ -1,9 +1,9 @@
 import "./meetings.css";
-import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
+import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
 import { meetingTitle } from "../bridge/meeting-title";
 import { speechModels } from "../bridge/meeting-asr";
-import { collapse, disclosure, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
+import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import { formatBytes } from "../bridge/files";
 import { messages, type Language, type Message } from "../i18n/messages";
 
@@ -11,11 +11,12 @@ import { messages, type Language, type Message } from "../i18n/messages";
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, remember, rememberedModels } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
+import { effortFor, isLow, modelLabel, mountPlanMeter, usageText } from "./meeting-plans";
 import { mountStatus, needs, setSlot, summariesChosen } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden } from "../ui/motion";
+import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 import { actionButton, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
@@ -27,7 +28,7 @@ import { mountWindow } from "../ui/windows";
 import { askPermission } from "../ui/permission";
 
 /**
- * The Meetings view: the library tab (`meeting-library.ts`) and the settings card with its four tabs. Everything
+ * The Meetings view: the library tab (`meeting-library.ts`) and the settings, a tab bar over one pane for each part. Everything
  * here is text the person chose or the app wrote; a name that came from a meeting is only ever set as text.
  *
  * `render` shows the saved settings. A control asks the host to change them, and the host saves them with the rest of
@@ -175,54 +176,6 @@ export function mountMeetings(host: Host) {
 
   const size = (bytes: number) => formatBytes(bytes, host.language());
 
-  /** Which folds the person opened, kept in this viewer's browser: a fold id and a flag, never meeting content. */
-  const foldKey = "lazy-worker.meetings.intelligence";
-  function readFolds(): Record<string, boolean> {
-    try {
-      const value: unknown = JSON.parse(localStorage.getItem(foldKey) ?? "{}");
-      return value && typeof value === "object" ? value as Record<string, boolean> : {};
-    } catch {
-      return {};
-    }
-  }
-  /** The sections of an accordion, by its name: opening one closes the others. */
-  const accordions = new Map<string, { id: string; fold: ReturnType<typeof disclosure> }[]>();
-  /** Keeps which folds are open for the next time. */
-  function saveFolds(changes: Record<string, boolean>): void {
-    try {
-      localStorage.setItem(foldKey, JSON.stringify({ ...readFolds(), ...changes }));
-    } catch {
-      // Without storage the sections open again next time.
-    }
-  }
-
-  /**
-   * A section: a heading line across the pane (its icon, its name, an optional note, what it holds now in `summary`, and
-   * the chevron at the end) that folds what follows. It reads as a heading, never as one more option. Advanced starts
-   * closed; the others open. A section of an `accordion` starts closed, and only one of its sections is open at a time.
-   */
-  function section(id: string, glyph: string, title: Message, note: Message | undefined, children: HTMLElement[], closedAtFirst = false,
-    options: { summary?: HTMLElement; accordion?: string } = {}) {
-    const name = bind(h("span", { class: "meetings-section-name", id: uid() }), title);
-    const peers = options.accordion ? accordions.get(options.accordion) ?? [] : [];
-    const fold = disclosure({
-      label: [h("span", { class: "meetings-section-icon" }, icon(glyph)),
-        h("span", { class: "meetings-section-words" }, name, note && bind(h("span", { class: "setting-note" }), note)),
-        ...(options.summary ? [options.summary] : [])],
-      class: "meetings-section-trigger", chevron: "end",
-      onChange: open => {
-        const group = options.accordion ? accordions.get(options.accordion) ?? [] : [];
-        const closed = open ? group.filter(peer => peer.id !== id && peer.fold.open) : [];
-        for (const peer of closed) peer.fold.set(false);
-        saveFolds({ [id]: open, ...Object.fromEntries(closed.map(peer => [peer.id, false])) });
-      },
-    }, ...children);
-    const opened = closedAtFirst || options.accordion ? readFolds()[id] === true : readFolds()[id] !== false;
-    fold.set(opened && !peers.some(peer => peer.fold.open));
-    if (options.accordion) accordions.set(options.accordion, [...peers, { id, fold }]);
-    return { fold, name, root: h("section", { class: "meetings-section" }, h("h3", { class: "meetings-section-head" }, fold.trigger), fold.root) };
-  }
-
   // --- General -------------------------------------------------------------------------------------------------------
 
   /** The rows of each block of the settings page, by the question it answers. */
@@ -324,9 +277,8 @@ export function mountMeetings(host: Host) {
   }
 
   // --- Engines -------------------------------------------------------------------------------------------------------
-  // One tab holds every engine of Meetings as an accordion: the transcription, the summaries (who writes them and the
-  // tasks), the extras, the space the models take, and the rare options. Each model sits where its job is chosen, and
-  // each heading says what its section holds now, so the tab reads at a glance with every section closed.
+  // The Summaries tab holds who may write for Meetings (the plans and the providers), the model and effort of each job,
+  // what to do when a plan has little left, and how the calls leave.
 
   /** A row with an icon, its name and description, and the controls of `.meetings-end` at its end. */
   function engineRow(glyph: HTMLElement, titleKey: Message | undefined, noteKey?: Message) {
@@ -355,13 +307,21 @@ export function mountMeetings(host: Host) {
     const signOutTip = tip({ class: "meetings-slot" }, signOut);
     const signIn = actionButton({ icon: "log-in", label: bind(h("span"), "meetingsPlanSignIn"), onClick: () => picker.openSignIn(signIn, plan) });
     const signInSlot = h("span", { class: "meetings-slot" }, signIn);
-    row.end.append(connected, signOutTip, disconnected, signInSlot);
+    const choose: HTMLButtonElement = actionButton({ icon: "box", label: bind(h("span"), "meetingsModelChange"), onClick: () => picker.openModels(choose, plan) });
+    const chooseSlot = h("span", { class: "meetings-slot" }, choose);
+    row.end.append(connected, chooseSlot, signOutTip, disconnected, signInSlot);
     renders.push(() => {
       const known = state?.plans[plan];
       const on = Boolean(known?.signedIn);
       const uses = (engine: MeetingEngine) => engine.kind === "plan" && engine.plan === plan;
       const used = uses(settings.format.engine) || uses(settings.summary.engine);
       setSlot(connected, on);
+      setSlot(chooseSlot, on);
+      choose.disabled = !enabled;
+      // A connected plan says how much of it is left, once its service said it.
+      const left = on ? usageText(known?.usage, t, host.language()) : "";
+      setText(row.note, left || t("meetingsEnginesPlanNote"));
+      row.note.toggleAttribute("data-warn", on && isLow(known?.usage, settings.planLimit));
       setSlot(signOutTip, on);
       setSlot(disconnected, !on);
       setSlot(signInSlot, !on);
@@ -420,13 +380,27 @@ export function mountMeetings(host: Host) {
 
   // --- The tasks: formatting and summary -----------------------------------------------------------------------------
 
-  /** A new engine suggests low effort; the same engine with another model keeps what the person chose. */
+  /** The effort that the app suggests with an engine for a job: the one of the plan, and low for a provider. */
+  const suggestedEffort = (role: MeetingRole, engine: MeetingEngine): MeetingEffort => (engine.kind === "plan" ? state?.suggested.effort[role][engine.plan] ?? "low" : "low");
+
+  /** A new engine takes its suggested effort; the same engine with another model keeps what the person chose. */
   function chooseEngine(role: MeetingRole, engine: MeetingEngine): void {
     change(current => {
       const before = current[role].engine;
       const same = before.kind === engine.kind && (engine.kind !== "plan" || (before as typeof engine).plan === engine.plan) && (engine.kind !== "provider" || (before as typeof engine).server === engine.server);
-      return { ...current, [role]: { engine, effort: same ? current[role].effort : engine.kind === "local" ? null : "low" } };
+      return { ...current, [role]: { engine, effort: same ? current[role].effort : engine.kind === "local" ? null : suggestedEffort(role, engine) } };
     });
+  }
+
+  /** Asks the plans how much of each is left, and shows it. A read that fails changes nothing. */
+  function refreshUsage(): void {
+    if (host.remote || !state || !(state.plans.chatgpt.signedIn || state.plans.copilot.signedIn)) return;
+    void desktop.refreshMeetingPlanUsage().then(plans => {
+      if (!state) return;
+      state = { ...state, plans: { ...plans, flow: state.plans.flow } };
+      for (const apply of renders) apply();
+      picker.update();
+    }).catch(() => {});
   }
 
   /** A menu of a task row, as the Group by select of Tools draws it. Its options are set by `render` from what exists. */
@@ -475,9 +449,8 @@ export function mountMeetings(host: Host) {
       set(current => {
         const next: MeetingEngine = current.engine.kind === "provider" ? { ...current.engine, model: id }
           : current.engine.kind === "plan" ? { kind: "plan", plan: current.engine.plan, ...(id ? { model: id } : {}) } : current.engine;
-        // A model that takes the effort of the profile keeps it; one that does not reason has none to keep.
-        const effort = entry && entry.efforts.length === 0 ? null : current.effort ?? (entry ? "low" : null);
-        return { engine: next, effort };
+        // A model that takes the effort of the profile keeps it; another gets the suggested one, or none when it does not reason.
+        return { engine: next, effort: effortFor(entry, current.effort, suggestedEffort(role, next)) };
       });
     });
     const effortMenu = menu("meetingsEffort", value => set(current => ({ ...current, effort: value as MeetingEffort })));
@@ -512,19 +485,20 @@ export function mountMeetings(host: Host) {
     /** The profile that the app suggests for what is chosen now, and the words that say it. */
     function suggestion(): { target: { engine: MeetingEngine; effort: MeetingEffort | null }; text: string } | undefined {
       const engine = settings[role].engine;
-      const lowWord = t("meetingsEffortLow").toLowerCase();
       if (engine.kind === "local") return { target: { engine, effort: null }, text: fill(t("meetingsSuggestedModel"), { model: state?.models.local.name ?? "" }) };
+      const wanted = suggestedEffort(role, engine);
+      const word = t(efforts.find(([value]) => value === wanted)![1]).toLowerCase();
       if (engine.kind === "plan") {
-        const id = state?.suggested[role][engine.plan] ?? "";
+        // A list that says what each model costs comes the cheapest first, and the live text is a light job.
+        const id = role === "format" && listed[0]?.cost ? listed[0].id : state?.suggested[role][engine.plan] ?? "";
         const name = listed.find(entry => entry.id === id)?.name ?? id;
-        const low = takesOf(id).includes("low");
+        const takes = takesOf(id).includes(wanted);
         return {
-          target: { engine: { kind: "plan", plan: engine.plan, model: id }, effort: low ? "low" : null },
-          text: fill(t(low ? "meetingsSuggestedFull" : "meetingsSuggestedModel"), { model: name, effort: lowWord }),
+          target: { engine: { kind: "plan", plan: engine.plan, model: id }, effort: takes ? wanted : null },
+          text: fill(t(takes ? "meetingsSuggestedFull" : "meetingsSuggestedModel"), { model: name, effort: word }),
         };
       }
-      const low = takesOf(engine.model).includes("low");
-      return low ? { target: { engine, effort: "low" }, text: fill(t("meetingsSuggestedEffort"), { effort: lowWord }) } : undefined;
+      return takesOf(engine.model).includes(wanted) ? { target: { engine, effort: wanted }, text: fill(t("meetingsSuggestedEffort"), { effort: word }) } : undefined;
     }
 
     const render = () => {
@@ -576,7 +550,8 @@ export function mountMeetings(host: Host) {
         const id = state?.suggested[role][saved.engine.plan] ?? "";
         models.push(["", `${t("meetingsModelSuggested")} · ${listed.find(entry => entry.id === id)?.name ?? id}`]);
       }
-      for (const entry of listed) models.push([entry.id, entry.name]);
+      // A list that says what each model costs (Copilot) shows it beside the name.
+      for (const entry of listed) models.push([entry.id, modelLabel(entry, t, host.language())]);
       if (chosen && !models.some(([id]) => id === chosen)) models.push([chosen, chosen]);
       modelMenu.show(models, chosen ?? "");
       modelMenu.control.disabled = !enabled || signedOut;
@@ -713,17 +688,29 @@ export function mountMeetings(host: Host) {
   const cloud = collapse(h("div", { class: "meetings-cloud-notice" }, notice({ icon: "cloud", text: bind(h("span"), "meetingsCloudNote") })));
   renders.push(() => cloud.set(settings.format.engine.kind !== "local" || settings.summary.engine.kind !== "local"));
 
-  /** A small heading inside a section, for a group of its rows. */
-  const subhead = (key: Message) => bind(h("h4", { class: "meetings-subhead" }), key);
+  // What happens when a plan has less left than the person's limit: nothing, the bell says it, or the plan is not used.
+  const limit = row("gauge", "meetingsPlanLimit", "meetingsPlanLimitNote");
+  const limitChoice = choice(limit.label, [["off", "meetingsLimitOff", "circle-off"], ["warn", "meetingsLimitWarn", "bell"], ["stop", "meetingsLimitStop", "octagon-pause"]] as const,
+    () => settings.planLimit.action, action => change(current => ({ ...current, planLimit: { ...current.planLimit, action } })));
+  const limitPercents = [10, 20, 30, 50] as const;
+  const limitSelect = h("select");
+  bind(limitSelect, "meetingsLimitPercent", "aria-label");
+  limitSelect.addEventListener("change", () => change(current => ({ ...current, planLimit: { ...current.planLimit, percent: Number(limitSelect.value) } })));
+  limit.root.append(h("span", { class: "meetings-end" }, h("span", { class: "group-by-control" }, limitSelect, icon("chevron-down")), limitChoice.root));
+  renders.push(() => {
+    // The saved percent shows even when it is not one of the offered ones.
+    const offered = [...new Set([...limitPercents, settings.planLimit.percent])].sort((a, b) => a - b);
+    const words = offered.map(percent => fill(t("meetingsLimitUnder"), { percent: `${percent}%` }));
+    if ([...limitSelect.options].map(option => option.textContent).join("|") !== words.join("|")) {
+      limitSelect.replaceChildren(...offered.map((percent, at) => h("option", { value: String(percent) }, words[at])));
+    }
+    if (document.activeElement !== limitSelect) limitSelect.value = String(settings.planLimit.percent);
+    limitSelect.disabled = !enabled || settings.planLimit.action === "off";
+  });
 
-  // Advanced: what few people change. Another transcription model, who may write the summaries and the model and effort
-  // of each job, how often the running summary updates, and how the connection leaves.
+  /** A small heading inside a pane, for a group of its rows. */
+  const subhead = (key: Message) => bind(h("h3", { class: "meetings-subhead" }), key);
   const connection = h("div", { class: "meetings-rows" });
-  const advancedSection = section("advanced", "sliders-horizontal", "meetingsSectionAdvanced", "meetingsAdvancedNote", [
-    subhead("meetingsSectionEngines"), engines,
-    subhead("meetingsSectionTasks"), h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, fallback.root, cloud.root),
-    subhead("meetingsAdvancedConnection"), connection,
-  ], true);
 
   // --- Whether the chosen engines can work -----------------------------------------------------------------------------
 
@@ -918,6 +905,9 @@ export function mountMeetings(host: Host) {
     fail: error => host.fail(error),
     engine: role => settings[role].engine,
     choose: chooseEngine,
+    profile: role => settings[role],
+    useProfiles: (profiles: Record<MeetingRole, MeetingProfile>) => change(current => ({ ...current, ...profiles })),
+    refreshUsage,
     state: () => state,
     refresh: () => api.refresh(),
     servers: () => servers,
@@ -951,6 +941,8 @@ export function mountMeetings(host: Host) {
     canChooseSpeech: () => enabled && !state?.recording,
     change,
     useEngine(engine, from) {
+      // A plan asks which of its models write, and with how much effort: they cost differently.
+      if (engine.kind === "plan") return picker.openModels(from, engine.plan);
       if (engine.kind !== "provider") {
         chooseEngine("format", engine);
         chooseEngine("summary", engine);
@@ -964,6 +956,7 @@ export function mountMeetings(host: Host) {
       } else if (server) picker.openServer(from, "summary", server);
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
+    chooseModels: (from, plan) => picker.openModels(from, plan),
     addProvider: from => picker.openAdd(from, "summary"),
     engineProblem,
     refresh: () => api.refresh(),
@@ -972,21 +965,40 @@ export function mountMeetings(host: Host) {
   });
   renders.push(jobs.render);
 
-  // --- Tabs ----------------------------------------------------------------------------------------------------------
+  // --- The settings --------------------------------------------------------------------------------------------------
+  // A tab bar over one pane of glass for each part, so nothing is looked for in one long list: what Meetings does and
+  // with what, the languages and the voice, the meeting itself, the summaries and who writes them, and the privacy.
+  // Each pane scrolls inside itself.
 
-  // --- The page -----------------------------------------------------------------------------------------------------
-  // One page of blocks, each the answer to one question, in the order a person asks them; Advanced folds what few
-  // people change. It is one pane of glass whose rows scroll inside it.
-
-  const block = (key: Message, children: HTMLElement[]) =>
-    h("section", { class: "meetings-block" }, bind(h("h3", { class: "meetings-block-title", tabindex: "-1" }), key), h("div", { class: "meetings-rows" }, ...children));
-  const page = h("div", { class: "meetings-panel meetings-page" },
-    jobs.block,
-    block("meetingsBlockVoice", blocks.voice),
-    block("meetingsBlockDuring", blocks.during),
-    block("meetingsBlockAfter", [...blocks.after, instructions.root]),
-    block("meetingsBlockPrivacy", blocks.privacy),
-    advancedSection.root);
+  // The layout is the one of Settings: tabs of words alone, the full width, and as many columns of groups as fit (one in a narrow window),
+  // each group a heading over its rows.
+  const pane = (...children: (HTMLElement | false)[]) => h("div", { class: "meetings-pane" }, h("div", { class: "meetings-panel meetings-page" }, ...children.filter(Boolean) as HTMLElement[]));
+  const part = (key: Message, ...children: HTMLElement[]) => h("section", { class: "meetings-block" }, subhead(key), h("div", { class: "meetings-rows" }, ...children));
+  const wide = (...children: HTMLElement[]) => h("div", { class: "meetings-block meetings-block-wide" }, ...children);
+  const [spokenRow, pairRow, myVoiceRow, glossaryRow, knownRow] = blocks.voice;
+  const [startRow, floatingRow, demoRow, namesRow] = blocks.during;
+  const [vaultLine, touchRow, relockRow, recoveryRow, ...keptRows] = blocks.privacy;
+  const settingsTabs = tabset({
+    id: "meetings-settings", label: t("meetingsSettingsTabs"), labelKey: "meetingsSettingsTabs", translate: t, className: "settings-tabs",
+    tabs: [
+      { id: "general", title: "meetingsTabGeneral", panel: pane(wide(jobs.block)) },
+      { id: "voice", title: "meetingsTabVoice", panel: pane(
+        part("meetingsGroupLanguages", spokenRow, pairRow, glossaryRow),
+        part("meetingsGroupVoices", myVoiceRow, knownRow)) },
+      { id: "during", title: "meetingsTabDuring", panel: pane(
+        part("meetingsGroupStart", startRow, namesRow),
+        part("meetingsGroupFloating", floatingRow, demoRow)) },
+      { id: "summaries", title: "meetingsTabSummaries", panel: pane(
+        part("meetingsSectionEngines", cloud.root, engines),
+        part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
+        part("meetingsSectionModels", formatTask, summaryTask, limit.root, fallback.root),
+        part("meetingsAdvancedConnection", connection)) },
+      { id: "privacy", title: "meetingsBlockPrivacy", panel: pane(
+        part("meetingsGroupProtection", vaultLine, touchRow, relockRow, recoveryRow),
+        part("meetingsGroupKept", ...keptRows)) },
+    ],
+    onSelect: id => { if (id === "summaries") refreshUsage(); },
+  });
 
   // While a meeting runs, "En curso" in the library shows the live view. A window that controls another device never
   // shows it: the live text belongs to the person at the device.
@@ -1014,7 +1026,9 @@ export function mountMeetings(host: Host) {
     summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings, state.models), choose: from => jobs.open(from, "summary") },
   });
   renders.push(() => library.summariesChanged());
-  const settingsPanel = h("div", { class: "meetings-settings", id: "meetings-settings-page" }, h("div", { class: "meetings-pane" }, page));
+  // The page reads as the Settings view does: its title, the tabs under it, the same gutter at both sides.
+  const settingsTitle = bind(h("h2", { class: "meetings-settings-title", tabindex: "-1" }), "meetingsSettingsOpen");
+  const settingsPanel = h("div", { class: "meetings-settings", id: "meetings-settings-page" }, settingsTitle, settingsTabs.bar, settingsTabs.panels);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
   let stopInProgress = false;
@@ -1294,7 +1308,22 @@ export function mountMeetings(host: Host) {
   // Detecting meetings and Quick start are the tool's own controls (`toolPills`), under the title of the library as
   // every tool's are under its title. The header itself sits in the title bar.
   const controls = header.querySelector<HTMLElement>(".tool-pills")!;
-  library.root.querySelector(".lib-heading")!.append(controls);
+  // Beside them, how much is left of each signed-in plan: what the person pays with stays in sight.
+  const meter = mountPlanMeter({
+    translate: t, language: host.language,
+    plans: () => {
+      const engine = settings.summary.engine;
+      const writes = engine.kind === "plan" ? engine.plan : undefined;
+      return (["chatgpt", "copilot"] as const)
+        .filter(plan => state?.plans[plan].signedIn)
+        .sort((a, b) => Number(b === writes) - Number(a === writes))
+        .map(plan => ({ plan, name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0], usage: state!.plans[plan].usage, low: isLow(state!.plans[plan].usage, settings.planLimit) }));
+    },
+    glyph: plan => anyIcon(planGlyph[plan]),
+    open: () => api.showSummaries(),
+  });
+  renders.push(meter.render);
+  library.root.querySelector(".lib-heading")!.append(h("div", { class: "meetings-heading-tools" }, controls, meter.root));
   actions.prepend(statusSlot);
   actions.append(gearTip);
   track(() => gearIcon.setLabel(t("meetingsSettingsOpen")));
@@ -1361,7 +1390,10 @@ export function mountMeetings(host: Host) {
   function openSettings(open: boolean): void {
     focusGear = !open;
     tabs.select(open ? "settings" : "library");
-    if (open) focusPage(page.querySelector<HTMLElement>(".meetings-block-title")!, "settings");
+    if (open) {
+      refreshUsage();
+      focusPage(settingsTitle, "settings");
+    }
   }
   gear.addEventListener("click", () => openSettings(true));
   // The settings are a place visited from the library: leaving Meetings leaves them, so coming back shows the library.
@@ -1386,7 +1418,6 @@ export function mountMeetings(host: Host) {
     else api.showLibrary();
   });
   drawHeader();
-  settingsPanel.classList.add("meeting-paper-settings");
   document.querySelector("[data-meetings-settings]")?.addEventListener("click", () => openSettings(true));
 
 
@@ -1545,6 +1576,7 @@ export function mountMeetings(host: Host) {
       retranslate();
       showRecording();
       tabs.retranslate();
+      settingsTabs.retranslate();
       library.retranslate();
       knownVoices.retranslate();
       myVoice.retranslate();
@@ -1567,6 +1599,14 @@ export function mountMeetings(host: Host) {
     showDownloads(): void {
       if (tabs.selected() !== "library") tabs.select("library");
       jobs.open(status.root);
+    },
+    /** Opens the settings on the summaries: who writes them, with which model, and what happens when a plan has little left. */
+    showSummaries(): void {
+      if (host.remote) return;
+      tabs.select("settings");
+      settingsTabs.select("summaries");
+      refreshUsage();
+      window.setTimeout(() => spotlight(limit.root), 320);
     },
     showTasks(): void {
       tabs.select("library");
@@ -1600,6 +1640,7 @@ export function mountMeetings(host: Host) {
       showSupport();
       showRecording();
       picker.update();
+      refreshUsage();
       greet();
       // What the vault keeps for the person: whether their voice is recorded, and their words.
       void myVoice.load();
