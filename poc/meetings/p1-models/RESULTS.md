@@ -26,6 +26,15 @@ WER after normalization (see below). WER-nf: without hesitations; it matters for
 
 \* The 1-minute load was above 25 at the start or end of that run, from other work on the machine. I ran the key AMI speed numbers again at a load of 12 to 21: Parakeet 0.337 became 0.025, Gemma E2B 0.078 became 0.061, Gemma E4B 0.144 became 0.129, Whisper turbo chunks 0.100 became 0.064. The WER did not change (decoding is greedy, temperature 0). The tables show the second run where there is one. The other speeds may still be up to about 1.5 times too slow.
 
+Gemma 4 E4B again (2026-12-15, same harness, files and machine; llama.cpp 0.9.0), for the two things the first run left out. The first run is reproduced: 9.4% on es with the "in its original language" prompt.
+
+| Gemma 4 E4B | es WER | en-ami WER / WER-nf | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Q8_0, the model card's prompt that names the language ("in Spanish into Spanish text") | 9.4% | 22.9% / 20.3% | 11.7 to 12.3 GB |
+| Q4_0 (the compact model of the app) with the Q8_0 projector, same prompt | 9.2% | 23.6% / 21.1% | 8.2 to 8.8 GB |
+
+Naming the language changes nothing. The compact model loses under 1 point on the meeting and none on Spanish, with about 3.5 GB less. The speed of these runs (RTF 0.12 to 0.20) was taken with other work on the machine.
+
 ## What the numbers show
 
 1. **Whisper on the whole file is not usable for meetings.** whisper.cpp decodes long audio with its previous text as context. On AMI turbo repeats "So it's 50 million euros" for minutes. On VoxPopuli large-v3 repeats "Gracias, señora presidenta" and drops segments. It also detects the language once, so the mix file comes out as English (81 to 84% WER). With pause chunks both Whisper models are among the best, and each chunk detects its own language (mix: 17 chunks detected as English, 19 as Spanish; not checked chunk by chunk).
