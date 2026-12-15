@@ -23,6 +23,8 @@ export const releases: readonly Release[] = [
         es: "Una Guía, desde el botón de reproducir junto a la campana, muestra cada herramienta en movimiento, lo que puede hacer y sus primeros pasos. Una visita guiada la recorre la primera vez, y puedes repetirla desde ahí." },
       { en: "Home lists your first steps and checks each one as you do it: see what each tool does, choose who writes your summaries, record, mark Quick start, allow Accessibility and pair a device.",
         es: "Inicio muestra tus primeros pasos y marca cada uno cuando lo haces: ver qué hace cada herramienta, elegir quién escribe tus resúmenes, grabar, marcar Inicio rápido, permitir Accesibilidad y emparejar un dispositivo." },
+      { en: "A shell opened from another device always ends when that device goes, even if it was printing at that moment.",
+        es: "Un shell abierto desde otro dispositivo siempre termina cuando ese dispositivo se va, aunque estuviera escribiendo en ese momento." },
       { en: "New clips for Meetings and Devices, and clearer words for what Keep awake, Appear active, AI apps and Devices do.",
         es: "Nuevos clips de Reuniones y Dispositivos, y palabras más claras para lo que hacen Mantener despierto, Parecer activo, Apps de IA y Dispositivos." },
       { en: "With ChatGPT or Copilot you choose the model that writes your summaries and how much it thinks, right after you sign in and whenever you want. Copilot lists what each model costs, the cheapest first.",
