@@ -1320,18 +1320,20 @@ export function mountMeetings(host: Host) {
     fadeText(description, subpage ? "" : recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
     const canGoBack = !host.remote && (settingsOpen || recording || subpage);
     backIcon.setLabel(t(recording ? "meetingsLiveBack" : "meetingsSettingsBack"));
-    const showRecord = !host.remote && (settingsOpen || (libraryTools && !!(state?.vault.locked || state?.recording)));
+    // A device that cannot run Meetings has nothing to prepare, set or record: only the reason shows.
+    const usable = supported !== false;
+    const showRecord = usable && !host.remote && (settingsOpen || (libraryTools && !!(state?.vault.locked || state?.recording)));
     const button = showRecord ? (state?.recording ? "stop" : "record") : "none";
-    const next = [libraryTools, canGoBack, button].join(" ");
+    const next = [libraryTools, canGoBack, button, usable].join(" ");
     if (next === headerLayout) return;
     headerLayout = next;
     // The controls share one row. Change its width and hit targets only while the whole row is faded.
     header.inert = true;
     fadeThrough(header, () => {
       hideNow(help, !libraryTools);
-      hideNow(gearTip, !libraryTools || host.remote);
-      hideNow(statusSlot, !libraryTools || host.remote);
-      hideNow(controls, !libraryTools);
+      hideNow(gearTip, !libraryTools || host.remote || !usable);
+      hideNow(statusSlot, !libraryTools || host.remote || !usable);
+      hideNow(controls, !libraryTools || !usable);
       hideNow(back, !canGoBack);
       backButton.tabIndex = canGoBack ? 0 : -1;
       hideNow(recordTip, !showRecord);
@@ -1353,6 +1355,7 @@ export function mountMeetings(host: Host) {
     live.float().catch(() => {});
   }
   function openSettings(open: boolean): void {
+    if (open && supported === false) return;
     focusGear = !open;
     tabs.select(open ? "settings" : "library");
     if (open) {
@@ -1515,6 +1518,9 @@ export function mountMeetings(host: Host) {
 
   function showSupport(): void {
     const unsupported = supported === false;
+    // Nothing of Meetings stays open on a device that cannot run it: its settings and its windows go.
+    if (unsupported && tabs.selected() !== "library") tabs.select("library");
+    drawHeader();
     only([shown, unsupportedBox], unsupported ? [unsupportedBox] : [shown]);
     const reason = state?.reason ?? "system";
     setText(unsupportedReason, t(reason === "processor" ? "meetingsReasonProcessor" : reason === "systemVersion" ? "meetingsReasonSystemVersion" : "meetingsReasonSystem"));
@@ -1562,12 +1568,13 @@ export function mountMeetings(host: Host) {
     },
     /** Opens the table of jobs, where the downloads run, from a link such as the bell's. */
     showDownloads(): void {
+      if (supported === false) return;
       if (tabs.selected() !== "library") tabs.select("library");
       jobs.open(status.root);
     },
     /** Opens the settings on the summaries: who writes them, with which model, and what happens when a plan has little left. */
     showSummaries(): void {
-      if (host.remote) return;
+      if (host.remote || supported === false) return;
       tabs.select("settings");
       settingsTabs.select("summaries");
       refreshUsage();

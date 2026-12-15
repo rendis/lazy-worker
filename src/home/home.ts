@@ -78,7 +78,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       // The entry of a recording shows only while one runs, and Record only while none does.
       setHidden(live, state.recording === null);
       const recordButton = document.getElementById("home-record");
-      if (recordButton) setHidden(recordButton, state.recording !== null);
+      if (recordButton) setHidden(recordButton, state.recording !== null || !state.supported);
       if (!state.supported) { meetingsGap = "unsupported"; meetings = undefined; }
       // Reading an empty vault would make it; the library makes it with the first meeting.
       else if (!state.vault.exists) { meetingsGap = "none"; meetings = []; }
