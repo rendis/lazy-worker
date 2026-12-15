@@ -76,6 +76,8 @@ const CHATGPT_CLIENT_VERSION: &str = "0.177.4";
 pub const COPILOT_MODEL: &str = "claude-sonnet-5.5";
 /// The integration that Copilot serves the tokens of `plans::COPILOT_CLIENT_ID` as (LiteLLM's `copilot_integration_id`).
 pub const COPILOT_INTEGRATION: &str = "vscode-chat";
+/// The API version that the Copilot extension of VS Code sends with its model list (`networking.ts`, read 2026-12-15).
+const COPILOT_LIST_VERSION: &str = "2026-01-09";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -180,7 +182,7 @@ impl Chat {
         for (name, value) in &self.headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        let response = check_status(self.authorize(request, used)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
+        let response = check_status(self.authorize(request, used, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
         let models = parse_models(&read_body(response)?, &self.template);
         if models.is_empty() { Err(FAILED) } else { Ok(models) }
     }
@@ -268,7 +270,7 @@ impl Chat {
         for (name, value) in &self.headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        request = self.authorize(request, used)?;
+        request = self.authorize(request, used, false)?;
         let response = request.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
         let response = check_status(response)?;
         let text = match &self.wire {
@@ -304,7 +306,10 @@ impl Chat {
         }
     }
 
-    fn authorize(&self, request: RequestBuilder, used: &mut Option<String>) -> Result<RequestBuilder, Code> {
+    /// Adds the credentials and the headers of the service. `listing` is the request of the model list: Copilot answers
+    /// it as its own client asks it (`modelMetadataFetcher.ts` of the Copilot extension of VS Code, read 2026-12-15: intent
+    /// `model-access`, API version 2026-01-09), which is the version whose list says what each model costs.
+    fn authorize(&self, request: RequestBuilder, used: &mut Option<String>, listing: bool) -> Result<RequestBuilder, Code> {
         let sensitive = |value: String| {
             let mut value = HeaderValue::from_str(&value).map_err(|_| KEY_REJECTED)?;
             value.set_sensitive(true);
@@ -338,9 +343,9 @@ impl Chat {
                         .header("editor-version", "vscode/1.95.0")
                         .header("editor-plugin-version", "copilot-chat/0.26.7")
                         .header("user-agent", "GitHubCopilotChat/0.26.7")
-                        .header("openai-intent", "conversation-panel")
+                        .header("openai-intent", if listing { "model-access" } else { "conversation-panel" })
                         .header("x-initiator", "user")
-                        .header("x-github-api-version", "2025-04-01"),
+                        .header("x-github-api-version", if listing { COPILOT_LIST_VERSION } else { "2025-04-01" }),
                 }
             }
         })
@@ -448,7 +453,9 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
             if copilot && !copilot_serves(entry) {
                 return None;
             }
-            let name = ["display_name", "displayName"].iter().find_map(|key| entry.get(key).and_then(Value::as_str)).unwrap_or(id);
+            // Copilot names a model in `name` beside its `id`; elsewhere `name` may be the id itself.
+            let named: &[&str] = if copilot { &["display_name", "displayName", "name"] } else { &["display_name", "displayName"] };
+            let name = named.iter().find_map(|key| entry.get(key).and_then(Value::as_str)).filter(|name| !name.trim().is_empty()).unwrap_or(id);
             let efforts = match (entry.get("supported_reasoning_levels").and_then(Value::as_array), copilot) {
                 (Some(named), _) => levels(&|effort| named.iter().any(|level| level.get("effort").and_then(Value::as_str) == Some(effort.as_str()))),
                 (None, true) => {
@@ -600,6 +607,7 @@ mod tests {
         let models = parse_models(body.to_string().as_bytes(), "copilot");
         assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), vec!["gpt-5-mini", "claude-sonnet-5.5", "claude-opus-5.5", "plain"]);
         assert_eq!(models[0].cost, Some(effort::Cost { multiplier: Some(0.0), input: None, output: None }));
+        assert_eq!((models[1].name.as_str(), models[3].name.as_str()), ("Claude Sonnet 5.5", "plain"), "Copilot names a model in `name`");
         assert!(models[0].efforts.is_empty() && models[3].cost.is_none());
         assert_eq!(models[1].efforts, vec![Effort::Low, Effort::Medium]);
         assert_eq!(models[2].efforts, vec![Effort::Low, Effort::Medium, Effort::High], "a level that the app does not offer is left out");

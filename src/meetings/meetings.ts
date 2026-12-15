@@ -11,7 +11,7 @@ import { messages, type Language, type Message } from "../i18n/messages";
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, rememberedModels } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
-import { costText, isLow, mountPlanMeter, usageText } from "./meeting-plans";
+import { costText, effortMark, isLow, mountPlanMeter, usageText } from "./meeting-plans";
 import { mountStatus, needs, setSlot, summariesChosen } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
@@ -220,7 +220,7 @@ export function mountMeetings(host: Host) {
     });
     preview.classList.add("meetings-preview");
     preview.append(icon("loader-circle"), bind(h("span", { "aria-hidden": "true" }), "floatOpening"));
-    const demo = row("flask-conical", "floatDemoTitle", "floatDemoAbout", h("div", {}, preview, opening));
+    const demo = row("flask-conical", "floatDemoTitle", "floatDemoAbout", h("div", { class: "meetings-end" }, preview, opening));
     renders.push(() => {
       preview.disabled = !enabled || !!state?.recording;
       setText(demo.note!, t(state?.recording ? "floatDemoBusy" : "floatDemoAbout"));
@@ -500,9 +500,16 @@ export function mountMeetings(host: Host) {
       const words = [engineName(saved.engine)];
       if (saved.engine.kind === "local") words.push(state?.models.local.name ?? "");
       else words.push(model?.name ?? id, costText(model, t, host.language()));
-      if (saved.effort) words.push(fill(t("meetingsEffortWord"), { effort: t(efforts.find(([value]) => value === saved.effort)![1]).toLowerCase() }));
       const why = unlisted ? fill(t("meetingsModelsUnlisted"), { reason: t(unlisted) }) : "";
-      setText(now, [words.filter(Boolean).join(" · "), why].filter(Boolean).join(" "));
+      // The effort goes last with its icon, the same one as in the window that chooses it.
+      const line = [words.filter(Boolean).join(" · "), saved.effort ?? "", why].join("|");
+      if (now.dataset.line !== line) {
+        now.dataset.line = line;
+        const effort = saved.effort
+          ? h("span", { class: "meetings-task-effort" }, effortMark(saved.effort), fill(t("meetingsEffortWord"), { effort: t(efforts.find(([value]) => value === saved.effort)![1]).toLowerCase() }))
+          : undefined;
+        now.replaceChildren(h("span", {}, words.filter(Boolean).join(" · ")), ...(effort ? [h("span", { "aria-hidden": "true" }, "·"), effort] : []), ...(why ? [h("span", {}, why)] : []));
+      }
 
       // The suggestion, and whether the profile is already it. A plan with no model saved uses the suggested one.
       const suggestedNow = suggestion();

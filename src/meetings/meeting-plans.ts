@@ -12,6 +12,11 @@ import { formatHourMinute, formatShortDay } from "../ui/time";
 
 type Translate = (key: Message) => string;
 
+/** The mark of an effort, wherever an effort shows: three bars, as many lit as the effort is high. */
+export function effortMark(effort: MeetingEffort): HTMLElement {
+  return h("span", { class: "meetings-effort-mark", "data-level": effort, "aria-hidden": "true" }, h("span"), h("span"), h("span"));
+}
+
 const number = (value: number, language: string) => new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(value);
 
 /** What a model costs in its plan, in a few words: "Included", "1× per use", or its credits for a million tokens. Empty when the list does not say it. */
