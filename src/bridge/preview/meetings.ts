@@ -279,7 +279,8 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
   await new Promise(resolve => setTimeout(resolve, 300));
   // A Copilot plan lists what each model costs, the cheapest first.
   if ("plan" in from && from.plan === "copilot") {
-    const cost = (multiplier: number) => ({ multiplier, input: null, output: null });
+    // `?usage=low` shows an account billed by tokens: two prices for a million tokens.
+    const cost = (multiplier: number) => (previewQuery.get("usage") === "low" ? { multiplier: null, input: multiplier * 200 + 10, output: multiplier * 1000 + 50 } : { multiplier, input: null, output: null });
     return [
       { id: "gpt-5-mini", name: "GPT-5 mini", efforts: ["low", "medium", "high"], cost: cost(0) },
       { id: "gpt-4.1", name: "GPT-4.1", efforts: [], cost: cost(0) },
