@@ -19,6 +19,12 @@ export const releases: readonly Release[] = [
     version: "1.0.0",
     date: "2026-12-13",
     changes: [
+      { en: "A Guide, from the play button beside the bell, shows each tool moving, what it can do and its first steps. A guided tour walks through it the first time, and you can take it again from there.",
+        es: "Una Guía, desde el botón de reproducir junto a la campana, muestra cada herramienta en movimiento, lo que puede hacer y sus primeros pasos. Una visita guiada la recorre la primera vez, y puedes repetirla desde ahí." },
+      { en: "Home lists your first steps and checks each one as you do it: see what each tool does, choose who writes your summaries, record, mark Quick start, allow Accessibility and pair a device.",
+        es: "Inicio muestra tus primeros pasos y marca cada uno cuando lo haces: ver qué hace cada herramienta, elegir quién escribe tus resúmenes, grabar, marcar Inicio rápido, permitir Accesibilidad y emparejar un dispositivo." },
+      { en: "New clips for Meetings and Devices, and clearer words for what Keep awake, Appear active, AI apps and Devices do.",
+        es: "Nuevos clips de Reuniones y Dispositivos, y palabras más claras para lo que hacen Mantener despierto, Parecer activo, Apps de IA y Dispositivos." },
       { en: "With ChatGPT or Copilot you choose the model that writes your summaries and how much it thinks, right after you sign in and whenever you want. Copilot lists what each model costs, the cheapest first.",
         es: "Con ChatGPT o Copilot eliges el modelo que escribe tus resúmenes y cuánto piensa, justo al iniciar sesión y cuando quieras. Copilot muestra lo que cuesta cada modelo, del más barato al más caro." },
       { en: "Meetings shows how much of your ChatGPT or Copilot plan is left and when it renews, beside Detect meetings, and you decide what happens when it runs low: nothing, a warning, or stop using it.",

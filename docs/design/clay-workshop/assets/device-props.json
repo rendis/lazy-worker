@@ -1,0 +1,14 @@
+{
+  "request": "A sprite sheet of props for a clay stop-motion film: a 2 by 2 grid of four separate objects, each centered in its own quarter with clear empty space between them, front view. Top left: a chunky manila yellow file folder with a tab, closed. Top right: a chunky closed padlock, brass body with a small keyhole, thick steel-grey shackle closed. Bottom left: a horizontal toggle switch in the OFF state, a grey pill-shaped track with a cream round knob on the LEFT. Bottom right: the same toggle switch in the ON state, a green pill-shaped track with the cream round knob on the RIGHT. Made of handmade plasticine clay for a stop-motion film, soft warm studio light from the upper right, visible fingerprints and clay texture, matching the reference character's material. Transparent background with real alpha, clean edges, no halo, no cast shadow, no text, no letters, no numbers.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "miga-hips.png",
+    "mac-crop.png"
+  ],
+  "size": "1024x1024",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-12-15T15:24:09",
+  "keying": "The tool returned an opaque white background. Keyed with ImageMagick: flood fill from the border, then a slightly eroded soft alpha; enclosed white areas (the padlock shackle) filled the same way. Sheets were then cut into one file per prop."
+}

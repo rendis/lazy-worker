@@ -1,0 +1,11 @@
+{
+  "request": "The image shows a small clay retro computer monitor on a desk in front of a teal wall. Keep only the monitor with its stand: the same cream clay monitor body, the same blue screen, the same three small colored buttons, same shape, texture and lighting, front view, centered and filling most of the frame. Remove the wall, the desk and the shadow. Output the monitor as a cutout on a transparent background with real alpha and clean edges, no halo, no shadow, nothing else. No text.",
+  "edit": "mac-crop.png",
+  "select": null,
+  "references": [],
+  "size": null,
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-12-15T15:24:36",
+  "keying": "The tool returned an opaque white background. Keyed with ImageMagick: flood fill from the border, then a slightly eroded soft alpha; enclosed white areas (the padlock shackle) filled the same way. Sheets were then cut into one file per prop."
+}

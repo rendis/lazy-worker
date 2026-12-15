@@ -159,7 +159,7 @@ The hub also passes on what the other computers it controls have on. For example
 
 ## Meetings
 
-<img src="images/meetings.gif" width="560" alt="Without Meetings, Miga scribbles notes while the call goes on and the papers pile up. With Meetings, she presses Record, the lines fill by themselves in a floating window, and a summary card gets its tasks checked.">
+<img src="images/meetings.gif" width="560" alt="Without Meetings, Miga writes down what each person on the call says, but they talk faster than she writes and the rest falls on the desk. With Meetings, she touches the call and its record light comes on, every phrase flies by itself into a floating window as a line of its speaker’s color, and a summary card gets its tasks checked.">
 
 Meetings follows a meeting on this device and keeps a private record of it: who said what, the screens that were shared, and a summary whose items link to the lines they come from. The audio is never saved and never sent anywhere. Everything that is kept is encrypted on this device.
 
@@ -250,6 +250,8 @@ In **Meetings settings → Advanced → How often**, choose an interval or selec
 - Another device can read your meetings only if you give it the **Meetings** permission, and it never sees a live transcript.
 
 ## Devices
+
+<img src="images/devices.gif" width="560" alt="Without Devices, the folder Miga needs is on her other device: she walks there for it, the Inspector stops her halfway, and she comes back with empty hands. With Devices, the two devices show the same code of three shapes and a padlock links them, her screen shows the other device, she turns it on from her place and takes the folder through the lock.">
 
 Devices lets you control one device from another. It is not a tool, so it has no power button. Use it to start a tool, open an application, or run a saved action on a device that is not in front of you. Both devices need Lazy Worker. They talk over SSH, the secure connection that macOS already has. Every device decides what the other one may do.
 

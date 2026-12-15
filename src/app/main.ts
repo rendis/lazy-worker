@@ -2,6 +2,7 @@ import "../ui/style.css";
 import "../ui/tips";
 import { renderIcons } from "./icons";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
+import { mountGuide, type GuideStep } from "./guide";
 import { mountAwake } from "../awake/awake";
 import { mountSettings } from "../settings/settings";
 import { mountDevices } from "../devices/devices";
@@ -61,6 +62,23 @@ const home = mountHome({
   refreshIcons: () => renderIcons(),
   openMeeting: id => { openView("meetings"); meetings.open(id); },
   showDevice: id => devices.showDevice(id),
+  start: () => remote ? undefined : {
+    tour: guide?.seen() ?? true,
+    quick: preferences.quickStart.activity || preferences.quickStart.caffeinate || preferences.quickStart.proxy,
+    accessibility: accessibility === "granted" ? true : accessibility === "required" || accessibility === "unavailable" ? false : undefined,
+    meetings: preferences.meetings,
+  },
+  followStart: step => {
+    if (step === "tour") return guide?.tour();
+    const places: Record<Exclude<typeof step, "tour">, Omit<GuideStep, "text">> = {
+      summaries: { view: "meetings", route: "meetings:downloads" },
+      record: { view: "meetings", spot: ".lib-record, [data-meetings-record]" },
+      quick: { view: "activity", spot: '[data-module-view="activity"] [data-quick-tip]' },
+      accessibility: { view: "settings", press: "#settings-tab-privacy", spot: ".settings-permissions" },
+      pair: { view: "devices", spot: "#add-device" },
+    };
+    followGuide(places[step]);
+  },
 });
 const homeQuick = document.getElementById("home-quick")!;
 mountPassThroughCard();
@@ -254,6 +272,9 @@ const onboarding = mountOnboarding({
       }, { fallback: "workerUnavailable" });
     }
     activeView().querySelector("h1")?.focus({ preventScroll: true });
+    // A new installation sees what the toolbox has once the setup is done. The tour can be skipped, and always ends by
+    // saying where the guide is.
+    guide?.tour();
     // The update notice waits for the setup guide to close.
     updates.render();
   },
@@ -311,6 +332,18 @@ if (!remote) {
     meetings.open(id);
   }).catch(() => {});
 }
+/** Opens the place of a step of the guide, presses what leads further in, and lights what the step names. */
+function followGuide(step: Omit<GuideStep, "text">): void {
+  if (step.route) return openRoute(step.route);
+  if (tools.some(tool => tool.id === step.view)) openView(step.view as ToolId);
+  else document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${step.view}"]`)?.click();
+  window.setTimeout(() => {
+    if (step.press) document.querySelector<HTMLElement>(step.press)?.click();
+    const target = step.spot;
+    if (target) window.setTimeout(() => spotlight(...document.querySelectorAll<HTMLElement>(target)), step.press ? 320 : 0);
+  }, 420);
+}
+const guide = remote ? undefined : mountGuide({ translate, refreshIcons: renderIcons, follow: followGuide });
 const bell = remote ? undefined : mountBell({ translate, language: preferredLanguage, refreshIcons: renderIcons, navigate: openRoute });
 if (bell) {
   void desktop.onNotificationOpen(route => {
@@ -726,6 +759,7 @@ function applyLanguage(language: Language): void {
     onboarding.render();
     changelog.render();
     bell?.render();
+    guide?.retranslate();
     meetings.retranslate();
     navigation.retranslate();
     renderStatus();

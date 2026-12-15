@@ -1,0 +1,89 @@
+/* The guide button, before the bell at the end of the title bar. Its tip opens below it, over the panel. */
+.window-titlebar > .tour-tip { position: absolute; top: var(--window-buttons-center, 50%); right: 46px; z-index: 1; transform: translateY(-50%); pointer-events: auto; }
+.window-titlebar > .tour-tip[hidden] { display: none; }
+/* The setup guide covers the app, so the button shows only after it. */
+:root[data-onboarding] .window-titlebar > .tour-tip { display: none; }
+.tour-button { width: 28px; height: 28px; }
+.tour-button[aria-expanded="true"] { background: var(--glass); color: var(--text); }
+
+/* The window takes the height of its content, and only the panel under the tabs scrolls when the window is too short for it. */
+.log-window.tour-window { display: flex; flex-direction: column; gap: 16px; width: min(920px, 100%); height: auto; max-height: 100%; padding: 18px 22px 24px; }
+.tour-body { display: flex; flex-direction: column; flex: 0 1 auto; gap: 20px; min-height: 0; overflow: hidden; container: tour / inline-size; }
+.tour-body > .tab-segments { flex: none; }
+/* The clip has one shape in every tab, so it sets the height of each panel and a change of tab only crossfades. */
+.tour-body > .tab-panels { flex: 0 1 auto; height: auto; min-height: 0; overflow: hidden auto; }
+.tour-panel { display: grid; gap: 14px; }
+.tour-top { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: start; gap: 28px; }
+.tour-stage { border-radius: var(--radius-l); background: var(--track); overflow: hidden; }
+.tour-stage video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.tour-stage[data-still] { display: grid; place-items: center; aspect-ratio: 16 / 9; color: var(--secondary); }
+.tour-stage[data-still] .lucide { width: 72px; height: 72px; stroke-width: 1.1; }
+.tour-words { display: grid; align-content: start; gap: 12px; min-width: 0; padding-top: 4px; }
+.tour-line { margin: 0; font-size: var(--text-m); line-height: 1.45; }
+.tour-panel h3 { margin: 8px 0 0; color: var(--secondary); font-size: var(--text-s); font-weight: 600; }
+.tour-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tour-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 10px 10px 8px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-m);
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease;
+}
+.tour-step:hover { background: var(--choice-wash); }
+.tour-step-number {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--choice-wash);
+  color: var(--secondary);
+  font-size: var(--text-s);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tour-step .lucide { width: 16px; height: 16px; color: var(--secondary); }
+/* What the tool can do: as many columns as fit, each item an icon, its name, and one line. */
+.tour-can { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px 24px; margin: 0; padding: 0 0 4px; list-style: none; }
+.tour-can-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; }
+.tour-can-item > .lucide { width: 18px; height: 18px; margin-top: 2px; color: var(--accent); }
+.tour-can-item strong { display: block; font-size: var(--text-m); font-weight: 600; line-height: 1.35; }
+.tour-can-item p { margin: 2px 0 0; color: var(--secondary); font-size: var(--text-s); line-height: 1.45; }
+@container tour (max-width: 620px) {
+  .tour-top { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+
+/* The guided tour: Back and Next under the tabs, the first step without Back, the last page without Skip. */
+.tour-start { margin-inline-start: auto; }
+.tour-start:not([hidden]) + #guide-close { margin-inline-start: 4px; }
+.tour-footer { display: flex; flex: none; align-items: center; gap: 12px; padding-top: 4px; }
+.tour-gap { flex: 1; }
+.tour-footer [data-gone] { opacity: 0; pointer-events: none; }
+.tour-footer > * { transition: opacity var(--motion-fade-in) ease; }
+/* During the tour the window keeps one height, so its last page does not shrink it. */
+[data-tour] .log-window.tour-window, .log-window.tour-window[data-tour] { height: min(600px, 100%); }
+[data-tour] .tour-body { flex: 1; }
+.tour-end { display: grid; flex: 1; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
+.tour-end-key {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--choice-wash);
+  color: var(--accent);
+}
+.tour-end-key .lucide { width: 30px; height: 30px; }
+.tour-end h2 { margin: 6px 0 0; font-family: var(--font-serif); font-size: 26px; font-weight: 600; }
+.tour-end p { max-width: 46ch; margin: 0; color: var(--secondary); font-size: var(--text-m); line-height: 1.5; }

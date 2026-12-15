@@ -1,0 +1,11 @@
+{
+  "request": "The first image is a clay mascot on a flat teal background. Redraw the same mascot in a new pose for an animation: she stands upright and stretches her left arm straight out to the left side (the viewer's left), at shoulder height, with an open mitten hand, palm facing forward, as if placing something onto a screen on her left or taking something from it. Her right hand stays on her hip. Her eyes look to the left toward her hand, a pleased smile. Keep her terracotta clay body, the low cap ridge on her head, her cream eyes with dark pupils, dark brows, legs, feet and the two-loop brass wind-up key on her back exactly the same size, position and angle, with the same clay texture and lighting. Both hands fully inside the frame. Output the character as a cutout on a transparent background with real alpha and clean edges, no halo, no shadow, nothing else in the image. No text, no letters.",
+  "edit": "miga-hips-flat.png",
+  "select": null,
+  "references": [],
+  "size": null,
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-12-15T15:24:14",
+  "keying": "The tool returned an opaque white background. Keyed with ImageMagick: flood fill from the border, then a slightly eroded soft alpha; enclosed white areas (the padlock shackle) filled the same way. Sheets were then cut into one file per prop."
+}

@@ -12,7 +12,8 @@ const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "j
 import { mountEnginePicker, planGlyph, rememberedModels } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
 import { costText, effortMark, isLow, mountPlanMeter, usageText, type MeterJob } from "./meeting-plans";
-import { mountStatus, needs, setSlot, summariesChosen } from "./meeting-readiness";
+import { summariesChosen } from "../bridge/meeting-summaries";
+import { mountStatus, needs, setSlot } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
