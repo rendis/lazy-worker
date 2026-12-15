@@ -169,22 +169,22 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 ### Set it up
 
-The setup guide asks who turns the voice into text (Whisper, or the lighter Cohere Nano) and starts that download; you can change it later.
+Meetings prepares itself. From the first launch Lazy Worker downloads what it needs to record (about 2 GB: the speech model, the voice models and the search model), in the background; the last step of the setup guide says how far it is. You can record as soon as it is done.
 
-The first time with nothing chosen, Meetings opens **What Meetings does, and with what**: one row per job, with who does it, how much it downloads and its state.
+The first time, Meetings opens **Meetings prepares itself**, with one bar for the downloads and the two things that wait for you:
 
-- **Turn the voice into text** and **Tell who speaks** always run on this device, and are all you need to record. **Change** picks another speech model.
-- **Write the summaries** starts unchosen, so nothing downloads for it. **Choose** opens one list: a model on this device (nothing leaves it; summaries are simpler and slower, and it is the largest download), your ChatGPT account (only the text is sent, never the audio; sign in from its row), or a provider with your own key, paid by what you use. A meeting recorded before you choose keeps its transcript and offers **Choose who writes it**.
-- **Keep the shared slides** is a switch, off at first, and says what it would take.
-- **Tell who speaks** and **Find meetings by topic** have no choice to make, so Lazy Worker downloads their models by itself from the first launch (about 390 MB).
+- **Write the summaries** starts unchosen, so nothing downloads for it. **Choose** opens one list: this device (it names its model; nothing leaves the device, summaries are simpler and slower, and it is the largest download), your ChatGPT account (only the text is sent, never the audio; sign in from its row), or a provider with your own key, paid by what you use. A meeting recorded before you choose keeps its transcript and offers **Choose who writes it**.
+- **Keep the shared slides** is a switch, off at first, and says what it would take. Turning it on starts its download.
 
-**Prepare** downloads only what you chose, in the background; you can close the window. Each row shows its progress and pauses, resumes or cancels its download, and the foot does the same for all. The **···** of a row deletes a model that is here and says what stops working. The app checks every download against its published hash.
+**Advanced mode** unfolds what came by itself, each with the model that does it, its size and its state: **Turn the voice into text** (where **Change** picks another speech model), **Tell who speaks** and **Find meetings by topic**.
+
+Each row shows its progress and pauses, resumes or cancels its download, and the foot does the same for all; **Prepare** starts again what you cancelled. The **···** of a row deletes a model that is here and says what stops working. The app checks every download against its published hash.
 
 While something waits, a status chip shows in the header of Meetings: **Needs preparing**, **Preparing · %**, **Paused · %**, **Needs attention** or **Summaries not chosen**. Select it to open the same table.
 
 **Meetings settings** (the sliders in the header) is one page: the same table first, then languages and your voice, what happens during and after the meeting, and privacy. **Advanced** holds the model and effort of each task and how a cloud engine connects.
 
-Both transcription engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano, chosen from **Change** in the first row, runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary.
+Both transcription engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano, chosen from **Change** under **Advanced mode**, runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary.
 
 Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
 

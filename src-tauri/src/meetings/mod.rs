@@ -227,14 +227,25 @@ impl Meetings {
     }
 
     /// The models on this device. A download runs in the background, so a caller holds no lock of the app for it.
-    /// Starts by itself the downloads that Meetings always needs and that offer no choice: the voice models and the
-    /// search model. Called once at launch; a download that the person stopped goes on at the next one.
-    pub fn prepare_required(&self) {
+    /// Starts by itself the downloads that Meetings always needs: the speech model of the saved setting (Whisper
+    /// unless the person chose another in the advanced mode), the voice models and the search model. Called once at
+    /// launch; a download that the person stopped goes on at the next one, and a paused one stays paused.
+    pub fn prepare_required(&self, settings: &settings::Settings) {
         if !self.support.support().is_supported() {
             return;
         }
         let state = self.models.state();
-        for (kind, model) in [(model::ModelKind::Voices, state.voices), (model::ModelKind::Embedding, state.embedding)] {
+        // The same files as `ModelStore::open_for`: Cohere keeps Whisper beside it unless one language is fixed.
+        let allowed = settings.language().allowed();
+        let alone = allowed.len() == 1 && !matches!(allowed[0].as_str(), "ca" | "ru");
+        let cohere = settings.transcription_engine == settings::TranscriptionEngine::CohereNano;
+        let wanted = [
+            (!cohere || !alone).then_some((model::ModelKind::Transcription, state.transcription)),
+            cohere.then_some((model::ModelKind::CohereNano, state.cohere_nano)),
+            Some((model::ModelKind::Voices, state.voices)),
+            Some((model::ModelKind::Embedding, state.embedding)),
+        ];
+        for (kind, model) in wanted.into_iter().flatten() {
             if model.status == model::ModelStatus::Missing {
                 let _ = self.models.download(kind);
             }

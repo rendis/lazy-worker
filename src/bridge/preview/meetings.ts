@@ -32,7 +32,7 @@ const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copi
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 /**
  * The sample models: `?meetings=models-ready` has them all, and `?meetings=models-missing` has none of the transcription,
- * with slow downloads to watch the first steps follow them. A download of the sample takes a few seconds and can be paused,
+ * with slow downloads that already run, to watch Meetings prepare itself. A download of the sample takes a few seconds and can be paused,
  * cancelled and deleted.
  */
 type PreviewModel = { name: string; bytes: number; seconds: number; ready: boolean; moved: number; running: number | undefined };
@@ -41,12 +41,14 @@ const previewModelsMissing = previewQuery.get("meetings") === "models-missing";
 /** `?memory=16` is a device that gets the compact local model, `?memory=8` one that is also told it may run slowly. */
 const previewMemory = Number(previewQuery.get("memory") ?? 64);
 const previewFit: MeetingsModelState["fit"] = previewMemory < 16 ? "short" : previewMemory < 24 ? "compact" : "full";
+/** What Meetings needs to record downloads by itself from the launch, as in the app. */
+const previewStart = previewModelsMissing ? Date.now() : undefined;
 const previewModels: Record<MeetingModelKind, PreviewModel> = {
   cohereNano: { name: "Cohere Transcribe 2.0 Nano", bytes: 915_603_715, seconds: previewModelsMissing ? 24 : 3, ready: previewModelsReady, moved: 0, running: undefined },
-  transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: undefined },
-  voices: { name: "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD", bytes: 55_732_265, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: undefined },
+  transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: previewStart },
+  voices: { name: "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD", bytes: 55_732_265, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: previewStart },
   local: { name: "Gemma 4 E4B", bytes: previewFit === "full" ? 8_031_237_344 : 4_590_807_392, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
-  embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: 2, ready: previewModelsReady, moved: 0, running: undefined },
+  embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: previewModelsMissing ? 20 : 2, ready: previewModelsReady, moved: 0, running: previewStart },
   screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
 };
 function previewModel(kind: MeetingModelKind): MeetingsModelState {

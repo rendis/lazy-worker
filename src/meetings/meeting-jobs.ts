@@ -6,7 +6,7 @@ import { formatBytes } from "../bridge/files";
 import { speechModels } from "../bridge/meeting-asr";
 import type { Message } from "../i18n/messages";
 import { anyIcon } from "../ui/cards";
-import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
+import { collapse, disclosure, fill, h, icon, labels, setText } from "../ui/dom";
 import { moreMenu, type MenuChoice } from "../ui/menus";
 import { modelName } from "../ui/model-picker";
 import { setHidden, spotlight } from "../ui/motion";
@@ -208,7 +208,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     /** A question about a download that is gone has nothing left to ask. */
     const onYesIsCancel = () => !ask.root.hasAttribute("data-hidden") && yesWords.textContent === t("meetingsModelCancelYes");
 
-    return { id: spec.id, root, render, question };
+    return { id: spec.id, root, render, question, kinds: spec.active };
   }
 
   // --- The jobs ------------------------------------------------------------------------------------------------------
@@ -246,7 +246,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     else pick("summary", summaryChoose);
   });
   /** A model of a service by its name, never its id. */
-  const shown = (id: string | undefined | null) => (id ? modelName(id) : "");
+  const named = (id: string | undefined | null) => (id ? modelName(id) : "");
   const planName = (plan: MeetingPlan) => t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
   const summary = row({
     id: "summary", glyph: "sparkles", title: "jobsSummary",
@@ -258,8 +258,8 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
       if (problem) return t(problem);
       if (!chosen()) return t("jobsUnchosen");
       if (engine.kind === "local") return fill(t("jobsLocalLine"), { model: names(["local"]) });
-      if (engine.kind === "plan") return [planName(engine.plan), shown(engine.model ?? host.state()?.suggested.summary[engine.plan])].filter(Boolean).join(" · ");
-      return [host.servers().find(server => server.id === engine.server)?.name, shown(engine.model)].filter(Boolean).join(" · ");
+      if (engine.kind === "plan") return [planName(engine.plan), named(engine.model ?? host.state()?.suggested.summary[engine.plan])].filter(Boolean).join(" · ");
+      return [host.servers().find(server => server.id === engine.server)?.name, named(engine.model)].filter(Boolean).join(" · ");
     },
     idle: () => host.engineProblem() ? { text: t("statusAttention"), tone: "warn" }
       : !chosen() ? { text: "" }
@@ -306,7 +306,14 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     idle: () => ({ text: "" }),
   });
 
-  const rows = [speech, voices, summary, slides, search];
+  // What the person decides shows at once; what needs no decision (the models that come by themselves) sits under the
+  // advanced mode, where it can be seen and where another speech model is chosen.
+  const shown = [summary, slides];
+  const folded = [speech, voices, search];
+  const rows = [...shown, ...folded];
+  const advancedNote = h("span", { class: "setting-note" });
+  const advanced = disclosure({ label: [h("span", { class: "meetings-jobs-advanced-words" }, bind(h("span", { class: "setting-label" }), "jobsAdvanced"), advancedNote)] },
+    h("div", { class: "meetings-jobs-rows" }, ...folded.map(entry => entry.root)));
 
   // --- The head and the foot: the whole of it --------------------------------------------------------------------------
 
@@ -314,6 +321,9 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   const head = h("div", { class: "meetings-jobs-head" },
     h("span", { class: "meetings-jobs-names" }, bind(h("h3", { class: "meetings-jobs-title", tabindex: "-1" }), "jobsTitle"), bind(h("span", { class: "setting-note" }), "jobsLead")),
     headState);
+  // How far the whole of it is, in one bar: a person who opens nothing else still sees it move.
+  const overall = progressBar();
+  const overallBox = collapse(h("div", { class: "meetings-jobs-bar" }, overall.root));
 
   const list = () => needs(settings(), models());
   const withStatus = (...statuses: MeetingsModelState["status"][]) => list().filter(need => statuses.includes(need.model.status)).map(need => need.kind);
@@ -346,7 +356,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   // Prepare starts what still waits, also while other downloads run; pause, resume and cancel of them all sit before it.
   const foot = collapse(h("div", { class: "meetings-jobs-foot" }, footNote, running, prepare, askAll.root));
 
-  const root = h("section", { class: "meetings-jobs" }, head, h("div", { class: "meetings-jobs-rows" }, ...rows.map(entry => entry.root)), foot.root);
+  const root = h("section", { class: "meetings-jobs" }, head, overallBox.root, h("div", { class: "meetings-jobs-rows" }, ...shown.map(entry => entry.root)), advanced.trigger, advanced.root, foot.root);
 
   function render(): void {
     if (!models()) return;
@@ -365,6 +375,11 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     const missing = all.filter(need => need.model.status === "missing");
     setText(prepareWords, fill(t("jobsPrepareSize"), { size: size(missing.reduce((sum, need) => sum + need.model.bytes, 0)) }));
     foot.set(progress.open.length > 0);
+    overall.set(progress.share);
+    overall.paused(progress.paused);
+    overallBox.set(progress.started);
+    // Closed, the advanced mode still says what is here: the models by their names.
+    setText(advancedNote, fill(t("jobsAdvancedNote"), { model: names(speech.kinds()) }));
     setSlot(prepare, missing.length > 0);
     setSlot(running, progress.started);
     setSlot(pauseAll.root, progress.moving);
@@ -384,6 +399,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     /** Lights the row of a job, once it is in view. */
     show(job: Job): void {
       const entry = rows.find(item => item.id === job);
+      if (entry && folded.includes(entry)) advanced.set(true);
       if (entry) spotlight(entry.root);
     },
     retranslate(): void { retranslate(); render(); },

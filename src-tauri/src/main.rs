@@ -346,7 +346,7 @@ fn main() {
                     system.processes.clone(),
                 ),
             };
-            tools.meetings.prepare_required();
+            tools.meetings.prepare_required(&tools.activity.preferences().meetings);
             // After an update, the tools that were on return. Their clients are still open.
             #[cfg_attr(not(unix), allow(unused_variables))]
             let mut through_devices = Vec::new();
