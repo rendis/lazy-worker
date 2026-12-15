@@ -1,4 +1,4 @@
-import { desktop, type Controller, type DevicesOverview, type MeetingItem, type MeetingTask, type MeetingsState, type RemoteDevice } from "../bridge/desktop";
+import { desktop, type Controller, type DevicesOverview, type MeetingItem, type MeetingsSettings, type MeetingTask, type MeetingsState, type RemoteDevice } from "../bridge/desktop";
 import { h, icon, setAttribute, setText } from "../ui/dom";
 import { actionButton, emptyState, tip } from "../ui/ui";
 import { messages, type Message } from "../i18n/messages";
@@ -9,6 +9,8 @@ import { meetingTitle } from "../bridge/meeting-title";
 import { fadeThrough, setHidden } from "../ui/motion";
 import { refreshGreeting } from "./greeting";
 import { mountHomeTools } from "./home-tools";
+import { mountHomeStart, type StartItem, type StartStep } from "./home-start";
+import { summariesChosen } from "../bridge/meeting-summaries";
 
 /** Home and the sidebar share device status. Tool statuses come from main every second. */
 const MEETINGS_EVERY = 3000;
@@ -26,6 +28,13 @@ export type HomeHost = {
   openMeeting(id: string): void;
   /** Opens a device of Devices: one this device controls, or this device itself (where the devices that control it are). */
   showDevice(id: string | "this"): void;
+  /**
+   * What the first steps read from the rest of the app, or nothing in a window of another device. `accessibility` is
+   * whether Appear active has its permission, left out where it does not apply.
+   */
+  start(): { tour: boolean; quick: boolean; accessibility?: boolean; meetings: MeetingsSettings } | undefined;
+  /** Leads to the place of a first step. */
+  followStart(step: StartStep): void;
 };
 
 /**
@@ -52,6 +61,21 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
   const locale = () => document.documentElement.lang || "en";
   const tools = mountHomeTools({ translate: () => translate, refreshIcons: host.refreshIcons });
   const page = view.querySelector<HTMLElement>(".home")!;
+  const start = mountHomeStart({ place: page.querySelector<HTMLElement>(".home-panes")!, follow: host.followStart, refreshIcons: host.refreshIcons });
+  /** The first steps, once both Meetings and the devices were read, so the pane never shows a step done a moment later. */
+  function startItems(): StartItem[] | undefined {
+    const app = host.start();
+    if (!app || !state || !devices) return undefined;
+    const items: StartItem[] = [{ id: "tour", done: app.tour }];
+    if (state.supported) {
+      items.push({ id: "summaries", done: summariesChosen(app.meetings, state.models) }, { id: "record", done: state.vault.exists });
+    }
+    items.push({ id: "quick", done: app.quick });
+    if (app.accessibility !== undefined) items.push({ id: "accessibility", done: app.accessibility });
+    items.push({ id: "pair", done: devices.devices.length > 0 || devices.thisDevice.controllers.length > 0 });
+    return items;
+  }
+  const paintStart = () => { if (translate) start.update(startItems(), t); };
   const manage = el("home-manage");
   function toggleOptions(open: boolean): void {
     page.toggleAttribute("data-manage", open);
@@ -128,6 +152,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
 
   function paint(): void {
     if (!translate) return;
+    paintStart();
     const today = meetings?.filter(item => isToday(item.startedAt)) ?? [];
     const open = meetings?.flatMap(item => item.tasks.filter(task => !task.done)) ?? [];
     if (meetingsGap === "locked" || meetingsGap === "unsupported") {
@@ -471,6 +496,9 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       paint();
     },
     updateDevices,
-    refreshTools: () => tools.refresh(),
+    refreshTools: () => {
+      tools.refresh();
+      paintStart();
+    },
   };
 }

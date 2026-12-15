@@ -16,6 +16,10 @@
       </span>
       <span class="window-brand"><img src="/src/assets/logo.png" width="23" height="23" alt="" draggable="false" /><span>Lazy Worker</span></span>
       <span class="window-location" id="window-location" aria-hidden="true"></span>
+      <!-- The guide: what the toolbox has, with a clip and the first steps of each tool. -->
+      <span data-ui="tip" class="tour-tip" data-ui-text-key="guideTip" hidden>
+        <span data-ui="iconButton" class="tour-button" id="guide-button" aria-label="Guide" data-label="guide" aria-haspopup="dialog" aria-controls="guide-window" aria-expanded="false" data-ui-icon="circle-play"></span>
+      </span>
       <!-- The bell of this device. A window that controls another device has none. -->
       <span data-ui="tip" class="bell-tip" data-ui-text-key="notifications" hidden>
         <span data-ui="iconButton" class="bell-button" id="bell-button" aria-label="Notifications" aria-haspopup="dialog" aria-controls="bell-window" data-ui-icon="bell">
@@ -866,6 +870,9 @@
       </template>
       <template data-ui="window" id="changelog-window" class="changelog-window" data-ui-icon="megaphone" data-ui-title="whatsNew">
         <div class="changelog" id="changelog-list" tabindex="0" aria-labelledby="changelog-title"></div>
+      </template>
+      <template data-ui="window" id="guide-window" class="tour-window" data-ui-icon="circle-play" data-ui-title="guide">
+        <div class="tour-body" id="guide-body"></div>
       </template>
       <template data-ui="window" id="bell-window" class="bell-window" data-ui-icon="bell" data-ui-title="notifications">
         <div class="bell-body">

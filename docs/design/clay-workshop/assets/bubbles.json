@@ -1,0 +1,14 @@
+{
+  "request": "A sprite sheet for a clay stop-motion film: a 2 by 2 grid of four separate chunky comic speech bubbles, each one centered in its own quarter with clear empty space between them. Each bubble is a rounded clay blob with a small tail at the bottom right and three small darker clay dots pressed inside it (as if someone is talking). Colors: top left mustard yellow, top right soft green, bottom left pink, bottom right lilac purple, matching the four people of the second reference image. Made of handmade plasticine clay for a stop-motion film, soft warm studio light from the upper right, visible fingerprints and clay texture, matching the reference character's material. Transparent background with real alpha, clean edges, no halo, no cast shadow, no text, no letters, no numbers.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "miga-hips.png",
+    "call.png"
+  ],
+  "size": "1024x1024",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-12-15T15:24:30",
+  "keying": "The tool returned an opaque white background. Keyed with ImageMagick: flood fill from the border, then a slightly eroded soft alpha; enclosed white areas (the padlock shackle) filled the same way. Sheets were then cut into one file per prop."
+}

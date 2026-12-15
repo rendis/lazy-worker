@@ -1,5 +1,6 @@
 import type { MeetingModelKind, MeetingsModelState, MeetingsSettings, MeetingsState } from "../bridge/desktop";
 import { speechModels } from "../bridge/meeting-asr";
+import { summariesChosen } from "../bridge/meeting-summaries";
 import type { Message } from "../i18n/messages";
 import { fill, h, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
@@ -9,14 +10,6 @@ import { setHidden } from "../ui/motion";
  * the status in the header of the library, the page before a recording, and the table of jobs all read it.
  */
 export type Need = { kind: MeetingModelKind; job: Message; model: MeetingsModelState; essential: boolean };
-
-/**
- * Whether the person chose who writes the summaries. This device is the engine a new installation starts with, and it
- * counts as chosen only once its model is here or on its way: nobody downloads 8 GB without having asked for it.
- */
-export function summariesChosen(settings: MeetingsSettings, models: MeetingsState["models"] | undefined): boolean {
-  return settings.summary.engine.kind !== "local" || (models?.local.status ?? "missing") !== "missing";
-}
 
 /**
  * The models of what is chosen, each with its job: the speech models and the voices always (a recording waits for them),

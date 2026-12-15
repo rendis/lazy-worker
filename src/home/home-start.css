@@ -1,0 +1,43 @@
+/* The first steps of Inicio, over the panes. Closed, the fold also gives back the gap of the page. */
+.home > .home-start-fold { transition: grid-template-rows var(--selection-duration) var(--selection-easing), margin var(--selection-duration) var(--selection-easing); }
+.home > .home-start-fold:not([data-open]) { margin-bottom: calc(-1 * var(--workspace-section-gap)); }
+.home-start-end { display: inline-flex; align-items: center; gap: 8px; }
+.home-start-count { color: var(--secondary); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.home-start-steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 16px; margin: 0; padding: 0; list-style: none; }
+.home-start-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 8px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-m);
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.home-start-step:hover { background: var(--glass); }
+.home-start-step > .lucide { width: 15px; height: 15px; color: var(--secondary); }
+/* The mark is the step's icon in a ring, or a filled check once the app sees it done. */
+.home-start-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--choice-wash);
+  color: var(--secondary);
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.home-start-mark .lucide { grid-area: 1 / 1; width: 15px; height: 15px; transition: opacity var(--motion-fast) ease, scale var(--motion-fast) ease; }
+.home-start-mark .lucide:last-child { opacity: 0; scale: .6; }
+.home-start-step[data-done] .home-start-mark { background: var(--accent); color: var(--accent-ink); }
+.home-start-step[data-done] .home-start-mark .lucide:first-child { opacity: 0; scale: .6; }
+.home-start-step[data-done] .home-start-mark .lucide:last-child { opacity: 1; scale: 1; }
+.home-start-step[data-done] .home-start-text { color: var(--secondary); }

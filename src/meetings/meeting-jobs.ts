@@ -12,7 +12,8 @@ import { modelName } from "../ui/model-picker";
 import { setHidden, spotlight } from "../ui/motion";
 import { actionButton, confirmInline, iconButton, progressBar, switchControl, textField } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
-import { needs, progressOf, setSlot, summariesChosen } from "./meeting-readiness";
+import { summariesChosen } from "../bridge/meeting-summaries";
+import { needs, progressOf, setSlot } from "./meeting-readiness";
 import { planGlyph } from "./meetings-engine";
 import { isLow, usageText } from "./meeting-plans";
 

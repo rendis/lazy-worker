@@ -1,0 +1,242 @@
+<template>
+  <style>
+    #root { position:absolute; inset:0; overflow:hidden }
+    .set.two { background-image:url("assets/workshop-proxy.webp") }
+    .item { position:absolute; left:0; top:0; opacity:0; background:center/contain no-repeat; filter:drop-shadow(2px 5px 4px #321f1966) }
+    .folder { width:110px; height:96px; background-image:url("assets/folder.webp") }
+    .token { width:88px; height:88px }
+    .lock { width:150px; height:196px; background-image:url("assets/padlock.webp") }
+    .lock-ring { position:absolute; left:860px; top:190px; width:200px; height:200px; border-radius:50%; border:9px solid #ffe7a6; opacity:0 }
+    .link { position:absolute; inset:0; width:1920px; height:1080px; fill:none; stroke:#ffe7a6; stroke-width:9; stroke-linecap:round;
+      filter:drop-shadow(0 0 7px #ffd76acc) }
+    .link path { stroke-dasharray:760; stroke-dashoffset:760 }
+    .lit { position:absolute; left:1356px; top:635px; width:267px; height:190px; border-radius:22px; opacity:0;
+      background:radial-gradient(circle at 50% 45%,#fff6cf,#ffd978 70%,#f0b94a) }
+    .halo { position:absolute; left:1239px; top:480px; width:500px; height:500px; border-radius:50%; opacity:0;
+      background:radial-gradient(circle,#ffe7a688 0,#ffd76a44 40%,transparent 70%) }
+    /* What Miga's screen shows, enlarged: the other Mac, and its switch. */
+    .panel { position:absolute; left:150px; top:470px; width:440px; height:320px; border-radius:38px; opacity:0; transform-origin:53% 80%;
+      background:#36597a; border:12px solid #f3d7a8; box-shadow:inset 5px 6px 12px #0e1e2c88, 3px 9px 8px #321f1980 }
+    .mini { position:absolute; left:26px; top:22px; width:238px; height:241px; background:url("assets/mini-mac.webp") center/contain no-repeat }
+    .mini-lit { position:absolute; left:53px; top:53px; width:169px; height:118px; border-radius:12px; opacity:0; background:radial-gradient(circle at 50% 45%,#fff6cf,#ffd978 70%,#f0b94a) }
+    .note { width:120px; height:109px; background-image:url("assets/bubble-2.webp") }
+    .switch { position:absolute; left:278px; top:104px; width:124px; height:64px; background:center/contain no-repeat }
+    .switch.off { background-image:url("assets/switch-off.webp") }
+    .switch.on { background-image:url("assets/switch-on.webp"); opacity:0 }
+    .boss-clip { position:absolute; left:660px; top:0; width:600px; height:1080px; overflow:hidden }
+    .boss { position:absolute; left:44px; top:560px; width:512px; height:512px }
+    .boss-flip { width:100%; height:100%; transform-origin:50% 95% }
+    .boss .lids { display:none }
+    .flip { width:100%; height:100% }
+    .sweat { position:absolute; left:0; top:0; width:46px; height:46px; opacity:0; fill:#9fd4ec; stroke:#e9f7ff; stroke-width:2; filter:drop-shadow(1px 3px 2px #321f1980) }
+    .burst { position:absolute; left:1050px; top:560px; width:120px; height:120px; opacity:0; fill:none; stroke:#fff1c9; stroke-width:10;
+      stroke-linecap:round; filter:drop-shadow(1px 3px 2px #321f1980) }
+  </style>
+  <div id="root" data-composition-id="devices" data-width="1920" data-height="1080">
+    <div class="workbench" id="devices-stage" data-layout-allow-overflow data-layout-allow-overlap>
+      <div class="set two"></div>
+      <div class="halo" id="devices-halo"></div>
+      <div class="lit" id="devices-lit"></div>
+      <svg class="link" id="devices-link" viewBox="0 0 1920 1080" aria-hidden="true">
+        <path id="devices-link-near" d="M383 606 Q 560 250 892 286"/>
+        <path id="devices-link-far" d="M1489 606 Q 1320 250 1028 286"/>
+      </svg>
+      <div class="item folder" id="devices-far-folder"></div>
+      <div class="shadow miga-shadow" id="devices-shadow" style="opacity:0"></div>
+      <div class="miga" id="devices-puppet">
+        <div class="flip" id="devices-flip">
+          <div class="pose" id="devices-pose">
+            <svg id="devices-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+              <image href="assets/miga-poses.webp" width="1536" height="1024"/>
+              <image href="assets/miga-reach.webp" x="1536" width="512" height="512"/>
+            </svg>
+            <div class="lids" id="devices-lids"></div>
+          </div>
+        </div>
+      </div>
+      <div class="boss-clip">
+        <div class="boss" id="devices-boss">
+          <div class="boss-flip" id="devices-boss-flip">
+            <div class="pose" id="devices-boss-pose">
+              <svg id="devices-boss-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+                <image href="assets/inspector-poses.webp" width="1536" height="1024"/>
+              </svg>
+              <div class="lids" id="devices-boss-lids"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="panel" id="devices-panel">
+        <div class="mini"></div>
+        <div class="mini-lit" id="devices-mini-lit"></div>
+        <div class="switch off" id="devices-switch-off"></div>
+        <div class="switch on" id="devices-switch-on"></div>
+      </div>
+      <div class="item token" id="devices-far1" style="background-image:url(assets/token-circle.webp)"></div>
+      <div class="item token" id="devices-far2" style="background-image:url(assets/token-triangle.webp)"></div>
+      <div class="item token" id="devices-far3" style="background-image:url(assets/token-square.webp)"></div>
+      <div class="item token" id="devices-near1" style="background-image:url(assets/token-circle.webp)"></div>
+      <div class="item token" id="devices-near2" style="background-image:url(assets/token-triangle.webp)"></div>
+      <div class="item token" id="devices-near3" style="background-image:url(assets/token-square.webp)"></div>
+      <div class="lock-ring" id="devices-lock-ring"></div>
+      <div class="item lock" id="devices-lock"></div>
+      <div class="item folder" id="devices-folder"></div>
+      <div class="item note" id="devices-note"></div>
+      <div class="sweat" id="devices-sweat1"><svg viewBox="0 0 24 24" width="46" height="46"><path d="M12 2C12 2 5 10 5 15a7 7 0 0 0 14 0C19 10 12 2 12 2z"/></svg></div>
+      <div class="sweat" id="devices-sweat2"><svg viewBox="0 0 24 24" width="46" height="46"><path d="M12 2C12 2 5 10 5 15a7 7 0 0 0 14 0C19 10 12 2 12 2z"/></svg></div>
+      <svg class="burst" id="devices-burst" viewBox="0 0 120 120" aria-hidden="true"><path d="M20 30l18 14M60 12v22M100 30L82 44"/></svg>
+    </div>
+  </div>
+  <script>
+    const film = gsap.timeline({paused:true});
+    const {move, pose, swap, blink, wait, arrive, thumbsUp} = makeClayPuppet(film, {
+      sculpt:"#devices-sculpt", lids:"#devices-lids", pose:"#devices-pose", body:"#devices-puppet", shadow:"#devices-shadow"
+    });
+    const boss = makeClayPuppet(film, {
+      sculpt:"#devices-boss-sculpt", lids:"#devices-boss-lids", pose:"#devices-boss-pose", body:"#devices-boss", shadow:"#devices-boss"
+    });
+    const WATCH = 0, BLOCK = 2, GRUMPY = 5;
+    const STEP_A = 1, STEP_B = 2, HIPS = 4, REACH = 6;
+    const HOME = 420, FAR = 900;
+    const miga = ["#devices-puppet", "#devices-shadow"];
+    // Centres. Her Mac is the near one, on the left; the Mac she wants to use is the far one, on the right.
+    const nearScreen = {x:383, y:725}, farScreen = {x:1489, y:730}, lockAt = {x:960, y:288};
+    // Where she holds a folder: above her head, at her centre.
+    const held = x => ({x:x + 32 + 256, y:560});
+
+    gsap.set(".item", {xPercent:-50, yPercent:-50});
+    gsap.set("#devices-boss", {y:620});
+    gsap.set("#devices-boss-flip", {scaleX:-.86, scaleY:.86});
+    boss.pose(BLOCK, 0);
+    wait(HOME);
+
+    // She walks: the two walking sculpts alternate, with a small hop on each step.
+    function walk(from, to, at, duration) {
+      const steps = Math.max(2, Math.round(duration / .15));
+      for (let i = 0; i < steps; i++) {
+        const t = at + i * duration / steps;
+        pose(i % 2 ? STEP_B : STEP_A, t);
+        move("#devices-pose", {y:0}, {y:-12}, t, duration / steps / 2, "sine.out");
+        move("#devices-pose", {y:-12}, {y:0}, t + duration / steps / 2, duration / steps / 2, "sine.in");
+      }
+      move(miga, {x:from}, {x:to}, at, duration, "none");
+      pose(HIPS, at + duration);
+      return at + duration;
+    }
+    const face = (side, at) => film.set("#devices-flip", {scaleX:side}, at);
+
+    // Without Devices. What she needs is on the other Mac, so she goes there to get it.
+    film.set("#devices-far-folder", {x:farScreen.x, y:farScreen.y, opacity:1, scale:.82}, 0);
+    arrive(.08);
+    const there = walk(HOME, FAR, .50, .75);
+    // The folder leaves that screen and she lifts it over her head.
+    const up = held(FAR);
+    move("#devices-far-folder", {opacity:1}, {opacity:0}, there + .06, .08, "none");
+    move("#devices-folder", {x:farScreen.x, y:farScreen.y, opacity:1, scale:.82, rotation:0}, {x:(farScreen.x + up.x) / 2, y:up.y - 110, opacity:1, scale:1, rotation:-14}, there + .06, .20, "power2.out");
+    move("#devices-folder", {x:(farScreen.x + up.x) / 2, y:up.y - 110, rotation:-14}, {x:up.x, y:up.y, rotation:0}, there + .26, .20, "power2.in");
+    // The Inspector rises between the two Macs with his palm up: nothing crosses.
+    move("#devices-boss", {y:620}, {y:0}, there + .10, .40, "back.out(1.6)");
+    // She turns to carry it home, and runs into him.
+    const turn = there + .62;
+    face(-1, turn);
+    move(miga, {x:FAR}, {x:FAR - 34}, turn + .04, .16, "power2.in");
+    move("#devices-folder", {x:up.x}, {x:up.x - 34}, turn + .04, .16, "power2.in");
+    const bump = turn + .20;
+    move(miga, {x:FAR - 34}, {x:FAR + 8}, bump, .22, "back.out(3)");
+    move("#devices-pose", {scaleX:1, scaleY:1}, {scaleX:.9, scaleY:1.08}, bump, .08, "power2.out");
+    move("#devices-pose", {scaleX:.9, scaleY:1.08}, {scaleX:1, scaleY:1}, bump + .08, .30, "elastic.out(1,.4)");
+    move("#devices-burst", {opacity:1, scale:.5}, {opacity:1, scale:1.1}, bump, .14, "power2.out");
+    move("#devices-burst", {opacity:1}, {opacity:0}, bump + .16, .18, "power1.in");
+    move("#devices-boss-pose", {rotation:0}, {rotation:5}, bump, .10, "power2.out");
+    move("#devices-boss-pose", {rotation:5}, {rotation:0}, bump + .10, .26, "back.out(2.5)");
+    // The folder goes back where it was.
+    const lost = bump + .10;
+    move("#devices-folder", {x:up.x - 34, y:up.y, rotation:0, scale:1}, {x:(farScreen.x + up.x) / 2 + 40, y:up.y - 150, rotation:200, scale:.95}, lost, .26, "power2.out");
+    move("#devices-folder", {x:(farScreen.x + up.x) / 2 + 40, y:up.y - 150, rotation:200, scale:.95}, {x:farScreen.x, y:farScreen.y, rotation:360, scale:.82}, lost + .26, .24, "power2.in");
+    film.set("#devices-folder", {opacity:0}, lost + .52);
+    film.set("#devices-far-folder", {opacity:1}, lost + .52);
+    move("#devices-far-folder", {scale:1.05}, {scale:.82}, lost + .52, .30, "elastic.out(1,.45)");
+    // She is worn out, with empty hands.
+    const tired = lost + .40;
+    move("#devices-pose", {rotation:0}, {rotation:-5}, tired, .30, "power1.out");
+    [["#devices-sweat1", 1070, 600, 0], ["#devices-sweat2", 1240, 620, .22]].forEach(([id, x, y, late]) => {
+      move(id, {opacity:0, x, y, scale:.5}, {opacity:1, x:x - 6, y:y + 34, scale:1}, tired + late, .22, "back.out(3)");
+      move(id, {opacity:1, y:y + 34}, {opacity:0, y:y + 90}, tired + late + .34, .30, "power1.in");
+    });
+    // She trudges home behind him.
+    film.set("#devices-pose", {rotation:0}, tired + .66);
+    const home = walk(FAR + 8, HOME, tired + .66, .70);
+    face(1, home);
+
+    // With Devices. The other Mac shows a code of three shapes.
+    const code = home + .08;
+    const farCode = [[1391, 556], [1489, 540], [1587, 556]], nearCode = [[285, 556], [383, 540], [481, 556]];
+    farCode.forEach(([x, y], i) => {
+      move("#devices-far" + (i + 1), {x, y:y + 40, opacity:0, scale:.3}, {x, y, opacity:1, scale:1}, code + i * .10, .26, "back.out(2.5)");
+    });
+    // She gives her Mac the same three, one by one. Each one answers the shape it matches.
+    const first = swap(REACH, code + .45) + .30;
+    nearCode.forEach(([x, y], i) => {
+      const at = first + i * .26;
+      move("#devices-near" + (i + 1), {x:x + 60, y:y + 110, opacity:0, scale:.3}, {x, y, opacity:1, scale:1}, at, .22, "back.out(2.5)");
+      move("#devices-far" + (i + 1), {scale:1}, {scale:1.28}, at + .16, .10, "power2.out");
+      move("#devices-far" + (i + 1), {scale:1.28}, {scale:1}, at + .26, .20, "back.out(2)");
+    });
+    // They match: the six shapes meet over the Inspector and close into a padlock, and the two Macs are linked.
+    const match = first + 3 * .26 + .20;
+    [...nearCode, ...farCode].forEach(([x, y], i) => {
+      const id = i < 3 ? "#devices-near" + (i + 1) : "#devices-far" + (i - 2);
+      move(id, {x, y, scale:1, opacity:1}, {x:lockAt.x, y:lockAt.y, scale:.3, opacity:1}, match, .32, "power2.in");
+      film.set(id, {opacity:0}, match + .32);
+    });
+    const locked = match + .32;
+    move("#devices-lock", {x:lockAt.x, y:lockAt.y, opacity:1, scale:.3, rotation:-12}, {x:lockAt.x, y:lockAt.y, opacity:1, scale:1, rotation:0}, locked, .34, "back.out(2.6)");
+    move("#devices-lock-ring", {opacity:.95, scale:.5}, {opacity:.95, scale:1.7}, locked, .40, "power2.out");
+    move("#devices-lock-ring", {opacity:.95}, {opacity:0}, locked + .18, .26, "power1.in");
+    move("#devices-link path", {strokeDashoffset:760}, {strokeDashoffset:0}, locked + .10, .42, "power2.out");
+    // He looks up at it: there is nothing for him to read.
+    boss.swap(WATCH, locked + .20);
+
+    // Her screen now shows the other Mac. It grows out of her Mac so we can see it.
+    const shown = locked + .50;
+    move("#devices-panel", {opacity:0, scale:.3}, {opacity:1, scale:1}, shown, .40, "back.out(1.8)");
+    const inMini = {x:150 + 12 + 137, y:470 + 12 + 112};
+    // From her place she flips a switch there, and the other Mac lights up.
+    const press = shown + .50;
+    move(miga, {x:HOME}, {x:HOME - 16}, press, .12, "power2.in");
+    move(miga, {x:HOME - 16}, {x:HOME}, press + .14, .24, "back.out(2)");
+    const flipped = press + .12;
+    move("#devices-switch-off", {opacity:1}, {opacity:0}, flipped, .10, "none");
+    move("#devices-switch-on", {opacity:0, scale:.86}, {opacity:1, scale:1}, flipped, .22, "back.out(3)");
+    move("#devices-lit", {opacity:0}, {opacity:.95}, flipped + .10, .26, "power2.out");
+    move("#devices-halo", {opacity:0, scale:.6}, {opacity:1, scale:1}, flipped + .10, .40, "power2.out");
+    // Her screen shows what the other one shows: it lights up there too.
+    move("#devices-mini-lit", {opacity:0}, {opacity:.95}, flipped + .16, .26, "power2.out");
+    // She sends it a message: it leaves her screen, crosses the padlock and lands on the other Mac.
+    const send = flipped + .46;
+    move("#devices-note", {x:inMini.x, y:inMini.y, opacity:1, scale:.3, rotation:0}, {x:lockAt.x, y:lockAt.y + 20, opacity:1, scale:.8, rotation:0}, send, .30, "power1.inOut");
+    move("#devices-lock", {scale:1}, {scale:1.16}, send + .26, .10, "power2.out");
+    move("#devices-lock", {scale:1.16}, {scale:1}, send + .36, .20, "back.out(2)");
+    move("#devices-note", {x:lockAt.x, y:lockAt.y + 20, scale:.8}, {x:farScreen.x - 52, y:farScreen.y - 36, scale:.62}, send + .30, .30, "power1.inOut");
+    move("#devices-note", {scale:.62}, {scale:.5}, send + .60, .26, "elastic.out(1,.45)");
+    // Then she takes the folder: it travels the link, through the padlock, into her screen and out to her hands.
+    const take = send + .78;
+    const mine = held(HOME);
+    move("#devices-folder", {x:farScreen.x, y:farScreen.y, opacity:1, scale:.82, rotation:0}, {x:lockAt.x, y:lockAt.y + 20, opacity:1, scale:.5, rotation:0}, take, .32, "power1.inOut");
+    move("#devices-lock", {scale:1}, {scale:1.16}, take + .28, .10, "power2.out");
+    move("#devices-lock", {scale:1.16}, {scale:1}, take + .38, .22, "back.out(2)");
+    move("#devices-folder", {x:lockAt.x, y:lockAt.y + 20, scale:.5}, {x:inMini.x, y:inMini.y, scale:.62}, take + .32, .32, "power1.inOut");
+    const out = take + .78;
+    swap(HIPS, out - .10);
+    move("#devices-folder", {x:inMini.x, y:inMini.y, scale:.62, rotation:0}, {x:(inMini.x + mine.x) / 2, y:mine.y - 110, scale:.9, rotation:-12}, out, .20, "power2.out");
+    move("#devices-folder", {x:(inMini.x + mine.x) / 2, y:mine.y - 110, scale:.9, rotation:-12}, {x:mine.x, y:mine.y, scale:1.05, rotation:0}, out + .20, .22, "power2.in");
+    // He gives up, and she raises her thumb with the folder over her head.
+    boss.swap(GRUMPY, out + .40);
+    const done = out + .62;
+    thumbsUp(done);
+    move("#devices-folder", {y:mine.y}, {y:mine.y - 18}, done + .12, .16, "power2.out");
+    move("#devices-folder", {y:mine.y - 18}, {y:mine.y}, done + .28, .30, "bounce.out");
+    blink(2, done + .55);
+    window.__timelines.devices = film;
+  </script>
+</template>
