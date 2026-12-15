@@ -750,6 +750,22 @@ mod real_tests {
             windows.push((format!("zoom {name}"), frame, Some(truth)));
         }
         windows.push(("teams only people".into(), teams(None).0, None));
+        // `LW_SCREEN_EXPORT`: a folder that gets each window as the model sees it and `truth.tsv` (name, x, y, w, h, or
+        // only the name for a window with nothing shared), to ask another program the same question. Nothing is measured then.
+        if let Some(folder) = std::env::var_os("LW_SCREEN_EXPORT").map(PathBuf::from) {
+            let mut truths = String::new();
+            for (number, (label, frame, truth)) in (1..).zip(&windows) {
+                let picture = for_model(frame, number);
+                let name = format!("{number:02}.png");
+                RgbaImage::from_raw(picture.width, picture.height, picture.rgba).unwrap().save(folder.join(&name)).expect("a picture written");
+                truths += &match truth {
+                    Some(rect) => format!("{name}\t{label}\t{}\t{}\t{}\t{}\n", rect.x, rect.y, rect.w, rect.h),
+                    None => format!("{name}\t{label}\n"),
+                };
+            }
+            std::fs::write(folder.join("truth.tsv"), truths).expect("the truths written");
+            return;
+        }
         let (mut right, mut overlaps, mut times, mut silent) = (0, Vec::new(), Vec::new(), 0);
         let (mut jobs, mut heard) = start(first, &windows[1].1);
         for (number, (label, frame, truth)) in (1..).zip(&windows) {
