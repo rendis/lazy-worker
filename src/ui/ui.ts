@@ -78,6 +78,31 @@ export function tip(options: { as?: "span" | "div"; text?: string; textKey?: Mes
   return h(options.as ?? "span", { class: classes("tip", options.class), "data-tip": options.text, "data-tip-text": options.textKey, ...options.attributes }, ...children);
 }
 
+/**
+ * A card that opens under its control on hover and keyboard focus (`.hover-card`): what a tip cannot hold, such as rows
+ * and a bar. It only informs: it takes no focus, a press on the control closes it, and so does Escape. The caller fills
+ * `panel`; `end` lines it up with the end of the control.
+ */
+export function hoverCard(anchor: HTMLElement, options: { id: string; class?: string; end?: boolean }): { root: HTMLElement; panel: HTMLElement } {
+  const panel = h("div", { class: classes("popover hover-card-panel", options.class), id: options.id, role: "tooltip" });
+  const root = h("span", { class: "hover-card", "data-end": options.end ? "" : undefined }, anchor, panel);
+  anchor.setAttribute("aria-describedby", options.id);
+  let closing = 0;
+  const set = (open: boolean) => {
+    window.clearTimeout(closing);
+    // The pointer crosses the gap between the control and its card without closing it.
+    if (open) panel.toggleAttribute("data-open", true);
+    else closing = window.setTimeout(() => panel.removeAttribute("data-open"), 120);
+  };
+  root.addEventListener("pointerenter", () => set(true));
+  root.addEventListener("pointerleave", () => set(false));
+  anchor.addEventListener("focus", () => { if (anchor.matches(":focus-visible")) set(true); });
+  anchor.addEventListener("blur", () => set(false));
+  anchor.addEventListener("click", () => set(false));
+  anchor.addEventListener("keydown", event => { if (event.key === "Escape") set(false); });
+  return { root, panel };
+}
+
 /** The sliding pill of a `segments` group or of a tab bar (`.segment-indicator`), which segments.ts places. */
 export function segmentIndicator(): HTMLElement {
   return h("span", { class: "segment-indicator", "aria-hidden": "true" });

@@ -1,8 +1,8 @@
 import type { MeetingEffort, MeetingModel, MeetingPlan, MeetingUsage } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
-import { fill, h, setAttribute, setText } from "../ui/dom";
+import { fill, h, setAttribute } from "../ui/dom";
 import { setHidden } from "../ui/motion";
-import { setTip } from "../ui/ui";
+import { hoverCard } from "../ui/ui";
 import { formatHourMinute, formatShortDay } from "../ui/time";
 
 /**
@@ -74,63 +74,90 @@ export function effortFor(model: MeetingModel | undefined, wanted: MeetingEffort
 }
 
 type MeterPlan = { plan: MeetingPlan; name: string; usage: MeetingUsage | null; low: boolean };
+/** Who does one job now, in words: the engine, its model, its effort and what it costs. */
+export type MeterJob = { label: string; glyph: string; engine: string; model: string; cost: string; effort: MeetingEffort | null; effortText: string };
 
 /**
  * The meter of the plan that writes the summaries, in the heading of the library beside the pills: one small capsule
- * with the plan, a bar of what is left, its percent and the day it renews. Its tip says the whole (which limit, when).
- * It turns amber under the limit of the person, and a press leads to the summaries settings. It shows once the service
- * said how much is left. Its longest text is "ChatGPT", "100%" and "· 28 sept".
+ * for every plan in use: a lone plan with its name, a bar of what is left, its percent and the day it renews; two plans
+ * side by side in it, each with its mark, bar and percent. Under the pointer or the keyboard focus it
+ * opens a card (`hoverCard`) that says who does each job (engine, model, effort, cost) and how much is left of each
+ * plan in use, because the two jobs may use two plans. It turns amber under the limit of the person, and a press leads
+ * to the summaries settings. It shows once a plan in use said how much is left. Its longest text is "ChatGPT", "100%"
+ * and "· 28 sept".
  */
 export function mountPlanMeter(host: {
   translate: Translate;
   language(): string;
-  /** The plan that writes the summaries, while it is signed in. */
+  /** The signed-in plans that the jobs use, the one of the summaries first. */
   plans(): MeterPlan[];
+  /** Who does each job now. */
+  jobs(): MeterJob[];
   glyph(plan: MeetingPlan): HTMLElement;
+  icon(name: string): Element;
   open(): void;
 }) {
   const t = host.translate;
-  const root = h("span", { class: "meetings-meters" });
-  const meters = new Map<MeetingPlan, { button: HTMLElement; draw(now: MeterPlan | undefined): void }>();
+  const button = h("button", { type: "button", class: "meetings-meter" });
+  button.addEventListener("click", () => host.open());
+  const card = hoverCard(button, { id: "meetings-meter-card", class: "meetings-meter-card", end: true });
+  const root = h("span", { class: "meetings-meters" }, card.root);
+  let drawn = "";
 
-  function meter(plan: MeetingPlan) {
-    const name = h("span", { class: "meetings-meter-name" });
-    const fillBar = h("span");
-    const bar = h("span", { class: "meetings-meter-bar", "aria-hidden": "true" }, fillBar);
-    const figure = h("span", { class: "meetings-meter-figure" });
-    const detail = h("span", { class: "meetings-meter-detail" });
-    const button = h("button", { type: "button", class: "meetings-meter" },
-      h("span", { class: "meetings-meter-glyph", "aria-hidden": "true" }, host.glyph(plan)), name, bar, figure, detail);
-    setTip(button, true);
-    button.addEventListener("click", () => host.open());
-    const draw = (now: MeterPlan | undefined) => {
-      const usage = now?.usage;
-      setHidden(button, !now || !usage);
-      if (!now || !usage) return;
-      setText(name, now.name);
-      const renews = usage.resetsAt && usage.resetsAt * 1000 > Date.now();
-      // Within a day the hour says it; after that, the day.
-      const when = !renews ? "" : usage.resetsAt! * 1000 - Date.now() < 24 * 3600 * 1000 ? formatHourMinute(usage.resetsAt!, host.language()) : formatShortDay(usage.resetsAt!, host.language());
-      setText(figure, usage.unlimited ? "" : `${usage.left}%`);
-      setText(detail, usage.unlimited ? t("meetingsUsageUnlimited") : when ? `· ${when}` : "");
-      setHidden(bar, usage.unlimited);
-      fillBar.style.setProperty("--left", String(usage.left / 100));
-      button.toggleAttribute("data-low", now.low);
-      const whole = `${now.name}: ${usageText(usage, t, host.language())}`;
-      setAttribute(button, "data-tip", whole);
-      setAttribute(button, "aria-label", whole);
-    };
-    return { button, draw };
-  }
+  /** Within a day the hour says it; after that, the day. */
+  const renews = (usage: MeetingUsage) => {
+    if (!usage.resetsAt || usage.resetsAt * 1000 <= Date.now()) return "";
+    return usage.resetsAt * 1000 - Date.now() < 24 * 3600 * 1000 ? formatHourMinute(usage.resetsAt, host.language()) : formatShortDay(usage.resetsAt, host.language());
+  };
 
   function render(): void {
-    const now = host.plans();
-    for (const entry of now) {
-      if (!meters.has(entry.plan)) meters.set(entry.plan, meter(entry.plan));
-    }
-    const order = now.map(entry => meters.get(entry.plan)!.button);
-    if (order.some((button, at) => root.children[at] !== button)) root.append(...order);
-    for (const [plan, drawn] of meters) drawn.draw(now.find(entry => entry.plan === plan));
+    const plans = host.plans().filter(entry => entry.usage);
+    setHidden(root, plans.length === 0);
+    if (plans.length === 0) return;
+    const jobs = host.jobs();
+    // Built again only when what it says changes, so a refresh never redraws it under the pointer.
+    const said = JSON.stringify([jobs, plans, host.language()]);
+    if (said === drawn) return;
+    drawn = said;
+
+    // One capsule for every plan in use: a lone plan shows its name and the day it renews; two share it, each with its
+    // mark, its bar and its percent, and the card says the rest.
+    const alone = plans.length === 1;
+    button.replaceChildren(...plans.map(entry => {
+      const usage = entry.usage!;
+      const fillBar = h("span");
+      fillBar.style.setProperty("--left", String(usage.left / 100));
+      const when = renews(usage);
+      return h("span", { class: "meetings-meter-part", "data-low": entry.low ? "" : undefined },
+        h("span", { class: "meetings-meter-glyph", "aria-hidden": "true" }, host.glyph(entry.plan)),
+        alone ? h("span", { class: "meetings-meter-name" }, entry.name) : undefined,
+        usage.unlimited ? undefined : h("span", { class: "meetings-meter-bar", "aria-hidden": "true" }, fillBar),
+        usage.unlimited ? undefined : h("span", { class: "meetings-meter-figure" }, `${usage.left}%`),
+        usage.unlimited ? h("span", { class: "meetings-meter-detail" }, alone ? t("meetingsUsageUnlimited") : "∞")
+          : alone && when ? h("span", { class: "meetings-meter-detail" }, `· ${when}`) : undefined);
+    }));
+    button.toggleAttribute("data-low", plans.some(entry => entry.low));
+    setAttribute(button, "aria-label", plans.map(entry => `${entry.name}: ${usageText(entry.usage, t, host.language())}`).join(". "));
+
+    card.panel.replaceChildren(
+      h("div", { class: "meetings-card-jobs" }, ...jobs.map(job => h("div", { class: "meetings-card-job" },
+        h("span", { class: "meetings-card-glyph", "aria-hidden": "true" }, host.icon(job.glyph)),
+        h("span", { class: "meetings-card-label" }, job.label),
+        h("span", { class: "meetings-card-who" }, [job.engine, job.model].filter(Boolean).join(" · ")),
+        h("span", { class: "meetings-card-how" },
+          ...(job.effort ? [h("span", { class: "meetings-card-effort" }, effortMark(job.effort), job.effortText)] : []),
+          ...(job.cost ? [h("span", {}, job.cost)] : []))))),
+      ...plans.map(entry => {
+        const left = entry.usage!;
+        const cardBar = h("span");
+        cardBar.style.setProperty("--left", String(left.unlimited ? 1 : left.left / 100));
+        return h("div", { class: "meetings-card-plan", "data-low": entry.low ? "" : undefined },
+          h("span", { class: "meetings-card-glyph", "aria-hidden": "true" }, host.glyph(entry.plan)),
+          h("span", { class: "meetings-card-plan-name" }, entry.name),
+          h("span", { class: "meetings-card-figure" }, left.unlimited ? "" : `${left.left}%`),
+          h("span", { class: "meetings-meter-bar meetings-card-bar", "aria-hidden": "true" }, cardBar),
+          h("span", { class: "meetings-card-left" }, usageText(left, t, host.language())));
+      }));
   }
 
   return { root, render };
