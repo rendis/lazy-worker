@@ -663,19 +663,22 @@ pub(crate) fn shell_session_with(
             let _ = ended.send(());
         });
     }
-    // What the shell prints, as data frames, until every holder of its side is gone.
+    // What the shell prints, as data frames, until every holder of its side is gone. Once the
+    // other device is gone the terminal is still read, and what it says dropped: a terminal that
+    // nobody reads fills, and the kernel then holds the exit of the shell for good.
     let (printed, drained) = mpsc::channel();
     {
         let output = output.clone();
         thread::spawn(move || {
             let mut screen = fs::File::from(screen);
             let mut chunk = vec![0u8; terminal::MAX_DATA];
+            let mut sending = true;
             loop {
                 match screen.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(count) => {
-                        if !output.raw(&Frame::Data(chunk[..count].to_vec()).encode()) {
-                            break;
+                        if sending {
+                            sending = output.raw(&Frame::Data(chunk[..count].to_vec()).encode());
                         }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}

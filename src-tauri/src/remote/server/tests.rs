@@ -1571,6 +1571,55 @@ fn a_shell_runs_while_the_grant_lasts_and_each_way_to_end_it_ends_the_session() 
     }
 }
 
+/// The other end of the ssh session that is gone: the first line goes, then every write fails.
+#[derive(Clone, Default)]
+struct Gone(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl std::io::Write for Gone {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A shell that keeps printing after the other device is gone fills its terminal. Ending it must
+/// still end the helper: a terminal that nobody reads holds the exit of the shell for good.
+#[test]
+fn a_shell_whose_output_nobody_reads_still_ends() {
+    use crate::devices::ShellUntil;
+    let setup = setup("shell-unread");
+    grant_shell(&setup, ID_A, ShellUntil::OFF);
+    let (socket, peer) = (setup.socket.clone(), DeviceId::parse(ID_A).unwrap());
+    let (done, result) = std::sync::mpsc::channel();
+    let (input, theirs) = UnixStream::pair().unwrap();
+    thread::spawn(move || {
+        let code = helper::shell_session_with(
+            &socket,
+            &peer,
+            theirs,
+            Some(PathBuf::from("/bin/sh")),
+            &helper::Output::new(Gone::default()),
+            &*crate::platform::system().processes,
+            Duration::from_millis(500),
+            |_| {
+                let mut command = crate::spawn::command("/bin/sh");
+                command.args(["-c", "trap '' HUP; while :; do echo 0123456789abcdef0123456789abcdef; done"]);
+                command
+            },
+        );
+        let _ = done.send(code);
+    });
+    // The terminal fills while nobody reads it, then the other device goes.
+    thread::sleep(Duration::from_millis(500));
+    drop(input);
+    result.recv_timeout(crate::test_support::WAIT_BOUND).expect("the helper ended");
+}
+
 #[test]
 fn revoking_a_shell_leaves_the_other_connections_of_the_device_open() {
     use crate::devices::ShellUntil;
