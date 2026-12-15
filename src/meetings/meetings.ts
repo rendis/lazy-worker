@@ -11,7 +11,7 @@ import { messages, type Language, type Message } from "../i18n/messages";
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, rememberedModels } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
-import { costText, effortMark, isLow, mountPlanMeter, usageText } from "./meeting-plans";
+import { costText, effortMark, isLow, mountPlanMeter, usageText, type MeterJob } from "./meeting-plans";
 import { mountStatus, needs, setSlot, summariesChosen } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
@@ -295,9 +295,15 @@ export function mountMeetings(host: Host) {
     return h("span", { class: "meetings-state-mark meetings-slot", "data-on": String(on) }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), bind(h("span"), key));
   }
 
+  /** The jobs that an engine does now, in words: "Used for: Summaries, Live text". Empty when none does. */
+  const usedBy = (mine: (engine: MeetingEngine) => boolean): string => {
+    const jobs = [mine(settings.summary.engine) ? t("meetingsTaskSummary") : "", mine(settings.format.engine) ? t("meetingsTaskFormat") : ""].filter(Boolean);
+    return jobs.length ? fill(t("meetingsUsedFor"), { jobs: jobs.join(", ") }) : "";
+  };
+
   /** The plans that sign in inside the app: connected with a way out, or a way in. */
   function planRow(plan: MeetingPlan) {
-    const row = engineRow(anyIcon(planGlyph[plan]), plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot", "meetingsEnginesPlanNote");
+    const row = engineRow(anyIcon(planGlyph[plan]), plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot");
     const connected = stateMark(true, "meetingsPlanConnected");
     const disconnected = stateMark(false, "meetingsPlanNotConnected");
     const signOut = actionButton({
@@ -307,21 +313,21 @@ export function mountMeetings(host: Host) {
     const signOutTip = tip({ class: "meetings-slot" }, signOut);
     const signIn = actionButton({ icon: "log-in", label: bind(h("span"), "meetingsPlanSignIn"), onClick: () => picker.openSignIn(signIn, plan) });
     const signInSlot = h("span", { class: "meetings-slot" }, signIn);
-    const choose: HTMLButtonElement = actionButton({ icon: "box", label: bind(h("span"), "meetingsModelChange"), onClick: () => picker.openModels(choose, plan) });
-    const chooseSlot = h("span", { class: "meetings-slot" }, choose);
-    row.end.append(connected, chooseSlot, signOutTip, disconnected, signInSlot);
+    // A row here is an account: who does each job with it is chosen above, and the row only says which jobs use it.
+    const left = h("span");
+    const uses = h("span", { class: "meetings-used" });
+    row.note.replaceChildren(left, uses);
+    row.end.append(connected, signOutTip, disconnected, signInSlot);
     renders.push(() => {
       const known = state?.plans[plan];
       const on = Boolean(known?.signedIn);
-      const uses = (engine: MeetingEngine) => engine.kind === "plan" && engine.plan === plan;
-      const used = uses(settings.format.engine) || uses(settings.summary.engine);
+      const usedFor = usedBy(engine => engine.kind === "plan" && engine.plan === plan);
+      const used = usedFor !== "";
       setSlot(connected, on);
-      setSlot(chooseSlot, on);
-      choose.disabled = !enabled;
-      // A connected plan says how much of it is left, once its service said it.
-      const left = on ? usageText(known?.usage, t, host.language()) : "";
-      setText(row.note, left || t("meetingsEnginesPlanNote"));
-      row.note.toggleAttribute("data-warn", on && isLow(known?.usage, settings.planLimit));
+      // A connected plan says how much of it is left, once its service said it, and which jobs use it.
+      setText(left, (on ? usageText(known?.usage, t, host.language()) : "") || t("meetingsEnginesPlanNote"));
+      left.toggleAttribute("data-warn", on && isLow(known?.usage, settings.planLimit));
+      setText(uses, on ? usedFor || t("meetingsUsedNone") : "");
       setSlot(signOutTip, on);
       setSlot(disconnected, !on);
       setSlot(signInSlot, !on);
@@ -367,7 +373,8 @@ export function mountMeetings(host: Host) {
             const now = servers.find(item => item.id === server.id);
             if (!now) return;
             setText(row.label, now.name);
-            setText(row.note, usable(now) ? (now.hasKey ? t("meetingsEngineKeyInKeychain") : "") : t("meetingsEngineNoKey"));
+            const state = usable(now) ? (now.hasKey ? t("meetingsEngineKeyInKeychain") : "") : t("meetingsEngineNoKey");
+            setText(row.note, [state, usedBy(engine => engine.kind === "provider" && engine.server === now.id)].filter(Boolean).join(" · "));
           },
         };
         serverRows.set(server.id, entry);
@@ -428,6 +435,8 @@ export function mountMeetings(host: Host) {
     const controls = h("span", { class: "meetings-end meetings-task-controls" }, choose, resetTip);
     const root = settingRow({ icon: glyph, label, note, class: "meetings-row meetings-task-row", control: controls });
 
+    /** Who does the job now, for the card of the plan meter. */
+    let said: MeterJob = { label: "", glyph, engine: "", model: "", cost: "", effort: null, effortText: "" };
     // The list of the engine in use, read from its service once for each engine.
     let listed: MeetingModel[] = [];
     let listedFor = "";
@@ -501,6 +510,10 @@ export function mountMeetings(host: Host) {
       if (saved.engine.kind === "local") words.push(state?.models.local.name ?? "");
       else words.push(model?.name ?? id, costText(model, t, host.language()));
       const why = unlisted ? fill(t("meetingsModelsUnlisted"), { reason: t(unlisted) }) : "";
+      said = {
+        label: t(titleKey), glyph, engine: words[0], model: words[1] ?? "", cost: words[2] ?? "", effort: saved.effort,
+        effortText: saved.effort ? fill(t("meetingsEffortWord"), { effort: t(efforts.find(([value]) => value === saved.effort)![1]).toLowerCase() }) : "",
+      };
       // The effort goes last with its icon, the same one as in the window that chooses it.
       const line = [words.filter(Boolean).join(" · "), saved.effort ?? "", why].join("|");
       if (now.dataset.line !== line) {
@@ -522,7 +535,7 @@ export function mountMeetings(host: Host) {
       resetTip.setAttribute("data-tip", same || suggestedNow === undefined ? t("meetingsResetSuggestedDone") : `${t("meetingsResetSuggested")} · ${suggestedNow.text}`);
     };
     renders.push(render);
-    return root;
+    return { root, said: () => said };
   }
 
   const formatTask = task("format", "type", "meetingsTaskFormat", "meetingsFormatNote");
@@ -935,8 +948,9 @@ export function mountMeetings(host: Host) {
         part("meetingsGroupFloating", floatingRow, demoRow)) },
       { id: "summaries", title: "meetingsTabSummaries", panel: pane(
         part("meetingsSectionEngines", cloud.root, engines),
+        part("meetingsSectionJobs", summaryTask.root, formatTask.root),
         part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
-        part("meetingsSectionModels", formatTask, summaryTask, limit.root, fallback.root),
+        part("meetingsSectionModels", limit.root, fallback.root),
         part("meetingsAdvancedConnection", connection)) },
       { id: "privacy", title: "meetingsBlockPrivacy", panel: pane(
         part("meetingsGroupProtection", vaultLine, touchRow, relockRow, recoveryRow),
@@ -1257,12 +1271,19 @@ export function mountMeetings(host: Host) {
   const meter = mountPlanMeter({
     translate: t, language: host.language,
     plans: () => {
-      const engine = settings.summary.engine;
-      const writes = engine.kind === "plan" ? engine.plan : undefined;
-      if (!writes || !state?.plans[writes].signedIn) return [];
-      const usage = state.plans[writes].usage;
-      return [{ plan: writes, name: t(writes === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0], usage, low: isLow(usage, settings.planLimit) }];
+      // The plan of the summaries first, then the one of the live text when it is another.
+      const used: MeetingPlan[] = [];
+      for (const role of ["summary", "format"] as const) {
+        const engine = settings[role].engine;
+        if (engine.kind === "plan" && state?.plans[engine.plan].signedIn && !used.includes(engine.plan)) used.push(engine.plan);
+      }
+      return used.map(plan => {
+        const usage = state!.plans[plan].usage;
+        return { plan, name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0], usage, low: isLow(usage, settings.planLimit) };
+      });
     },
+    jobs: () => [summaryTask.said(), formatTask.said()],
+    icon: name => icon(name),
     glyph: plan => anyIcon(planGlyph[plan]),
     open: () => api.showSummaries(),
   });

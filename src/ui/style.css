@@ -673,6 +673,10 @@ main > [data-module-view="meetings"][data-view-wide] {
 /* The "More" menu of a row (`moreMenu`): over everything, placed by its button, never cut by a scroll area. */
 .more-menu { display: inline-flex; }
 .more-menu-panel { position: fixed; z-index: 5; display: grid; gap: 1px; width: 280px; padding: 6px; }
+/* A card that opens under its control on hover and keyboard focus (`hoverCard`). */
+.hover-card { position: relative; display: inline-flex; }
+.hover-card-panel { top: calc(100% + 8px); left: 0; width: max-content; max-width: min(340px, 80vw); padding: 14px 16px; color: var(--text); font-size: var(--text-s); text-align: start; white-space: normal; }
+.hover-card[data-end] > .hover-card-panel { left: auto; right: 0; }
 /* The menu of a secondary click is as wide as its words, as a menu of the system is. */
 .context-menu { width: max-content; min-width: 190px; max-width: 280px; }
 .popover[data-open] {
