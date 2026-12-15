@@ -382,7 +382,6 @@
 .meetings-page > .meetings-block { container: meetings-column / inline-size; min-width: 0; }
 .meetings-page > .meetings-block-wide { grid-column: 1 / -1; }
 .meetings-page > .meetings-block > .meetings-subhead { margin: 0 0 8px; color: var(--text); font-size: 19px; font-weight: 620; letter-spacing: -.025em; }
-/* In a narrow column a row with several controls puts them under its words. */
 /* A narrow column: a control that would squeeze the words goes under them, at the full width of the row. That is every
    choice of several options and every end with more than one control; a lone button, switch or menu stays beside. */
 @container meetings-column (width < 650px) {
@@ -392,8 +391,6 @@
   .meetings-row:has(> :is(.segments, .meetings-end:not(.meetings-task-controls) > :nth-child(2))) > :is(.option-text, .setting-label) { grid-column: 2 / -1; }
   .meetings-row > .segments { width: 100%; max-width: none; }
   .meetings-row > .group-by-control { max-width: 230px; }
-}
-
 }
 
 /* The preview keeps the same width while its window opens. */
