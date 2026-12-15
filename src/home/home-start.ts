@@ -35,6 +35,8 @@ export function mountHomeStart({ place, follow, refreshIcons }: {
     icon: "x", label: english("homeStartHide"), attributes: { "data-label": "homeStartHide" },
     onClick: () => {
       localStorage.setItem(HIDDEN, "hidden");
+      // The pane goes inert as it folds, so the focus moves on to what follows it.
+      place.querySelector<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
       fold.set(false);
     },
   });

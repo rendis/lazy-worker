@@ -84,8 +84,8 @@ const steps: Record<string, GuideStep[]> = {
     { text: "guideActivityOn", view: "activity", spot: '[data-tool-card="activity"]' },
   ],
   proxy: [
-    { text: "guideProxyOpen", view: "proxy", spot: "#proxy-client" },
-    { text: "guideProxyShare", view: "proxy", spot: "#proxy-role-host" },
+    { text: "guideProxyOpen", view: "proxy", press: "#proxy-role-tab-client", spot: "#proxy-client" },
+    { text: "guideProxyShare", view: "proxy", press: "#proxy-role-tab-server", spot: "#proxy-server" },
   ],
   devices: [
     { text: "guideDevicesAllow", view: "devices", spot: "#allow-control" },
@@ -123,6 +123,8 @@ export function mountGuide({ translate, refreshIcons, follow }: {
   const videos = new Map<string, HTMLVideoElement>();
 
   const list = entries();
+  /** The first steps of each tab, which a device that cannot run its tool replaces with the reason. */
+  const firstSteps = new Map<string, { steps: HTMLElement[]; reason: HTMLElement }>();
   const panels = list.map(entry => {
     let stage: HTMLElement;
     if (entry.clip) {
@@ -153,12 +155,15 @@ export function mountGuide({ translate, refreshIcons, follow }: {
       h("div", {},
         h("strong", { "data-text": item.title }, english(item.title)),
         h("p", { "data-text": item.text }, english(item.text)))));
+    const stepsHead = h("h3", { "data-text": "guideFirstSteps" }, english("guideFirstSteps"));
+    const stepsList = h("ol", { class: "tour-steps" }, ...rows);
+    const reason = h("p", { class: "tour-reason", hidden: true });
+    firstSteps.set(entry.id, { steps: [stepsHead, stepsList], reason });
     return h("div", { class: "tour-panel" },
       h("div", { class: "tour-top" }, stage,
         h("div", { class: "tour-words" },
           h("p", { class: "tour-line", "data-text": entry.line }, english(entry.line)),
-          h("h3", { "data-text": "guideFirstSteps" }, english("guideFirstSteps")),
-          h("ol", { class: "tour-steps" }, ...rows))),
+          stepsHead, stepsList, reason)),
       h("h3", { "data-text": "guideCan" }, english("guideCan")),
       h("ul", { class: "tour-can" }, ...abilities));
   });
@@ -202,6 +207,7 @@ export function mountGuide({ translate, refreshIcons, follow }: {
   refreshIcons();
   let touring = false;
   let ending = false;
+  let nextGlyph = "arrow-right";
 
   const position = (): number => list.findIndex(entry => entry.id === tabs.selected());
 
@@ -214,9 +220,12 @@ export function mountGuide({ translate, refreshIcons, follow }: {
     skip.inert = ending;
     if (at > 0) fadeText(backLabel, translate(list[at - 1].title));
     fadeText(nextLabel, translate(ending ? "guideTourDone" : at === list.length - 1 ? "guideTourEndStep" : list[at + 1].title));
+    // A drawn icon drops its name, so the glyph shown is kept here and drawn again only when it changes.
+    const wanted = ending ? "check" : "arrow-right";
     const glyph = next.querySelector<SVGElement>("svg, i");
-    if (glyph && glyph.getAttribute("data-lucide") !== (ending ? "check" : "arrow-right")) {
-      glyph.setAttribute("data-lucide", ending ? "check" : "arrow-right");
+    if (glyph && nextGlyph !== wanted) {
+      nextGlyph = wanted;
+      glyph.setAttribute("data-lucide", wanted);
       refreshIcons();
     }
   }
@@ -260,6 +269,8 @@ export function mountGuide({ translate, refreshIcons, follow }: {
   const dialog = mountWindow(overlay, close, {
     // A tour that closes before its last page shows that page first.
     dismiss: () => touring && !ending ? finishTour() : dialog.close(),
+    // Something else took the person to another view: the window goes, the tour with it.
+    leave: () => dialog.close(false),
     onClose: () => {
       button.setAttribute("aria-expanded", "false");
       play();
@@ -285,8 +296,8 @@ export function mountGuide({ translate, refreshIcons, follow }: {
   }
 
   button.addEventListener("click", () => {
-    // The button closes its own window too.
-    if (dialog.isOpen()) return dialog.close();
+    // The button closes its own window too, and a tour first shows its last page, as every way out does.
+    if (dialog.isOpen()) return touring && !ending ? finishTour() : dialog.close();
     open();
   });
   setHidden(tip, false);
@@ -295,6 +306,20 @@ export function mountGuide({ translate, refreshIcons, follow }: {
     open,
     /** The guided tour, from its first tab. A new installation opens it once the setup guide closes. */
     tour,
+    /**
+     * A tool this device cannot run keeps its tab, which says what the toolbox has, and shows why in place of its
+     * first steps, which would lead nowhere.
+     */
+    unsupported(id: string, reason: Message | undefined): void {
+      const place = firstSteps.get(id);
+      if (!place) return;
+      for (const node of place.steps) setHidden(node, reason !== undefined);
+      if (reason) {
+        place.reason.setAttribute("data-text", reason);
+        place.reason.textContent = translate(reason);
+      }
+      setHidden(place.reason, reason === undefined);
+    },
     /** Whether the tour was taken to its end on this device. */
     seen: () => localStorage.getItem(TOUR_SEEN) === "seen",
     retranslate: () => {

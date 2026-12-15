@@ -690,6 +690,7 @@ function renderControls(): void {
   proxy.render(preferences.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
+  guide?.unsupported("meetings", statusesKnown && !statuses.meetings.supported ? "meetingsUnsupported" : undefined);
   home.render(translate);
   // With no tool marked for Quick start, Inicio says how to mark one instead of showing a button that cannot start anything.
   const selectedNames = quickTools

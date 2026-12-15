@@ -19,6 +19,8 @@ const DEVICES_EVERY = 10000;
 const MEETINGS_SHOWN = 3;
 const TASKS_SHOWN = 4;
 const DEVICES_SHOWN = 3;
+/** Home saw a recorded meeting once on this device, so the first step stays checked while the library is locked. */
+const RECORDED = "lazy-worker-recorded";
 
 type Translate = (message: Message) => string;
 
@@ -68,7 +70,10 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     if (!app || !state || !devices) return undefined;
     const items: StartItem[] = [{ id: "tour", done: app.tour }];
     if (state.supported) {
-      items.push({ id: "summaries", done: summariesChosen(app.meetings, state.models) }, { id: "record", done: state.vault.exists });
+      // A vault also opens without a recording (a voice to read, a notes document), so only a meeting in the library
+      // counts. The library is read only while unlocked, so the step remembers that it saw one.
+      if (meetings?.some(item => item.seconds > 0)) localStorage.setItem(RECORDED, "recorded");
+      items.push({ id: "summaries", done: summariesChosen(app.meetings, state.models) }, { id: "record", done: localStorage.getItem(RECORDED) === "recorded" });
     }
     items.push({ id: "quick", done: app.quick });
     if (app.accessibility !== undefined) items.push({ id: "accessibility", done: app.accessibility });

@@ -20,6 +20,7 @@
 .tour-stage[data-still] .lucide { width: 72px; height: 72px; stroke-width: 1.1; }
 .tour-words { display: grid; align-content: start; gap: 12px; min-width: 0; padding-top: 4px; }
 .tour-line { margin: 0; font-size: var(--text-m); line-height: 1.45; }
+.tour-reason { margin: 0; color: var(--secondary); font-size: var(--text-m); line-height: 1.5; }
 .tour-panel h3 { margin: 8px 0 0; color: var(--secondary); font-size: var(--text-s); font-weight: 600; }
 .tour-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .tour-step {
