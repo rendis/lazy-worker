@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem("lw-site-color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>Lazy Worker — Private local-first workspace for your Macs and AI tools</title>
+  <meta name="description" content="Peer-to-peer Mac control and native App Mirror over SSH, multi-Mac AI routing and Keychain gateways, power tools, and encrypted local meeting notes. No accounts. No cloud servers.">
+  <meta property="og:title" content="Lazy Worker — Control your Macs, route your AI tools, work without limits">
+  <meta property="og:description" content="Peer-to-peer Mac control & App Mirror over SSH, AI apps & Hub, Awake power tools, and private local meeting notes — in one calm open-source macOS app.">
+  <meta property="og:image" content="assets/screens/home.png">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top">
+        <img src="assets/icon.png" width="24" height="24" alt="">
+        <span>Lazy Worker</span>
+      </a>
+
+      <nav class="topnav" aria-label="Primary">
+        <a href="#pillars" data-i18n="navPillars">Workspace</a>
+        <a href="#clips" data-i18n="navClips">Clips</a>
+        <a href="#privacy" data-i18n="navPrivacy">Privacy</a>
+        <a href="#download" data-i18n="navDownload">Download</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-set-lang="en" aria-pressed="true">EN</button>
+          <span class="lang-sep" aria-hidden="true">/</span>
+          <button type="button" class="lang-btn" data-set-lang="es" aria-pressed="false">ES</button>
+        </div>
+
+        <button type="button" class="icon-btn theme-toggle" id="theme-toggle">
+          <span class="theme-option theme-to-dark">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            <span class="sr-only" data-i18n="switchDark">Switch to dark theme</span>
+          </span>
+          <span class="theme-option theme-to-light">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            <span class="sr-only" data-i18n="switchLight">Switch to light theme</span>
+          </span>
+        </button>
+
+        <a class="nav-link-quiet hide-mobile" href="https://github.com/rendis/lazy-worker" target="_blank" rel="noopener">GitHub</a>
+        <a class="pill-btn pill-primary pill-sm" href="#download" data-i18n="navDownload">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="container">
+        <div class="hero-meta">
+          <span class="ver-badge">{{VERSION}}</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span data-i18n="heroBadge">Open source for macOS · Signed &amp; notarized</span>
+        </div>
+
+        <h1 data-i18n="heroTitle">Control your Macs, route your AI tools, and work without limits.</h1>
+
+        <p class="hero-lead" data-i18n="heroLead">
+          Peer-to-peer Mac control with native App Mirror over SSH, multi-Mac AI gateways with Keychain-bound keys, power tools, plus encrypted local meeting notes — with no accounts and no cloud servers.
+        </p>
+
+        <div class="hero-cta">
+          <a class="pill-btn pill-primary" href="#download">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-.99 2.96 1.07.08 2.15-.52 2.81-1.33"/></svg>
+            <span data-i18n="heroDownload">Download for macOS</span>
+          </a>
+          <a class="pill-btn pill-outline" href="https://github.com/rendis/lazy-worker" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+            <span data-i18n="ctaGithub">Explore on GitHub</span>
+          </a>
+        </div>
+
+        <div class="studio-mat hero-mat">
+          <figure class="stage">
+            <img
+              class="shot shot-light"
+              src="assets/screens/home.png"
+              width="1160"
+              height="720"
+              fetchpriority="high"
+              alt="Lazy Worker Home dashboard in light mode showing active tools, paired online Macs, tasks, and recent meetings"
+            >
+            <img
+              class="shot shot-dark"
+              src="assets/screens/home-dark.png"
+              width="1160"
+              height="720"
+              fetchpriority="high"
+              alt="Lazy Worker Home dashboard in dark mode showing active tools, paired online Macs, tasks, and recent meetings"
+            >
+          </figure>
+        </div>
+
+        <ol class="index-strip" aria-label="Workspace overview">
+          <li>
+            <div class="index-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"/><path d="M10 19v-3.96 3.15"/><path d="M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/></svg>
+              </span>
+              <span class="index-num">01</span>
+            </div>
+            <strong data-i18n="stat1Title">Peer-to-peer Devices</strong>
+            <span data-i18n="stat1Desc">6-digit SPAKE2 pairing, SSH + yamux, native App Mirror, Screen, Files &amp; Mailbox.</span>
+          </li>
+          <li>
+            <div class="index-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/></svg>
+              </span>
+              <span class="index-num">02</span>
+            </div>
+            <strong data-i18n="stat2Title">AI apps &amp; Hub</strong>
+            <span data-i18n="stat2Desc">Route Claude Code, Codex &amp; provider gateways while keys stay in Keychain.</span>
+          </li>
+          <li>
+            <div class="index-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+              </span>
+              <span class="index-num">03</span>
+            </div>
+            <strong data-i18n="stat3Title">Awake &amp; Menu bar</strong>
+            <span data-i18n="stat3Desc">Lid-closed awake, idle schedule, Quick start, ⌘K search, screen-share safe.</span>
+          </li>
+          <li>
+            <div class="index-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+              </span>
+              <span class="index-num">04</span>
+            </div>
+            <strong data-i18n="stat4Title">Bonus: Local Meetings</strong>
+            <span data-i18n="stat4Desc">On-device Whisper/Cohere notes, floating companion &amp; Touch ID vault.</span>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Interactive 4-Pillar Showcase (Devices first!) -->
+    <section class="section" id="pillars">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow-text" data-i18n="pillarsKicker">Workspace</p>
+          <h2 data-i18n="pillarsTitle">Four capabilities. One quiet native app.</h2>
+          <p class="section-sub" data-i18n="pillarsSub">
+            Built on a single encrypted SSH layer, one Keychain boundary, and one global search (⌘K).
+          </p>
+        </div>
+
+        <div class="pillar-tabs" data-tabs>
+          <div class="pill-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Lazy Worker capabilities">
+            <button type="button" role="tab" id="tab-devices" aria-selected="true" focusgroupstart data-panel="panel-devices">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"/><path d="M10 19v-3.96 3.15"/><path d="M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/></svg>
+              <span data-i18n="tabDevices">Devices</span>
+            </button>
+            <button type="button" role="tab" id="tab-ai" aria-selected="false" data-panel="panel-ai">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/></svg>
+              <span data-i18n="tabAi">AI apps &amp; Hub</span>
+            </button>
+            <button type="button" role="tab" id="tab-awake" aria-selected="false" data-panel="panel-awake">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+              <span data-i18n="tabAwake">Awake</span>
+            </button>
+            <button type="button" role="tab" id="tab-meetings" aria-selected="false" data-panel="panel-meetings">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+              <span data-i18n="tabMeetings">Meetings</span>
+            </button>
+          </div>
+
+          <div class="tab-panels">
+            <!-- Devices (Default) -->
+            <div role="tabpanel" id="panel-devices" aria-labelledby="tab-devices" tabindex="0">
+              <div class="pillar-layout">
+                <div class="pillar-copy">
+                  <h3 data-i18n="devicesHeading">Control your other Macs over zero-server SSH.</h3>
+                  <p class="pillar-lead" data-i18n="devicesDesc">
+                    Pair Macs with a one-time 6-digit SPAKE2 code over LAN or Tailscale. No relays, no password logins, and every permission is enforced locally by the host Mac.
+                  </p>
+                  <dl class="spec-list">
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="devicesK1">Native App Mirror</dt>
+                        <dd data-i18n="devicesV1">Run a single app from another Mac inside its own native window here, complete with Dock badge and Quick start.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="devicesK2">Screen, Files &amp; Mailbox</dt>
+                        <dd data-i18n="devicesV2">SSH-tunneled Screen Sharing, time-scoped folder access, and a Mailbox with 10-minute in-memory Secrets.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="devicesK3">Actions, shell &amp; kill switch</dt>
+                        <dd data-i18n="devicesV3">Scheduled remote actions, locally-granted timed shell, per-subsystem access levels, and an audit log.</dd>
+                      </div>
+                    </div>
+                  </dl>
+                </div>
+                <div class="studio-mat">
+                  <figure class="stage">
+                    <img class="shot" src="assets/screens/devices.png" width="1160" height="720" loading="lazy" alt="Devices view showing an online paired Mac with remote tools, applications, actions, screen, files, and mailbox shortcuts">
+                  </figure>
+                </div>
+              </div>
+            </div>
+
+            <!-- AI apps & Hub -->
+            <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden="until-found">
+              <div class="pillar-layout">
+                <div class="pillar-copy">
+                  <h3 data-i18n="aiHeading">Route Claude Code, Codex, and API keys across your Macs.</h3>
+                  <p class="pillar-lead" data-i18n="aiDesc">
+                    Launch AI desktop and CLI apps locally or through another paired Mac's connection and provider gateways — keys stay sealed in their owner's Keychain.
+                  </p>
+                  <dl class="spec-list">
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="aiK1">Per-app route selector</dt>
+                        <dd data-i18n="aiV1">Switch Claude App, Claude Code, Codex, or custom CLI commands between local and paired servers on demand.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="aiK2">Built-in Shared internet</dt>
+                        <dd data-i18n="aiV2">127.0.0.1 HTTP/HTTPS forward proxy over SSH limited to public ports 80 &amp; 443, with a live 200-request view.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="aiK3">Provider gateways &amp; Hub bridge</dt>
+                        <dd data-i18n="aiV3">Share Kimi, OpenRouter, or other providers from a hub Mac — or bridge across controlled Macs without dialing back.</dd>
+                      </div>
+                    </div>
+                  </dl>
+                </div>
+                <div class="studio-mat">
+                  <figure class="stage">
+                    <img class="shot" src="assets/screens/ai.png" width="1160" height="720" loading="lazy" fetchpriority="low" alt="AI apps view showing Claude App, Claude Code, Codex App, and Codex Code with route selectors and Share/Providers tabs">
+                  </figure>
+                </div>
+              </div>
+            </div>
+
+            <!-- Awake -->
+            <div role="tabpanel" id="panel-awake" aria-labelledby="tab-awake" hidden="until-found">
+              <div class="pillar-layout">
+                <div class="pillar-copy">
+                  <h3 data-i18n="awakeHeading">Stay awake and active on your own schedule.</h3>
+                  <p class="pillar-lead" data-i18n="awakeDesc">
+                    Keep long builds running — even with the lid closed — and prevent idle away status without recording a single keystroke.
+                  </p>
+                  <dl class="spec-list">
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="awakeK1">Keep awake</dt>
+                        <dd data-i18n="awakeV1">Charger-only or battery mode, screen and external disk awake, and safe closed-lid mode that restores your system setting.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="awakeK2">Tied to processes &amp; timers</dt>
+                        <dd data-i18n="awakeV2">Run indefinitely, for a set time, or until a chosen app or PID exits via macOS kqueue.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="awakeK3">Appear active</dt>
+                        <dd data-i18n="awakeV3">Brief pointer nudge after 45 s idle, daily overnight-capable schedules, pauses while you type.</dd>
+                      </div>
+                    </div>
+                  </dl>
+                </div>
+                <div class="studio-mat">
+                  <figure class="stage">
+                    <img class="shot" src="assets/screens/awake.png" width="1160" height="720" loading="lazy" fetchpriority="low" alt="Awake view with Keep awake session duration, charger/battery options, and closed-lid settings">
+                  </figure>
+                </div>
+              </div>
+            </div>
+
+            <!-- Meetings (Built-in extra) -->
+            <div role="tabpanel" id="panel-meetings" aria-labelledby="tab-meetings" hidden="until-found">
+              <div class="pillar-layout">
+                <div class="pillar-copy">
+                  <h3 data-i18n="meetingsHeading">Private meeting notes, built right in when you need them.</h3>
+                  <p class="pillar-lead" data-i18n="meetingsDesc">
+                    Optional on-device transcription and cited summaries on Apple silicon — captures call and mic audio in memory with WebRTC AEC3, keeps no audio on disk, and shields its floating panel during screen sharing.
+                  </p>
+                  <dl class="spec-list">
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="meetingsK1">On-device speech &amp; voices</dt>
+                        <dd data-i18n="meetingsV1">Whisper or Cohere Nano, speaker diarization, personal voiceprint enrollment, and live floating split view.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="meetingsK2">Shared slides, never faces</dt>
+                        <dd data-i18n="meetingsV2">Crops shared screens only when they change; images stay strictly local.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="meetingsK3">Your AI engine &amp; encrypted vault</dt>
+                        <dd data-i18n="meetingsV3">ChatGPT/Copilot plan with quota tracking, BYOK provider, or local LLM. Sealed with XChaCha20-Poly1305, Touch ID &amp; BIP39 recovery.</dd>
+                      </div>
+                    </div>
+                  </dl>
+                </div>
+                <div class="studio-mat">
+                  <figure class="stage">
+                    <img class="shot" src="assets/screens/meetings.png" width="1160" height="720" loading="lazy" fetchpriority="low" alt="Meetings document showing summary agreements, source citations, tasks, and side-by-side transcript with shared screen thumbnails">
+                  </figure>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Miga Visual Reel (Devices -> AI -> Awake -> Meetings) -->
+    <section class="section section-tinted" id="clips">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow-text" data-i18n="clipsKicker">Meet Miga</p>
+          <h2 data-i18n="clipsTitle">Before &amp; after, in 10 seconds.</h2>
+          <p class="section-sub" data-i18n="clipsSub">
+            Miga is the wind-up helper built into Lazy Worker's in-app Guide. Press play on any clip to see the desk without the tool, then with it.
+          </p>
+        </div>
+
+        <div class="clip-grid">
+          <article class="clip-card">
+            <div class="clip-media">
+              <video loading="lazy" controls muted playsinline preload="none" width="640" height="360" poster="assets/clips/devices-poster.jpg">
+                <source src="assets/clips/devices-loop.mp4" type="video/mp4">
+              </video>
+            </div>
+            <div class="clip-meta">
+              <span class="clip-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"/><path d="M10 19v-3.96 3.15"/><path d="M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/></svg>
+              </span>
+              <div>
+                <h3 data-i18n="tabDevices">Devices</h3>
+                <p data-i18n="clipDevicesDesc">Apps, files, screen, and secrets across Macs over SSH.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="clip-card">
+            <div class="clip-media">
+              <video loading="lazy" controls muted playsinline preload="none" width="640" height="360" poster="assets/clips/proxy-poster.jpg">
+                <source src="assets/clips/proxy-loop.mp4" type="video/mp4">
+              </video>
+            </div>
+            <div class="clip-meta">
+              <span class="clip-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/></svg>
+              </span>
+              <div>
+                <h3 data-i18n="tabAi">AI apps &amp; Hub</h3>
+                <p data-i18n="clipAiDesc">Reach Claude Code, Codex &amp; providers through your own Mac.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="clip-card">
+            <div class="clip-media">
+              <video loading="lazy" controls muted playsinline preload="none" width="640" height="360" poster="assets/clips/caffeinate-poster.jpg">
+                <source src="assets/clips/caffeinate-loop.mp4" type="video/mp4">
+              </video>
+            </div>
+            <div class="clip-meta">
+              <span class="clip-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>
+              </span>
+              <div>
+                <h3 data-i18n="tabAwake">Awake</h3>
+                <p data-i18n="clipAwakeDesc">Keep long jobs running and stay active on your schedule.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="clip-card">
+            <div class="clip-media">
+              <video loading="lazy" controls muted playsinline preload="none" width="640" height="360" poster="assets/clips/meetings-poster.jpg">
+                <source src="assets/clips/meetings-loop.mp4" type="video/mp4">
+              </video>
+            </div>
+            <div class="clip-meta">
+              <span class="clip-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+              </span>
+              <div>
+                <h3 data-i18n="tabMeetings">Meetings</h3>
+                <p data-i18n="clipMeetingsDesc">Local notes, voices, and shared slides — zero call bots.</p>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Privacy -->
+    <section class="section" id="privacy">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow-text" data-i18n="privKicker">Architecture &amp; privacy</p>
+          <h2 data-i18n="privTitle">Built like local infrastructure, not a cloud wrapper.</h2>
+          <p class="section-sub" data-i18n="privSub">
+            Rust core (Tauri) with native Swift helpers for virtual-display App Mirror, macOS audio capture, speaker diarization, and screen classification.
+          </p>
+        </div>
+
+        <div class="arch-grid">
+          <article class="arch-item">
+            <div class="arch-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+              </span>
+              <span class="arch-code">SSH · SPAKE2 · yamux</span>
+            </div>
+            <h3 data-i18n="privC2Title">Direct Mac-to-Mac transport</h3>
+            <p data-i18n="privC2">One-time 6-digit SPAKE2 verification never crosses the network. Every remote tool, file transfer, mailbox message, and mirrored window runs over key-only SSH.</p>
+          </article>
+
+          <article class="arch-item">
+            <div class="arch-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
+              </span>
+              <span class="arch-code">127.0.0.1 · Keychain</span>
+            </div>
+            <h3 data-i18n="privC3Title">Loopback-only &amp; local authority</h3>
+            <p data-i18n="privC3">Internal proxies and gateways bind exclusively to loopback. Origin is derived from the window label, and sensitive powers (Screen, Files, Shell, Recording) are enabled only locally.</p>
+          </article>
+
+          <article class="arch-item">
+            <div class="arch-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></svg>
+              </span>
+              <span class="arch-code">0 accounts · 0 telemetry</span>
+            </div>
+            <h3 data-i18n="privC4Title">Nothing phoning home</h3>
+            <p data-i18n="privC4">No sign-up, no analytics, no relay server of ours. The only automatic network request Lazy Worker makes is checking GitHub Releases for signed, notarized updates.</p>
+          </article>
+
+          <article class="arch-item">
+            <div class="arch-head">
+              <span class="glyph-chip" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></svg>
+              </span>
+              <span class="arch-code">XChaCha20-Poly1305 · BIP39</span>
+            </div>
+            <h3 data-i18n="privC1Title">Encrypted local vault</h3>
+            <p data-i18n="privC1">Meeting transcripts, summaries, notes, and voiceprints are encrypted on disk with a Keychain key, Touch ID unlock, and 24-word recovery phrase. Audio is discarded in memory.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download — Clean editorial flow matching reference -->
+    <section class="section section-tinted section-download" id="download">
+      <div class="container download-wrap">
+        <div class="download-header">
+          <h2 class="download-title" data-i18n="dlTitle">Download Lazy Worker</h2>
+          <a class="pill-btn pill-outline pill-sm" href="https://github.com/rendis/lazy-worker/releases" target="_blank" rel="noopener" data-i18n="dlChangelog">Release notes</a>
+        </div>
+
+        <div class="download-tabs" data-tabs>
+          <div class="pill-tablist download-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Download method">
+            <button type="button" role="tab" id="dl-tab-dmg" aria-selected="true" focusgroupstart data-panel="dl-panel-dmg">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-.99 2.96 1.07.08 2.15-.52 2.81-1.33"/></svg>
+              <span>macOS</span>
+            </button>
+            <button type="button" role="tab" id="dl-tab-cli" aria-selected="false" data-panel="dl-panel-cli">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
+              <span data-i18n="dlTabCli">Terminal</span>
+            </button>
+            <button type="button" role="tab" id="dl-tab-agent" aria-selected="false" data-panel="dl-panel-agent">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+              <span data-i18n="dlTabAgent">AI Agent</span>
+            </button>
+          </div>
+
+          <hr class="download-rule">
+
+          <div class="tab-panels">
+            <!-- DMG panel -->
+            <div role="tabpanel" id="dl-panel-dmg" aria-labelledby="dl-tab-dmg" tabindex="0">
+              <div class="download-panel-inner">
+                <div class="app-row">
+                  <h3 class="app-row-title">Lazy Worker App</h3>
+                  <span class="ver-badge">{{VERSION}}</span>
+                </div>
+
+                <div class="download-actions">
+                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg" data-i18n="ctaSilicon">Download for Apple Silicon</a>
+                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-intel.dmg" data-i18n="ctaIntel">Download for Intel</a>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="reqTitle">Minimum Requirements</strong>
+                  <p data-i18n="reqText">macOS 12 (Monterey) or later (Apple Silicon or Intel). Meetings requires Apple Silicon and macOS 14.2 or later.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Terminal panel -->
+            <div role="tabpanel" id="dl-panel-cli" aria-labelledby="dl-tab-cli" hidden="until-found">
+              <div class="download-panel-inner">
+                <div class="app-row">
+                  <h3 class="app-row-title" data-i18n="cliTitle">Install or update via Terminal</h3>
+                  <span class="ver-badge">{{VERSION}}</span>
+                </div>
+
+                <div class="cmd-stack">
+                  <div class="cmd-row">
+                    <span class="cmd-label" data-i18n="cliStable">Stable</span>
+                    <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh</code>
+                    <button type="button" class="pill-btn pill-subtle pill-xs" data-copy="curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh">
+                      <span data-i18n="copy">Copy</span>
+                    </button>
+                  </div>
+                  <div class="cmd-row">
+                    <span class="cmd-label">Beta</span>
+                    <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta</code>
+                    <button type="button" class="pill-btn pill-subtle pill-xs" data-copy="curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta">
+                      <span data-i18n="copy">Copy</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="cliVerifyTitle">Automatic verification</strong>
+                  <p data-i18n="cliVerifyText">Detects Apple Silicon or Intel, verifies release SHA-256 checksums and Apple Developer ID notarization, and keeps all existing settings and data. Pass <code>--dry-run</code> to inspect without installing.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- AI Agent panel -->
+            <div role="tabpanel" id="dl-panel-agent" aria-labelledby="dl-tab-agent" hidden="until-found">
+              <div class="download-panel-inner">
+                <div class="app-row">
+                  <h3 class="app-row-title" data-i18n="agentTitle">Let Claude Code or Codex install it</h3>
+                  <button type="button" class="pill-btn pill-primary pill-xs" id="copy-agent-prompt">
+                    <span data-i18n="copyPrompt">Copy prompt</span>
+                  </button>
+                </div>
+
+                <pre class="agent-prompt" id="agent-prompt">Install Lazy Worker on this Mac.
+1. Run `uname -m` (`arm64` = Apple Silicon, `x86_64` = Intel).
+2. Download the matching `.dmg` from `https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg` (or `Lazy-Worker-intel.dmg`).
+3. Verify with `spctl -a -t open --context context:primary-signature -vv &lt;file&gt;` and continue only if notarized.
+4. Mount with `hdiutil attach`, copy `Lazy Worker.app` to `/Applications` with `ditto`, unmount, and run `open -a "Lazy Worker"`.
+Do not grant any macOS permission for me.</pre>
+
+                <div class="req-block">
+                  <strong data-i18n="agentNoteTitle">Safe by default</strong>
+                  <p data-i18n="agentNoteText">Checks notarization before copying to /Applications and leaves all macOS privacy permissions for you to approve interactively.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/icon.png" width="20" height="20" alt="">
+        <span>Lazy Worker · MIT License</span>
+      </div>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="https://github.com/rendis/lazy-worker" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/rendis/lazy-worker/blob/main/docs/user-guide.md" target="_blank" rel="noopener" data-i18n="linkGuide">User guide</a>
+        <a href="https://github.com/rendis/lazy-worker/blob/main/docs/design/README.md" target="_blank" rel="noopener" data-i18n="linkDesign">System design</a>
+        <a href="https://github.com/rendis/lazy-worker/releases" target="_blank" rel="noopener" data-i18n="linkReleases">Releases</a>
+        <a href="https://github.com/rendis/lazy-worker/issues" target="_blank" rel="noopener" data-i18n="linkIssues">Issues</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
