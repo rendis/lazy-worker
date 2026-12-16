@@ -197,7 +197,10 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
         pages.push({ glyph: entry.glyph, name: entry.name, location: entry.location, open: () => {
           openPlace(entry.view);
           // The guide names what a tool can do, not a row: its view opens and its title is lit.
-          window.setTimeout(() => spotlight(...document.querySelectorAll<HTMLElement>(`[data-module-view="${entry.view}"] h1`)), 420);
+          window.setTimeout(() => {
+            const title = document.querySelector<HTMLElement>(`[data-module-view="${entry.view}"] .module-heading h1`);
+            if (title) spotlight(title);
+          }, 420);
         } });
       }
     }

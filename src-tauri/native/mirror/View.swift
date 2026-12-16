@@ -109,6 +109,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var beat: DispatchSourceTimer?
     var remote = NSSize.zero
     var placed = false
+    /// Whether the other device was told what this version reads.
+    var greeted = false
     /// The loading state: a spinner, the word, and the title, until the first picture arrives.
     let waiting = NSTextField(labelWithString: "")
     let spinner = NSProgressIndicator()
@@ -184,6 +186,13 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         wire.onFrame { [weak self] kind, body in
             guard let self else { return }
+            if !self.greeted {
+                // What this version reads beyond the first ones: the other device sends a `badge` frame only when
+                // asked, because an older viewer ends on a frame it does not know. It is said at the first frame,
+                // because the other device drops what arrives before it is ready.
+                self.greeted = true
+                self.view.send?(["t": "hello", "badge": true])
+            }
             switch kind {
             case .format: self.setFormat(body)
             case .frame: self.decode(body)
@@ -205,7 +214,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .level: self.setLevel(body)
             case .badge:
                 // The count that waits in the application there, on this window's icon in the Dock.
-                let label = body.count <= 32 ? String(decoding: body, as: UTF8.self) : ""
+                let label = body.count <= 256 ? String(decoding: body, as: UTF8.self) : ""
                 DispatchQueue.main.async { NSApp.dockTile.badgeLabel = label.isEmpty ? nil : String(label.prefix(8)) }
             case .pulse, .input: break
             }

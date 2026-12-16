@@ -74,7 +74,10 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
     // The entries show their names in the wide sidebar, so only the rail needs tips.
     if (!collapsed) return hideTip();
     tipFor = target;
-    tip.textContent = target.getAttribute("aria-label") ?? target.querySelector("span")?.textContent ?? "";
+    // An entry with a shortcut says it after its name, as the wide sidebar shows it beside the name.
+    const name = target.getAttribute("aria-label") ?? target.querySelector("span")?.textContent ?? "";
+    const keys = target.querySelector("kbd")?.textContent?.trim();
+    tip.textContent = keys ? `${name}  ${keys}` : name;
     const box = target.getBoundingClientRect();
     const origin = workspace.getBoundingClientRect();
     tip.style.top = `${box.top - origin.top + box.height / 2}px`;

@@ -152,22 +152,40 @@ impl AppMirror for Helper {
     }
 
     fn badges(&self) -> std::collections::HashMap<String, String> {
-        let Ok(program) = program() else { return Default::default() };
-        // The helper reads the labels of the Dock through Accessibility, which the app has or not; it never asks.
-        let read: std::collections::HashMap<String, String> = crate::spawn::command(program)
-            .arg("badges")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .and_then(|output| serde_json::from_slice(&output.stdout).ok())
-            .unwrap_or_default();
-        read.into_iter()
-            .filter(|(id, _)| valid_bundle_id(id))
-            .filter_map(|(id, label)| crate::platform::app_mirror::clean_badge(&label).map(|label| (id, label)))
-            .collect()
+        // Several devices read the list again and again: one read of the Dock serves them all for a moment.
+        static LAST: std::sync::Mutex<Option<(std::time::Instant, std::collections::HashMap<String, String>)>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, labels)) = last.as_ref() {
+            if at.elapsed() < BADGES_AGE {
+                return labels.clone();
+            }
+        }
+        let labels = read_badges();
+        *last = Some((std::time::Instant::now(), labels.clone()));
+        labels
     }
+}
+
+/// How long one read of the Dock labels serves every caller.
+const BADGES_AGE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The Dock labels, read by the helper, which ends by itself after three seconds when the Dock does not answer.
+fn read_badges() -> std::collections::HashMap<String, String> {
+    let Ok(program) = program() else { return Default::default() };
+    // The helper reads the labels of the Dock through Accessibility, which the app has or not; it never asks.
+    let read: std::collections::HashMap<String, String> = crate::spawn::command(program)
+        .arg("badges")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+        .unwrap_or_default();
+    read.into_iter()
+        .filter(|(id, _)| valid_bundle_id(id))
+        .filter_map(|(id, label)| crate::platform::app_mirror::clean_badge(&label).map(|label| (id, label)))
+        .collect()
 }
 
 #[cfg(test)]

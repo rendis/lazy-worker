@@ -7,12 +7,26 @@ export type Place = { name: string; glyph: string; location: string; open(): voi
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const words = (node: Element | null | undefined) => (node?.textContent ?? "").replace(/\s+/g, " ").trim();
 
-/** The rows of a view: a setting, a line of a list, a way into a folded part. */
-const ROWS = ".setting-row, .settings-row, .disclosure-row, .device-row";
+/**
+ * The rows of a view: a setting, a line of a list, a way into a folded part. The applications of a device are what a
+ * list holds, not functions, so their rows are left out.
+ */
+const ROWS = ".setting-row, .settings-row, .disclosure-row, .device-row:not(.app-row)";
+/** A row that folds a part of its view away, which the search opens when it leads to it. */
+const FOLDS = ':is(.disclosure-row, .disclosure-link)[aria-controls][aria-expanded="false"]';
+/** The most results that one choice of the More menus gives, one for each row that has it. */
+const PER_CHOICE = 4;
 /** A button that is no function by itself: an answer to a question, a way to close, a piece of another control. */
-const NOT_ACTIONS = ".confirm-yes, .confirm-no, .device-toggle, .help-clip, .more-menu *, .segments *, .menu *, [role=tab], [role=option], [role=switch]";
+const NOT_ACTIONS = ".confirm-yes, .confirm-no, .device-toggle, .help-clip, .more-menu *, .segments *, .menu *, .app-row *, [role=tab], [role=option], [role=switch]";
 /** What hides a place until the person goes there. Anything else that is hidden is not offered now, so it is left out. */
-const DOORS = "[data-module-view], [data-module-view] > *, [role=tabpanel], .device-detail, .device-pane, .meetings-settings";
+const DOORS = "[data-module-view], [role=tabpanel], .device-detail, .device-pane, .meetings-settings";
+
+/** The way back from a device that, in a narrow view, takes the place of the view's own header. */
+function wayBack(part: Element): HTMLElement | null {
+  const view = part.parentElement;
+  if (!part.matches(".module-header") || !view?.matches("[data-module-view]")) return null;
+  return view.querySelector<HTMLElement>(".device-detail:not([hidden]) > button");
+}
 /** One step of the way to a place takes this long to fade in. */
 const STEP = 340;
 
@@ -70,7 +84,7 @@ function locate(row: HTMLElement): string | null {
       const entry = document.querySelector(`.sidebar [data-view="${node.dataset.moduleView}"] [data-text]`);
       parts.unshift(words(entry ?? node.querySelector("h1")));
       return parts.filter(Boolean).join(" › ");
-    } else if (node.hidden && !node.matches(DOORS)) {
+    } else if (node.hidden && !node.matches(DOORS) && !wayBack(node)) {
       return null;
     } else if (node.matches(".collapse:not([data-open])") && !(node.id && document.querySelector(`[aria-controls="${node.id}"]`))) {
       // Folded away with nothing to open it: the view itself shows it when it applies.
@@ -88,10 +102,17 @@ function locate(row: HTMLElement): string | null {
 export function findPlaces(term: string, openPlace: (view: string) => void, limit = 30): Place[] {
   const found: Place[] = [];
   const seen = new Set<string>();
-  const add = (name: string, location: string | null, glyph: string, open: () => void, key = location): void => {
+  const add = (anchor: HTMLElement, name: string, location: string | null, glyph: string, run: () => void, key = location): void => {
     if (!/\p{L}/u.test(name) || name.length > 80 || location === null || seen.has(`${name}\n${key}`) || found.length >= limit) return;
     seen.add(`${name}\n${key}`);
-    found.push({ name, glyph, location, open });
+    found.push({
+      name, glyph, location,
+      open() {
+        if (anchor.isConnected) return run();
+        // The view drew its list again since the search: the same place is looked up in what shows now.
+        findPlaces(term, openPlace, limit).find(place => place.name === name && place.location === location)?.open();
+      },
+    });
   };
   const has = (text: string) => normalize(text).includes(term);
 
@@ -105,26 +126,45 @@ export function findPlaces(term: string, openPlace: (view: string) => void, limi
       if (!name) continue;
       const about = isRow ? words(row).slice(0, 240) : row.getAttribute("aria-label") ?? "";
       if (has(`${name} ${about}`)) {
-        add(name, locate(row), glyphOf(row), () => void reach(row, openPlace));
+        add(row, name, locate(row), glyphOf(row), () => void reach(row, openPlace));
       } else if (isRow) {
         // An icon button of the row is found by its own name ("Schedule …"), and leads to its row.
         for (const button of row.querySelectorAll<HTMLElement>("button[aria-label]")) {
           const label = button.getAttribute("aria-label")!.trim();
-          if (!button.matches(NOT_ACTIONS) && has(label)) add(label, locate(row), glyphOf(button), () => void reach(row, openPlace));
+          if (!button.matches(NOT_ACTIONS) && has(label)) add(row, label, locate(row), glyphOf(button), () => void reach(row, openPlace));
         }
       }
     }
-    // What a More menu holds: its choices are made when it opens, so each menu is asked for them.
-    for (const menu of view.querySelectorAll<HTMLElement>(".more-menu")) {
+    // What a More menu holds: its choices are made when it opens, so each menu is asked for them. A result says
+    // whose menu it is. The menus of a list whose lines have no name of their own (a meeting, an application) are
+    // left out: a choice there, such as Delete, would land on a line that nobody chose.
+    const perChoice = new Map<string, number>();
+    const menus = [...view.querySelectorAll<HTMLElement>(".more-menu")];
+    // How many menus with no row of their own each place has, counted once, and only when a choice matches.
+    let unnamed: Map<string | null, number> | undefined;
+    const countUnnamed = (): Map<string | null, number> => {
+      const counts = new Map<string | null, number>();
+      for (const other of menus) {
+        if (other.closest(ROWS)) continue;
+        const at = locate(other);
+        counts.set(at, (counts.get(at) ?? 0) + 1);
+      }
+      return counts;
+    };
+    for (const menu of menus) {
       if (found.length >= limit) return found;
       const choices = choicesOf(menu).filter(choice => has(choice.label));
       if (!choices.length) continue;
       const place = locate(menu);
+      if (place === null) continue;
       const owner = menu.closest<HTMLElement>(ROWS);
       const of = owner ? nameOf(owner) : "";
+      if (!of && (owner || (unnamed ??= countUnnamed()).get(place) !== 1)) continue;
       for (const choice of choices) {
-        // One result for a choice that every row of a list has: the first row stands for all.
-        add(choice.label, place === null ? null : [place, of].filter(Boolean).join(" › "), choice.glyph, () => void reach(menu, openPlace, choice.label), place);
+        const count = perChoice.get(choice.label) ?? 0;
+        if (count >= PER_CHOICE) continue;
+        perChoice.set(choice.label, count + 1);
+        add(menu, choice.label, [place, of].filter(Boolean).join(" › "), choice.glyph, () => void reach(menu, openPlace, choice.label));
       }
     }
   }
@@ -139,7 +179,7 @@ export function findPlaces(term: string, openPlace: (view: string) => void, limi
     const from = inside.doors.map(locate).filter((place): place is string => place !== null).map(place => place.split(" › "));
     if (!from.length) continue;
     const shared = from[0].filter((part, index) => from.every(parts => parts[index] === part));
-    add(name, shared.join(" › "), glyphOf(row), () => void enter(row, inside.shell, inside.doors, openPlace));
+    add(row, name, shared.join(" › "), glyphOf(row), () => void enter(row, inside.shell, inside.doors, openPlace));
   }
   return found;
 }
@@ -153,7 +193,7 @@ const unfolded = (node: Element) => !node.closest(".collapse:not([data-open])");
 async function go(row: HTMLElement, openPlace: (view: string) => void): Promise<void> {
   const doors: HTMLElement[] = [];
   for (let node = row.parentElement; node; node = node.parentElement) {
-    if (node.matches(`${DOORS}, .collapse`)) doors.unshift(node);
+    if (node.matches(`${DOORS}, .collapse`) || (node.hidden && wayBack(node))) doors.unshift(node);
   }
   for (const door of doors) {
     if (!door.isConnected) return;
@@ -169,11 +209,9 @@ async function go(row: HTMLElement, openPlace: (view: string) => void): Promise<
     } else if (door.matches(".device-detail")) {
       // It shows with the device that is opened next.
       continue;
-    } else if (door.hidden && door.parentElement?.matches("[data-module-view]")) {
+    } else if (door.hidden && wayBack(door)) {
       // A device in a narrow view takes the place of the view's own header: its way back shows it again.
-      const back = door.parentElement.querySelector<HTMLElement>(".device-detail:not([hidden]) > button");
-      if (!back) continue;
-      back.click();
+      wayBack(door)!.click();
     } else if (door.matches("[role=tabpanel]")) {
       const tab = tabOf(door);
       if (!door.hidden || !tab || tab.getAttribute("aria-selected") === "true") continue;
@@ -203,7 +241,7 @@ async function reach(row: HTMLElement, openPlace: (view: string) => void, choice
   await go(row, openPlace);
   if (choice === undefined) {
     // A row that folds a part away opens it, so what was looked for shows under it.
-    if (row.matches('[aria-controls][aria-expanded="false"]')) row.click();
+    if (row.matches(FOLDS)) row.click();
     return light(row);
   }
   const button = row.querySelector<HTMLButtonElement>(":scope > * button, :scope > button");
@@ -224,7 +262,7 @@ async function enter(row: HTMLElement, shell: HTMLElement, doors: HTMLElement[],
     await wait(STEP);
     if (shows(row)) {
       await go(row, openPlace);
-      if (row.matches('[aria-controls][aria-expanded="false"]')) row.click();
+      if (row.matches(FOLDS)) row.click();
       return light(row);
     }
     // Another control opens this window on another part: this one is closed, and the next is tried.

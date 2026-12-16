@@ -111,10 +111,11 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         const listed = state.apps ?? [];
         const denied = state.permitted === false;
         const use = found?.permissions?.capabilities?.includes("useApplications") === true;
-        // The device says whether its shell is on. Only the person at that device turns it on.
+        // The device says whether its shell is on. Only the person at that device turns it on. Until it has
+        // answered, a terminal is not held back: the device itself refuses one that needs the shell.
         const grant = found?.shell ?? null;
         const on = grant !== null && (grant.until === "untilOff" || grant.until > seconds());
-        const shown = denied ? [] : shownApps(current, listed, appSearch.query(), on);
+        const shown = denied ? [] : shownApps(current, listed, appSearch.query(), on || !found);
         appList.sync(shown);
         // The device says whether it allowed applications. Until it answers, the tab says that it is reading.
         let message = "";

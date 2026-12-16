@@ -185,6 +185,15 @@ extension HostSession {
         note("the window went back to \(Int(original.minX)),\(Int(original.minY)) \(Int(original.width))x\(Int(original.height))\(wasFullScreen ? ", full screen" : "")\(wasMinimized ? ", minimized" : "")")
     }
 
+    /// What the viewer says it reads. It may come before the picture is ready, when no other message counts yet.
+    func greet(_ message: [String: Any]) {
+        guard message["t"] as? String == "hello", message["badge"] as? Bool == true else { return }
+        scanQueue.async {
+            self.readsBadge = true
+            self.badge()
+        }
+    }
+
     func input(_ body: Data) {
         guard let message = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let type = message["t"] as? String
@@ -210,6 +219,7 @@ extension HostSession {
         if type == "key", pressed { focusShown() }
         switch type {
         case "window": control(message)
+        case "hello": greet(message)
         case "shown":
             let on = message["on"] as? Bool ?? true
             frames.async {
