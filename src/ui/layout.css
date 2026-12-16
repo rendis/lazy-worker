@@ -1,0 +1,511 @@
+/* `--main-pad-top` is the room above every view. The section tabs and the sticky Devices header are placed from it. */
+main {
+  --card-width: 260px;
+  --main-pad-top: clamp(24px, 4.2vh, 54px);
+  container: workspace / inline-size;
+  /* The room between a view header and the body of the view. */
+  --view-gap: clamp(18px, 3vh, 32px);
+  min-width: 0;
+  background: var(--panel);
+  padding: 0 var(--content-inset);
+  transition: background-color var(--theme-motion, 0s);
+}
+/* Over the glass the content pane lets the desktop through as the sidebar does, a little denser (its tint over the page's). */
+:root[data-glass] main { background: var(--panel-tint); }
+main > [data-module-view] { padding: var(--main-pad-top) 0 28px; }
+main > [data-module-view]:not([data-module-view="meetings"]) {
+  width: calc(100% - 2 * (var(--page-gutter) - var(--content-inset)));
+  margin-inline: auto;
+}
+main > [data-module-view][data-view-wide] { padding-bottom: 12px; }
+main > [data-module-view][data-view-wide]:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
+main > [data-module-view][data-view-wide] > .module-body { flex: 1; min-height: 0; }
+/* A change of the whole page, such as its language (`swapPage` in src/motion.ts), dissolves the old page into the new. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .28s; animation-timing-function: var(--selection-easing); }
+[data-module-view]:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
+/* A view that builds a lot when it shows (Meetings) waits invisible until its first frame is drawn, so its fade is
+   seen whole instead of running while the page is busy (`show` in src/modules.ts). */
+[data-module-view][data-entering]:not([hidden]) { opacity: 0; animation: none; }
+/* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
+[data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
+[data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
+/* A view and the content of a tab come in the same way: a short fade in place, with no slide. */
+@keyframes view-in { from { opacity: 0; } }
+
+h1 { font-size: var(--text-title); letter-spacing: -.037em; line-height: 1.19; font-weight: 710; }
+h1:focus { outline: none; }
+/* The header of every view, built by `mountViewHeader` in src/modules.ts. */
+.module-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 6px;
+}
+.module-heading, .module-status, .module-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.module-heading { min-width: 0; }
+/* The title line has one height in every view, whatever its actions, so the title never moves between views. */
+.module-header > .module-heading, .module-header > .module-actions { min-height: 44px; }
+/* A thin line between a tool's settings and its status, Quick start and power. */
+.header-divider { flex: none; width: 1px; height: 16px; background: var(--line); }
+.module-status { gap: 8px; }
+.module-actions { gap: 14px; }
+.module-description { grid-column: 1 / -1; }
+.module-description, .section-description { color: var(--secondary); line-height: 1.4; font-size: var(--text-l); }
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--secondary);
+  font-size: var(--text-s);
+  font-weight: 670;
+  white-space: nowrap;
+}
+.status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
+.status:not([data-mode="off"]) { color: var(--text); }
+.status:not([data-mode="off"])::before {
+  background: var(--control-accent);
+  box-shadow: 0 0 0 3px var(--pending-icon);
+  opacity: 1;
+}
+.session-timer {
+  /* `src/time.ts` sets the width its longest session text needs. */
+  inline-size: var(--session-width, 9ch);
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .18s ease, visibility 0s linear .18s;
+}
+.session-timer[data-visible] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.module-body { margin-top: var(--view-gap); }
+[data-module-view]:is([data-module-view="settings"], [data-module-view="activity"], [data-module-view="devices"]) .module-description { display: none; }
+main > [data-module-view="meetings"][data-view-wide] {
+  --view-gap: 0px;
+  padding: 0;
+  margin-inline: calc(-1 * var(--content-inset)) calc(var(--scrollbar) - var(--content-inset));
+}
+[data-module-view="meetings"] > .module-header {
+  position: fixed;
+  display: flex;
+  height: var(--titlebar-height);
+  inset: 0 56px auto calc(var(--titlebar-content-start) + 13px);
+  z-index: 6;
+  justify-content: end;
+  align-items: center;
+  pointer-events: none;
+  gap: 10px;
+}
+[data-module-view="meetings"] > .module-header .module-description { display: none; }
+[data-module-view="meetings"] .module-heading h1 { position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px; }
+[data-module-view="meetings"] .module-heading .view-back { position: absolute; left: 0; }
+[data-module-view="meetings"] .module-header :is(.module-actions, .module-help, .view-back) { pointer-events: auto; }
+[data-module-view="meetings"] .module-heading .help-panel { right: 0; left: auto; }
+[data-module-view="meetings"] .module-actions { gap: 10px; }
+[data-module-view="meetings"] .module-actions .session-timer:empty { display: none; }
+[data-module-view="meetings"] > :is(.module-header, .doc-top) {
+  transition: opacity var(--motion-fade-in) ease, visibility 0s, left var(--sidebar-motion);
+}
+[data-module-view="meetings"][data-document] > .module-header,
+[data-module-view="meetings"]:not([data-document]) > .doc-top {
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--motion-fade-out) ease, visibility 0s var(--motion-fade-out);
+}
+[data-module-view="meetings"] > .notice { margin: 0 var(--content-inset); }
+
+.module-help { position: relative; display: flex; }
+.help-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 660;
+  transition: color .16s ease, background-color .16s ease;
+}
+.help-button:hover, .help-button[aria-expanded="true"] { color: var(--selected-ink); }
+.module-help .help-button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+.module-help .help-button:hover, .module-help .help-button[aria-expanded="true"] { background: var(--selected); }
+.module-help .lucide { width: 18px; height: 18px; }
+/* A popover opens under its control, or above it with `data-above`, while it has `data-open`. A closed popover has no
+   height: a hidden one with its full height would still make its view scroll. `--popover-height` caps an open one. */
+.popover {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  max-height: 0;
+  overflow: hidden;
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--selection-easing),
+    visibility 0s linear var(--motion-fast), max-height 0s linear var(--motion-fast),
+    padding 0s linear var(--motion-fast), border-width 0s linear var(--motion-fast);
+}
+/* The class twice outranks the padding of each kind of popover, so a closed one keeps no height at all. */
+.popover.popover:not([data-open]) { padding-block: 0; border-block-width: 0; }
+.popover[data-above] { transform: translateY(4px); }
+/* The rows of every menu (`src/menus.ts`): a choice, or a row that asks in place before it acts. */
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px 6px calc(10px + var(--depth, 0) * 14px);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-m);
+  text-align: start;
+}
+.menu-item:hover { background: var(--glass); }
+.menu-item .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.menu-item > .menu-name, .menu-item > span:not(.lucide) { flex: 1; min-width: 0; }
+.menu-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-back { font-weight: 650; }
+.menu-rule { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--hairline); }
+.menu-row { display: grid; }
+.menu-row > * { grid-area: 1 / 1; min-width: 0; }
+/* The one question before an action that cannot be undone (`confirmInline`): a thin wash with a warning mark, the
+   question, one filled button with the action's verb and icon, and a small cross for Cancel. A press outside or Escape
+   answers it too. Danger is red, a safe question (an export) is teal. */
+.confirm-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  margin-inline-start: auto;
+  padding: 5px 5px 5px 10px;
+  border: 1px solid var(--warning-border);
+  border-radius: 10px;
+  background: var(--warning-panel);
+  animation: view-in var(--motion-fade-in) var(--selection-easing);
+}
+.confirm-inline[data-tone="primary"] { border-color: var(--attention); background: var(--choice-wash); }
+.confirm-text { display: flex; flex: 1 1 16em; align-items: flex-start; gap: 7px; min-width: 0; }
+.confirm-text > .lucide { flex: none; width: 15px; height: 15px; margin-block-start: 1px; color: var(--warning); }
+.confirm-inline[data-tone="primary"] .confirm-text > .lucide { color: var(--accent-em); }
+.confirm-question { flex: 1; min-width: 0; margin: 0; color: var(--text); font-size: var(--text-s); line-height: 1.35; white-space: normal; }
+.confirm-answers { display: flex; flex: none; align-items: center; gap: var(--space-s); margin-inline-start: auto; }
+.confirm-answers > .confirm-yes { height: 28px; padding-inline: 11px; font-size: 13px; }
+.confirm-inline[data-tone="danger"] .confirm-yes { background: var(--warning); color: var(--accent-ink); }
+.confirm-inline[data-tone="danger"] .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--warning) 86%, var(--text)); }
+.confirm-answers .confirm-no { width: 28px; height: 28px; }
+.menu-ask {
+  margin-inline-start: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast);
+}
+.menu-row:not([data-asking]) > .menu-ask { display: none; }
+.menu-row[data-asking] > .menu-ask { opacity: 1; visibility: visible; transition-delay: 0s; animation: view-in var(--motion-fade-in) var(--selection-easing); }
+.menu-row[data-asking] > .menu-item { opacity: 0; }
+.menu-row[data-danger="true"] .menu-item { color: var(--pending-color); }
+.menu-row[data-danger="true"] .menu-item .lucide { color: inherit; }
+/* The "More" menu of a row (`moreMenu`): over everything, placed by its button, never cut by a scroll area. */
+.more-menu { display: inline-flex; }
+.more-menu-panel { position: fixed; z-index: 5; display: grid; gap: 1px; width: 280px; padding: 6px; }
+/* A card that opens under its control on hover and keyboard focus (`hoverCard`). */
+.hover-card { position: relative; display: inline-flex; }
+.hover-card-panel { top: calc(100% + 8px); left: 0; width: max-content; max-width: min(340px, 80vw); padding: 14px 16px; color: var(--text); font-size: var(--text-s); text-align: start; white-space: normal; }
+.hover-card[data-end] > .hover-card-panel { left: auto; right: 0; }
+/* The menu of a secondary click is as wide as its words, as a menu of the system is. */
+.context-menu { width: max-content; min-width: 190px; max-width: 280px; }
+.popover[data-open] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  max-height: var(--popover-height, none);
+  transition-delay: 0s;
+}
+.help-panel {
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(360px, 100%);
+  padding: 9px 12px;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--secondary);
+  font-size: var(--text-s);
+  line-height: 1.45;
+}
+.help-panel[data-open] { overflow: visible; }
+.module-help .help-panel {
+  left: -6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px;
+  align-items: center;
+  gap: 12px;
+  width: 400px;
+  padding: 10px 10px 10px 13px;
+  color: var(--text);
+}
+.module-help .help-panel[data-enlarged] { grid-template-columns: minmax(0, 1fr); width: 460px; padding: 10px; }
+.module-help .help-panel[data-enlarged] p { padding-inline: 3px; }
+.help-clip {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: var(--track);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.help-panel[data-enlarged] .help-clip { cursor: zoom-out; }
+.help-clip video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.help-clip .lucide {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  border-radius: 5px;
+  background: rgba(18, 37, 56, .62);
+  color: #f7f4ed;
+}
+.control-label { color: var(--text); font-size: 13px; font-weight: 680; margin: 0 0 7px; }
+/* src/segments.ts sets `--segment-count` and `--segment-position` of every choice from its options. */
+.segments {
+  --segment-gap: 2px;
+  --segment-inset: 2px;
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: var(--segment-gap);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  padding: var(--segment-inset);
+  background: var(--track);
+}
+.segment-indicator {
+  position: absolute;
+  z-index: 0;
+  inset: var(--segment-inset);
+  pointer-events: none;
+}
+.segment-indicator::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc((100% + var(--segment-gap)) / var(--segment-count, 2) - var(--segment-gap));
+  border-radius: var(--radius-m);
+  background: var(--panel);
+  box-shadow: 0 1px 3px var(--shadow);
+  transform: translateX(calc(var(--segment-position, 0) * (100% + var(--segment-gap))));
+  transition: transform var(--selection-duration) var(--selection-easing),
+    background-color var(--theme-motion, 0s), box-shadow var(--theme-motion, 0s);
+}
+.segments button {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--secondary);
+  font-size: var(--text-s);
+  font-weight: 545;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  transition: color var(--theme-ink-motion, var(--motion-fast) ease);
+}
+.segments button[aria-pressed="false"]:hover:enabled { color: var(--text); }
+.segments button[aria-pressed="true"] { color: var(--text); }
+/* A group with `data-fit` (src/segments.ts) sizes each option to its words and shares the room left. */
+.segments[data-fit] { grid-auto-columns: auto; }
+.segments[data-fit] .segment-indicator::before { width: var(--segment-width, 0); transform: translateX(var(--segment-left, 0)); }
+/* A group that shows for the first time places its pill at once (`place` in src/ui/segments.ts). */
+.segments[data-placing] .segment-indicator::before { transition: none; }
+/* A group isolates its layers, so its tips sit over what follows it only while they can show: on hover or keyboard
+   focus, as the tips do. It rises below every window (`.log-overlay`, 4) and the sticky headers (3), because WebKit of
+   macOS 12 keeps the hover after a click opens a window until the pointer moves. */
+.segments:is(:hover, :has(:focus-visible)) { z-index: 2; }
+.segments button:enabled:not([aria-disabled="true"]):active { box-shadow: none; }
+
+/* The power and Quick start switches stay distinct. The latter carries the bolt. */
+.power {
+  --power-size: 34px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  position: relative;
+  width: var(--power-size);
+  height: var(--power-size);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  color: var(--secondary);
+  background: transparent;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.power .lucide { width: 17px; height: 17px; }
+.power:enabled:hover { background: var(--track); }
+.power[aria-checked="true"] { background: var(--choice-wash); color: var(--accent); border-color: transparent; }
+.power[aria-checked="true"]:enabled:hover { background: var(--choice-wash-strong); }
+.quick-switch { display: flex; align-items: center; cursor: pointer; }
+/* The controls of anything that turns on (`toolPills`, `pills` in src/ui/ui.ts): one line of pills that name what they
+   switch, with the status in words. They wrap as a whole pill and never cut a word. */
+.tool-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.tool-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  background: var(--track);
+  white-space: nowrap;
+}
+.tool-pill > .lucide { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.tool-pill-name { color: var(--text); font-size: var(--text-m); font-weight: 600; }
+.tool-pill > .status { font-weight: 520; }
+.tool-pill > .switch, .tool-pill > .power, .tool-pill > .provider-power { margin-inline-start: 4px; }
+.module-header > .tool-pills { grid-column: 1 / -1; margin-top: 6px; }
+.switch { display: inline-block; position: relative; width: 36px; height: 21px; flex-shrink: 0; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
+.switch > span { display: block; height: 100%; border: 1px solid var(--line); border-radius: 20px; background: var(--switch-track); border-color: transparent; pointer-events: none; transition: background-color var(--selection-duration) ease, border-color var(--selection-duration) ease; }
+.switch > span::after { content: ""; display: block; width: 15px; height: 15px; margin: 2px; border-radius: 50%; box-shadow: 0 1px 2px var(--shadow); transition: transform var(--selection-duration) var(--selection-easing); }
+.switch input:checked + span { border-color: transparent; background: var(--control-accent); }
+.switch input:checked + span::after { transform: translateX(15px); }
+.switch input:focus-visible + span { outline: var(--focus-ring); outline-offset: 2px; }
+.switch input:disabled + span { opacity: .55; }
+/* The bolt marks Quick start wherever its switch appears. */
+.switch input:is([data-tool-include], [data-quick-start]) + span {
+  --knob-glyph: url("../assets/bolt-off.svg");
+}
+.switch input:is([data-tool-include], [data-quick-start]):checked + span {
+  --knob-glyph: url("../assets/bolt-on.svg");
+}
+.tip { position: relative; display: inline-flex; }
+/* A control that a device will not take from this window says why. It keeps its place, so it needs no wrapper. */
+.reason { position: relative; }
+[data-blocked] { opacity: .53; cursor: default; }
+/* A tip is drawn inside the element that carries it, so it would take that element's opacity and show faint over what is behind it.
+   An element that carries a tip is therefore never dimmed itself: its content is. Text with no element of its own is dimmed by its color. */
+:is(.tip, .reason)[data-tip]:is(:disabled, [data-blocked], [aria-disabled="true"]) { opacity: 1; }
+:is(.tip, .reason)[data-tip]:is(:disabled, [data-blocked], [aria-disabled="true"]) > * { opacity: .53; }
+:is(.tip, .reason)[data-tip]:is(:disabled, [data-blocked], [aria-disabled="true"]):not(:has(> *)) { color: color-mix(in srgb, var(--text) 53%, transparent); }
+:is(.tip, .reason)[data-tip]::after { content: attr(data-tip); }
+.switch[data-quick-start-hint]::after { content: attr(data-quick-start-hint); }
+.switch[data-quick-start-hint]::after, :is(.tip, .reason)[data-tip]::after {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 8px);
+  right: -4px;
+  width: max-content;
+  max-width: 260px;
+  padding: 5px 9px;
+  /* A tip inside a control that keeps its words on one line still wraps its own text inside its box. */
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: start;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 1.3;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .14s ease, visibility 0s linear .14s;
+}
+.switch[data-quick-start-hint]:is(:hover, :focus-within)::after, :is(.tip, .reason)[data-tip]:is(:hover, :focus-visible, :has(:focus-visible))::after {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: .3s, 0s;
+}
+/* A tip never stays over what its control opened: it hides after a press (`src/tips.ts` sets `data-tip-off` until the pointer
+   or the focus leaves) and while its control is expanded. This holds for every `data-tip`, whichever rule draws it. */
+[data-tip][data-tip-off]::after, [data-tip][aria-expanded="true"]::after, [data-tip]:has([aria-expanded="true"])::after {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: none !important;
+}
+
+/* A collapsible area. Its content keeps its element, so it can open and close smoothly. */
+.collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--selection-duration) var(--selection-easing);
+}
+.collapse[data-open] { grid-template-rows: 1fr; }
+.collapse > * {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity .18s ease;
+}
+/* Open content may show a tooltip past its edge. Its width never grows the grid, so a long name cannot make the panel scroll sideways. */
+.collapse > * { min-width: 0; }
+.collapse[data-open] > * { overflow: visible; opacity: 1; }
+
+/* A disclosure: a trigger with its chevron, and the `.collapse` it opens (`disclosure` in `src/dom.ts`). */
+.disclosure-chevron.lucide { flex: none; width: 14px; height: 14px; transition: transform var(--selection-duration) var(--selection-easing); }
+.disclosure[aria-expanded="true"] > .disclosure-chevron { transform: rotate(90deg); }
+.disclosure-row {
+  display: grid;
+  grid-template-columns: 20px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.disclosure-row > .disclosure-chevron { justify-self: center; color: var(--secondary); }
+.disclosure-row .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disclosure-link { display: inline-flex; align-items: center; gap: 2px; text-decoration: none; }
+/* What a disclosure row opens belongs to it: it sits under the row's words, with a line down from its chevron, so it
+   never reads as a sibling of the row above. */
+.disclosure-row + .collapse > * { margin-inline-start: 12px; padding-inline-start: 21px; border-inline-start: 1px solid var(--hairline); }
+

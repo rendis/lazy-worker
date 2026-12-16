@@ -1,0 +1,392 @@
+/* The brand mark holds the panel while it loads, in place of an empty window. */
+.boot-mark {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+.boot-mark img { border-radius: 16px; }
+.workspace[data-booting] + .boot-mark { opacity: 1; transition: none; }
+
+/* A button the user must press next draws the eye with a slow ring. */
+@keyframes attention-ring {
+  0% { box-shadow: 0 0 0 0 var(--attention); }
+  70%, 100% { box-shadow: 0 0 0 9px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+}
+
+.command-copy { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.command-copy code { color: var(--secondary); font-size: 12px; overflow-wrap: anywhere; text-align: end; }
+.copy-button { position: relative; }
+.copy-button .lucide { transition: opacity .16s ease, transform .16s ease; }
+.copy-button .lucide:last-child { position: absolute; opacity: 0; transform: scale(.7); color: var(--online); }
+.copy-button[data-copied] .lucide:first-child { opacity: 0; transform: scale(.7); }
+.copy-button[data-copied] .lucide:last-child { opacity: 1; transform: none; }
+
+/* A window that controls another device. The banner takes the first row, and the sidebar and the panel move down. */
+.workspace[data-remote] { grid-template-rows: auto minmax(0, 1fr); }
+.remote-banner {
+  grid-column: 1 / -1;
+  display: grid;
+  padding: 8px var(--content-inset);
+  border-bottom: 1px solid var(--line);
+  background: var(--glass);
+  font-size: 13px;
+  transition: background-color .2s ease, border-color .2s ease;
+}
+.remote-banner-line { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 22px; }
+.remote-banner-line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.remote-banner-device .lucide { width: 17px; height: 17px; color: var(--secondary); }
+.remote-banner-shell {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--secondary);
+  font-size: 12.5px;
+  font-weight: 640;
+  white-space: nowrap;
+  opacity: .65;
+  transition: background-color .2s ease, border-color .2s ease, color .2s ease, opacity .2s ease;
+}
+.remote-banner-shell .lucide { width: 13px; height: 13px; }
+.remote-banner-shell[data-on] { border-color: transparent; background: var(--choice); color: var(--choice-ink); opacity: 1; }
+.remote-banner-shell[hidden] { display: none; }
+.remote-banner-shell + .remote-banner-link { margin-inline-start: 4px; }
+.remote-banner-shell[hidden] + .remote-banner-link { margin-inline-start: auto; }
+.remote-banner-link { display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; color: var(--secondary); white-space: nowrap; transition: color .2s ease; }
+.remote-banner-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--online); transition: background-color .2s ease; }
+.remote-banner[data-state="lost"] { border-color: var(--pending-border); background: var(--pending-panel); }
+.remote-banner[data-state="lost"] .remote-banner-link { color: var(--pending-color); }
+.remote-banner[data-state="lost"] .remote-banner-dot { --pulse-dim: .35; background: var(--pending-color); animation: pulse 1.4s ease-in-out infinite; }
+.remote-banner-update { display: flex; align-items: center; gap: 10px; min-width: 0; padding-top: 6px; color: var(--secondary); }
+@media (max-width: 580px) { .workspace[data-remote] { grid-template-rows: auto auto 1fr; } }
+/* The address list belongs to the person at the device, so a window that controls it only shows the list. */
+#proxy-server-settings[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
+/* A card, built by `card` in src/cards.ts: its name and pin on top, its status in the middle, Quick start and power at
+   the bottom. A link covers the whole card. */
+.tool-catalog > .tool-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "name name pin"
+    "status status status"
+    "include timer power";
+  align-items: center;
+  gap: 10px 8px;
+  min-height: 0;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-xl);
+  background: var(--paper), var(--glass);
+  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.tool-catalog > .tool-row:hover { border-color: var(--glass-edge); background: var(--paper), var(--glass-strong); }
+/* The cards of a view come in one after another when it opens. Only `translate` moves, so the glides of
+   src/cards.ts, which use `transform`, are never touched. */
+[data-module-view]:not([hidden]) .tool-catalog > .tool-row { animation: card-in .52s var(--selection-easing) both; }
+.tool-catalog > .tool-row:nth-child(2) { animation-delay: 45ms; }
+.tool-catalog > .tool-row:nth-child(3) { animation-delay: 90ms; }
+.tool-catalog > .tool-row:nth-child(4) { animation-delay: 135ms; }
+.tool-catalog > .tool-row:nth-child(5) { animation-delay: 180ms; }
+.tool-catalog > .tool-row:nth-child(6) { animation-delay: 225ms; }
+.tool-catalog > .tool-row:nth-child(n + 7) { animation-delay: 270ms; }
+@keyframes card-in { from { opacity: 0; translate: 0 10px; } }
+
+:root[data-home-cover] main > [data-module-view="tools"] { padding-top: 0; }
+:root[data-home-cover] main > [data-module-view="tools"]::before {
+  content: "";
+  display: block;
+  height: clamp(104px, 16vh, 170px);
+  margin-inline: calc(-1 * var(--page-gutter));
+  margin-bottom: clamp(25px, 4vh, 43px);
+  background: url("../assets/mountains.jpg") 50% 27% / cover;
+}
+:root[data-home-cover][data-theme="dark"] main > [data-module-view="tools"]::before { opacity: .78; }
+[data-module-view="tools"] .module-heading { display: grid; gap: 8px; }
+[data-module-view="tools"] .module-actions { align-self: end; }
+#home-actions, .home-place, .home-date { display: inline-flex; align-items: center; gap: 8px; color: var(--secondary); font-size: var(--text-s); }
+.home-place .lucide, .home-date .lucide { width: 16px; height: 16px; }
+.home-place { padding-right: 20px; margin-right: 12px; border-right: 1px solid var(--line); }
+.home { --catalog-power-size: 32px; display: flex; flex-direction: column; gap: var(--workspace-section-gap); min-height: 0; margin-top: 24px; }
+.home-strip {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-block: 10px;
+  border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--glass);
+}
+.workspace[data-remote] .home-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-stat {
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: 3px clamp(10px, 1.3vw, 20px); min-width: 0; padding: 7px clamp(12px, 2vw, 36px);
+  margin-inline: 6px; border: 0; border-radius: var(--radius-m); background: transparent;
+  color: inherit; font: inherit; text-align: left; transition: background-color var(--motion-fast) ease;
+}
+.home-stat + .home-stat::before { content: ""; position: absolute; inset: 12% auto 12% -6px; border-left: 1px solid var(--line); }
+.home-stat > .lucide { position: absolute; right: 4px; height: 14px; width: 14px; color: var(--secondary); }
+.home-stat .home-stat-words { padding-inline-end: 10px; }
+.home-stat:hover { background: var(--glass-strong); }
+.home-stat .home-badge { grid-row: 1 / 3; width: 24px; }
+.home-stat .home-badge .lucide { width: 21px; height: 21px; }
+.home-stat-value { font-size: clamp(21px, 1.5vw, 26px); font-weight: 630; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.home-stat-words { min-width: 0; font-size: var(--text-m); line-height: 1.3; color: var(--secondary); }
+.home-stat-foot { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.home-panes { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr); gap: var(--workspace-section-gap) var(--workspace-gap); }
+.home-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--workspace-section-gap); min-width: 0; }
+.home-pane { min-width: 0; }
+.home-task { grid-template-columns: auto minmax(0, 1fr); }
+.home-task > input { width: 16px; height: 16px; margin: 0; accent-color: var(--control-accent); cursor: pointer; }
+.home-task button.home-meeting-text { grid-template-columns: minmax(0, 1fr) 16px; column-gap: 10px; }
+.home-task button .lucide { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+.home-task button { background: transparent; border: none; padding: 0; color: inherit; font: inherit; text-align: start; }
+.home-task .home-row-meta { grid-column: 1; overflow: hidden; text-overflow: ellipsis; }
+.home-task:focus-within { background: var(--glass); }
+@container workspace (min-width: 868px) {
+  .home-panes { grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr); }
+}
+@container workspace (max-width: 950px) {
+  .home-stat { padding-inline: 8px; }
+  .home-stat .home-badge { width: 18px; }
+  .home-stat-words { font-size: var(--text-s); min-height: 2.6em; }
+}
+@container workspace (max-width: 680px) {
+  .home-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-place { display: none; }
+}
+.home-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin-bottom: 8px; }
+.home-pane-title { margin: 0; font-size: 19px; font-weight: 660; letter-spacing: -.022em; line-height: 1.4; }
+.home-search { flex: 0 1 260px; }
+.home-search .search-field-input { height: 30px; font-size: var(--text-s); }
+.home-pane-list { min-width: 0; }
+.home-tools-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
+.home-filter { min-width: 0; }
+.home-filter .count-badge { margin-inline-start: 6px; font-variant-numeric: tabular-nums; }
+/* A narrow pane keeps the icons and the counts of its choices; the words go to their tips. */
+.home-filter[data-compact] button > span:not(.count-badge) { display: none; }
+/* The label of a group inside a list: its name and its count. */
+.home-group-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 15px 4px 5px; color: var(--secondary); font-size: var(--text-s); font-weight: 550; }
+.home-group-count { font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.home-tools-empty { padding-block: var(--space-l); }
+.home-devices-empty { padding-block: var(--space-m); }
+.home-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+.home-badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 26px;
+  color: var(--secondary);
+}
+.home-badge .lucide { width: 17px; height: 17px; }
+.home-more { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--secondary); font-size: var(--text-s); }
+.home-more:hover { color: var(--text); }
+.home-more .lucide { width: 14px; height: 14px; }
+.home-link { flex: none; }
+
+/* Controls for each tool remain in this row. The sliders in the heading expose detailed controls and Quick start. */
+.home-tool {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  min-height: clamp(50px, 6vh, 64px);
+  align-items: center;
+  position: relative;
+  gap: 12px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--hairline);
+  transition: background-color var(--motion-fast) ease;
+}
+.home-tool:hover { background: var(--glass); }
+.home-tools { display: grid; }
+.home:not([data-manage]) .home-tools .home-group-label { display: none; }
+.home-tool-name strong { font-size: var(--text-l); font-weight: 400; }
+.home-tool > :is(.catalog-switch, .catalog-power, .session-timer), .home-tool-name { min-width: 0; }
+.home-tool-state { display: flex; align-items: center; gap: 6px; color: var(--secondary); font-size: var(--text-s); pointer-events: none; }
+.home-tool-state .lucide { width: 14px; height: 14px; }
+.home-tool-state > span { transition: opacity var(--motion-fast) ease; }
+.home-tool-state > span + span::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--online); }
+.home-tool > .power[aria-checked="true"] ~ .home-tool-state > span:first-child,
+.home-tool > .power:not([aria-checked="true"]) ~ .home-tool-state > span + span { position: absolute; opacity: 0; visibility: hidden; }
+.home:not([data-manage]) :is(.home-tool-line, .home-tool .catalog-switch, .home-tool .home-quick-blank, .home-quick[data-empty]),
+.home:not([data-manage]) [data-home-tool]:is([data-home-tool="meetings"],[data-home-tool="proxy"]) :is(.catalog-power, .session-timer),
+.home[data-manage] .home-tool-state { display: none; }
+.home:not([data-manage]) .home-tool-state { grid-column: 3 / -1; justify-self: end; }
+.home[data-manage] .home-tool { grid-template-columns: 20px minmax(0, 1fr) auto 46px 36px; min-height: 60px; }
+.home[data-manage] .home-tool-line { animation: view-in var(--motion-fade-in) ease; }
+.home-column-label { margin-inline: auto 40px; color: var(--secondary); font-size: var(--text-xs); }
+:is(.home .home-tool, .tool-pill, .tool-pill > .provider-power, .device-tool-power) > .power:is(:enabled, :disabled) { height: 21px; width: 36px; background: var(--switch-track); color: transparent; border-radius: 25px; border: none; transition: background-color var(--selection-duration) ease; }
+:is(.home .home-tool, .tool-pill, .tool-pill > .provider-power, .device-tool-power) > .power::before {
+  content: ""; position: absolute; top: 3px; left: 3px;
+  width: 15px; height: 15px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px var(--shadow); transition: transform var(--selection-duration) var(--selection-easing);
+}
+:is(.home .home-tool, .tool-pill, .tool-pill > .provider-power, .device-tool-power) > .power[aria-checked="true"]:is(:enabled, :disabled) { background: var(--control-accent); }
+:is(.home .home-tool, .tool-pill, .tool-pill > .provider-power, .device-tool-power) > .power[aria-checked="true"]::before { transform: translateX(15px); }
+:is(.home .home-tool, .tool-pill, .tool-pill > .provider-power, .device-tool-power) > .power > .lucide { display: none; }
+#home-record.record-button { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+#home-record.record-button:enabled:hover { background: var(--accent-hover); }
+#home-record .record-dot { display: none; }
+#home-record.record-button .lucide-mic { display: block; color: inherit; }
+
+.home-tool-link { position: absolute; inset: 0; z-index: 0; border: 0; border-radius: inherit; background: transparent; }
+.home-tool > :not(.home-tool-link, .visually-hidden) { position: relative; z-index: 1; }
+/* The part of a row under the pointer or the focus rises over the rows below, so its tip (Quick start, power) is never
+   drawn under the next row. It comes after the rule above, which would win the tie of `.catalog-switch:hover`. */
+.home-tool > :not(.home-tool-link, .visually-hidden):is(:hover, :focus-within) { z-index: 2; }
+.home-tool > .home-badge, .home-tool-name { pointer-events: none; }
+.home-tool > .session-timer { justify-self: end; }
+.home-tool > .catalog-switch { justify-self: center; }
+.home-tool-name { display: grid; gap: 1px; min-width: 0; }
+.home-tool-title { display: flex; align-items: center; min-width: 0; gap: 5px; }
+.home-tool-title .permission-warning { pointer-events: auto; margin-block: -3px; }
+.home-tool-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-tool-line { display: flex; min-width: 0; font-size: var(--text-xs); }
+.home-tool-note { overflow: hidden; color: var(--secondary); text-overflow: ellipsis; white-space: nowrap; }
+/* Off: what the tool does. On: its status. */
+.home-tool-line .status[data-mode="off"] { display: none; }
+.home-tool-line .status:not([data-mode="off"]) + .home-tool-note { display: none; }
+.home-quick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 10px 8px 0;
+  border-top: 1px solid var(--hairline);
+}
+.home-quick-hint { display: grid; min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.4; }
+/* The two lines and the actions keep their places and fade, so a mark of the bolt never moves the foot. */
+.home-quick-hint > span { grid-area: 1 / 1; align-self: center; transition: opacity var(--motion-move) ease, visibility 0s; }
+.home-quick:not([data-empty]) .home-quick-none,
+.home-quick[data-empty] .home-quick-marked { opacity: 0; visibility: hidden; transition: opacity var(--motion-move) ease, visibility 0s var(--motion-move); }
+/* The button leaves and comes with its words: one fade and a small settle, the length of a move, so it never blinks. */
+.home-quick .quick-start-actions {
+  transition: width var(--action-morph), opacity var(--motion-move) ease, scale var(--motion-move) var(--selection-easing), visibility 0s;
+}
+.home-quick[data-empty] .quick-start-actions {
+  opacity: 0;
+  scale: .96;
+  visibility: hidden;
+  transition: width var(--action-morph), opacity var(--motion-move) ease, scale var(--motion-move) ease, visibility 0s var(--motion-move);
+}
+/* While it goes, it keeps the look it had: the dim of a disabled button would flash before the fade. */
+.home-quick[data-empty] .selected-action:disabled:not([aria-hidden="true"]) ~ .selected-action-surface { opacity: 1; }
+.home-quick[data-empty] .selected-action:disabled > * { opacity: 1; }
+
+/* The mark of a recording that has not started: an empty, dotted red ring that fills under a hover and a press. Whole
+   pixels (14 px, a 2 px ring, a 6 px dot in a grid) keep the dot in the exact middle. */
+.record-dot { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 14px; height: 14px; border: 2px dotted #ff5a5f; border-radius: 50%; transition: border-color .3s ease, opacity .2s ease; }
+.record-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #ff5a5f; transform: scale(0); transition: transform .35s var(--selection-easing); }
+
+/* The recent meetings and the devices, one line each, in fixed columns. */
+.home-list { display: grid; }
+.home-row {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background-color var(--motion-fast) ease;
+}
+/* A meeting or a device: its words on two lines, then what it holds, then where it leads. */
+.home-meeting { grid-template-columns: 18px minmax(0, 1fr) auto 16px; min-height: clamp(46px, 5.4vh, 58px); padding-inline: 4px; border-radius: var(--radius-m); }
+.home-meeting-live { grid-template-columns: auto minmax(0, 1fr) 16px; }
+.home-meeting-live .live-nav-dot { margin-inline: 2px 0; }
+.home-live-meta { font-variant-numeric: tabular-nums; }
+.home-device { grid-template-columns: auto minmax(0, 1fr) 16px; }
+.home-meeting-text { display: grid; gap: 2px; min-width: 0; }
+.home-more-row { grid-template-columns: minmax(0, 1fr) 16px; }
+.home-device .home-badge { position: relative; width: 30px; height: 30px; }
+.home-device .home-badge > .lucide { width: 15px; height: 15px; }
+/* The direction of a device, on the corner of its tile: this one controls it, or it controls this one. */
+.home-direction { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--panel); color: var(--secondary); box-shadow: 0 0 0 1px var(--line); }
+.home-direction .lucide { width: 10px; height: 10px; }
+.home-presence[data-state="refused"]::before { background: var(--dot-pending); }
+.home-row + .home-row { border-top: 1px solid var(--hairline); border-radius: 0; }
+.home-row:hover { background: var(--track); box-shadow: none; }
+.home-row .lucide { width: 16px; height: 16px; color: var(--secondary); }
+.home-row-name { display: block; min-width: 0; }
+.home-row-title { display: block; overflow: hidden; font-size: var(--text-l); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.home-row-meta { color: var(--secondary); font-size: var(--text-s); white-space: nowrap; }
+.home-row-num { justify-self: end; font-variant-numeric: tabular-nums; }
+.home-row-tasks { justify-self: end; }
+.home-presence { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: var(--text-xs); white-space: nowrap; }
+.home-presence::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.home-presence[data-state="online"]::before { background: var(--online); }
+.home-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 4px 8px 8px; color: var(--secondary); font-size: var(--text-s); }
+/* The lock of the meetings pane: what is recorded stays encrypted here, said in its tip. */
+.home-privacy { margin-inline-start: auto; color: var(--secondary); }
+.home-privacy[data-tip]::after { left: auto; right: -4px; }
+.home-privacy .lucide { width: 14px; height: 14px; }
+
+/* The entry of a recording, under Meetings, with its red dot. */
+.live-nav-dot { flex: none; width: 7px; height: 7px; margin-inline: auto 2px; border-radius: 50%; background: var(--launch); box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); }
+.tool-catalog > .tool-row .tool-name { grid-area: name; font-size: var(--text-l); }
+.tool-catalog > .tool-row .status { grid-area: status; justify-self: start; }
+.tool-catalog > .tool-row .catalog-switch { grid-area: include; justify-self: start; }
+.tool-catalog > .tool-row .catalog-power { grid-area: power; }
+.tool-catalog > .tool-row > .session-timer { grid-area: timer; }
+
+/* The window of a permission (`askPermission`, src/ui/permission.ts): what is asked, on its tile, why, and what the
+   system shows next. Its one button asks the system. */
+.log-window.permission-window { width: min(440px, calc(100vw - 48px)); height: auto; }
+.permission-body { align-content: start; }
+.permission-body { display: grid; justify-items: start; gap: var(--space-m); padding-block: var(--space-s) var(--space-m); }
+.permission-tile { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-l); background: var(--choice-wash); color: var(--accent); }
+.permission-tile .lucide { width: 22px; height: 22px; }
+.permission-why { margin: 0; font-size: var(--text-m); line-height: 1.45; }
+.permission-next-line { display: flex; align-items: flex-start; gap: var(--space-s); }
+.permission-next-line > .lucide { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--secondary); }
+.permission-next { margin: 0; }
+
+/* A search field (`searchField`): a lens, the text, and the clear button. Its border shows the focus. */
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 10px 0 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--glass);
+  transition: border-color var(--motion-fast) ease;
+}
+.search-field:focus-within { border-color: var(--choice); }
+.search-field > .lucide { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.search-field-input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; background: transparent; font-size: var(--text-m); }
+.search-field-input:focus-visible { outline: none; }
+.search-field-clear { width: 26px; height: 26px; }
+
+/* A select with a chevron, such as the filters of Meetings. */
+.group-by-control { position: relative; display: block; }
+.group-by-control select {
+  display: block;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 30px;
+  padding: 0 28px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--glass);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .16s ease;
+}
+.group-by-control select:hover { border-color: var(--secondary); }
+.group-by-control .lucide { position: absolute; top: calc(50% - 7px); right: 9px; width: 14px; height: 14px; color: var(--secondary); pointer-events: none; }
