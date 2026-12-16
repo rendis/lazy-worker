@@ -124,7 +124,15 @@ impl Handler for Dispatcher {
                 if found == Err(crate::platform::MIRROR_NEEDS_SHELL) {
                     let _ = log.append(&entry("appMirrorStreamRefused", crate::platform::MIRROR_NEEDS_SHELL, bundle));
                 }
-                found
+                // The desktop app of an AI client opens as Open of Open my apps does: by its saved route.
+                let path = found?;
+                if let Some(routes) = handle.try_state::<apps::Routes>() {
+                    if let Err(code) = routes.0.open(bundle) {
+                        let _ = log.append(&entry("appMirrorStreamRefused", code, bundle));
+                        return Err(code);
+                    }
+                }
+                Ok(path)
             };
             // The log of this device says which application was used and until when, with ids only. A device
             // repeats these as often as it likes, so they are activity events, counted per minute.

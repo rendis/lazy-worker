@@ -295,6 +295,8 @@ pub enum Request {
     GetAppIcon { bundle_id: String },
     /// Opens an application of that list.
     OpenApplication { bundle_id: String },
+    /// Asks an open application of the scanned list to quit, as its own Quit command does.
+    QuitApplication { bundle_id: String },
     /// The actions of this device. A remote origin gets them without their commands.
     ListActions,
     /// Writing an action is for the person at this device only.
@@ -729,7 +731,7 @@ impl Request {
             Self::CreateAction { .. } | Self::UpdateAction { .. } | Self::DeleteAction { .. } => {
                 Access::LocalOnly
             }
-            Self::ListApplications | Self::GetAppIcon { .. } | Self::OpenApplication { .. } => {
+            Self::ListApplications | Self::GetAppIcon { .. } | Self::OpenApplication { .. } | Self::QuitApplication { .. } => {
                 Access::Capability(Capability::Applications)
             }
             // The Pass-through listens on loopback only, and only a device with Pass-through reaches it, over SSH.
@@ -1068,6 +1070,7 @@ impl Request {
             | Self::SetAppMirrorQuickStart { .. }
             | Self::SetSmoothMirror { .. }
             | Self::OpenApplication { .. }
+            | Self::QuitApplication { .. }
             | Self::CreateAction { .. }
             | Self::UpdateAction { .. }
             | Self::DeleteAction { .. }
@@ -1314,6 +1317,7 @@ impl Request {
             | Self::GetSmoothMirror
             | Self::SetSmoothMirror { .. }
             | Self::OpenApplication { .. }
+            | Self::QuitApplication { .. }
             | Self::CreateAction { .. }
             | Self::UpdateAction { .. }
             | Self::DeleteAction { .. }
@@ -1570,6 +1574,7 @@ impl Request {
                 | Self::ListApplications
                 | Self::GetAppIcon { .. }
                 | Self::OpenApplication { .. }
+                | Self::QuitApplication { .. }
                 | Self::ListActions
                 | Self::RunAction { .. }
                 | Self::GetActionRun { .. }
@@ -1963,6 +1968,7 @@ async fn run(
             | Request::LeaveDevice
             | Request::ListApplications
             | Request::OpenApplication { .. }
+            | Request::QuitApplication { .. }
             | Request::OpenFullDiskAccess
             | Request::OpenPairing { .. }
             | Request::OpenRemoteWindow { .. }

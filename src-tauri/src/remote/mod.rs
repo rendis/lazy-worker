@@ -5,6 +5,7 @@
 
 pub mod access;
 pub mod advert;
+pub mod app_route;
 pub mod askpass;
 pub mod attach;
 pub mod authorized_keys;

@@ -67,7 +67,15 @@ const REFUSALS: [Code; 9] = [
     MIRROR_UNSUPPORTED,
 ];
 /// What the answer line may carry besides `ok`.
-const ANSWERS: [Code; 5] = [MIRROR_UNSUPPORTED, MIRROR_NOT_ALLOWED, MIRROR_FAILED, APP_NOT_FOUND, MIRROR_NEEDS_SHELL];
+const ANSWERS: [Code; 7] = [
+    MIRROR_UNSUPPORTED,
+    MIRROR_NOT_ALLOWED,
+    MIRROR_FAILED,
+    APP_NOT_FOUND,
+    MIRROR_NEEDS_SHELL,
+    super::app_route::APP_ROUTE_OFF,
+    super::app_route::APP_ROUTE_FAILED,
+];
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

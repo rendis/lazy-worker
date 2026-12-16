@@ -569,6 +569,8 @@ fn main() {
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));
+                // The desktop apps of AI clients that another device opens here open by their saved routes.
+                app.manage(apps::Routes(Box::new(remote::app_route::Routes(app.handle().clone()))));
                 // The marked applications of devices open, each once, when its device first answers in this run.
                 if open_applications {
                     app.state::<remote::service::Service>().arm_quick_applications();

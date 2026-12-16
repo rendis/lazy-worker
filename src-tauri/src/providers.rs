@@ -747,6 +747,11 @@ impl Providers {
         Ok(())
     }
 
+    /// Whether the client `client` runs from a launch of its saved route, in this run or brought back after a restart.
+    pub fn routed(&self, client: &str) -> bool {
+        self.0.launches.runs(client, &*self.0.processes)
+    }
+
     /// The clients whose launch from before a restart lost its way out, while their process runs.
     pub fn lost(&self) -> Vec<LostLaunch> {
         let Ok(lost) = self.0.lost.lock() else { return Vec::new() };

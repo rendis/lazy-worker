@@ -101,6 +101,11 @@ impl Store {
         }
     }
 
+    /// Whether a launch of the client `client` is written down and its process still runs.
+    pub fn runs(&self, client: &str, processes: &dyn Processes) -> bool {
+        self.entries.lock().is_ok_and(|entries| entries.iter().any(|entry| entry.client == client && alive(processes, entry)))
+    }
+
     /// Writes the list through a new file of mode 0600, then renames it over the old one.
     fn write(&self, entries: &[Remembered]) {
         use std::os::unix::fs::OpenOptionsExt;
