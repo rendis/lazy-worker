@@ -228,6 +228,16 @@ pub fn network() -> Network {
     }
 }
 
+/// The process of the open application with this bundle id, while one runs. Also what Quit there of Devices reads.
+pub fn running_app_pid(bundle: &str) -> Option<i32> {
+    platform::running_pid(bundle)
+}
+
+/// Asks the application of this process to quit, as its Quit command does, only when it has this bundle id.
+pub fn quit_running_app(bundle: &str, pid: i32) -> Result<(), &'static str> {
+    platform::quit_app(bundle, pid)
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::Installs;

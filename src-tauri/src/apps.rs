@@ -157,21 +157,31 @@ fn open_command(path: &std::path::Path) -> Result<Command, &'static str> {
     Ok(command)
 }
 
+/// Asks an open application of the scanned list to quit on this device. See `quit`.
+pub fn quit_open(bundle_id: &str) -> Result<(), &'static str> {
+    quit(bundle_id, |id| path_of(id).is_some(), crate::proxy::running_app_pid, crate::proxy::quit_running_app)
+}
+
 /// The bundle id of Lazy Worker itself: quitting it from another device would end the link it asked through.
 const OWN_BUNDLE: &str = "com.rendis.lazyworker";
 
 /// Asks an application of the scanned list to quit, as its own Quit command does: it may still ask the person there
 /// about unsaved work. Lazy Worker itself is never quit this way, and one that is not open answers `appNotOpen`.
-pub fn quit(applications: &dyn crate::platform::Applications, bundle_id: &str) -> Result<(), &'static str> {
+/// `pid` finds its process and `ask` asks that process to quit: the desktop adapter of the app does both.
+pub fn quit(
+    bundle_id: &str,
+    listed: impl Fn(&str) -> bool,
+    pid: impl Fn(&str) -> Option<i32>,
+    ask: impl Fn(&str, i32) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
     if bundle_id == OWN_BUNDLE || bundle_id.starts_with("com.rendis.lazyworker.") {
         return Err("appQuitSelf");
     }
-    if path_of(bundle_id).is_none() {
+    if !listed(bundle_id) {
         return Err("appNotFound");
     }
-    let app = crate::platform::AppId::new(bundle_id);
-    let pid = applications.pid(&app).ok_or("appNotOpen")?;
-    applications.quit(&app, pid).map_err(|_| "appQuitFailed")
+    let pid = pid(bundle_id).ok_or("appNotOpen")?;
+    ask(bundle_id, pid).map_err(|_| "appQuitFailed")
 }
 
 /// Opens an application of the scanned list. It brings an open one forward.
@@ -258,12 +268,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn another_device_never_quits_lazy_worker_or_an_application_it_does_not_list() {
-        let system = crate::platform::fake::system();
+    fn quit_asks_the_process_of_a_listed_open_application_and_nothing_else() {
+        use std::cell::RefCell;
+        let asked = RefCell::new(Vec::new());
+        let listed = |id: &str| id != "com.example.not-installed";
+        let pid = |id: &str| (id == "com.microsoft.teams2").then_some(4242);
+        let ask = |id: &str, pid: i32| {
+            asked.borrow_mut().push((id.to_owned(), pid));
+            Ok(())
+        };
+        assert_eq!(quit("com.microsoft.teams2", listed, pid, ask), Ok(()));
+        assert_eq!(*asked.borrow(), [("com.microsoft.teams2".to_owned(), 4242)]);
+        // Lazy Worker itself, an application it does not list, and one that is closed are never asked.
         for own in ["com.rendis.lazyworker", "com.rendis.lazyworker.dev"] {
-            assert_eq!(quit(&*system.applications, own), Err("appQuitSelf"));
+            assert_eq!(quit(own, listed, pid, ask), Err("appQuitSelf"));
         }
-        assert_eq!(quit(&*system.applications, "com.example.not-installed"), Err("appNotFound"));
+        assert_eq!(quit("com.example.not-installed", listed, pid, ask), Err("appNotFound"));
+        assert_eq!(quit("com.apple.Notes", listed, pid, ask), Err("appNotOpen"));
+        assert_eq!(asked.borrow().len(), 1);
+        // A refusal of the system reads as one word.
+        assert_eq!(quit("com.microsoft.teams2", listed, pid, |_, _| Err("reopenQuitFailed")), Err("appQuitFailed"));
     }
 
     #[test]

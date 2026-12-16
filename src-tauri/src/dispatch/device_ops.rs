@@ -329,13 +329,10 @@ pub(super) async fn run(
                 .map_err(|_| "appOpenFailed")?
                 .map(|()| Value::Null)
         }
-        Request::QuitApplication { bundle_id } => {
-            let applications = app.state::<crate::platform::System>().applications.clone();
-            tauri::async_runtime::spawn_blocking(move || apps::quit(&*applications, &bundle_id))
-                .await
-                .map_err(|_| "appQuitFailed")?
-                .map(|()| Value::Null)
-        }
+        Request::QuitApplication { bundle_id } => tauri::async_runtime::spawn_blocking(move || apps::quit_open(&bundle_id))
+            .await
+            .map_err(|_| "appQuitFailed")?
+            .map(|()| Value::Null),
         Request::GetCachedIcon { id, bundle_id, version } => {
             #[cfg(unix)]
             {
