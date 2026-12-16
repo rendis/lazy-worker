@@ -26,9 +26,6 @@ use std::{
 
 pub const FAILED: Code = "meetingsOrganizeFailed";
 /// The job name in the use of a meeting.
-/// The lines of a reorganization call, how many meetings were left out, and the state they came from.
-type Read = (Vec<String>, usize, crate::meetings::organize::Organization, Vec<crate::meetings::model::Folder>, Vec<(String, crate::meetings::vault::Meta)>);
-
 pub const JOB: &str = "classify";
 
 type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
@@ -155,21 +152,18 @@ impl Organizer {
             .ok();
     }
 
-    /// What a reorganization reads: the lines of the meetings that fit one call, newest first, and how many were left out.
-    fn read(&self, engine_budget: usize) -> Result<Read, Code> {
-        let org = self.vault.organization()?;
-        let folders = self.vault.folders()?;
-        let metas = self.vault.metas()?;
-        let overviews = self.vault.overviews()?;
-        let kinds = org.kinds();
-        let language = self.language();
-        let entries: Vec<(u64, String)> = metas.iter().filter(|(_, meta)| !meta.transcribing).map(|(id, meta)| (meta.started_at, reorganize::line(id, meta, &folders, &kinds, language, overviews.get(id).map(String::as_str)))).collect();
-        let (lines, left) = reorganize::fit(entries, engine_budget.saturating_sub(8_000).max(4_000));
-        Ok((lines, left, org, folders, metas))
+    /// The lines of step D for some meetings, with the first words of each overview.
+    fn lines(&self, ids: &[String], metas: &[(String, crate::meetings::vault::Meta)], folders: &[crate::meetings::model::Folder], org: &crate::meetings::organize::Organization, language: Language) -> Result<Vec<(u64, String, String)>, Code> {
+        let overviews = if ids.is_empty() { Default::default() } else { self.vault.overviews()? };
+        Ok(metas
+            .iter()
+            .filter(|(id, _)| ids.contains(id))
+            .map(|(id, meta)| (meta.started_at, id.clone(), reorganize::line(id, meta, folders, org, language, overviews.get(id).map(String::as_str))))
+            .collect())
     }
 
     fn budget(&self) -> usize {
-        // One call takes what the engine of the summary takes, less the room for the rules.
+        // One call takes what the engine of the summary takes.
         let budget = std::cell::Cell::new(crate::meetings::engine::LOCAL_BUDGET);
         let _ = self.engines.run_job(Role::Summary, JOB, None, |engine: &dyn Writer| {
             budget.set(engine.budget());
@@ -178,31 +172,36 @@ impl Organizer {
         budget.get()
     }
 
-    /// How many meetings a reorganization would read and what it would cost, before anything is sent.
-    pub fn estimate(&self, _criteria: &str) -> Result<Estimate, Code> {
-        let (lines, left, ..) = self.read(self.budget())?;
-        let (input, output) = reorganize::estimate_tokens(&lines, 2_500);
-        Ok(Estimate { meetings: u32::try_from(lines.len()).unwrap_or(u32::MAX), left_out: u32::try_from(left).unwrap_or(u32::MAX), quote: self.engines.quote(Role::Summary, input, output) })
+    /// How many meetings a reorganization would read, in how many calls at most, and what it would cost, before anything is
+    /// sent. Step D is counted for every meeting without a folder: the rules may place them, so it is an upper bound.
+    pub fn estimate(&self, criteria: Option<&str>, extra: &str) -> Result<Estimate, Code> {
+        let language = self.language();
+        let (org, folders, metas) = (self.vault.organization()?, self.vault.folders()?, self.vault.metas()?);
+        let aggregates = reorganize::aggregate(&folders, &metas, &org, language);
+        let taxonomy = reorganize::taxonomy_prompt(&reorganize::criteria_for(criteria, language), extra, &aggregates, language);
+        let loose: Vec<String> = metas.iter().filter(|(_, meta)| !meta.transcribing && meta.folder.as_deref().is_none_or(|id| !folders.iter().any(|folder| folder.id == id))).map(|(id, _)| id.clone()).collect();
+        let lines = self.lines(&loose, &metas, &folders, &org, language)?;
+        let (input, output, calls) = reorganize::estimate_tokens(&taxonomy, &lines, folders.len(), self.budget());
+        let meetings = metas.iter().filter(|(_, meta)| !meta.transcribing).count();
+        Ok(Estimate {
+            meetings: u32::try_from(meetings).unwrap_or(u32::MAX),
+            calls,
+            quote: self.engines.quote(Role::Summary, input, output),
+            ours: reorganize::Ours { en: reorganize::BASE_EN, es: reorganize::BASE_ES },
+        })
     }
 
-    /// Asks the engine for an arrangement of the library. Nothing changes until the person approves it (`apply`).
-    pub fn propose(&self, criteria: &str) -> Result<Proposal, Code> {
+    /// Proposes an arrangement of the library: one call for the folder rules (B), code places every meeting by them (C), and
+    /// calls in batches only for the meetings that no rule places (D). Nothing changes until the person approves it (`apply`).
+    pub fn propose(&self, criteria: Option<&str>, extra: &str) -> Result<Proposal, Code> {
         let language = self.language();
-        let budget = self.budget();
-        let (lines, _, org, folders, metas) = self.read(budget)?;
-        if lines.is_empty() {
+        let criteria = reorganize::criteria_for(criteria, language);
+        let (org, folders, metas) = (self.vault.organization()?, self.vault.folders()?, self.vault.metas()?);
+        if !metas.iter().any(|(_, meta)| !meta.transcribing) {
             return Err(FAILED);
         }
-        let names: Vec<String> = org.tags.iter().map(|tag| tag.name.clone()).collect();
-        let prompt = reorganize::prompt(criteria, &folders, &org.kinds(), &names, &lines, language);
         let (result, _) = self.engines.run_job(Role::Summary, JOB, None, |engine: &dyn Writer| {
-            for _ in 0..2 {
-                let answer = engine.complete(&prompt)?;
-                if let Some(proposal) = reorganize::parse(&answer, &folders, &metas, &org, &mut crate::meetings::vault::random_id) {
-                    return Ok(proposal);
-                }
-            }
-            Err(FAILED)
+            plan(engine, &criteria, extra, language, Library { folders: &folders, metas: &metas, org: &org }, &|ids| self.lines(ids, &metas, &folders, &org, language), &mut crate::meetings::vault::random_id)
         });
         result
     }
@@ -210,11 +209,11 @@ impl Organizer {
     pub fn reorganize(&self, step: &Step) -> Result<serde_json::Value, Code> {
         let json = |value: serde_json::Value| Ok(value);
         match step {
-            Step::Estimate { criteria } => json(serde_json::to_value(self.estimate(criteria)?).map_err(|_| FAILED)?),
-            Step::Propose { criteria } => {
+            Step::Estimate { criteria, extra } => json(serde_json::to_value(self.estimate(criteria.as_deref(), extra)?).map_err(|_| FAILED)?),
+            Step::Propose { criteria, extra } => {
                 // A proposal is a paid call: none is made that could not be applied.
                 self.vault.organization_writable()?;
-                json(serde_json::to_value(self.propose(criteria)?).map_err(|_| FAILED)?)
+                json(serde_json::to_value(self.propose(criteria.as_deref(), extra)?).map_err(|_| FAILED)?)
             }
             Step::Apply { proposal } => {
                 self.vault.apply_reorganization(proposal)?;
@@ -226,4 +225,64 @@ impl Organizer {
             }
         }
     }
+}
+
+/// The library that a reorganization reads.
+#[derive(Clone, Copy)]
+pub struct Library<'a> {
+    pub folders: &'a [crate::meetings::model::Folder],
+    pub metas: &'a [(String, crate::meetings::vault::Meta)],
+    pub org: &'a crate::meetings::organize::Organization,
+}
+
+/// The step D line of each meeting asked: (started at, id, line).
+pub type Lines<'a> = &'a dyn Fn(&[String]) -> Result<Vec<(u64, String, String)>, Code>;
+
+/// Steps B to D of a reorganization on one engine: the folder rules, every meeting placed by them, the rest in batches, and
+/// the settled proposal. `lines` gives the step D line of each meeting asked; `new_id` names each new folder.
+pub fn plan(
+    engine: &dyn Writer,
+    criteria: &str,
+    extra: &str,
+    language: Language,
+    library: Library<'_>,
+    lines: Lines<'_>,
+    new_id: &mut dyn FnMut() -> String,
+) -> Result<Proposal, Code> {
+    let Library { folders, metas, org } = library;
+    let aggregates = reorganize::aggregate(folders, metas, org, language);
+    let prompt = reorganize::taxonomy_prompt(criteria, extra, &aggregates, language);
+    // An existing folder keeps its name unless the person asked for this run.
+    let rename = !extra.trim().is_empty();
+    let mut taxonomy = None;
+    for _ in 0..2 {
+        let answer = engine.complete(&prompt)?;
+        taxonomy = reorganize::parse_taxonomy(&answer, folders, metas, org, rename, new_id);
+        if taxonomy.is_some() {
+            break;
+        }
+    }
+    let taxonomy = taxonomy.ok_or(FAILED)?;
+    let (mut targets, pending) = reorganize::assign(&taxonomy, metas, org);
+    let lines = lines(&pending)?;
+    let (groups, mut left) = reorganize::batches(lines, reorganize::batch_budget(engine.budget()));
+    let listed = reorganize::taxonomy_lines(&taxonomy);
+    for group in groups {
+        let ids: Vec<String> = group.iter().map(|(id, _)| id.clone()).collect();
+        let lines: Vec<String> = group.into_iter().map(|(_, line)| line).collect();
+        let prompt = reorganize::placement_prompt(criteria, extra, &listed, &lines);
+        let mut placed = None;
+        for _ in 0..2 {
+            placed = reorganize::parse_placements(&engine.complete(&prompt)?, &ids, &taxonomy);
+            if placed.is_some() {
+                break;
+            }
+        }
+        // A batch whose answer cannot be read stays as it is, and says so.
+        match placed {
+            Some(placed) => targets.extend(placed.into_iter().filter_map(|(id, folder)| folder.map(|folder| (id, Some(folder))))),
+            None => left += ids.len(),
+        }
+    }
+    reorganize::settle(taxonomy, targets, folders, metas, left).ok_or(FAILED)
 }

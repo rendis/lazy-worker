@@ -37,6 +37,8 @@ type Host = {
   /** True in a window that controls another device: the library is read only, with no live view. */
   remote: boolean;
   settings(): MeetingsSettings;
+  /** Saves a change to the settings, as the Meetings settings do. */
+  change(apply: (current: MeetingsSettings) => MeetingsSettings): void;
   /** Who writes the summaries: whether the person chose it, and the place where they do. */
   summaries?: { chosen(): boolean; choose(from: HTMLElement): void };
   beforeLock?(): Promise<boolean>;
@@ -689,7 +691,10 @@ export function mountLibrary(host: Host) {
     if (view.kind === "meeting") await doc.refresh();
   };
   const manage = mountOrganizeManage({ translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: reportFailure, changed: listChanged });
-  const reorganize = mountReorganize({ translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: reportFailure, library: () => data, changed: listChanged });
+  const reorganize = mountReorganize({
+    translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: reportFailure, library: () => data, changed: listChanged,
+    criteria: { saved: () => host.settings().organizeCriteria, save: organizeCriteria => host.change(current => ({ ...current, organizeCriteria })) },
+  });
   organizeControl.button.addEventListener("click", () => void manage.open(organizeControl.button));
   const doc = mountMeetingDocument({
     manage: from => void manage.open(from),

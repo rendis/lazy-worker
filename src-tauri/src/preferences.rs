@@ -352,7 +352,12 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let live_format = saved.remove("meetingLiveFormat").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And whether the library organizes itself after a meeting.
     let auto_organize = saved.remove("meetingAutoOrganize").and_then(|value| serde_json::from_value::<bool>(value).ok());
+    // And the person's own base criteria of "Reorganize".
+    let criteria = saved.remove("meetingOrganizeCriteria").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
     let mut preferences = read_parts(saved)?;
+    if let Some(criteria) = criteria {
+        preferences.meetings.organize_criteria = criteria;
+    }
     if let Some(on) = live_format {
         preferences.meetings.live_format = on;
     }
@@ -371,6 +376,8 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     // A hand edit or a later build may have written a name that this one refuses to save: read it as this build keeps it,
     // so it never blocks every save of the Meetings settings.
     preferences.meetings.owner_name = preferences.meetings.owner_name.take().and_then(crate::meetings::settings::clean_owner_name);
+    // The same for the base criteria: bounded, plain, and nothing when they are ours.
+    preferences.meetings.organize_criteria = preferences.meetings.organize_criteria.take().and_then(crate::meetings::organize::reorganize::clean_criteria);
     Ok(preferences)
 }
 
@@ -417,6 +424,8 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingLiveFormat"] = live_format;
     let auto_organize = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("autoOrganize")).ok_or("saveFailed")?;
     saved["meetingAutoOrganize"] = auto_organize;
+    let criteria = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("organizeCriteria")).ok_or("saveFailed")?;
+    saved["meetingOrganizeCriteria"] = criteria;
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {
@@ -602,6 +611,38 @@ mod tests {
         disk["meetingOwnerName"] = serde_json::json!(" \t ");
         fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
         assert_eq!(load(&path).unwrap().meetings.owner_name, None);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_base_criteria_are_kept_at_the_root_only_when_they_differ_from_ours() {
+        use crate::meetings::organize::reorganize::{BASE_ES, MAX_CRITERIA};
+        let directory = crate::remote::testing::scratch("preferences-organize-criteria");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert_eq!(chosen.meetings.organize_criteria, None, "ours until the person edits them");
+        chosen.meetings.organize_criteria = Some("Una carpeta por cliente.\n- Las dailies juntas.".into());
+        assert_eq!(chosen.meetings.validate(), Ok(()));
+        save(&path, &chosen).unwrap();
+        let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("organizeCriteria").is_none(), "the Meetings part holds only what the last stable release reads");
+        assert_eq!(disk["meetingOrganizeCriteria"], "Una carpeta por cliente.\n- Las dailies juntas.");
+        assert_eq!(load(&path).unwrap().meetings.organize_criteria, chosen.meetings.organize_criteria);
+        // Too long or with control characters: refused on save, and read back as a text this build keeps.
+        chosen.meetings.organize_criteria = Some("x".repeat(MAX_CRITERIA + 1));
+        assert!(chosen.meetings.validate().is_err());
+        disk["meetingOrganizeCriteria"] = serde_json::json!(format!("  Por cliente\u{7}{}  ", "y".repeat(3000)));
+        fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+        let read = load(&path).unwrap();
+        assert_eq!(read.meetings.validate(), Ok(()));
+        let text = read.meetings.organize_criteria.unwrap();
+        assert!(text.starts_with("Por clientey") && text.chars().count() == MAX_CRITERIA, "{}", text.len());
+        // Ours, or nothing, reads as ours (restored).
+        for ours in [serde_json::json!(BASE_ES), serde_json::json!("  "), serde_json::Value::Null] {
+            disk["meetingOrganizeCriteria"] = ours;
+            fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+            assert_eq!(load(&path).unwrap().meetings.organize_criteria, None);
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

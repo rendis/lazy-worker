@@ -247,7 +247,7 @@ impl Vault {
                                 learned.folder = Some(folder.clone());
                             }
                             let joining: Vec<(u64, Meta)> = unlocked.index.iter()
-                                .filter(|(other, earlier)| **other != meeting && earlier.series.as_deref() == Some(series) && earlier.folder.is_none() && !earlier.placed_by_hand)
+                                .filter(|(other, earlier)| **other != meeting && earlier.series.as_deref() == Some(series) && earlier.folder.is_none() && !earlier.placed_by_hand && !earlier.reorganized)
                                 .map(|(other, earlier)| (*other, Meta { folder: Some(folder.clone()), ..earlier.clone() }))
                                 .collect();
                             for (other, earlier) in joining {
@@ -380,13 +380,16 @@ impl Vault {
         })
     }
 
-    /// Writes a new arrangement of the library as one step, after checking all of it: the folders, the moves, the types of
-    /// meetings that have none, the tags that join, and the types that the app proposes. Nothing is written when anything is
-    /// wrong, and when the disk fails midway the library goes back to how it was. The state before and after is kept for one
-    /// `undo_reorganization`. A proposal that the person's own folder changes made stale is refused (`ORGANIZATION_CHANGED`).
+    /// Writes a new arrangement of the library as one step, after checking all of it: the folders, the moves and the tags that
+    /// join. Nothing is written when anything is wrong, and when the disk fails midway the library goes back to how it was.
+    /// The state before and after is kept for one `undo_reorganization`. A proposal that the person's own folder changes made stale is refused (`ORGANIZATION_CHANGED`).
     pub fn apply_reorganization(&self, proposal: &Proposal) -> Result<(), Code> {
         self.with(|unlocked| {
             writable(unlocked)?;
+            // A library that is already organized writes nothing, and keeps the undo of the last real reorganization.
+            if proposal.unchanged() {
+                return Ok(());
+            }
             Folder::validate_tree(&proposal.folders).map_err(|_| "badRequest")?;
             let tree = settle_folders(proposal, &unlocked.folders)?;
             let folder_ids: HashSet<&str> = tree.iter().map(|folder| folder.id.as_str()).collect();
@@ -398,14 +401,6 @@ impl Vault {
                     return Err("badRequest");
                 }
                 moves.push((meeting, folder.clone()));
-            }
-            let mut kinds_to_set: Vec<(u64, String)> = Vec::new();
-            for (id, kind) in &proposal.kinds {
-                let meeting = known(id).ok_or(crate::meetings::NOT_FOUND)?;
-                if unlocked.organization.kind(kind).is_none() {
-                    return Err("badRequest");
-                }
-                kinds_to_set.push((meeting, kind.clone()));
             }
             let mut registry = unlocked.organization.clone();
             let mut merged_tags = Vec::new();
@@ -425,9 +420,6 @@ impl Vault {
                     return Err("badRequest");
                 }
             }
-            for kind in &proposal.new_kinds {
-                registry.suggest_kind(&kind.en, &kind.es);
-            }
             // Every change, worked out before the first write.
             let mut undo = Undo { folders: unlocked.folders.clone(), applied_folders: tree.clone(), merged_tags, ..Undo::default() };
             let mut next: BTreeMap<u64, Meta> = BTreeMap::new();
@@ -435,10 +427,9 @@ impl Vault {
                 let mut changed = meta.clone();
                 if let Some(folder) = moved.get(meeting) {
                     changed.folder = folder.clone();
-                    changed.placed_by_hand = true;
-                }
-                if let Some((_, kind)) = kinds_to_set.iter().find(|(other, _)| other == meeting).filter(|_| meta.kind.is_none()) {
-                    changed.kind = Some(kind.clone());
+                    // The person approved it, but did not place it: a later reorganization may still move it, and a
+                    // placement by hand that the instructions for this run moved stays the person's.
+                    changed.reorganized = true;
                 }
                 let mut tags: Vec<String> = Vec::new();
                 for tag in &meta.tags {
@@ -567,7 +558,7 @@ fn revert(unlocked: &mut Unlocked, undo: &Undo) -> Result<(), Code> {
             continue;
         }
         let folder = was.folder.clone().filter(|folder| exists(folder));
-        meetings.push((meeting, Meta { folder, kind: was.kind.clone(), tags: was.tags.clone(), placed_by_hand: was.placed, ..meta.clone() }));
+        meetings.push((meeting, Meta { folder, kind: was.kind.clone(), tags: was.tags.clone(), placed_by_hand: was.placed, reorganized: was.reorganized, ..meta.clone() }));
     }
     // What the reorganization made stays while someone is in it (or in a folder inside it), and what was made after it stays.
     let folder_of = |meeting: &u64, meta: &Meta| meetings.iter().find(|(other, _)| other == meeting).map_or_else(|| meta.folder.clone(), |(_, changed)| changed.folder.clone());

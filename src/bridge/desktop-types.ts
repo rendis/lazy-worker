@@ -317,6 +317,8 @@ export type MeetingsSettings = {
   liveFormat: boolean;
   /** A finished meeting gets its type, tags, and folder by itself (on by default). Off, they wait as suggestions. */
   autoOrganize: boolean;
+  /** The person's own base criteria of Reorganize; `null` is ours (`MeetingEstimate.ours`). Only a text that differs from ours is kept, at most 2000 characters. */
+  organizeCriteria: string | null;
   planLimit: MeetingPlanLimit;
   output: { kind: "direct" } | { kind: "device"; device: string };
   hideOnCapture: boolean;
@@ -404,15 +406,17 @@ export type MeetingProposal = {
   folders: MeetingFolder[];
   moves: Record<string, string | null>;
   merges: { from: string; into: string }[];
-  kinds: Record<string, string>;
-  newKinds: MeetingKind[];
   /** The folders as they were when it was proposed: applying it is refused when the person changed them since. */
   base: MeetingFolder[];
+  /** Meetings that no rule placed and that did not fit the calls that place them one by one: they stay as they are. */
+  leftOut: number;
 };
-export type MeetingEstimate = { meetings: number; leftOut: number; quote: { engine: string; model: string; input: number; output: number; credits: number | null } };
+/** What a reorganization would use: `calls` counts the call of the folder rules and, at most, the calls that place the meetings no rule places. `ours` is our base criteria in both languages. */
+export type MeetingEstimate = { meetings: number; calls: number; quote: { engine: string; model: string; input: number; output: number; credits: number | null }; ours: { en: string; es: string } };
+/** `criteria` is the base criteria as the window shows them (`null` is ours); `extra` the instructions for this run, maybe empty. */
 export type MeetingReorganizeStep =
-  | { step: "estimate"; criteria: string }
-  | { step: "propose"; criteria: string }
+  | { step: "estimate"; criteria: string | null; extra: string }
+  | { step: "propose"; criteria: string | null; extra: string }
   | { step: "apply"; proposal: MeetingProposal }
   | { step: "undo" };
 export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]; tags: string[] };
@@ -772,6 +776,7 @@ export const defaults: Preferences = {
     fallbackLocal: false,
     liveFormat: false,
     autoOrganize: true,
+    organizeCriteria: null,
     planLimit: { action: "warn", percent: 20 },
     output: { kind: "direct" },
     hideOnCapture: true,

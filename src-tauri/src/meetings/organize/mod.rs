@@ -90,12 +90,15 @@ pub struct Before {
     pub tags: Vec<String>,
     /// The person had placed the meeting by hand.
     pub placed: bool,
+    /// An earlier reorganization had placed it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reorganized: bool,
 }
 
 impl Before {
     /// How a meeting stands now.
     pub fn of(meta: &crate::meetings::vault::Meta) -> Self {
-        Self { folder: meta.folder.clone(), kind: meta.kind.clone(), tags: meta.tags.clone(), placed: meta.placed_by_hand }
+        Self { folder: meta.folder.clone(), kind: meta.kind.clone(), tags: meta.tags.clone(), placed: meta.placed_by_hand, reorganized: meta.reorganized }
     }
 }
 
@@ -303,3 +306,5 @@ pub fn one_line(text: &str, max: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod real_tests;

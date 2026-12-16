@@ -1419,7 +1419,6 @@ mod organization {
         };
         proposal.moves.insert(a.into(), Some("new1".into()));
         proposal.moves.insert(b.into(), Some("new1".into()));
-        proposal.kinds.insert(b.into(), "planning".into());
         proposal
     }
 
@@ -1439,9 +1438,6 @@ mod organization {
         let before = snapshot(&f);
         // Each of these has one wrong part, and the right ones with it must not be written.
         let mut wrong = arrangement(&f, &a, &b);
-        wrong.kinds.insert(a.clone(), "no-existe".into());
-        assert!(f.vault.apply_reorganization(&wrong).is_err());
-        let mut wrong = arrangement(&f, &a, &b);
         wrong.moves.insert("ffffffffffffffff".into(), None);
         assert!(f.vault.apply_reorganization(&wrong).is_err());
         let mut wrong = arrangement(&f, &a, &b);
@@ -1460,13 +1456,35 @@ mod organization {
         let (folders, meetings) = snapshot(&f);
         assert_eq!(folders, ["new1"]);
         assert!(meetings.iter().all(|(_, folder, _, tags)| folder.as_deref() == Some("new1") && tags == &["presupuesto".to_string()]));
-        assert_eq!(f.vault.read(&b).unwrap().item.kind.as_deref(), Some("planning"));
+        assert_eq!(f.vault.read(&b).unwrap().item.kind, None, "a reorganization never gives a type");
         assert!(f.vault.read(&a).unwrap().item.title == "a", "a title never changes");
+        // What the reorganization placed is not the person's placement, and what the person placed stays theirs.
+        let flags = |f: &Fixture| f.vault.metas().unwrap().into_iter().map(|(id, meta)| (id, (meta.placed_by_hand, meta.reorganized))).collect::<std::collections::BTreeMap<_, _>>();
+        let applied = flags(&f);
+        assert!(applied.values().all(|(_, reorganized)| *reorganized) && applied.values().any(|(by_hand, _)| !by_hand), "{applied:?}");
         assert!(f.vault.organization_view().unwrap().can_undo);
         f.vault.undo_reorganization().unwrap();
         assert_eq!(snapshot(&f), before);
+        assert!(flags(&f).values().all(|(_, reorganized)| !reorganized), "undo takes the mark back");
         assert!(f.vault.undo_reorganization().is_err());
         assert!(f.vault.organization().unwrap().tag("presu").is_some(), "the registry is back too");
+    }
+
+    #[test]
+    fn an_unchanged_proposal_writes_nothing_and_keeps_the_last_undo() {
+        let f = Fixture::new("org-unchanged");
+        let open = f.open();
+        let (a, b) = (open.meeting("a"), open.meeting("b"));
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        f.vault.update(&a, &Change { folder: Some("old".into()), tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&b, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+        f.vault.apply_reorganization(&arrangement(&f, &a, &b)).unwrap();
+        let undo = f.vault.organization().unwrap().undo;
+        let folders = f.vault.folders().unwrap();
+        let same = Proposal { folders: folders.clone(), base: folders, ..Proposal::default() };
+        assert!(same.unchanged());
+        f.vault.apply_reorganization(&same).unwrap();
+        assert_eq!(f.vault.organization().unwrap().undo, undo, "the undo of the real reorganization stays");
     }
 
     fn folder_ids(f: &Fixture) -> Vec<String> {
@@ -1546,8 +1564,7 @@ mod organization {
         }
         f.vault.update(&a, &Change { tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
         f.vault.update(&c, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
-        let mut proposal = arrangement(&f, &a, &b);
-        proposal.kinds.remove(&b);
+        let proposal = arrangement(&f, &a, &b);
         f.vault.apply_reorganization(&proposal).unwrap();
         // Afterwards the person moves b, a folder is made that holds c, and the series of a learns another folder.
         let mut folders = f.vault.folders().unwrap();

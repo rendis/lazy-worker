@@ -407,7 +407,7 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "setMeetingAutoOrganize", "args": {"on": false}}),
         json!({"command": "getMeetingOrganization"}),
         json!({"command": "organizeMeetings", "args": {"op": {"op": "renameTag", "from": "a", "to": "b"}}}),
-        json!({"command": "reorganizeMeetings", "args": {"step": {"step": "estimate", "criteria": "by client"}}}),
+        json!({"command": "reorganizeMeetings", "args": {"step": {"step": "estimate", "criteria": null, "extra": "by client"}}}),
         json!({"command": "downloadMeetingModel", "args": {"model": "local"}}),
         json!({"command": "pauseMeetingModel", "args": {"model": "local"}}),
         json!({"command": "cancelMeetingModel", "args": {"model": "local"}}),

@@ -1020,7 +1020,7 @@ export function mountMeetings(host: Host) {
   });
   const library = mountLibrary({
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
-    settings: () => settings, live, record: () => record.click(),
+    settings: () => settings, change, live, record: () => record.click(),
     beforeLock: () => pages.prepareNotesForLock(), onLocked: () => pages.clearPrivatePages(),
     summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings, state.models), choose: from => jobs.open(from, "summary") },
   });
