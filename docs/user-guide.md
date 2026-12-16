@@ -22,6 +22,10 @@ On supported devices, **Detect meetings** is on by default. Detection starts whe
 
 When you finish or skip setup, Lazy Worker maximizes the window and opens **Home**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
 
+The **Guide** (the play button beside the bell, in the title bar) shows what the toolbox has at any time. It has one tab for each tool, then **Devices**. Each tab plays the clip, says what the tool can do, and lists its first steps. Select a step to go to its place, where the button it names is lit. **Guided tour** walks through the tabs in order with **Back** and **Next**. On a new installation the tour opens once, after the setup guide.
+
+**Home** lists your first steps and checks each one when you have really done it: see what each tool does, choose who writes your meeting summaries, record your first meeting, mark what turns on with Quick start, allow Accessibility, and pair another device. Select a step to go to its place. The list folds away when all are done, or when you select **Hide first steps**.
+
 Drag an edge or a corner to resize the panel. Lazy Worker remembers the size you choose for the next launch. Drag the right edge of the sidebar to make it wider. Select the sidebar button next to the window controls to fold it into a rail of icons, and select it again to open it. In the rail, point to an icon to see its name. A dot on an icon still shows a tool that runs. You can also focus the sidebar edge with Tab and use the Left and Right arrow keys, Home, End, or Return. Lazy Worker remembers the width and whether the sidebar is folded.
 
 In **Settings**, choose Light or Dark and English or Spanish, or leave either setting on System. For language, System uses your first supported preferred language and falls back to English.
@@ -165,7 +169,7 @@ Meetings follows a meeting on this device and keeps a private record of it: who 
 
 It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other device the section says so and does nothing.
 
-**You are responsible for how you record.** Many places require everyone in a meeting to agree before it is recorded, and some meeting services and workplaces have their own rules. Tell the others, and get their consent where the law or the rules require it. Lazy Worker asks you before it records and never starts by itself unless you choose that, but it cannot know the rules that apply to you. When you use your ChatGPT plan as the AI engine, you are also responsible for following the terms of that plan.
+**You are responsible for how you record.** Many places require everyone in a meeting to agree before it is recorded, and some meeting services and workplaces have their own rules. Tell the others, and get their consent where the law or the rules require it. Lazy Worker asks you before it records and never starts by itself unless you choose that, but it cannot know the rules that apply to you. When you use your ChatGPT or Copilot plan as the AI engine, you are also responsible for following the terms of that plan.
 
 ### Set it up
 
@@ -173,7 +177,7 @@ Meetings prepares itself. From the first launch Lazy Worker downloads what it ne
 
 The first time, Meetings opens **Meetings prepares itself**, with one bar for the downloads and the two things that wait for you:
 
-- **Write the summaries** starts unchosen, so nothing downloads for it. **Choose** opens one list: this device (it names its model; nothing leaves the device, summaries are simpler and slower, and it is the largest download), your ChatGPT account (only the text is sent, never the audio; sign in from its row), or a provider with your own key, paid by what you use. A meeting recorded before you choose keeps its transcript and offers **Choose who writes it**.
+- **Write the summaries** starts unchosen, so nothing downloads for it. **Choose** opens one list: this device (it names its model; nothing leaves the device, summaries are simpler and slower, and it is the largest download), your ChatGPT or Copilot account (only the text is sent, never the audio; sign in from its row), or a provider with your own key, paid by what you use. A meeting recorded before you choose keeps its transcript and offers **Choose who writes it**.
 - **Keep the shared slides** is a switch, off at first, and says what it would take. Turning it on starts its download.
 
 **Advanced mode** unfolds what came by itself, each with the model that does it, its size and its state: **Turn the voice into text** (where **Change** picks another speech model), **Tell who speaks** and **Find meetings by topic**.
@@ -182,7 +186,7 @@ Each row shows its progress and pauses, resumes or cancels its download, and the
 
 A status chip always shows in the header of Meetings: **Needs preparing**, **Preparing · %**, **Paused · %**, **Needs attention**, **Ready · summaries not chosen**, or **Ready** with who writes the summaries. Select it to open the same table.
 
-**Meetings settings** (the sliders in the header) is one page: the same table first, then languages and your voice, what happens during and after the meeting, and privacy. **Advanced** holds the model and effort of each task and how a cloud engine connects.
+**Meetings settings** (the sliders in the header) has five tabs. **General** is the same table. **Voice** has the languages, your vocabulary, **Your voice**, and **Known voices**. **Meeting** has how a recording starts and the floating window. **AI** has your accounts and providers, who does each job with its model and effort, what a summary says and how often it updates, what happens when a plan runs low, and how a cloud engine connects. **Privacy** has the protection of the store and what is kept.
 
 Both transcription engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano, chosen from **Change** under **Advanced mode**, runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary.
 
@@ -226,19 +230,19 @@ If one person appears twice, confirm their name on one voice first. On the other
 
 An unnamed voice appears as **Person 1**. With **Suggest voice names** on, Meetings can use the name highlighted in Teams, Meet or Zoom while someone speaks. Select the speaker in the transcript to review the suggestion and examples of what they said. Choose **Yes** to accept, **No** to dismiss, or search for another name.
 
-To review saved names, open **Meetings settings → Languages and your voice → Known voices → Manage**. You can rename or delete a saved voice there. Voiceprints stay encrypted on this device.
+To review saved names, open **Meetings settings → Voice → Known voices → Manage**. You can rename or delete a saved voice there. Voiceprints stay encrypted on this device.
 
 ### Choose the AI engine
 
 Transcription always runs on this device. The engine only gets the text of the meeting, never the audio and never a picture.
 
-- **With your plan:** ChatGPT. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it.
+- **With your plan:** ChatGPT or Copilot. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it. Right after you sign in, and from **Change** in the row of a job at any time, you choose the model that writes and its effort, for the summaries and for the live text apart. The list comes from the service, with what each model costs, and a mark on the suggested one. The heading of Meetings shows how much of the plan is left and when it renews. Under **When a plan runs low** you choose what happens: nothing, a warning in the bell, or **Stop using it**, and then a summary waits or this device writes it.
 - **Your providers:** the same list as [AI apps](#ai-apps), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
 - **On this device:** Gemma 4 E4B, about 8 GB, downloaded once. Nothing leaves the device. Turn on **If the engine does not answer, use this device** so a meeting is never left without a summary.
 
-With a cloud engine, the meeting text goes to that provider. In **Meetings settings → Advanced → How it connects**, choose **Direct** or **Another device**. Use another device only where you have permission.
+With a cloud engine, the meeting text goes to that provider. In **Meetings settings → AI → How it connects**, choose **Direct** or **Another device**. Use another device only where you have permission.
 
-In **Meetings settings → Advanced → How often**, choose an interval or select **Custom** for any interval from 30 seconds to 4 hours. **Off** updates the summary on request and at the end of the meeting. Each cloud update uses your plan or key.
+In **Meetings settings → AI → How often**, choose an interval or select **Custom** for any interval from 30 seconds to 4 hours. **Off** updates the summary on request and at the end of the meeting. Each cloud update uses your plan or key.
 
 ### Keep it private
 
