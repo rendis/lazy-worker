@@ -1,0 +1,82 @@
+import { desktop, type MailboxParty } from "../bridge/desktop";
+import { spotlight } from "../ui/motion";
+import type { GuideStep } from "./guide";
+import { tools, type ToolId } from "./modules";
+
+export type RouterHost = {
+  remote: boolean;
+  openView(id: ToolId): void;
+  openMailbox(party: MailboxParty, name: string, online: boolean | null): void;
+  showDevicesAccess(): void;
+  showMeetingsDownloads(): void;
+  showMeetingsSummaries(): void;
+  selectSettings(tab: "general" | "notifications" | "privacy" | "about"): void;
+};
+
+/** Opens notification routes, sidebar places, and guide steps from the outside in. */
+export function createRouter(host: RouterHost) {
+  /** Opens a view by the name of its section in the page: a tool's view, or a place of the sidebar. */
+  function openPlace(view: string): void {
+    if (tools.some(tool => tool.id === view)) host.openView(view as ToolId);
+    else document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${view}"]`)?.click();
+  }
+
+  /** Opens a place of the panel that a notification names. Only the views of this panel are known. */
+  function openRoute(route: string): void {
+    // `mailbox:device:<id>` or `mailbox:peer:<id>` opens that conversation in Devices.
+    const box = /^mailbox:(device|peer):([0-9a-f]{32})$/.exec(route);
+    if (box && !host.remote) {
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+      void desktop.getDevices().then(overview => {
+        const id = box[2];
+        const named = box[1] === "device"
+          ? overview.devices.find(device => device.id === id)
+          : overview.thisDevice.controllers.find(controller => controller.id === id);
+        if (!named) return;
+        const online = box[1] === "device" ? (named as { online: boolean | null }).online === true : null;
+        host.openMailbox(box[1] === "device" ? { device: id } : { peer: id }, named.name, online);
+      }).catch(() => {});
+      return;
+    }
+    // `devices:access` opens this device on Access, where remote access is turned on or protected.
+    if (route === "devices:access" && !host.remote) {
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+      host.showDevicesAccess();
+      return;
+    }
+    // `meetings:downloads` opens Meetings on its table of jobs, where the downloads run and can be paused or canceled.
+    if (route === "meetings:downloads" && !host.remote) {
+      host.openView("meetings");
+      window.setTimeout(() => host.showMeetingsDownloads(), 320);
+      return;
+    }
+    // `meetings:summaries` opens the settings of Meetings on the summaries: who writes them and what happens when a plan has little left.
+    if (route === "meetings:summaries" && !host.remote) {
+      host.openView("meetings");
+      window.setTimeout(() => host.showMeetingsSummaries(), 320);
+      return;
+    }
+    if (!/^[a-z]+$/.test(route)) return;
+    // Only an update sends people to Settings, and its section is under About.
+    if (route === "settings") host.selectSettings("about");
+    // A notification of Meetings leads to its library, where Grabar is, also from its settings.
+    document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
+    // The update lights its row once the view and the tab are in, so the eye finds Restart to update.
+    if (route === "settings") {
+      window.setTimeout(() => spotlight(document.getElementById("settings-update-restart")?.closest<HTMLElement>(".settings-row") ?? document.body), 420);
+    }
+  }
+
+  /** Opens the place of a step of the guide, presses what leads further in, and lights what the step names. */
+  function followGuide(step: Omit<GuideStep, "text">): void {
+    if (step.route) return openRoute(step.route);
+    openPlace(step.view);
+    window.setTimeout(() => {
+      if (step.press) document.querySelector<HTMLElement>(step.press)?.click();
+      const target = step.spot;
+      if (target) window.setTimeout(() => spotlight(...document.querySelectorAll<HTMLElement>(target)), step.press ? 320 : 0);
+    }, 420);
+  }
+
+  return { openPlace, openRoute, followGuide };
+}

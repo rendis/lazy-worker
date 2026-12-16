@@ -3,6 +3,9 @@ import "../ui/tips";
 import { renderIcons } from "./icons";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
 import { guidePlaces, mountGuide, type GuideStep } from "./guide";
+import { mountPermissionNotice } from "./permission-notice";
+import { mountQuickTips } from "./quick-tips";
+import { createRouter } from "./routes";
 import { mountAwake } from "../awake/awake";
 import { mountSettings } from "../settings/settings";
 import { mountDevices } from "../devices/devices";
@@ -11,7 +14,7 @@ import {
   defaults, desktop, offStatus, type ActivityAccessibility, type Preferences, type ProxySettings, type Statuses,
 } from "../bridge/desktop";
 import { messages, type Language, type Message } from "../i18n/messages";
-import { fill, setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from "../ui/dom";
+import { setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from "../ui/dom";
 import { mountSegments } from "../ui/segments";
 import { fitBulkActions, mountUi } from "../ui/ui";
 import { mountSidebar } from "./sidebar";
@@ -24,7 +27,7 @@ import { mountOnboarding } from "./onboarding";
 import { mountMeetings } from "../meetings/meetings";
 import { mountPassThroughCard, mountProxy } from "../ai/proxy";
 import { mountRemoteBanner } from "./remote-banner";
-import { setHidden, spotlight, swapPage } from "../ui/motion";
+import { setHidden, swapPage } from "../ui/motion";
 import { isLinkError, refusal, type Reason, type Session } from "../bridge/remote";
 import { SESSION_WIDTH } from "../ui/time";
 import { setSessionTimer } from "../ui/session-timer";
@@ -188,8 +191,6 @@ let accessibility: ActivityAccessibility | undefined;
 let accessibilityRefresh: Promise<void> | undefined;
 let accessibilityOpening = false;
 let accessibilityRequestIssue: FeedbackTarget | undefined;
-let permissionNotice: { trigger: HTMLButtonElement; pinned: boolean } | undefined;
-let permissionNoticeDismissal: number | undefined;
 let activityResultRevision = 0;
 let activityPermissionErrorRetired = false;
 
@@ -224,7 +225,7 @@ const settings = mountSettings({
   },
   clearFeedback: () => clearFeedback("settings"),
   renderFeedback: () => renderFeedback(),
-  showSharingNotice: () => showPermissionNotice(sharingWarning, true),
+  showSharingNotice: () => permissionNoticeController.show(sharingWarning, true),
   openAccessibility: () => { void openAccessibility("settings"); },
 });
 
@@ -280,67 +281,21 @@ const onboarding = mountOnboarding({
   },
 });
 const changelog = mountChangelog({ translate, language: preferredLanguage, version: () => runningVersion, onClose: markVersionSeen });
-/** Opens a place of the panel that a notification names. Only the views of this panel are known. */
-function openRoute(route: string): void {
-  // `mailbox:device:<id>` or `mailbox:peer:<id>` opens that conversation in Devices.
-  const box = /^mailbox:(device|peer):([0-9a-f]{32})$/.exec(route);
-  if (box && !remote) {
-    document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
-    void desktop.getDevices().then(overview => {
-      const id = box[2];
-      const named = box[1] === "device"
-        ? overview.devices.find(device => device.id === id)
-        : overview.thisDevice.controllers.find(controller => controller.id === id);
-      if (!named) return;
-      const online = box[1] === "device" ? (named as { online: boolean | null }).online === true : null;
-      mailbox.open(box[1] === "device" ? { device: id } : { peer: id }, named.name, online);
-    }).catch(() => {});
-    return;
-  }
-  // `devices:access` opens this device on Access, where remote access is turned on or protected.
-  if (route === "devices:access" && !remote) {
-    document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
-    devices.showAccess();
-    return;
-  }
-  // `meetings:downloads` opens Meetings on its table of jobs, where the downloads run and can be paused or canceled.
-  if (route === "meetings:downloads" && !remote) {
-    openView("meetings");
-    window.setTimeout(() => meetings.showDownloads(), 320);
-    return;
-  }
-  // `meetings:summaries` opens the settings of Meetings on the summaries: who writes them and what happens when a plan has little left.
-  if (route === "meetings:summaries" && !remote) {
-    openView("meetings");
-    window.setTimeout(() => meetings.showSummaries(), 320);
-    return;
-  }
-  if (!/^[a-z]+$/.test(route)) return;
-  // Only an update sends people to Settings, and its section is under About.
-  if (route === "settings") settings.select("about");
-  // A notification of Meetings leads to its library, where Grabar is, also from its settings.
-  document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
-  // The update lights its row once the view and the tab are in, so the eye finds Restart to update.
-  if (route === "settings") {
-    window.setTimeout(() => spotlight(document.getElementById("settings-update-restart")?.closest<HTMLElement>(".settings-row") ?? document.body), 420);
-  }
-}
+const { openPlace, openRoute, followGuide } = createRouter({
+  remote: !!remote,
+  openView: id => openView(id),
+  openMailbox: (party, name, online) => mailbox.open(party, name, online),
+  showDevicesAccess: () => devices.showAccess(),
+  showMeetingsDownloads: () => meetings.showDownloads(),
+  showMeetingsSummaries: () => meetings.showSummaries(),
+  selectSettings: tab => settings.select(tab),
+});
 if (!remote) {
   // "Abrir" in the floating window brings the panel to the Reuniones view, where the meeting runs.
   void desktop.onMeetingOpen(id => {
     openView("meetings");
     meetings.open(id);
   }).catch(() => {});
-}
-/** Opens the place of a step of the guide, presses what leads further in, and lights what the step names. */
-function followGuide(step: Omit<GuideStep, "text">): void {
-  if (step.route) return openRoute(step.route);
-  openPlace(step.view);
-  window.setTimeout(() => {
-    if (step.press) document.querySelector<HTMLElement>(step.press)?.click();
-    const target = step.spot;
-    if (target) window.setTimeout(() => spotlight(...document.querySelectorAll<HTMLElement>(target)), step.press ? 320 : 0);
-  }, 420);
 }
 const guide = remote ? undefined : mountGuide({ translate, refreshIcons: renderIcons, follow: followGuide });
 const bell = remote ? undefined : mountBell({ translate, language: preferredLanguage, refreshIcons: renderIcons, navigate: openRoute });
@@ -369,37 +324,11 @@ const updates = mountUpdateNotice({
   showWaiting: waiting => settings.pending("about", waiting ? translate("updates") : ""),
 });
 
-/** What Quick start turns on for each tool, in the words its tip uses. */
-const quickNames: Partial<Record<ToolId, Message>> = { caffeinate: "caffeinate", activity: "activity", proxy: "proxyPassThrough" };
-/**
- * What a Quick start control says: with a name, what happens to that thing, by whether it is marked (`on`), the
- * startup setting, and where the person is (in Inicio, "Turn on selected" is on the page).
- */
-function quickStartHint(name?: string, on = true): string {
-  const launch = preferences.startToolsOnLaunch;
-  if (!name) return translate(launch ? "quickStartOnLaunch" : "quickStartOnDemand");
-  const key: Message = launch ? (on ? "quickTipOnLaunch" : "quickTipOffLaunch") : (on ? "quickTipOnDemand" : "quickTipOffDemand");
-  const home = document.querySelector('[data-module-view="tools"]:not([hidden])') ? "" : translate("quickTipInHome");
-  return fill(translate(key), { name, home });
-}
-const QUICK_TIPS = "[data-quick-start-hint], [data-quick-tip]";
-/** Writes the tip of one Quick start control from what it shows now. A pill that says why it is off keeps that. */
-function writeQuickTip(node: HTMLElement): void {
-  if (node.classList.contains("reason")) return;
-  const input = node.querySelector<HTMLInputElement>("input");
-  const tool = input?.dataset.toolInclude as ToolId | undefined;
-  const toolName = tool && quickNames[tool];
-  const labelled = input?.getAttribute("aria-labelledby")?.split(" ").pop();
-  const name = node.dataset.quickName || (toolName ? translate(toolName) : labelled ? document.getElementById(labelled)?.textContent?.trim() : undefined);
-  setAttribute(node, node.hasAttribute("data-quick-tip") ? "data-tip" : "data-quick-start-hint", quickStartHint(name, input?.checked ?? true));
-}
-// A control whose module drew it since the last render, or whose switch just moved, says the truth when looked at.
-for (const type of ["pointerover", "focusin", "change"] as const) {
-  document.addEventListener(type, event => {
-    const node = event.target instanceof Element ? event.target.closest<HTMLElement>(QUICK_TIPS) : null;
-    if (node) writeQuickTip(node);
-  }, true);
-}
+const quickTips = mountQuickTips({
+  translate,
+  startToolsOnLaunch: () => preferences.startToolsOnLaunch,
+});
+const { quickStartHint } = quickTips;
 
 const proxy = mountProxy({
   openDeviceShare: id => {
@@ -449,11 +378,6 @@ const meetings = mountMeetings({
   },
 });
 
-/** Opens a view by the name of its section in the page: a tool's view, or a place of the sidebar. */
-function openPlace(view: string): void {
-  if (tools.some(tool => tool.id === view)) openView(view as ToolId);
-  else document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${view}"]`)?.click();
-}
 const navigation = mountNavigation({
   translate, openView, openPlace, meetings, remote: !!remote,
   guide: () => remote ? [] : guidePlaces(translate),
@@ -485,7 +409,7 @@ function renderFeedback(): void {
   setAttribute(noticeAccessibility, "aria-disabled", String(accessibilityOpening));
 
   const view = activeView();
-  renderPermissionNotice(view);
+  permissionNoticeController.render(view);
   // A view that holds several modules (Awake) shows the notice of the first of them that has one.
   const holds = tools.filter(tool => tool.view === view.dataset.moduleView).map(({ id }) => id as FeedbackTarget);
   const target = (holds.find(id => feedback[id] || toolError(id as ToolId) || accessibilityRequestIssue === id
@@ -561,84 +485,20 @@ function renderBlocks(): void {
   }
 }
 
-function renderPermissionNotice(view = activeView()): void {
-  const missingPermission = needsAccessibility();
-  if (!missingPermission || permissionNotice?.trigger.closest("[data-module-view]") !== view) {
-    permissionNotice = undefined;
-  }
-  const trigger = permissionNotice?.trigger;
-  if (trigger) {
-    setText(permissionTitle, translate(trigger.dataset.permissionWarning as Message));
-  } else if (permissionRegion.contains(document.activeElement)) {
-    view.querySelector("h1")?.focus({ preventScroll: true });
-  }
-  setNoticeOpen(permissionRegion, Boolean(trigger));
-  setAttribute(permissionAccessibility, "aria-disabled", String(accessibilityOpening));
-  for (const button of permissionWarnings) {
-    setHidden(button, !missingPermission);
-    setAttribute(button, "aria-expanded", String(trigger === button));
-  }
-  positionPermissionNotice();
-}
-
-function positionPermissionNotice(): void {
-  const anchor = permissionNotice?.trigger;
-  if (!anchor) return;
-  const bounds = anchor.getBoundingClientRect();
-  const viewport = document.documentElement;
-  const gutter = 8;
-  const gap = 6;
-  const topEdge = Math.max(0, main.getBoundingClientRect().top);
-  if (bounds.bottom <= topEdge || bounds.top >= viewport.clientHeight) {
-    dismissPermissionNotice();
-    return;
-  }
-
-  const below = viewport.clientHeight - bounds.bottom - gap - gutter;
-  const above = bounds.top - gap - topEdge - gutter;
-  const height = permissionRegion.scrollHeight + permissionRegion.offsetHeight - permissionRegion.clientHeight;
-  const placeBelow = height <= below || below >= above;
-  const available = Math.max(0, placeBelow ? below : above);
-  const top = placeBelow ? bounds.bottom + gap : bounds.top - gap - Math.min(height, available);
-  const left = Math.max(gutter, Math.min(bounds.left, viewport.clientWidth - permissionRegion.offsetWidth - gutter));
-  permissionRegion.style.setProperty("--anchor-top", `${top}px`);
-  permissionRegion.style.setProperty("--anchor-left", `${left}px`);
-  permissionRegion.style.setProperty("--anchor-height", `${available}px`);
-}
-
-function showPermissionNotice(trigger: HTMLButtonElement, pinned = false): void {
-  if (!needsAccessibility()) return;
-  window.clearTimeout(permissionNoticeDismissal);
-  if (permissionNotice?.trigger === trigger && !pinned) {
-    positionPermissionNotice();
-    return;
-  }
-  permissionNotice = { trigger, pinned };
-  renderPermissionNotice();
-  if (pinned && permissionNotice) permissionAccessibility.focus({ preventScroll: true });
-}
-
-function schedulePermissionNoticeDismissal(): void {
-  window.clearTimeout(permissionNoticeDismissal);
-  permissionNoticeDismissal = window.setTimeout(() => {
-    const notice = permissionNotice;
-    if (!notice || notice.pinned ||
-        notice.trigger.matches(":hover, :focus") || permissionRegion.matches(":hover, :focus-within")) return;
-    dismissPermissionNotice();
-  }, 300);
-}
-
-function dismissPermissionNotice(restoreFocus = false): void {
-  const trigger = permissionNotice?.trigger;
-  if (!trigger) return;
-  if (permissionRegion.contains(document.activeElement)) {
-    if (restoreFocus) trigger.focus({ preventScroll: true });
-    else (document.activeElement as HTMLElement).blur();
-  }
-  window.clearTimeout(permissionNoticeDismissal);
-  permissionNotice = undefined;
-  renderPermissionNotice();
-}
+const permissionNoticeController = mountPermissionNotice({
+  main,
+  region: permissionRegion,
+  title: permissionTitle,
+  accessibilityButton: permissionAccessibility,
+  dismissButton: permissionDismiss,
+  warnings: permissionWarnings,
+  translate,
+  activeView,
+  needsAccessibility,
+  accessibilityOpening: () => accessibilityOpening,
+  setNoticeOpen,
+  openAccessibility: () => { void openAccessibility(activeView().dataset.moduleView as FeedbackTarget); },
+});
 
 function dismissNotice(): void {
   if (!visibleNotice) return;
@@ -694,7 +554,7 @@ function renderControls(): void {
   }
   // Every Quick start switch, the cards built later included, takes its hint here, so a change of the startup setting
   // only changes this attribute and never rebuilds a card.
-  for (const node of document.querySelectorAll<HTMLElement>(QUICK_TIPS)) writeQuickTip(node);
+  quickTips.refreshAll();
   proxy.render(preferences.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
@@ -1097,7 +957,7 @@ powerButtons.forEach(button => button.addEventListener("click", () => {
   if (id === "activity" && active && needsAccessibility()) {
     const warning = button.closest("[data-module-view]")?.querySelector<HTMLButtonElement>('[data-permission-warning="activity"]');
     if (warning) {
-      showPermissionNotice(warning, true);
+      permissionNoticeController.show(warning, true);
       return;
     }
   }
@@ -1147,42 +1007,6 @@ function changeSelected(active: boolean): void {
 
 startSelected.addEventListener("click", () => changeSelected(true));
 stopSelected.addEventListener("click", () => changeSelected(false));
-for (const button of permissionWarnings) {
-  button.addEventListener("pointerenter", event => {
-    if (event.pointerType !== "touch") showPermissionNotice(button);
-  });
-  button.addEventListener("focus", () => showPermissionNotice(button));
-  button.addEventListener("click", () => showPermissionNotice(button, true));
-  button.addEventListener("pointerleave", schedulePermissionNoticeDismissal);
-  button.addEventListener("blur", schedulePermissionNoticeDismissal);
-  button.addEventListener("keydown", event => {
-    if (event.key !== "Tab" || event.shiftKey || button.getAttribute("aria-expanded") !== "true") return;
-    event.preventDefault();
-    permissionAccessibility.focus({ preventScroll: true });
-  });
-}
-permissionRegion.addEventListener("pointerenter", () => window.clearTimeout(permissionNoticeDismissal));
-permissionRegion.addEventListener("pointerleave", schedulePermissionNoticeDismissal);
-permissionRegion.addEventListener("focusout", schedulePermissionNoticeDismissal);
-window.addEventListener("resize", positionPermissionNotice);
-window.addEventListener("scroll", positionPermissionNotice, { capture: true, passive: true });
-function dismissPermissionNoticeOutside(event: Event): void {
-  const trigger = permissionNotice?.trigger;
-  const target = event.target;
-  if (trigger && target instanceof Node && !trigger.contains(target) && !permissionRegion.contains(target)) {
-    dismissPermissionNotice();
-  }
-}
-document.addEventListener("click", dismissPermissionNoticeOutside, true);
-document.addEventListener("focusin", dismissPermissionNoticeOutside);
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") dismissPermissionNotice(true);
-});
-permissionDismiss.addEventListener("click", () => dismissPermissionNotice(true));
-permissionAccessibility.addEventListener("click", () => {
-  dismissPermissionNotice(true);
-  void openAccessibility(activeView().dataset.moduleView as FeedbackTarget);
-});
 noticeDismiss.addEventListener("click", dismissNotice);
 noticeAccessibility.addEventListener("click", () => {
   if (visibleNotice) void openAccessibility(visibleNotice.target);
