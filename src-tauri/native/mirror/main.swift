@@ -75,15 +75,17 @@ func runHost(bundle: String, path: String?, size: (Int, Int)) {
                 let largest: ([SCWindow]) -> SCWindow? = { $0.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height } }
                 found = largest(own.filter { $0.isOnScreen })
                 guard found == nil, let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { continue }
-                if turn == 4 {
-                    // It runs with no window on screen: bring it back from hidden, and ask it for a window as a
-                    // click on its Dock icon does.
+                if turn == 20 {
+                    // It has run for five seconds with no window on screen, so it is not just starting: bring it
+                    // back from hidden, and ask it for a window as a click on its Dock icon does.
                     if app.isHidden { app.unhide() }
                     opening.activates = true
                     _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: opening)
                     note("the application shows no window; asked it for one")
                 }
                 if turn >= 12 {
+                    // A hidden application shows again first: its windows are listed, and none would be seen.
+                    if app.isHidden { app.unhide() }
                     // A window that is minimized or on another Space is not on screen, and Accessibility lists it.
                     let listed = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) as? [AXUIElement] ?? []
                     let ids = Set(listed.compactMap { element -> CGWindowID? in
@@ -97,6 +99,11 @@ func runHost(bundle: String, path: String?, size: (Int, Int)) {
             let made = HostSession(window: window, wire: wire)
             // Where the person there has the window, read before any display is made.
             made.original = window.frame
+            // Until the picture is ready the viewer's messages are dropped, except what it says it reads.
+            wire.onFrame { kind, body in
+                guard kind == .input, let message = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
+                made.greet(message)
+            }
             try await made.start(fps: 60)
 
             // An application that does not answer Accessibility cannot be moved to a display of its own. It is
@@ -104,7 +111,16 @@ func runHost(bundle: String, path: String?, size: (Int, Int)) {
             let asked = AXUIElementCreateApplication(made.pid)
             AXUIElementSetMessagingTimeout(asked, 3)
             var listedWindows: AnyObject?
-            let answer = AXUIElementCopyAttributeValue(asked, kAXWindowsAttribute as CFString, &listedWindows)
+            var answer = AXUIElementCopyAttributeValue(asked, kAXWindowsAttribute as CFString, &listedWindows)
+            // An application that is still starting, or busy, does not answer in time: it is asked again before
+            // that counts. One that refuses Accessibility says so at once.
+            var asks = 1
+            AXUIElementSetMessagingTimeout(asked, 1)
+            while answer == .cannotComplete, asks < 4 {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                answer = AXUIElementCopyAttributeValue(asked, kAXWindowsAttribute as CFString, &listedWindows)
+                asks += 1
+            }
             if answer == .apiDisabled || answer == .cannotComplete || answer == .notImplemented {
                 made.inPlace = true
                 made.appURL = url
@@ -193,6 +209,8 @@ switch CommandLine.arguments.dropFirst().first {
 case "status":
     printStatus()
 case "badges":
+    // The Dock may not answer: the read ends by itself, and the list goes without labels.
+    alarm(3)
     let json = try! JSONSerialization.data(withJSONObject: dockBadges(), options: [.sortedKeys])
     FileHandle.standardOutput.write(json + Data("\n".utf8))
 case "request":

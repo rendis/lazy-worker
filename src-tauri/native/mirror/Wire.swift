@@ -108,11 +108,13 @@ final class Wire {
                 if partial { fail("input ended inside a frame") }
                 Wire.end()
             }
-            guard let kind = Kind(rawValue: head[head.startIndex]) else { fail("unknown frame kind \(head[head.startIndex])") }
+            let kind = Kind(rawValue: head[head.startIndex])
             let length = Int(readBE(head, 1, UInt32.self))
             // Only `front` has no payload: it is the whole message.
-            guard length <= maxFrame, length > 0 || kind == .front else { fail("frame of \(length) bytes refused (bound \(maxFrame))") }
+            guard length <= maxFrame, length > 0 || kind == .front || kind == nil else { fail("frame of \(length) bytes refused (bound \(maxFrame))") }
             guard let body = readExact(length) else { fail("input ended inside a frame") }
+            // A kind that a later version added is read and dropped, so two versions still work together.
+            guard let kind else { continue }
             lock.lock(); let handler = handler; lock.unlock()
             handler?(kind, body)
         }

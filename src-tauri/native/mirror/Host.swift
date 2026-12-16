@@ -42,6 +42,10 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// False while the window of the viewer is minimized: no frame is encoded or sent.
     var shown = true
     var lastBadge = ""
+    /// The viewer said that it reads `badge` frames. An older one ends on a frame it does not know.
+    var readsBadge = false
+    /// A window in place moved to another display, and the capture is moving there.
+    var moving = false
     /// A drag of the app's top bar was handed to the viewer.
     var handed = false
     var moveWatch: DispatchSourceTimer?
@@ -139,11 +143,12 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             self.followDisplay()
             self.faster()
             self.follow()
+            self.followPlace()
             self.pin()
             let tick = self.ticks
             self.scanQueue.async {
                 self.scan(tick)
-                if tick % 8 == 0 { self.badge() }
+                if tick % 16 == 0 { self.badge() }
             }
             self.ticks += 1
         }
@@ -277,9 +282,9 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     /// What the Dock there shows on the application's icon goes to the viewer, which shows it on its own icon.
-    /// Runs on the scan queue, every two seconds.
+    /// Runs on the scan queue, every four seconds.
     func badge() {
-        guard live, let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return }
+        guard live, readsBadge, let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return }
         let label = dockBadges()[bundle] ?? ""
         guard label != lastBadge else { return }
         lastBadge = label
@@ -325,13 +330,16 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// A window that could not be moved (`inPlace`) is captured on the display where it is, and still only the
     /// windows of its application: the person's other windows are never in the picture.
     func captureDisplay() async throws {
+        // Only the first capture of a window in place must succeed. Later ones follow the window, and a window
+        // that is for a moment nowhere (dragged past the edge of every display) keeps the picture it had.
+        let first = area == nil
         guard let frame = bounds(), frame.width > 1 else {
-            if inPlace { fail("the window has no place") }
+            if inPlace, first { fail("the window has no place") }
             return
         }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else {
-            if inPlace { fail("no display under the window") }
+            if inPlace, first { fail("no display under the window") }
             note("no display under the window")
             return
         }
@@ -351,7 +359,10 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         // Only the app and its helper processes: another app that has a window on this display stays out.
         let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "-"
         let own = content.applications.filter { $0.processID == pid || $0.bundleIdentifier.hasPrefix(bundle + ".") }
-        guard !own.isEmpty else { fail("the application has no window on its display") }
+        guard !own.isEmpty else {
+            if inPlace, !first { return }
+            fail("the application has no window on its display")
+        }
         let filter = SCContentFilter(display: display, including: own, exceptingWindows: [])
         try await stream?.updateContentFilter(filter)
         try await stream?.updateConfiguration(config)
@@ -398,6 +409,18 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     /// Another mirror that starts or ends moves the displays: the window and the picture follow their own display.
+    /// A window in place that the person there took to another display is captured there.
+    func followPlace() {
+        guard inPlace, !moving, let area, let frame = bounds(), frame.width > 1,
+              !area.contains(CGPoint(x: frame.midX, y: frame.midY))
+        else { return }
+        moving = true
+        Task {
+            try? await self.captureDisplay()
+            self.moving = false
+        }
+    }
+
     func followDisplay() {
         guard let own = screens.last, let was = ownScreen else { return }
         let now = own.bounds
