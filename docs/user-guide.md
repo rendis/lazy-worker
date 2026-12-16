@@ -336,7 +336,7 @@ In the **Tools** tab of a device you control, each tool shows its state. You can
 
 ### Applications
 
-With **Applications** allowed, a device shows its installed applications in its **Applications** tab. Each shows whether it is open. Pin up to three that you use often. Search the rest. Select **Open** to open an application on that device. A device opens only applications from its own list.
+With **Applications** allowed, a device shows its installed applications in its **Applications** tab. The tab lists all of them under a search field, and each shows whether it is open. Select the pin of a row to keep that application at the top of the list. An application whose icon shows a count in the Dock of that device, such as unread messages, shows the same count in its row; this needs **Accessibility** allowed there. Select **Open** to open an application on that device. A device opens only applications from its own list.
 
 ### Use an application of another device
 
@@ -348,11 +348,15 @@ Select the bolt of a row to mark the application for Quick start. Lazy Worker th
 
 On a slow connection the picture skips frames to stay current, so it never falls behind what you do, and the quality lowers by itself while the connection stays slow. The **Quality** menu of the window shows the level in use with a check, and the one you picked with a dash while it is lower. Pick **Balanced** or **Light** there to keep a lower level.
 
-The window ends by itself when the application quits on the other device or closes its last window. In full screen the picture keeps its shape, with bars at two sides. When you leave the window with a key held, that key is let go on the other device.
+Minimize the window to keep the application at hand in the Dock; the other device stops sending the picture until you bring the window back. The Dock icon of the window shows the count that the application shows there. The window opens centered and whole on the screen, smaller when the application is larger than the screen.
+
+The window ends by itself when the application quits on the other device or closes its last window. An application that keeps running with no window, as some do after their window is closed, is asked for a window first. An application that does not answer Accessibility cannot be moved to a display of its own, so it is shown where it is on the other device, and it comes to the front there while you use it.
+
+A terminal runs commands on the other device, so its **Use here** is off until **Shell** is on there. The person at that device turns it on in **Devices**, **This device**, **Permissions**, and the row says so. In full screen the picture keeps its shape, with bars at two sides. When you leave the window with a key held, that key is let go on the other device.
 
 The device that shares needs two macOS permissions: **Screen Recording** and **Accessibility**. The person there allows them in **Devices**, **This device**, **Access**, on the **Use applications** row. Lazy Worker explains each one before macOS asks. Until then, **Use here** says which permission is missing and on which device. It needs macOS 12.3 or later there.
 
-**Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control while such a window is open, and brings them back when it closes. Their radio interrupts Wi-Fi for an instant about twice a second, which shows as small pauses. It is off by default, it works when both devices have it on, and macOS asks for an administrator password the first time on each one.
+**Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control while such a window is open, and brings them back when it closes. Their radio interrupts Wi-Fi for an instant about twice a second, which shows as small pauses. It is off by default, it works when both devices have it on, and macOS asks for an administrator password the first time on each one. On the device that shares, its switch is in **Devices**, **This device**, **Access**.
 
 ### Actions and schedules
 

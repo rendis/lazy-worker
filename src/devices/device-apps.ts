@@ -1,20 +1,15 @@
 import { desktop, type AppMirror, type AppMirrorStatus, type RemoteDevice, type RemoteApp, type SmoothMirror } from "../bridge/desktop";
-import { h, icon, setAttribute, collapse, setText, fill, setCollapse, note } from "../ui/dom";
-import { fadeText, setHidden } from "../ui/motion";
-import { actionButton, iconButton as iconButtonOf, infoTip, setOpening, setTone, settingRow as settingRowOf, switchControl } from "../ui/ui";
+import { h, icon, setAttribute, collapse, fill, note } from "../ui/dom";
+import { fadeText, setHidden, spotlight } from "../ui/motion";
+import { actionButton, countBadge, tip as tipOf, iconButton as iconButtonOf, infoTip, setOpening, setTone, settingRow as settingRowOf, switchControl, textLink, withReason } from "../ui/ui";
 import { moreMenu } from "../ui/menus";
 import { askPermission } from "../ui/permission";
-import { mountWindow } from "../ui/windows";
 import { isLinkError } from "../bridge/remote";
-import type { AppWindow } from "../ui/windows";
 import type { DevicesContext } from "./device-context";
 import { type AppItem, type Row } from "./device-context";
 
-/** How long a change of tab takes: the panels crossfade while the height moves. */
-/** How many applications a device can have pinned, and so how many rows its section shows. */
-const pinLimit = 3;
-/** The applications that the tab of a device lists before the rest go behind the count: the pinned ones, then the latest used. */
-const appRows = 5;
+/** How many applications a device can have pinned at the top of its list. The app keeps the same limit. */
+const pinLimit = 24;
 /** How many applications each device remembers a time of use for. */
 const recentLimit = 24;
 /** How often the applications of an open device are read, in milliseconds. */
@@ -40,21 +35,17 @@ type AppsState = {
 };
 
 /** The parts of an application row that both lists share: its state and its actions, and the note of its last failure. */
-type Controls = { nodes: HTMLElement[]; failure: ReturnType<typeof note>; update(app: RemoteApp): void };
+type Controls = { nodes: HTMLElement[]; failure: ReturnType<typeof note>; help?: HTMLElement; update(app: AppItem): void };
 
-type WindowRow = { root: HTMLElement; search: string; update(app: RemoteApp, pinned: boolean, full: boolean): void };
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type AppsApi = {
   watchApps: (now?: boolean) => void;
   appOpenButton: () => { root: HTMLElement; button: HTMLButtonElement; set(label: string, tip: string, busy: boolean): void; };
-  appsDialog: AppWindow;
   readApps: (id: string) => Promise<void>;
   appRow: (device: { id: string; }) => (app: AppItem) => Row<AppItem>;
-  moreApps: (onClick: (button: HTMLElement) => void) => { root: HTMLDivElement; update(count: number): void; };
-  openApps: (device: RemoteDevice, trigger: HTMLElement) => void;
   appsOf: (id: string) => AppsState;
-  shownApps: (device: RemoteDevice, listed: readonly RemoteApp[]) => AppItem[];
-  renderAppsWindow: () => void;
+  /** Every application of the device that matches what was typed: the pinned ones first, then the ones used from here and the open ones. */
+  shownApps: (device: RemoteDevice, listed: readonly RemoteApp[], query: string, shellOn: boolean) => AppItem[];
   /** The line "Prioritize smoothness", for the tab of a device (with the other device's answer) and for this device. */
   smoothRow: () => { root: HTMLElement; update(options: { shown: boolean; name?: string; remote?: SmoothMirror }): void };
   /** What this device has of what it needs to share an application, once it has answered. */
@@ -67,18 +58,9 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
   const { deviceList, isOpen, host, t, setTip, persist, oneLine, bind, live } = ctx;
 
 
-  const appsWindow = document.getElementById("device-apps-window")!;
-  const appsList = document.getElementById("device-apps-list")!;
-  const appsCount = document.getElementById("device-apps-count")!;
-  const appsClose = document.getElementById("device-apps-close") as HTMLButtonElement;
-  const appsSearch = document.getElementById("device-apps-search") as HTMLInputElement;
   const appsStates = new Map<string, AppsState>();
   const readingApps = new Set<string>();
   let appTicker: number | undefined;
-  let appsDevice: string | undefined;
-  let appsSignature = "";
-  let appsRows = new Map<string, WindowRow>();
-  const appsNote = h("li", { class: "setting-note", hidden: true });
 
   function appsOf(id: string): AppsState {
     let state = appsStates.get(id);
@@ -120,12 +102,11 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     ctx.render();
   }
 
-  /** The devices whose applications the user can see now: the device is open, or the window of the list is. */
+  /** The devices whose applications the user can see now: the open ones. */
   function watchedAppDevices(): RemoteDevice[] {
     if (!ctx.overview) return [];
     const viewing = !deviceList.closest("[hidden]");
-    return ctx.overview.devices.filter(device => device.online !== false && (device.id === appsDevice
-      || (viewing && isOpen(`r:${device.id}`))));
+    return ctx.overview.devices.filter(device => device.online !== false && viewing && isOpen(`r:${device.id}`));
   }
 
   /** Starts or stops the reading of applications. It reads at once when it starts, and when `now` says so. */
@@ -450,17 +431,29 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
    * lets this one use its applications gets fixed columns (state, Quick start bolt, one main action, More), so every row lines
    * up whatever its words; any other gets the one button that opens the application there.
    */
-  function appControls(device: { id: string }, app: RemoteApp, use: boolean): Controls {
+  function appControls(device: { id: string }, app: AppItem, use: boolean): Controls {
     const state = h("span", { class: "device-state" });
     const failure = note(true);
     let latest = app;
+    // The pin keeps an application at the top of the list. It comes before the actions, which keep the end of the row.
+    const pin = iconButtonOf({ icon: "pin", label: "", class: "outlined pin-button" });
+    pin.button.addEventListener("click", () => togglePin(device.id, latest.bundleId));
+    const paintPin = (current: AppItem): void => {
+      const blocked = current.full && !current.pinned;
+      const label = fill(t(current.pinned ? "unpinApp" : "pinApp"), { app: current.name });
+      setAttribute(pin.button, "aria-pressed", String(current.pinned));
+      setAttribute(pin.button, "aria-label", label);
+      setTip(pin.root, blocked ? t("pinFull") : label);
+      if (pin.button.disabled !== blocked) pin.button.disabled = blocked;
+    };
     if (!use) {
       const open = appOpenButton();
       open.button.addEventListener("click", () => void openApp(device.id, latest));
       return {
-        nodes: [state, open.root], failure,
+        nodes: [state, pin.root, open.root], failure,
         update(current) {
           latest = current;
+          paintPin(current);
           paintApp(state, open, current, appsOf(device.id).opening.has(current.bundleId));
         },
       };
@@ -468,6 +461,16 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     const bolt = iconButtonOf({ icon: "zap", label: "", class: "outlined quick-button" });
     const word = h("span", {}, t("appUseHere"));
     const main = actionButton({ icon: "app-window", label: [word], class: "app-use" });
+    // A terminal is off while the shell of that device is off, and its tip says what turns it on.
+    const explained = withReason(main, t("appUseHere"));
+    // What to do at the other device, and the way to its screen, where the person can do it from here.
+    const shellInfo = infoTip();
+    const toScreen = textLink({ label: [h("span", {}, t("appNeedsShellGo"))], onClick: () => {
+      ctx.detailHost.querySelector<HTMLElement>('.device-pane[data-open] [data-tab="connect"]')?.click();
+      window.setTimeout(() => spotlight(...ctx.detailHost.querySelectorAll<HTMLElement>(".device-pane[data-open] [data-connect-screen]")), 340);
+    } });
+    const help = h("span", { class: "app-shell-help" }, shellInfo, toScreen);
+    setHidden(help, true);
     const more = moreMenu({
       label: "", class: "outlined", fail: error => host.fail(error), refreshIcons: () => host.refreshIcons(),
       choices: () => [
@@ -478,9 +481,10 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     main.addEventListener("click", () => void useApp(device.id, latest));
     bolt.button.addEventListener("click", () => toggleQuick(device.id, latest.bundleId));
     return {
-      nodes: [state, bolt.root, main, more.root], failure,
+      nodes: [state, pin.root, bolt.root, explained.root, more.root], failure, help,
       update(current) {
         latest = current;
+        paintPin(current);
         const progress = appsOf(device.id);
         const using = progress.using.has(current.bundleId);
         const inUse = isInUse(device.id, current.bundleId);
@@ -499,13 +503,20 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
           host.refreshIcons();
         }
         setOpening(main, using);
+        const blocked = current.needsShell && !inUse && !using;
+        const name = deviceName(device.id);
+        explained.disable(blocked ? fill(t("appNeedsShellTip"), { name }) : undefined, `${t(inUse ? "appView" : "appUseHere")} ${current.name}`);
         const marked = isQuick(device.id, current.bundleId);
-        const quickText = marked ? t("appQuickMarked") : fill(t("appQuickMark"), { app: current.name });
+        const quickText = fill(t(marked ? "appQuickMarked" : "appQuickMark"), { app: current.name });
         bolt.setLabel(quickText);
         setAttribute(bolt.button, "aria-pressed", String(marked));
         more.setLabel(fill(t("appMore"), { app: current.name }));
         const failed = progress.failed.get(current.bundleId);
-        failure.set(failed ? failureText(device.id, current, failed) : "");
+        const steps = fill(t("appNeedsShellHow"), { name });
+        setTip(shellInfo, steps);
+        setAttribute(shellInfo, "aria-label", steps);
+        setHidden(help, !blocked);
+        failure.set(blocked ? fill(t("appNeedsShell"), { name }) : failed ? failureText(device.id, current, failed) : "");
       },
     };
   }
@@ -513,40 +524,52 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
   function appRow(device: { id: string }): (app: AppItem) => Row<AppItem> {
     return app => {
       const controls = appControls(device, app, app.use);
-      const root = h("div", { class: "device-row", "data-use": app.use || undefined },
-        appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), controls.failure.root), ...controls.nodes);
-      return { root, update: current => controls.update(current) };
+      // What waits in the application there, as its icon in the Dock of that device says.
+      const waiting = countBadge("", { class: "app-waiting" });
+      const tipped = tipOf({ text: "", class: "app-waiting-tip" }, waiting);
+      setHidden(tipped, true);
+      const root = h("div", { class: "device-row app-row", "data-use": app.use || undefined },
+        appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), controls.failure.root, controls.help), tipped, ...controls.nodes);
+      return {
+        root,
+        update(current) {
+          controls.update(current);
+          const badge = current.badge ?? "";
+          if (badge) {
+            waiting.textContent = badge;
+            const words = fill(t("appWaiting"), { app: current.name, count: badge });
+            setTip(tipped, words);
+            setAttribute(tipped, "aria-label", words);
+          }
+          setHidden(tipped, badge === "");
+        },
+      };
     };
   }
 
-  /** The rows of the Applications tab: the pinned applications, then the ones used or opened last, up to the row limit. */
-  function shownApps(device: RemoteDevice, listed: readonly RemoteApp[]): AppItem[] {
+  /**
+   * The rows of the Applications tab: every application whose name has what was typed. The pinned ones come first in the
+   * order they were pinned, then the ones opened from here (newest first), then the open ones, then the rest by name.
+   */
+  function shownApps(device: RemoteDevice, listed: readonly RemoteApp[], query: string, shellOn: boolean): AppItem[] {
     const used = ctx.recentApps[device.id] ?? {};
     const byId = new Map(listed.map(app => [app.bundleId, app]));
+    const pinnedIds = new Set(device.apps.pinned);
     const pinned = device.apps.pinned.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
     const taken = new Set(pinned.map(app => app.bundleId));
-    // Opened from here comes first, newest first. The apps that the device says are open follow in its own order.
     // The id comes from the other device, so only an own key counts.
     const recent = listed.filter(app => !taken.has(app.bundleId) && Object.prototype.hasOwnProperty.call(used, app.bundleId))
       .sort((a, b) => used[b.bundleId] - used[a.bundleId]);
     for (const app of recent) taken.add(app.bundleId);
-    const open = listed.filter(app => !taken.has(app.bundleId) && app.open);
+    const byName = (a: RemoteApp, b: RemoteApp): number => a.name.localeCompare(b.name);
+    const open = listed.filter(app => !taken.has(app.bundleId) && app.open).sort(byName);
+    const rest = listed.filter(app => !taken.has(app.bundleId) && !app.open).sort(byName);
     const use = canUse(device.id);
-    return [...pinned, ...recent, ...open].slice(0, appRows).map(app => ({ ...app, id: app.bundleId, use }));
-  }
-
-  function moreApps(onClick: (button: HTMLElement) => void) {
-    const label = h("span", {});
-    const button = h("button", { type: "button", class: "device-more", "aria-haspopup": "dialog" }, label, icon("chevron-right"));
-    button.addEventListener("click", () => onClick(button));
-    const root = collapse(button).root;
-    return {
-      root,
-      update(count: number): void {
-        setText(label, fill(t("moreApps"), { count }));
-        setCollapse(root, count > 0);
-      },
-    };
+    const wanted = query.trim().toLocaleLowerCase();
+    const full = pinnedIds.size >= pinLimit;
+    return [...pinned, ...recent, ...open, ...rest]
+      .filter(app => wanted === "" || app.name.toLocaleLowerCase().includes(wanted))
+      .map(app => ({ ...app, id: app.bundleId, use, pinned: pinnedIds.has(app.bundleId), full, needsShell: use && app.terminal === true && !shellOn }));
   }
 
   /** Saves the pins at once in the view, and on disk after. A failed save shows its notice and reads the device list again. */
@@ -564,96 +587,8 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     });
   }
 
-  function windowRow(device: { id: string }, app: RemoteApp, use: boolean): WindowRow {
-    const controls = appControls(device, app, use);
-    const pinControl = iconButtonOf({ icon: "pin", label: "", class: "outlined pin-button" });
-    const pin = pinControl.button;
-    const pinTip = pinControl.root;
-    // The pin comes before the actions, so the actions keep the end of the row, as in the tab.
-    const [state, ...actions] = controls.nodes;
-    const root = h("li", { class: "apps-row", "data-use": use || undefined },
-      appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), controls.failure.root), state, pinTip, ...actions);
-    pin.addEventListener("click", () => togglePin(device.id, app.bundleId));
-    return {
-      root,
-      search: app.name.toLocaleLowerCase(),
-      update(current, pinned, full) {
-        controls.update(current);
-        const blocked = full && !pinned;
-        const label = fill(t(pinned ? "unpinApp" : "pinApp"), { app: current.name });
-        setAttribute(pin, "aria-pressed", String(pinned));
-        setAttribute(pin, "aria-label", label);
-        setTip(pinTip, blocked ? t("pinFull") : label);
-        if (pin.disabled !== blocked) pin.disabled = blocked;
-      },
-    };
-  }
-
-  /** Shows the rows that match what is typed, and says why there are none when there are none. */
-  function filterApps(name: string): void {
-    const query = appsSearch.value.trim().toLocaleLowerCase();
-    const state = appsDevice ? appsOf(appsDevice) : undefined;
-    let shown = 0;
-    for (const row of appsRows.values()) {
-      const match = query === "" || row.search.includes(query);
-      setHidden(row.root, !match);
-      if (match) shown++;
-    }
-    setText(appsCount, fill(t("appsCount"), { count: shown }));
-    let message = "";
-    if (state?.permitted === false) message = fill(t("appsNotAllowed"), { name });
-    else if (appsRows.size === 0) message = state?.error ? t(isLinkError(state.error) ? "remoteLost" : "appsUnavailable") : t("appsLoading");
-    else if (shown === 0) message = t("appsEmpty");
-    if (message) fadeText(appsNote, message);
-    setHidden(appsNote, message === "");
-  }
-
-  /** The window of every application of a device. Its rows are kept and updated in place, and rebuilt only when the list or the language changes. */
-  function renderAppsWindow(): void {
-    if (!appsDialog.isOpen() || !appsDevice || !ctx.overview) return;
-    const device = ctx.overview.devices.find(item => item.id === appsDevice);
-    if (!device) {
-      appsDialog.close(false);
-      return;
-    }
-    const state = appsOf(device.id);
-    const apps = state.apps ?? [];
-    const use = canUse(device.id);
-    const signature = JSON.stringify([host.language(), device.id, use, apps.map(app => [app.bundleId, app.name, app.version])]);
-    if (signature !== appsSignature) {
-      appsSignature = signature;
-      appsRows = new Map(apps.map(app => [app.bundleId, windowRow(device, app, use)]));
-      appsList.replaceChildren(...[...appsRows.values()].map(row => row.root), appsNote);
-      host.refreshIcons();
-    }
-    const pinned = new Set(device.apps.pinned);
-    for (const app of apps) {
-      appsRows.get(app.bundleId)?.update(app, pinned.has(app.bundleId), pinned.size >= pinLimit);
-    }
-    filterApps(device.name);
-  }
-
-  const appsDialog = mountWindow(appsWindow, appsClose, { onClose: () => {
-    appsDevice = undefined;
-    watchApps();
-  } });
-  function openApps(device: RemoteDevice, trigger: HTMLElement): void {
-    appsDevice = device.id;
-    appsSearch.value = "";
-    appsSignature = "";
-    appsDialog.open(trigger);
-    renderAppsWindow();
-    watchApps(true);
-    appsSearch.focus();
-  }
-  appsSearch.addEventListener("input", () => {
-    const device = ctx.overview?.devices.find(item => item.id === appsDevice);
-    if (device) filterApps(device.name);
-  });
-  bind(appsSearch, "appsSearch", "placeholder");
-  bind(appsSearch, "appsSearch", "aria-label");
   return {
-    watchApps, appOpenButton, appsDialog, readApps, appRow, moreApps, openApps, appsOf, shownApps, renderAppsWindow,
+    watchApps, appOpenButton, readApps, appRow, appsOf, shownApps,
     smoothRow, localMirror: () => localStatus, requestMirrorAccess,
   };
 }

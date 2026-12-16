@@ -61,6 +61,7 @@ extension HostSession {
 
     /// Size and full screen of the window, as the viewer asks.
     func control(_ message: [String: Any]) {
+        guard !inPlace else { return }
         guard let element = axWindow() else { note("Accessibility does not show the window"); return }
         if attribute(element, kAXMinimizedAttribute) as? Bool == true {
             wasMinimized = true
@@ -111,7 +112,14 @@ extension HostSession {
     func bringToFront() -> Bool {
         if inFront() { return true }
         guard nowNs() &- lastFrontFailNs > 2_000_000_000 else { return false }
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if inPlace, let appURL {
+            // Without Accessibility the system brings it to the front, as a click on its Dock icon does.
+            let opening = NSWorkspace.OpenConfiguration()
+            opening.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: opening, completionHandler: nil)
+        } else {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
         var waited = 0
         while !inFront(), waited < 150 { usleep(10_000); waited += 1 }
         if inFront() { return true }
@@ -202,6 +210,16 @@ extension HostSession {
         if type == "key", pressed { focusShown() }
         switch type {
         case "window": control(message)
+        case "shown":
+            let on = message["on"] as? Bool ?? true
+            frames.async {
+                self.shown = on
+                // The picture starts again from a whole frame.
+                if on, let last = self.last {
+                    self.needKey = true
+                    self.encode(last, at: self.lastTime, again: true)
+                }
+            }
         case "quality": frames.async { self.quality(message["level"] as? String ?? "sharp") }
         case "mouse":
             guard placed else { return }

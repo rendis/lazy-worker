@@ -293,7 +293,12 @@ export async function remoteSetToolActive(id: string, tool: ToolId, active: bool
 export async function remoteApplications(id: string): Promise<RemoteApp[]> {
   if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
   if (refusal("listApplications", undefined, previewPermissions())) throw "notPermitted";
-  return previewApps.map(({ bundleId, name, version }) => ({ bundleId, name, version, open: previewOpen.has(bundleId) }));
+  return previewApps.map(({ bundleId, name, version }) => ({
+    bundleId, name, version, open: previewOpen.has(bundleId),
+    // The sample shows one application with something waiting, as the Dock of that device would.
+    ...bundleId === "com.tinyspeck.slackmacgap" ? { badge: "3" } : {},
+    ...bundleId === "com.apple.Terminal" ? { terminal: true } : {},
+  }));
 }
 
 export async function remoteOpenApplication(bundleId: string): Promise<void> {

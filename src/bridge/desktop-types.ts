@@ -552,7 +552,8 @@ export type ActionRun = { state: ActionRunState; exitCode: number | null; second
 export type ActionDraft = { name: string; description: string; command: string; timeoutSeconds: number };
 export type RemoteTool = { id: ToolId; running: boolean };
 /** An application of another device. `bundleId` names it, and `version` is part of the name of its cached icon. */
-export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean };
+/** `badge` is what the Dock of that device shows on the application's icon (the count of what waits there), when it shows one. `terminal` marks a terminal program: using it from here needs the shell that only the person at that device turns on. */
+export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean; badge?: string; terminal?: boolean };
 /** What a device lets another one do with its applications in a window there: whether macOS can share them, and the two permissions it needs. */
 export type AppMirrorStatus = { supported: boolean; screenRecording: boolean; accessibility: boolean };
 export type AppMirrorPermission = "screenRecording" | "accessibility";

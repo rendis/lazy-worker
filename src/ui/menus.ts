@@ -106,6 +106,18 @@ export type MenuChoice = {
   done?: { glyph: string; label: string };
 };
 
+/** The choices of every More menu on the page, by its root, so the search finds what a menu holds. */
+const menuChoices = new WeakMap<Element, () => MenuChoice[]>();
+
+/** What a More menu would offer now: the icon and the words of each choice. Empty for an element that is no menu. */
+export function choicesOf(root: Element): { glyph: string; label: string }[] {
+  try {
+    return (menuChoices.get(root)?.() ?? []).map(({ glyph, label }) => ({ glyph, label }));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * The one "More" button of a row (`ellipsis`, its name as a tip) and its menu: the secondary actions of the row, so a row
  * shows its main action and this button, never a line of icons. The menu is built from `choices` each time it opens, sits
@@ -125,6 +137,7 @@ export function moreMenu(options: {
   const trigger = iconButton({ icon: options.icon ?? "ellipsis", label: options.label, class: options.class });
   const panel = h("div", { class: "menu more-menu-panel" });
   const root = h("span", { class: "more-menu" }, trigger.root, panel);
+  menuChoices.set(root, options.choices);
   let rows: { reset(): void }[] = [];
   const popover = mountPopover(trigger.button, panel, {
     onOpen: build,

@@ -13,7 +13,7 @@ export type ViewApi = {
 };
 
 export function mountDevicesView(ctx: DevicesContext): ViewApi {
-  const { words, renderFound, renderAddress, renderPairForm, renderPairWindow, windows, shells, capabilityWindow, fileGrants, explorer, searches, appsDialog, guide, addOverlay, pairOverlay, syncTicker, watchTools, watchApps, watchActions, watchSessions, watchLog, watchReach, watchShares, selfList, groupTitle, t, groupCount, groupEmpty, groupHost, devices, ensureSelected, renderAppsWindow, renderHeaderActions, host, readLocalActions, readLocalScreen, addButton } = ctx;
+  const { words, renderFound, renderAddress, renderPairForm, renderPairWindow, windows, shells, capabilityWindow, fileGrants, explorer, searches, guide, addOverlay, pairOverlay, syncTicker, watchTools, watchApps, watchActions, watchSessions, watchLog, watchReach, watchShares, selfList, groupTitle, t, groupCount, groupEmpty, groupHost, devices, ensureSelected, renderHeaderActions, host, readLocalActions, readLocalScreen, addButton } = ctx;
 
   let requested = 0;
   let shownLanguage: Language | undefined;
@@ -50,7 +50,6 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
     const cleared = [...searches].map(clear => clear()).includes(true);
     ctx.offerScreen = false;
     const wasConfirming = ctx.confirming !== undefined;
-    appsDialog.close(false);
     guide.close(false);
     addOverlay.close(false);
     pairOverlay.close(false);
@@ -94,7 +93,6 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
       })),
     ]);
     ensureSelected();
-    renderAppsWindow();
     renderHeaderActions();
     if (shownLanguage !== host.language()) {
       shownLanguage = host.language();

@@ -148,7 +148,7 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
       // The time that a shell or files end at, as a short suffix. The label and the suffix stay on one line.
       const suffix = h("span", { class: "chip-suffix" });
       const chip = h("button", {
-        type: "button", class: "permission-chip", "aria-pressed": "false", "aria-label": t(permission.label),
+        type: "button", class: "permission-chip", "data-permission": permission.id, "aria-pressed": "false", "aria-label": t(permission.label),
       }, icon(permission.icon), label, suffix);
       const wrapper = tip({}, chip);
       if (permission.id === "shell") shellChip = chip;

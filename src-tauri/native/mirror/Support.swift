@@ -1,6 +1,7 @@
 // Small helpers shared by every part of the mirror helper.
 
-import Foundation
+import AppKit
+import ApplicationServices
 
 /// Exit codes the app reads: 0 clean end, 1 error, 3 this system cannot mirror, 4 a permission is missing.
 enum Exit {
@@ -73,4 +74,29 @@ func parseSize(_ text: String) -> (Int, Int)? {
 func number(_ value: Any?, within limit: Double = 1e6) -> Double? {
     guard let number = value as? Double, number.isFinite, abs(number) <= limit else { return nil }
     return number
+}
+
+/// The label that the Dock shows on the icon of each open application (the red count of what waits there), by
+/// bundle id. It reads the Dock through Accessibility and never asks for it: without the permission there is none.
+func dockBadges() -> [String: String] {
+    guard AXIsProcessTrusted(),
+          let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+    else { return [:] }
+    let app = AXUIElementCreateApplication(dock.processIdentifier)
+    AXUIElementSetMessagingTimeout(app, 1)
+    func read(_ element: AXUIElement, _ name: String) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    var found: [String: String] = [:]
+    for list in read(app, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+        for item in read(list, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+            guard read(item, kAXSubroleAttribute) as? String == "AXApplicationDockItem",
+                  let label = read(item, "AXStatusLabel") as? String, !label.isEmpty,
+                  let url = read(item, kAXURLAttribute) as? URL, let id = Bundle(url: url)?.bundleIdentifier
+            else { continue }
+            found[id] = String(label.prefix(8))
+        }
+    }
+    return found
 }

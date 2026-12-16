@@ -1,6 +1,7 @@
 // mirror: shows one app of a Mac in a window on another Mac.
 //
 //   mirror status                              one JSON line: permissions and support, no prompt
+//   mirror badges                              one JSON line: the Dock label of each open application, by bundle id
 //   mirror request screenRecording|accessibility   asks macOS for that permission, then prints the status
 //   mirror host --bundle <id> [--size WxH]     captures the app and applies input; frames over stdin and stdout
 //   mirror view --title <text>                 shows the frames in a window; input goes out on stdout
@@ -62,13 +63,35 @@ func runHost(bundle: String, path: String?, size: (Int, Int)) {
             let opening = NSWorkspace.OpenConfiguration()
             opening.activates = false
             _ = try await NSWorkspace.shared.openApplication(at: url, configuration: opening)
+            // Only a window that the person there could see counts. An application also keeps windows that never
+            // show (an overlay as large as the display, a closed main window): such a window cannot be moved, and
+            // the picture under it would be whatever else is on that display.
             var found: SCWindow?
-            for _ in 0..<120 where found == nil {
+            for turn in 0..<120 where found == nil {
                 try await Task.sleep(nanoseconds: 250_000_000)
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-                found = content.windows
+                let own = content.windows
                     .filter { $0.owningApplication?.bundleIdentifier == bundle && $0.windowLayer == 0 && $0.frame.width > 200 && $0.frame.height > 150 }
-                    .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+                let largest: ([SCWindow]) -> SCWindow? = { $0.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height } }
+                found = largest(own.filter { $0.isOnScreen })
+                guard found == nil, let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { continue }
+                if turn == 4 {
+                    // It runs with no window on screen: bring it back from hidden, and ask it for a window as a
+                    // click on its Dock icon does.
+                    if app.isHidden { app.unhide() }
+                    opening.activates = true
+                    _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: opening)
+                    note("the application shows no window; asked it for one")
+                }
+                if turn >= 12 {
+                    // A window that is minimized or on another Space is not on screen, and Accessibility lists it.
+                    let listed = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) as? [AXUIElement] ?? []
+                    let ids = Set(listed.compactMap { element -> CGWindowID? in
+                        var id: CGWindowID = 0
+                        return axWindowID(element, &id) == .success ? id : nil
+                    })
+                    found = largest(own.filter { ids.contains($0.windowID) })
+                }
             }
             guard let window = found else { fail("\(bundle) has no window") }
             let made = HostSession(window: window, wire: wire)
@@ -76,44 +99,58 @@ func runHost(bundle: String, path: String?, size: (Int, Int)) {
             made.original = window.frame
             try await made.start(fps: 60)
 
-            // Each program gives its displays an identity of their own, so two applications shown at once are two displays.
-            let serial = (UInt32(truncatingIfNeeded: getpid()) & 0x3fff_ffff) << 1
-            var screen = VirtualScreen(width: size.0, height: size.1, serial: serial | 1)
-            guard screen != nil else { fail("no virtual display") }
-            try await Task.sleep(nanoseconds: 1_000_000_000)
-            var online: UInt32 = 0
-            CGGetOnlineDisplayList(0, nil, &online)
-            if online == 1 {
-                // A device with no screen: the first display takes the place of the main one, with the Spaces
-                // that were there, and the app gets a second one with a Space of its own.
-                made.screens.append(screen!)
-                guard let second = VirtualScreen(width: size.0, height: size.1, serial: serial + 2) else { fail("no second virtual display") }
-                screen = second
+            // An application that does not answer Accessibility cannot be moved to a display of its own. It is
+            // shown where it is, and only its own windows are captured.
+            let asked = AXUIElementCreateApplication(made.pid)
+            AXUIElementSetMessagingTimeout(asked, 3)
+            var listedWindows: AnyObject?
+            let answer = AXUIElementCopyAttributeValue(asked, kAXWindowsAttribute as CFString, &listedWindows)
+            if answer == .apiDisabled || answer == .cannotComplete || answer == .notImplemented {
+                made.inPlace = true
+                made.appURL = url
+                note("Accessibility does not answer for the application (\(answer.rawValue)); it is shown where it is")
+                onCleanup { made.letGo() }
+                try await made.captureDisplay()
+            } else {
+                // Each program gives its displays an identity of their own, so two applications shown at once are two displays.
+                let serial = (UInt32(truncatingIfNeeded: getpid()) & 0x3fff_ffff) << 1
+                var screen = VirtualScreen(width: size.0, height: size.1, serial: serial | 1)
+                guard screen != nil else { fail("no virtual display") }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
-                note("no screen here, a desk display was made")
-            }
-            made.screens.append(screen!)
-            try await Task.sleep(nanoseconds: 500_000_000)
-            let area = screen!.bounds
-            made.ownScreen = area
-            // The window fills its own screen, under that screen's menu bar.
-            made.inputQueue.sync { made.leaveFullScreen() }
-            // When the mirror ends, held keys are let go and the window goes back where the person there had it.
-            // The keys come up at once, whatever the input queue waits for; the window has a second to go back.
-            onCleanup {
-                made.letGo()
-                let done = DispatchSemaphore(value: 0)
-                made.inputQueue.async {
-                    made.restore()
-                    done.signal()
+                var online: UInt32 = 0
+                CGGetOnlineDisplayList(0, nil, &online)
+                if online == 1 {
+                    // A device with no screen: the first display takes the place of the main one, with the Spaces
+                    // that were there, and the app gets a second one with a Space of its own.
+                    made.screens.append(screen!)
+                    guard let second = VirtualScreen(width: size.0, height: size.1, serial: serial + 2) else { fail("no second virtual display") }
+                    screen = second
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    note("no screen here, a desk display was made")
                 }
-                _ = done.wait(timeout: .now() + 1)
+                made.screens.append(screen!)
+                try await Task.sleep(nanoseconds: 500_000_000)
+                let area = screen!.bounds
+                made.ownScreen = area
+                // The window fills its own screen, under that screen's menu bar.
+                made.inputQueue.sync { made.leaveFullScreen() }
+                // When the mirror ends, held keys are let go and the window goes back where the person there had it.
+                // The keys come up at once, whatever the input queue waits for; the window has a second to go back.
+                onCleanup {
+                    made.letGo()
+                    let done = DispatchSemaphore(value: 0)
+                    made.inputQueue.async {
+                        made.restore()
+                        done.signal()
+                    }
+                    _ = done.wait(timeout: .now() + 1)
+                }
+                made.inputQueue.async {
+                    made.control(["x": Double(area.minX), "y": Double(area.minY) + 30, "w": Double(area.width), "h": Double(area.height) - 30])
+                }
+                try await Task.sleep(nanoseconds: 2_500_000_000)
+                try await made.captureDisplay()
             }
-            made.inputQueue.async {
-                made.control(["x": Double(area.minX), "y": Double(area.minY) + 30, "w": Double(area.width), "h": Double(area.height) - 30])
-            }
-            try await Task.sleep(nanoseconds: 2_500_000_000)
-            try await made.captureDisplay()
 
             wire.onFrame { kind, body in
                 switch kind {
@@ -148,13 +185,16 @@ func runView(title: String?, waiting: String?, spanish: Bool) {
 
 func usage() -> Never {
     fail("""
-    usage: mirror status | mirror request screenRecording|accessibility | mirror host --bundle <bundle id> [--path <absolute path>] [--size WxH] | mirror view [--title <text>] [--waiting <text>] [--language en|es]
+    usage: mirror status | mirror badges | mirror request screenRecording|accessibility | mirror host --bundle <bundle id> [--path <absolute path>] [--size WxH] | mirror view [--title <text>] [--waiting <text>] [--language en|es]
     """, code: 2)
 }
 
 switch CommandLine.arguments.dropFirst().first {
 case "status":
     printStatus()
+case "badges":
+    let json = try! JSONSerialization.data(withJSONObject: dockBadges(), options: [.sortedKeys])
+    FileHandle.standardOutput.write(json + Data("\n".utf8))
 case "request":
     guard CommandLine.arguments.count == 3 else { usage() }
     request(CommandLine.arguments[2])

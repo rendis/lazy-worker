@@ -342,7 +342,7 @@ mod tests {
     fn this_mac_lists_its_applications_reads_the_open_state_and_draws_an_icon() {
         let apps = scan();
         let running = running();
-        let listed = super::super::list().expect("the list");
+        let listed = super::super::list(&Default::default(), |_| false).expect("the list");
         println!("installed applications: {}", apps.len());
         println!("listed applications: {}", listed.len());
         println!("open applications with a Dock icon: {}", running.len());

@@ -3,7 +3,7 @@
 
 import Foundation
 
-enum Kind: UInt8 { case format = 1, frame = 2, geometry = 3, info = 4, pulse = 5, moved = 6, front = 7, level = 8, input = 10 }
+enum Kind: UInt8 { case format = 1, frame = 2, geometry = 3, info = 4, pulse = 5, moved = 6, front = 7, level = 8, badge = 9, input = 10 }
 
 /// The most one frame may carry. A picture of a whole display is far below it.
 let maxFrame = 8 << 20

@@ -126,11 +126,32 @@ pub trait AppMirror: Send + Sync {
     fn show(&self, title: &str, words: MirrorWords) -> Result<MirrorSession, Code>;
     /// Whether the application is a terminal: using it is running commands as the person there, which is the shell.
     fn runs_commands(&self, bundle_id: &str) -> bool;
+    /// What the system shows on the icon of each open application (the count of what waits there), by bundle id.
+    /// It never asks for a permission: without one there is none.
+    fn badges(&self) -> std::collections::HashMap<String, String>;
+}
+
+/// The most characters of a badge that are kept.
+pub const MAX_BADGE: usize = 8;
+
+/// A badge as it is shown: at most `MAX_BADGE` characters, none of them a control character.
+pub fn clean_badge(text: &str) -> Option<String> {
+    let kept: String = text.chars().filter(|character| !character.is_control()).take(MAX_BADGE).collect();
+    let kept = kept.trim();
+    (!kept.is_empty()).then(|| kept.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_badge_is_short_text_without_control_characters() {
+        assert_eq!(clean_badge("3").as_deref(), Some("3"));
+        assert_eq!(clean_badge(" 12\n").as_deref(), Some("12"));
+        assert_eq!(clean_badge("1234567890").as_deref(), Some("12345678"));
+        assert_eq!(clean_badge("\u{7}\n"), None);
+    }
 
     #[test]
     fn a_bundle_id_is_one_plain_word() {

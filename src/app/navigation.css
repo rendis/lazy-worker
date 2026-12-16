@@ -12,9 +12,9 @@
 #jump-results { overflow-y: auto; }
 #jump-results [role="option"] {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 1px 12px;
   min-height: 39px;
   padding: 7px 10px;
   border-radius: var(--radius-m);
@@ -25,5 +25,8 @@
 #jump-results .lucide { color: var(--secondary); width: 16px; height: 16px; }
 #jump-results span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 #jump-results small, #jump-status { color: var(--secondary); font-size: var(--text-s); }
+/* Where a result is goes under its name, so neither is cut. */
+#jump-results small { grid-column: 2; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#jump-results [role="option"] > :first-child { grid-row: 1 / span 2; }
 #jump-status { min-height: 18px; margin: 0; }
 #jump-status:empty { display: none; }

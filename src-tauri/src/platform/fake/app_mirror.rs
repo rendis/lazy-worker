@@ -139,4 +139,8 @@ impl platform::AppMirror for AppMirror {
     fn runs_commands(&self, bundle_id: &str) -> bool {
         bundle_id == TERMINAL
     }
+
+    fn badges(&self) -> std::collections::HashMap<String, String> {
+        Default::default()
+    }
 }

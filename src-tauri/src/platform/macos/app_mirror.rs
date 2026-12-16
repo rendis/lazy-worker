@@ -150,6 +150,24 @@ impl AppMirror for Helper {
     fn runs_commands(&self, bundle_id: &str) -> bool {
         TERMINALS.iter().any(|terminal| terminal.eq_ignore_ascii_case(bundle_id))
     }
+
+    fn badges(&self) -> std::collections::HashMap<String, String> {
+        let Ok(program) = program() else { return Default::default() };
+        // The helper reads the labels of the Dock through Accessibility, which the app has or not; it never asks.
+        let read: std::collections::HashMap<String, String> = crate::spawn::command(program)
+            .arg("badges")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+            .unwrap_or_default();
+        read.into_iter()
+            .filter(|(id, _)| valid_bundle_id(id))
+            .filter_map(|(id, label)| crate::platform::app_mirror::clean_badge(&label).map(|label| (id, label)))
+            .collect()
+    }
 }
 
 #[cfg(test)]

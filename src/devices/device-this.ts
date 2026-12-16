@@ -134,7 +134,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
 
     const actionsSummary = h("span", { class: "section-summary" });
     const actionSearch = searchField("searchActions", () => ctx.render());
-    const addAction = iconButton(t("addAction"), "plus", "outlined");
+    const addAction = iconButton(t("addAction"), "plus", "outlined add-action");
     addAction.button.setAttribute("aria-haspopup", "dialog");
     addAction.button.addEventListener("click", () => windows.openForm(undefined, addAction.button));
     const actionRows = h("div", { class: "device-rows" });

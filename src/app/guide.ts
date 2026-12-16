@@ -93,6 +93,14 @@ const steps: Record<string, GuideStep[]> = {
   ],
 };
 
+/** What each tool can do, for the search: the words of the guide and the view they lead to. */
+export function guidePlaces(translate: (message: Message) => string) {
+  return entries().flatMap(entry => entry.can.map(item => ({
+    view: tools.find(tool => tool.id === entry.id)?.view ?? entry.id, glyph: item.icon,
+    name: translate(item.title), about: translate(item.text), location: translate(entry.title),
+  })));
+}
+
 /** What the guide shows: every tool of the registry, then Devices, which is not a tool. */
 function entries(): Entry[] {
   const fromTools: Entry[] = tools.map(tool => ({

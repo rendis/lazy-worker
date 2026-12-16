@@ -37,7 +37,8 @@ export type Host = {
 };
 export type Row<T> = { root: HTMLElement; update(item: T): void; /** Takes away what the row put outside its own element, when the row goes. */ dispose?(): void };
 /** An application row. `use` says that the device lets this one show its applications in a window here, so the row has more columns. */
-export type AppItem = RemoteApp & { id: string; use: boolean };
+/** A row of the Applications tab: whether the device lets this one use it here, whether it is pinned, and whether no more can be. */
+export type AppItem = RemoteApp & { id: string; use: boolean; pinned: boolean; full: boolean; needsShell: boolean };
 export type WarningItem = Omit<KeysWarning, "id"> & { id: string };
 /** What the last read of a device found. The session is read less often than the tools, because it rarely changes. */
 export type LiveDevice = {
