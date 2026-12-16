@@ -1,8 +1,8 @@
-import { builtInClient, type LostLaunch, type ProviderServerState, type ProxyApp, type SharedProviderServer } from "../bridge/desktop";
+import { builtInClient, type LostLaunch, type ProviderServerState, type ProxyApp, type SharedProviderServer } from "../bridge/desktop-types";
 import type { Message } from "../i18n/messages";
-import { reasonWords } from "./proxy-model";
+import { reasonWords } from "./proxy-route-keys";
 import type { ProxyContext } from "./proxy-context";
-import { bridgedOf, deviceName, hubOf, hubPlace, onlineOf, sharedOf, tlsKeyOf, tlsView } from "./proxy-devices";
+import { bridgedOf, deviceName, hubOf, hubPlace, onlineOf, sharedOf, tlsKeyOf, tlsView } from "./proxy-lookups";
 
 // What a client tool may do now and why not: whether it is installed, whether its route can open, and the words its
 // card and its window show for it. Nothing here changes the page.
