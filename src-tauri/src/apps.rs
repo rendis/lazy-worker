@@ -86,6 +86,11 @@ fn find(bundle_id: &str) -> Result<App, &'static str> {
         .ok_or("appNotFound")
 }
 
+/// Where the scan found the application, for a program of this device that opens that copy. It never leaves here.
+pub fn path_of(bundle_id: &str) -> Option<PathBuf> {
+    find(bundle_id).ok().map(|app| app.path)
+}
+
 /// Every installed application, with whether it is open now. It reads the disk and the system,
 /// so call it off the main thread.
 pub fn list() -> Result<Vec<Listed>, &'static str> {

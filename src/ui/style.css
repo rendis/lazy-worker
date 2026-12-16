@@ -1814,6 +1814,11 @@ main > [data-module-view="meetings"][data-view-wide] {
 @keyframes countdown { to { transform: scaleX(0); } }
 /* One turn for every spinner and one pulse for every wait. `--pulse-dim` is the faintest point of a pulse. */
 @keyframes spin { to { rotate: 360deg; } }
+/* A button that opens something (`whileOpening`): a ring turns in the place of its icon until the window is there. */
+.busy-ring { flex: none; width: 15px; height: 15px; box-sizing: border-box; border: 1.75px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin .8s linear infinite, busy-in var(--motion-fade-in) ease-out; }
+[data-opening] { pointer-events: none; }
+[data-opening] > .lucide, [data-opening] > [data-lucide], [data-opening] > .play-icons { display: none; }
+@keyframes busy-in { from { opacity: 0; } }
 @keyframes pulse { 50% { opacity: var(--pulse-dim, .4); } }
 
 /* The first-run setup covers the panel. The canvas stays visible, so the theme crossfades under it. */

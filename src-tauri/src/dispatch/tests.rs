@@ -184,6 +184,8 @@ fn capability_requests() -> Vec<(Value, Capability)> {
         (json!({"command": "mailboxPoll"}), Capability::Mailbox),
         (json!({"command": "listMeetings", "args": {"filter": {}}}), Capability::Meetings),
         (json!({"command": "getScreenSharing"}), Capability::Screen),
+        (json!({"command": "getAppMirrorStatus"}), Capability::UseApplications),
+        (json!({"command": "getSmoothMirror"}), Capability::UseApplications),
     ]
 }
 
@@ -201,7 +203,9 @@ fn every_registered_capability_is_needed_by_a_request_and_each_level_authorizes_
         assert_eq!(parsed.access(&preferences), Access::Capability(capability), "{value}");
         assert_eq!(authorize(origin(Level::Full), &parsed, &preferences), Ok(()), "{value}");
         assert_eq!(authorize(origin(Level::custom([capability])), &parsed, &preferences), Ok(()), "{value}");
-        let others = Level::custom(Capability::ALL.into_iter().filter(|other| *other != capability));
+        // Every other capability, without the one that brings this one along (using an application lists them).
+        let brings = |other: Capability| capability == Capability::Applications && other == Capability::UseApplications;
+        let others = Level::custom(Capability::ALL.into_iter().filter(|other| *other != capability && !brings(*other)));
         assert_eq!(authorize(origin(others), &parsed, &preferences), Err("notPermitted"), "{value}");
         let paired = authorize(origin(Level::Paired), &parsed, &preferences);
         assert_eq!(paired.is_ok(), capability == Capability::Mailbox, "{value}");
@@ -566,6 +570,13 @@ fn every_device_management_request_is_local_only() {
         json!({"command": "enableScreenSharing"}),
         json!({"command": "openScreenSharingSettings"}),
         json!({"command": "openScreen", "args": {"id": id}}),
+        json!({"command": "requestAppMirrorAccess", "args": {"permission": "screenRecording"}}),
+        json!({"command": "useApplication", "args": {"id": id, "bundleId": "com.apple.TextEdit"}}),
+        json!({"command": "getAppMirrors"}),
+        json!({"command": "endAppMirror", "args": {"id": id, "bundleId": "com.apple.TextEdit"}}),
+        json!({"command": "getAppMirrorQuickStart"}),
+        json!({"command": "setAppMirrorQuickStart", "args": {"id": id, "bundleId": "com.apple.TextEdit", "on": true}}),
+        json!({"command": "setSmoothMirror", "args": {"on": true}}),
     ] {
         let parsed = request(value);
         for origin in [NONE, CONTROL, ACTIONS, Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None })] {
@@ -1256,6 +1267,69 @@ fn screen_sharing_is_read_with_the_screen_permission_and_turned_on_only_at_the_d
     assert_eq!(plan(&Route::Local, &open), Plan::Here);
     let enable = request(json!({"command": "enableScreenSharing"}));
     assert_eq!(plan(&Route::Device(id.to_owned()), &enable), Plan::Forward(id.to_owned()));
+}
+
+#[test]
+fn using_an_application_is_read_with_its_capability_and_opened_only_at_the_main_window() {
+    let preferences = Preferences::default();
+    let id = "0123456789abcdef0123456789abcdef";
+    let read = request(json!({"command": "getAppMirrorStatus"}));
+    let use_applications = Origin::Remote(Permissions { granted: Granted::of(&[Capability::UseApplications]), screen: false, files: None, peer: None });
+    assert_eq!(read.access(&preferences), Access::Capability(Capability::UseApplications));
+    assert_eq!(allowed(use_applications, &read, &preferences), Ok(()));
+    // Opening applications is another capability, and Control alone shows nothing.
+    assert_eq!(allowed(Origin::Remote(Permissions { granted: Granted::of(&[Capability::Applications]), screen: false, files: None, peer: None }), &read, &preferences), Err("notPermitted"));
+    assert_eq!(allowed(CONTROL, &read, &preferences), Err("notPermitted"));
+    assert_eq!(allowed(NONE, &read, &preferences), Err("notPermitted"));
+    assert!(read.is_read() && read.may_be_called_remotely() && !read.runs_on_viewer());
+    assert_eq!(plan(&Route::Device(id.to_owned()), &read), Plan::Forward(id.to_owned()));
+    // Asking macOS for a permission is the person at that device.
+    let ask = request(json!({"command": "requestAppMirrorAccess", "args": {"permission": "accessibility"}}));
+    assert!(!ask.is_read() && !ask.may_be_called_remotely() && !ask.runs_on_viewer());
+    assert_eq!(plan(&Route::Device(id.to_owned()), &ask), Plan::Forward(id.to_owned()));
+    assert_eq!(plan(&Route::Local, &ask), Plan::Here);
+    assert!(serde_json::from_value::<Request>(json!({"command": "requestAppMirrorAccess", "args": {"permission": "camera"}})).is_err());
+    // Showing, listing and ending a window is the main window of the device that controls, never a window of another.
+    for value in [
+        json!({"command": "useApplication", "args": {"id": id, "bundleId": "com.apple.TextEdit"}}),
+        json!({"command": "getAppMirrors"}),
+        json!({"command": "endAppMirror", "args": {"id": id, "bundleId": "com.apple.TextEdit"}}),
+    ] {
+        let parsed = request(value.clone());
+        assert!(!parsed.may_be_called_remotely() && !parsed.runs_on_viewer(), "{value}");
+        assert_eq!(plan(&Route::Device(id.to_owned()), &parsed), Plan::Refuse, "{value}");
+        assert_eq!(plan(&Route::Local, &parsed), Plan::Here, "{value}");
+        assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+    }
+    assert!(request(json!({"command": "getAppMirrors"})).is_read() && !request(json!({"command": "useApplication", "args": {"id": id, "bundleId": "a"}})).is_read());
+}
+
+#[test]
+fn quick_start_of_applications_and_smoothness_are_the_choice_of_the_person_at_the_device() {
+    let preferences = Preferences::default();
+    let id = "0123456789abcdef0123456789abcdef";
+    // The marks are read and set at the main window only, never by a device and never from another device's window.
+    for value in [
+        json!({"command": "getAppMirrorQuickStart"}),
+        json!({"command": "setAppMirrorQuickStart", "args": {"id": id, "bundleId": "com.apple.TextEdit", "on": false}}),
+    ] {
+        let parsed = request(value.clone());
+        assert!(!parsed.may_be_called_remotely() && !parsed.runs_on_viewer(), "{value}");
+        assert_eq!(plan(&Route::Device(id.to_owned()), &parsed), Plan::Refuse, "{value}");
+        assert_eq!(plan(&Route::Local, &parsed), Plan::Here, "{value}");
+    }
+    assert!(request(json!({"command": "getAppMirrorQuickStart"})).is_read());
+    assert!(!request(json!({"command": "setAppMirrorQuickStart", "args": {"id": id, "bundleId": "a", "on": true}})).is_read());
+    // Smoothness is read by a device with Use applications, and set by the person here alone, whatever it holds.
+    let read = request(json!({"command": "getSmoothMirror"}));
+    let set = request(json!({"command": "setSmoothMirror", "args": {"on": true}}));
+    assert!(read.is_read() && read.may_be_called_remotely() && !read.runs_on_viewer());
+    assert!(!set.is_read() && !set.may_be_called_remotely() && !set.runs_on_viewer());
+    let full = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: false, files: None, peer: None });
+    assert_eq!(allowed(full, &read, &preferences), Ok(()));
+    assert_eq!(allowed(full, &set, &preferences), Err("localOnly"));
+    assert_eq!(allowed(Origin::Local, &set, &preferences), Ok(()));
+    assert!(serde_json::from_value::<Request>(json!({"command": "setSmoothMirror", "args": {"on": "yes"}})).is_err());
 }
 
 #[test]

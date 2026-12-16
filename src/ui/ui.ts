@@ -57,6 +57,54 @@ export function actionButton(options: {
   return button;
 }
 
+/** How long a button keeps saying that it opens after the app took the request: the system shows the window a moment later. */
+const OPENING_HOLD = 2500;
+
+/**
+ * Marks a button as opening, or takes the mark away, for a view that draws from its state: the ring sits after the
+ * icon, which hides, so the icon stays the first child. `whileOpening` does this around a call.
+ */
+export function setOpening(button: HTMLElement, opening: boolean): void {
+  if (button.hasAttribute("data-opening") === opening) return;
+  button.toggleAttribute("data-opening", opening);
+  if (!opening) {
+    button.removeAttribute("aria-busy");
+    button.querySelector(":scope > .busy-ring")?.remove();
+    return;
+  }
+  button.setAttribute("aria-busy", "true");
+  const ring = h("span", { class: "busy-ring", "aria-hidden": "true" });
+  const first = button.firstElementChild;
+  if (first) first.after(ring); else button.prepend(ring);
+}
+
+/**
+ * Shows that a button opens something that takes a moment (a screen, a terminal, a window of another device): a ring
+ * turns in the place of its icon, its word says so, and a second press does nothing. It ends when `run` fails, or
+ * `OPENING_HOLD` after it succeeds, because the window that opens comes from the system a moment later.
+ */
+export async function whileOpening<T>(buttons: { button: HTMLButtonElement; word?: HTMLElement; opening?: string }[], run: () => Promise<T>): Promise<T | undefined> {
+  if (buttons.some(({ button }) => button.hasAttribute("data-opening"))) return undefined;
+  const restore = buttons.map(({ button, word, opening }) => {
+    const before = word?.textContent ?? "";
+    setOpening(button, true);
+    if (word && opening) word.textContent = opening;
+    return () => {
+      setOpening(button, false);
+      if (word && opening && word.textContent === opening) word.textContent = before;
+    };
+  });
+  const end = () => restore.forEach(put => put());
+  try {
+    const result = await run();
+    window.setTimeout(end, OPENING_HOLD);
+    return result;
+  } catch (error) {
+    end();
+    throw error;
+  }
+}
+
 /** Changes the tone of an `actionButton` that is on the page: the forward action of a flow is primary only while nothing blocks it. */
 export function setTone(button: HTMLElement, tone: "primary" | "secondary"): void {
   button.classList.toggle("outline", tone !== "primary");

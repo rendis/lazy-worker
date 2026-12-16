@@ -25,6 +25,8 @@ export type ProxyState = {
   modalTrigger: HTMLElement | undefined;
   editingApp: string | undefined;
   launchedApp: string | undefined;
+  /** The app whose Open was pressed and has not opened yet. */
+  openingApp: string | undefined;
   /** The client whose route list shows in the route window. One at a time. */
   pickerApp: string | undefined;
   /** The line each client's route runs, as the app built it, for the route it was asked for. */
@@ -114,6 +116,7 @@ export function createState(): ProxyState {
     modalTrigger: undefined,
     editingApp: undefined,
     launchedApp: undefined,
+    openingApp: undefined,
     pickerApp: undefined,
     commandLines: new Map(),
     copies: [],

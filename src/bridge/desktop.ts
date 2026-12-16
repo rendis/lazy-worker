@@ -6,7 +6,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type Language } from "../i18n/messages";
 import {
-  type ActionDraft, type ActionRun, type ActionSchedule, type ActivityAccessibility, type ActivityAwake, type AppNotification,
+  type ActionDraft, type ActionRun, type AppMirror, type AppMirrorPermission, type AppMirrorStatus, type SmoothMirror, type ActionSchedule, type ActivityAccessibility, type ActivityAwake, type AppNotification,
   type CaffeinateSettings, type CommandLine, type CopiedLine, type DevicesOverview, type DiscoveredDevice, type HubShare,
   type HubShareList, type LidMode, type LidStatus, type LinkStreams, type LostLaunch, type MailboxConversation, type MailboxParty, type MailboxPasted, type UpdateChannel,
   type MailboxSummary, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFilter, type MeetingFolder,
@@ -105,6 +105,64 @@ export const desktop = {
   async remoteOpenApplication(id: string, bundleId: string): Promise<void> {
     if (native) return call("remoteCall", { id, request: { command: "openApplication", args: { bundleId } } });
     return preview.devices.remoteOpenApplication(bundleId);
+  },
+  /** What this device needs to share an application, and has. */
+  async getAppMirrorStatus(): Promise<AppMirrorStatus> {
+    if (native) return call("getAppMirrorStatus");
+    return preview.devices.getAppMirrorStatus();
+  },
+  /** The same for another device. It needs the Use applications capability there. */
+  async remoteAppMirrorStatus(id: string): Promise<AppMirrorStatus> {
+    if (native) return call("remoteCall", { id, request: { command: "getAppMirrorStatus" } });
+    return preview.devices.remoteAppMirrorStatus(id);
+  },
+  /** Asks macOS for one permission of this device. Only the person at this device does it. */
+  async requestAppMirrorAccess(permission: AppMirrorPermission): Promise<AppMirrorStatus> {
+    if (native) return call("requestAppMirrorAccess", { permission });
+    return preview.devices.requestAppMirrorAccess(permission);
+  },
+  /** Shows an application of a controlled device in a window here, or brings its window to the front. */
+  async useApplication(id: string, bundleId: string): Promise<void> {
+    if (native) return call("useApplication", { id, bundleId });
+    return preview.devices.useApplication(id, bundleId);
+  },
+  /** The applications shown in a window here now. */
+  async getAppMirrors(): Promise<AppMirror[]> {
+    if (native) return call("getAppMirrors");
+    return preview.devices.getAppMirrors();
+  },
+  /** Calls `refresh` when the applications shown here change. */
+  async onAppMirrorsChanged(refresh: () => void): Promise<void> {
+    if (native) await listen("app-mirrors-changed", refresh);
+    else preview.devices.onAppMirrorsChanged(refresh);
+  },
+  /** Closes the window of an application shown here. */
+  async endAppMirror(id: string, bundleId: string): Promise<void> {
+    if (native) return call("endAppMirror", { id, bundleId });
+    return preview.devices.endAppMirror(id, bundleId);
+  },
+  /** The applications that Quick start shows here. */
+  async getAppMirrorQuickStart(): Promise<AppMirror[]> {
+    if (native) return call("getAppMirrorQuickStart");
+    return preview.devices.getAppMirrorQuickStart();
+  },
+  async setAppMirrorQuickStart(id: string, bundleId: string, on: boolean): Promise<void> {
+    if (native) return call("setAppMirrorQuickStart", { id, bundleId, on });
+    return preview.devices.setAppMirrorQuickStart(id, bundleId, on);
+  },
+  /** Whether this device prioritizes smoothness, and whether its one-time administrator step is done. */
+  async getSmoothMirror(): Promise<SmoothMirror> {
+    if (native) return call("getSmoothMirror");
+    return preview.devices.getSmoothMirror();
+  },
+  async remoteSmoothMirror(id: string): Promise<SmoothMirror> {
+    if (native) return call("remoteCall", { id, request: { command: "getSmoothMirror" } });
+    return preview.devices.remoteSmoothMirror(id);
+  },
+  /** Turns it on or off at this device. The first time on, macOS asks for an administrator password. */
+  async setSmoothMirror(on: boolean): Promise<SmoothMirror> {
+    if (native) return call("setSmoothMirror", { on });
+    return preview.devices.setSmoothMirror(on);
   },
   /** The address of the cached icon of an application of another device, or `null` when it has none. */
   async remoteAppIcon(id: string, bundleId: string, version: string): Promise<string | null> {

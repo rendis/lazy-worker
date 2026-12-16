@@ -135,7 +135,7 @@ impl Bridge {
         match service {
             Service::PassThrough => self.pass_through,
             Service::Provider(id) => self.on().any(|server| server.id == *id),
-            Service::Screen | Service::Bridged { .. } => false,
+            Service::Screen | Service::UseApplication | Service::Bridged { .. } => false,
         }
     }
 

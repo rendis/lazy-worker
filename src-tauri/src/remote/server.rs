@@ -53,6 +53,9 @@ pub const MAX_STREAMS_PER_PEER: usize = 64;
 const MAX_TERMINALS_PER_DEVICE: usize = 8;
 /// Open screen links that one paired device may have: its one link, and a new one that replaces it.
 const MAX_SCREENS_PER_PEER: usize = 2;
+/// Open links to applications that one paired device may have: its one link, and a new one that replaces it. It
+/// also bounds the applications it shows at once (`super::mirror::Served`), because each one is a program here.
+pub const MAX_MIRRORS_PER_PEER: usize = 4;
 /// For every write to a stream. An answer that streams waits on the client of the other device.
 const STREAM_WRITE: Duration = Duration::from_secs(60);
 /// Pairing connections at once. The pairing session takes one slot too.
@@ -127,6 +130,12 @@ pub trait Handler: Send + Sync + 'static {
     /// default refuses.
     fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
         Err("screenOff")
+    }
+
+    /// Readies a stream of a peer that uses one application of this device (`super::mirror`): it reads its
+    /// request line, and shares the application. The default refuses.
+    fn mirror_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+        Err("appMirrorUnsupported")
     }
 
     /// Whether the kernel confirms what the process at the other end of the socket (`caller`)
@@ -247,6 +256,8 @@ enum Use {
     Stream,
     /// A screen link, which losing Screen ends on its own.
     Screen,
+    /// A link to the applications of this device, which losing Use applications ends on its own.
+    Mirror,
     /// A terminal shell of this app on a device that it controls, named by that device.
     Terminal,
 }
@@ -397,6 +408,11 @@ impl Server {
     /// Ends the screen links of one peer, when it loses Screen.
     pub fn close_screens(&self, id: &str) {
         self.close_kind(id, Use::Screen);
+    }
+
+    /// Ends the application links of one peer, when it loses Use applications.
+    pub fn close_mirrors(&self, id: &str) {
+        self.close_kind(id, Use::Mirror);
     }
 
     /// Ends the links of one peer to the services here and of its hub, when it loses a capability
@@ -582,6 +598,7 @@ fn serve_stream(
     let (used, refused) = match name {
         Some(StreamName::Link(Service::PassThrough)) => ("passThroughStream", "passThroughStreamRefused"),
         Some(StreamName::Link(Service::Screen)) => ("screenStream", "screenStreamRefused"),
+        Some(StreamName::Link(Service::UseApplication)) => ("appMirrorStream", "appMirrorStreamRefused"),
         Some(StreamName::HubLink(_)) => ("", "hubChannelRefused"),
         _ => ("providerStream", "providerStreamRefused"),
     };
@@ -614,7 +631,11 @@ fn serve_stream(
         return refuse(&mut writer, code);
     }
     let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "remoteUnavailable") };
-    let (max, kind) = if linked == Service::Screen { (MAX_SCREENS_PER_PEER, Use::Screen) } else { (MAX_STREAMS_PER_PEER, Use::Stream) };
+    let (max, kind) = match linked {
+        Service::Screen => (MAX_SCREENS_PER_PEER, Use::Screen),
+        Service::UseApplication => (MAX_MIRRORS_PER_PEER, Use::Mirror),
+        _ => (MAX_STREAMS_PER_PEER, Use::Stream),
+    };
     if register(shared, slot, id, max, listed, kind).is_err() {
         return refuse(&mut writer, "busy");
     }
@@ -658,10 +679,17 @@ fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service, hub:
         Service::Provider(_) => Capability::Providers,
         Service::Screen if peer.permissions.allows(Capability::Screen) => return Ok(()),
         Service::Screen => return Err("screenNotAllowed"),
+        Service::UseApplication => Capability::UseApplications,
         // A bridged service reaches a device only on the link of its hub, which Hub covers above.
         Service::Bridged { .. } => return Err("notPermitted"),
     };
-    if peer.permissions.allows(capability) { Ok(()) } else { Err("notPermitted") }
+    if peer.permissions.allows(capability) {
+        Ok(())
+    } else if capability == Capability::UseApplications {
+        Err("useApplicationsNotAllowed")
+    } else {
+        Err("notPermitted")
+    }
 }
 
 /// Refuses a link or a stream: its error line, and a security event with the server id only.
@@ -678,7 +706,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
     use super::stream::Service;
     let server = match service {
         Service::Provider(server) => server.as_str(),
-        Service::PassThrough | Service::Screen | Service::Bridged { .. } => "",
+        Service::PassThrough | Service::Screen | Service::UseApplication | Service::Bridged { .. } => "",
     };
     if let Err(code) = granted_for(shared, id, service, false) {
         return refuse_stream(shared, &mut stream, id, refused, server, code);
@@ -687,6 +715,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
         Service::Provider(server) => shared.handler.provider_stream(id, server),
         Service::PassThrough => shared.handler.pass_through_stream(id),
         Service::Screen => shared.handler.screen_stream(id),
+        Service::UseApplication => shared.handler.mirror_stream(id),
         // A bridged service is a name of a hub link only, which `StreamName::parse` keeps.
         Service::Bridged { .. } => Err("streamInvalid"),
     };

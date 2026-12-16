@@ -78,6 +78,9 @@ export function signMeetingHelpers(app, identity = "-") {
   const suffix = helperSuffix(app, identity);
   const activity = suffix === ".preview" ? "activity-helper.preview" : "activity-helper";
   sign(path.join(app, "Contents/MacOS/activity-helper"), identity, ["-i", activity]);
+  // The mirror helper holds no entitlement: Screen Recording and Accessibility are permissions the person gives, and
+  // macOS asks for them in the name of the app that started it.
+  sign(path.join(app, "Contents/MacOS/app-mirror-helper"), identity, ["-i", "app-mirror-helper"]);
   // macOS binds the data folder of a sandboxed helper to the signature of the copy that made it, and asks the person
   // ("differs from previously opened versions") when another copy of that identifier opens it. A copy that is not the
   // release (an ad-hoc signature, or Lazy Worker Dev with the release's certificate) signs with `.dev`, as its Keychain

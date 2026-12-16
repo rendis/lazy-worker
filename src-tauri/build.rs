@@ -13,6 +13,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/capture/Screen.swift");
     println!("cargo:rerun-if-changed=native/capture/Classify.swift");
     println!("cargo:rerun-if-changed=native/capture/Info.plist");
+    println!("cargo:rerun-if-changed=native/mirror");
     for path in [
         "src/platform/macos/transcriber/helper/src",
         "src/platform/macos/transcriber/helper/Cargo.toml",
@@ -93,6 +94,37 @@ fn main() {
             .status()
             .expect("Could not run swiftc");
         assert!(status.success(), "Could not compile the macOS meeting capture helper");
+
+        // The mirror helper shares one application and shows one that another device shares. It keeps the 12.0 target of the
+        // app and guards what needs a later system at run time. Its header declares the display it gives the application.
+        let status = Command::new("xcrun")
+            .args(["swiftc", "-O", "-target", &deployment_target])
+            .arg("-module-cache-path")
+            .arg(PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output not set")).join("swift-module-cache"))
+            .args([
+                "-import-objc-header",
+                "native/mirror/VirtualDisplay.h",
+                "native/mirror/main.swift",
+                "native/mirror/Support.swift",
+                "native/mirror/Wire.swift",
+                "native/mirror/VirtualScreen.swift",
+                "native/mirror/Host.swift",
+                "native/mirror/Input.swift",
+                "native/mirror/View.swift",
+                "-Xlinker",
+                "-sectcreate",
+                "-Xlinker",
+                "__TEXT",
+                "-Xlinker",
+                "__info_plist",
+                "-Xlinker",
+                "native/mirror/Info.plist",
+                "-o",
+            ])
+            .arg(binaries.join(format!("app-mirror-helper-{target}")))
+            .status()
+            .expect("Could not run swiftc");
+        assert!(status.success(), "Could not compile the macOS app mirror helper");
 
         let apple_silicon = architecture == "arm64";
         sandboxed_helper(&Helper {

@@ -69,6 +69,9 @@ const SECURITY: &[&str] = &[
     "screenStreamRefused",
     "screenRelayStart",
     "screenRelayEnd",
+    "appMirrorStreamRefused",
+    "appMirrorStart",
+    "appMirrorEnd",
 ];
 
 /// Security events that a device can cause as often as it likes. Each repeat within a minute is
@@ -89,6 +92,7 @@ const COUNTED_SECURITY: &[&str] = &[
     "hubChannelUnavailable",
     "hubSharesSet",
     "screenStreamRefused",
+    "appMirrorStreamRefused",
 ];
 
 /// The events that a device causes as often as it likes with a grant it has. They have the activity
@@ -105,6 +109,9 @@ const ACTIVITY: &[&str] = &[
     "providerStream",
     "passThroughStream",
     "screenStream",
+    "appMirrorStream",
+    "appMirrorUse",
+    "appMirrorUseEnd",
 ];
 
 /// The file that an entry belongs in.

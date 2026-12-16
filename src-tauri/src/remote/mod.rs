@@ -23,6 +23,8 @@ pub mod known_hosts;
 pub mod leaving;
 pub mod log;
 pub mod mailbox;
+pub mod mirror;
+pub mod mirror_quick;
 pub mod mux;
 pub mod pair_client;
 pub mod pake;
@@ -34,6 +36,7 @@ pub mod procs;
 pub mod screen;
 pub mod server;
 pub mod service;
+pub mod smooth;
 pub mod shell;
 pub mod ssh;
 pub mod stream;
@@ -126,6 +129,11 @@ impl Layout {
     /// The devices this Mac stopped controlling that it still asks to take its key out.
     pub fn leaving_file(&self) -> PathBuf {
         self.remote.join("leaving.json")
+    }
+
+    /// The applications of devices that startup Quick start opens.
+    pub fn mirror_quick_file(&self) -> PathBuf {
+        self.remote.join("mirror-quick.json")
     }
 
     /// The fixed pairing key, written before a pairing because ssh wants a private file.

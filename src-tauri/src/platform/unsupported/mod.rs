@@ -33,6 +33,8 @@ pub fn system() -> System {
         login_item: login_item(),
         web_page: Arc::new(Unsupported),
         settings: settings(),
+        app_mirror: Arc::new(Unsupported),
+        link_priority: Arc::new(Unsupported),
         meeting_support: meeting_support(),
         meeting_audio: meeting_audio(),
         meeting_screen: Arc::new(Unsupported),
@@ -445,6 +447,42 @@ impl LoginItem for Unsupported {
 
 impl WebPage for Unsupported {
     fn open(&self, _: &str) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl AppMirror for Unsupported {
+    fn status(&self) -> MirrorStatus {
+        MirrorStatus::default()
+    }
+
+    fn request(&self, _: MirrorPermission) -> MirrorStatus {
+        MirrorStatus::default()
+    }
+
+    fn share(&self, _: &str, _: &std::path::Path, _: MirrorSize) -> Result<MirrorSession, Code> {
+        Err(MIRROR_UNSUPPORTED)
+    }
+
+    fn show(&self, _: &str, _: MirrorWords) -> Result<MirrorSession, Code> {
+        Err(MIRROR_UNSUPPORTED)
+    }
+
+    fn runs_commands(&self, _: &str) -> bool {
+        false
+    }
+}
+
+impl LinkPriority for Unsupported {
+    fn ready(&self) -> bool {
+        false
+    }
+
+    fn authorize(&self) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn hold(&self) -> Result<Box<dyn Send>, Code> {
         Err(UNSUPPORTED)
     }
 }

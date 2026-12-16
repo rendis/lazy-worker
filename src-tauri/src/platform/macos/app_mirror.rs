@@ -1,0 +1,174 @@
+//! The macOS adapter of `AppMirror`: the bundled `app-mirror-helper` (`native/mirror`), one process for each end.
+//! It captures with ScreenCaptureKit on a display of its own and posts real events, so macOS asks the person for
+//! Screen Recording and Accessibility in the name of the app that started it.
+
+use crate::platform::{
+    AppMirror, Code, MirrorPermission, MirrorWords, MirrorProcess, MirrorSession, MirrorSize, MirrorStatus, valid_bundle_id, MIRROR_FAILED, MIRROR_NOT_ALLOWED, MIRROR_UNSUPPORTED,
+};
+use std::{
+    path::PathBuf,
+    process::{Child, Stdio},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// The exit codes of the helper (`native/mirror/main.swift`).
+const EXIT_UNSUPPORTED: i32 = 3;
+const EXIT_NOT_ALLOWED: i32 = 4;
+
+pub fn adapter() -> Arc<dyn AppMirror> {
+    Arc::new(Helper)
+}
+
+struct Helper;
+
+fn program() -> Result<PathBuf, Code> {
+    Ok(std::env::current_exe().map_err(|_| MIRROR_FAILED)?.with_file_name("app-mirror-helper"))
+}
+
+/// Why the helper ended, from its exit code.
+fn reason(code: Option<i32>) -> Result<(), Code> {
+    match code {
+        Some(0) => Ok(()),
+        Some(EXIT_UNSUPPORTED) => Err(MIRROR_UNSUPPORTED),
+        Some(EXIT_NOT_ALLOWED) => Err(MIRROR_NOT_ALLOWED),
+        _ => Err(MIRROR_FAILED),
+    }
+}
+
+/// The terminal programs: typing in one is running commands. The list cannot hold every program that runs commands
+/// (an editor with a terminal inside), which is why the capability says it is control of the session. The system's
+/// own programs that run a shell script as one of their steps are in it.
+const TERMINALS: [&str; 14] = [
+    "com.apple.Terminal",
+    "com.googlecode.iterm2",
+    "dev.warp.Warp-Stable",
+    "net.kovidgoyal.kitty",
+    "com.mitchellh.ghostty",
+    "org.alacritty",
+    "io.alacritty",
+    "com.github.wez.wezterm",
+    "co.zeit.hyper",
+    "org.tabby",
+    "com.raphaelamorim.rio",
+    "com.apple.ScriptEditor2",
+    "com.apple.Automator",
+    "com.apple.shortcuts",
+];
+
+/// How long the helper has to put things back (held keys, the window) after it is asked to end.
+const END_WAIT: Duration = Duration::from_millis(1500);
+
+struct Running(Child);
+
+impl MirrorProcess for Running {
+    fn end(&mut self) {
+        // It is asked first, so it lets go of held keys and puts the window back; then it is ended for sure.
+        if matches!(self.0.try_wait(), Ok(None)) {
+            if let Ok(id) = libc::pid_t::try_from(self.0.id()) {
+                // SAFETY: `kill` takes plain numbers, and the child is ours and not waited for yet, so the id is its own.
+                unsafe { libc::kill(id, libc::SIGTERM) };
+            }
+            let until = Instant::now() + END_WAIT;
+            while Instant::now() < until && matches!(self.0.try_wait(), Ok(None)) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+
+    fn wait(&mut self) -> Result<(), Code> {
+        reason(self.0.wait().map_err(|_| MIRROR_FAILED)?.code())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+fn start(arguments: &[&str]) -> Result<MirrorSession, Code> {
+    let mut child = crate::spawn::command(program()?)
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| MIRROR_FAILED)?;
+    let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(MIRROR_FAILED);
+    };
+    Ok(MirrorSession { input: Box::new(input), output: Box::new(output), process: Box::new(Running(child)) })
+}
+
+impl AppMirror for Helper {
+    fn status(&self) -> MirrorStatus {
+        let Ok(program) = program() else { return MirrorStatus::default() };
+        crate::spawn::command(program)
+            .arg("status")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+            .unwrap_or_default()
+    }
+
+    fn request(&self, permission: MirrorPermission) -> MirrorStatus {
+        let Ok(program) = program() else { return MirrorStatus::default() };
+        crate::spawn::command(program)
+            .args(["request", permission.word()])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+            .unwrap_or_default()
+    }
+
+    fn share(&self, bundle_id: &str, path: &std::path::Path, size: MirrorSize) -> Result<MirrorSession, Code> {
+        // The path is the one the scan of this device found. It is absolute and follows its own option, so it is
+        // never read as one, and the program checks that the application there has this bundle id.
+        let Some(path) = path.to_str().filter(|_| path.is_absolute()) else { return Err(MIRROR_FAILED) };
+        if !valid_bundle_id(bundle_id) || !size.valid() {
+            return Err(MIRROR_FAILED);
+        }
+        start(&["host", "--bundle", bundle_id, "--path", path, "--size", &format!("{}x{}", size.width, size.height)])
+    }
+
+    fn show(&self, title: &str, words: MirrorWords) -> Result<MirrorSession, Code> {
+        // Each text is one argument of its own after its option, so it can never become an option.
+        start(&["view", "--title", title, "--waiting", words.waiting, "--language", words.language])
+    }
+
+    fn runs_commands(&self, bundle_id: &str) -> bool {
+        TERMINALS.iter().any(|terminal| terminal.eq_ignore_ascii_case(bundle_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exit_code_says_why_the_helper_ended() {
+        assert_eq!(reason(Some(0)), Ok(()));
+        assert_eq!(reason(Some(EXIT_UNSUPPORTED)), Err(MIRROR_UNSUPPORTED));
+        assert_eq!(reason(Some(EXIT_NOT_ALLOWED)), Err(MIRROR_NOT_ALLOWED));
+        assert_eq!(reason(Some(1)), Err(MIRROR_FAILED));
+        assert_eq!(reason(None), Err(MIRROR_FAILED));
+    }
+
+    #[test]
+    fn sharing_refuses_a_name_that_is_not_an_identifier_before_it_starts_anything() {
+        assert_eq!(Helper.share("--title", std::path::Path::new("/Applications/TextEdit.app"), MirrorSize::DEFAULT).err(), Some(MIRROR_FAILED));
+        assert_eq!(Helper.share("com.apple.TextEdit", std::path::Path::new("/Applications/TextEdit.app"), MirrorSize { width: 1, height: 1 }).err(), Some(MIRROR_FAILED));
+        assert_eq!(Helper.share("com.apple.TextEdit", std::path::Path::new("TextEdit.app"), MirrorSize::DEFAULT).err(), Some(MIRROR_FAILED));
+    }
+}

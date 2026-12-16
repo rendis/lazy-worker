@@ -1,5 +1,5 @@
 import { withScreen } from "./device-capabilities";
-import { type RemoteLogEntry, type Controller, type SavedAction, type DevicesOverview, desktop } from "../bridge/desktop";
+import { type RemoteLogEntry, type Controller, type SavedAction, type DevicesOverview, desktop, levelAllows } from "../bridge/desktop";
 import { formatBytes } from "../bridge/files";
 import { type Message, messages } from "../i18n/messages";
 import { h, icon, note, collapse, setAttribute, fill, setText } from "../ui/dom";
@@ -24,7 +24,7 @@ export type ThisApi = {
 };
 
 export function mountThisDevice(ctx: DevicesContext): ThisApi {
-  const { t, bind, iconButton, confirmAsk, setPermissions, list, host, controllerRow, warningRow, searchField, windows, tabBody, actionSignature, actionRow, deviceTabs, tabColumn, watchActions, setTip, seconds, filterActions, actionCount, deviceList, showsTab } = ctx;
+  const { t, bind, iconButton, confirmAsk, setPermissions, list, host, controllerRow, warningRow, searchField, windows, tabBody, actionSignature, actionRow, deviceTabs, tabColumn, watchActions, setTip, seconds, filterActions, actionCount, deviceList, showsTab, smoothRow, requestMirrorAccess } = ctx;
 
   /** Set after Cut all access, until a device is paired again. Remote Login may still be on. */
   let afterCut = false;
@@ -101,6 +101,20 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       }
     });
     screenSettings.button.addEventListener("click", () => { void ctx.openScreenSettings(); });
+    // Using an application here needs two permissions of this device. The row only shows while a controller may do it.
+    const mirrorInfo = infoTip();
+    const mirrorLabel = h("span", { class: "setting-label" }, bind(h("span"), "useApps"), " ", mirrorInfo);
+    const mirrorWarn = h("span", { class: "access-icon", "data-kind": "warn" }, icon("triangle-alert"));
+    const mirrorOk = h("span", { class: "access-icon", "data-kind": "ok" }, icon("check"));
+    const mirrorMessage = h("span", {});
+    const mirrorNote = h("p", { class: "setting-note access-note" }, mirrorWarn, mirrorOk, mirrorMessage);
+    const mirrorRequest = actionButton({ tone: "primary", attributes: { "data-attention": "" }, icon: "shield-check", label: [bind(h("span"), "permissionRequest")] });
+    const mirrorBox = collapse(settingRowOf({
+      icon: "app-window", label: h("div", { class: "access-text" }, mirrorLabel, mirrorNote), plain: true, class: "device-access",
+      control: h("div", { class: "device-end" }, mirrorRequest),
+    }));
+    mirrorRequest.addEventListener("click", () => { void requestMirrorAccess(mirrorRequest); });
+    const smoothBox = smoothRow();
     const pairingLabel = h("span", { class: "setting-label" }, t("addDeviceTitle"));
     // The count of paired devices leads to the Permissions tab, where each of them is listed.
     const pairingCount = h("span", {});
@@ -158,7 +172,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     });
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
-    const accessBody = tabBody(access.root, screenRow, pairingRow, cut);
+    const accessBody = tabBody(access.root, screenRow, mirrorBox.root, smoothBox.root, pairingRow, cut);
     // Allow control without remote access leads here: the Access tab opens and its Turn on button takes the focus.
     ctx.revealAccess = () => {
       tabs.select("access", true);
@@ -260,6 +274,19 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
           setAttribute(screenAllow, "aria-label", allowText);
         }
         setHidden(screenAllowTip, !ctx.offerScreen);
+        const lets = data.controllers.some(controller => levelAllows(controller.permissions.level, "useApplications"));
+        mirrorBox.set(lets);
+        smoothBox.update({ shown: lets });
+        const mirror = ctx.localMirror();
+        const mirrorReady = mirror?.supported === true && mirror.screenRecording && mirror.accessibility;
+        const mirrorKey: Message | undefined = !mirror ? undefined : !mirror.supported ? "useAppsUnsupported" : mirrorReady ? "useAppsReady"
+          : !mirror.screenRecording && !mirror.accessibility ? "useAppsMissingBoth" : !mirror.screenRecording ? "useAppsMissingScreen" : "useAppsMissingAccess";
+        fadeText(mirrorMessage, mirrorKey ? t(mirrorKey) : "");
+        only([mirrorWarn, mirrorOk], !mirror ? [] : mirrorReady ? [mirrorOk] : [mirrorWarn]);
+        mirrorNote.toggleAttribute("data-warning", mirror !== undefined && !mirrorReady);
+        setTip(mirrorInfo, t("useAppsHelp"));
+        setAttribute(mirrorInfo, "aria-label", t("useAppsHelp"));
+        setHidden(mirrorRequest, !(mirror?.supported === true && !mirrorReady));
         ctx.syncGuide();
         const paired = data.controllers.length;
         const pairingText = data.pairing.open && data.pairing.expires !== null

@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// A window of an application of another device that this one shows now.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppMirrorView {
+    id: String,
+    bundle_id: String,
+}
+
+/// What "Prioritize smoothness" says: the choice, and whether its one-time step is done.
+#[derive(Serialize)]
+struct SmoothView {
+    on: bool,
+    ready: bool,
+}
+
+fn smooth_view(app: &AppHandle, on: bool) -> SmoothView {
+    SmoothView { on, ready: app.state::<crate::platform::System>().link_priority.ready() }
+}
+
 pub(super) async fn run(
     request: Request,
     origin: Origin,
@@ -116,6 +135,104 @@ pub(super) async fn run(
             #[cfg(not(unix))]
             {
                 let _ = id;
+                Err("unsupported")
+            }
+        }
+        Request::GetAppMirrorStatus => {
+            let system = app.state::<crate::platform::System>().app_mirror.clone();
+            json(tauri::async_runtime::spawn_blocking(move || system.status()).await.map_err(|_| "workerUnavailable")?)
+        }
+        Request::RequestAppMirrorAccess { permission } => {
+            let system = app.state::<crate::platform::System>().inner().clone();
+            let status = tauri::async_runtime::spawn_blocking(move || {
+                let mut status = system.app_mirror.request(permission);
+                // The prompt shows once. A permission that is still off is changed in System Settings, so lead there.
+                if status.supported && !permission.allowed(&status) {
+                    let pane = match permission {
+                        crate::platform::MirrorPermission::ScreenRecording => crate::platform::Pane::ScreenRecording,
+                        crate::platform::MirrorPermission::Accessibility => crate::platform::Pane::Accessibility,
+                    };
+                    let _ = system.settings.open(pane);
+                    status = system.app_mirror.status();
+                }
+                status
+            })
+            .await
+            .map_err(|_| "workerUnavailable")?;
+            json(status)
+        }
+        request @ (Request::UseApplication { .. }
+        | Request::GetAppMirrors
+        | Request::EndAppMirror { .. }
+        | Request::GetAppMirrorQuickStart
+        | Request::SetAppMirrorQuickStart { .. }
+        | Request::GetSmoothMirror
+        | Request::SetSmoothMirror { .. }) => {
+            #[cfg(unix)]
+            return match request {
+                Request::UseApplication { id, bundle_id } => tauri::async_runtime::spawn_blocking({
+                    let app = app.clone();
+                    move || {
+                        let viewer = app.state::<crate::platform::System>().app_mirror.clone();
+                        let handle = app.clone();
+                        let changed: std::sync::Arc<dyn Fn() + Send + Sync> =
+                            std::sync::Arc::new(move || drop(tauri::Emitter::emit_to(&handle, "main", crate::remote::mirror::CHANGED_EVENT, ())));
+                        app.state::<crate::remote::service::Service>().use_application(&id, &bundle_id, viewer, crate::remote::service::waiting_words(&app), changed)
+                    }
+                })
+                .await
+                .map_err(|_| "appMirrorFailed")?
+                .map(|()| Value::Null),
+                // Ending waits for the viewer, and may bring the side links back, which runs a system command.
+                Request::EndAppMirror { id, bundle_id } => tauri::async_runtime::spawn_blocking({
+                    let app = app.clone();
+                    move || app.state::<crate::remote::service::Service>().end_app_mirror(&id, &bundle_id)
+                })
+                .await
+                .map_err(|_| "appMirrorFailed")?
+                .map(|()| Value::Null),
+                Request::GetAppMirrorQuickStart => json(
+                    app.state::<crate::remote::service::Service>()
+                        .app_quick_start()?
+                        .into_iter()
+                        .map(|mark| AppMirrorView { id: mark.id, bundle_id: mark.bundle_id })
+                        .collect::<Vec<_>>(),
+                ),
+                Request::SetAppMirrorQuickStart { id, bundle_id, on } => {
+                    app.state::<crate::remote::service::Service>().set_app_quick_start(&id, &bundle_id, on).map(|()| Value::Null)
+                }
+                Request::GetSmoothMirror => {
+                    let on = locked("workerUnavailable")?.activity.preferences().smooth_mirror;
+                    json(smooth_view(app, on))
+                }
+                Request::SetSmoothMirror { on } => {
+                    // Only the person here gets here (`LocalOnly`). Turning it on first does the one-time step,
+                    // which asks for the administrator; a refusal leaves the choice off. Turning it off needs none.
+                    if on {
+                        let link = app.state::<crate::platform::System>().link_priority.clone();
+                        // A prompt that the person closed is their answer and no failure, as for remote access.
+                        tauri::async_runtime::spawn_blocking(move || link.authorize())
+                            .await
+                            .map_err(|_| "smoothMirrorNotAllowed")?
+                            .map_err(|code| if code == crate::platform::LINK_PRIORITY_CANCELED { "adminCanceled" } else { "smoothMirrorNotAllowed" })?;
+                    }
+                    update(app, controller, |preferences| preferences.smooth_mirror = on)?;
+                    // Holding or freeing the links runs a system command and waits for it.
+                    let handle = app.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || handle.state::<crate::remote::service::Service>().set_smooth_wanted(on)).await;
+                    json(smooth_view(app, on))
+                }
+                _ => json(
+                    app.state::<crate::remote::service::Service>()
+                        .app_mirrors()
+                        .into_iter()
+                        .map(|(id, bundle_id)| AppMirrorView { id, bundle_id })
+                        .collect::<Vec<_>>(),
+                ),
+            };
+            #[cfg(not(unix))]
+            {
+                let _ = request;
                 Err("unsupported")
             }
         }
@@ -383,21 +500,21 @@ pub(super) async fn run(
             #[cfg(not(unix))]
             Err("unsupported")
         }
-        Request::DiscoverDevices => {
+        request @ (Request::DiscoverDevices | Request::GetRemoteLog) => {
             #[cfg(unix)]
-            return json(
-                tauri::async_runtime::spawn_blocking(crate::remote::discovery::discover)
-                    .await
-                    .map_err(|_| "workerUnavailable")??,
-            );
+            return match request {
+                Request::GetRemoteLog => json(app.state::<crate::remote::service::Service>().log()?),
+                _ => json(
+                    tauri::async_runtime::spawn_blocking(crate::remote::discovery::discover)
+                        .await
+                        .map_err(|_| "workerUnavailable")??,
+                ),
+            };
             #[cfg(not(unix))]
-            Err("unsupported")
-        }
-        Request::GetRemoteLog => {
-            #[cfg(unix)]
-            return json(app.state::<crate::remote::service::Service>().log()?);
-            #[cfg(not(unix))]
-            Err("unsupported")
+            {
+                let _ = request;
+                Err("unsupported")
+            }
         }
         Request::SetPeerPermissions { id, level } => {
             #[cfg(unix)]

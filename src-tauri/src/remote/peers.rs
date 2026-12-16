@@ -788,7 +788,7 @@ mod tests {
             (
                 serde_json::json!({"control": true, "actions": true, "shell": true}),
                 Level::custom(all.into_iter().filter(|capability| {
-                    !matches!(capability, Capability::Applications | Capability::Mailbox | Capability::Meetings | Capability::Screen)
+                    !matches!(capability, Capability::Applications | Capability::Mailbox | Capability::Meetings | Capability::Screen | Capability::UseApplications)
                 })),
                 false,
             ),

@@ -1,0 +1,156 @@
+//! Using one application of a device in a window of another: the device that has the application shares it as a
+//! stream of frames, and the device that uses it shows them and sends the pointer and the keys back.
+//!
+//! Both ends are a program of the platform that talks over its standard input and output in bounded frames. The
+//! core only carries those bytes between the two devices; it never reads a picture or a key.
+
+use super::Code;
+use std::io::{Read, Write};
+
+/// The device cannot share an application: its system is too old or lacks what the capture needs.
+pub const MIRROR_UNSUPPORTED: Code = "appMirrorUnsupported";
+/// The person at the device has not allowed what sharing needs (`MirrorStatus` says which).
+pub const MIRROR_NOT_ALLOWED: Code = "appMirrorNotAllowed";
+/// The program of the platform did not start or ended with an error.
+pub const MIRROR_FAILED: Code = "appMirrorFailed";
+
+/// The application runs commands as the person there (a terminal), which the device allows only with its shell grant.
+pub const MIRROR_NEEDS_SHELL: Code = "appMirrorNeedsShell";
+
+/// The words of the window that shows an application, in the language of the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MirrorWords {
+    /// What the window says until its first picture.
+    pub waiting: &'static str,
+    /// The language of its menu: `en` or `es`.
+    pub language: &'static str,
+}
+
+impl MirrorWords {
+    pub const ENGLISH: Self = Self { waiting: "Opening…", language: "en" };
+    pub const SPANISH: Self = Self { waiting: "Abriendo…", language: "es" };
+}
+
+/// What this device needs before it can share an application. Reading it never asks the person for anything.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorStatus {
+    /// The system can capture one application and give it a display of its own.
+    pub supported: bool,
+    /// The person allowed this program to record the screen.
+    pub screen_recording: bool,
+    /// The person allowed this program to move the pointer and press keys.
+    pub accessibility: bool,
+}
+
+impl MirrorStatus {
+    pub fn ready(&self) -> bool {
+        self.supported && self.screen_recording && self.accessibility
+    }
+}
+
+/// A permission that sharing an application needs. A request names one of the two, never a system address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MirrorPermission {
+    ScreenRecording,
+    Accessibility,
+}
+
+impl MirrorPermission {
+    /// Whether `status` says the person allowed it.
+    pub fn allowed(self, status: &MirrorStatus) -> bool {
+        match self {
+            Self::ScreenRecording => status.screen_recording,
+            Self::Accessibility => status.accessibility,
+        }
+    }
+
+    /// The word the adapter's program takes for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::ScreenRecording => "screenRecording",
+            Self::Accessibility => "accessibility",
+        }
+    }
+}
+
+/// The size of the display that the shared application gets, in points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MirrorSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl MirrorSize {
+    pub const DEFAULT: Self = Self { width: 1440, height: 900 };
+
+    /// A size that a display can have. A request from another device names one, so it is checked here.
+    pub fn valid(self) -> bool {
+        (320..=8192).contains(&self.width) && (320..=8192).contains(&self.height)
+    }
+}
+
+/// Whether `id` is shaped like an application identifier: letters, digits, dots and hyphens, at most 255 bytes.
+/// The caller still takes the application only from the scanned list of the device.
+pub fn valid_bundle_id(id: &str) -> bool {
+    // It starts with a letter or a digit, so it can never read as an option of the program that takes it.
+    id.len() <= 255
+        && id.bytes().next().is_some_and(|first| first.is_ascii_alphanumeric())
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+}
+
+/// A running end of a mirror.
+pub trait MirrorProcess: Send {
+    /// Ends it now. Ending twice does nothing.
+    fn end(&mut self);
+    /// Waits until it ends by itself and says why: `Ok` when the other end closed.
+    fn wait(&mut self) -> Result<(), Code>;
+}
+
+/// One end of a mirror: the bytes it takes, the bytes it gives, and the program behind them.
+pub struct MirrorSession {
+    pub input: Box<dyn Write + Send>,
+    pub output: Box<dyn Read + Send>,
+    pub process: Box<dyn MirrorProcess>,
+}
+
+pub trait AppMirror: Send + Sync {
+    /// What sharing an application still needs on this device.
+    fn status(&self) -> MirrorStatus;
+    /// Asks the system for one permission, which shows its own prompt the first time, and answers the status after.
+    fn request(&self, permission: MirrorPermission) -> MirrorStatus;
+    /// Shares the application `bundle_id` of this device, opening it when it is closed.
+    fn share(&self, bundle_id: &str, path: &std::path::Path, size: MirrorSize) -> Result<MirrorSession, Code>;
+    /// Shows an application that another device shares, in a window with `title`.
+    fn show(&self, title: &str, words: MirrorWords) -> Result<MirrorSession, Code>;
+    /// Whether the application is a terminal: using it is running commands as the person there, which is the shell.
+    fn runs_commands(&self, bundle_id: &str) -> bool;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bundle_id_is_one_plain_word() {
+        assert!(valid_bundle_id("com.microsoft.teams2") && valid_bundle_id("a-b.C9"));
+        for bad in ["", "com.a b", "../x", "com.a/b", "-x", "--bundle", ".hidden", "a\n", "é.app"] {
+            assert!(!valid_bundle_id(bad), "{bad}");
+        }
+        assert!(!valid_bundle_id(&"a".repeat(256)));
+    }
+
+    #[test]
+    fn a_size_stays_within_what_a_display_can_be() {
+        assert!(MirrorSize::DEFAULT.valid());
+        assert!(!MirrorSize { width: 100, height: 900 }.valid() && !MirrorSize { width: 1440, height: 9000 }.valid());
+    }
+
+    #[test]
+    fn ready_needs_all_three() {
+        assert!(MirrorStatus { supported: true, screen_recording: true, accessibility: true }.ready());
+        assert!(!MirrorStatus { supported: true, screen_recording: true, accessibility: false }.ready());
+        assert!(!MirrorStatus::default().ready());
+    }
+}

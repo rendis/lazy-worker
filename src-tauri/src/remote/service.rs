@@ -11,6 +11,8 @@ use super::{
     identity::{self, DeviceId},
     known_hosts,
     log::{Entry, Log},
+    mirror,
+    mirror_quick,
     pair_client,
     pake::{Own, OwnDevice},
     pairing::{Opened, Pairing},
@@ -18,6 +20,7 @@ use super::{
     now,
     server::{Handler, Server, StreamServe},
     screen,
+    smooth::Smooth,
     shell::{self, Watch},
     ssh, Layout,
 };
@@ -93,6 +96,52 @@ impl Handler for Dispatcher {
         screen::serve_stream()
     }
 
+    /// One application of this device, for a device that may use it (`mirror::serve`), while fewer than
+    /// `MAX_MIRRORS_PER_PEER` of that device's are shown.
+    fn mirror_stream(&self, peer: &str) -> Result<StreamServe, &'static str> {
+        let service = self.0.try_state::<Service>().ok_or(crate::platform::MIRROR_FAILED)?;
+        let running = service.running()?;
+        let slot = mirror::Served::take(&running.served, peer, super::server::MAX_MIRRORS_PER_PEER)?;
+        let system = self.0.try_state::<crate::platform::System>().ok_or(crate::platform::MIRROR_FAILED)?.app_mirror.clone();
+        let smooth = running.smooth.get().cloned();
+        let (log, name) = (running.log.clone(), running.peers.get(peer).map(|peer| peer.name));
+        let (handle, peer) = (self.0.clone(), peer.to_owned());
+        Ok(Box::new(move |stream| {
+            let changed = || smooth.iter().for_each(|smooth| smooth.recompute());
+            changed();
+            // Without its way to end it, nothing is shared: a terminal must end with the shell grant.
+            let Ok(closing) = stream.try_clone() else {
+                stream.end();
+                drop(slot);
+                return changed();
+            };
+            slot.closes(move || closing.end());
+            let entry = |request: &str, outcome: &str, bundle: &str| Entry::new(Some(&peer), name.as_deref(), request, outcome).with_detail(bundle);
+            // A terminal is the shell (`mirror::admit`); `end_shell` ends it with the grant.
+            let find = |bundle: &str| {
+                let shell = || handle.try_state::<Service>().and_then(|service| service.shell_of(&peer)).is_some();
+                let found = mirror::admit(apps::path_of(bundle), system.runs_commands(bundle), &slot, shell);
+                if found == Err(crate::platform::MIRROR_NEEDS_SHELL) {
+                    let _ = log.append(&entry("appMirrorStreamRefused", crate::platform::MIRROR_NEEDS_SHELL, bundle));
+                }
+                found
+            };
+            // The log of this device says which application was used and until when, with ids only. A device
+            // repeats these as often as it likes, so they are activity events, counted per minute.
+            let shared = Mutex::new(None::<String>);
+            let started = |bundle: &str| {
+                let _ = log.append(&entry("appMirrorUse", "ok", bundle));
+                *shared.lock().unwrap_or_else(|error| error.into_inner()) = Some(bundle.to_owned());
+            };
+            mirror::serve(stream, &*system, &find, &started);
+            if let Some(bundle) = shared.into_inner().unwrap_or_else(|error| error.into_inner()) {
+                let _ = log.append(&entry("appMirrorUseEnd", "ok", &bundle));
+            }
+            drop(slot);
+            changed();
+        }))
+    }
+
     /// The link of the device that controls this one. It stays here while apps here open streams in
     /// it (`hub_channels`).
     fn hub_link(&self, peer: &str, service: &super::stream::Service) -> Result<StreamServe, &'static str> {
@@ -100,6 +149,15 @@ impl Handler for Dispatcher {
         let (peer, service) = (peer.to_owned(), service.clone());
         Ok(Box::new(move |stream| channels.hold(&peer, service, stream.into_inner())))
     }
+}
+
+/// What the window of an application says until its first picture, in the language of the app.
+pub fn waiting_words(app: &AppHandle) -> crate::platform::MirrorWords {
+    let spanish = app
+        .try_state::<crate::Controller>()
+        .and_then(|controller| controller.lock().ok().map(|tools| tools.activity.preferences().language))
+        .is_some_and(crate::preferences::speaks_spanish);
+    if spanish { crate::platform::MirrorWords::SPANISH } else { crate::platform::MirrorWords::ENGLISH }
 }
 
 /// Serves a provider server of this Mac to the device `peer`, with the key of this Mac, while its
@@ -175,7 +233,7 @@ impl super::hub::HubServices for HubApp {
                     controller.lock().is_ok_and(|tools| tools.activity.preferences().providers.iter().any(|saved| saved.id == *server))
                 }),
                 super::stream::Service::PassThrough => true,
-                super::stream::Service::Screen => false,
+                super::stream::Service::Screen | super::stream::Service::UseApplication => false,
                 super::stream::Service::Bridged { .. } => {
                     super::hub::bridge_covers(device, service, &app.hub_devices(), &app.bridges())
                 }
@@ -186,7 +244,7 @@ impl super::hub::HubServices for HubApp {
         match service {
             super::stream::Service::PassThrough => pass_through_serve(&self.0, device),
             super::stream::Service::Provider(server) => provider_serve(&self.0, device, server),
-            super::stream::Service::Screen => Err("hubUnavailable"),
+            super::stream::Service::Screen | super::stream::Service::UseApplication => Err("hubUnavailable"),
             // One stream on the link of this hub to the device that serves it, which checks Control and the
             // service again.
             super::stream::Service::Bridged { device: from, service: inner } => {
@@ -326,6 +384,16 @@ struct Running {
     hub: std::sync::OnceLock<super::hub::Hub>,
     /// The links of this Mac to the services of the devices it controls, and the ssh of its hub links.
     device_streams: Option<Arc<super::stream::SshStreams>>,
+    /// The applications of devices that this Mac shows in a window now.
+    mirrors: Arc<mirror::Mirrors>,
+    /// The applications of this device that other devices show now.
+    served: Arc<mirror::Served>,
+    /// The applications of devices that startup Quick start opens. An error code when the file could not be opened.
+    quick_apps: Result<mirror_quick::Marks, &'static str>,
+    /// What startup Quick start still has to open in this run of the app.
+    quick_pending: mirror_quick::Pending,
+    /// Holds the system's side links while an application is shown, when the person asked for it.
+    smooth: std::sync::OnceLock<Arc<Smooth>>,
     /// The screen listener of each device this Mac controls, while a screen of it is open.
     screens: Mutex<std::collections::HashMap<String, Arc<screen::Relay>>>,
     /// When each device this Mac controls was last asked for its tailnet address.
@@ -342,6 +410,15 @@ struct Running {
     leaves_running: AtomicBool,
     /// Held while one pending removal is tried, brought back, or dropped, so the three never race.
     leave_gate: Mutex<()>,
+}
+
+impl Running {
+    /// A mirror started or ended here: the side links follow.
+    fn mirrors_changed(&self) {
+        if let Some(smooth) = self.smooth.get() {
+            smooth.recompute();
+        }
+    }
 }
 
 /// What forgetting a device leaves undone. A device that answered took our key out itself. One out
@@ -446,6 +523,12 @@ impl Service {
         let service =
             Self(layout.and_then(|layout| Self::open(&layout, home, helper, Dispatcher(app.clone()), processes)));
         if let Ok(running) = &service.0 {
+            let system = app.state::<crate::platform::System>();
+            let wanted = app
+                .try_state::<crate::Controller>()
+                .and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().smooth_mirror))
+                .unwrap_or(false);
+            let _ = running.smooth.set(Smooth::new(system.link_priority.clone(), running.mirrors.clone(), running.served.clone(), wanted));
             if let Some(streams) = &running.device_streams {
                 let _ = running.hub.set(super::hub::Hub::start(SshOpener(streams.clone()), HubApp(app.clone()), super::hub::LIMITS));
                 let handle = app.clone();
@@ -467,6 +550,7 @@ impl Service {
                     service.end_copies(&handle);
                     service.learn_tailnets(&handle);
                     service.retry_leaves(&handle);
+                    service.open_quick_applications(&handle);
                 }
             });
             // Remote Login that accepts passwords is a live notice in the bell until it is protected or off.
@@ -590,6 +674,11 @@ impl Service {
             hub_channels,
             hub: std::sync::OnceLock::new(),
             device_streams,
+            mirrors: Arc::default(),
+            served: Arc::default(),
+            quick_apps: mirror_quick::Marks::open(layout.mirror_quick_file()),
+            quick_pending: mirror_quick::Pending::default(),
+            smooth: std::sync::OnceLock::new(),
             screens: Mutex::default(),
             tailnet_asked: Mutex::default(),
             bridges: Mutex::default(),
@@ -762,6 +851,12 @@ impl Service {
         if lost.contains(&Capability::Screen) {
             if let Ok(server) = &running.server {
                 server.close_screens(id);
+            }
+        }
+        // Use applications covers the application links here, so they end with it, and the programs behind them.
+        if lost.contains(&Capability::UseApplications) {
+            if let Ok(server) = &running.server {
+                server.close_mirrors(id);
             }
         }
         // Pass-through and Providers cover the links to the services here, so they end with either.
@@ -1280,6 +1375,9 @@ impl Service {
         }
         if let Ok(server) = &running.server {
             server.close_shell(id);
+            // A terminal that the device uses in a window is the shell too, so it ends with it. Its other
+            // applications stay.
+            running.served.end_commands(id);
         }
         // Warn about what the shell changed before the lines are written again, and then write
         // every managed line, so a line that the shell planted with our comment goes too.
@@ -1442,6 +1540,161 @@ impl Service {
         screen::open(&destination, relay.port())
     }
 
+    /// Uses one application of a device that this one controls in a window here (`mirror`). A window of that
+    /// application that is open comes forward. Otherwise it opens a stream on the device's `mux:app` link, asks
+    /// for the application, and starts the viewer once the device says `ok`. The mirror ends when the window is
+    /// closed, when the stream ends, when the device is removed, and when the app quits; each end calls
+    /// `changed`. `waiting` is what the window says until its first picture. It waits for the device, so call it off
+    /// the main thread.
+    pub fn use_application(
+        &self,
+        id: &str,
+        bundle_id: &str,
+        viewer: Arc<dyn crate::platform::AppMirror>,
+        waiting: crate::platform::MirrorWords,
+        changed: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<(), &'static str> {
+        DeviceId::parse(id)?;
+        if !apps::valid_bundle_id(bundle_id) || !crate::platform::valid_bundle_id(bundle_id) {
+            return Err("badRequest");
+        }
+        let device = self.device(id).ok_or("notPermitted")?;
+        let running = self.running()?;
+        if let Some(live) = running.mirrors.get(id, bundle_id) {
+            if live.front() {
+                return Ok(());
+            }
+            // Its window cannot be reached any more: it ends, and a new one opens.
+            running.mirrors.remove(&live);
+            live.end();
+        }
+        let _opening = running.mirrors.opening(id, bundle_id)?;
+        // The name is read before the stream opens, so the device never waits for the request line meanwhile.
+        let title = format!("{} — {}", self.application_name(&device, bundle_id), device.name);
+        let streams = running.device_streams.clone().ok_or("remoteUnavailable")?;
+        let stream = streams.open_service(id, &super::stream::Service::UseApplication)?;
+        let mirror::Connected { live, splice } = mirror::connect(stream, id, bundle_id, &title, waiting, &*viewer)?;
+        running.mirrors.insert(live.clone());
+        running.mirrors_changed();
+        let entry = |request: &str, outcome: &str| Entry::new(Some(id), Some(&device.name), request, outcome).with_detail(bundle_id);
+        let _ = running.log.append(&entry("appMirrorStart", "ok"));
+        changed();
+        let (log, ended, mirrors, shown) = (running.log.clone(), entry("appMirrorEnd", "ok"), running.mirrors.clone(), live.clone());
+        let smooth = running.smooth.get().cloned();
+        let spawned = std::thread::Builder::new().name("app-mirror".into()).spawn(move || {
+            mirror::run(splice);
+            mirrors.remove(&shown);
+            if let Some(smooth) = smooth {
+                smooth.recompute();
+            }
+            let _ = log.append(&ended);
+            changed();
+        });
+        if spawned.is_err() {
+            running.mirrors.remove(&live);
+            live.end();
+            running.mirrors_changed();
+            return Err("remoteUnavailable");
+        }
+        Ok(())
+    }
+
+    /// The name of an application of a device, as that device lists it, for a window title. The bundle id when
+    /// it does not answer or does not list it. It is an ordinary call with the ordinary wait: a shorter one would
+    /// end the session of the device on a slow first scan. The name comes from the network, so it is cleaned.
+    fn application_name(&self, device: &Controlled, bundle_id: &str) -> String {
+        let listed = self
+            .running()
+            .ok()
+            .and_then(|running| running.clients.call(device, &serde_json::json!({ "command": "listApplications" })).ok());
+        listed
+            .as_ref()
+            .and_then(|list| list.as_array())
+            .and_then(|list| list.iter().find(|app| app.get("bundleId").and_then(Value::as_str) == Some(bundle_id)))
+            .and_then(|app| app.get("name").and_then(Value::as_str))
+            .map(clean_name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| bundle_id.to_owned())
+    }
+
+    /// The applications that startup Quick start opens, by device.
+    pub fn app_quick_start(&self) -> Result<Vec<mirror_quick::Mark>, &'static str> {
+        Ok(self.running()?.quick_apps.as_ref().map_err(|code| *code)?.list())
+    }
+
+    /// Marks or unmarks an application of a device that this Mac controls for startup Quick start.
+    pub fn set_app_quick_start(&self, id: &str, bundle_id: &str, on: bool) -> Result<(), &'static str> {
+        let running = self.running()?;
+        let marks = running.quick_apps.as_ref().map_err(|code| *code)?;
+        marks.set(id, bundle_id, on, |id| self.device(id).is_some())
+    }
+
+    /// Startup Quick start: takes the marks of this launch. Each device with marks is opened once, when it first
+    /// answers in this run of the app (`open_quick_applications`).
+    pub fn arm_quick_applications(&self) {
+        if let Ok(running) = self.running() {
+            if let Ok(marks) = &running.quick_apps {
+                running.quick_pending.arm(&marks.list());
+            }
+        }
+    }
+
+    /// Opens the marked applications of each device that answers now and was not opened in this run. For
+    /// `mirror_quick::LOOK_FOR` after launch it starts the reach checks of the devices that wait, and of those
+    /// only (they never run on their own while nothing looks at the list); later a device opens when something
+    /// else finds that it answers. Each device opens on a thread of its own, because an application may need time
+    /// to open there. A failure goes to the log; nothing is shown.
+    fn open_quick_applications(&self, app: &AppHandle) {
+        let Ok(running) = self.running() else { return };
+        let Ok(store) = &running.controlled else { return };
+        if !running.quick_pending.waiting() {
+            return;
+        }
+        if running.quick_pending.looking(mirror_quick::LOOK_FOR) {
+            let waiting: Vec<Controlled> = running.quick_pending.devices().iter().filter_map(|id| store.get(id)).collect();
+            store.online(&waiting);
+        }
+        let answers = |id: &str| running.clients.connected(id) || (store.known_online(id) && store.refusal(id).is_none());
+        for (id, bundles) in running.quick_pending.take(answers, |id| store.get(id).is_some()) {
+            let handle = app.clone();
+            let _ = std::thread::Builder::new().name("app-mirror-quick".into()).spawn(move || {
+                let Some(service) = handle.try_state::<Service>() else { return };
+                let Some(system) = handle.try_state::<crate::platform::System>() else { return };
+                let name = service.device(&id).map(|device| device.name);
+                for bundle_id in bundles {
+                    let notify = handle.clone();
+                    let changed: Arc<dyn Fn() + Send + Sync> =
+                        Arc::new(move || drop(tauri::Emitter::emit_to(&notify, "main", mirror::CHANGED_EVENT, ())));
+                    let outcome = service.use_application(&id, &bundle_id, system.app_mirror.clone(), waiting_words(&handle), changed);
+                    if let (Err(code), Ok(running)) = (outcome, service.running()) {
+                        let _ = running.log.append(&Entry::new(Some(&id), name.as_deref(), "appMirrorQuickStart", code).with_detail(&bundle_id));
+                    }
+                }
+            });
+        }
+    }
+
+    /// The person chose to hold the side links while an application is shown, or not.
+    pub fn set_smooth_wanted(&self, on: bool) {
+        if let Some(smooth) = self.running().ok().and_then(|running| running.smooth.get()) {
+            smooth.set_wanted(on);
+        }
+    }
+
+    /// The device and application of each window that this Mac shows now.
+    pub fn app_mirrors(&self) -> Vec<(String, String)> {
+        self.running().map(|running| running.mirrors.list()).unwrap_or_default()
+    }
+
+    /// Ends the window of one application of a device.
+    pub fn end_app_mirror(&self, id: &str, bundle_id: &str) -> Result<(), &'static str> {
+        DeviceId::parse(id)?;
+        let running = self.running()?;
+        running.mirrors.end(id, bundle_id);
+        running.mirrors_changed();
+        Ok(())
+    }
+
     /// Ends the screen listener of a device, or of every device.
     fn end_screens(running: &Running, id: Option<&str>) {
         let gone: Vec<Arc<screen::Relay>> = running
@@ -1593,6 +1846,11 @@ impl Service {
             hub.cut(id);
         }
         Self::end_screens(running, Some(id));
+        running.mirrors.end_all(Some(id));
+        running.mirrors_changed();
+        if let Ok(marks) = &running.quick_apps {
+            let _ = marks.drop_device(id);
+        }
         if let Some(streams) = &running.device_streams {
             streams.cut(id);
         }
@@ -1779,6 +2037,11 @@ impl Service {
                 hub.stop();
             }
             Self::end_screens(running, None);
+            running.mirrors.end_all(None);
+            // The side links come back with the app, never after it.
+            if let Some(smooth) = running.smooth.get() {
+                smooth.release();
+            }
             if let Some(streams) = &running.device_streams {
                 streams.stop();
             }
@@ -2340,7 +2603,7 @@ mod tests {
         assert!(service.peer_may_run_actions(ID_A) && service.peer_may_use_mailbox(ID_A));
         assert_eq!(
             service.set_permissions(ID_A, with_actions(true)),
-            Ok(vec![Capability::Applications, Capability::Mailbox, Capability::Meetings, Capability::Screen])
+            Ok(vec![Capability::Applications, Capability::Mailbox, Capability::Meetings, Capability::Screen, Capability::UseApplications])
         );
         assert!(service.peer_may_run_actions(ID_A) && !service.peer_may_use_mailbox(ID_A));
         assert_eq!(service.set_permissions(ID_A, with_actions(false)), Ok(vec![Capability::Actions]));

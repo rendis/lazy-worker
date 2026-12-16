@@ -33,6 +33,9 @@ pub enum Capability {
     Meetings,
     /// See whether Screen Sharing is on and open this screen through Lazy Worker. macOS still asks for the password.
     Screen,
+    /// Use one application of this device in a window there: see it, and move the pointer and type in it. It is real
+    /// control of that application, so it stays apart from `Applications`, which only opens them.
+    UseApplications,
 }
 
 /// The module that declares a capability. The window groups the capabilities under it.
@@ -51,7 +54,7 @@ pub enum Module {
 
 impl Capability {
     /// Every capability, in the order of the window. A new one goes here and in `module`.
-    pub const ALL: [Capability; 10] = [
+    pub const ALL: [Capability; 11] = [
         Self::Tools,
         Self::Awake,
         Self::PassThrough,
@@ -62,6 +65,7 @@ impl Capability {
         Self::Mailbox,
         Self::Meetings,
         Self::Screen,
+        Self::UseApplications,
     ];
 
     /// The module that declares it. There is no default arm: a new capability must name its module.
@@ -70,7 +74,7 @@ impl Capability {
             Self::Tools => Module::Tools,
             Self::Awake => Module::Awake,
             Self::PassThrough | Self::Providers | Self::Hub => Module::Ai,
-            Self::Applications => Module::Applications,
+            Self::Applications | Self::UseApplications => Module::Applications,
             Self::Actions => Module::Actions,
             Self::Mailbox => Module::Mailbox,
             Self::Meetings => Module::Meetings,
@@ -148,6 +152,10 @@ impl Level {
     pub fn granted(&self) -> Granted {
         match self {
             Self::Full => Granted::EVERYTHING,
+            // Using an application needs its list and opens it, which is what Applications allows.
+            Self::Custom { capabilities } if capabilities.contains(&Capability::UseApplications) => {
+                Granted(Granted::of(capabilities).0 | Capability::Applications.bit())
+            }
             Self::Custom { capabilities } => Granted::of(capabilities),
 
             Self::Paired => Granted(Capability::Mailbox.bit()),
@@ -241,6 +249,14 @@ pub fn registry() -> Vec<Declared> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn using_an_application_grants_its_list_too() {
+        let level = Level::custom([Capability::UseApplications]);
+        assert!(level.allows(Capability::Applications) && level.allows(Capability::UseApplications));
+        assert!(!Level::custom([Capability::Applications]).allows(Capability::UseApplications));
+        assert!(!level.allows(Capability::Actions));
+    }
 
     #[test]
     fn the_registry_names_every_capability_once_with_its_own_bit() {

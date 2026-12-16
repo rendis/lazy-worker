@@ -8,6 +8,7 @@ mod discovery;
 mod documents;
 mod install;
 mod jobs;
+mod link_priority;
 pub mod local;
 mod login_item;
 mod web_page;
@@ -22,6 +23,7 @@ mod screen;
 mod screen_cover;
 mod secrets;
 mod session_activity;
+mod app_mirror;
 mod settings;
 mod ssh_server;
 mod terminal;
@@ -56,6 +58,8 @@ pub fn system() -> System {
         login_item: login_item::adapter(),
         web_page: web_page::adapter(),
         settings: settings::adapter(),
+        app_mirror: app_mirror::adapter(),
+        link_priority: link_priority::adapter(),
         meeting_support,
         meeting_audio: meeting_audio::adapter(),
         meeting_screen: meeting_screen::adapter(),

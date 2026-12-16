@@ -462,7 +462,7 @@ for (const { arch, triple } of targets) {
   if (plist(app, "CFBundleShortVersionString") !== version) fail(`the ${arch} app is not version ${version}.`);
   if (plist(app, "CFBundleIdentifier") !== identifier) fail(`the ${arch} app has another identifier.`);
   run("codesign", ["--verify", "--deep", "--strict", app], { quiet: true });
-  for (const name of ["lazy-worker", "activity-helper"]) {
+  for (const name of ["lazy-worker", "activity-helper", "app-mirror-helper"]) {
     const binary = path.join(app, "Contents/MacOS", name);
     const details = report("codesign", "-dv", "--verbose=4", binary);
     if (run("lipo", ["-archs", binary], { quiet: true }) !== arch) fail(`${name} for ${arch} has another architecture.`);
@@ -471,7 +471,7 @@ for (const { arch, triple } of targets) {
     const entitlements = run("codesign", ["-d", "--entitlements", "-", "--xml", binary], { quiet: true });
     const loosened = unsafeEntitlements.filter(key => entitlements.includes(key));
     if (loosened.length) fail(`${name} for ${arch} has entitlements that weaken the hardened runtime: ${loosened.join(", ")}.`);
-    // The app holds exactly the microphone entitlement (the capture helper it starts is attributed to it); its helper none.
+    // The app holds exactly the microphone entitlement (the capture helper it starts is attributed to it); its Activity and mirror helpers none.
     const wanted = name === "lazy-worker" ? appEntitlements.allowed : [];
     const heldKeys = [...entitlements.matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]).sort();
     if (JSON.stringify(heldKeys) !== JSON.stringify([...wanted].sort())) {
@@ -617,7 +617,7 @@ if (previous) {
       await runAsync(verifier, [path.join(root, "src-tauri/tauri.macos.conf.json"), previous, binary, platform, endpoint, version])
         .catch(error => fail(`the ${arch} update rehearsal failed: ${error.message}`));
       if (plist(app, "CFBundleShortVersionString") !== version) fail(`the ${arch} rehearsal did not install ${version}.`);
-      for (const name of ["lazy-worker", "activity-helper"]) {
+      for (const name of ["lazy-worker", "activity-helper", "app-mirror-helper"]) {
         const installed = fs.readFileSync(path.join(app, "Contents/MacOS", name));
         if (!installed.equals(fs.readFileSync(path.join(stage, arch, "Lazy Worker.app/Contents/MacOS", name)))) {
           fail(`${name} installed by the ${arch} rehearsal differs from the built one.`);

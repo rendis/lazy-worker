@@ -85,6 +85,19 @@ impl Handler for Fake {
         }))
     }
 
+    /// An application stand-in: it sends a chunk every 50 ms until it is cut.
+    fn mirror_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+        Ok(Box::new(|mut stream: crate::platform::Duplex| {
+            let _ = stream.write_all(b"app ");
+            for _ in 0..200 {
+                if stream.write_all(b"picture ").is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }))
+    }
+
     /// A Pass-through stand-in: a tunnel that sends a tick every 50 ms until it is cut.
     fn pass_through_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
         if self.pass_through_off.load(Ordering::SeqCst) {
@@ -502,6 +515,48 @@ fn a_screen_link_needs_screen_in_the_level_on_every_stream_and_losing_screen_cut
     }
     assert_eq!(log.iter().filter(|entry| entry.request == "screenStream").map(|entry| entry.count).sum::<u32>(), 1);
     assert!(log.iter().filter(|entry| entry.request.starts_with("screen")).all(|entry| entry.detail.is_none()), "a screen logs nothing of what it carries");
+}
+
+#[test]
+fn an_application_link_needs_use_applications_on_every_stream_and_losing_it_cuts_only_that_link() {
+    use crate::capabilities::{Capability, Level};
+    use crate::remote::stream::{Service, StreamName};
+    let setup = setup("stream-app");
+    setup.pair(ID_A, false, true);
+    let permit = |control: bool, use_applications: bool| {
+        let level = Level::from_legacy(control, false, false, false);
+        setup.peers.set_permissions(ID_A, if use_applications { level.with(Capability::UseApplications) } else { level }).unwrap();
+    };
+    let app = || link_to(&setup, ID_A, StreamName::Link(Service::UseApplication));
+    // Pairing alone, and Screen alone, do not reach an application.
+    permit(true, false);
+    let refused = app();
+    assert_eq!((refused.code.recv_timeout(crate::test_support::WAIT_BOUND).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"useApplicationsNotAllowed\"}\n".into()));
+    // Full control grants every capability, this one included.
+    setup.peers.set_permissions(ID_A, Level::Full).unwrap();
+    app().link.expect("Full control opens the link").close();
+    permit(false, true);
+    let linked = app();
+    let link = linked.link.expect("the link opens with Use applications");
+    let (sink, _stream) = on_link(&link, b"");
+    wait_for(&sink, "picture");
+    assert!(sink.text().starts_with("{\"ok\":\"stream\"}\napp picture"), "{}", sink.text());
+    // The capability is checked again on every stream.
+    permit(true, false);
+    assert_eq!(answer(&link, b""), "{\"error\":\"useApplicationsNotAllowed\"}\n");
+    permit(true, true);
+
+    // Losing it ends the application link and its open stream. A provider link of the device stays.
+    let provider = provider_link(&setup, ID_A, "p-kimi").link.unwrap();
+    permit(true, false);
+    setup.server.close_mirrors(ID_A);
+    assert_eq!(linked.code.recv_timeout(crate::test_support::WAIT_BOUND), Ok(0), "the helper ended with the link");
+    link.close();
+    assert!(answer(&provider, b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n").ends_with("ok"));
+    let log = setup.log.read();
+    assert!(log.iter().any(|entry| entry.request == "appMirrorStreamRefused" && entry.outcome == "useApplicationsNotAllowed"));
+    assert!(log.iter().filter(|entry| entry.request == "appMirrorStream").map(|entry| entry.count).sum::<u32>() >= 1);
+    assert!(log.iter().filter(|entry| entry.request.starts_with("appMirror")).all(|entry| entry.detail.is_none()), "a mirror logs nothing of what it carries");
 }
 
 fn refused_for(setup: &Setup, id: &str) -> String {
@@ -1442,7 +1497,7 @@ fn a_frame_that_breaks_a_rule_or_the_end_of_the_input_ends_the_shell() {
             _ => shell.input.shutdown(std::net::Shutdown::Both).unwrap(),
         }
         let code = shell.result.recv_timeout(crate::test_support::WAIT_BOUND).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
-        assert_eq!(code, 128 + libc::SIGHUP, "{ending}");
+        assert_eq!(code, crate::platform::HANGUP_EXIT, "{ending}");
         assert!(process_gone(sleeping), "{ending}: the shell group is still running");
     }
 }
@@ -1459,8 +1514,7 @@ fn sleeper(pids: &PathBuf) -> i32 {
 
 fn process_gone(pid: i32) -> bool {
     for _ in 0..200 {
-        // SAFETY: signal 0 only checks that the process exists.
-        if unsafe { libc::kill(pid, 0) } != 0 {
+        if !crate::platform::process_exists(pid) {
             return true;
         }
         thread::sleep(Duration::from_millis(25));
@@ -1555,7 +1609,7 @@ fn a_shell_runs_while_the_grant_lasts_and_each_way_to_end_it_ends_the_session() 
         shell.result.recv_timeout(crate::test_support::WAIT_BOUND).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
         assert!(process_gone(sleeping), "{ending}: the shell group is still running");
         // The shell's code goes to the other device as the last frame.
-        assert_eq!(frames_of(&shell.sink).1.last(), Some(&crate::remote::terminal::Frame::Exit(128 + libc::SIGHUP)), "{ending}");
+        assert_eq!(frames_of(&shell.sink).1.last(), Some(&crate::remote::terminal::Frame::Exit(crate::platform::HANGUP_EXIT)), "{ending}");
         for _ in 0..100 {
             if setup.log.read().iter().any(|entry| entry.request == "shellEnd") {
                 break;

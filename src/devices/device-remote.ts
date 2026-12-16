@@ -3,7 +3,7 @@ import { type FileShare } from "../bridge/files";
 import { tools } from "../app/modules";
 import { h, icon, fill, setAttribute } from "../ui/dom";
 import { only, fadeText } from "../ui/motion";
-import { copyButton } from "../ui/ui";
+import { copyButton, whileOpening } from "../ui/ui";
 import { isLinkError, isRefusal } from "../bridge/remote";
 import { formatClock } from "../ui/time";
 import type { DevicesContext } from "./device-context";
@@ -15,7 +15,7 @@ export type RemoteApi = {
 };
 
 export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
-  const { list, host, toolRow, appRow, moreApps, openApps, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
+  const { list, host, toolRow, appRow, moreApps, openApps, smoothRow, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
 
 
   function remoteBody(device: RemoteDevice, quickMail: HTMLElement) {
@@ -24,14 +24,15 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const toolList = list<RemoteTool>(toolRows, tool => JSON.stringify([host.language(), tool.id, device.name]),
       tool => toolRow(device, tool));
     const appHost = h("div", {});
-    const appList = list<AppItem>(appHost, app => JSON.stringify([host.language(), app.name, app.version]), appRow(device));
+    const appList = list<AppItem>(appHost, app => JSON.stringify([host.language(), app.name, app.version, app.use]), appRow(device));
     let latest = device;
     const more = moreApps(button => openApps(latest, button));
     const actionHost = h("div", {});
     const actionList = list<SavedAction>(actionHost, actionSignature, actionRow(device));
     const actionSearch = searchField("searchActions", () => ctx.render());
     const toolsBody = tabBody(toolRows);
-    const appsBody = tabBody(appHost, more.root);
+    const smooth = smoothRow();
+    const appsBody = tabBody(smooth.root, appHost, more.root);
     const actionsBody = tabBody(actionHost);
 
     const shellNote = h("span", { class: "setting-note" });
@@ -43,7 +44,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     });
     const copy = copyMade;
     terminal.button.addEventListener("click", () => {
-      void desktop.openShell(latest.id).catch(error => host.fail(error));
+      void whileOpening([terminal], () => desktop.openShell(latest.id)).catch(error => host.fail(error));
     });
     // Each way into the other device is one row. A new way is another row in this list.
     const terminalRow = h("div", { class: "device-row" },
@@ -53,8 +54,9 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const screenState = h("span", { class: "setting-note" });
     const screen = iconButton(t("openScreenTip"), "monitor-up", "outlined");
     const quickScreen = ctx.labelButton(t("connectScreen"), "monitor");
+    // Both buttons open the same screen, so both say that it opens: macOS shows its window a few seconds later.
     for (const trigger of [screen.button, quickScreen.button]) trigger.addEventListener("click", () => {
-      void desktop.openScreen(latest.id).catch(error => host.fail(error));
+      void whileOpening([screen, { ...quickScreen, opening: t("appsOpening") }], () => desktop.openScreen(latest.id)).catch(error => host.fail(error));
     });
     const screenRow = h("div", { class: "device-row" },
       h("span", { class: "action-icon" }, icon("monitor")),
@@ -108,6 +110,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         const state = appsOf(current.id);
         const listed = state.apps ?? [];
         const denied = state.permitted === false;
+        const use = found?.permissions?.capabilities?.includes("useApplications") === true;
         const shown = denied ? [] : shownApps(current, listed);
         appList.sync(shown);
         more.update(denied ? 0 : Math.max(0, listed.length - shown.length));
@@ -117,6 +120,8 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         else if (!state.apps) message = state.error ? t(isLinkError(state.error) ? "remoteLost" : "appsUnavailable") : t("appsLoading");
         if (!message && listed.length === 0) message = t("appsNone");
         appsBody.say(message);
+        // The line only shows for a device that lets this one use its applications, and while its list shows.
+        smooth.update({ shown: use && !denied && state.apps !== undefined, name: current.name, remote: state.smooth });
         // Off says so inside the tab, so the tab name keeps its room.
         tabs.summary("apps", !denied && state.apps ? String(listed.filter(app => app.open).length) : "");
 

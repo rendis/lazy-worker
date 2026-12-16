@@ -7,7 +7,7 @@ import { moreMenu } from "../ui/menus";
 import { errorKey, ModelPicker, modelName } from "../ui/model-picker";
 import { only, setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
-import { actionButton, confirmInline, copyButton, iconButton, infoTip, quickStartSwitch, settingRow, textField, textLink, tip } from "../ui/ui";
+import { actionButton, confirmInline, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, textField, textLink, tip } from "../ui/ui";
 import { card, enter, glide, leave, places } from "../ui/cards";
 import { disclosure, h, icon, setCollapse } from "../ui/dom";
 import type { ProxyContext } from "./proxy-context";
@@ -86,9 +86,12 @@ export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
       // An app that is open already says so on the button, so it never looks like one that is missing.
       const isRunning = blockedBy === undefined && !reopen && runningApp(ctx, current);
       const reason = blockedBy ?? (isRunning ? "clientAppRunning" : undefined);
+      // While the app opens, its button says so: a connection through another device takes a moment.
+      const opening = s.openingApp === current.id || s.reopenBusy === current.id;
       button.disabled = reason !== undefined || s.reopenBusy === current.id;
       button.toggleAttribute("data-running", isRunning);
-      const word = ctx.host.translate(reopen ? "reopen" : isRunning ? "openRunning" : "open");
+      setOpening(button, opening);
+      const word = ctx.host.translate(opening ? "appsOpening" : reopen ? "reopen" : isRunning ? "openRunning" : "open");
       if (label && label.textContent !== word) label.textContent = word;
       button.setAttribute("aria-label", `${ctx.host.translate(reopen ? "reopen" : "open")} ${title(current)}`);
       // Through a device whose network inspects encrypted traffic, Open still works, and its tip warns first.
@@ -456,6 +459,9 @@ export function mountClients(ctx: ProxyContext) {
       ctx.host.fail(reason === "providerOffOn" ? "providerOff" : reason === "passThroughOffOn" ? "passThroughOff" : reason);
       return;
     }
+    if (s.openingApp === app.id) return;
+    s.openingApp = app.id;
+    ctx.calls.render();
     try {
       if (["provider", "deviceProvider", "hubProvider"].includes(app.route.kind)) {
         await desktop.launchWithProvider(app.id, app.models.model || null);
@@ -472,6 +478,7 @@ export function mountClients(ctx: ProxyContext) {
     } catch (error) {
       ctx.host.fail(errorKey(error, "proxyLaunchFailed"));
     }
+    s.openingApp = undefined;
     ctx.calls.render();
   }
 

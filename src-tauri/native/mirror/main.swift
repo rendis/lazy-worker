@@ -1,0 +1,178 @@
+// mirror: shows one app of a Mac in a window on another Mac.
+//
+//   mirror status                              one JSON line: permissions and support, no prompt
+//   mirror request screenRecording|accessibility   asks macOS for that permission, then prints the status
+//   mirror host --bundle <id> [--size WxH]     captures the app and applies input; frames over stdin and stdout
+//   mirror view --title <text>                 shows the frames in a window; input goes out on stdout
+//
+// Standard output carries frames and nothing else; diagnostics are one line each on standard error,
+// prefixed "mirror:". Both ends finish with exit 0 when standard input closes.
+
+import AppKit
+import ApplicationServices
+import ScreenCaptureKit
+
+/// ScreenCaptureKit needs macOS 12.3, and the virtual display is a private class that must be there.
+func supported() -> Bool {
+    guard #available(macOS 12.3, *) else { return false }
+    return VirtualScreen.available
+}
+
+func printStatus() {
+    let status: [String: Bool] = [
+        "screenRecording": CGPreflightScreenCaptureAccess(),
+        "accessibility": AXIsProcessTrusted(),
+        "supported": supported(),
+    ]
+    let json = try! JSONSerialization.data(withJSONObject: status, options: [.sortedKeys])
+    FileHandle.standardOutput.write(json + Data("\n".utf8))
+}
+
+/// Asks macOS for one permission, which shows its own prompt once, then prints the status like `status`.
+func request(_ permission: String) {
+    switch permission {
+    case "screenRecording": _ = CGRequestScreenCaptureAccess()
+    case "accessibility":
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    default: usage()
+    }
+    printStatus()
+}
+
+/// The app is the copy at `path`, which the device's own scan found for this bundle id; no path ever comes from the
+/// wire. Without a path the system says where the app is.
+@available(macOS 12.3, *)
+func runHost(bundle: String, path: String?, size: (Int, Int)) {
+    guard CGPreflightScreenCaptureAccess() else { fail("screen recording is not allowed", code: Exit.permission) }
+    guard AXIsProcessTrusted() else { fail("accessibility is not allowed", code: Exit.permission) }
+    // The host has no window and must never be the app in front: real keys go to the app in front.
+    NSApplication.shared.setActivationPolicy(.accessory)
+    _ = NSApplication.shared // a window server connection, which the capture needs
+    let wire = Wire()
+    wire.start() // standard input closing ends the program, also while the app opens
+    wire.endOnTerminate()
+    var session: HostSession?
+    Task { @MainActor in
+        do {
+            // The app opens behind what the person there has in front, and its largest window is the one shown.
+            let listed = path.map { URL(fileURLWithPath: $0) }
+            if let listed, Bundle(url: listed)?.bundleIdentifier != bundle { fail("the app at that path is not \(bundle)") }
+            guard let url = listed ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { fail("no app \(bundle)") }
+            let opening = NSWorkspace.OpenConfiguration()
+            opening.activates = false
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: opening)
+            var found: SCWindow?
+            for _ in 0..<120 where found == nil {
+                try await Task.sleep(nanoseconds: 250_000_000)
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+                found = content.windows
+                    .filter { $0.owningApplication?.bundleIdentifier == bundle && $0.windowLayer == 0 && $0.frame.width > 200 && $0.frame.height > 150 }
+                    .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+            }
+            guard let window = found else { fail("\(bundle) has no window") }
+            let made = HostSession(window: window, wire: wire)
+            // Where the person there has the window, read before any display is made.
+            made.original = window.frame
+            try await made.start(fps: 60)
+
+            // Each program gives its displays an identity of their own, so two applications shown at once are two displays.
+            let serial = (UInt32(truncatingIfNeeded: getpid()) & 0x3fff_ffff) << 1
+            var screen = VirtualScreen(width: size.0, height: size.1, serial: serial | 1)
+            guard screen != nil else { fail("no virtual display") }
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            var online: UInt32 = 0
+            CGGetOnlineDisplayList(0, nil, &online)
+            if online == 1 {
+                // A device with no screen: the first display takes the place of the main one, with the Spaces
+                // that were there, and the app gets a second one with a Space of its own.
+                made.screens.append(screen!)
+                guard let second = VirtualScreen(width: size.0, height: size.1, serial: serial + 2) else { fail("no second virtual display") }
+                screen = second
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                note("no screen here, a desk display was made")
+            }
+            made.screens.append(screen!)
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let area = screen!.bounds
+            made.ownScreen = area
+            // The window fills its own screen, under that screen's menu bar.
+            made.inputQueue.sync { made.leaveFullScreen() }
+            // When the mirror ends, held keys are let go and the window goes back where the person there had it.
+            // The keys come up at once, whatever the input queue waits for; the window has a second to go back.
+            onCleanup {
+                made.letGo()
+                let done = DispatchSemaphore(value: 0)
+                made.inputQueue.async {
+                    made.restore()
+                    done.signal()
+                }
+                _ = done.wait(timeout: .now() + 1)
+            }
+            made.inputQueue.async {
+                made.control(["x": Double(area.minX), "y": Double(area.minY) + 30, "w": Double(area.width), "h": Double(area.height) - 30])
+            }
+            try await Task.sleep(nanoseconds: 2_500_000_000)
+            try await made.captureDisplay()
+
+            wire.onFrame { kind, body in
+                switch kind {
+                case .input: made.inputQueue.async { made.input(body) }
+                case .pulse where body.count == 8:
+                    var answer = body
+                    answer.append(be(nowNs()))
+                    wire.send(.pulse, answer)
+                default: break
+                }
+            }
+            made.frames.async { made.connect() }
+            session = made
+        } catch { fail("\(error.localizedDescription)") }
+    }
+    // The application loop, not a bare run loop: it takes the window server's events, and only then does this
+    // program hear that the displays were arranged again (another mirror started or ended).
+    NSApplication.shared.run()
+    _ = session
+}
+
+func runView(title: String?, waiting: String?, spanish: Bool) {
+    // The mirror forwards input as it comes: the system must not put its timers together while it is in the background.
+    let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "mirror")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let viewer = Viewer(wire: Wire(), title: title, waiting: waiting, spanish: spanish)
+    app.delegate = viewer
+    app.run()
+    _ = awake
+}
+
+func usage() -> Never {
+    fail("""
+    usage: mirror status | mirror request screenRecording|accessibility | mirror host --bundle <bundle id> [--path <absolute path>] [--size WxH] | mirror view [--title <text>] [--waiting <text>] [--language en|es]
+    """, code: 2)
+}
+
+switch CommandLine.arguments.dropFirst().first {
+case "status":
+    printStatus()
+case "request":
+    guard CommandLine.arguments.count == 3 else { usage() }
+    request(CommandLine.arguments[2])
+case "host":
+    guard let bundle = arg("bundle"), !bundle.isEmpty, bundle.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil else { usage() }
+    var size = (1440, 900)
+    if let text = arg("size") {
+        guard let parsed = parseSize(text) else { usage() }
+        size = parsed
+    }
+    guard #available(macOS 12.3, *), VirtualScreen.available else { fail("unsupported", code: Exit.unsupported) }
+    let path = arg("path")
+    if let path, !path.hasPrefix("/") { usage() }
+    runHost(bundle: bundle, path: path, size: size)
+case "view":
+    // The app says its language; alone, the system's first language decides.
+    let spanish = arg("language").map { $0 == "es" } ?? (Locale.preferredLanguages.first?.hasPrefix("es") ?? false)
+    runView(title: arg("title"), waiting: arg("waiting"), spanish: spanish)
+default:
+    usage()
+}

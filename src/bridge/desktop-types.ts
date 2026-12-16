@@ -471,7 +471,7 @@ export type MailboxConversation = { items: MailboxItem[]; folder: string; grante
 export type MailboxSummary = { party: MailboxParty; unread: number; pending: number; granted: boolean | null; check: MailboxCheck | null };
 
 /** What a module lets another device do here. Keep it equal to `Capability` in `capabilities.rs`. */
-export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox" | "meetings" | "screen";
+export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox" | "meetings" | "screen" | "useApplications";
 /** The module that declares a capability, under which the capability window lists it. */
 export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox" | "meetings" | "screen";
 export type DeclaredCapability = { id: CapabilityId; module: CapabilityModule };
@@ -553,6 +553,13 @@ export type ActionDraft = { name: string; description: string; command: string; 
 export type RemoteTool = { id: ToolId; running: boolean };
 /** An application of another device. `bundleId` names it, and `version` is part of the name of its cached icon. */
 export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean };
+/** What a device lets another one do with its applications in a window there: whether macOS can share them, and the two permissions it needs. */
+export type AppMirrorStatus = { supported: boolean; screenRecording: boolean; accessibility: boolean };
+export type AppMirrorPermission = "screenRecording" | "accessibility";
+/** An application of the device `id` that is shown in a window here. */
+export type AppMirror = { id: string; bundleId: string };
+/** Whether the device prioritizes smoothness while an application of another one shows here, and whether its one-time administrator step is done. */
+export type SmoothMirror = { on: boolean; ready: boolean };
 export type RemoteDevice = {
   id: string;
   name: string;
