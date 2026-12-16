@@ -1,20 +1,20 @@
 import "./meeting-library.css";
 import {
-  desktop, type MeetingFilter, type MeetingFolder, type MeetingItem, type MeetingLibrary, type MeetingTask, type MeetingsSettings, type MeetingsState, type SearchAnswer,
+  desktop, type MeetingFilter, type MeetingFolder, type MeetingItem, type MeetingLibrary, type MeetingsSettings, type MeetingsState, type SearchAnswer,
 } from "../bridge/desktop";
 import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setCollapse, setText } from "../ui/dom";
-import { saveMeetingTask } from "../bridge/meeting-task";
 import { formatBytes } from "../bridge/files";
 import { clearMeetingFavorites, isMeetingFavorite, meetingGeneration, onMeetingFavoritesChanged, syncMeetingFavorites, toggleMeetingFavorite } from "../bridge/meeting-favorites";
 import { mountMeetingDocument, type MeetingDocumentTab } from "./meeting-document";
 import { messages, type Language, type Message } from "../i18n/messages";
-import { formatDay, formatHourMinute, formatMeetingLength, formatRecent, formatShortDay } from "../ui/time";
+import { formatHourMinute, formatMeetingLength, formatRecent, formatShortDay } from "../ui/time";
 import { meetingTitle } from "./meeting-live";
 import { moreMenu, withContextMenu, type MenuChoice } from "../ui/menus";
 import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, selectField, textField } from "../ui/ui";
 import { fadeThrough, hideNow, only, setHidden } from "../ui/motion";
-import { askPermission } from "../ui/permission";
 import { afterReveal } from "./meeting-navigation";
+import { mountLibraryFolders } from "./meeting-library-folders";
+import { mountLibraryTasks } from "./meeting-library-tasks";
 
 /**
  * The library of the Meetings section (storytelling section 4, mockup 05), like the explorer of Obsidian: a column with the
@@ -61,7 +61,6 @@ const COLUMN = { min: 220, max: 420, fallback: 260, step: 16 } as const;
 const MAIN_ROOM = 420;
 const POLL_MS = 3000;
 const SEARCH_DELAY = 250;
-const DRAG_PIXELS = 5;
 
 function stored<T>(key: string, fallback: T): T {
   try {
@@ -95,11 +94,6 @@ const weekStart = (date: Date) => {
   return start;
 };
 
-function newId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  return `f-${[...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("")}`;
-}
-
 export function mountLibrary(host: Host) {
   const t = host.translate;
   const { bind, track, retranslate } = labels(t);
@@ -120,7 +114,6 @@ export function mountLibrary(host: Host) {
   let returnPoint: { key: string; scrollTop: number } | undefined;
   let opening = 0;
   let vaultEpoch = 0;
-  let taskWrites = Promise.resolve();
   let query = "";
   let filter: MeetingFilter = {};
   let lock: "locked" | "recover" | null = null;
@@ -217,7 +210,7 @@ export function mountLibrary(host: Host) {
     root.inert = doc.top.inert = true;
     try {
       if (!await doc.canLeave()) return;
-      await taskWrites;
+      await taskOps.flushWrites();
       if (lock !== null || (!discardDrafts && host.beforeLock && !await host.beforeLock())) return;
       if (lock !== null) return;
       await desktop.lockMeetings();
@@ -434,187 +427,30 @@ export function mountLibrary(host: Host) {
     column.querySelectorAll<HTMLElement>("[data-tag]").forEach(node => mark(node, view.kind === "tag" && view.tag === node.dataset.tag));
   }
 
-  // --- Folders ---------------------------------------------------------------------------------------------------------
+  // --- Folders & dragging ----------------------------------------------------------------------------------------------
 
-  /** The folders before the last change that Cmd+Z takes back (a new folder, a rename, a move), as in the Finder. */
-  let undoFolders: MeetingFolder[] | undefined;
-
-  /**
-   * Saves the folders. The column shows them at once; a save that fails draws again what the vault holds, so a name the
-   * person typed never stays on screen as if it were kept. `undoable` lets Cmd+Z take the change back.
-   */
-  async function saveFolders(folders: MeetingFolder[], undoable = false, focus?: string): Promise<void> {
-    const before = data.folders;
-    // The folder that was named or moved keeps the focus through each drawing, as a selection in the Finder does, so
-    // Cmd+Z reaches the column.
-    const refocus = () => {
-      if (focus) foldersBox.querySelector<HTMLElement>(`[data-folder="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
-    };
-    data = { ...data, folders };
-    drawColumn();
-    refocus();
-    try {
-      try {
-        await desktop.saveMeetingFolders(folders);
-      } catch (error) {
-        if (error !== "meetingsLocked") throw error;
-        // The person asked for a folder: the vault opens for it, as Grabar opens it, and is made on its first use, so a
-        // first folder never ends in "locked" with nothing to open. A vault that exists asks the person, and what it
-        // asks is explained first.
-        const vault = (await desktop.getMeetingsState()).vault;
-        if (vault.exists && host.settings().requireTouchId) {
-          const go = await askPermission({
-            glyph: "fingerprint", title: t("permVaultTitle"), why: t("permVaultWhy"),
-            next: t(vault.biometrics ? "permVaultNextTouch" : "permVaultNextPassword"), action: t("permissionRequest"),
-          });
-          if (!go) {
-            await reload();
-            return;
-          }
-        }
-        await desktop.unlockMeetings();
-        await desktop.saveMeetingFolders(folders);
-      }
-      undoFolders = undoable ? before : undefined;
-      await reload();
-      refocus();
-    } catch (error) {
-      host.fail(error);
-      data = { ...data, folders: before };
-      lastShown = "";
-      drawColumn();
-      await reload().catch(() => {});
-    }
-  }
-
-  // Cmd+Z (Ctrl+Z) in the column takes back the last folder change, while no field has the focus.
-  column.addEventListener("keydown", event => {
-    if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
-    if ((event.target as Element).closest("input, textarea, [contenteditable=\"true\"]") || !undoFolders || !editable) return;
-    event.preventDefault();
-    const previous = undoFolders;
-    undoFolders = undefined;
-    void saveFolders(previous);
-  });
-
-  function createFolder(name: string, parent: string | null): void {
-    const id = newId();
-    if (parent) open.add(parent);
-    open.add(id);
-    store(STORE.open, [...open]);
-    void saveFolders([...data.folders, { id, name, parent }], true, id);
-  }
-
-  function renameFolder(id: string, name: string): void {
-    void saveFolders(data.folders.map(folder => (folder.id === id ? { ...folder, name } : folder)), true, id);
-  }
-
-  /** A folder and everything under it. */
-  function within(id: string): Set<string> {
-    const ids = new Set([id]);
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const folder of data.folders) {
-        if (folder.parent !== null && ids.has(folder.parent) && !ids.has(folder.id)) {
-          ids.add(folder.id);
-          grew = true;
-        }
-      }
-    }
-    return ids;
-  }
-
-  function removeFolder(id: string): void {
-    const gone = within(id);
-    if (view.kind === "folder" && gone.has(view.id)) view = { kind: "recent" };
-    void saveFolders(data.folders.filter(folder => !gone.has(folder.id)));
-  }
-
-  // --- Moving by dragging ----------------------------------------------------------------------------------------------
-
-  type Drag = { kind: "meeting" | "folder"; id: string };
-  let justDragged = false;
-  column.addEventListener("click", event => {
-    if (justDragged) {
-      event.stopPropagation();
-      event.preventDefault();
-    }
-  }, true);
-
-  /** Makes `node` draggable with the pointer. A drag moves a meeting into a folder, or a folder under another. */
-  function dragger(node: HTMLElement, what: Drag, label: string): void {
-    node.addEventListener("pointerdown", down => {
-      // A Control-click on a Mac is a secondary click: it opens the menu, never a drag.
-      if (down.button !== 0 || down.ctrlKey) return;
-      const from = { x: down.clientX, y: down.clientY };
-      let ghost: HTMLElement | undefined;
-      let over: HTMLElement | null = null;
-      const target = (event: PointerEvent): HTMLElement | null => {
-        const found = (document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-drop]") ?? null) as HTMLElement | null;
-        if (!found) return null;
-        if (what.kind === "folder" && found.dataset.drop === "folder" && within(what.id).has(found.dataset.folderId!)) return null;
-        if (what.kind === "folder" && found.dataset.drop === "unfiled") return null;
-        return found;
-      };
-      const move = (event: PointerEvent) => {
-        if (!ghost) {
-          if (Math.hypot(event.clientX - from.x, event.clientY - from.y) < DRAG_PIXELS) return;
-          ghost = h("div", { class: "lib-ghost", "aria-hidden": "true" }, icon(what.kind === "folder" ? "folder" : "file-text"), h("span", {}, label));
-          document.body.append(ghost);
-          host.refreshIcons();
-          column.dataset.dragging = "";
-        }
-        ghost.style.transform = `translate(${event.clientX + 12}px, ${event.clientY + 8}px)`;
-        const next = target(event);
-        if (next !== over) {
-          over?.removeAttribute("data-over");
-          next?.setAttribute("data-over", "");
-          over = next;
-        }
-      };
-      const finish = (event: PointerEvent, drop: boolean) => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", cancel);
-        const dropped = ghost && drop ? target(event) : null;
-        over?.removeAttribute("data-over");
-        ghost?.remove();
-        delete column.dataset.dragging;
-        if (ghost) {
-          justDragged = true;
-          window.setTimeout(() => { justDragged = false; }, 0);
-        }
-        if (dropped) void dropOn(what, dropped);
-      };
-      const up = (event: PointerEvent) => finish(event, true);
-      const cancel = (event: PointerEvent) => finish(event, false);
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", cancel);
-    });
-  }
-
-  async function dropOn(what: Drag, place: HTMLElement): Promise<void> {
-    const folder = place.dataset.drop === "folder" ? place.dataset.folderId! : null;
-    if (what.kind === "meeting") {
-      try {
-        await desktop.updateMeeting(what.id, { folder: folder ?? "" });
-        if (folder) {
-          open.add(folder);
-          store(STORE.open, [...open]);
-        }
-        await reload();
-      } catch (error) {
-        host.fail(error);
-      }
-      return;
-    }
-    if (folder) {
-      open.add(folder);
+  const folderOps = mountLibraryFolders({
+    column,
+    foldersBox,
+    editable,
+    translate: t,
+    settings: host.settings,
+    folders: () => data.folders,
+    setFolders: folders => { data = { ...data, folders }; },
+    markFolderOpen: id => {
+      open.add(id);
       store(STORE.open, [...open]);
-    }
-    await saveFolders(data.folders.map(known => (known.id === what.id ? { ...known, parent: folder } : known)), true, what.id);
-  }
+    },
+    clearLastShown: () => { lastShown = ""; },
+    onFolderRemoved: gone => {
+      if (view.kind === "folder" && gone.has(view.id)) view = { kind: "recent" };
+    },
+    drawColumn,
+    reload,
+    refreshIcons: host.refreshIcons,
+    fail: host.fail,
+  });
+  const { createFolder, renameFolder, removeFolder, dragger } = folderOps;
 
   // --- Search and filters ----------------------------------------------------------------------------------------------
 
@@ -992,7 +828,7 @@ export function mountLibrary(host: Host) {
       return;
     }
     const token = ++opening;
-    if (view.kind === "tasks") await taskWrites;
+    if (view.kind === "tasks") await taskOps.flushWrites();
     if (doc.id() !== null && !await doc.canLeave()) return;
     if (token !== opening) return;
     if (view.kind !== "meeting") {
@@ -1070,144 +906,27 @@ export function mountLibrary(host: Host) {
     ];
   }
 
-  // Only edited forms survive list redraws. Their original task remains the baseline for conflict detection.
-  const taskDrafts = new Map<string, { edit: HTMLButtonElement; form: HTMLElement }>();
-
-  async function updateTask(
-    item: MeetingItem, task: MeetingTask, index: number, patch: Partial<MeetingTask>, focus: "check" | "edit",
-  ): Promise<void> {
-    const epoch = vaultEpoch;
-    const result = await saveMeetingTask(item.id, index, task, patch, () => epoch === vaultEpoch);
-    if (epoch !== vaultEpoch) return;
-    if (result === "conflict") {
-      await reload();
-      throw "libTaskConflict";
-    }
-    const key = `${item.id}:${index}`;
-    if (focus === "edit") taskDrafts.delete(key);
-    await reload();
-    if (epoch !== vaultEpoch || view.kind !== "tasks") return;
-    (content.querySelector<HTMLElement>(`[data-task-${focus}="${CSS.escape(key)}"]`) ?? heading).focus({ preventScroll: true });
-  }
-
-  function editTask(item: MeetingItem, task: MeetingTask, index: number, key: string) {
-    const edit = h("button", { type: "button", class: "lib-task-title lib-task-edit", "data-task-edit": key,
-      "aria-label": `${t("libTaskEdit")} · ${task.text}` }, h("span", {}, task.text), icon("pencil"));
-    const name = textField({ attributes: { type: "text", value: task.text, maxlength: "600", required: true } });
-    const owner = textField({ attributes: { type: "text", value: task.owner ?? "", maxlength: "100" } });
-    const due = textField({ attributes: { type: "text", value: task.due ?? "", maxlength: "100" } });
-    const field = (label: Message, input: HTMLElement) => h("label", { class: "lib-task-field" }, t(label), input);
-    const save = actionButton({ icon: "check", label: t("save"), tone: "primary" });
-    save.type = "submit";
-    const cancel = actionButton({ icon: "x", label: t("cancel") });
-    const fields = h("div", { class: "lib-task-edit-fields" }, field("docTaskText", name), field("docTaskOwner", owner), field("docTaskDue", due));
-    const form = h("form", { class: "lib-task-form" }, fields, h("div", { class: "lib-task-edit-actions" }, cancel, save));
-    const box = collapse(form);
-    box.root.classList.add("lib-task-edit-box");
-    const disclosure = mountDisclosure(edit, box.root, open => {
-      if (open) name.focus({ preventScroll: true });
-    });
-    const editor = { edit, form: box.root };
-    form.addEventListener("input", () => taskDrafts.set(key, editor));
-    const close = () => {
-      taskDrafts.delete(key);
-      disclosure.set(false);
-      if (!edit.isConnected) return;
-      render();
-      content.querySelector<HTMLElement>(`[data-task-edit="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
-    };
-    cancel.addEventListener("click", close);
-    form.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || save.disabled) return;
-      event.stopPropagation();
-      close();
-    });
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      const value = name.value.trim();
-      if (!value || save.disabled) return;
-      fields.inert = true;
-      save.disabled = true;
-      cancel.disabled = true;
-      const patch = { text: value, owner: owner.value.trim() || null, due: due.value.trim() || null };
-      const epoch = vaultEpoch;
-      taskWrites = taskWrites.then(async () => {
-        if (epoch !== vaultEpoch) return;
-        try {
-          await updateTask(item, task, index, patch, "edit");
-          if (epoch === vaultEpoch && edit.isConnected) close();
-        } catch (error) {
-          reportFailure(error);
-        } finally {
-          fields.inert = false;
-          save.disabled = false;
-          cancel.disabled = false;
-        }
-      });
-    });
-    return editor;
-  }
-
-  /** The open pending items of every meeting, newest meeting first. */
-  function resetTaskFilters(): void {
-    taskSearch.input.value = "";
-    hideNow(taskSearch.clear, true);
-    taskStatus.value = "open";
-  }
+  const taskOps = mountLibraryTasks({
+    editable,
+    content,
+    heading,
+    taskSearch,
+    taskStatus,
+    translate: t,
+    language: host.language,
+    meetings: () => data.meetings,
+    vaultEpoch: () => vaultEpoch,
+    inTasksView: () => view.kind === "tasks",
+    reload,
+    render,
+    openMeeting: id => void openMeeting(id, undefined, "summary", id),
+    reportFailure,
+  });
+  const { resetTaskFilters, taskList } = taskOps;
 
   function showTasks(): void {
     resetTaskFilters();
     go({ kind: "tasks" });
-  }
-
-  function taskList(): HTMLElement[] {
-    const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-    const term = fold(taskSearch.input.value.trim());
-    const status = taskStatus.value;
-    const groups = [...data.meetings].sort((a, b) => b.startedAt - a.startedAt).flatMap(item => {
-      const label = meetingTitle(item, t);
-      const byMeeting = !term || fold(label).includes(term);
-      const rows = item.tasks.map((task, index) => ({ task, index })).filter(({ task }) =>
-        (status === "all" || task.done === (status === "done")) &&
-        (byMeeting || fold(task.text).includes(term) || fold(task.owner ?? "").includes(term))
-      ).sort((a, b) => Number(a.task.done) - Number(b.task.done)).map(({ task, index }) => {
-        const key = `${item.id}:${index}`;
-        const check = h("input", { type: "checkbox", "aria-label": task.text, "data-task-check": key });
-        check.checked = task.done;
-        check.disabled = !editable;
-        check.addEventListener("change", () => {
-          check.disabled = true;
-          const done = check.checked;
-          const epoch = vaultEpoch;
-          taskWrites = taskWrites.then(async () => {
-            if (epoch !== vaultEpoch) return;
-            try {
-              await updateTask(item, task, index, { done }, "check");
-            } catch (error) {
-              check.checked = task.done;
-              reportFailure(error);
-            } finally {
-              check.disabled = !editable;
-            }
-          });
-        });
-        const cleaned = task.due?.trim() ?? "";
-        const due = /^\d{4}-\d{2}-\d{2}$/.test(cleaned) ? formatDay(cleaned, host.language()) : cleaned;
-        const editor = editable ? taskDrafts.get(key) ?? editTask(item, task, index, key) : undefined;
-        return h("div", { class: "lib-task", "data-done": String(task.done) }, check,
-          editor?.edit ?? h("span", { class: "lib-task-title" }, task.text),
-          h("span", { class: "lib-task-owner", title: task.owner ?? "" }, task.owner ?? ""),
-          h("span", { class: "lib-task-due", title: due }, due), editor?.form);
-      });
-      if (!rows.length) return [];
-      const date = formatRecent(item.startedAt, host.language(), { today: t("homeToday"), yesterday: t("homeYesterday") });
-      const link = h("button", { type: "button", class: "lib-task-meeting", "data-meeting-row": item.id, title: label },
-        h("span", { class: "lib-name" }, label), icon("arrow-up-right"));
-      link.addEventListener("click", () => void openMeeting(item.id, undefined, "summary", item.id));
-      return [h("section", { class: "lib-task-group" }, h("h3", {}, link, h("span", {}, date)), ...rows)];
-    });
-    const empty = term || status === "done" ? "libNoResults" : "libNoPending";
-    return groups.length ? groups : [h("p", { class: "lib-hint lib-table-empty", role: "status" }, t(empty))];
   }
 
   function scopeLabel(scope: View): string {
@@ -1428,10 +1147,10 @@ export function mountLibrary(host: Host) {
     hideNow(main, true);
     hideNow(column, true);
     data = { meetings: [], folders: [], tags: [] };
-    taskDrafts.clear();
+    taskOps.clearDrafts();
     resetTaskFilters();
     setText(taskCount, "");
-    undoFolders = undefined;
+    folderOps.clearUndo();
     editing = undefined;
     cameFrom = previousScope = { kind: "dashboard" };
     returnPoint = undefined;
