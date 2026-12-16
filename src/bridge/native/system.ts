@@ -1,0 +1,292 @@
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { Language } from "../../i18n/messages";
+import type {
+  ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LidMode, LidStatus,
+  NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
+  Theme, UpdateChannel, UpdateProgress, UpdateStatus,
+} from "../desktop-types";
+import * as preview from "../preview";
+import { native, previewQuery, previewVersion } from "../preview/base";
+import type { Viewer } from "../remote";
+import type { ToolId } from "../tools";
+import { call, macApp } from "./call";
+
+/** The listeners of the preview's update download. */
+const updateProgressListeners = new Set<(progress: UpdateProgress) => void>();
+
+export const systemBridge = {
+  macApp,
+  /** The permission states of Accessibility show on macOS, and in a browser preview with `?accessibility=<state>`. */
+  showsAccessibility: macApp || (!native && previewQuery.has("accessibility")),
+  /** True when the Devices view shows sample data, because no native app answers. */
+  sampleDevices: !native,
+  showWindowTitlebar: !native || macApp,
+  showUpdateCheck: !native || macApp,
+  showPresentationPrivacy: !native || macApp,
+  /** The language and theme of the person at this window. They are always read on this device. */
+  async getViewer(): Promise<Viewer> {
+    if (native) return call("getViewer");
+    return preview.preferences.getViewer();
+  },
+  async getVersion(): Promise<string> {
+    return native ? getVersion() : previewVersion;
+  },
+  async getPreferences(): Promise<Preferences> {
+    if (native) return call("getPreferences");
+    return preview.preferences.getPreferences();
+  },
+  async getSystemLanguage(): Promise<Language> {
+    // WebKit can expose only the primary preferred language to the webview.
+    const local = native ? await call<Language | null>("getSystemLanguage").catch(() => null) : null;
+    if (local) return local;
+    for (const tag of navigator.languages) {
+      const code = tag.toLowerCase().split(/[-_]/, 1)[0];
+      if (code === "es" || code === "en") return code;
+    }
+    return "en";
+  },
+  async saveLanguage(language: Preferences["language"]): Promise<void> {
+    if (native) return call("setLanguage", { language });
+    return preview.preferences.saveLanguage(language);
+  },
+  async saveTheme(theme: Theme): Promise<void> {
+    if (native) return call("setTheme", { theme });
+    return preview.preferences.saveTheme(theme);
+  },
+  async saveActivityRun(run: RunFor): Promise<void> {
+    if (native) return call("setActivityRun", { run });
+    return preview.awake.saveActivityRun(run);
+  },
+  async saveActivityAwake(awake: ActivityAwake): Promise<void> {
+    if (native) return call("setActivityAwake", { awake });
+    return preview.awake.saveActivityAwake(awake);
+  },
+  async saveSchedule(schedule: Preferences["schedule"]): Promise<void> {
+    if (native) return call("setSchedule", { schedule });
+    return preview.awake.saveSchedule(schedule);
+  },
+  async saveQuickStart(tool: ToolId, include: boolean): Promise<void> {
+    if (native) return call("setQuickStart", { tool, include });
+    return preview.preferences.saveQuickStart(tool, include);
+  },
+  async saveStartToolsOnLaunch(enabled: boolean): Promise<void> {
+    if (native) return call("setStartToolsOnLaunch", { enabled });
+    return preview.preferences.saveStartToolsOnLaunch(enabled);
+  },
+  async saveHideWhileSharing(enabled: boolean): Promise<void> {
+    if (native) return call("setHideWhileSharing", { enabled });
+    return preview.preferences.saveHideWhileSharing(enabled);
+  },
+  async saveNotifications(settings: NotificationSettings): Promise<void> {
+    if (native) return call("setNotificationPreferences", settings);
+    return preview.preferences.saveNotifications(settings);
+  },
+  async saveSeenVersion(version: string | null): Promise<void> {
+    if (native) return call("setSeenVersion", { version });
+    return preview.preferences.saveSeenVersion(version);
+  },
+  async saveUpdateChannel(channel: UpdateChannel): Promise<void> {
+    if (native) return call("setUpdateChannel", { channel });
+    return preview.preferences.saveUpdateChannel(channel);
+  },
+  /** Plays a notification sound. A browser preview has none. */
+  async playNotificationSound(soundName: SoundName): Promise<void> {
+    if (macApp) await call("playNotificationSound", { soundName });
+  },
+  /** Whether macOS lets the app show banners. A preview shows a blocked app with `?notify-denied` and an unasked one with `?notify-ask`. */
+  async getNotificationPermission(): Promise<NotificationPermission> {
+    if (macApp) return call("getNotificationPermission");
+    return preview.system.getNotificationPermission();
+  },
+  /** Asks macOS again. It shows its prompt only while the person has not answered. */
+  async requestNotificationPermission(): Promise<void> {
+    if (macApp) await call("requestNotificationPermission");
+  },
+  /** Opens the Notifications pane of System Settings at this app. */
+  async openNotificationSettings(): Promise<void> {
+    if (macApp) await call("openNotificationSettings");
+  },
+  /** Calls `refresh` when the person answers the macOS prompt. */
+  async onNotificationPermission(refresh: () => void): Promise<void> {
+    if (macApp) await listen("notification-permission-changed", refresh);
+  },
+  /** The notifications of the bell, newest first. */
+  async listNotifications(): Promise<AppNotification[]> {
+    if (native) return call("listNotifications");
+    return preview.system.listNotifications();
+  },
+  /** Removes the named notifications from the bell. */
+  async dismissNotifications(ids: string[]): Promise<void> {
+    if (native) return call("dismissNotifications", { ids });
+    return preview.system.dismissNotifications(ids);
+  },
+  /** Removes the notifications that point to a place the person opened, of one kind or of all. */
+  async dismissNotificationRoute(route: string, kind: AppNotification["kind"] | null = null): Promise<void> {
+    if (native) return call("dismissNotificationRoute", { route, kind });
+    return preview.system.dismissNotificationRoute(route, kind);
+  },
+  async clearNotifications(): Promise<void> {
+    if (native) return call("clearNotifications");
+    return preview.system.clearNotifications();
+  },
+  /** Adds a problem that the panel showed to the bell. */
+  async recordNotification(kind: "error" | "info", key: string, params: Record<string, string>, route: string | null): Promise<void> {
+    if (native) return call("recordNotification", { kind, key, params, route });
+    return preview.system.recordNotification(kind, key, params, route);
+  },
+  /** Calls `refresh` when the list of the bell changes. */
+  async onNotificationsChanged(refresh: () => void): Promise<void> {
+    if (native) await listen("notifications-changed", refresh);
+    else preview.system.onNotificationsChanged(refresh);
+  },
+  /** Calls `open` with the place that a click on a macOS banner or the menu bar asks for. */
+  async onNotificationOpen(open: (route: string) => void): Promise<void> {
+    if (native) await listen<string>("notification-open", event => open(event.payload));
+  },
+  /** Lets the Keychain reads of a first launch go on, after the setup guide said why. macOS may ask then. */
+  async allowKeychain(): Promise<void> {
+    if (native) return call("allowKeychain");
+  },
+  /** Opens the notes of every version on GitHub in the browser. */
+  async openReleasesPage(): Promise<void> {
+    if (native) return call("openReleasesPage");
+    window.open("https://github.com/rendis/lazy-worker/releases", "_blank", "noopener");
+  },
+  async getLoginLaunch(): Promise<boolean> {
+    return call("getLoginLaunch");
+  },
+  async setLoginLaunch(enabled: boolean): Promise<void> {
+    return call("setLoginLaunch", { enabled });
+  },
+  startPreviewTools(preferences: Preferences): void {
+    if (native) return;
+    preview.awake.startPreviewTools(preferences);
+  },
+  async saveCaffeinateSettings(settings: CaffeinateSettings): Promise<Statuses> {
+    if (native) return call("saveCaffeinateSettings", { settings });
+    return preview.awake.saveCaffeinateSettings(settings);
+  },
+  async listProcesses(): Promise<RunningProcess[]> {
+    return native ? call("listCaffeinateProcesses") : [
+      { pid: 410, name: "Finder" },
+      { pid: 625, name: "Safari" },
+      { pid: 867, name: "Terminal" },
+    ];
+  },
+  async getStatuses(): Promise<Statuses> {
+    if (native) return call("getStatuses");
+    return preview.awake.getStatuses();
+  },
+  /**
+   * Calls `place` with where macOS drew the window buttons of this window, in points from its top left: when the page
+   * says it is ready, and again when a resize, a zoom, or leaving full screen moves them. The browser preview has none,
+   * so the title bar keeps its fallbacks there.
+   */
+  async onWindowButtons(place: (buttons: { center: number; end: number }) => void): Promise<void> {
+    if (macApp) await listen<{ center: number; end: number }>("window-buttons", event => place(event.payload));
+  },
+  /**
+   * Says that this window has painted its first view, so the app shows it. It runs on this Mac and says nothing about
+   * the link, so it skips `call`. The browser preview has no window to show.
+   */
+  async windowReady(): Promise<void> {
+    if (native) await invoke("dispatch", { request: { command: "windowReady" } });
+  },
+  /**
+   * Copies text on this device. The app writes the pasteboard: the webview loses the user gesture after an awaited call,
+   * so `navigator.clipboard` fails there. A remote window copies on the device of the person who sits at it.
+   */
+  async copyText(text: string): Promise<void> {
+    if (native) return call("copyText", { text });
+    return preview.system.copyText(text);
+  },
+  /**
+   * Opens a web link of a mailbox message in the default browser of the person at this window. The app checks the
+   * address again. The browser preview opens nothing.
+   */
+  async openLink(url: string): Promise<void> {
+    if (native) return call("openLink", { url });
+  },
+  async getActivityAccessibility(): Promise<ActivityAccessibility> {
+    // A preview shows a missing permission with `?accessibility=required`.
+    return native ? call("getActivityAccessibility") : (previewQuery.get("accessibility") as ActivityAccessibility | null) ?? "unsupported";
+  },
+  async requestActivityAccessibility(): Promise<void> {
+    if (native) return call("requestActivityAccessibility");
+    return preview.system.requestActivityAccessibility();
+  },
+  /** True on the first launch of a new installation. A preview shows the setup with `?onboarding`. */
+  async getFirstRun(): Promise<boolean> {
+    return native ? call("getFirstRun") : previewQuery.has("onboarding");
+  },
+  /** The native zoom can finish after the command returns. Wait for the new layout before revealing Home. */
+  async maximizeAfterSetup(): Promise<void> {
+    if (!native) return;
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        window.removeEventListener("resize", finish);
+        window.clearTimeout(fallback);
+        resolve();
+      };
+      // A hidden window may never report its new size.
+      const fallback = window.setTimeout(finish, 500);
+      window.addEventListener("resize", finish);
+      void call<boolean>("maximizeAfterSetup").then(resizing => { if (!resizing) finish(); }, finish);
+    });
+  },
+  async getLidStatus(): Promise<LidStatus> {
+    // A preview shows a Mac that already stays awake with `?lid-external`.
+    return native ? call("getLidStatus") : { supported: true, external: previewQuery.has("lid-external"), authorized: !previewQuery.has("lid-unauthorized") };
+  },
+  /** Saves the choice. macOS can ask for an administrator password before it answers. */
+  async setLidMode(mode: LidMode): Promise<LidStatus> {
+    if (native) return call("setLidMode", { mode });
+    return preview.awake.setLidMode();
+  },
+  async getUpdateStatus(): Promise<UpdateStatus> {
+    return macApp ? call("getUpdateStatus") : preview.system.getUpdateStatus();
+  },
+  async checkForUpdate(): Promise<UpdateStatus> {
+    if (macApp) return call("checkForUpdate");
+    return preview.system.checkForUpdate();
+  },
+  async onAvailableUpdate(refresh: () => void): Promise<void> {
+    if (macApp) await listen("available-update-changed", refresh);
+  },
+  /** Installs the latest release, which can be newer than the one the notice named, and restarts. A preview plays a
+   *  download that never ends in a restart, so the notice can be seen as it goes. */
+  async restartToUpdate(): Promise<void> {
+    if (macApp) return call("restartToUpdate");
+    const total = 23_000_000;
+    for (let downloaded = 0; downloaded <= total; downloaded += total / 20) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      for (const listener of updateProgressListeners) listener({ downloaded, total, installing: false });
+    }
+    for (const listener of updateProgressListeners) listener({ downloaded: 0, total: null, installing: true });
+    await new Promise(() => {});
+  },
+  /** How far an update that installs is, as the app says it (`update-progress`). */
+  async onUpdateProgress(listener: (progress: UpdateProgress) => void): Promise<void> {
+    if (macApp) await listen<UpdateProgress>("update-progress", event => listener(event.payload));
+    else updateProgressListeners.add(listener);
+  },
+  onFocus(refresh: () => void): void {
+    if (native) {
+      void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+        if (focused) refresh();
+      }).catch(() => window.addEventListener("focus", refresh));
+    } else {
+      window.addEventListener("focus", refresh);
+    }
+  },
+  async setToolActive(tool: ToolId, active: boolean): Promise<Statuses> {
+    if (native) return call("setToolActive", { tool, active });
+    return preview.awake.setToolActive(tool, active);
+  },
+  setTheme(theme: Theme): void {
+    if (native) void getCurrentWindow().setTheme(theme === "system" ? null : theme).catch(() => {});
+  },
+};

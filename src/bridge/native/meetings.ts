@@ -1,0 +1,293 @@
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { Language } from "../../i18n/messages";
+import type {
+  MeetingChange, MeetingDocument, MeetingEngine, MeetingFilter, MeetingFolder, MeetingLibrary, MeetingModel,
+  MeetingModelKind, MeetingPlan, MeetingPlanFlow, MeetingRole, MeetingsPlans, MeetingsSettings, MeetingsState,
+  MeetingVoice, MeetingVoices, SearchAnswer, VoiceInput, VoiceReading,
+} from "../desktop-types";
+import { previewPicture } from "../meeting-library-sample";
+import type { MeetingSource } from "../meeting-types";
+import * as preview from "../preview";
+import { native } from "../preview/base";
+import { call } from "./call";
+
+export type MeetingSpeakerTarget = { kind: "self" } | { kind: "known"; id: string };
+
+export const meetingsBridge = {
+  /** Calls `open` when the floating window of a recording asks the panel to open its meeting. */
+  async onMeetingOpen(open: (meeting: string) => void): Promise<void> {
+    if (native) await listen<{ id: string }>("meeting-open", event => open(event.payload.id));
+  },
+  async onFloatingNotes(apply: (edit: { id: string; base: string; notes: string; error: string | null }) => void): Promise<void> {
+    if (native) await getCurrentWebviewWindow().listen<Parameters<typeof apply>[0]>("meeting-floating-notes", event => apply(event.payload));
+  },
+  /** Saves the settings of Meetings. Only the person at this device does. */
+  async saveMeetingsSettings(settings: MeetingsSettings): Promise<void> {
+    if (native) return call("saveMeetingsSettings", { settings });
+    return preview.meetings.saveMeetingsSettings(settings);
+  },
+  async previewMeetingWindow(language: Language, mode: MeetingsSettings["floatingMode"]): Promise<void> {
+    if (native) return call("previewMeetingWindow");
+    const params = new URLSearchParams({ demo: "1", lang: language, mode, theme: document.documentElement.dataset.theme ?? "light" });
+    window.open(`floating.html?${params}`, "_blank", `noopener,popup,width=${mode === "both" ? 660 : 400},height=420`);
+  },
+  async getMeetingsState(): Promise<MeetingsState> {
+    if (native) return call("getMeetingsState");
+    return preview.meetings.getMeetingsState();
+  },
+  /** Asks the system for the microphone and answers what the person chose. Only the person at this device may. */
+  async askMeetingMicrophone(): Promise<MeetingsState["microphone"]> {
+    if (native) return call("askMeetingMicrophone");
+    return preview.meetings.askMeetingMicrophone();
+  },
+  /** Opens the privacy pane of System Settings for one permission. */
+  async openMeetingPrivacySettings(permission: "microphone" | "screenRecording"): Promise<void> {
+    if (native) return call("openMeetingPrivacySettings", { permission });
+  },
+  async onMeetingRecordRequested(open: () => void): Promise<void> {
+    if (native) await listen("meeting-record-requested", () => open());
+  },
+  async getMeetingSources(): Promise<MeetingSource[]> {
+    if (native) return call("getMeetingSources");
+    return preview.meetings.getMeetingSources();
+  },
+  async retryMeetingTranscription(id: string): Promise<void> {
+    if (native) return call("retryMeetingTranscription", { id });
+    return preview.meetings.retryMeetingTranscription(id);
+  },
+  async pauseMeetingRecording(paused: boolean): Promise<void> {
+    if (native) return call("pauseMeetingRecording", { paused });
+    return preview.meetings.pauseMeetingRecording(paused);
+  },
+  async createMeetingNotes(): Promise<string> {
+    if (native) return call("createMeetingNotes");
+    return preview.meetings.createMeetingNotes();
+  },
+  /** The caller chooses a program, "microphone" or "everything" explicitly. */
+  async startMeetingRecording(source: string): Promise<void> {
+    if (native) return call("startMeetingRecording", { source });
+    return preview.meetings.startMeetingRecording(source);
+  },
+  /** Stops the recording and saves the meeting. */
+  async stopMeetingRecording(): Promise<void> {
+    if (native) return call("stopMeetingRecording");
+    return preview.meetings.stopMeetingRecording();
+  },
+  /** Starts a model download, or goes on with a paused one from where its file ends. */
+  async downloadMeetingModel(model: MeetingModelKind): Promise<void> {
+    if (native) return call("downloadMeetingModel", { model });
+    return preview.meetings.downloadMeetingModel(model);
+  },
+  /** Stops a download and keeps its unfinished file. */
+  async pauseMeetingModel(model: MeetingModelKind): Promise<void> {
+    if (native) return call("pauseMeetingModel", { model });
+    return preview.meetings.pauseMeetingModel(model);
+  },
+  /** Stops a download, paused or running, and deletes its unfinished file. */
+  async cancelMeetingModel(model: MeetingModelKind): Promise<void> {
+    if (native) return call("cancelMeetingModel", { model });
+    return preview.meetings.cancelMeetingModel(model);
+  },
+  /** Deletes a downloaded model to free its space. */
+  async deleteMeetingModel(model: MeetingModelKind): Promise<void> {
+    if (native) return call("deleteMeetingModel", { model });
+    return preview.meetings.deleteMeetingModel(model);
+  },
+  /** Asks the engine of a job one short question. Answers how long it took, in milliseconds. */
+  async testMeetingEngine(role: MeetingRole): Promise<{ millis: number }> {
+    if (native) return call("testMeetingEngine", { role });
+    return preview.meetings.testMeetingEngine();
+  },
+  /** The models that a plan or a provider server lists for the account, with the efforts each one takes. */
+  async listMeetingModels(from: { plan: MeetingPlan } | { server: string }): Promise<MeetingModel[]> {
+    if (native) return call("listMeetingModels", from);
+    return preview.meetings.listMeetingModels(from);
+  },
+  /** Starts the sign-in of a plan and answers the code that the person types. The app waits for them and finishes by itself. */
+  async startMeetingPlanSignIn(plan: MeetingPlan): Promise<MeetingPlanFlow> {
+    if (native) return call("startMeetingPlanSignIn", { plan });
+    return preview.meetings.startMeetingPlanSignIn(plan);
+  },
+  /** Opens the page where the code of a plan's sign-in is typed, in the default browser. The address is fixed in the app. */
+  async openMeetingPlanPage(plan: MeetingPlan): Promise<void> {
+    if (native) return call("openMeetingPlanPage", { plan });
+    return preview.meetings.openMeetingPlanPage();
+  },
+  /** Copies text that was selected in a meeting view, concealed from clipboard managers. */
+  async copyMeetingText(text: string): Promise<void> {
+    if (native) return call("copyMeetingText", { text });
+    return preview.system.copyMeetingText(text);
+  },
+  async cancelMeetingPlanSignIn(): Promise<void> {
+    if (native) return call("cancelMeetingPlanSignIn");
+    return preview.meetings.cancelMeetingPlanSignIn();
+  },
+  /** The window has focus again: asks the service now, because the person may have just finished. */
+  async pollMeetingPlanSignIn(): Promise<void> {
+    if (native) return call("pollMeetingPlanSignIn");
+  },
+  /** Asks each signed-in plan how much of it is left (at most once a minute) and answers the plans. */
+  async refreshMeetingPlanUsage(): Promise<MeetingsPlans> {
+    if (native) return call("refreshMeetingPlanUsage");
+    return preview.meetings.refreshMeetingPlanUsage();
+  },
+  async signOutMeetingPlan(plan: MeetingPlan): Promise<void> {
+    if (native) return call("signOutMeetingPlan", { plan });
+    return preview.meetings.signOutMeetingPlan(plan);
+  },
+  /** "Actualizar resumen": updates the running summary of a meeting that runs, or writes the final one again. */
+  async updateMeetingSummary(id: string): Promise<void> {
+    if (native) return call("updateMeetingSummary", { id });
+    return preview.meetings.updateMeetingSummary();
+  },
+  /** Writes the summary of a past meeting again with the engine, model and effort chosen for this one pass (Local-only). */
+  async regenerateMeetingSummary(id: string, options: { engine?: MeetingEngine; model?: string; effort?: "low" | "medium" | "high" }): Promise<void> {
+    if (native) return call("regenerateMeetingSummary", { id, ...options });
+    return preview.meetings.regenerateMeetingSummary(id);
+  },
+  /** Makes the recovery phrase of the vault (24 words, shown once) and unlocks the vault first if the person has to. */
+  async createMeetingRecoveryPhrase(): Promise<string> {
+    if (native) return call("createMeetingRecoveryPhrase");
+    return preview.meetings.createMeetingRecoveryPhrase();
+  },
+  /** Opens the vault: Touch ID or the account password when Settings ask for it. */
+  async unlockMeetings(): Promise<void> {
+    if (native) return call("unlockMeetings");
+    return preview.meetings.unlockMeetings();
+  },
+  async lockMeetings(): Promise<void> {
+    if (native) return call("lockMeetings");
+    return preview.meetings.lockMeetings();
+  },
+  /** Opens a vault whose key is gone from the Keychain, with the 24 words of its recovery phrase. */
+  async recoverMeetings(phrase: string): Promise<void> {
+    if (native) return call("recoverMeetings", { phrase });
+    return preview.meetings.recoverMeetings();
+  },
+  /** The meetings that the filter keeps, newest first, with the folders and the tags. A locked vault answers `meetingsLocked`. */
+  async listMeetings(filter: MeetingFilter = {}): Promise<MeetingLibrary> {
+    if (native) return call("listMeetings", { filter });
+    return preview.meetings.listMeetings(filter);
+  },
+  async getMeeting(id: string): Promise<MeetingDocument> {
+    if (native) return call("getMeeting", { id });
+    return preview.meetings.getMeeting(id);
+  },
+  /** One search over words and meaning. An empty query finds nothing. */
+  async searchMeetings(query: string, filter: MeetingFilter = {}): Promise<SearchAnswer> {
+    if (native) return call("searchMeetings", { query, filter });
+    return preview.meetings.searchMeetings(query, filter);
+  },
+  async updateMeeting(id: string, change: MeetingChange): Promise<void> {
+    if (native) return call("updateMeeting", { id, change });
+    return preview.meetings.updateMeeting(id, change);
+  },
+  async deleteMeeting(id: string): Promise<void> {
+    if (native) return call("deleteMeeting", { id });
+    return preview.meetings.deleteMeeting(id);
+  },
+  async keepOnlyMeetingSummary(id: string): Promise<void> {
+    if (native) return call("keepOnlyMeetingSummary", { id });
+    return preview.meetings.keepOnlyMeetingSummary(id);
+  },
+  /** Replaces the tree of folders. A meeting whose folder is gone goes back to Recientes. */
+  async saveMeetingFolders(folders: MeetingFolder[]): Promise<void> {
+    if (native) return call("saveMeetingFolders", { folders });
+    return preview.meetings.saveMeetingFolders(folders);
+  },
+  /** Puts the summary of a meeting on the pasteboard as text that clipboard managers skip. The app builds the text. */
+  async copyMeeting(id: string, language: Language): Promise<void> {
+    if (native) return call("copyMeeting", { id, language });
+    return preview.meetings.copyMeeting();
+  },
+  /** Asks where to save in the system's dialog, then writes the meeting there as Markdown. Answers whether a file was written. */
+  async exportMeeting(id: string, language: Language): Promise<boolean> {
+    if (native) return !!(await call("exportMeeting", { id, language }));
+    return preview.meetings.exportMeeting();
+  },
+  async listMeetingVoices(): Promise<MeetingVoice[]> {
+    if (native) return call("listMeetingVoices");
+    return preview.meetings.listMeetingVoices();
+  },
+  /** Renames a known voice: later meetings call it by the new name. */
+  async renameMeetingVoice(id: string, name: string): Promise<void> {
+    if (native) return call("renameMeetingVoice", { id, name });
+    return preview.meetings.renameMeetingVoice(id, name);
+  },
+  /** Forgets a known voice. The meetings that named it keep the name that the person gave. */
+  async deleteMeetingVoice(id: string): Promise<void> {
+    if (native) return call("deleteMeetingVoice", { id });
+    return preview.meetings.deleteMeetingVoice(id);
+  },
+  /** Whether this device keeps the voice of the person ("Tu voz"). The voiceprint itself never reaches the page. */
+  async getMyMeetingVoice(): Promise<boolean> {
+    if (native) return !!(await call<{ enrolled: boolean }>("getMyMeetingVoice")).enrolled;
+    return preview.meetings.getMyMeetingVoice();
+  },
+  /** The inputs that can record, listed without opening one: no audio is heard, and no microphone indicator lights. */
+  async listMyMeetingVoiceInputs(): Promise<VoiceInput[]> {
+    if (native) return call("listMyMeetingVoiceInputs");
+    return preview.meetings.listMyMeetingVoiceInputs();
+  },
+  /**
+   * Opens the microphone of the window on this input, or changes it, and listens for the words of the text in `language`
+   * from the first sound. It stays open until `closeMyMeetingVoice`. The default is never assumed. Poll `watchMyMeetingVoice`.
+   */
+  async openMyMeetingVoice(device: string, language: "es" | "en"): Promise<void> {
+    if (native) return call("openMyMeetingVoice", { device, language });
+    return preview.meetings.openMyMeetingVoice(device, language);
+  },
+  /** Measures the reading: the window asks when it heard the end of the text, or the person does. */
+  async finishMyMeetingVoice(): Promise<void> {
+    if (native) return call("finishMyMeetingVoice");
+    return preview.meetings.finishMyMeetingVoice();
+  },
+  /** Closes the microphone of the window. */
+  async closeMyMeetingVoice(): Promise<void> {
+    if (native) return call("closeMyMeetingVoice");
+    return preview.meetings.closeMyMeetingVoice();
+  },
+  async watchMyMeetingVoice(): Promise<VoiceReading> {
+    if (native) return call("watchMyMeetingVoice");
+    return preview.meetings.watchMyMeetingVoice();
+  },
+  /** Starts the reading over: drops its audio and the words heard. The microphone stays open. */
+  async cancelMyMeetingVoice(): Promise<void> {
+    if (native) return call("cancelMyMeetingVoice");
+    return preview.meetings.cancelMyMeetingVoice();
+  },
+  async deleteMyMeetingVoice(): Promise<void> {
+    if (native) return call("deleteMyMeetingVoice");
+    return preview.meetings.deleteMyMeetingVoice();
+  },
+  /** The words of the person's meetings, kept in the vault. */
+  async getMeetingGlossary(): Promise<string[]> {
+    if (native) return call("getMeetingGlossary");
+    return preview.meetings.getMeetingGlossary();
+  },
+  /** Saves the list and answers it as the app keeps it (tidy, no repeats). */
+  async saveMeetingGlossary(words: string[]): Promise<string[]> {
+    if (native) return call("saveMeetingGlossary", { words });
+    return preview.meetings.saveMeetingGlossary(words);
+  },
+  /** The person named a voice of a meeting: "Sí, es Laura" or a typed name. A name that another voice has makes the two one. */
+  async nameMeetingSpeaker(meeting: string, voice: string, name: string): Promise<MeetingVoices> {
+    if (native) return call("nameMeetingSpeaker", { meeting, voice, name });
+    return preview.meetings.nameMeetingSpeaker(meeting, voice, name);
+  },
+  /** Corrects the speaker without treating the person's own voice as a saved name. */
+  async assignMeetingSpeaker(meeting: string, voice: string, target: MeetingSpeakerTarget): Promise<MeetingVoices> {
+    if (native) return call("assignMeetingSpeaker", { meeting, voice, target });
+    return preview.meetings.assignMeetingSpeaker(meeting, voice, target);
+  },
+  /** "No": the name that the meeting window showed is not proposed again for this voice. */
+  async rejectMeetingName(meeting: string, voice: string): Promise<MeetingVoices> {
+    if (native) return call("rejectMeetingName", { meeting, voice });
+    return preview.meetings.rejectMeetingName(meeting, voice);
+  },
+  /** Where a picture of a shared screen loads from: the scheme of the app, which reads it from the vault and keeps no copy. */
+  meetingPictureUrl(meeting: string, picture: number): string {
+    return native ? `meeting-picture://localhost/${meeting}/${picture}` : previewPicture(picture);
+  },
+};
