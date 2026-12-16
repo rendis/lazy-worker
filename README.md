@@ -1,256 +1,256 @@
-<p align="center"><img src="docs/images/hero.jpg" alt="Miga, a clay wind-up helper, stands on a workbench between a pointer, an espresso, an open padlock, and a toolbox."></p>
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="76" height="76" alt="Lazy Worker icon">
+</p>
 
 <h1 align="center">Lazy Worker</h1>
 
-<p align="center"><strong>A toolbox for your Mac menu bar.</strong><br>
-Small tools that keep locks and limits out of your way.</p>
-
 <p align="center">
-  <a href="https://github.com/rendis/lazy-worker/releases/latest"><img src="https://img.shields.io/badge/Download_for_macOS-c9603f?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS"></a>
+  <strong>Control your Macs, route your AI tools, and work without limits.</strong><br>
+  Peer-to-peer Mac control with native App Mirror over SSH, multi-Mac AI gateways with Keychain-bound keys, macOS power tools, and encrypted local meeting notes — with no accounts and no cloud servers.
 </p>
 
-<p align="center"><sub>Free and open source · macOS 12 or later · Apple silicon and Intel</sub></p>
+<p align="center">
+  <a href="https://github.com/rendis/lazy-worker/releases/latest"><img src="https://img.shields.io/badge/Download_for_macOS-111315?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS"></a>
+</p>
+
+<p align="center"><sub>Free &amp; open source (MIT) · Signed &amp; notarized · macOS 12+ (Apple silicon &amp; Intel) · Meetings requires Apple silicon &amp; macOS 14.2+</sub></p>
 
 <p align="center">
-  <a href="#tools">Tools</a> ·
-  <a href="#what-each-tool-can-do">What each tool can do</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#features">Features</a> ·
+  <a href="https://rendis.github.io/lazy-worker/">Website</a> ·
+  <a href="#the-four-pillars">Overview</a> ·
+  <a href="#devices">Devices</a> ·
+  <a href="#ai-apps--hub">AI apps &amp; Hub</a> ·
+  <a href="#awake">Awake</a> ·
+  <a href="#meetings">Meetings</a> ·
+  <a href="#privacy--architecture">Privacy</a> ·
   <a href="#install">Install</a> ·
-  <a href="#privacy">Privacy</a> ·
-  <a href="#contributing">Contributing</a> ·
   <a href="docs/user-guide.md">User guide</a>
 </p>
 
-<br>
-
-## Why
-
-Your Mac decides things for you. It falls asleep in the middle of a long job. Your chat marks you as away while you read. Your network blocks the AI service you need. A meeting ends and nobody wrote it down. The application you need is on your other Mac.
-
-Lazy Worker gives you one small tool for each of these limits, and one place to run them all.
-
-<br>
-
-## Tools
-
-Each tool does one job. Select a tool to watch Miga, the wind-up helper, show the desk without it, then with it.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/home-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/screens/home.png">
+    <img src="docs/images/screens/home.png" width="960" alt="Lazy Worker Home dashboard showing active tools, today's meetings, open tasks, and online paired Macs">
+  </picture>
+</p>
 
 <br>
 
-<!-- Tool cards, three in a row. Add a cell for each new tool, and start a new row after the third. -->
+## Why Lazy Worker exists
+
+Working across Macs shouldn't require cloud relays, scattered API keys, or half a dozen fragile utilities:
+
+- **Working across two Macs** means juggling screen sharing, AirDrop, SSH tunnels, and copy-pasted secrets.
+- **AI coding tools** break on restricted networks or duplicate API keys across machines.
+- **macOS** puts long builds to sleep or marks you away while you read.
+- **Meeting tools** join calls as bots and upload your audio to third-party clouds.
+
+Lazy Worker brings all four into **one calm, native macOS workspace** — sharing one encrypted SSH layer, one Keychain boundary, one global search (`⌘K`), and one Home view.
+
+<br>
+
+## The four pillars
+
 <table>
   <tr>
-    <td width="33%" valign="top">
-      <a href="docs/user-guide.md#appear-active"><img src="src/assets/clips/activity-poster.jpg" width="100%" alt="Appear active: a scene from its clip"></a>
-      <h3>Appear active</h3>
-      <p>Moves the pointer briefly when your Mac is idle. Run it on a timer or a daily schedule.</p>
-      <p><a href="docs/user-guide.md#appear-active">Watch it in the user guide →</a></p>
+    <td width="50%" valign="top">
+      <a href="#devices"><img src="docs/images/screens/devices.png" width="100%" alt="Devices view controlling a paired Mac with remote tools, applications, actions, screen, files, and mailbox"></a>
+      <h3>Devices — Peer-to-peer Mac control &amp; App Mirror</h3>
+      <p>Pair your Macs with a 6-digit SPAKE2 code over SSH (LAN or Tailscale). Run a single app from another Mac inside its own native window here, open its screen or scoped files, send ephemeral secrets via Mailbox, schedule actions, or grant a timed shell.</p>
+      <p><a href="#devices">Details</a> · <a href="docs/user-guide.md#devices">Watch Miga clip →</a></p>
     </td>
-    <td width="33%" valign="top">
-      <a href="docs/user-guide.md#keep-awake"><img src="src/assets/clips/caffeinate-poster.jpg" width="100%" alt="Keep awake: a scene from its clip"></a>
-      <h3>Keep awake</h3>
-      <p>Keeps your Mac awake for a set time, while a process runs, or until you stop it.</p>
-      <p><a href="docs/user-guide.md#keep-awake">Watch it in the user guide →</a></p>
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/user-guide.md#ai-apps"><img src="src/assets/clips/proxy-poster.jpg" width="100%" alt="AI apps: a scene from its clip"></a>
-      <h3>AI apps</h3>
-      <p>Opens your AI tools through the connection you choose: a provider with your own key, or another of your devices when this one can't reach the service.</p>
-      <p><a href="docs/user-guide.md#ai-apps">Watch it in the user guide →</a></p>
+    <td width="50%" valign="top">
+      <a href="#ai-apps--hub"><img src="docs/images/screens/ai.png" width="100%" alt="AI apps view launching Claude App, Claude Code, and Codex with per-app route selectors across devices"></a>
+      <h3>AI apps &amp; Hub — Multi-Mac AI routing &amp; gateways</h3>
+      <p>Launch Claude Code, Codex, desktop apps, or custom CLI commands through local Keychain provider gateways or another Mac's Shared internet. Use Hub and Hub bridge so controlled Macs reach providers without keys ever leaving the host Mac.</p>
+      <p><a href="#ai-apps--hub">Details</a> · <a href="docs/user-guide.md#ai-apps">Watch Miga clip →</a></p>
     </td>
   </tr>
   <tr>
-    <td width="33%" valign="top">
-      <a href="docs/user-guide.md#meetings"><img src="src/assets/clips/meetings-poster.jpg" width="100%" alt="Meetings: a scene from its clip"></a>
-      <h3>Meetings</h3>
-      <p>Follows your meetings on this device: who said what, the shared screens, and a private summary. Needs Apple silicon and macOS 14.2.</p>
-      <p><a href="docs/user-guide.md#meetings">Watch it in the user guide →</a></p>
+    <td width="50%" valign="top">
+      <a href="#awake"><img src="docs/images/screens/awake.png" width="100%" alt="Awake view with Keep awake lid-closed controls and Appear active scheduling"></a>
+      <h3>Awake — Stay awake &amp; active on your terms</h3>
+      <p>Keep your Mac awake on charger, battery, or with the lid closed, tied to a timer or a running process. Optionally nudge the pointer while idle on a daily schedule so chats stay active — without recording keystrokes.</p>
+      <p><a href="#awake">Details</a> · <a href="docs/user-guide.md#awake">Watch Miga clip →</a></p>
     </td>
-    <td width="33%" valign="top"></td>
-    <td width="33%" valign="top"></td>
+    <td width="50%" valign="top">
+      <a href="#meetings"><img src="docs/images/screens/meetings.png" width="100%" alt="Meetings view showing an encrypted meeting summary, source citations, tasks, and side-by-side transcript with captured shared screens"></a>
+      <h3>Meetings — Built-in local encrypted notes</h3>
+      <p>Optional on-device meeting companion on Apple silicon: transcribes locally with Whisper or Cohere Nano (zero saved audio), separates voices, captures shared slides, writes cited summaries, and seals everything with Touch ID.</p>
+      <p><a href="#meetings">Details</a> · <a href="docs/user-guide.md#meetings">Watch Miga clip →</a></p>
+    </td>
   </tr>
 </table>
 
-Beside the tools, [Devices](docs/user-guide.md#devices) lets you use your other devices from this one: their tools, applications, files and screen, over an encrypted link that each device controls.
+<br>
+
+## Devices
+
+Control your other Macs over an end-to-end encrypted, multiplexed SSH link (`yamux`) — with zero cloud relays and per-device permissions enforced by the target Mac itself.
+
+- **Single-app mirroring (App Mirror):** use one application from another Mac inside its own native window on this Mac — click, type, see its Dock unread badge, minimize it to the Dock, or mark it for Quick start.
+- **Screen, Files, Mailbox &amp; Ephemeral Secrets:** open macOS Screen Sharing over SSH, browse/transfer scoped folders (default `~/Lazy Worker`, read-only, 1 hour), or exchange texts, files, folders, and 10-minute in-memory secrets in Mailbox.
+- **Remote tools, actions &amp; timed shell:** open a remote device window to control its tools, run saved actions once/daily/weekly, launch its Claude/Codex apps with its configured route, or grant a time-limited full shell (always turned on locally).
+- **Zero-trust local authority:** pair with a one-time 6-digit SPAKE2 code never sent over the network, work seamlessly across networks via Tailscale, inspect every incoming request in the audit log, and cut all access with one click.
+
+<details>
+<summary>Full Devices capability list</summary>
+
+- Turns on remote access with one button, allowing key-only SSH login (nothing is reachable beforehand). Turning it off preserves paired devices while blocking connections.
+- Pairs two devices with a one-time 6-digit SPAKE2 code that is never transmitted over the network.
+- Per-device access levels: **Full control**, **Custom** (per subsystem), or **Paired only**. Screen, Files, and Shell stay separate and are enabled only locally at the host device.
+- Opens a full Lazy Worker window for another device; every request executes on the target Mac and is verified there.
+- Live online status with periodic checks, manual re-check, and clear state when a device turned remote access off or removed this Mac.
+- Reaches paired Macs across networks automatically via Tailscale when both devices use it.
+- Forgets a device on both sides (queues as pending if offline, with undo).
+- Lists all applications on another Mac with search, pinned apps at the top, and live Dock badge counts; opens or quits apps remotely.
+- Runs one application of another Mac in its own native window here (App Mirror), requiring local permission plus Screen Recording and Accessibility on the host. Terminal apps require Full shell to be active. Optional **Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control during a session.
+- Opens Claude and Codex desktop apps on another Mac using that Mac's own **Open my apps** route configuration.
+- Runs saved actions on another Mac and schedules them once, daily, or weekly.
+- Shares files over SSH with progress and a Stop button; defaults to `~/Lazy Worker` (read-only, 1 hour) and lets the host pick other folders, whole disk, read/write, or custom duration.
+- Bidirectional Mailbox for messages, pasted images, files, and compressed folders (saved to Downloads), plus in-memory **Secrets** shown masked with a copy button that expire after 10 minutes.
+- Opens macOS Screen Sharing tunneled over the encrypted SSH link; macOS still verifies the account password.
+- Keeps an audit log of remote requests and provides an immediate cut-all-access switch.
+
+</details>
 
 <br>
 
-## What each tool can do
+## AI apps &amp; Hub
 
-This is the full list for each tool. The [user guide](docs/user-guide.md) shows how to use each item.
+Keep using your AI coding tools cleanly across work and personal Macs without duplicating API keys or setting up manual proxies.
 
-<!-- Capability list. Add one for each new tool, and one line for each new function. -->
+- **Open my apps:** one card per tool (Claude Desktop, Claude Code, Codex Desktop, Codex CLI, plus custom commands with your own name/icon) with a route selector covering this Mac and every paired Mac — even turning a remote server on directly from the card.
+- **Shared internet &amp; Provider gateways:** run an in-app HTTP/HTTPS forward proxy (strictly public ports 80/443 over SSH, never LAN/localhost) and local provider gateways (Kimi, OpenRouter, etc.) backed by the macOS Keychain, with a live 200-request in-memory monitor.
+- **Hub &amp; Hub bridge:** a hub Mac shares its own servers — and bridges another controlled Mac's servers — to the Macs it controls. Connections are always initiated by the hub so controlled Macs never dial back, and API keys never leave the Mac that owns them.
 
-**Appear active**
+<details>
+<summary>Full AI apps &amp; Hub capability list</summary>
 
-- Moves the pointer briefly after 45 seconds without input, and at most once every 45 seconds. It waits while you use the Mac.
-- Keeps the Mac awake while it runs: on the charger only, or always, on battery too.
-- Runs until you stop it, for a time you set, or while a process you choose stays open. Choose the process from a list or enter its PID.
-- Runs on a daily schedule with a start and an end time. A schedule can span midnight.
-- Shows the time left or the time elapsed in its header.
-- Needs the Accessibility permission. It records no keystrokes.
+- Works by intent: **Open my apps** launches AI tools through the connection you choose; **Share with my devices** shares this Mac's connection and provider servers.
+- Runs **Shared internet**, a built-in HTTP/HTTPS forward proxy bound to `127.0.0.1` with no extra software required.
+- Serves only paired devices whose access level permits Shared internet, carried over SSH, reaching public internet ports 443 and 80 only (never the host device or its local network).
+- Shows active device count and live requests (last 200 kept in memory, cleared on stop).
+- Adds provider servers (such as Kimi or OpenRouter) from a searchable list, storing API keys in the macOS Keychain.
+- Host decides whether permitted paired devices can remotely toggle its Shared internet and provider servers.
+- Route chip on every tool card lists local and paired servers, remembers your chosen route, starts stopped servers on demand, and explains if a route is unavailable.
+- Launches Claude Code or Codex through another device's Shared internet with an ephemeral per-launch proxy key; detects installed tools automatically.
+- Shows, copies, edits, or restores the exact command behind each tool, and supports custom tool commands (receiving `HTTPS_PROXY` when routed through Shared internet).
+- **Hub:** shares enabled Shared internet and provider servers with every controlled device (with per-device exclusions); hub-initiated tunnels ensure keys stay on the hub.
+- **Hub bridge:** lets one controlled device use the Shared internet or provider server of another controlled device, with all connections initiated by the hub and keys staying on the serving device.
 
-**Keep awake**
+</details>
 
-- Keeps the Mac awake with the macOS `caffeinate` utility: only while the charger is connected, or always.
-- Can keep the screen on.
-- Under Advanced, can keep an external disk awake, turn the screen on at start, and show the command it runs.
-- Keeps the Mac awake with the lid closed while it runs: never, only on the charger, or always. It detects a Mac that is already set that way.
-- Runs until you stop it, for a set duration, or while a process you choose stays open. Choose the process from a list or enter its PID.
-- Saves each change automatically and applies it to a running session.
+> Lazy Worker lets one of your devices reach the internet through another device you own (Shared internet). Use it only where you are allowed to. You are responsible for following the rules of any network, device, or organization you use it with.
 
-**AI apps**
+<br>
 
-- Works by intent. **Open my apps** opens AI tools through the connection you choose. **Share with my devices** shares this device’s connection and AI servers.
-- Share: runs Shared internet, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this device only.
-- Share: serves only the paired devices whose access level allows Shared internet, over SSH. It reaches the public internet only, on ports 443 and 80, never this device or its network.
-- Share: shows how many devices use it now, and each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
-- Share: says on each card how many of your devices get it.
-- Share: adds a provider server, such as Kimi or OpenRouter, from one searchable list. Its key stays in the Keychain.
-- Share: lets the person here decide whether a paired device whose access level allows it may turn its Shared internet and provider servers on or off.
-- Open: gives each tool a card with a route chip that lists every server, on this device and on each paired device, and turns one that is off on from here.
-- Open: keeps the chosen route, and says on the card where the tool leaves from, or why it cannot open now.
-- Open: opens Claude Code or Codex through the Shared internet of another device, with a proxy key that only that launch has. It detects which tools are installed.
-- Open: opens Claude or Codex straight from this device, as the desktop app or as the command-line tool.
-- Open: shows the command behind each tool. You can copy it, edit it, or restore it.
-- Open: runs commands of your own for other tools, each with a name and an icon. Through Shared internet, a command gets the proxy in `HTTPS_PROXY`.
-- Hub: shares what it has on, its Shared internet and provider servers, with every device it controls, unless you keep something from one. The hub opens the connections, so the other device never connects back, and keys stay on the hub.
-- Hub bridge: passes on what another device it controls has on, so one controlled device can use a provider server or Shared internet of another. The hub opens every connection, and the key stays on the device that serves it.
+## Awake
 
-> Lazy Worker lets one of your devices reach the internet through another device you own (Shared internet). Use it only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
+Two focused macOS power tools grouped under one view — each with its own timer, power switch, and Quick start toggle.
 
-**Meetings**
+- **Keep awake:** wraps macOS `caffeinate` for charger-only or battery operation, optional screen-on and external-disk awake, closed-lid awake (admin-authorized once, auto-restored when stopped), and automatic stop on timer or when a chosen PID/app exits.
+- **Appear active:** nudges the pointer briefly after 45 seconds of inactivity (waiting whenever you type or move the mouse, never recording keystrokes), with timer, process tracking, or daily schedules that can span midnight.
 
-- Follows a meeting and writes it down on this device. It hears the meeting app and your microphone, tells the voices apart, and keeps no audio. It needs an Apple silicon chip and macOS 14.2 or later.
-- Records a call in progress with one click, and asks for the audio source only when it sees no call or several. Notes only works even without the speech models.
-- Asks before it records when Zoom, Meet or Teams opens the microphone. A notice that closes by itself counts as "Not now". It can record automatically if you choose that. A Record button and a menu bar item start a recording at any time. Only the person at the device starts one.
-- Previews the floating window with sample content before a call. Adjust transparency and text size, edit and highlight notes, or read the transcript and summary together.
-- Pauses, resumes and stops a recording from the floating window in all three sizes.
-- Transcribes locally with Whisper or Cohere Nano. Whisper downloads by itself; choose the other under Advanced mode. In automatic or two-language mode, Nano also needs Whisper.
+<details>
+<summary>Full Awake capability list</summary>
+
+- **Keep awake:** keeps the Mac awake on charger or always, can keep the display and external disks awake, can wake the screen on start, shows the exact command under Advanced, supports closed-lid sleep prevention (never, on charger, or always) while preserving pre-existing system settings, and auto-applies changes to a running session.
+- **Appear active:** moves the pointer at most once every 45 seconds of idle time, waits while you actively use the Mac, keeps the Mac awake while running, supports timers, process-exit tracking (pick from list or enter PID), and daily schedules (including overnight schedules). Requires Accessibility permission; records no keystrokes.
+
+</details>
+
+<br>
+
+## Meetings
+
+An optional, private meeting notebook built right in for Apple silicon (macOS 14.2+) — no bots joining your calls and no audio saved to disk.
+
+- **No audio on disk, no bot in the call:** captures the meeting app and microphone in memory with WebRTC AEC3 echo cancellation, auto-detects Zoom, Meet, and Teams, and always asks before recording unless you opt in.
+- **Local speech &amp; speaker recognition:** runs Whisper or Cohere Nano locally, separates speakers, learns your voiceprint (**Your voice**), and lets you rename or merge voices across meetings.
+- **Live floating companion:** take formatted notes while watching the live transcript and running summary side by side in a transparent, resizable panel that hides during screen sharing.
+- **Cited summaries &amp; encrypted library:** use your ChatGPT/Copilot plan (with quota tracking), any OpenAI-compatible/BYOK provider, or a local model — only text is sent, never images or audio. Organize in folders and tags, search by meaning or words (`⌘K`), and track tasks right from Home.
+
+<p align="center">
+  <img src="docs/images/screens/floating.png" width="760" alt="Floating meeting window displaying live speaker-labeled transcript beside a running summary">
+</p>
+
+<details>
+<summary>Full Meetings capability list</summary>
+
+- Follows a meeting and writes it down on this device. Hears the meeting app and your microphone, tells voices apart, and keeps no audio. Requires Apple silicon and macOS 14.2 or later.
+- Records a call in progress with one click, and asks for the audio source only when it sees no call or several. Notes-only mode works even without speech models.
+- Asks before recording when Zoom, Meet, or Teams opens the microphone (a notice that closes by itself counts as "Not now"), or records automatically if you choose. Only the person at the device starts a recording.
+- Previews the floating window with sample content before a call. Adjust transparency and text size, edit and highlight notes, or read the transcript and summary together. Pause, resume, and stop in all three sizes.
+- Transcribes locally with Whisper or Cohere Nano. Whisper downloads by itself; choose the other under Advanced mode. In automatic or two-language mode, Nano also uses Whisper.
 - Shows gaps in a partial transcript and lets you retry transcription during recording.
-- Lists participants alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me** or confirm a merge when one person appears twice.
-- Keeps favorites in the sidebar. Search unlocked meetings with **⌘K**, review sources beside the document and edit tasks across meetings. Complete a task directly from Home.
-- Keeps the shared screens, cut to their area and only when they change. It never keeps people, and never sends pictures to the AI engine.
-- Writes a running summary and a final summary whose items link to the lines they come from. Choose how often it updates, and its language.
-- Uses the AI engine you choose: your ChatGPT or Copilot plan, a provider with your own key (the same list as AI apps, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
-- With a plan, you choose the model that writes and how much effort it uses, for the summaries and for the live text apart. The list comes from the service, with what each model costs.
-- Shows how much of your plan is left and when it renews, and does what you choose when it runs low: nothing, a warning, or stop using it.
-- Marks a line of the transcript as important while you listen. The summary covers every marked line.
-- Learns your voice from a short reading (**Your voice**), so it tells you apart from someone else at your microphone. The voiceprint stays in the encrypted store.
-- Opens each meeting as a document you can edit, with your own notes. Put meetings in folders and tags, search them by meaning or by words, and see the pending items of all of them.
-- Copies a summary or exports a meeting as Markdown. Delete a meeting, or keep only its summary.
-- Keeps every meeting in one encrypted store on this device, with its key in the Keychain. Touch ID opens it, it locks with the screen or after 10 minutes idle, and a 24-word recovery phrase restores it.
-- Keeps transcripts indefinitely or removes them and shared pictures after 30 or 7 days. The summary and your notes remain.
+- Lists participants alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me**, or confirm a merge when one person appears twice.
+- Captures shared screens cropped to their content area and only when they change. Never keeps faces, and never sends pictures to the AI engine.
+- Writes a running summary and a final summary whose items link directly to the transcript lines they came from. Choose update frequency and summary language.
+- Supports ChatGPT or Copilot plans (choose model and reasoning effort separately for live text and summaries, view remaining quota and renewal date, and configure low-quota behavior), BYOK providers (including custom OpenAI-compatible endpoints), or a local on-device model.
+- Mark important transcript lines live so the summary covers every marked line.
+- Learns your voice from a short reading (**Your voice**); the voiceprint stays inside the encrypted store.
+- Keeps favorites in the sidebar, organizes meetings in folders and tags, searches by meaning or words (`⌘K`), tracks tasks across meetings (completable from Home), copies summaries, and exports Markdown.
+- Seals every meeting in one XChaCha20-Poly1305 encrypted vault with its key in the Keychain. Unlocks with Touch ID, locks with the screen or after 10 minutes idle, and restores via a 24-word BIP39 recovery phrase.
+- Configurable retention: keep transcripts indefinitely or auto-remove transcripts and shared pictures after 30 or 7 days while keeping summaries and notes.
 - Covers its windows while another app captures the screen, and never hides the macOS microphone indicator.
-- Lets a paired device read your meetings only with the Meetings permission, which is off by default.
+- Lets a paired device read your meetings only when the Meetings permission is explicitly enabled (off by default).
 
-> You are responsible for how you record. Many places and workplaces need everyone's consent before a meeting is recorded, and a plan you sign in with has its own terms. Tell the others, follow the law and the rules that apply to you, and use your plan only where its terms allow it.
+</details>
 
-**Devices**
-
-See the [user guide](docs/user-guide.md#devices) for the steps.
-
-- Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that. Turning it off keeps the paired devices, which cannot connect until it is on again.
-- Pairs two devices with a 6-digit code that works once. The code is never sent over the network. “Let another device control this one” lets another device control this one, and Connect a device controls another one.
-- Gives each device one access level: Full control, Custom (a list you choose, by part of the app), or Paired only. Screen, Files, and Shell stay apart, turned on only at the device.
-- Opens a window for another device. Every request runs there, and that device checks it.
-- Shows whether each device is online, checks again every few seconds, and has a button to check one now. It says when a device removed this one or turned its remote access off.
-- Shows the selected device beside the list when space allows, with shortcuts to its screen, files and mailbox when permitted.
-- Reaches a device on another network through Tailscale when both use it. It learns that address by itself.
-- Forgets a device on both sides. A device that is away waits as pending until the two meet again, and you can undo it.
-- Lists every application of another device with a search, opens them, and keeps the ones you pin at the top. A row shows the count that the application's icon shows in the Dock there, such as unread messages.
-- Uses one application of another device in a window of its own here: you see it, click, and type in it as if it ran here. Only the device itself allows it, and it needs Screen Recording and Accessibility there. Mark an application for Quick start to open it with Lazy Worker. Minimize the window to keep it in the Dock, where its icon shows that count.
-- Opens the Claude and Codex desktop apps of another device as Open of Open my apps there does, with the internet of the device chosen there, and says on their row when one was already open. Quits an open application there from its row.
-- Shares a terminal application that way only while Full shell is also on for that device. The window ends when the application quits there.
-- Prioritize smoothness pauses AirDrop, Handoff, and Universal Control while such a window is open, when both devices have it on. It is off by default.
-- Runs saved actions on another device, and schedules them once, daily, or weekly.
-- Allows a full shell for a limited time, and only at the device that is shared. Pairing never turns it on.
-- Shares files with another device. It starts with the folder `~/Lazy Worker`, read only, for one hour, and you can choose other folders or the whole disk, read and write, or another time. It sends and saves files over the same SSH connection, with progress and a Stop button. Only the device itself turns it on.
-- Sends texts, files, and folders to another device, and receives its replies, in a mailbox. Only the device itself turns it on. Paste files and images too. Folders are compressed first, and received files go to your Downloads folder. Links in messages open in the browser.
-- Sends a secret, such as an API key, through the mailbox. It stays in memory only, shows masked with a copy button, and expires after 10 minutes.
-- Opens the screen or the files of another device from a button on its row. The screen uses macOS Screen Sharing, carried over the encrypted SSH link between the two devices. Only the device itself turns it on, offers right away to let the device that controls it open it, and macOS asks for the account password.
-- Keeps a log of what other devices asked, and cuts all access at once.
-
-**Every tool**
-
-- Starts and stops from the panel or from the menu bar, and keeps running with the panel closed.
-- Joins Quick start, which starts your selected tools together, by hand or when Lazy Worker opens.
-- Shows a timer for its session and a short help clip.
-- Has a card in Tools with its status, Quick start and power button. Pin a card to keep it at the front.
-- Shows in the menu bar while it runs: the key of the icon turns terracotta.
-- Lists in the bell only what is current: the newest version, a problem that is still there, and news you have not seen. Nothing needs to be cleared by hand.
-- Finds every setting, tab and action from the search (**⌘K**) by the words its view shows, goes there and lights it.
-- Has a tab in the Guide, the play button beside the bell: its clip, what it can do, and first steps that lead to the right place. A guided tour walks through every tab, and opens once on a new installation.
-- Has its first steps on Home, checked as you do them: see what each tool does, choose who writes your summaries, record, mark Quick start, allow Accessibility, and pair a device.
-- Updates in place, on the kind of updates you choose: Stable, or Beta for new features first. Choosing Stable again goes back to the newest stable version and keeps your data.
-- Shows its category on its card in Tools. Tools groups the cards by category, by state, or by last use, and can show only the tools that are on. Pinned cards always show.
+> You are responsible for how you record. Many places and workplaces require everyone's consent before a meeting is recorded, and signed-in AI plans have their own terms. Inform participants, follow applicable laws and policies, and use your plan only where its terms permit.
 
 <br>
 
-## How it works
+## Shared across the whole workspace
+
+Every pillar lives inside the same calm macOS desktop shell:
 
 <table>
   <tr>
-    <td width="33%" valign="top">
-      <h3>1 · Open</h3>
-      <p>Click the wind-up key in your menu bar. Home shows active tools, recent meetings, open tasks and online devices.</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>2 · Start</h3>
-      <p>Open a tool from the sidebar or use Quick start to run your selected tools together.</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>3 · Close</h3>
-      <p>Close the panel. Tools keep running until you stop them or quit Lazy Worker.</p>
-    </td>
+    <td width="33%" valign="top"><strong>Menu bar &amp; Quick start</strong><br>Run selected tools together at launch or with one click. Close the panel and tools keep running in the menu bar.</td>
+    <td width="33%" valign="top"><strong>Global search (⌘K)</strong><br>Jump to any setting, tab, device control, meeting, or task — Lazy Worker opens the exact spot and highlights it.</td>
+    <td width="33%" valign="top"><strong>Hidden while sharing</strong><br>Hide the menu bar icon and panel automatically during screen sharing; Meetings windows also shield themselves from capture.</td>
+  </tr>
+  <tr>
+    <td valign="top"><strong>Native light &amp; dark · EN &amp; ES</strong><br>Follows macOS appearance and language (English and Spanish), with resizable sidebar and icon-rail mode.</td>
+    <td valign="top"><strong>Live bell &amp; built-in Guide</strong><br>The bell shows only active notices and updates. The built-in Guide plays Miga clips and walks through first steps.</td>
+    <td valign="top"><strong>In-place updates</strong><br>Signed and notarized releases with Stable and Beta channels — switching back to Stable preserves your data.</td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="docs/images/hero.jpg" width="620" alt="Miga, Lazy Worker's clay wind-up helper, appears in the built-in Guide and User guide clips">
+  <br>
+  <sub>Meet <strong>Miga</strong>, the wind-up helper inside Lazy Worker's built-in Guide and <a href="docs/user-guide.md">User guide clips</a>.</sub>
+</p>
 
 <br>
 
-## Features
+## Privacy &amp; architecture
 
-Every tool gets the same support from the toolbox.
-
-<table>
-  <tr>
-    <td width="33%" valign="top"><strong>Menu bar control</strong><br>Start and stop tools from the wind-up key. The panel can stay closed.</td>
-    <td width="33%" valign="top"><strong>Quick start</strong><br>Select your usual tools once. Start them together with one click.</td>
-    <td width="33%" valign="top"><strong>Starts with your Mac</strong><br>Open Lazy Worker at login and let it run Quick start for you.</td>
-  </tr>
-  <tr>
-    <td valign="top"><strong>Hidden while sharing</strong><br>The icon and the panel disappear when you share your screen. Meetings can also hide while the screen is recorded.</td>
-    <td valign="top"><strong>Your look and language</strong><br>Light or dark. English or Spanish. Or follow your system.</td>
-    <td valign="top"><strong>Updates in place</strong><br>A new version appears in the menu. Restart to install it. Choose Stable or Beta.</td>
-  </tr>
-  <tr>
-    <td valign="top"><strong>Notifications</strong><br>A bell shows what is new, with a soft sound and a macOS notification if you want them.</td>
-    <td valign="top"><strong>A panel your size</strong><br>Make the panel larger, widen the sidebar, or fold it into icons. Lazy Worker remembers it.</td>
-    <td valign="top"><strong>A guide inside</strong><br>The play button beside the bell shows each tool moving, what it can do, and its first steps.</td>
-  </tr>
-</table>
+- **No account, no telemetry, no backend:** settings, vault data, and logs stay on your Macs. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
+- **Zero-audio encrypted Meetings:** audio stays in memory and is discarded after local transcription; transcripts, summaries, notes, and voiceprints are sealed with **XChaCha20-Poly1305**, keyed in the macOS Keychain, unlocked with Touch ID, and recoverable via a 24-word BIP39 phrase.
+- **Peer-to-peer SSH everywhere:** all inter-device features run over key-only SSH + `yamux` after a 6-digit SPAKE2 handshake. Every app server binds to `127.0.0.1` only.
+- **Strict permission boundaries:** Accessibility is requested only for Appear active and Hide while sharing; Screen Recording only for shared-slide capture or App Mirror; remote permissions are enforced locally on the target Mac.
 
 <br>
 
 ## Install
 
-You need no technical knowledge. Follow these four steps.
+No technical knowledge needed:
 
-1. **Find out which Mac you have.** Click the Apple logo in the top left corner of the screen and choose **About This Mac**.
-   - If you see **Chip** and a name that starts with **Apple**, such as Apple M1, you have **Apple silicon**.
-   - If you see **Processor** and a name with **Intel**, you have **Intel**.
-2. **Download the installer for your Mac.**
+1. **Check your Mac chip:** Apple menu → **About This Mac** (`Apple M…` = Apple silicon; `Intel` = Intel).
+2. **Download the notarized installer:**
    - [Download for Apple silicon](https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg)
    - [Download for Intel](https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-intel.dmg)
-3. **Install it.** Open the file you downloaded. A window shows Lazy Worker and the Applications folder. Drag **Lazy Worker** onto **Applications**.
-4. **Open it.** Open **Lazy Worker** from Applications. A short setup guide asks for your language and your look, and shows each tool. After that, the wind-up key in the menu bar opens the panel.
+3. **Install:** open the `.dmg` and drag **Lazy Worker** into **Applications**.
+4. **Open:** launch **Lazy Worker** from Applications to run the short setup guide.
 
-The wrong installer does no harm. macOS tells you that it cannot open the app, and you download the other one.
+### Install or update from Terminal
 
-### Install or update from the Terminal
-
-One command finds the build for your Mac, checks it, installs it, and opens it. Run the same command again to update.
+Verifies release checksums and Apple notarization, replaces any running copy cleanly, and preserves your data (`--dry-run` checks without installing):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh
@@ -262,11 +262,8 @@ For the newest beta:
 curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta
 ```
 
-It checks that the download matches the checksum of its release and that Apple notarized it, quits a running Lazy Worker, and keeps your settings and data. `--dry-run` checks everything and installs nothing. The [script](scripts/install.sh) is short; read it before you run it.
-
-### Let an AI agent install it
-
-If you use an AI agent that can run commands on your Mac, such as Claude Code or Codex, give it this prompt:
+<details>
+<summary>Or let an AI coding agent (Claude Code, Codex, etc.) install it</summary>
 
 ```text
 Install Lazy Worker on this Mac.
@@ -282,34 +279,16 @@ Install Lazy Worker on this Mac.
 Tell me when the setup guide is on screen. Do not grant any permission for me.
 ```
 
-Lazy Worker runs on macOS 12 or later. Meetings needs an Apple silicon chip and macOS 14.2 or later. Appear active and Hide while sharing need the Accessibility permission. The [user guide](docs/user-guide.md#accessibility) shows how to grant it.
+</details>
 
 <br>
 
-## Privacy
+## Contributing &amp; docs
 
-- **No account.** Your settings stay on your Mac.
-- **No keystrokes.** Appear active reads how long your Mac has been idle. It records nothing you type.
-- **Your meetings stay on this device.** Meetings keeps no audio, encrypts everything it keeps, and sends only text to the AI engine you choose. It downloads its models only when you ask.
-- **Your devices talk only to each other.** Everything between two paired devices goes over SSH, encrypted end to end, with no server of ours in between. Each device decides what the other may do, and keeps a log of what it asked.
-- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Shared internet carries traffic only while you run it, and only for the paired devices whose access level allows it, over SSH.
-
-<br>
-
-## Contributing
-
-Bug reports, ideas for new tools, and pull requests are welcome. [Contributing](CONTRIBUTING.md) explains the workflow, the checks, and how to add a tool.
-
-<br>
-
-## Learn more
-
-- [User guide](docs/user-guide.md) — Every tool, Quick start, permissions, and updates.
-- [System design](docs/design/README.md) — Device boundaries, meeting processing, voice matching and storage.
-- [Development guide](docs/development.md) — Project layout, local runs, builds, and releases.
-- [Contributing](CONTRIBUTING.md) — Workflow, guidelines, and the checklist for a new tool.
-- [Issues](https://github.com/rendis/lazy-worker/issues) — Report a problem or ask for a tool.
-
-<br>
+- [User guide](docs/user-guide.md) — Walkthroughs with Miga clips for every feature, permissions, and updates.
+- [System design](docs/design/README.md) — Device boundaries, meeting pipeline, voice matching, and vault design.
+- [Development guide](docs/development.md) — Repo layout, local runs, builds, and releases.
+- [Contributing](CONTRIBUTING.md) — Workflow, verification checks, and the checklist for adding a new tool.
+- [Issues](https://github.com/rendis/lazy-worker/issues) — Report a bug or suggest a capability.
 
 <p align="center"><sub>Released under the <a href="LICENSE">MIT License</a>.</sub></p>
