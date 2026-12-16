@@ -164,15 +164,6 @@ impl FloatingWindow for Appkit {
         }))
     }
 
-    fn set_opacity(&self, native: Native, opacity: u8) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| {
-            // SAFETY: as in `dress`.
-            let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
-            window.setAlphaValue(f64::from(opacity) / 100.0);
-            Ok(())
-        }))
-    }
-
     fn reshape(&self, native: Native, frame: Frame, done: Box<dyn FnOnce() + Send>) -> Result<(), Code> {
         guarded(std::panic::AssertUnwindSafe(|| {
             // SAFETY: as in `dress`.

@@ -3,7 +3,10 @@
 
 import Foundation
 
-enum Kind: UInt8 { case format = 1, frame = 2, geometry = 3, info = 4, pulse = 5, moved = 6, front = 7, level = 8, badge = 9, input = 10 }
+enum Kind: UInt8 { case format = 1, frame = 2, geometry = 3, info = 4, pulse = 5, moved = 6, front = 7, level = 8, badge = 9, input = 10, state = 11, reason = 12 }
+
+/// Why the host ended a mirror by itself (the payload of a `reason` frame, one byte).
+enum Reason: UInt8 { case idle = 1, hidden = 2 }
 
 /// The most one frame may carry. A picture of a whole display is far below it.
 let maxFrame = 8 << 20
@@ -27,11 +30,16 @@ final class Wire {
         exit(0)
     }
 
-    /// The app ends this program with a terminate signal first, so it can put things back.
-    func endOnTerminate() {
+    /// The app ends this program with a terminate signal first, so it can put things back. With `drain`, the frames
+    /// already in standard input are handled first, for at most half a second: the app may end the viewer right
+    /// after it passed the host's last frame (`reason`), whose words must still show.
+    func endOnTerminate(drain: Bool = false) {
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: DispatchQueue.global(qos: .userInitiated))
-        source.setEventHandler { Wire.end() }
+        source.setEventHandler { [self] in
+            if drain { self.drain(within: 0.5) }
+            Wire.end()
+        }
         source.resume()
         terminate = source
     }
@@ -64,6 +72,14 @@ final class Wire {
         return true
     }
 
+    /// Returns once everything queued so far is written, so a last frame is out before the program ends, or after `seconds`:
+    /// a viewer that stopped reading must not keep the program from ending.
+    func flush(within seconds: Double) {
+        let done = DispatchSemaphore(value: 0)
+        writer.async { done.signal() }
+        _ = done.wait(timeout: .now() + seconds)
+    }
+
     private static func writeAll(_ packet: Data) {
         packet.withUnsafeBytes { raw in
             var done = 0
@@ -87,6 +103,20 @@ final class Wire {
     }
 
     private var partial = false
+    /// The read thread waits for the head of a frame, with no frame half read or being handled. Under `lock`.
+    private var between = true
+
+    /// Waits until standard input holds nothing more and the last frame was handled, or for `seconds`.
+    private func drain(within seconds: Double) {
+        let until = nowNs() + UInt64(seconds * 1e9)
+        while nowNs() < until {
+            var input = pollfd(fd: 0, events: Int16(POLLIN), revents: 0)
+            let pending = poll(&input, 1, 0) > 0
+            lock.lock(); let idle = between; lock.unlock()
+            if !pending, idle { return }
+            usleep(10_000)
+        }
+    }
 
     private func readExact(_ count: Int) -> Data? {
         var data = Data(count: count)
@@ -104,14 +134,17 @@ final class Wire {
 
     private func readLoop() -> Never {
         while true {
-            guard let head = readExact(5) else {
+            lock.lock(); between = true; lock.unlock()
+            let head = readExact(5)
+            lock.lock(); between = false; lock.unlock()
+            guard let head else {
                 if partial { fail("input ended inside a frame") }
                 Wire.end()
             }
             let kind = Kind(rawValue: head[head.startIndex])
             let length = Int(readBE(head, 1, UInt32.self))
-            // Only `front` has no payload: it is the whole message.
-            guard length <= maxFrame, length > 0 || kind == .front || kind == nil else { fail("frame of \(length) bytes refused (bound \(maxFrame))") }
+            // An empty payload is a whole message (`front`, a badge that cleared), so only the bound is checked.
+            guard length <= maxFrame else { fail("frame of \(length) bytes refused (bound \(maxFrame))") }
             guard let body = readExact(length) else { fail("input ended inside a frame") }
             // A kind that a later version added is read and dropped, so two versions still work together.
             guard let kind else { continue }

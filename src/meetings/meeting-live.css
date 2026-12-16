@@ -57,7 +57,19 @@
 .turn-line[data-marked] { background: color-mix(in srgb, var(--choice, #9a5946) 16%, transparent); box-shadow: inset 0 -1.5px 0 var(--choice, #9a5946); }
 
 .summary-section { display: grid; gap: 4px; padding-block: 6px; }
-.summary-section h3 { margin: 0; font-size: 1em; font-weight: 700; }
+.summary-section h3 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 1em; font-weight: 700; }
+.summary-range { color: var(--secondary); font-size: var(--text-s, 12px); font-weight: 520; font-variant-numeric: tabular-nums; }
+.summary-range:empty { display: none; }
+.summary-overview-box { display: grid; gap: 4px; }
+.summary-overview { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.summary-section li.summary-point::before { display: none; }
+/* A decision, a question or a blocker takes the place of the bullet: its icon, in its color. */
+.summary-kind { flex: none; align-self: flex-start; display: inline-flex; margin-top: calc(.7em - 6.5px); color: var(--kind, currentColor); }
+.summary-section li .summary-kind .lucide { margin-top: 0; opacity: .9; }
+.summary-kind[data-kind="decision"] { --kind: var(--accent); }
+.summary-kind[data-kind="question"] { --kind: var(--dot-pending); }
+.summary-kind[data-kind="blocker"] { --kind: var(--danger, #c0392b); }
+.summary-detail .speaker-chip { font-size: .92em; }
 .summary-section ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .summary-section li { display: flex; align-items: baseline; gap: 8px; line-height: 1.4; overflow-wrap: anywhere; }
 .summary-section li::before { content: ""; flex: none; align-self: flex-start; margin-top: calc(.7em - 2.5px); width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .55; }
@@ -69,7 +81,11 @@
 .live-empty { margin: 0; opacity: .65; line-height: 1.4; }
 
 /* A name that waits for a yes: the dashed outline of the name, and a small "?" with its tip ("Por confirmar"). */
-.turn-pending { display: none; }
+.turn-pending, .turn-answers { display: none; }
+/* A voice that is still being identified (a first guess of its speaker): dim, with a soft pulse. The same state as its chips. */
+.turn-head[data-state="progress"] > :is(.turn-dot, .turn-name) { animation: turn-progress 2.2s ease-in-out infinite; }
+@keyframes turn-progress { 0%, 100% { opacity: .62; } 50% { opacity: .34; } }
+@media (prefers-reduced-motion: reduce) { .turn-head[data-state="progress"] > :is(.turn-dot, .turn-name) { animation: none; opacity: .55; } }
 .turn-head[data-proposed] .turn-pending {
   position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px;
   border: 1px dashed var(--choice, #9a5946); border-radius: 50%; color: var(--choice, #9a5946); font-size: 11px; font-weight: 800; line-height: 1;
@@ -116,8 +132,19 @@
 .live-name-hint .lucide { flex: none; width: 14px; height: 14px; }
 
 /* Both recording views share the speaker and timestamp column. */
-.meeting-live-paper .turn, .float-transcript .turn { position: relative; padding: 10px 0 10px var(--turn-inset, 66px); display: block; }
-.meeting-live-paper .turn-name, .float-transcript .turn-name { color: var(--text); }
-.meeting-live-paper .turn-dot, .float-transcript .turn-dot { display: none; }
-.meeting-live-paper .turn-time, .float-transcript .turn-time { position: absolute; inset-inline-start: 0; margin-top: 2px; }
-.meeting-live-paper .turn-text, .float-transcript .turn-text { padding-inline-start: 0; margin-block-start: 4px; }
+.meeting-live-paper .turn { position: relative; padding: 10px 0 10px var(--turn-inset, 66px); display: block; }
+.meeting-live-paper .turn-name { color: var(--text); }
+.meeting-live-paper .turn-dot { display: none; }
+.meeting-live-paper .turn-time { position: absolute; inset-inline-start: 0; margin-top: 2px; }
+.meeting-live-paper .turn-text { padding-inline-start: 0; margin-block-start: 4px; }
+
+/* The speech model of a line: its name on hover as a tip, and a thin divider before the first line that a new model wrote. */
+.turn-line[data-model] { position: relative; }
+.turn-line[data-model]::after {
+  content: attr(data-model); position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; width: max-content; max-width: 220px; padding: 4px 8px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); box-shadow: 0 4px 12px var(--shadow);
+  color: var(--text); font-size: 12px; font-weight: 620; line-height: 1.3; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .14s ease, visibility 0s linear .14s;
+}
+.turn-line[data-model]:hover::after { opacity: 1; visibility: visible; transition-delay: .5s, .5s; }
+.turn-line[data-model-changed]::before { content: ""; display: inline-block; width: 1px; height: 1em; margin: 0 .5em 0 .1em; background: var(--line); vertical-align: -.15em; }

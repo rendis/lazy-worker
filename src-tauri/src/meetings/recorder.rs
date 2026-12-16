@@ -38,6 +38,14 @@ use std::{
 const END_GRACE: Duration = Duration::from_secs(30);
 /// How often the thread looks at its controls and its timers when the helper says nothing.
 const TICK: Duration = Duration::from_millis(100);
+/// A failed meeting channel is built again by the helper itself (its tap retries every half second, and never touches
+/// the microphone): the person hears of it only when it has not come back within this time.
+#[cfg(not(test))]
+const RECOVER_GRACE: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const RECOVER_GRACE: Duration = Duration::from_millis(300);
+/// How long the helper session stays up after the sources were listed, for the press on Record that follows.
+const KEEP: Duration = Duration::from_secs(30);
 /// How long "Grabar" waits for the first list of programs with audio.
 const PROBE: Duration = Duration::from_millis(1500);
 
@@ -207,6 +215,8 @@ struct Shared {
     processes: Option<Vec<crate::platform::AudioProcess>>,
     /// "Grabar" is starting: the thread stays up, to read the list of programs and to take the capture.
     probing: usize,
+    /// The thread stays up until then after the sources were listed, so the start that follows reuses the helper and its list.
+    keep_until: Option<Instant>,
     /// The programs seen in a call since the app started, which outlives the thread.
     calls: detect::Calls,
 }
@@ -298,6 +308,7 @@ impl Recorder {
                 browser: active.app.is_some_and(|app| app.browser),
                 suggested_title: None,
                 title: None,
+                speech_model: None,
             }
         })
     }
@@ -367,14 +378,22 @@ impl Recorder {
 
     /// A probe opens no audio inputs. The helper reports programs, never the contents of their windows.
     pub fn sources(self: &Arc<Self>) -> Vec<MeetingSource> {
-        self.with_sources(std::convert::identity)
+        let sources = self.with_sources(std::convert::identity);
+        self.shared.lock().unwrap().keep_until = Some(Instant::now() + KEEP);
+        sources
     }
 
     /// Keep the verified helper session alive through the vault prompt and the capture command.
     fn with_sources<T>(self: &Arc<Self>, use_sources: impl FnOnce(Vec<MeetingSource>) -> T) -> T {
         let until = Instant::now() + PROBE;
+        // A thread that is up has the list already: it sends one again whenever it changes, so ask no second time. Counted
+        // in first: a thread that sees the count under its slot stays, so `alive` cannot go stale before the probe below.
         self.shared.lock().unwrap().probing += 1;
-        self.send(Control::Probe);
+        let alive = self.control.lock().unwrap().is_some();
+        let known = alive && self.shared.lock().unwrap().processes.is_some();
+        if !known {
+            self.send(Control::Probe);
+        }
         let programs = loop {
             if let Some(list) = self.shared.lock().unwrap().processes.clone() {
                 break list;
@@ -487,9 +506,6 @@ impl Recorder {
         let mut shared = self.shared.lock().unwrap();
         shared.error = None;
         let losses = Arc::new(Losses::default());
-        if !allowed {
-            losses.record(Reason::Capture, 0, 0);
-        }
         shared.recording = Some(Active {
             id, source: source.clone(), losses, missing_microphone: !allowed, _microphone: microphone, started: Instant::now(),
             paused: None, paused_before: Duration::ZERO, app, warning: None, input: None,
@@ -522,8 +538,15 @@ impl Recorder {
 struct Live {
     losses: Arc<Losses>,
     notified: bool,
+    /// The meeting channel failed then, with this code: the helper builds it again by itself, and the warning waits
+    /// `RECOVER_GRACE` for it.
+    failed: Option<(Instant, Code)>,
+    /// The person was told the meeting channel failed with this code: its first chunk back takes the warning away.
+    warned: Option<Code>,
     /// A failed channel may return after the helper rebuilds it.
     missing: [Option<u64>; 2],
+    /// The channels that were still missing when the recording paused: their loss goes on from the resume.
+    missing_at_pause: [bool; 2],
     pipeline: Pipeline,
     sink: Sink,
     /// A chunk after a pause says where the clock is, once.
@@ -602,7 +625,9 @@ impl Engine {
                 if let Ok(control) = controls.try_recv() {
                     drop(slot);
                     engine.control(control);
-                } else {
+                } else if engine.idle() {
+                    // Asked again under the slot: a start that counted itself in meanwhile (`with_sources`) keeps the
+                    // thread, and the list it read stays true.
                     *slot = None;
                     break;
                 }
@@ -631,7 +656,7 @@ impl Engine {
 
     fn idle(&self) -> bool {
         let shared = self.recorder.shared.lock().unwrap();
-        !shared.detecting && shared.recording.is_none() && shared.probing == 0
+        !shared.detecting && shared.recording.is_none() && shared.probing == 0 && shared.keep_until.is_none_or(|until| Instant::now() >= until)
     }
 
     fn fail(&mut self, code: Code) {
@@ -639,10 +664,6 @@ impl Engine {
             let mut shared = self.recorder.shared.lock().unwrap();
             shared.error = Some(code);
             shared.detecting = false;
-        }
-        if let Some(live) = &self.live {
-            let at = live.pipeline.heard_ms();
-            live.losses.record(Reason::Capture, at, at);
         }
         self.end();
         *self.recorder.control.lock().unwrap() = None;
@@ -699,7 +720,7 @@ impl Engine {
         if self.session.send(Command::Capture(source)).is_err() {
             return self.fail("meetingAudioFailed");
         }
-        self.live = Some(Live { losses, notified: false, missing: [missing.then_some(0), None], pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()), meter: Meter::new(Instant::now()) });
+        self.live = Some(Live { losses, failed: None, warned: None, missing_at_pause: [false; 2], notified: false, missing: [missing.then_some(0), None], pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()), meter: Meter::new(Instant::now()) });
         if echo_broken {
             self.warn(WARN_ECHO);
         }
@@ -732,6 +753,17 @@ impl Engine {
         }
         if paused {
             let at_ms = live.pipeline.heard_ms();
+            // The meeting clock goes on through the pause: a channel that is missing now loses until here, and again from
+            // the resume until it is heard, never the paused time.
+            for (which, missing) in live.missing.iter_mut().enumerate() {
+                live.missing_at_pause[which] = false;
+                if let Some(start) = missing.take() {
+                    live.missing_at_pause[which] = true;
+                    if at_ms > start {
+                        live.losses.record(Reason::Capture, start, at_ms);
+                    }
+                }
+            }
             let mut signals = live.pipeline.restart();
             signals.push(Signal::Paused { at_ms });
             Self::emit(&live.sink, &live.losses, signals);
@@ -740,6 +772,10 @@ impl Engine {
             }
         } else {
             live.resuming = true;
+            // The capture starts afresh: a failure from before the pause gets its whole grace again.
+            if let Some((since, _)) = live.failed.as_mut() {
+                *since = Instant::now();
+            }
             // The capture starts again. The clock of the first chunk says where the meeting is.
             let source = self.recorder.shared.lock().unwrap().recording.as_ref().map(|active| active.source.clone());
             if let Some(source) = source {
@@ -758,13 +794,23 @@ impl Engine {
                 if self.recorder.shared.lock().unwrap().recording.as_ref().is_some_and(|active| active.paused.is_some()) {
                     return;
                 }
-                if let Some(start) = live.missing[usize::from(channel == Channel::Meeting)].take() {
-                    live.losses.record(Reason::Capture, start, live.pipeline.clock_ms(at_ns));
-                }
                 let mut signals = Vec::new();
                 if std::mem::take(&mut live.resuming) {
-                    signals.push(Signal::Resumed { at_ms: live.pipeline.clock_ms(at_ns) });
+                    let at_ms = live.pipeline.clock_ms(at_ns);
+                    signals.push(Signal::Resumed { at_ms });
+                    for (which, was) in std::mem::take(&mut live.missing_at_pause).into_iter().enumerate() {
+                        if was {
+                            live.missing[which].get_or_insert(at_ms);
+                        }
+                    }
                 }
+                if let Some(start) = live.missing[usize::from(channel == Channel::Meeting)].take() {
+                    let end = live.pipeline.clock_ms(at_ns);
+                    if end > start {
+                        live.losses.record(Reason::Capture, start, end);
+                    }
+                }
+                let back = if channel == Channel::Meeting { [live.failed.take().map(|(_, code)| code), live.warned.take()] } else { [None, None] };
                 signals.extend(live.pipeline.push(channel, at_ns, &samples));
                 Self::emit(&live.sink, &live.losses, signals);
                 let echo_failed = live.pipeline.echo_failed() && !std::mem::replace(&mut live.echo_warned, true);
@@ -778,6 +824,9 @@ impl Engine {
                 }
                 if sound_came {
                     self.clear_warning(WARN_AUDIO_SILENT);
+                }
+                for code in back.into_iter().flatten() {
+                    self.clear_warning(code);
                 }
             }
             Message::Event(event) => self.event(event),
@@ -806,11 +855,30 @@ impl Engine {
                 }
             }
             Event::Failed(channel, code) => {
+                // The end of a call closes its channels: that is no gap in the meeting. A call that only went quiet may not have
+                // ended (someone muted, a long silence), so its channel is heard again like any other.
+                let ending = {
+                    let shared = self.recorder.shared.lock().unwrap();
+                    shared.recording.as_ref().is_none_or(|active| active.call_closed.is_some() || active.paused.is_some())
+                };
                 if let Some(live) = &mut self.live {
+                    if ending {
+                        return;
+                    }
+                    // What the channel does not give until it is heard again is a loss: `missing` keeps where it began, and the
+                    // first chunk that comes back records the span.
                     let at = live.pipeline.heard_ms();
                     live.missing[usize::from(channel == Channel::Meeting)].get_or_insert(at);
-                    live.losses.record(Reason::Capture, at, at);
-                    self.warn(code);
+                    if channel == Channel::Meeting {
+                        // The helper builds the tap again by itself and leaves the microphone open: only a channel that
+                        // stays away past the grace is told (`warn_unrecovered`).
+                        live.failed.get_or_insert((Instant::now(), code));
+                        return;
+                    }
+                    // A call that went quiet may be over: the end that follows says it, and no banner comes first.
+                    if live.quiet_since.is_none() {
+                        self.warn(code);
+                    }
                 } else if channel == Channel::Microphone {
                     self.recorder.shared.lock().unwrap().error = Some(code);
                 }
@@ -874,6 +942,7 @@ impl Engine {
         if call_over || self.live.as_ref().and_then(|live| live.quiet_since).is_some_and(|since| since.elapsed() >= END_GRACE) {
             self.end();
         }
+        self.warn_unrecovered();
         if let Some(live) = &mut self.live {
             if !live.notified && live.losses.partial() {
                 live.notified = true;
@@ -882,6 +951,24 @@ impl Engine {
             }
         }
         self.check_silence();
+    }
+
+    /// The meeting channel has not come back within its grace: the person is told, unless the recording paused, the
+    /// call closed, or it went quiet (the end that follows says it).
+    fn warn_unrecovered(&mut self) {
+        let Some(live) = self.live.as_mut() else { return };
+        if live.failed.is_none_or(|(since, _)| since.elapsed() < RECOVER_GRACE) {
+            return;
+        }
+        let running = self.recorder.shared.lock().unwrap().recording.as_ref().is_some_and(|active| active.paused.is_none() && active.call_closed.is_none());
+        if !running {
+            return;
+        }
+        let Some((_, code)) = live.failed.take() else { return };
+        if live.quiet_since.is_none() {
+            live.warned = Some(code);
+            self.warn(code);
+        }
     }
 
     /// The program of the meeting plays but nothing reaches the meeting channel: macOS gives the process tap no sound
@@ -943,7 +1030,10 @@ impl Engine {
         };
         let mut signals = live.pipeline.finish();
         for start in live.missing.into_iter().flatten() {
-            live.losses.record(Reason::Capture, start, live.pipeline.heard_ms());
+            // A channel that failed as the recording ended leaves no span: nothing was missed after it.
+            if live.pipeline.heard_ms() > start {
+                live.losses.record(Reason::Capture, start, live.pipeline.heard_ms());
+            }
         }
         signals.push(Signal::Ended { at_ms: live.pipeline.heard_ms() });
         Self::emit(&live.sink, &live.losses, signals);

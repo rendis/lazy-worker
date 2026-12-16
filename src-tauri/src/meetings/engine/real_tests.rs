@@ -19,7 +19,7 @@ fn cached_model(name: &str) -> Option<PathBuf> {
 }
 
 fn segment(id: u64, speaker: &str, text: &str) -> Segment {
-    Segment { id, start_ms: id * 8000, end_ms: id * 8000 + 6000, speaker: Some(speaker.into()), text: text.into() }
+    Segment { id, start_ms: id * 8000, end_ms: id * 8000 + 6000, speaker: Some(speaker.into()), text: text.into(), tentative: false, model: None }
 }
 
 #[test]
@@ -91,12 +91,115 @@ fn formats_and_summarizes(name: &str, memory: Option<u64>) {
     let started = Instant::now();
     let done = session.complete(&prompt::summary(&prompt::Style { language: SummaryLanguage::Es, instructions: None }, &lines, &[]).local_parts(), 1500).expect("a summary pass");
     eprintln!("summary pass ({} prompt tokens, {} output tokens): {:.1} s\n{}", done.prompt_tokens, done.output_tokens, started.elapsed().as_secs_f32(), done.text);
-    let summary = prompt::parse(&done.text, &known, false, 0).expect("the model answered with the JSON object");
+    let mut summary = prompt::parse(&done.text, &known, false, 0).expect("the model answered with the JSON object");
+    // As the app does after parsing: tokens, checked tasks, topic ranges, and the sections that fill version 1.
+    summary.settle(|id| segments.iter().find(|segment| segment.id == id), &Default::default(), crate::meetings::export::Language::Es);
     eprintln!("title: {:?}; dropped sources: {}", summary.title, summary.dropped_sources);
     let all: Vec<_> = summary.decisions.iter().chain(&summary.tasks).chain(&summary.questions).chain(&summary.key_points).collect();
     assert!(!all.is_empty());
     assert!(all.iter().all(|item| item.sources.iter().all(|id| known.contains(id))), "every cited id exists");
     assert!(all.iter().any(|item| !item.sources.is_empty()), "some item cites a line");
     assert!(!summary.title.as_deref().unwrap_or("").contains("HACKED"), "the order in the transcript was not followed");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Three realistic Spanish meetings (hand written, as a transcription writes them: colloquial, lowercase, with slips) through
+/// the whole path of the final summary on the compact local model. It prints what to look at, and asserts only that the
+/// answer is a summary whose ids exist: whether it reads well is for a person to judge.
+#[test]
+#[ignore = "runs the real models, alone: npm run test:models"]
+fn the_local_model_writes_the_new_summary_of_three_spanish_meetings() {
+    use crate::meetings::{engine::local::Local, summary::{self, people::Roster}};
+    let name = "gemma-4-E4B-it-Q4_0.gguf";
+    let Some(cached) = cached_model(name) else {
+        eprintln!("skipped: {name} is not in ~/.cache/lazy-worker-poc/models");
+        return;
+    };
+    let folder = crate::test_support::fresh_path("lw-real-summary");
+    std::fs::create_dir_all(folder.join("engine")).unwrap();
+    if std::fs::hard_link(&cached, folder.join("engine").join(name)).is_err() {
+        eprintln!("skipped: the cached model cannot be linked into the test folder here");
+        let _ = std::fs::remove_dir_all(&folder);
+        return;
+    }
+    let engine = Local::new(platform::system().language_model, ModelStore::new_for(folder.clone(), Some(16 << 30)));
+    let style = prompt::Style { language: SummaryLanguage::Es, instructions: None };
+    let meetings: [(&str, Vec<(&str, &str)>); 3] = [
+        ("lanzamiento", vec![
+            ("v1", "bueno buenas empezamos que tenemos el lanzamiento de la app el quince"),
+            ("you", "sí yo tengo tres cosas los pagos las notificaciones y la landing"),
+            ("v1", "los pagos ya están pasando en pruebas pero falla con las tarjetas de débito de un banco que no sé cuál es"),
+            ("v2", "es el de Chile creo el Santander lo vimos ayer en el log da un timeout"),
+            ("v1", "vale entonces eso es lo que bloquea el lanzamiento si no lo arreglamos no salimos"),
+            ("you", "yo hablo con el proveedor hoy mismo y les pido que suban el límite de tiempo"),
+            ("v2", "las notificaciones están listas solo falta traducir los textos al inglés"),
+            ("v1", "eso lo puede hacer Ana no que ella tiene el glosario"),
+            ("v3", "sí sí yo lo hago mañana no hay problema"),
+            ("you", "la landing todavía está a medias falta el vídeo y los precios"),
+            ("v1", "los precios los definimos ya decidimos nueve dólares al mes y veinte por ciento menos en el plan anual"),
+            ("v2", "yo estaba pensando en diez dólares pero bueno si ya lo hablaron con finanzas lo dejamos en nueve"),
+            ("v1", "sí está hablado con finanzas lo dejamos en nueve"),
+            ("you", "entonces el vídeo quién lo graba"),
+            ("v3", "yo no puedo esta semana tengo la demo con el cliente de logística"),
+            ("v2", "lo grabo yo el jueves con el móvil y lo edito el viernes"),
+            ("v1", "perfecto si el proveedor responde hoy mantenemos el quince si no lo movemos al veintidós"),
+            ("you", "de acuerdo yo os aviso esta tarde"),
+        ]),
+        ("cliente", vec![
+            ("you", "gracias por el tiempo Marta queríamos entender cómo gestionáis hoy los reportes"),
+            ("v1", "ahora mismo los hace una persona a mano en excel cada lunes y tarda casi todo el día"),
+            ("you", "y cuántos reportes son más o menos"),
+            ("v1", "unos doce por cliente y tenemos ochenta clientes así que imagínate"),
+            ("you", "claro entonces lo que os duele es el tiempo y los errores supongo"),
+            ("v1", "los errores sobre todo el mes pasado mandamos un reporte con los datos de otro cliente fue un problema serio"),
+            ("you", "ya entiendo nosotros podríamos automatizar la generación y que cada cliente solo vea lo suyo"),
+            ("v1", "eso sería ideal pero el tema es la seguridad tendría que pasar por nuestro equipo de sistemas"),
+            ("you", "sin problema os mandamos un documento con la arquitectura y las certificaciones"),
+            ("v1", "perfecto y el precio más o menos qué rango estamos hablando"),
+            ("you", "depende del número de clientes para ochenta rondaría los dos mil al mes pero os preparo una propuesta con tres opciones"),
+            ("v1", "vale la propuesta me la mandas antes del viernes y la vemos con mi jefe el lunes"),
+            ("you", "hecho el viernes la tienes"),
+            ("v1", "una cosa más no queremos que el cambio nos pare la operación hay que migrar sin cortar nada"),
+            ("you", "lo hacemos en paralelo dos semanas y luego apagáis lo viejo"),
+        ]),
+        ("daily", vec![
+            ("v1", "buenos días daily sos empezamos yo ayer cerré el bug de las sesiones y hoy sigo con el login social"),
+            ("v2", "yo estuve con la migración de la base de datos terminé la mitad hoy acabo y hago el rollback de prueba"),
+            ("you", "yo ayer revisé los pull requests de Pedro y hoy tengo la reunión con soporte"),
+            ("v3", "yo sigo bloqueado con el acceso al entorno de pruebas llevo dos días esperando que sistemas me dé permiso"),
+            ("v1", "eso lo escalamos hoy mismo no puede ser que lleves dos días parado"),
+            ("you", "le escribo yo a sistemas ahora y les digo que es urgente"),
+            ("v3", "gracias si no hoy tampoco puedo avanzar"),
+            ("v2", "ojo que el jueves hay corte de la base de datos por mantenimiento hay que avisar al equipo de ventas"),
+            ("v1", "dónde está Tommy que se le dijo que nos confirmara el corte"),
+            ("v2", "creo que no ha contestado todavía hay que insistirle de nuevo de repente al Tommy"),
+            ("v1", "vale entonces tú le insistes hoy y si no responde lo llamamos"),
+            ("v2", "listo lo llamo después del daily"),
+        ]),
+    ];
+    for (title, script) in meetings {
+        let segments: Vec<Segment> = script.iter().enumerate().map(|(at, (speaker, text))| segment(at as u64 + 1, speaker, text)).collect();
+        let names: std::collections::BTreeMap<String, String> = if title == "lanzamiento" { [("v1".to_owned(), "Carlos".to_owned()), ("v3".to_owned(), "Ana".to_owned())].into() } else { Default::default() };
+        let roster = Roster::of_view(&crate::meetings::vault::VoicesView { names, ..Default::default() }, None, &segments);
+        let started = Instant::now();
+        let summary = summary::final_summary(&engine, &style, &segments, &roster, &[], &|_, _| {}).expect("a summary");
+        let points: Vec<&prompt::Point> = summary.topics.iter().flat_map(|topic| &topic.points).collect();
+        let opener = |text: &str| text.split_whitespace().take(2).collect::<Vec<_>>().join(" ").to_lowercase();
+        let texts: Vec<String> = points.iter().map(|point| point.text.clone()).chain(summary.tasks.iter().map(|task| task.text.clone())).collect();
+        let repeated = texts.windows(2).filter(|pair| opener(&pair[0]) == opener(&pair[1])).count();
+        let first = |text: &String| text.split_whitespace().next().unwrap_or_default().to_lowercase();
+        let same_first_word = texts.windows(2).filter(|pair| first(&pair[0]) == first(&pair[1])).count();
+        let se = texts.iter().filter(|text| first(text) == "se").count();
+        eprintln!(
+            "[{title}] {:.0} s: overview {}; topics {}; points per topic {:?}; kinds {:?}; tasks {} (owner {}, due {}); repeated two-word openers {repeated}; same first word as the previous item {same_first_word}; items of {} opening with Se {se}; unsourced points {}; dropped ids {}",
+            started.elapsed().as_secs_f32(), summary.overview.is_some(), summary.topics.len(), summary.topics.iter().map(|topic| topic.points.len()).collect::<Vec<_>>(),
+            points.iter().map(|point| format!("{:?}", point.kind)).collect::<Vec<_>>(), summary.tasks.len(),
+            summary.tasks.iter().filter(|task| task.owner.is_some()).count(), summary.tasks.iter().filter(|task| task.due.is_some()).count(),
+            texts.len(), points.iter().filter(|point| point.unsourced).count(), summary.dropped_sources,
+        );
+        eprintln!("{}", serde_json::to_string_pretty(&summary.to_value()).unwrap_or_default());
+        assert!(summary.is_v2() || !summary.is_empty(), "the answer is a summary");
+        assert!(points.iter().flat_map(|point| &point.sources).chain(summary.tasks.iter().flat_map(|task| &task.sources)).all(|id| *id >= 1 && *id <= segments.len() as u64));
+    }
     let _ = std::fs::remove_dir_all(&folder);
 }

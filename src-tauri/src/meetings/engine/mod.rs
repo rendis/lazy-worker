@@ -7,6 +7,7 @@
 //!   Pass-through of a paired device (`Output::Device`). No engine program is run.
 //! - `plans`: the sign-in of a plan (ChatGPT, Copilot) and its tokens, kept in the Keychain and renewed by themselves.
 //! - `local`: Gemma 4 E4B on this device, in a sandboxed helper with no network (`platform::LanguageModel`).
+//! - `spend`: what the calls of a meeting used (calls, tokens, credits), told to the caller of `Engines::run_metered`.
 //! - `usage`: how much of a plan is left, as its service says it, and `Settings::plan_limit`: what to do when little is.
 //! - `effort`: which models think, how each service takes the effort, and the suggested pick of each job.
 //! - `Engines`: picks the engine of the profile of a job (`Role::Format` or `Role::Summary`), and the local one when it does not answer and the person asked for
@@ -16,7 +17,10 @@ pub mod chat;
 pub mod effort;
 pub mod local;
 pub mod plans;
+pub mod spend;
 pub mod usage;
+
+pub use spend::{Spent, Tokens};
 
 use super::{
     models::ModelStore,
@@ -124,7 +128,11 @@ fn neutralize(text: &str) -> String {
 
 /// Something that writes text from a prompt.
 pub trait Writer: Send + Sync {
-    fn complete(&self, prompt: &Prompt) -> Result<String, Code>;
+    /// The answer, and what the call used when its service said it.
+    fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code>;
+    fn complete(&self, prompt: &Prompt) -> Result<String, Code> {
+        self.counted(prompt).map(|(text, _)| text)
+    }
     /// How many characters of transcript one call takes.
     fn budget(&self) -> usize;
 }
@@ -170,6 +178,48 @@ pub struct Engines {
     local: Arc<local::Local>,
     plans: Arc<plans::Plans>,
     source: Mutex<Source>,
+    /// The model list of Copilot as the service gave it (with the price of each model), read once and again at each listing.
+    copilot_models: Mutex<Option<Vec<effort::ModelChoice>>>,
+    /// When a read of that list failed last: the calls ask again only after `COPILOT_RETRY`, so a passing failure is not kept.
+    copilot_failed: Mutex<Option<Instant>>,
+}
+
+/// How long the calls go without the Copilot model list after a read of it failed.
+const COPILOT_RETRY: Duration = Duration::from_secs(5 * 60);
+
+/// An engine that counts what each call used, for the caller of `Engines::run_metered`.
+struct Metered<'a> {
+    inner: &'a dyn Writer,
+    job: &'static str,
+    engine: String,
+    model: String,
+    cost: Option<effort::Cost>,
+    spent: &'a Mutex<Vec<Spent>>,
+}
+
+impl Writer for Metered<'_> {
+    fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
+        let answer = self.inner.counted(prompt);
+        let outcome = answer.as_ref().map(|(_, tokens)| *tokens).map_err(|_| ());
+        self.spent.lock().unwrap().push(Spent::one(self.job, &self.engine, &self.model, &outcome, self.cost));
+        answer
+    }
+
+    fn budget(&self) -> usize {
+        self.inner.budget()
+    }
+}
+
+/// What a job would cost with an engine, before it runs (`Engines::quote`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub engine: String,
+    pub model: String,
+    pub input: u64,
+    pub output: u64,
+    /// From the price list of the plan; absent when the service has none (a local model costs nothing).
+    pub credits: Option<f64>,
 }
 
 /// What a Test of the engine found.
@@ -182,7 +232,7 @@ pub struct Tested {
 impl Engines {
     pub fn new(secrets: Arc<dyn SecretStore>, language_model: Arc<dyn LanguageModel>, models: Arc<ModelStore>, plans: Arc<plans::Plans>) -> Arc<Self> {
         let local = local::Local::new(language_model, models.clone());
-        Arc::new(Self { secrets, models, local, plans, source: Mutex::new(Source::default()) })
+        Arc::new(Self { secrets, models, local, plans, source: Mutex::new(Source::default()), copilot_models: Mutex::new(None), copilot_failed: Mutex::new(None) })
     }
 
     pub fn set_source(&self, source: Source) {
@@ -217,8 +267,8 @@ impl Engines {
                     Plan::Chatgpt => chat::Place::Chatgpt,
                     Plan::Copilot => chat::Place::Copilot,
                 };
-                let model = model.as_deref().unwrap_or_else(|| self::effort::suggested_model(*plan, role));
-                Ok(Some(chat::Chat::plan(self.plans.clone(), *plan, place, model, proxy()?, effort)))
+                let model = self.plan_model(*plan, model.as_deref(), role);
+                Ok(Some(chat::Chat::plan(self.plans.clone(), *plan, place, &model, proxy()?, effort)))
             }
             Choice::Provider { server, model } => {
                 let servers = (source.servers)();
@@ -229,6 +279,54 @@ impl Engines {
                     return Err(KEY_REJECTED);
                 }
                 chat::Chat::provider(found, model, key, proxy()?, effort).map(Some)
+            }
+        }
+    }
+
+    /// The model of a plan for a job: the one the person chose, else the suggested one. Where the service lists what each model
+    /// costs (Copilot), the formatting takes the cheap, fast one of that list (`effort::practical`), never an expensive one.
+    fn plan_model(&self, plan: Plan, chosen: Option<&str>, role: Role) -> String {
+        if let Some(model) = chosen {
+            return model.to_owned();
+        }
+        if plan == Plan::Copilot && role == Role::Format {
+            if let Some(model) = effort::practical(&self.copilot_list()) {
+                return model.id.clone();
+            }
+        }
+        effort::suggested_model(plan, role).to_owned()
+    }
+
+    /// The Copilot model list with prices, read when first needed. A read that fails gives an empty list and is tried again
+    /// after `COPILOT_RETRY`.
+    fn copilot_list(&self) -> Vec<effort::ModelChoice> {
+        if let Some(list) = self.copilot_models.lock().unwrap().clone() {
+            return list;
+        }
+        if self.copilot_failed.lock().unwrap().is_some_and(|failed| failed.elapsed() < COPILOT_RETRY) {
+            return Vec::new();
+        }
+        match self.list_models(&Choice::Plan { plan: Plan::Copilot, model: None }) {
+            Ok(list) => list,
+            Err(_) => {
+                *self.copilot_failed.lock().unwrap() = Some(Instant::now());
+                Vec::new()
+            }
+        }
+    }
+
+    /// What the engine of a profile is called in the use of a meeting, its model, and the price of that model when known.
+    fn described(&self, source: &Source, engine: &Choice, role: Role) -> (String, String, Option<effort::Cost>) {
+        match engine {
+            Choice::Local => ("local".into(), "gemma-4-e4b".into(), None),
+            Choice::Plan { plan, model } => {
+                let model = self.plan_model(*plan, model.as_deref(), role);
+                let cost = (*plan == Plan::Copilot).then(|| self.copilot_list().into_iter().find(|entry| entry.id == model).and_then(|entry| entry.cost)).flatten();
+                (if *plan == Plan::Copilot { "copilot" } else { "chatgpt" }.into(), model, cost)
+            }
+            Choice::Provider { server, model } => {
+                let name = (source.servers)().into_iter().find(|candidate| candidate.id == *server).map_or_else(|| server.clone(), |found| found.name);
+                (name, model.clone(), None)
             }
         }
     }
@@ -247,14 +345,22 @@ impl Engines {
         settings.fallback_local && settings.profile(role).engine != Choice::Local && self.models.local_ready()
     }
 
-    /// Runs `work` with the engine of the profile of `role`. When that engine fails and the person asked for it, `work` runs
-    /// again with the local engine. Closures size their prompts from `Writer::budget`, so each engine gets what it can take.
+    /// Runs `work` with the engine of the profile of `role` (`run_metered` without the count).
+    #[cfg(test)]
     pub fn run<T>(&self, role: Role, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> Result<T, Code> {
-        self.run_with(role, None, work)
+        self.run_metered(role, None, work).0
     }
 
-    /// `run` with another profile than the saved one, for "Regenerar resumen".
-    pub fn run_with<T>(&self, role: Role, profile: Option<&super::settings::Profile>, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> Result<T, Code> {
+    /// Runs `work` with the engine of the profile of `role`, or with `profile` when it is given ("Regenerar resumen"). When
+    /// that engine fails and the person asked for it, `work` runs again with the local engine. Closures size their prompts from
+    /// `Writer::budget`, so each engine gets what it can take. Also answers what each call used, those of a failed run and of
+    /// its fallback included; the caller keeps them (`spend::add`).
+    pub fn run_metered<T>(&self, role: Role, profile: Option<&super::settings::Profile>, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> (Result<T, Code>, Vec<Spent>) {
+        self.run_job(role, role.job(), profile, work)
+    }
+
+    /// `run_metered` for a job that has its own name in the use of a meeting (`classify` runs with the profile of the summary).
+    pub fn run_job<T>(&self, role: Role, job: &'static str, profile: Option<&super::settings::Profile>, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> (Result<T, Code>, Vec<Spent>) {
         let source = self.source();
         let mut settings = (source.settings)();
         if let Some(profile) = profile {
@@ -263,14 +369,30 @@ impl Engines {
                 Role::Summary => settings.summary = profile.clone(),
             }
         }
+        let spent = Mutex::new(Vec::new());
+        let metered = |inner: &dyn Writer, engine: &Choice| {
+            let (name, model, cost) = self.described(&source, engine, role);
+            work(&Metered { inner, job, engine: name, model, cost, spent: &spent })
+        };
         let first = match self.held_back(&source, &settings, role) {
             Some(code) => Err(code),
-            None => self.resolve(&source, &settings, role).and_then(|engine| work(engine.as_ref())),
+            None => self.resolve(&source, &settings, role).and_then(|engine| metered(engine.as_ref(), &settings.profile(role).engine)),
         };
-        match first {
-            Err(_) if self.fallback(&settings, role) => work(&self.local),
+        let result = match first {
+            Err(_) if self.fallback(&settings, role) => metered(&self.local, &Choice::Local),
             result => result,
-        }
+        };
+        (result, spent.into_inner().unwrap())
+    }
+
+    /// What a job of about `input` and `output` tokens would cost with the engine of the profile of `role`: which engine and
+    /// model, and the credits when the service published a price list. Nothing is sent.
+    pub fn quote(&self, role: Role, input: u64, output: u64) -> Quote {
+        let source = self.source();
+        let settings = (source.settings)();
+        let (engine, model, cost) = self.described(&source, &settings.profile(role).engine, role);
+        let credits = cost.and_then(|cost| Some((input as f64 * cost.input? + output as f64 * cost.output?) / 1_000_000.0));
+        Quote { engine, model, input, output, credits }
     }
 
     /// How much of a plan is left, asked again when the last read is older than `max_age`. The read leaves the way the
@@ -353,7 +475,11 @@ impl Engines {
             Choice::Provider { server, .. } => Choice::Provider { server: server.clone(), model: String::new() },
             other => other.clone(),
         };
-        self.remote(&source, &settings, &listed, Role::Summary, None)?.ok_or(NO_LOCAL_MODEL).and_then(|chat| chat.list_models())
+        let models = self.remote(&source, &settings, &listed, Role::Summary, None)?.ok_or(NO_LOCAL_MODEL).and_then(|chat| chat.list_models())?;
+        if matches!(engine, Choice::Plan { plan: Plan::Copilot, .. }) {
+            *self.copilot_models.lock().unwrap() = Some(models.clone());
+        }
+        Ok(models)
     }
 }
 

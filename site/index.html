@@ -201,7 +201,7 @@
                       </span>
                       <div>
                         <dt data-i18n="devicesK1">Native App Mirror</dt>
-                        <dd data-i18n="devicesV1">Run a single app from another Mac inside its own native window here, complete with Dock badge and Quick start.</dd>
+                        <dd data-i18n="devicesV1">Run a single app from another Mac inside its own native window here, with its Dock badge and Quick start. It yields when you use that Mac and closes by itself when idle.</dd>
                       </div>
                     </div>
                     <div class="spec-row">
@@ -247,7 +247,7 @@
                       </span>
                       <div>
                         <dt data-i18n="aiK1">Per-app route selector</dt>
-                        <dd data-i18n="aiV1">Switch Claude App, Claude Code, Codex, or custom CLI commands between local and paired servers on demand.</dd>
+                        <dd data-i18n="aiV1">One card per provider with App and Code rows, plus custom commands, each switched between local and paired servers on demand.</dd>
                       </div>
                     </div>
                     <div class="spec-row">
@@ -272,7 +272,7 @@
                 </div>
                 <div class="studio-mat">
                   <figure class="stage">
-                    <img class="shot" src="assets/screens/ai.png" width="1160" height="720" loading="lazy" fetchpriority="low" alt="AI apps view showing Claude App, Claude Code, Codex App, and Codex Code with route selectors and Share/Providers tabs">
+                    <img class="shot" src="assets/screens/ai.png" width="1160" height="720" loading="lazy" fetchpriority="low" alt="AI apps view showing the Claude and Codex provider cards, each with App and Code rows and route selectors and Share/Providers tabs">
                   </figure>
                 </div>
               </div>
@@ -330,7 +330,7 @@
                 <div class="pillar-copy">
                   <h3 data-i18n="meetingsHeading">Private meeting notes, built right in when you need them.</h3>
                   <p class="pillar-lead" data-i18n="meetingsDesc">
-                    Optional on-device transcription and cited summaries on Apple silicon — captures call and mic audio in memory with WebRTC AEC3, keeps no audio on disk, and shields its floating panel during screen sharing.
+                    Optional on-device transcription and cited summaries on Apple silicon — captures call and mic audio with WebRTC AEC3, keeps no audio once the meeting is processed, and shields its floating panel during screen sharing.
                   </p>
                   <dl class="spec-list">
                     <div class="spec-row">
@@ -339,7 +339,7 @@
                       </span>
                       <div>
                         <dt data-i18n="meetingsK1">On-device speech &amp; voices</dt>
-                        <dd data-i18n="meetingsV1">Whisper or Cohere Nano, speaker diarization, personal voiceprint enrollment, and live floating split view.</dd>
+                        <dd data-i18n="meetingsV1">Whisper or Cohere Nano (switch mid-recording), speaker diarization, personal voiceprint, and a floating panel in three sizes.</dd>
                       </div>
                     </div>
                     <div class="spec-row">
@@ -357,7 +357,7 @@
                       </span>
                       <div>
                         <dt data-i18n="meetingsK3">Your AI engine &amp; encrypted vault</dt>
-                        <dd data-i18n="meetingsV3">ChatGPT/Copilot plan with quota tracking, BYOK provider, or local LLM. Sealed with XChaCha20-Poly1305, Touch ID &amp; BIP39 recovery.</dd>
+                        <dd data-i18n="meetingsV3">Topics, people chips, source circles and tasks from a ChatGPT/Copilot plan, BYOK provider, or local LLM; types, tags and folders by themselves. Sealed with XChaCha20-Poly1305, Touch ID &amp; BIP39 recovery.</dd>
                       </div>
                     </div>
                   </dl>
@@ -510,7 +510,7 @@
               <span class="arch-code">XChaCha20-Poly1305 · BIP39</span>
             </div>
             <h3 data-i18n="privC1Title">Encrypted local vault</h3>
-            <p data-i18n="privC1">Meeting transcripts, summaries, notes, and voiceprints are encrypted on disk with a Keychain key, Touch ID unlock, and 24-word recovery phrase. Audio is discarded in memory.</p>
+            <p data-i18n="privC1">Meeting transcripts, summaries, notes, and voiceprints are encrypted on disk with a Keychain key, Touch ID unlock, and 24-word recovery phrase. Audio is deleted once the meeting is processed.</p>
           </article>
         </div>
       </div>

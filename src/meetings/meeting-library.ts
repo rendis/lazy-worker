@@ -9,6 +9,8 @@ import { mountMeetingDocument, type MeetingDocumentTab } from "./meeting-documen
 import { messages, type Language, type Message } from "../i18n/messages";
 import { formatHourMinute, formatMeetingLength, formatRecent, formatShortDay } from "../ui/time";
 import { meetingTitle } from "./meeting-live";
+import { mountOrganizeManage } from "./meeting-organize-manage";
+import { mountReorganize } from "./meeting-reorganize";
 import { moreMenu, withContextMenu, type MenuChoice } from "../ui/menus";
 import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, selectField, textField } from "../ui/ui";
 import { fadeThrough, hideNow, only, setHidden } from "../ui/motion";
@@ -173,6 +175,7 @@ export function mountLibrary(host: Host) {
   const newFolderControl = iconButton({ icon: "folder-plus", label: t("libNewFolder") });
   const sortControl = iconButton({ icon: "arrow-up-down", label: t("libSortDate"), attributes: { "aria-pressed": "false" } });
   const lockControl = iconButton({ icon: "lock", label: t("libLockNow") });
+  const organizeControl = iconButton({ icon: "tags", label: t("orgManage") });
   const newFolder = newFolderControl.button;
   const sortButton = sortControl.button;
   const lockNow = lockControl.button;
@@ -180,7 +183,7 @@ export function mountLibrary(host: Host) {
     track(() => control.setLabel(t(key)));
     return control.root;
   };
-  const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolderControl, "libNewFolder") : false, tip(sortControl, "libSortDate"), editable ? tip(lockControl, "libLockNow") : false);
+  const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolderControl, "libNewFolder") : false, tip(sortControl, "libSortDate"), editable ? tip(organizeControl, "orgManage") : false, editable ? tip(lockControl, "libLockNow") : false);
   const liveItem = h("button", { type: "button", class: "lib-item lib-live", hidden: true }, h("span", { class: "live-dot", "aria-hidden": "true" }), bind(h("span"), "libInProgress"));
   const recentItem = h("button", { type: "button", class: "lib-item", "data-drop": "unfiled" }, icon("clock"), bind(h("span"), "libRecent"), countBadge());
   const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
@@ -629,7 +632,9 @@ export function mountLibrary(host: Host) {
     if (state?.recording) go({ kind: "live" });
     else host.record();
   });
-  const head = h("div", { class: "lib-heading" }, pageIcon, h("div", { class: "lib-heading-line" }, heading, recordButton));
+  const reorganizeButton = actionButton({ icon: "wand-sparkles", label: bind(h("span"), "orgReorganize"), class: "lib-reorganize" });
+  reorganizeButton.addEventListener("click", () => void reorganize.open(reorganizeButton).catch(host.fail));
+  const head = h("div", { class: "lib-heading" }, pageIcon, h("div", { class: "lib-heading-line" }, heading, h("span", { class: "lib-heading-actions" }, reorganizeButton, recordButton)));
   const allTab = h("button", { type: "button", "aria-pressed": "true" }, icon("table-2"), bind(h("span"), "libAllMeetings"));
   const favoritesTab = h("button", { type: "button", "aria-pressed": "false" }, icon("star"), bind(h("span"), "libFavoriteMeetings"));
   const taskCount = countBadge();
@@ -679,9 +684,19 @@ export function mountLibrary(host: Host) {
   });
   const searchModes = h("div", { class: "lib-scope-filters" });
   const sheet = h("div", { class: "lib-sheet" }, head, notices, toolsBar, searchDisclosure.root, filterBox.root, searchModes, taskFilters.root, content);
+  const listChanged = async () => {
+    await reload();
+    if (view.kind === "meeting") await doc.refresh();
+  };
+  const manage = mountOrganizeManage({ translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: reportFailure, changed: listChanged });
+  const reorganize = mountReorganize({ translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: reportFailure, library: () => data, changed: listChanged });
+  organizeControl.button.addEventListener("click", () => void manage.open(organizeControl.button));
   const doc = mountMeetingDocument({
+    manage: from => void manage.open(from),
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: reportFailure, remote: host.remote,
     folders: () => data.folders, settings: host.settings, summaries: host.summaries,
+    // The names that tasks of any meeting already have as owners: the directory of people for the owner picker.
+    owners: () => [...new Set(data.meetings.flatMap(item => item.tasks.flatMap(task => (task.owner?.trim() ? [task.owner.trim()] : []))))],
     back: () => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom, () => {
       const point = returnPoint;
       returnPoint = undefined;
@@ -1058,6 +1073,7 @@ export function mountLibrary(host: Host) {
       setHidden(searchToggle.root, tasks);
       taskFilters.set(tasks);
       hideNow(recordButton, host.remote);
+      hideNow(reorganizeButton, host.remote || data.meetings.length === 0);
       recordButton.disabled = state?.supported === false || state?.vault.damaged === true;
       const recordLabel = recordButton.querySelector<HTMLElement>("[data-text]");
       if (recordLabel) setText(recordLabel, t(state?.recording ? "libReturnLive" : "meetingsRecord"));
@@ -1270,6 +1286,8 @@ export function mountLibrary(host: Host) {
     retranslate(): void {
       retranslate();
       doc.retranslate();
+      manage.retranslate();
+      reorganize.retranslate();
       host.live.retranslate();
       drawColumn();
       drawFilters();

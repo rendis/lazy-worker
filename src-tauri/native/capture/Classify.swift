@@ -76,7 +76,7 @@ func classifyWindow(bundle: String, title: String, width: Double, height: Double
 let meetingNameLimit = 120
 
 /// The name of the meeting in the title of a window that `classifyWindow` called a meeting, or nil when the title holds
-/// none: Teams `Weekly sync | Microsoft Teams` (the part before the first ` | `), Meet `Meet - Event name` (never its
+/// none: Teams `Weekly sync | Microsoft Teams` (the part before the first ` | `, or the whole title when there is none), Meet `Meet - Event name` (never its
 /// code, `abc-defg-hij`), and Zoom none (its titles only say "Zoom Meeting"). A browser's own name after the page goes.
 func meetingName(layout: String, title: String) -> String? {
     var text = title.replacingOccurrences(of: "\u{2013}", with: "-").replacingOccurrences(of: "\u{2014}", with: "-")
@@ -84,8 +84,16 @@ func meetingName(layout: String, title: String) -> String? {
     var name: String
     switch layout {
     case "teams":
-        guard let first = text.components(separatedBy: " | ").first, text.contains(" | ") else { return nil }
-        name = first
+        if let first = text.components(separatedBy: " | ").first, text.contains(" | ") {
+            name = first
+        } else {
+            // The new Teams titles its call window with the bare name (`Daily SOS`); a browser may add ` - Microsoft Teams - Chrome`.
+            name = text
+            if let suffix = name.range(of: " - microsoft teams", options: .caseInsensitive) { name = String(name[..<suffix.lowerBound]) }
+        }
+        // What is left of a title that names Teams itself (`Microsoft Teams - Google Chrome` while it loads, the native
+        // `Microsoft Teams (work or school)`) is the program, not a meeting.
+        if plain(name).hasPrefix("microsoft teams") { return nil }
     case "meet":
         let parts = text.components(separatedBy: " - ")
         guard parts.count >= 2, plain(parts[0]) == "meet" else { return nil }

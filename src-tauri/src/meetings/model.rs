@@ -17,6 +17,10 @@ pub fn valid_id(id: &str) -> bool {
 pub struct Task {
     pub text: String,
     pub owner: Option<String>,
+    /// The voice of the owner (`v3`, `you`) when it is a person of the meeting: the view shows a chip with its live name. The
+    /// owner above is the name at the time, which the last stable release shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_voice: Option<String>,
     /// The date as the summary or the person wrote it, such as `10 ene`.
     pub due: Option<String>,
     pub done: bool,
@@ -28,7 +32,7 @@ impl Task {
     /// Bounds on what the webview sends: one line of text, a few sources.
     fn valid(&self) -> bool {
         let line = |text: &str| text.len() <= 600 && !text.chars().any(char::is_control);
-        !self.text.is_empty() && line(&self.text) && self.owner.as_deref().is_none_or(line) && self.due.as_deref().is_none_or(line) && self.sources.len() <= 12
+        !self.text.is_empty() && line(&self.text) && self.owner.as_deref().is_none_or(line) && self.owner_voice.as_deref().is_none_or(line) && self.due.as_deref().is_none_or(line) && self.sources.len() <= 12
     }
 }
 
@@ -59,15 +63,34 @@ pub struct Item {
     pub suggested_title: Option<String>,
     /// The title is still the recorder's (program and time): the view names the meeting by its program instead.
     pub title_auto: bool,
+    /// The type of the meeting: a key of the list of types (`organize::kinds`). Exactly one, or none yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The meetings that share a call name (`organize::series_key`) are one series; it is the key of this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    /// What the classification proposes and the person has not accepted yet (the type, tags and folder).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<crate::meetings::organize::Suggested>,
+    /// What the classification did by itself, so the closing card says it and Undo can take it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organized: Option<crate::meetings::organize::Organized>,
 }
 
 /// A folder of the user's own tree. `parent` is the id of another folder, or none at the top.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+///
+/// `types` is the rule of the folder: the meetings of these types (keys of the list of types) land in it when the app
+/// organizes by itself. `auto` says that the app made the folder. The last stable release ignores both fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     pub id: String,
     pub name: String,
     pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 /// What the library column and the dashboard show: the meetings and the tree around them.
@@ -84,7 +107,14 @@ impl Folder {
     pub fn validate_tree(folders: &[Folder]) -> Result<(), &'static str> {
         use std::collections::HashSet;
         let ids: HashSet<&str> = folders.iter().map(|folder| folder.id.as_str()).collect();
-        let named = folders.iter().all(|folder| valid_id(&folder.id) && !folder.name.trim().is_empty() && folder.name.len() <= 200 && !folder.name.chars().any(char::is_control));
+        let named = folders.iter().all(|folder| {
+            valid_id(&folder.id)
+                && !folder.name.trim().is_empty()
+                && folder.name.len() <= 200
+                && !folder.name.chars().any(char::is_control)
+                && folder.types.len() <= 30
+                && folder.types.iter().all(|kind| valid_id(kind))
+        });
         let parents = folders.iter().all(|folder| folder.parent.as_deref().is_none_or(|parent| ids.contains(parent) && parent != folder.id));
         if folders.len() > 500 || ids.len() != folders.len() || !named || !parents {
             return Err("badRequest");
@@ -139,6 +169,11 @@ pub struct Change {
     pub reset_summary: bool,
     /// A line marked as important, or no longer: the summary covers every marked line.
     pub mark: Option<MarkLine>,
+    /// The person dismissed the note about missing audio or text, or brought it back.
+    pub losses_seen: Option<bool>,
+    /// The type of the meeting, a key of the list of types. Empty takes the type away. The person's choice is final: the
+    /// app's classification never replaces it, and the series inherits it.
+    pub kind: Option<String>,
 }
 
 /// One line of the transcript, marked or not.
@@ -152,7 +187,7 @@ pub struct MarkLine {
 impl Change {
     /// What the floating window of a recording may change: the title it proposes, or a marked line, and nothing else.
     pub fn is_live(&self) -> bool {
-        let Self { title, favorite, cover, folder, tags, people, notes, expected_notes, summary_doc, tasks, reset_summary, mark } = self;
+        let Self { title, favorite, cover, folder, tags, people, notes, expected_notes, summary_doc, tasks, reset_summary, mark, losses_seen, kind } = self;
         (title.is_some() || mark.is_some())
             && favorite.is_none()
             && cover.is_none()
@@ -164,6 +199,8 @@ impl Change {
             && summary_doc.is_none()
             && tasks.is_none()
             && !reset_summary
+            && losses_seen.is_none()
+            && kind.is_none()
     }
 
     /// Bounds on what the webview sends: names are one line, notes are a page of text.
@@ -171,6 +208,7 @@ impl Change {
         let line = |text: &str| text.len() <= 500 && !text.chars().any(char::is_control);
         let ok = self.title.as_deref().is_none_or(line)
             && self.folder.as_deref().is_none_or(|folder| folder.is_empty() || valid_id(folder))
+            && self.kind.as_deref().is_none_or(|kind| kind.is_empty() || valid_id(kind))
             && self.tags.as_ref().is_none_or(|tags| tags.len() <= 50 && tags.iter().all(|tag| !tag.is_empty() && line(tag)))
             && self.people.as_ref().is_none_or(|people| people.len() <= 50 && people.iter().all(|person| !person.is_empty() && line(person)))
             && self.notes.as_ref().is_none_or(|notes| notes.len() <= 1_000_000)

@@ -167,6 +167,11 @@ impl Ends {
         Arc::new(Self { side, process: Mutex::new(process) })
     }
 
+    /// How the program ended, once it has (`code 0`, `signal 15`).
+    pub fn exit(&self) -> Option<String> {
+        self.process.lock().ok().and_then(|process| process.exit())
+    }
+
     pub fn end(&self) {
         (self.side)();
         if let Ok(mut process) = self.process.lock() {
@@ -301,11 +306,12 @@ pub type Find<'a> = &'a dyn Fn(&str) -> Result<std::path::PathBuf, Code>;
 /// Serves one stream of a device that uses an application here, after the status line of the link. `find` gives
 /// where the scan of this device found the application, or the refusal. `started` hears the application once it is
 /// shared, before the first picture goes. The stream is ended when it returns.
-pub fn serve(stream: crate::platform::Duplex, mirror: &dyn AppMirror, find: Find, started: &dyn Fn(&str)) {
-    serve_within(stream, mirror, find, started, READY_WAIT);
+pub fn serve(stream: crate::platform::Duplex, mirror: &dyn AppMirror, find: Find, started: &dyn Fn(&str)) -> Option<String> {
+    serve_within(stream, mirror, find, started, READY_WAIT)
 }
 
-fn serve_within(stream: crate::platform::Duplex, mirror: &dyn AppMirror, find: Find, started: &dyn Fn(&str), wait: Duration) {
+/// Gives how the program ended, once it has, for the log.
+fn serve_within(stream: crate::platform::Duplex, mirror: &dyn AppMirror, find: Find, started: &dyn Fn(&str), wait: Duration) -> Option<String> {
     let _ = stream.set_read_timeout(Some(HEADER_WAIT));
     let line = read_line(&mut &stream, MAX_HEADER);
     let _ = stream.set_read_timeout(None);
@@ -317,28 +323,31 @@ fn serve_within(stream: crate::platform::Duplex, mirror: &dyn AppMirror, find: F
     });
     let (Ok(from_side), Ok(to_side), Ok(closing)) = (stream.try_clone(), stream.try_clone(), stream.try_clone()) else {
         stream.end();
-        return;
+        return None;
     };
     let Ready { session, first } = match prepared {
         Ok(ready) => ready,
         Err(code) => {
             let mut writer = &stream;
             let _ = writer.write_all(&answer_line(Err(code)));
-            return stream.end();
+            stream.end();
+            return None;
         }
     };
     let MirrorSession { input, output, process } = session;
     let mut prefix = answer_line(Ok(()));
     prefix.extend_from_slice(&first);
+    let ends = Ends::new(Box::new(move || closing.end()), process);
     run(Splice {
         from_side: Box::new(from_side),
         to_side: Box::new(to_side),
         input: Arc::new(Mutex::new(input)),
         output,
-        ends: Ends::new(Box::new(move || closing.end()), process),
+        ends: ends.clone(),
         prefix,
         whole_frames: false,
     });
+    ends.exit()
 }
 
 /// Whether this device shares an application that its scan found at `path`. One that runs commands (a terminal)
@@ -720,7 +729,7 @@ mod tests {
     fn device_stream(mirror: &Arc<fake::AppMirror>) -> (UnixStream, thread::JoinHandle<()>) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let mirror = mirror.clone();
-        let serving = thread::spawn(move || serve(Duplex::new(theirs), &*mirror, &|bundle| (bundle == BUNDLE).then(|| "/Applications/TextEdit.app".into()).ok_or(APP_NOT_FOUND), &|_| {}));
+        let serving = thread::spawn(move || { serve(Duplex::new(theirs), &*mirror, &|bundle| (bundle == BUNDLE).then(|| "/Applications/TextEdit.app".into()).ok_or(APP_NOT_FOUND), &|_| {}); });
         (ours, serving)
     }
 
@@ -881,6 +890,33 @@ mod tests {
         let too_long = [2u8, 0xff, 0xff, 0xff, 0xff, 1, 2, 3];
         copy_frames(&mut Cursor::new(too_long.to_vec()), &to);
         assert!(writes.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_frame_of_any_kind_is_relayed_whole_with_no_payload_or_any_payload() {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        struct Kept(Arc<Mutex<Vec<u8>>>);
+        impl Write for Kept {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut sent = Vec::new();
+        // Every kind the helper knows (1 to 12) and one that a later version may add, empty and with bytes that mean nothing.
+        for kind in (1u8..=12).chain([99]) {
+            for payload in [&[][..], &[0xff, 0x00, b'{'][..], &[0u8; 40][..]] {
+                sent.push(kind);
+                sent.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_be_bytes());
+                sent.extend_from_slice(payload);
+            }
+        }
+        let to: Mutex<Box<dyn Write + Send>> = Mutex::new(Box::new(Kept(writes.clone())));
+        copy_frames(&mut Cursor::new(sent.clone()), &to);
+        assert_eq!(*writes.lock().unwrap(), sent);
     }
 
     /// The end of a device stream made of one socket, for a controller in a test.

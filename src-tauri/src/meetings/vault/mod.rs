@@ -16,8 +16,9 @@
 #![allow(dead_code)]
 
 mod container;
-mod crypto;
+pub(crate) mod crypto;
 mod records;
+pub mod organize;
 pub mod search;
 
 use crate::{
@@ -32,7 +33,7 @@ use crypto::SecretKey;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -99,6 +100,10 @@ struct Unlocked {
     /// The properties of every meeting, read once at unlock so the library lists without decrypting anything.
     index: BTreeMap<u64, Meta>,
     folders: Vec<Folder>,
+    /// The types, the tags and what the series learned (`meetings::organize`).
+    organization: crate::meetings::organize::Organization,
+    /// The newest `ORGANIZATION` record could not be read (a newer release wrote it): it is never written over.
+    organization_unreadable: bool,
 }
 
 /// Keeps the vault unlocked while it lives. A recording holds one: its keys must stay until it ends.
@@ -123,10 +128,103 @@ pub struct Vault {
     recordings: Arc<AtomicUsize>,
     /// A retention or compaction pass runs; a second one waits for the next minute.
     maintaining: std::sync::atomic::AtomicBool,
+    /// How many times each meeting lost its transcript (deleted, or kept only its summary) in this process. The end pass reads
+    /// it when it starts and `replace_transcript` writes nothing when it moved: a pass never brings back what the person let go.
+    epochs: Mutex<HashMap<u64, u64>>,
+    /// The end pass's rewrites of each meeting in this process (`replace_transcript`): how many, and where the last one sent
+    /// each line. A summary made from the lines before it is pointed at the new lines as it is written (`put_summary`).
+    rewrites: Mutex<HashMap<u64, PassRewrite>>,
     /// The words of the unlock prompt, read when it shows.
     reason: Mutex<Option<UnlockReason>>,
     /// The passages that search decrypted, in memory only. `lock` clears them.
     search: search::Index,
+    /// Told the id of a meeting whose transcript goes (deleted, or only its summary kept), so what is kept outside the
+    /// vault for it goes too (the audio of the end pass, `transcribe::audio`).
+    forget: Mutex<Option<Forget>>,
+}
+
+/// What `Vault::set_forget` calls.
+pub type Forget = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Where the transcript of a meeting stands in this process (`Vault::stand`): how many times it was let go (`epoch`:
+/// deleted, or only its summary kept) and how many times the end pass rewrote it (`rewrite`). A summary or formatted lines
+/// made from an older stand are refused when the transcript was let go since, and follow the new lines when it was rewritten.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stand {
+    pub epoch: u64,
+    pub rewrite: u64,
+}
+
+/// The last rewrite of a meeting's transcript by the end pass: the ids it kept and where it moved the ids it dropped.
+#[derive(Default)]
+struct PassRewrite {
+    count: u64,
+    kept: std::collections::HashSet<u64>,
+    moved: BTreeMap<u64, u64>,
+}
+
+impl PassRewrite {
+    fn follow(&self, id: u64) -> Option<u64> {
+        if self.kept.contains(&id) { Some(id) } else { self.moved.get(&id).copied().filter(|to| self.kept.contains(to)) }
+    }
+}
+
+/// What the end-of-meeting pass replaces the transcript with (`Vault::replace_transcript`): every line of the new transcript,
+/// and where each line that it drops is cited from now on (its id to the id of a new line).
+pub struct Transcript {
+    pub segments: Vec<Segment>,
+    pub moved: BTreeMap<u64, u64>,
+}
+
+/// Points every `sources` list of a summary (topics, points, tasks and the sections of the last stable release) at the
+/// lines that now hold what its ids said; an id that names no line any more goes.
+fn repoint_sources(value: &mut Value, follow: &impl Fn(u64) -> Option<u64>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                match child {
+                    Value::Array(ids) if key == "sources" => {
+                        let mut seen = std::collections::HashSet::new();
+                        ids.retain_mut(|id| match id.as_u64().and_then(follow) {
+                            Some(to) if seen.insert(to) => {
+                                *id = Value::from(to);
+                                true
+                            }
+                            _ => false,
+                        });
+                    }
+                    _ => repoint_sources(child, follow),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| repoint_sources(item, follow)),
+        _ => {}
+    }
+}
+
+/// Re-points the markers of the summary that the person edited (Tiptap `source` nodes, `attrs.ids`) as `repoint_sources`
+/// does: a marker whose lines all went keeps no id and shows as unsourced.
+fn repoint_markers(value: &mut Value, follow: &impl Fn(u64) -> Option<u64>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("source") {
+                if let Some(Value::Array(ids)) = map.get_mut("attrs").and_then(|attrs| attrs.get_mut("ids")) {
+                    let mut seen = std::collections::HashSet::new();
+                    ids.retain_mut(|id| match id.as_u64().and_then(follow) {
+                        Some(to) if seen.insert(to) => {
+                            *id = Value::from(to);
+                            true
+                        }
+                        _ => false,
+                    });
+                }
+                return;
+            }
+            map.values_mut().for_each(|child| repoint_markers(child, follow));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| repoint_markers(item, follow)),
+        _ => {}
+    }
 }
 
 pub fn id_of(meeting: u64) -> String {
@@ -158,7 +256,51 @@ fn stored_key(secrets: &dyn SecretStore, name: SecretName) -> Result<Option<Secr
 impl Vault {
     /// The vault under `dir` (a folder inside the app's config folder, made 0700 at the first unlock).
     pub fn new(dir: PathBuf, secrets: Arc<dyn SecretStore>, verification: Arc<dyn UserVerification>, activity: Arc<dyn SessionActivity>) -> Self {
-        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), maintaining: std::sync::atomic::AtomicBool::new(false), search: search::Index::default(), reason: Mutex::new(None) }
+        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), maintaining: std::sync::atomic::AtomicBool::new(false), search: search::Index::default(), reason: Mutex::new(None), forget: Mutex::new(None), epochs: Mutex::default(), rewrites: Mutex::default() }
+    }
+
+    /// Where the vault says that the transcript of a meeting goes (`forget`).
+    pub fn set_forget(&self, forget: Forget) {
+        *self.forget.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(forget);
+    }
+
+    /// Where the transcript of a meeting stands (`epochs`): the end pass reads it as it starts.
+    pub fn transcript_epoch(&self, id: &str) -> u64 {
+        meeting_of(id).map_or(0, |meeting| self.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&meeting).copied().unwrap_or(0))
+    }
+
+    /// Where the transcript of a meeting stands now (`Stand`). A writer reads it before it reads the lines it works from.
+    pub fn stand(&self, id: &str) -> Stand {
+        let Ok(meeting) = meeting_of(id) else { return Stand::default() };
+        let rewrite = self.rewrites.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&meeting).map_or(0, |rewrite| rewrite.count);
+        Stand { epoch: self.epoch(meeting), rewrite }
+    }
+
+    fn epoch(&self, meeting: u64) -> u64 {
+        self.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&meeting).copied().unwrap_or(0)
+    }
+
+    /// The transcript of a meeting is let go (deleted, or only its summary kept). First thing under the vault lock of the
+    /// delete, so a reader of the lines (`read_standing`) either sees them gone or a stand that moved: no pass, summary or
+    /// formatting made from them is written or sent after it (`replace_transcript`, `put_summary`, `append_formatted`, and
+    /// the engine calls of `summary`, compare the stand).
+    fn let_go(&self, meeting: u64) {
+        *self.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(meeting).or_default() += 1;
+    }
+
+    /// A write made from `since` may go in: the meeting is there, keeps its transcript, and was not let go since.
+    fn standing(&self, unlocked: &Unlocked, meeting: u64, since: Stand) -> Result<(), Code> {
+        if self.epoch(meeting) != since.epoch || unlocked.index.get(&meeting).is_none_or(|meta| meta.summary_only) {
+            return Err(crate::meetings::NOT_FOUND);
+        }
+        Ok(())
+    }
+
+    fn forget(&self, id: &str) {
+        let forget = self.forget.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if let Some(forget) = forget {
+            forget(id);
+        }
     }
 
     /// Gives the words of the unlock prompt, read each time it shows, so they follow the language of the app.
@@ -319,6 +461,34 @@ impl Vault {
         .unwrap_or(false)
     }
 
+    /// Whether the vault is locked now. It never waits: a vault that is busy with a record is open.
+    pub fn is_locked(&self) -> bool {
+        match self.inner.try_lock() {
+            Ok(inner) => inner.is_none(),
+            Err(std::sync::TryLockError::WouldBlock) => false,
+            Err(std::sync::TryLockError::Poisoned(inner)) => inner.into_inner().is_none(),
+        }
+    }
+
+    /// Whether the vault is open and a write may land now: not damaged (read-only), and the last write did not fail (a full
+    /// disk). Work that would only end in a failed write (`Summaries::resume`) waits for it.
+    pub fn takes_writes(&self) -> bool {
+        self.with(|unlocked| Ok(unlocked.container.takes_writes())).unwrap_or(false)
+    }
+
+    /// The meetings whose work after the recording did not finish (`Meta::final_pending`, `Meta::format_pending`) and that no
+    /// recording or end pass holds: the id, and whether the final summary is still to come.
+    pub fn unfinished(&self) -> Result<Vec<(String, bool)>, Code> {
+        self.with(|unlocked| {
+            Ok(unlocked
+                .index
+                .iter()
+                .filter(|(_, meta)| (meta.final_pending || meta.format_pending) && !meta.transcribing && !meta.improving && !meta.summary_only)
+                .map(|(meeting, meta)| (id_of(*meeting), meta.final_pending))
+                .collect())
+        })
+    }
+
     /// Holds the vault open for one recording.
     pub fn recording(&self) -> RecordingGuard {
         self.recordings.fetch_add(1, Ordering::SeqCst);
@@ -365,7 +535,7 @@ impl Vault {
 
     /// Makes the library meeting if it is missing, drops what deleted meetings left, and reads the properties.
     fn finish(&self, container: Container) -> Result<Unlocked, Code> {
-        let mut unlocked = Unlocked { container, index: BTreeMap::new(), folders: Vec::new() };
+        let mut unlocked = Unlocked { container, index: BTreeMap::new(), folders: Vec::new(), organization: Default::default(), organization_unreadable: false };
         // A file that is damaged in the middle opens read-only: nothing is written and nothing is dropped.
         if !unlocked.container.is_damaged() {
             if !unlocked.container.has_meeting(LIBRARY) {
@@ -384,7 +554,15 @@ impl Vault {
         for meeting in unlocked.container.meetings().into_iter().filter(|meeting| *meeting != LIBRARY) {
             if let Ok(mut found) = unlocked.container.read(meeting, &[records::META]) {
                 let mut meta: Meta = found.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
-                if meta.transcribing {
+                if meta.improving {
+                    // A previous process stopped during the end pass: every live line was sealed before it began, and the
+                    // pass replaces them in one atomic rewrite, so the live text stands whole. Its audio died with its key.
+                    meta.improving = false;
+                    meta.improve_failed = true;
+                    meta.transcribing = false;
+                } else if meta.transcribing {
+                    // Partial evidence: only the person asks for its summary (as for a recording that ends incomplete).
+                    meta.final_pending = false;
                     // A previous process stopped before the writer sealed its last segments. Nothing can
                     // recover unprocessed audio. Keep the warning even in a read-only recovery.
                     use crate::meetings::capture::losses::{Loss, Reason};
@@ -395,6 +573,13 @@ impl Vault {
             }
         }
         unlocked.folders = unlocked.container.read(LIBRARY, &[records::FOLDERS]).ok().and_then(|mut found| found.pop()).and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
+        if let Some((_, _, data)) = unlocked.container.read(LIBRARY, &[records::ORGANIZATION]).ok().and_then(|mut found| found.pop()) {
+            match records::decode(&data) {
+                Some(organization) => unlocked.organization = organization,
+                None => unlocked.organization_unreadable = true,
+            }
+        }
+        unlocked.backfill_tags();
         Ok(unlocked)
     }
 
@@ -431,7 +616,7 @@ impl Vault {
         let recovery = self.recovery_to_keep()?;
         let next = SecretKey::random();
         self.secrets.set(NEXT_NAME, next.bytes())?;
-        unlocked.container.rewrite(Rewrite { key: next.copy(), recovery, rekey, supersede: records::REPLACED })?;
+        unlocked.container.rewrite(Rewrite { key: next.copy(), recovery, rekey, supersede: records::REPLACED, replace: None })?;
         let promoted = self.secrets.set(KEY_NAME, next.bytes()).and_then(|()| self.secrets.delete(NEXT_NAME));
         if promoted.is_err() {
             unlocked.container.mark_broken();
@@ -571,6 +756,16 @@ impl Vault {
     /// Compare and write under one vault lock. An automatic pass may arrive after a person moved a phrase,
     /// confirmed its speaker or combined voices. Work only from the most recent sealed records.
     pub fn relabel_speakers(&self, id: &str, change: impl Fn(&Segment) -> Option<String>) -> Result<Vec<Segment>, Code> {
+        self.relabel(id, true, change)
+    }
+
+    /// The person made voices one (`Naming::identify`): their lines speak as `change` says, confirmed or not. Under the vault
+    /// lock and from the newest lines, so a line that the end pass dropped or rewrote meanwhile never comes back.
+    pub fn move_speakers(&self, id: &str, change: impl Fn(&Segment) -> Option<String>) -> Result<Vec<Segment>, Code> {
+        self.relabel(id, false, change)
+    }
+
+    fn relabel(&self, id: &str, keep_confirmed: bool, change: impl Fn(&Segment) -> Option<String>) -> Result<Vec<Segment>, Code> {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
             let mut voices = Voices::default();
@@ -585,13 +780,15 @@ impl Vault {
             }
             let mut changed = Vec::new();
             for mut segment in segments.into_values() {
-                if segment.speaker.as_deref().is_some_and(|speaker| voices.confirmed(speaker)) {
+                if keep_confirmed && segment.speaker.as_deref().is_some_and(|speaker| voices.confirmed(speaker)) {
                     continue;
                 }
                 let Some(target) = change(&segment) else { continue };
                 let target = voices.resolve(&target);
-                if segment.speaker.as_deref() != Some(target) {
+                // A confirmed phrase is no longer a guess, even where the guess was right.
+                if segment.speaker.as_deref() != Some(target) || segment.tentative {
                     segment.speaker = Some(target.to_owned());
+                    segment.tentative = false;
                     unlocked.container.append(meeting, records::SEGMENT, &records::encode(&segment))?;
                     changed.push(segment);
                 }
@@ -600,16 +797,148 @@ impl Vault {
         })
     }
 
-    /// The formatted text of phrases, apart from the real text: the segments stay what was heard.
-    pub fn append_formatted(&self, id: &str, lines: &[records::Formatted]) -> Result<(), Code> {
-        lines.iter().try_for_each(|line| self.append(id, records::FORMATTED, &records::encode(line)))
+    /// The end-of-meeting pass: replaces every line of the transcript with `plan`'s, in one atomic rewrite of the file
+    /// (`Container::rewrite_in_place`), so the old text does not stay in the file and a crash leaves either transcript whole.
+    /// `plan` reads the newest lines and the voices under the same lock, so a person's change made while the pass ran
+    /// counts; None keeps the transcript as it is. Nothing is written when the meeting let its transcript go since the pass
+    /// began (`since`, `transcript_epoch`: deleted, or only its summary kept). What cites a line follows it: a dropped id
+    /// points to the line that `Transcript::moved` names in the marked lines, the sources of the model's summary, the
+    /// markers of the summary that the person edited and the sources of the tasks. A formatted line stays only where its
+    /// line kept its id and its text. Returns the new lines, sorted by time.
+    ///
+    /// The vault key does not change (no Keychain write, unlike `delete`): the pass only refines text that the meeting
+    /// already held under the same keys, so a new key would protect nothing more, and a Keychain failure here could only
+    /// have broken the vault.
+    pub fn replace_transcript(&self, id: &str, since: u64, plan: impl FnOnce(&[Segment], &Voices) -> Option<Transcript>) -> Result<Option<Vec<Segment>>, Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let let_go = self.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&meeting).copied().unwrap_or(0) != since;
+            if let_go || unlocked.index.get(&meeting).is_none_or(|meta| meta.summary_only) || !unlocked.container.has_meeting(meeting) {
+                return Ok(None);
+            }
+            let mut voices = Voices::default();
+            let mut segments: BTreeMap<u64, Segment> = BTreeMap::new();
+            let mut formatted: BTreeMap<u64, records::Formatted> = BTreeMap::new();
+            let (mut marked, mut summary, mut doc) = (None, None, None);
+            for (kind, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::VOICES, records::FORMATTED, records::MARKED, records::SUMMARY, records::SUMMARY_DOC])? {
+                match kind {
+                    records::VOICES => voices = records::decode(&data).ok_or(container::FAILED)?,
+                    records::SEGMENT => {
+                        let segment: Segment = records::decode(&data).ok_or(container::FAILED)?;
+                        segments.insert(segment.id, segment);
+                    }
+                    records::FORMATTED => formatted.extend(records::decode::<records::Formatted>(&data).map(|line| (line.id, line))),
+                    records::MARKED => marked = records::decode::<Vec<u64>>(&data),
+                    // An empty record is a reset to the model's summary; a doc that does not parse is left as it is.
+                    records::SUMMARY_DOC => doc = serde_json::from_slice::<Value>(&data).ok(),
+                    _ => summary = records::decode::<Value>(&data),
+                }
+            }
+            let mut current: Vec<Segment> = segments.values().cloned().collect();
+            current.sort_by_key(|segment| (segment.start_ms, segment.id));
+            let Some(Transcript { segments: mut lines, moved }) = plan(&current, &voices) else { return Ok(None) };
+            lines.sort_by_key(|segment| (segment.start_ms, segment.id));
+            // The pass heard what the live text says: nothing to write.
+            if moved.is_empty() && lines == current {
+                return Ok(Some(lines));
+            }
+            let kept: std::collections::HashSet<u64> = lines.iter().map(|line| line.id).collect();
+            let follow = |id: u64| if kept.contains(&id) { Some(id) } else { moved.get(&id).copied().filter(|to| kept.contains(to)) };
+            let mut add: Vec<(u8, Vec<u8>)> = lines.iter().map(|line| (records::SEGMENT, records::encode(line))).collect();
+            let mut drop = vec![records::SEGMENT, records::FORMATTED];
+            let same = |line: &&records::Formatted| lines.iter().any(|new| new.id == line.id && segments.get(&line.id).is_some_and(|old| old.text == new.text));
+            add.extend(formatted.values().filter(same).map(|line| (records::FORMATTED, records::encode(line))));
+            if let Some(marked) = marked {
+                let mut marked: Vec<u64> = marked.into_iter().filter_map(follow).collect();
+                marked.sort_unstable();
+                marked.dedup();
+                drop.push(records::MARKED);
+                add.push((records::MARKED, records::encode(&marked)));
+            }
+            if let Some(mut summary) = summary {
+                repoint_sources(&mut summary, &follow);
+                drop.push(records::SUMMARY);
+                add.push((records::SUMMARY, records::encode(&summary)));
+            }
+            if let Some(mut edited) = doc.clone() {
+                repoint_markers(&mut edited, &follow);
+                if Some(&edited) != doc.as_ref() {
+                    drop.push(records::SUMMARY_DOC);
+                    add.push((records::SUMMARY_DOC, edited.to_string().into_bytes()));
+                }
+            }
+            let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            let before = meta.tasks.clone();
+            for task in &mut meta.tasks {
+                let mut seen = std::collections::HashSet::new();
+                task.sources = task.sources.iter().copied().filter_map(follow).filter(|id| seen.insert(*id)).collect();
+            }
+            let meta_changed = meta.tasks != before;
+            if meta_changed {
+                drop.push(records::META);
+                add.push((records::META, records::encode(&meta)));
+            }
+            unlocked.container.rewrite_in_place(records::REPLACED, container::Replace { meeting, drop, add })?;
+            if meta_changed {
+                unlocked.index.insert(meeting, meta);
+            }
+            let mut rewrites = self.rewrites.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let rewrite = rewrites.entry(meeting).or_default();
+            *rewrite = PassRewrite { count: rewrite.count + 1, kept, moved };
+            Ok(Some(lines))
+        })
+    }
+
+    /// The formatted text of phrases, apart from the real text: the segments stay what was heard. `since` is where the
+    /// transcript stood when the lines were read: nothing is written when it was let go or rewritten since (the words are gone).
+    pub fn append_formatted(&self, id: &str, since: Stand, lines: &[records::Formatted]) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            self.standing(unlocked, meeting, since)?;
+            if self.rewrites.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&meeting).map_or(0, |rewrite| rewrite.count) != since.rewrite {
+                return Err(crate::meetings::NOT_FOUND);
+            }
+            lines.iter().try_for_each(|line| unlocked.container.append(meeting, records::FORMATTED, &records::encode(line)))
+        })
+    }
+
+    /// Adds calls to what the meeting has used so far: one record, read and written again under one lock, so two passes that
+    /// end together both count.
+    pub fn add_usage(&self, id: &str, calls: Vec<crate::meetings::engine::Spent>) -> Result<(), Code> {
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut lines: Vec<crate::meetings::engine::Spent> = match unlocked.container.read(meeting, &[records::USAGE])?.pop() {
+                None => Vec::new(),
+                Some((_, _, data)) => match records::decode(&data) {
+                    Some(lines) => lines,
+                    // A newer release wrote it: its sealed bytes stay, and these calls go uncounted.
+                    None => {
+                        eprintln!("Meetings: the usage record of a meeting is from a newer version; it is kept and not written");
+                        return Ok(());
+                    }
+                },
+            };
+            crate::meetings::engine::spend::add(&mut lines, calls);
+            unlocked.container.append(meeting, records::USAGE, &records::encode(&lines))
+        })
     }
 
     /// Replaces the summary. Its shape belongs to the summary stage. The pending items of the meeting follow it until
-    /// the person edits them.
-    pub fn put_summary(&self, id: &str, summary: &Value) -> Result<(), Code> {
+    /// the person edits them. `since` is where the transcript stood when the summary's lines were read: a meeting that let
+    /// its transcript go since (or keeps only its summary, whose names are settled) is not written, and a summary of lines
+    /// that the end pass rewrote since cites the lines that hold its words now. Returns the summary as written.
+    pub fn put_summary(&self, id: &str, since: Stand, summary: &Value) -> Result<Value, Code> {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
+            self.standing(unlocked, meeting, since)?;
+            let mut summary = summary.clone();
+            if let Some(rewrite) = self.rewrites.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&meeting).filter(|rewrite| rewrite.count != since.rewrite) {
+                repoint_sources(&mut summary, &|id| rewrite.follow(id));
+            }
+            let summary = &summary;
             let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?;
             if !meta.tasks_edited {
                 let tasks: Vec<Task> = summary.get("tasks").and_then(|tasks| serde_json::from_value(tasks.clone()).ok()).unwrap_or_default();
@@ -619,7 +948,8 @@ impl Vault {
                     unlocked.index.insert(meeting, meta);
                 }
             }
-            unlocked.container.append(meeting, records::SUMMARY, &records::encode(summary))
+            unlocked.container.append(meeting, records::SUMMARY, &records::encode(summary))?;
+            Ok(summary.clone())
         })
     }
 
@@ -639,9 +969,12 @@ impl Vault {
     }
 
     /// Adds the voice of a speaker of this meeting, or of the voices known across meetings when `id` is none.
+    /// A meeting that keeps only its summary takes none (`append`): its voices went with its transcript.
     pub fn put_voiceprint(&self, id: Option<&str>, voiceprint: &Voiceprint) -> Result<(), Code> {
-        let meeting = id.map(meeting_of).transpose()?.unwrap_or(LIBRARY);
-        self.with(|unlocked| unlocked.container.append(meeting, records::VOICEPRINT, &records::encode(voiceprint)))
+        match id {
+            Some(id) => self.append(id, records::VOICEPRINT, &records::encode(voiceprint)),
+            None => self.with(|unlocked| unlocked.container.append(LIBRARY, records::VOICEPRINT, &records::encode(voiceprint))),
+        }
     }
 
     /// The names and proposals of the voices of a meeting. The newest record wins.
@@ -701,7 +1034,7 @@ impl Vault {
                 return Err(crate::meetings::NOT_FOUND);
             }
             kept.retain(|print| print.id != voice);
-            self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::OWNER_VOICE])))?;
+            self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::OWNER_VOICE, records::ORGANIZATION])))?;
             for print in &kept {
                 unlocked.container.append(LIBRARY, records::VOICEPRINT, &records::encode(print))?;
             }
@@ -726,7 +1059,7 @@ impl Vault {
     /// Forgets the voice of the person. The file keeps every version of a record, so the library is written again under a
     /// new key without it (the same way `delete_known_voice` does). Nothing else of the library changes.
     pub fn delete_owner_voice(&self) -> Result<(), Code> {
-        self.with(|unlocked| self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::VOICEPRINT]))))
+        self.with(|unlocked| self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::VOICEPRINT, records::ORGANIZATION]))))
     }
 
     /// The words of the person's meetings. The newest list wins.
@@ -768,10 +1101,13 @@ impl Vault {
         })
     }
 
+    /// A meeting that keeps only its summary takes only what that keeps (`SUMMARY_KEEPS`) and the vectors that search makes
+    /// from it: no line, formatted line, voice or picture comes back.
     fn append(&self, id: &str, sub: u8, data: &[u8]) -> Result<(), Code> {
         let meeting = meeting_of(id)?;
+        let kept = records::SUMMARY_KEEPS.contains(&sub) || sub == records::EMBEDDINGS;
         self.with(|unlocked| {
-            if !unlocked.index.contains_key(&meeting) {
+            if unlocked.index.get(&meeting).is_none_or(|meta| meta.summary_only && !kept) {
                 return Err(crate::meetings::NOT_FOUND);
             }
             unlocked.container.append(meeting, sub, data)
@@ -797,16 +1133,25 @@ impl Vault {
 
     /// One meeting with everything the webview shows of it. Voiceprints are not part of it.
     pub fn read(&self, id: &str) -> Result<Meeting, Code> {
+        self.read_standing(id).map(|(meeting, _)| meeting)
+    }
+
+    /// `read`, and where the transcript stood as it was read (`Stand`), under the same lock: a delete or keep-only either
+    /// came before (and the lines are gone) or moves the stand after.
+    pub fn read_standing(&self, id: &str) -> Result<(Meeting, Stand), Code> {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
+            let stand = self.stand(id);
             let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             let mut segments: BTreeMap<u64, Segment> = BTreeMap::new();
             let mut pictures: BTreeMap<u64, PictureInfo> = BTreeMap::new();
             let mut formatted: BTreeMap<u64, records::Formatted> = BTreeMap::new();
             let (mut summary, mut summary_doc, mut notes, mut marks, mut voices) = (None, None, String::new(), Vec::new(), Voices::default());
             let mut marked = Vec::new();
-            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS, records::MARKED, records::VOICES, records::FORMATTED])? {
+            let mut usage = Vec::new();
+            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS, records::MARKED, records::VOICES, records::FORMATTED, records::USAGE])? {
                 match sub {
+                    records::USAGE => usage = records::decode(&data).unwrap_or_default(),
                     records::FORMATTED => formatted.extend(records::decode::<records::Formatted>(&data).map(|line| (line.id, line))),
                     records::SEGMENT => segments.extend(records::decode::<Segment>(&data).map(|segment| (segment.id, segment))),
                     records::SUMMARY => summary = records::decode::<Value>(&data),
@@ -820,7 +1165,7 @@ impl Vault {
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok(Meeting { item: meta.item(id_of(meeting)), transcribing: meta.transcribing, summary_only: meta.summary_only, losses: meta.losses.clone(), segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view() })
+            Ok((Meeting { item: meta.item(id_of(meeting)), transcribing: meta.transcribing, improving: meta.improving, improve_failed: meta.improve_failed, summary_only: meta.summary_only, losses: meta.losses.clone(), losses_seen: meta.losses_seen, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view(), usage }, stand))
         })
     }
 
@@ -843,6 +1188,7 @@ impl Vault {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            let mut learned = false;
             if let Some(base) = &change.expected_notes {
                 let next = change.notes.as_deref().ok_or("badRequest")?;
                 let saved = unlocked.container.read(meeting, &[records::NOTES])?.pop()
@@ -858,6 +1204,9 @@ impl Vault {
                 meta.title_auto = false;
                 meta.suggested_title = None;
             }
+            if let Some(seen) = change.losses_seen {
+                meta.losses_seen = seen;
+            }
             if change.cover.is_some() {
                 meta.cover = change.cover;
             }
@@ -869,9 +1218,36 @@ impl Vault {
                     return Err(crate::meetings::NOT_FOUND);
                 }
                 meta.folder = Some(folder.clone()).filter(|folder| !folder.is_empty());
+                // The person's own placement stands against the classification, and the series learns where it goes.
+                meta.placed_by_hand = true;
+                meta.suggested = meta.suggested.take().map(|suggested| crate::meetings::organize::Suggested { folder: None, ..suggested }).filter(|suggested| !suggested.is_empty());
+                if let Some(series) = meta.series.clone() {
+                    unlocked.organization.series.entry(series).or_default().folder = meta.folder.clone();
+                    learned = true;
+                }
+            }
+            if let Some(kind) = &change.kind {
+                if !kind.is_empty() && unlocked.organization.kind(kind).is_none() {
+                    return Err(crate::meetings::NOT_FOUND);
+                }
+                meta.kind = Some(kind.clone()).filter(|kind| !kind.is_empty());
+                meta.kind_by_hand = meta.kind.is_some();
+                meta.suggested = meta.suggested.take().map(|suggested| crate::meetings::organize::Suggested { kind: None, ..suggested }).filter(|suggested| !suggested.is_empty());
+                // The series learns the person's latest choice, as it does for the folder and for a suggestion they accept: the
+                // next meetings of it inherit this type, and a cleared type leaves them nothing to inherit.
+                if let Some(series) = meta.series.clone() {
+                    unlocked.organization.series.entry(series).or_default().kind = meta.kind.clone();
+                    learned = true;
+                }
             }
             if let Some(tags) = &change.tags {
                 meta.tags = tags.clone();
+                for tag in tags {
+                    learned |= unlocked.organization.tag(tag).is_none() && unlocked.organization.ensure_tag(tag, crate::meetings::organize::Origin::User).is_some();
+                }
+                if let Some(suggested) = meta.suggested.as_mut() {
+                    suggested.tags.retain(|tag| !tags.contains(tag));
+                }
             }
             if let Some(people) = &change.people {
                 meta.people = people.clone();
@@ -890,6 +1266,9 @@ impl Vault {
                 unlocked.container.append(meeting, records::SUMMARY_DOC, b"")?;
             }
             unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            if learned {
+                organize::save_organization(unlocked)?;
+            }
             if let Some(notes) = &change.notes {
                 unlocked.container.append(meeting, records::NOTES, notes.as_bytes())?;
             }
@@ -914,7 +1293,11 @@ impl Vault {
     /// new vault key and is written again without it.
     pub fn delete(&self, id: &str) -> Result<(), Code> {
         let meeting = meeting_of(id)?;
+        // What is kept outside the vault for it goes first, whatever comes of the rest.
+        self.forget(id);
         self.with(|unlocked| {
+            // First, under the lock: whatever read the lines before this stops before its next write or call.
+            self.let_go(meeting);
             if !unlocked.container.has_meeting(meeting) {
                 return Err(crate::meetings::NOT_FOUND);
             }
@@ -922,6 +1305,27 @@ impl Vault {
             self.recovery_to_keep()?;
             unlocked.container.destroy_meeting(meeting)?;
             unlocked.index.remove(&meeting);
+            // The registry holds the call name of its series and its line in the undo: what no other meeting needs goes too,
+            // and the rewrite keeps only this newest record.
+            let id = id_of(meeting);
+            // A meeting finds its series by its window title first, then by `series` (as the organizer does): either keeps it.
+            let referenced: std::collections::HashSet<String> = unlocked
+                .index
+                .values()
+                .flat_map(|meta| [meta.window_title.as_deref().and_then(crate::meetings::organize::series_key), meta.series.clone()])
+                .flatten()
+                .collect();
+            let organization = &mut unlocked.organization;
+            let before = organization.clone();
+            organization.series.retain(|key, _| referenced.contains(key.as_str()));
+            if let Some(undo) = organization.undo.as_mut() {
+                undo.meetings.remove(&id);
+                undo.applied.remove(&id);
+                undo.series.retain(|key, _| referenced.contains(key.as_str()));
+            }
+            if *organization != before {
+                organize::save_organization(unlocked)?;
+            }
             self.rotate(unlocked, None)
         })
     }
@@ -931,10 +1335,54 @@ impl Vault {
     /// is not in the new file.
     pub fn keep_only_summary(&self, id: &str) -> Result<(), Code> {
         let meeting = meeting_of(id)?;
+        self.forget(id);
         self.with(|unlocked| {
+            // First, under the lock: whatever read the lines before this stops before its next write or call.
+            self.let_go(meeting);
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            // The voices of the meeting go with the transcript, and they are the only map from a token (`@{v3}`) to a name.
+            // The names go into the summary, the edited summary and the tasks first, under the old key: a failure after
+            // this step leaves a summary that reads the same with or without the voices.
+            let mut summary = None;
+            let mut doc = None;
+            let mut voices = Voices::default();
+            for (kind, _, data) in unlocked.container.read(meeting, &[records::SUMMARY, records::SUMMARY_DOC, records::VOICES])? {
+                match kind {
+                    records::SUMMARY => summary = records::decode::<Value>(&data),
+                    records::SUMMARY_DOC => doc = serde_json::from_slice::<Value>(&data).ok(),
+                    _ => voices = records::decode(&data).unwrap_or_default(),
+                }
+            }
+            let roster = crate::meetings::summary::Roster::of(&voices, None, std::iter::empty::<records::Segment>());
+            if let Some(mut settled) = summary.clone() {
+                roster.settle_names(&mut settled);
+                if Some(&settled) != summary.as_ref() {
+                    unlocked.container.append(meeting, records::SUMMARY, &records::encode(&settled))?;
+                }
+            }
+            if let Some(mut settled) = doc.clone() {
+                roster.settle_doc(&mut settled);
+                if Some(&settled) != doc.as_ref() {
+                    unlocked.container.append(meeting, records::SUMMARY_DOC, settled.to_string().as_bytes())?;
+                }
+            }
+            if let Ok(mut tasks) = serde_json::to_value(&meta.tasks) {
+                roster.settle_names(&mut tasks);
+                if let Ok(tasks) = serde_json::from_value::<Vec<Task>>(tasks) {
+                    if tasks != meta.tasks {
+                        meta.tasks = tasks;
+                        unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+                        unlocked.index.insert(meeting, meta.clone());
+                    }
+                }
+            }
             meta.summary_only = true;
             meta.waiting = false;
+            // An end pass that reads the meeting now writes nothing (`replace_transcript`).
+            meta.improving = false;
+            meta.improve_failed = false;
+            meta.final_pending = false;
+            meta.format_pending = false;
             // The transcript goes first. A failure after it leaves a meeting without its transcript that still
             // lacks the mark, and the next retention pass does the step again; the other order could mark a
             // meeting done while its transcript stayed in the file.

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit && node scripts/check-ui.mjs && node scripts/check-layers.mjs",
-    "test:web": "node --import ./scripts/ts-loader.mjs --test src/bridge/meeting-asr.test.ts src/bridge/meeting-readiness.test.ts src/bridge/remote.test.ts src/ai/proxy-rules.test.ts src/devices/links.test.ts src/ui/time.test.ts src/meetings/transcript-paragraphs.test.ts src/meetings/voice-input.test.ts src/meetings/voice-reading.test.ts src/i18n/messages.test.ts src/app/versions.test.ts",
+    "test:web": "node --import ./scripts/ts-loader.mjs --test src/bridge/meeting-asr.test.ts src/bridge/meeting-readiness.test.ts src/bridge/remote.test.ts src/ai/proxy-rules.test.ts src/ai/proxy-groups.test.ts src/devices/links.test.ts src/ui/time.test.ts src/meetings/transcript-paragraphs.test.ts src/meetings/meeting-losses.test.ts src/meetings/voice-input.test.ts src/meetings/voice-reading.test.ts src/meetings/summary-words.test.ts src/meetings/summary-model.test.ts src/meetings/live-layers.test.ts src/meetings/summary-doc.test.ts src/meetings/meeting-editor.test.ts src/meetings/speaker-tokens.test.ts src/meetings/speech-model.test.ts src/meetings/float-state.test.ts src/i18n/messages.test.ts src/app/versions.test.ts",
     "test:ui": "node scripts/test-ui.mjs",
     "test:macos": "node scripts/test-macos.mjs",
     "verify": "node scripts/verify.mjs",
@@ -14,6 +14,9 @@
     "check:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "test:capture": "sh scripts/test-capture.sh",
     "test:stress": "node scripts/test-stress.mjs",
+    "test:speech": "node scripts/speech.mjs",
+    "speech:synth": "node scripts/speech.mjs synth",
+    "speech:clean": "node scripts/speech.mjs clean",
     "test:models": "cargo test --manifest-path src-tauri/Cargo.toml real_tests -- --ignored --test-threads=1",
     "check:leak": "node scripts/check-meeting-leak.mjs",
     "build": "npm run check && vite build",

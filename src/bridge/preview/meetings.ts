@@ -1,9 +1,11 @@
 // The sample device of Meetings: models, plans, the vault, the library, and the voice of the person.
 import {
+  type MeetingEstimate, type MeetingOrganization, type MeetingOrganizeOp, type MeetingProposal, type MeetingReorganizeStep,
   type MeetingChange, type MeetingDocument, type MeetingFilter, type MeetingFolder, type MeetingLibrary, type MeetingModel,
   type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingVoice, type MeetingVoices, type MeetingsModelState,
   type MeetingsPlans, type MeetingsSettings, type MeetingsState, type SearchAnswer, type VoiceInput, type VoiceReading,
 } from "../desktop-types";
+import { organization, organize, reorganize } from "./organization";
 import { PreviewLibrary, sampleKnownVoices } from "../meeting-library-sample";
 import { previewMeetingReason, previewStatus } from "./awake";
 import { previewQuery } from "./base";
@@ -121,6 +123,36 @@ export async function saveMeetingsSettings(settings: MeetingsSettings): Promise<
   savePreview(current => ({ ...current, meetings: settings }));
 }
 
+export async function setMeetingLiveFormat(liveFormat: boolean): Promise<void> {
+  previewGate("setMeetingLiveFormat");
+  savePreview(current => ({ ...current, meetings: { ...current.meetings, liveFormat } }));
+}
+
+export async function setMeetingAutoOrganize(autoOrganize: boolean): Promise<void> {
+  previewGate("setMeetingAutoOrganize");
+  savePreview(current => ({ ...current, meetings: { ...current.meetings, autoOrganize } }));
+}
+
+export async function getMeetingOrganization(): Promise<MeetingOrganization> {
+  previewGate("getMeetingOrganization");
+  return organization(previewLibraryOpen());
+}
+
+export async function organizeMeetings(op: MeetingOrganizeOp): Promise<{ key?: string | null }> {
+  previewGate("organizeMeetings");
+  return organize(previewLibraryOpen(), op);
+}
+
+export async function reorganizeMeetings(step: MeetingReorganizeStep): Promise<MeetingEstimate | MeetingProposal | null> {
+  previewGate("reorganizeMeetings");
+  if (step.step === "propose") await new Promise(resolve => window.setTimeout(resolve, 1400));
+  return reorganize(previewLibraryOpen(), step);
+}
+
+export async function setMeetingSpeechModel(_engine: "whisper" | "cohereNano"): Promise<void> {
+  previewGate("setMeetingSpeechModel");
+}
+
 export async function getMeetingsState(): Promise<MeetingsState> {
   const reason = previewMeetingReason();
   return {
@@ -135,7 +167,7 @@ export async function getMeetingsState(): Promise<MeetingsState> {
       sample: { screens: previewRecording.screens, names: previewRecording.names, resumeMs: previewRecording.resumeMs, voices: structuredClone(previewRecording.voices) },
     },
     vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false, biometrics: true },
-    summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- decisions: what the people agreed or settled.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them.\n- questions: what stayed open.\n- keyPoints: the facts and arguments that matter.",
+    summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- overview: two or three sentences with what matters most: the result of the meeting, what was decided, what is still open. Leave it empty when the meeting is trivial.\n- topics: group what was said by subject, in the order of the meeting, two to six of them. In each topic give the result, the reasons, the decisions, the questions that stayed open and what is blocked.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them, or when the owner is the person who commits to it; never guess them.\n\nHow to write:\n- Write the content, not who said it: not \"Ana said that the budget grew\", but \"The budget grew by 10%\". Never write that something \"was discussed\": write what was concluded.\n- Name a person only when it matters: who decided, who owns a task, who disagreed.\n- Never start two items in a row with the same words, and do not open most points with the same impersonal form (in Spanish, \"Se acordó\", \"Se discutió\"): state the fact itself.\n- Merge related remarks into one point, and related points into one topic: a topic with a single point belongs inside another topic. Leave out small talk and repeats.\n- Each point must make sense on its own, without the others.\n- Write in the third person, in short plain sentences.",
     // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
     models: {
       transcription: previewModel("transcription"),
@@ -178,7 +210,7 @@ function makeMeeting(app: string | null): MeetingDocument {
   return {
     id, title: "", titleAuto: true, startedAt: Math.floor(Date.now() / 1000), seconds: 0, app, folder: null,
     tags: [], people: [], waiting: false, unnamed: 0, tasks: [], summaryOnly: false, segments: [], summary: null,
-    summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], marked: [], voices: sampleVoices(false, false),
+    summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], marked: [], usage: [], voices: sampleVoices(false, false),
   };
 }
 
@@ -236,6 +268,15 @@ export async function stopMeetingRecording(): Promise<void> {
   meeting.summary = active.partial ? null : sampleSummary(seconds);
   if (meeting.summary) meeting.summary.live = false;
   if (active.partial) meeting.losses = [{ startMs: 0, endMs: Math.max(100, resume || seconds * 1000), reason: "model" }];
+  // `?improving` plays the end-of-meeting pass for a few seconds (`=hold` keeps it on, `=fail` ends with the live text).
+  const improve = previewQuery.get("improving");
+  if (improve !== null && !active.interrupted && !active.partial) {
+    const summary = meeting.summary;
+    Object.assign(meeting, { improving: true, transcribing: true, summary: null });
+    if (improve !== "hold") {
+      globalThis.setTimeout(() => Object.assign(meeting, { improving: false, transcribing: false, improveFailed: improve === "fail", summary }), 8000);
+    }
+  }
 }
 
 export async function retryMeetingTranscription(id: string): Promise<void> {
@@ -322,6 +363,11 @@ export async function updateMeetingSummary(): Promise<void> {
 
 export async function regenerateMeetingSummary(id: string): Promise<void> {
   previewGate("regenerateMeetingSummary");
+  previewLibraryOpen().regenerate(id);
+}
+
+export async function processMeetingAgain(id: string): Promise<void> {
+  previewGate("processMeetingAgain");
   previewLibraryOpen().regenerate(id);
 }
 

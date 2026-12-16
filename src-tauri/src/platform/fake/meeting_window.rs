@@ -37,10 +37,6 @@ impl platform::FloatingWindow for FloatingWindow {
         Ok(())
     }
 
-    fn set_opacity(&self, _: Native, _: u8) -> Result<(), Code> {
-        Ok(())
-    }
-
     fn reshape(&self, _: Native, frame: crate::platform::meeting_window::Frame, done: Box<dyn FnOnce() + Send>) -> Result<(), Code> {
         self.frames.lock().unwrap().push(frame);
         done();

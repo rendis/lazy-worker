@@ -58,28 +58,106 @@ const TERMINALS: [&str; 14] = [
 
 /// How long the helper has to put things back (held keys, the window) after it is asked to end.
 const END_WAIT: Duration = Duration::from_millis(1500);
+/// The viewer shows why the other device ended the mirror for a few seconds before it ends: it is given that long.
+const VIEW_END_WAIT: Duration = Duration::from_millis(5000);
 
-struct Running(Child);
+struct Running {
+    child: Child,
+    role: &'static str,
+    exit: Option<String>,
+}
+
+/// The diagnostic lines of the helpers, kept on this device only. They name no window title or content: the
+/// helper writes fixed words and numbers.
+static LOG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The file is closed and a new one started when it passes this.
+const LOG_MAX: u64 = 1 << 20;
+
+/// Adds one line to the log, keeping it under `LOG_MAX` with one older file beside it.
+fn append_line(path: &std::path::Path, line: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let _guard = LOG_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(directory) = path.parent() {
+        if !directory.is_dir() && crate::preferences::prepare(directory).is_err() {
+            return;
+        }
+    }
+    if std::fs::metadata(path).is_ok_and(|meta| meta.len() >= LOG_MAX) {
+        let _ = std::fs::rename(path, path.with_extension("log.old"));
+    }
+    let clean: String = line.chars().filter(|c| !c.is_control()).take(400).collect();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path) {
+        let _ = writeln!(file, "{stamp} {clean}");
+    }
+}
+
+fn log_line(text: &str) {
+    if let Some(path) = LOG.get() {
+        append_line(path, text);
+    }
+}
+
+/// How an exit status reads in the log.
+fn describe(status: std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match (status.code(), status.signal()) {
+        (Some(code), _) => format!("code {code}"),
+        (None, Some(signal)) => format!("signal {signal}"),
+        _ => "unknown".to_owned(),
+    }
+}
+
+impl Running {
+    fn record(&mut self, status: std::process::ExitStatus) {
+        if self.exit.is_none() {
+            let text = describe(status);
+            log_line(&format!("{} exit {text}", self.role));
+            self.exit = Some(text);
+        }
+    }
+}
 
 impl MirrorProcess for Running {
     fn end(&mut self) {
         // It is asked first, so it lets go of held keys and puts the window back; then it is ended for sure.
-        if matches!(self.0.try_wait(), Ok(None)) {
-            if let Ok(id) = libc::pid_t::try_from(self.0.id()) {
+        let mut by_itself = None;
+        if matches!(self.child.try_wait(), Ok(None)) {
+            if let Ok(id) = libc::pid_t::try_from(self.child.id()) {
                 // SAFETY: `kill` takes plain numbers, and the child is ours and not waited for yet, so the id is its own.
                 unsafe { libc::kill(id, libc::SIGTERM) };
             }
-            let until = Instant::now() + END_WAIT;
-            while Instant::now() < until && matches!(self.0.try_wait(), Ok(None)) {
-                std::thread::sleep(Duration::from_millis(20));
+            let until = Instant::now() + if self.role == "view" { VIEW_END_WAIT } else { END_WAIT };
+            while Instant::now() < until {
+                match self.child.try_wait() {
+                    Ok(Some(status)) => {
+                        by_itself = Some(status);
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                    Err(_) => break,
+                }
             }
         }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if by_itself.is_none() && matches!(self.child.try_wait(), Ok(None)) {
+            log_line(&format!("{} did not end when asked and was killed", self.role));
+        }
+        let _ = self.child.kill();
+        if let Ok(status) = self.child.wait() {
+            self.record(status);
+        }
     }
 
     fn wait(&mut self) -> Result<(), Code> {
-        reason(self.0.wait().map_err(|_| MIRROR_FAILED)?.code())
+        let status = self.child.wait().map_err(|_| MIRROR_FAILED)?;
+        self.record(status);
+        reason(status.code())
+    }
+
+    fn exit(&self) -> Option<String> {
+        self.exit.clone()
     }
 }
 
@@ -89,20 +167,40 @@ impl Drop for Running {
     }
 }
 
-fn start(arguments: &[&str]) -> Result<MirrorSession, Code> {
+/// Copies what the helper says on its error output into the log, line by line, until it ends.
+fn keep_lines(role: &'static str, source: std::process::ChildStderr) {
+    use std::io::{BufRead, Read};
+    let _ = std::thread::Builder::new().name("app-mirror-log".into()).spawn(move || {
+        // A line is read up to a bound, so a helper cannot fill memory with one.
+        let mut reader = std::io::BufReader::new(source);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.by_ref().take(1024).read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => log_line(&format!("{role} {}", String::from_utf8_lossy(&line).trim_end())),
+            }
+        }
+    });
+}
+
+fn start(role: &'static str, arguments: &[&str]) -> Result<MirrorSession, Code> {
     let mut child = crate::spawn::command(program()?)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| MIRROR_FAILED)?;
+    if let Some(lines) = child.stderr.take() {
+        keep_lines(role, lines);
+    }
     let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
         let _ = child.wait();
         return Err(MIRROR_FAILED);
     };
-    Ok(MirrorSession { input: Box::new(input), output: Box::new(output), process: Box::new(Running(child)) })
+    Ok(MirrorSession { input: Box::new(input), output: Box::new(output), process: Box::new(Running { child, role, exit: None }) })
 }
 
 impl AppMirror for Helper {
@@ -139,12 +237,16 @@ impl AppMirror for Helper {
         if !valid_bundle_id(bundle_id) || !size.valid() {
             return Err(MIRROR_FAILED);
         }
-        start(&["host", "--bundle", bundle_id, "--path", path, "--size", &format!("{}x{}", size.width, size.height)])
+        start("host", &["host", "--bundle", bundle_id, "--path", path, "--size", &format!("{}x{}", size.width, size.height)])
     }
 
     fn show(&self, title: &str, words: MirrorWords) -> Result<MirrorSession, Code> {
         // Each text is one argument of its own after its option, so it can never become an option.
-        start(&["view", "--title", title, "--waiting", words.waiting, "--language", words.language])
+        start("view", &["view", "--title", title, "--waiting", words.waiting, "--language", words.language])
+    }
+
+    fn keep_log(&self, path: PathBuf) {
+        let _ = LOG.set(path);
     }
 
     fn runs_commands(&self, bundle_id: &str) -> bool {
@@ -199,6 +301,22 @@ mod tests {
         assert_eq!(reason(Some(EXIT_NOT_ALLOWED)), Err(MIRROR_NOT_ALLOWED));
         assert_eq!(reason(Some(1)), Err(MIRROR_FAILED));
         assert_eq!(reason(None), Err(MIRROR_FAILED));
+    }
+
+    #[test]
+    fn the_log_is_private_and_stays_bounded() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("mirror-log-{}", std::process::id()));
+        let path = base.join("remote").join("mirror.log");
+        append_line(&path, "host first\nline");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        assert!(std::fs::read_to_string(&path).unwrap().trim_end().ends_with("host firstline"));
+        std::fs::write(&path, vec![b'x'; usize::try_from(LOG_MAX).unwrap()]).unwrap();
+        append_line(&path, "host after");
+        assert!(path.with_extension("log.old").exists());
+        assert!(std::fs::metadata(&path).unwrap().len() < 100);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

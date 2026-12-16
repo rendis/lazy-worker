@@ -8,11 +8,11 @@ const summary = (parts: Partial<LiveSummary>): LiveSummary => ({
   live: false, title: null, decisions: [], tasks: [], questions: [], keyPoints: [], droppedSources: 0, updatedAt: 0, ...parts,
 });
 
-type Line = [speaker: string, text: string];
+type Line = [speaker: string, text: string, tentative?: boolean];
 
-/** Lines of a meeting, one every 20 seconds. */
+/** Lines of a meeting, one every 20 seconds. A line marked `true` has a first-guess speaker (a voice the diarization may still change). */
 const lines = (script: Line[]) =>
-  script.map(([speaker, text], index) => ({ id: index + 1, startMs: index * 20_000 + 400, endMs: index * 20_000 + 6_000, speaker, text }));
+  script.map(([speaker, text, tentative], index) => ({ id: index + 1, startMs: index * 20_000 + 400, endMs: index * 20_000 + 6_000, speaker, text, ...(tentative ? { tentative: true } : {}) }));
 
 const DAY = 86_400;
 
@@ -23,7 +23,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
   const at = (days: number, hour: number, minute = 0) => Math.floor(today.getTime() / 1000) - days * DAY + hour * 3600 + minute * 60;
   const make = (n: number, meeting: Partial<MeetingDocument> & Pick<MeetingDocument, "title" | "startedAt" | "seconds">): MeetingDocument => ({
     id: n.toString(16).padStart(16, "0"), app: "zoom", folder: null, tags: [], people: [], waiting: false, unnamed: 0, tasks: [],
-    summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], marked: [],
+    summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], marked: [], usage: [],
     voices: { names: {}, known: [], proposals: {}, merged: {} }, ...meeting,
   });
   const planLines = lines([
@@ -35,11 +35,17 @@ export function sampleMeetings(now: number): MeetingDocument[] {
     ["v2", "Queda una duda: ¿quién presenta la demo al cliente?"],
     ["v1", "Lo vemos en la próxima, no es urgente."],
     ["you", "Yo envío el acta al equipo esta tarde."],
+    ["v4", "Si hace falta, yo presento la demo.", true],
   ]);
   return [
     make(1, {
-      title: "Revisión del plan Q1", favorite: true, startedAt: at(0, 10), seconds: 45 * 60, folder: "f-launch", tags: ["producto", "q1"], people: ["Carlos Vega", "Laura Méndez", "Pedro Ruiz"],
-      notes: "Revisar con finanzas el margen del plan básico antes del viernes.", segments: planLines, waiting: true, unnamed: 1,
+      title: "Revisión del plan Q1", kind: "planning", favorite: true, startedAt: at(0, 10), seconds: 45 * 60, folder: "f-launch", tags: ["producto", "q1"], people: ["Carlos Vega", "Laura Méndez", "Pedro Ruiz"],
+      notes: "Revisar con finanzas el margen del plan básico antes del viernes.", segments: planLines, waiting: true, unnamed: 2,
+      // What its calls used: the correction ran once at the end (three calls), and the summary on Copilot with its price list.
+      usage: [
+        { job: "format", engine: "copilot", model: "claude-haiku-5.5", calls: 3, failed: 0, measured: 3, input: 21_400, output: 6_900, cached: 0, credits: 0.56 },
+        { job: "summary", engine: "copilot", model: "claude-sonnet-5.5", calls: 4, failed: 1, measured: 3, input: 38_200, output: 2_100, cached: 0, credits: 9.74 },
+      ],
       // Zoom showed Laura's name on v2 seven of the eight times it spoke; the person named the other two voices.
       voices: { names: { v1: "Carlos Vega", v3: "Pedro Ruiz" }, known: ["v3"], merged: {}, proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } },
       pictures: [
@@ -47,19 +53,44 @@ export function sampleMeetings(now: number): MeetingDocument[] {
         { id: 2, atMs: 100_000, mime: "image/webp", width: 640, height: 360 },
         { id: 3, atMs: 140_000, mime: "image/webp", width: 640, height: 360 },
       ],
+      // A summary of version 2: the people are tokens, so the names show as they are now (confirmed, proposed, or "Persona 4"
+      // for the voice that nobody named and whose speaker is still a guess). The four sections hold the same text with names,
+      // as the app writes them for the last stable release.
       summary: summary({
-        decisions: [item("Lanzamiento el 15 de enero, si los precios están listos", [2, 3])],
-        questions: [item("¿Quién presenta la demo al cliente?", [6, 7])],
-        keyPoints: [item("Los precios del plan anual quedan en revisión hasta el diez", [5]), item("El acta se envía hoy al equipo", [8], { })],
-        tasks: [item("Pedro revisa los precios", [5], { owner: "Pedro", due: "10 ene" }), item("Enviar el acta al equipo", [8], { owner: "Tú" })],
+        version: 2,
+        overview: "@{v1} cierra el plan del primer trimestre: el lanzamiento queda para el 15 de enero si los precios llegan a tiempo, y falta decidir quién presenta la demo.",
+        topics: [
+          { title: "Fecha de lanzamiento", startMs: 400, endMs: 46_000, points: [
+            { text: "La fecha de lanzamiento era lo primero por confirmar del plan del trimestre.", kind: "point", sources: [1, 2], unsourced: false },
+            { text: "El lanzamiento queda para el 15 de enero, si los precios están listos.", kind: "decision", sources: [3], unsourced: false },
+          ] },
+          { title: "Precios", startMs: 40_400, endMs: 86_000, points: [
+            { text: "Los precios del plan anual siguen en revisión y sin ellos no se confirma la fecha.", kind: "blocker", sources: [3, 5], unsourced: false },
+            { text: "@{v3} los revisa antes del diez y avisa al equipo.", kind: "point", sources: [5], unsourced: false },
+          ] },
+          { title: "Demo al cliente", startMs: 100_400, endMs: 166_000, points: [
+            { text: "Sigue abierto quién presenta la demo; @{v1} lo deja para la próxima reunión.", kind: "question", sources: [6, 7], unsourced: false },
+            { text: "@{v4} se ofrece a presentarla si hace falta.", kind: "point", sources: [9], unsourced: false },
+          ] },
+        ],
+        decisions: [item("El lanzamiento queda para el 15 de enero, si los precios están listos.", [3])],
+        questions: [item("Sigue abierto quién presenta la demo; Carlos Vega lo deja para la próxima reunión.", [6, 7])],
+        keyPoints: [item("Carlos Vega cierra el plan del primer trimestre: el lanzamiento queda para el 15 de enero si los precios llegan a tiempo, y falta decidir quién presenta la demo.", [])],
+        // Tasks are shared with the last stable release: names in the text and the owner, and the voice of the owner beside.
+        tasks: [
+          item("Revisar los precios y avisar al equipo", [5], { owner: "Pedro Ruiz", ownerVoice: "v3", due: "10 ene" }),
+          item("Enviar el acta al equipo esta tarde", [8], { owner: "Yo", ownerVoice: "you" }),
+          item("Presentar la demo al cliente", [9], { owner: "Persona 4", ownerVoice: "v4" }),
+        ],
       }),
       tasks: [
-        { text: "Pedro revisa los precios", owner: "Pedro", due: "10 ene", done: false, sources: [5], unsourced: false },
-        { text: "Enviar el acta al equipo", owner: "Tú", due: null, done: true, sources: [8], unsourced: false },
+        { text: "Revisar los precios y avisar al equipo", owner: "Pedro Ruiz", ownerVoice: "v3", due: "10 ene", done: false, sources: [5], unsourced: false },
+        { text: "Enviar el acta al equipo esta tarde", owner: "Yo", ownerVoice: "you", due: null, done: true, sources: [8], unsourced: false },
+        { text: "Presentar la demo al cliente", owner: "Persona 4", ownerVoice: "v4", due: null, done: false, sources: [9], unsourced: false },
       ],
     }),
     make(2, {
-      title: "Meet 2026-11-30 11:30", titleAuto: true, suggestedTitle: "Revisión de precios del plan básico", startedAt: at(0, 11, 30), seconds: 25 * 60, folder: "f-launch", tags: ["producto"], people: ["Laura Méndez", "Pedro Ruiz"], app: "meet",
+      title: "Meet 2026-11-30 11:30", titleAuto: true, suggested: { kind: "client", tags: ["precios", "soporte"], folder: { id: "f-clients", path: ["Clientes"], kind: "client" } }, suggestedTitle: "Revisión de precios del plan básico", startedAt: at(0, 11, 30), seconds: 25 * 60, folder: "f-launch", tags: ["producto"], people: ["Laura Méndez", "Pedro Ruiz"], app: "meet",
       segments: lines([
         ["v1", "El plan básico cuesta nueve dólares al mes y el anual tiene un descuento del veinte por ciento."],
         ["v2", "La competencia cobra más, pero ofrece soporte telefónico."],
@@ -84,7 +115,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
       }),
     }),
     make(4, {
-      title: "Cliente Andes Logística", startedAt: at(2, 9), seconds: 38 * 60, folder: "f-andes", tags: ["clientes"], people: ["Andrés Soto", "Laura Méndez"],
+      title: "Cliente Andes Logística", kind: "client", startedAt: at(2, 9), seconds: 38 * 60, folder: "f-andes", tags: ["clientes"], people: ["Andrés Soto", "Laura Méndez"],
       segments: lines([
         ["v1", "Necesitamos que la entrega de los reportes sea semanal, no mensual."],
         ["v2", "Podemos automatizarlo; queda pendiente definir el formato."],
@@ -98,7 +129,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
       tasks: [{ text: "Mandar propuesta con tres formatos", owner: "Tú", due: "viernes", done: false, sources: [3], unsourced: false }],
     }),
     make(5, {
-      title: "Entrevista de diseño", favorite: true, startedAt: at(4, 12), seconds: 30 * 60, tags: ["equipo"], people: ["Sofía León"], app: "zoom", waiting: false,
+      title: "Entrevista de diseño", kind: "interview", favorite: true, startedAt: at(4, 12), seconds: 30 * 60, tags: ["equipo"], people: ["Sofía León"], app: "zoom", waiting: false,
       segments: [], summaryOnly: true,
       summary: summary({
         keyPoints: [item("Sofía tiene cinco años de experiencia en producto y busca un rol con más investigación", [], { unsourced: true })],
@@ -106,9 +137,20 @@ export function sampleMeetings(now: number): MeetingDocument[] {
       }),
     }),
     make(6, {
-      title: "Jornada del equipo", startedAt: at(9, 15), seconds: 61 * 60, folder: "f-team", tags: ["equipo"], people: ["Marta Ríos", "Joaquín Paz", "Carlos Vega"], app: null,
+      title: "Jornada del equipo", suggested: { kind: "other", tags: ["equipo", "jornada"], folder: null }, startedAt: at(9, 15), seconds: 61 * 60, folder: "f-team", tags: ["equipo"], people: ["Marta Ríos", "Joaquín Paz", "Carlos Vega"], app: null,
       segments: lines([["v1", "Proponemos hacer la jornada fuera de la oficina, a mediados de febrero."], ["v2", "Prefiero un lugar con montaña y espacio para trabajar."]]),
       summary: summary({ decisions: [item("La jornada será a mediados de febrero, fuera de la oficina", [1])], keyPoints: [item("Se busca un lugar con montaña", [2])] }),
+    }),
+    make(7, {
+      title: "Daily SOS · 15 dic", startedAt: at(1, 9, 30), seconds: 14 * 60, folder: "f-daily", kind: "daily", series: "daily sos", tags: ["sprint"], people: ["Carlos Vega", "Pedro Ruiz"], app: "teams",
+      segments: lines([["v1", "Ayer cerré el endpoint de pagos."], ["v2", "Hoy reviso la migración de datos."]]),
+      summary: summary({ keyPoints: [item("El endpoint de pagos está cerrado", [1]), item("La migración de datos se revisa hoy", [2])] }),
+    }),
+    make(8, {
+      title: "Daily SOS · 16 dic", startedAt: at(0, 9, 30), seconds: 12 * 60, folder: "f-daily", kind: "daily", series: "daily sos", tags: ["sprint", "migración"], people: ["Carlos Vega", "Pedro Ruiz"], app: "teams",
+      organized: { at: Math.floor(Date.now() / 1000), kind: "daily", tags: ["migración"], folder: "f-daily", created: [] },
+      segments: lines([["v1", "La migración de datos falla con los pedidos antiguos."], ["v2", "Lo miro con Pedro después de la reunión."]]),
+      summary: summary({ keyPoints: [item("La migración falla con los pedidos antiguos", [1])] }),
     }),
   ];
 }
@@ -150,6 +192,8 @@ export const sampleFolders: MeetingFolder[] = [
   { id: "f-clients", name: "Clientes", parent: null },
   { id: "f-andes", name: "Andes Logística", parent: "f-clients" },
   { id: "f-team", name: "Equipo", parent: null },
+  { id: "f-rituals", name: "Rituales sprint", parent: null, auto: true },
+  { id: "f-daily", name: "Daily", parent: "f-rituals", types: ["daily"], auto: true },
 ];
 
 const fold = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -163,8 +207,8 @@ export class PreviewLibrary {
   /** Selected identities are private to each document, just like the vault's voice assignments. */
   private assigned = new WeakMap<MeetingDocument, Map<string, string>>();
 
-  private item({ id, title, favorite, cover, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto }: MeetingDocument): MeetingItem {
-    return { id, title, favorite, cover, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto };
+  private item({ id, title, favorite, cover, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto, kind, series, suggested, organized }: MeetingDocument): MeetingItem {
+    return { id, title, favorite, cover, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto, kind, series, suggested, organized };
   }
 
   /** A folder and the folders under it. */
@@ -215,8 +259,16 @@ export class PreviewLibrary {
     if (change.folder !== undefined) {
       if (change.folder !== "" && !this.folders.some(f => f.id === change.folder)) throw "meetingNotFound";
       m.folder = change.folder || null;
+      if (m.suggested) m.suggested = { ...m.suggested, folder: null };
     }
-    if (change.tags) m.tags = change.tags;
+    if (change.kind !== undefined) {
+      m.kind = change.kind;
+      if (m.suggested) m.suggested = { ...m.suggested, kind: null };
+    }
+    if (change.tags) {
+      m.tags = change.tags;
+      if (m.suggested) m.suggested = { ...m.suggested, tags: m.suggested.tags.filter(tag => !change.tags!.includes(tag)) };
+    }
     if (change.people) m.people = change.people;
     if (change.notes !== undefined) m.notes = change.notes;
     if (change.mark) {
@@ -232,6 +284,7 @@ export class PreviewLibrary {
       m.summaryDoc = change.summaryDoc || null;
       m.edited = m.edited || !!change.summaryDoc;
     }
+    if (change.lossesSeen !== undefined) m.lossesSeen = change.lossesSeen;
     if (change.resetSummary) {
       m.summaryDoc = null;
       m.edited = false;

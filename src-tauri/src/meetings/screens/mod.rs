@@ -26,6 +26,7 @@ pub mod reading;
 pub mod rule;
 
 use super::{
+    diagnostics,
     naming::Naming,
     recorder::{Recorder, Watching},
     settings::Settings,
@@ -106,6 +107,20 @@ pub enum Status {
     Failed,
 }
 
+/// A fixed word for a status, for the dev-only diagnostics.
+fn status_word(status: &Status) -> &'static str {
+    match status {
+        Status::Idle => "idle",
+        Status::Off => "off",
+        Status::Paused => "paused",
+        Status::Unwatched => "unwatched",
+        Status::Searching => "searching",
+        Status::Following { .. } => "following",
+        Status::Denied => "denied",
+        Status::Failed => "failed",
+    }
+}
+
 type Events = Arc<dyn Fn(Event) + Send + Sync>;
 type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
 type Warn = Arc<dyn Fn(Code) + Send + Sync>;
@@ -162,6 +177,9 @@ struct Following {
     reading: Option<(u64, Instant)>,
     last_read: Instant,
     told_failed: bool,
+    /// How many times the program's window was found and not found, and how many reads and frames were judged (diagnostics only).
+    windows: (u32, u32),
+    reads: u32,
 }
 
 impl Screens {
@@ -228,6 +246,7 @@ impl Screens {
             if held.0 == meeting && held.1 == status {
                 return;
             }
+            diagnostics::note(format_args!("screens status={}", status_word(&status)));
             *held = (meeting.to_owned(), status.clone());
         }
         (self.events.lock().unwrap().clone())(Event::Screen { meeting: meeting.to_owned(), status });
@@ -323,6 +342,7 @@ impl Screens {
             match opened {
                 Ok(models) => models,
                 Err(code) => {
+                    diagnostics::note(format_args!("screens models missing={}", code == MODELS_MISSING_FILES));
                     self.warn(if code == MODELS_MISSING_FILES { MODELS_MISSING } else { code });
                     None
                 }
@@ -352,6 +372,8 @@ impl Screens {
             // The first reading waits a little: the window may not be there yet.
             last_read: Instant::now() - READ_EVERY + Duration::from_secs(1),
             told_failed: false,
+            windows: (0, 0),
+            reads: 0,
         })
     }
 
@@ -363,6 +385,8 @@ impl Screens {
     fn handle(&self, current: &mut Following, message: Message) {
         match message {
             Message::Event(ScreenEvent::Window(layout)) => {
+                current.windows.0 += 1;
+                diagnostics::note(format_args!("screens window found={} not_found={} layout={layout:?}", current.windows.0, current.windows.1));
                 current.layout = Some(layout);
                 let app = match layout {
                     Layout::Zoom => Some("zoom"),
@@ -373,6 +397,8 @@ impl Screens {
                 self.publish(&current.meeting, Status::Following { app });
             }
             Message::Event(ScreenEvent::NoWindow) => {
+                current.windows.1 += 1;
+                diagnostics::note(format_args!("screens window found={} not_found={}", current.windows.0, current.windows.1));
                 current.layout = None;
                 self.publish(&current.meeting, Status::Searching);
             }
@@ -415,6 +441,19 @@ impl Screens {
     fn look(&self, current: &mut Following, look: Look) {
         // A reading for a name (frame 0) says nothing about pictures, and a frame for pictures says nothing about names.
         if look.frame == 0 {
+            current.reads += 1;
+            if look.layout == Layout::Teams {
+                // How many speaker rings (the highlight) and tiles a read of the Teams window sighted, never a name.
+                diagnostics::note(format_args!(
+                    "screens teams read={} ring={} tiles={} faces={} texts={} named={}",
+                    current.reads,
+                    u8::from(look.highlight.is_some()),
+                    look.tiles.len(),
+                    look.faces.len(),
+                    look.texts.len(),
+                    u8::from(reading::highlighted_name(&look).is_some())
+                ));
+            }
             let asked = current.reading.take().map(|(at_ms, _)| at_ms);
             if let (true, Some(name), Some(at_ms)) = (current.names, reading::highlighted_name(&look), asked.or_else(|| self.clock(&current.meeting))) {
                 self.naming.sighted(&current.meeting, at_ms, &name, match look.layout { Layout::Meet => "meet", Layout::Teams => "teams", _ => "zoom" });
@@ -451,7 +490,14 @@ impl Screens {
         let Some(pending) = current.pending.as_mut().filter(|pending| pending.area.is_none() && pending.thumb.frame == frame) else { return };
         match rule::shared_area(answer) {
             Ok(area) if current.session.send(Command::Screen { frame, rect: area }).is_ok() => pending.area = Some(area),
-            _ => current.pending = None,
+            Ok(_) => {
+                diagnostics::note(format_args!("screens frame={frame} dropped=send_failed"));
+                current.pending = None;
+            }
+            Err(why) => {
+                diagnostics::note(format_args!("screens frame={frame} dropped={}", why.code()));
+                current.pending = None;
+            }
         }
     }
 
@@ -459,11 +505,19 @@ impl Screens {
     fn faces(&self, current: &mut Following, frame: u64, scores: Option<&[f32]>) {
         let Some(pending) = current.pending.take().filter(|pending| pending.area.is_some() && pending.thumb.frame == frame) else { return };
         let Some(area) = pending.area else { return };
-        if rule::faces_clear(scores).is_err() {
+        if let Err(why) = rule::faces_clear(scores) {
+            diagnostics::note(format_args!("screens frame={frame} dropped={}", why.code()));
             return;
         }
-        let Some(cut) = current.hasher.of(&pending.thumb, Some(area)) else { return };
-        let Verdict::New { similar } = current.kept.judge(&cut, Instant::now()) else { return };
+        let Some(cut) = current.hasher.of(&pending.thumb, Some(area)) else {
+            diagnostics::note(format_args!("screens frame={frame} dropped=no_hash"));
+            return;
+        };
+        let Verdict::New { similar } = current.kept.judge(&cut, Instant::now()) else {
+            diagnostics::note(format_args!("screens frame={frame} dropped=not_new"));
+            return;
+        };
+        diagnostics::note(format_args!("screens frame={frame} decision=keep"));
         if current.session.send(Command::Keep { frame, rect: area }).is_ok() {
             current.keeping = Some((frame, pending.at_ms, Instant::now()));
             current.in_flight = Some((cut, similar));

@@ -39,13 +39,20 @@ pub const GLOSSARY: u8 = 14;
 /// The lines that the person marked as important, by segment id: the summary covers each of them. A newer record
 /// replaces the older. (`MARKS` keeps the moments that the old "Marcar" button marked, which still count.)
 pub const MARKED: u8 = 15;
+/// What the calls of the meeting used (`engine::spend::Spent` lines), the sum so far: a newer record replaces the older.
+/// The last stable release reads records only by the kinds it knows, so it ignores this one.
+pub const USAGE: u8 = 16;
+/// How the library is organized (`organize::Organization`): the list of types, the registry of tags, what the series learned,
+/// and the last reorganization with its undo. In the library, newest wins. The last stable release does not know this kind
+/// and ignores it.
+pub const ORGANIZATION: u8 = 17;
 
 /// The kinds whose newer record replaces the older ones. A rewrite keeps only the newest of each, so text that the
 /// person edited away does not stay in the file under the meeting's key.
-pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, MARKED, VOICES, EMBEDDINGS, FOLDERS, OWNER_VOICE, GLOSSARY];
+pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, MARKED, VOICES, EMBEDDINGS, FOLDERS, OWNER_VOICE, GLOSSARY, USAGE, ORGANIZATION];
 /// What stays of a meeting when only its summary is kept.
 /// The vectors of search go: some were made from the transcript, and search makes new ones from what stays.
-pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES];
+pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, USAGE];
 
 /// The properties of a meeting: its line in the library.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +79,9 @@ pub struct Meta {
     pub summary_only: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub losses: Vec<crate::meetings::capture::losses::Loss>,
+    /// The person dismissed the note about those losses. A release that does not know the field ignores it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub losses_seen: bool,
     /// The title is the one the recorder made (program and date). The summary only proposes one made from the content
     /// (`suggested_title`); the person accepts it or types another.
     pub title_auto: bool,
@@ -86,6 +96,38 @@ pub struct Meta {
     pub tasks_edited: bool,
     /// How many voices with something to say have no name yet (S7). `waiting` follows it.
     pub unnamed: u32,
+    /// The type: a key of the list of types, exactly one. The fields from here on are new in this release; the last stable
+    /// one ignores them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The person chose the type: the classification never changes it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kind_by_hand: bool,
+    /// The series of the meeting: its call name with no dates or numbers (`organize::series_key`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    /// The person put the meeting in its folder (or took it out): the classification never moves it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub placed_by_hand: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<crate::meetings::organize::Suggested>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organized: Option<crate::meetings::organize::Organized>,
+    /// The end-of-meeting pass reads the meeting again now ("Improving the transcript…"). Absent when false, so the last
+    /// stable release reads and writes the record as before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub improving: bool,
+    /// The end-of-meeting pass could not run or failed: the transcript is the live text. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub improve_failed: bool,
+    /// The final summary and the classification of the recording are still to come: set when the recording starts, cleared
+    /// when they are over (written or failed). A process that stopped before then leaves it, and the next one writes them
+    /// from the text that stands (`Summaries::resume`). Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub final_pending: bool,
+    /// The formatting of the recording at its end is still to come, as `final_pending`. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub format_pending: bool,
 }
 
 impl Meta {
@@ -106,6 +148,10 @@ impl Meta {
             tasks: self.tasks.clone(),
             suggested_title: self.suggested_title.clone().filter(|_| self.title_auto),
             title_auto: self.title_auto,
+            kind: self.kind.clone(),
+            series: self.series.clone(),
+            suggested: self.suggested.clone(),
+            organized: self.organized.clone(),
         }
     }
 }
@@ -122,6 +168,14 @@ pub struct Segment {
     /// The id of a voice, or none while nobody is named.
     pub speaker: Option<String>,
     pub text: String,
+    /// The speaker is a first guess (a weak match or a new voice) that the next diarization may change. Absent when
+    /// false, so a stable release reads and writes the record as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tentative: bool,
+    /// The speech model that wrote the line (`TranscriptionEngine::id`), so a meeting that changed model shows where.
+    /// Absent when unknown (a meeting from an earlier release), so a stable release reads and writes the record as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A phrase as the formatting wrote it. The id is the one of the `Segment` it masks.
@@ -234,9 +288,14 @@ pub struct Meeting {
     #[serde(flatten)]
     pub item: Item,
     pub transcribing: bool,
+    /// The end-of-meeting pass runs (`Meta::improving`).
+    pub improving: bool,
+    /// The transcript is the live text: the end pass could not improve it (`Meta::improve_failed`).
+    pub improve_failed: bool,
     pub summary_only: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub losses: Vec<crate::meetings::capture::losses::Loss>,
+    pub losses_seen: bool,
     pub segments: Vec<Segment>,
     /// The formatted text of phrases, by segment id, in the order of the ids. A view shows it in place of the real text
     /// and keeps the real text for the sources of the summary.
@@ -254,6 +313,8 @@ pub struct Meeting {
     pub marked: Vec<u64>,
     /// The names of the voices, and the proposals that wait for the person (S7).
     pub voices: VoicesView,
+    /// What the calls of the meeting used, for each job, engine and model. Empty for a meeting that made no call.
+    pub usage: Vec<crate::meetings::engine::Spent>,
 }
 
 pub fn encode<T: Serialize>(value: &T) -> Vec<u8> {

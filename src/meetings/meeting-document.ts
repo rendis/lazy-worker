@@ -1,25 +1,29 @@
 import "./meeting-document.css";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings } from "../bridge/desktop";
-import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText, tipped } from "../ui/dom";
-import { actionButton, confirmInline, iconButton, notice, segments as segmentsGroup, suggestionBar, tip } from "../ui/ui";
+import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingPicture, type MeetingsSettings } from "../bridge/desktop";
+import { collapse, disclosure, fill, h, icon, labels, setAttribute, setText, tipped } from "../ui/dom";
+import { actionButton, confirmInline, hoverCard, iconButton, notice, suggestionBar, tip } from "../ui/ui";
 import {
-  assemble, disassemble, fromSummary, sectionEditor, SECTIONS, type Section, type SectionEditor,
+  assemble, disassemble, fromSummary, SECTIONS, summaryEditor, type Layout, type SummaryEditor, type Titles,
 } from "./meeting-editor";
+import { createPeople } from "./speaker-chips";
+import { mountDocumentOrganize } from "./meeting-organize";
+import { failureKey } from "./summary-words";
+import { openModelsFor } from "./meetings-engine";
 import { createBridge } from "./meeting-bridge";
 import { clock, LiveModel, markedIds, meetingTitle, originalToggle, progressOf, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
+import { gapsOf, worthNote } from "./meeting-losses";
 import { meetingParticipants } from "./meeting-participants";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
 import { moreMenu, mountPopover, type MenuChoice } from "../ui/menus";
 import type { Language, Message } from "../i18n/messages";
 import { formatMeetingDate, formatMeetingLength } from "../ui/time";
-import { setHidden, swap } from "../ui/motion";
+import { durations, easing, hideNow, setHidden, still, swap } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 import { afterReveal, conceal } from "./meeting-navigation";
 import { isMeetingFavorite, onMeetingFavoritesChanged, toggleMeetingFavorite } from "../bridge/meeting-favorites";
-import coverImage from "../assets/mountains.jpg";
 
 export type MeetingDocumentTab = "summary" | "notes" | "transcript";
 
@@ -39,8 +43,10 @@ type Host = {
   /** True in a window that controls another device: the document is read only and has no menu. */
   remote: boolean;
   folders(): MeetingFolder[];
-  /** The settings of Meetings: "Regenerar resumen" starts from the engine that they name. */
+  /** The settings of Meetings. */
   settings(): MeetingsSettings;
+  /** The names that other meetings already use as owners of tasks (the directory of people, with the saved voices). */
+  owners(): string[];
   /** "‹ Reuniones": back to the list the person came from. */
   back(): void;
   backLabel(): Message;
@@ -48,6 +54,8 @@ type Host = {
   changed(): void;
   /** A meeting that no longer exists (deleted here) closes its document. */
   gone(): void;
+  /** Opens the window of types and tags. */
+  manage(from: HTMLElement): void;
   /** The recording that runs now, from the state that the view reads: a document of that meeting shows its live text. */
   recording(): LiveRecording | null;
   /** Who writes the summaries: whether the person chose it, and the place where they do. */
@@ -55,14 +63,11 @@ type Host = {
 };
 
 const SAVE_DELAY = 1200;
-const SECTION_TITLES: Record<Section, Message> = { decisions: "docAgreements", questions: "docOpenItems", keyPoints: "docKeyPoints" };
-/** How many cited lines a marker shows, and how long the summary is polled while it is written again. */
+const KIND_GLYPH = { decision: "circle-check", question: "circle-help", blocker: "triangle-alert" } as const;
+const KIND_WORDS = { decision: "kindDecision", question: "kindQuestion", blocker: "kindBlocker" } as const satisfies Record<string, Message>;
+const SECTION_TITLES: Record<(typeof SECTIONS)[number], Message> = { decisions: "docAgreements", questions: "docOpenItems", keyPoints: "docKeyPoints" };
+/** How many cited lines a source circle shows, and how long the summary is polled while it is written again. */
 const QUOTE_LINES = 3;
-/** A picture counts for a line that began up to this long before the picture was kept (a slide changes as it is spoken of). */
-const PICTURE_LAG_MS = 5000;
-
-/** How many thumbnails show under one item of the summary. */
-const ITEM_PICTURES = 3;
 /** The transcript panel: its width is the person's own choice at this viewer, kept in the browser's storage. */
 const PANEL_STORE = "lazy-worker-meetings-transcript-width";
 const PANEL_DEFAULT = 400;
@@ -73,10 +78,6 @@ const DOC_MIN = 360;
 const DIVIDER = 10;
 const PANEL_STEP = 24;
 
-type Effort = "low" | "medium" | "high";
-const EFFORTS: [Effort, Message][] = [["low", "docEffortLow"], ["medium", "docEffortMedium"], ["high", "docEffortHigh"]];
-/** An engine to choose in "Regenerar resumen". A provider server needs its model. */
-type EngineOption = { key: string; label: string; engine: MeetingEngine };
 const POLL_MS = 3000;
 const POLL_LIMIT = 40;
 
@@ -91,13 +92,17 @@ export function mountMeetingDocument(host: Host) {
   let live: { model: LiveModel; original: ReturnType<typeof originalToggle>; stop: () => void } | null = null;
   let liveToken = 0;
   const bridge = createBridge({ recording: async () => host.recording() });
-  let editors = new Map<Section, SectionEditor>();
+  let editor: SummaryEditor | null = null;
+  /** The layout of the summary document that is open: 2 after the redesign, 1 for the three sections of before. */
+  let summaryLayout: Layout = 2;
   let pending: MeetingChange = {};
   let docDirty = false;
   let timer = 0;
   let chain: Promise<void> = Promise.resolve();
   let saveEpoch = 0;
   let poll = 0;
+  /** A pass is being asked for (the reset and the request before `poll` starts): the summary is locked as while it writes. */
+  let starting = false;
   let activeSource: { button: HTMLElement; scrollTop: number } | undefined;
   let polls = 0;
 
@@ -105,9 +110,15 @@ export function mountMeetingDocument(host: Host) {
 
   /** The summary as the one document of the vault, from the editors as they are now. */
   function currentDoc(): string {
-    const blocks = Object.fromEntries(SECTIONS.map(section => [section, editors.get(section)?.blocks() ?? []])) as Record<Section, ReturnType<SectionEditor["blocks"]>>;
-    const titles = Object.fromEntries(SECTIONS.map(section => [section, t(SECTION_TITLES[section])])) as Record<Section, string>;
-    return assemble(blocks, titles);
+    return assemble(summaryLayout, editor?.blocks() ?? [], titles(), voice => chips.name(voice));
+  }
+
+  /** The headings of the summary, in the language of the moment. */
+  function titles(): Titles {
+    return {
+      overview: t("docOverview"), topic: t("docTopic"),
+      sections: { decisions: t(SECTION_TITLES.decisions), questions: t(SECTION_TITLES.questions), keyPoints: t(SECTION_TITLES.keyPoints) },
+    };
   }
 
   function queue(change: MeetingChange): void {
@@ -187,16 +198,6 @@ export function mountMeetingDocument(host: Host) {
   const menuBox = more.root;
   const top = h("div", { class: "doc-top" },
     h("div", { class: "doc-crumb" }, back, h("span", { class: "doc-crumb-divider", "aria-hidden": "true" }, "/"), crumb));
-  const cover = h("div", { class: "doc-cover" }, h("img", { src: coverImage, alt: "" }));
-  const coverBox = collapse(cover);
-  function toggleCover(): void {
-    if (!meeting) return;
-    const visible = coverIsVisible();
-    meeting.cover = !visible;
-    queue({ cover: !visible });
-    drawToolbar();
-    void flush();
-  }
 
   // --- Title and properties ----------------------------------------------------------------------------------------
 
@@ -312,12 +313,10 @@ export function mountMeetingDocument(host: Host) {
 
   const people = tokens("", "docAddPerson", items => {
     if (meeting) meeting.people = items;
-    drawMeta();
     queue({ people: items });
   });
   const tags = tokens("#", "docAddTag", items => {
     if (meeting) meeting.tags = items;
-    drawMeta();
     queue({ tags: items });
   });
   const folderButton = h("button", { type: "button", class: "doc-folder-button" }, h("span", { class: "doc-folder-name" }), icon("chevron-down"));
@@ -355,10 +354,6 @@ export function mountMeetingDocument(host: Host) {
     void flush();
   }
 
-  function drawMeta(): void {
-    if (meeting) properties.toggleAttribute("data-tags", meeting.tags.length > 0);
-  }
-
   function showFolder(): void {
     const name = meeting?.folder ? host.folders().find(folder => folder.id === meeting!.folder)?.name : undefined;
     setText(folderButton.querySelector<HTMLElement>(".doc-folder-name")!, name ?? (meeting?.folder ? "…" : t("docNoFolder")));
@@ -366,54 +361,112 @@ export function mountMeetingDocument(host: Host) {
       folderPopover.close();
       moveTo(folder);
     }));
-    drawMeta();
     host.refreshIcons();
   }
 
+  // The type, the tags that wait for a yes, and the card of what the app did with the meeting once it ended.
+  const organize = mountDocumentOrganize({
+    translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: host.fail, editable, folders: host.folders, meeting: () => meeting,
+    setKind: key => {
+      if (!meeting) return;
+      meeting.kind = key;
+      if (meeting.suggested?.kind) meeting.suggested = { ...meeting.suggested, kind: null };
+      organize.show();
+      queue({ kind: key });
+      void flush();
+    },
+    addTag: tag => {
+      if (!meeting || meeting.tags.includes(tag)) return;
+      meeting.tags = [...meeting.tags, tag];
+      tags.set(meeting.tags);
+      if (meeting.suggested) meeting.suggested = { ...meeting.suggested, tags: meeting.suggested.tags.filter(other => other !== tag) };
+      organize.show();
+      queue({ tags: meeting.tags });
+      void flush();
+    },
+    reload: async () => {
+      await reload();
+      host.changed();
+    },
+    manage: host.manage,
+  });
+
   const property = (glyph: string, key: Message, value: HTMLElement) =>
     h("div", { class: "doc-prop", "data-property": key }, h("span", { class: "doc-prop-label" }, icon(glyph), bind(h("span"), key)), value);
+  // The people of the meeting open the same panel as the button beside the tabs.
+  const openPeople = iconButton({ icon: "users", label: t("docParticipants"), class: "doc-people-open", onClick: () => participants?.root.click() });
+  track(() => openPeople.setLabel(t("docParticipants")));
+  hideNow(openPeople.root, true);
   const properties = h("div", { class: "doc-props", role: "group", "aria-label": t("docProperties") },
-    property("calendar-days", "docDate", dateValue), property("users-round", "docParticipants", people.root),
-    property("folder", "docFolder", folderBox), property("tag", "docTags", tags.root),
+    property("calendar-days", "docDate", dateValue), property("users-round", "docParticipants", h("span", { class: "doc-prop-value doc-people" }, people.root, openPeople.root)),
+    property("folder", "docFolder", folderBox), property("shapes", "docKind", organize.kindRow),
+    property("tag", "docTags", h("span", { class: "doc-prop-value doc-tags-row" }, tags.root, organize.pendingTags)),
     property("lock-keyhole", "docPrivacy", h("span", { class: "doc-prop-value" }, bind(h("span"), "docPrivateValue"))));
   track(() => properties.setAttribute("aria-label", t("docProperties")));
 
+  // What the calls of this meeting used: one closed line among the properties, and a row for each job, engine and model.
+  const usageList = h("div", { class: "doc-usage-list" });
+  const usage = disclosure({ label: [bind(h("span"), "docUsage")], look: "link", class: "doc-usage-trigger" }, usageList);
+  const usageBox = collapse(h("div", { class: "doc-usage" }, usage.trigger, usage.root));
+  properties.append(usageBox.root);
+  const count = (value: number) => value.toLocaleString(host.language());
+  function showUsage(): void {
+    const lines = meeting?.usage ?? [];
+    usageBox.set(lines.length > 0);
+    if (lines.length === 0) return;
+    const jobs = { format: "docUsageFormat", summary: "docUsageSummary", classify: "docUsageClassify" } as const;
+    usageList.replaceChildren(...lines.map(line => {
+      const engine = line.engine === "local" ? t("meetingsEngineLocal") : line.engine;
+      const bound = line.measured < line.calls;
+      const parts = [
+        (line.calls === 1 ? t("docUsageCallsOne") : fill(t("docUsageCalls"), { calls: String(line.calls) }))
+          + (line.failed > 0 ? ` (${line.failed === 1 ? t("docUsageFailedOne") : fill(t("docUsageFailed"), { failed: String(line.failed) })})` : ""),
+        (bound ? "≥ " : "") + fill(t("docUsageTokens"), { input: count(line.input), output: count(line.output) }) + (line.cached > 0 ? ` · ${fill(t("docUsageCached"), { cached: count(line.cached) })}` : ""),
+        ...(line.credits === undefined ? [] : [fill(t("docUsageCredits"), { credits: (bound ? "≥ " : "") + line.credits.toLocaleString(host.language(), { maximumFractionDigits: 2 }) })]),
+      ];
+      const row = h("div", { class: "doc-usage-row" },
+        h("span", { class: "doc-usage-job" }, t(jobs[line.job])),
+        h("span", { class: "doc-usage-model" }, line.model ? `${engine} · ${line.model}` : engine),
+        h("span", { class: "doc-usage-figures" }, parts.join(" · ")));
+      if (bound) row.title = t("docUsageLower");
+      return row;
+    }));
+  }
+  track(showUsage);
+
   // --- The summary -------------------------------------------------------------------------------------------------
 
-  const engineSelect = h("select", { "aria-label": t("docRegenEngine") });
-  const modelInput = h("input", { class: "doc-regen-model", type: "text", maxlength: "100", autocomplete: "off", spellcheck: "false", "aria-label": t("docRegenModel") });
-  const effortGroup = segmentsGroup({
-    name: "effort", label: t("docRegenEffort"), fit: true, class: "doc-regen-effort",
-    choices: EFFORTS.map(([value, key]) => ({ value, label: bind(h("span"), key) })),
+  // The people of the meeting wherever the summary names them are chips with the name that the voice has now. A press names the
+  // voice, in the same popover as the transcript.
+  const chips = createPeople({ translate: t, open: editable ? (voice, from) => nameVoice(voice, from) : undefined });
+
+  // Regenerate writes the summary again with the profile that Settings keep, at once. Its small menu has the other way: the
+  // picker of models. A summary that the person edited asks first, in place.
+  const regenButton = iconButton({ icon: "refresh-cw", label: t("docRegenerate"), class: "doc-regenerate", onClick: () => askRegenerate() });
+  const regenMore = moreMenu({
+    label: t("docRegenMore"), icon: "chevron-down", class: "doc-regenerate-more", fail: failed, refreshIcons: () => host.refreshIcons(),
+    choices: () => [{ glyph: "sliders-horizontal", label: t("docRegenOther"), run: regenerateWithAnother }],
   });
-  const effortButtons = EFFORTS.map(([value]) => {
-    const button = effortGroup.querySelector<HTMLButtonElement>(`[data-effort="${value}"]`)!;
-    button.addEventListener("click", () => {
-      effort = value;
-      drawEffort();
-    });
-    return [value, button] as const;
+  const regenSplit = h("span", { class: "doc-regen-split" }, regenButton.root, regenMore.root);
+  hideNow(regenSplit, true);
+  track(() => {
+    regenButton.setLabel(t("docRegenerate"));
+    regenMore.setLabel(t("docRegenMore"));
   });
-  const regenRun = actionButton({ icon: "sparkles", label: bind(h("span"), "docRegenRun"), class: "doc-regen-run" });
-  const regenAsk = confirmInline({ question: bind(h("span"), "docRegenAsk"), yes: bind(h("span"), "docRegenRun"), yesIcon: "sparkles", class: "doc-regen-ask" });
+  const regenAsk = confirmInline({ question: bind(h("span"), "docRegenAsk"), yes: bind(h("span"), "docRegenRun"), yesIcon: "refresh-cw", class: "doc-regen-ask" });
   const { yes: askYes, no: askNo } = regenAsk;
   const askBox = collapse(regenAsk.root);
-  const field = (key: Message, control: HTMLElement) => h("label", { class: "doc-regen-field" }, bind(h("span", { class: "doc-regen-label" }), key), control);
-  const modelField = field("docRegenModel", modelInput);
-  const regenFields = h("div", { class: "doc-regen-fields" },
-    field("docRegenEngine", h("span", { class: "group-by-control" }, engineSelect, icon("chevron-down"))), modelField,
-    h("div", { class: "doc-regen-field" }, bind(h("span", { class: "doc-regen-label" }), "docRegenEffort"), effortGroup));
-  const regenCancel = actionButton({ icon: "x", label: bind(h("span"), "cancel") });
-  const regenForm = collapse(h("div", { class: "doc-regen" }, bind(h("h2"), "docRegenerate"), regenFields,
-    h("div", { class: "doc-regen-actions" }, regenCancel, regenRun), askBox.root));
-  regenCancel.addEventListener("click", () => {
-    regenForm.set(false);
-    more.button.focus({ preventScroll: true });
+  askNo.addEventListener("click", () => {
+    askBox.set(false);
+    regenButton.button.focus({ preventScroll: true });
   });
-  let engineOptions: EngineOption[] = [];
-  let effort: Effort = "low";
+  askYes.addEventListener("click", () => {
+    askBox.set(false);
+    regenerate().catch((error: unknown) => failed(error));
+  });
 
-  // The progress of the pass, from the stages that the work says (`meeting-summary` events), in the bar of the live view.
+  // The progress of the pass, from the stages that the work says (`meeting-summary` events), in the bar of the live view. The
+  // summary under it dims and shimmers while it is written again, and the new one opens in when it arrives.
   const progressWords = h("span", { class: "live-progress-words", role: "status" });
   const progressFill = h("span", { class: "live-progress-fill" });
   const progressBar = h("span", { class: "live-progress-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, progressFill);
@@ -427,37 +480,54 @@ export function mountMeetingDocument(host: Host) {
     progressFill.style.setProperty("--progress", `${value}%`);
   }
   let failedPass = false;
+  /** Why the last pass failed, as the code of the engine (it has words in `failureKey`). */
+  let failedCode: string | null = null;
 
   const status = h("p", { class: "doc-status", role: "status", hidden: true });
   const statusText = h("span");
   const makeWords = h("span");
   const makeSummary = actionButton({ icon: "sparkles", label: makeWords, class: "doc-make-summary" });
-  status.append(icon("info"), statusText, makeSummary);
+  const retrySummary = actionButton({ icon: "rotate-ccw", label: bind(h("span"), "meetingsPlanRetry"), class: "doc-retry-summary" });
+  const otherModel = actionButton({ icon: "sliders-horizontal", label: bind(h("span"), "docRegenOther"), class: "doc-other-model" });
+  status.append(icon("info"), statusText, makeSummary, retrySummary, otherModel);
   /** Nobody writes the summaries yet: the line says so, and its button leads to the place where that is chosen. */
   const unchosen = () => host.summaries !== undefined && !host.summaries.chosen();
   makeSummary.addEventListener("click", () => {
     if (unchosen()) host.summaries!.choose(makeSummary);
-    else summarize().catch((error: unknown) => host.fail(error));
+    else summarize().catch((error: unknown) => failed(error));
   });
+  retrySummary.addEventListener("click", () => regenerate().catch((error: unknown) => failed(error)));
+  otherModel.addEventListener("click", () => regenerateWithAnother());
 
-  const sectionBoxes = new Map<Section, HTMLElement>();
-  const sections = SECTIONS.map(section => {
-    const host_ = h("div", { class: "doc-editor" });
-    sectionBoxes.set(section, host_);
-    return h("section", { class: "doc-section", "data-section": section }, bind(h("h2"), SECTION_TITLES[section]), host_);
-  });
+  // The summary is one editor: the overview, then each topic with its points. A summary from before the redesign is its sections.
+  const summaryBox = h("div", { class: "doc-editor" });
+  const summarySection = h("section", { class: "doc-section doc-section-summary" }, summaryBox);
   const tasksList = mountTasks({
-    translate: t, refreshIcons: host.refreshIcons, editable,
-    source: (ids, unsourced) => source(ids, unsourced, ITEM_PICTURES),
+    translate: t, refreshIcons: host.refreshIcons, editable, people: chips,
+    source: (ids, unsourced) => source(ids, unsourced),
     changed: next => {
       if (meeting) meeting.tasks = next;
       queue({ tasks: next });
+      showTasksSection();
     },
+    participants: voiceIds,
+    directory: async () => {
+      const saved = await desktop.listMeetingVoices().catch(() => []);
+      const names = new Map<string, string>();
+      for (const name of [...saved.map(voice => voice.name), ...host.owners()]) if (name.trim()) names.set(name.trim().toLowerCase(), name.trim());
+      return [...names.values()].sort((a, b) => a.localeCompare(b));
+    },
+    // The person at the device is stored by the name they gave in "Tu voz", else "Yo" / "Me", as the exports say it.
+    stored: voice => voice === "you" ? host.settings().ownerName?.trim() || t("docOwnerSelf") : chips.name(voice),
   });
   const tasksSection = h("section", { class: "doc-section doc-section-tasks" },
     h("div", { class: "doc-section-heading" }, bind(h("h2"), "docNextSteps"), tasksList.add), tasksList.root);
-  // Decisiones, Pendientes, Preguntas abiertas, Puntos clave, as in the mockup.
-  const ordered = [regenForm.root, progress.root, status, sections[0], tasksSection, sections[1], sections[2]];
+  /** Tasks show when there is one or the person can add one; the section is a heading and a plus otherwise, quiet. */
+  function showTasksSection(): void {
+    tasksSection.toggleAttribute("data-empty", tasksList.count === 0);
+    setHidden(tasksSection, tasksList.count === 0 && !editable);
+  }
+  const ordered = [askBox.root, progress.root, status, summarySection, tasksSection];
 
   const notes = h("textarea", { class: "doc-notes", rows: "3", spellcheck: "true", "aria-labelledby": "doc-notes-title" });
   notes.addEventListener("input", () => {
@@ -489,12 +559,13 @@ export function mountMeetingDocument(host: Host) {
       else if (!layout.hasAttribute("data-panel")) panel.inert = true;
     },
   });
-  const tabEnd = h("div", { class: "doc-tab-end" }, splitTip);
+  // Regenerate sits beside the tabs of the summary: a button of the page, and not a choice of the menu.
+  const tabEnd = h("div", { class: "doc-tab-end" }, regenSplit, splitTip);
   const tabBar = h("div", { class: "doc-tab-bar" }, tabs.bar, tabEnd);
   const titleLine = h("div", { class: "doc-title-line" }, title,
     editable && h("div", { class: "doc-title-tools" }, favoriteControl.root, menuBox, copyStatus));
-  const page = h("div", { class: "doc-page" }, titleLine, suggestBox.root, properties, lossPanel, tabBar, tabs.panels);
-  const article = h("article", { class: "doc" }, coverBox.root, page);
+  const page = h("div", { class: "doc-page" }, titleLine, suggestBox.root, organize.card, properties, lossPanel, tabBar, tabs.panels);
+  const article = h("article", { class: "doc" }, page);
   // The title and the notes grow with their text, and again when the width of the document changes (the transcript opens beside it).
   // It grows on the next frame: a change of height inside the callback would loop the observer.
   new ResizeObserver(() => requestAnimationFrame(() => {
@@ -683,7 +754,7 @@ export function mountMeetingDocument(host: Host) {
       now?.voicesEvent({ kind: "voices", meeting: id, voices: next });
       void refreshVoices().catch(failed);
     };
-    participants?.draw(meeting.summaryOnly ? null : {
+    showParticipants(meeting.summaryOnly ? null : {
       meeting: id, turns: now ? now.settledTurns : turns, voices: now ? now.voiceState : meeting.voices, applied,
     });
     drawTranscript(turns, {
@@ -691,18 +762,58 @@ export function mountMeetingDocument(host: Host) {
       marked: markedIds(lines.values(), now ? now.marks : meeting.marks, now ? now.marked : new Set(meeting.marked)),
       onMark: editable && !meeting.summaryOnly ? markLine : undefined,
       // A voice is named here, in the transcript, by a person at this device. A window that controls another device only reads.
-      onVoice: editable ? (turn, head) => {
-        const voice = turn.speaker;
-        if (!voice || !meeting) return;
-        voices.open(head, {
-          meeting: meeting.id, voice, voiceState: now?.voiceState ?? meeting.voices, label: speakerName(voice, t, names), name: names.get(voice) ?? null,
-          proposal: proposals.get(voice) ?? null, quotes: quotesOf(now ? now.settledTurns : turns, voice),
-          applied,
-        });
-      } : undefined,
+      onVoice: editable ? (turn, head) => nameVoice(turn.speaker, head) : undefined,
       pictures: pictures.length === 0 ? undefined : {
         list: pictures, url: picture => desktop.meetingPictureUrl(meeting!.id, picture.id), caption: picture => pictureCaption(t, picture),
         open: picture => openPicture(picture),
+      },
+    });
+    drawGaps(turns);
+    drawPeople();
+  }
+
+  /** The chips of the summary say the names that the voices have now, in the document and in the cards of the sources. */
+  function drawPeople(): void {
+    if (!meeting) return;
+    const now = live?.model;
+    chips.update(now ? now.peopleData : {
+      names: new Map(Object.entries(meeting.voices.names)), proposals: new Map(Object.entries(meeting.voices.proposals)), merged: meeting.voices.merged,
+      tentative: tentativeVoices(segments.values()),
+    });
+  }
+
+  function tentativeVoices(lines: Iterable<LiveSegment>): Set<string> {
+    const found = new Set<string>();
+    for (const line of lines) if (line.tentative && line.speaker && line.speaker !== "you") found.add(line.speaker);
+    return found;
+  }
+
+  /** The voices of the meeting that can own a task: the person at the device first, then each voice that spoke by its number. */
+  function voiceIds(): string[] {
+    const found = new Set<string>();
+    const lines = live?.model.segments ?? segments;
+    for (const line of lines.values()) if (line.speaker && line.speaker !== "you") found.add(chips.canon(line.speaker));
+    // A meeting that kept only its summary has no lines: its named voices are what is left.
+    if (found.size === 0) for (const voice of Object.keys(meeting?.voices.names ?? {})) if (voice !== "you") found.add(chips.canon(voice));
+    const number = (voice: string) => Number(/^v(\d+)$/.exec(voice)?.[1] ?? Infinity);
+    return ["you", ...[...found].sort((a, b) => number(a) - number(b))];
+  }
+
+  /** The popover that names a voice: the same from the transcript and from a chip of the summary. */
+  function nameVoice(voice: string | null, from: HTMLElement): void {
+    if (!voice || !meeting) return;
+    const now = live?.model;
+    const id = meeting.id;
+    const names = now ? now.names : new Map(Object.entries(meeting.voices.names));
+    const proposals = now ? now.proposals : new Map(Object.entries(meeting.voices.proposals));
+    const turns = now ? now.settledTurns : turnsOf(segments.values());
+    voices.open(from, {
+      meeting: id, voice, voiceState: now?.voiceState ?? meeting.voices, label: speakerName(voice, t, names), name: names.get(voice) ?? null,
+      proposal: proposals.get(voice) ?? null, quotes: quotesOf(turns, voice),
+      applied: next => {
+        if (meeting?.id !== id) return;
+        now?.voicesEvent({ kind: "voices", meeting: id, voices: next });
+        void refreshVoices().catch(failed);
       },
     });
   }
@@ -766,7 +877,6 @@ export function mountMeetingDocument(host: Host) {
     meeting.waiting = next.waiting;
     segments = new Map(next.segments.map(line => [line.id, line]));
     people.set(meeting.people);
-    drawSourceNames();
     drawSegments();
     host.changed();
   }
@@ -793,42 +903,39 @@ export function mountMeetingDocument(host: Host) {
     });
   }
 
-  /** The evidence shown inline under the statement it supports. */
-  function source(ids: number[], unsourced: boolean, pictureLimit: number): HTMLElement | undefined {
+  /** The numbers of the cards of sources, so each one has its own id. */
+  let cards = 0;
+
+  /**
+   * The source of a sentence: a small circle after it with the number of lines it comes from. Hover or keyboard focus shows
+   * the lines (who said them and when); a press jumps to them in the transcript and marks them. It is a real button.
+   */
+  function source(ids: number[], unsourced: boolean): HTMLElement | undefined {
     if (ids.length === 0 && !unsourced) return;
     const lines = [...new Set(ids)].flatMap(id => segments.get(id) ?? []).sort((a, b) => a.startMs - b.startMs);
     const time = lines[0] ? clock(lines[0].startMs / 1000) : "";
-    const label = h("span", { "data-source-time": time });
-    setText(label, time ? `${t("docViewSource")} · ${time}` : t("docViewSource"));
-    const button = h("button", { type: "button", class: "doc-source-toggle" }, icon("quote"), label, icon("chevron-down"));
-    const names = new Map(Object.entries(meeting?.voices.names ?? {}));
-    const quotes = lines.slice(0, QUOTE_LINES).map(line => {
-      const name = speakerName(line.speaker, t, names);
-      return h("div", { class: "doc-source-line" },
-        h("div", { class: "doc-source-by" }, h("strong", { "data-source-line": String(line.id) }, name), h("span", {}, clock(line.startMs / 1000))),
-        h("p", {}, line.text));
+    const none = lines.length === 0;
+    const circle = h("button", { type: "button", class: "doc-cite", "data-source-time": time, "aria-disabled": none ? "true" : undefined }, none ? "?" : String(lines.length));
+    const label = () => none ? t(meeting?.summaryOnly ? "docSourceGone" : "docUnsourced") : fill(t("docSourceAria"), { time });
+    circle.setAttribute("aria-label", label());
+    const card = hoverCard(circle, { id: `doc-cite-${cards += 1}`, class: "doc-cite-card" });
+    const draw = (): void => {
+      const rows = lines.slice(0, QUOTE_LINES).map(line => h("div", { class: "doc-cite-line" },
+        h("div", { class: "doc-cite-by" }, line.speaker ? chips.chip(line.speaker, true) : h("span", {}, speakerName(null, t)), h("time", {}, clock(line.startMs / 1000))),
+        h("p", {}, line.text)));
+      if (rows.length === 0) rows.push(h("p", { class: "doc-cite-line doc-quote-none" }, label()));
+      else rows.push(h("p", { class: "doc-cite-hint" }, icon("arrow-right"), t("docSourceHint")));
+      card.panel.replaceChildren(...rows);
+      // The card opens to the right of its circle, or to the left when the window ends before it would.
+      card.root.toggleAttribute("data-end", circle.getBoundingClientRect().left + 360 > window.innerWidth - 12);
+      host.refreshIcons();
+    };
+    circle.addEventListener("pointerenter", draw);
+    circle.addEventListener("focus", draw);
+    circle.addEventListener("click", () => {
+      if (!none) showLines(lines.map(line => line.id), circle);
     });
-    if (quotes.length === 0) quotes.push(h("p", { class: "doc-source-line doc-quote-none" }, t(meeting?.summaryOnly ? "docSourceGone" : "docUnsourced")));
-    const jump = h("button", { type: "button", class: "doc-quote-link" }, bind(h("span"), "docSeeInTranscript"), icon("arrow-right"));
-    jump.addEventListener("click", () => showLines(lines.map(line => line.id), button));
-    const shots = thumbnails(picturesOf(lines, pictureLimit), "doc-quote-pictures", true);
-    const body = collapse(h("blockquote", { class: "doc-source-text" }, ...quotes, lines.length > 0 && jump, shots));
-    mountDisclosure(button, body.root);
-    return h("div", { class: "doc-source", contenteditable: "false" }, button, body.root);
-  }
-
-  /**
-   * The pictures of the shared screens that were on show when the cited lines were said: for each line the latest picture
-   * kept up to a few seconds after it started, oldest first, at most `limit`.
-   */
-  function picturesOf(lines: LiveSegment[], limit: number): MeetingPicture[] {
-    if (!meeting || meeting.summaryOnly) return [];
-    const shown = new Map<number, MeetingPicture>();
-    for (const line of lines) {
-      const latest = meeting.pictures.filter(picture => picture.atMs <= line.startMs + PICTURE_LAG_MS).sort((a, b) => b.atMs - a.atMs)[0];
-      if (latest) shown.set(latest.id, latest);
-    }
-    return [...shown.values()].sort((a, b) => a.atMs - b.atMs).slice(0, limit);
+    return h("span", { class: "doc-cite-box", contenteditable: "false" }, card.root);
   }
 
   /** The large picture of the viewer, with the other pictures of the meeting one step away (buttons and arrow keys). */
@@ -839,28 +946,15 @@ export function mountMeetingDocument(host: Host) {
     viewer.openAt(all.map(known => ({ url: desktop.meetingPictureUrl(id, known.id), words: pictureCaption(t, known) })), Math.max(0, all.findIndex(known => known.id === picture.id)), from);
   }
 
-  /** A row of thumbnails, each a button that opens the viewer at it. */
-  function thumbnails(chosen: MeetingPicture[], className: string, captioned: boolean): HTMLElement | undefined {
-    if (!meeting || chosen.length === 0) return undefined;
-    const id = meeting.id;
-    return h("div", { class: className, contenteditable: "false" }, ...chosen.map(picture => {
-      const image = h("img", { src: desktop.meetingPictureUrl(id, picture.id), alt: "", decoding: "async", loading: "lazy" });
-      const words = pictureCaption(t, picture);
-      const button = h("button", { type: "button", class: "doc-thumb", "aria-label": `${t("pictureOpen")}: ${words}` }, image, captioned ? h("span", {}, words) : false);
-      button.addEventListener("click", () => openPicture(picture, button));
-      return button;
-    }));
-  }
-
   const layout = h("div", { class: "doc-layout" }, article, divider, panel);
-  const participants = editable ? meetingParticipants({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail, buttonLabelKey: "voiceParticipants" }, layout) : null;
+  const participants = editable ? meetingParticipants({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout) : null;
   if (participants) tabEnd.prepend(participants.root);
-  const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
-  const root = h("div", { class: "doc-view", "data-cover": "auto", hidden: true }, layout);
-
-  function coverIsVisible(): boolean {
-    return meeting?.cover ?? layout.clientWidth >= 900;
+  function showParticipants(next: Parameters<NonNullable<typeof participants>["draw"]>[0]): void {
+    participants?.draw(next);
+    setHidden(openPeople.root, !next);
   }
+  const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
+  const root = h("div", { class: "doc-view", hidden: true }, layout);
 
   function drawToolbar(): void {
     if (!meeting) return;
@@ -869,9 +963,6 @@ export function mountMeetingDocument(host: Host) {
     const favorite = isMeetingFavorite(meeting.id);
     setAttribute(favoriteControl.button, "aria-pressed", String(favorite));
     favoriteControl.setLabel(t(favorite ? "docRemoveFavorite" : "docAddFavorite"));
-    const showing = coverIsVisible();
-    root.dataset.cover = meeting.cover === undefined ? "auto" : String(meeting.cover);
-    coverBox.set(showing);
   }
 
   new ResizeObserver(() => {
@@ -881,19 +972,18 @@ export function mountMeetingDocument(host: Host) {
     if (meeting && !root.hidden) drawToolbar();
   }).observe(layout);
 
-  function drawSourceNames(): void {
-    if (!meeting) return;
-    const names = new Map(Object.entries(meeting.voices.names));
-    for (const label of root.querySelectorAll<HTMLElement>("[data-source-line]")) {
-      const line = segments.get(Number(label.dataset.sourceLine));
-      if (line) setText(label, speakerName(line.speaker, t, names));
-    }
-  }
-
   function drawLoss(): void {
-    const losses = meeting?.losses ?? [];
-    lossPanel.replaceChildren(...(losses.length > 0 ? [
-      notice({ icon: "triangle-alert", text: t("docLossWarning") }),
+    const losses = gapsOf(meeting?.losses ?? []);
+    const show = !!meeting && !meeting.lossesSeen && worthNote(meeting.losses ?? [], meeting.seconds);
+    const dismiss = iconButton({ icon: "x", label: t("dismissNotice") });
+    dismiss.button.addEventListener("click", () => {
+      if (!meeting) return;
+      meeting.lossesSeen = true;
+      drawLoss();
+      void desktop.updateMeeting(meeting.id, { lossesSeen: true }).catch(failed);
+    });
+    lossPanel.replaceChildren(...(show ? [
+      notice({ icon: "triangle-alert", text: t("docLossWarning"), action: dismiss.root }),
       h("ul", {}, ...losses.map(loss => {
         const reason = loss.reason as string;
         const reasons: Record<string, Message> = {
@@ -902,7 +992,21 @@ export function mountMeetingDocument(host: Host) {
         return h("li", {}, `${clock(loss.startMs / 1000)}–${clock(loss.endMs / 1000)} · ${t(reasons[reason] ?? "docLossInterrupted")}`);
       })),
     ] : []));
-    setHidden(lossPanel, losses.length === 0);
+    setHidden(lossPanel, !show);
+  }
+
+  /** Marks each real gap where it happened: before the first turn that starts after it, or at the end of the last. */
+  function drawGaps(turns: { key: number; startMs: number }[]): void {
+    transcriptList.querySelectorAll(".turn-gap").forEach(mark => mark.remove());
+    if (!meeting || turns.length === 0) return;
+    for (const gap of gapsOf(meeting.losses ?? []).filter(loss => (loss.reason as string) !== "interrupted")) {
+      const next = turns.find(turn => turn.startMs >= gap.startMs);
+      const element = transcriptList.querySelector<HTMLElement>(`[data-turn="${(next ?? turns[turns.length - 1]).key}"]`);
+      if (!element) continue;
+      const seconds = Math.max(1, Math.round((gap.endMs - gap.startMs) / 1000));
+      const mark = h("p", { class: "turn-gap" }, icon("triangle-alert"), fill(t("docGapMissing"), { time: seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min` }));
+      if (next) element.prepend(mark); else element.append(mark);
+    }
   }
 
   // --- The menu ----------------------------------------------------------------------------------------------------
@@ -922,19 +1026,14 @@ export function mountMeetingDocument(host: Host) {
           if (await canLeave()) await desktop.exportMeeting(id, host.language());
         },
       },
-      { glyph: "image", label: t(coverIsVisible() ? "docRemoveCover" : "docAddCover"), run: toggleCover },
-      ...(!meeting.summaryOnly && meeting.segments.length > 0 && poll === 0 ? [{
-        glyph: "refresh-cw", label: t("docRegenerate"), run: showRegen,
-      }] : []),
-      {
-        glyph: "tag", label: t("docTags"),
-        run: () => {
-          properties.setAttribute("data-edit-tags", "");
-          tags.root.querySelector<HTMLButtonElement>(".doc-token-add")?.focus({ preventScroll: true });
-        },
-      },
+      ...(!editable || meeting.summaryOnly || meeting.segments.length === 0 || poll !== 0 ? [] : [{
+        glyph: "refresh-cw", label: t("docProcessAgain"), question: t("docProcessAgainAsk"),
+        run: processAgain,
+      }]),
       ...(meeting.summaryOnly ? [] : [{
         glyph: "scissors", label: t("docKeepSummary"), question: t("docKeepAsk"), danger: true, rule: true,
+        // The recording and its end pass still write the transcript: it can go once they are over.
+        ...(meeting.transcribing || meeting.improving ? { disabled: true, tip: t("docKeepBusyTip") } : { tip: t("docKeepTip") }),
         run: async () => {
           const epoch = saveEpoch;
           if (!await canLeave() || epoch !== saveEpoch) return;
@@ -964,120 +1063,123 @@ export function mountMeetingDocument(host: Host) {
     people.set(meeting.people);
     tags.set(meeting.tags);
     showFolder();
+    showUsage();
+    organize.show();
   }
 
   function mountEditors(): void {
     if (!meeting) return;
-    for (const editor of editors.values()) editor.destroy();
-    editors = new Map();
+    editor?.destroy();
+    editor = null;
+    summaryBox.replaceChildren();
     // The edited summary when the person edited it, the model's summary otherwise.
-    const saved = meeting.summaryDoc ? disassemble(meeting.summaryDoc) : undefined;
-    for (const section of SECTIONS) {
-      const box = sectionBoxes.get(section)!;
-      box.replaceChildren();
-      editors.set(section, sectionEditor(box, saved?.[section] ?? fromSummary(meeting.summary, section), editable, t(SECTION_TITLES[section]), () => {
-        docDirty = true;
-        queue({});
-      }, (ids, unsourced) => source(ids, unsourced, ITEM_PICTURES)));
-    }
+    const names = new Map(Object.entries(meeting.voices.names));
+    const built = meeting.summaryDoc ? disassemble(meeting.summaryDoc, titles()) : fromSummary(meeting.summary, titles(), names);
+    summaryLayout = built.layout;
+    const has = built.blocks.length > 0;
+    setHidden(summarySection, !has);
+    if (!has) return;
+    editor = summaryEditor(summaryBox, built.blocks, editable, t("docSummary"), () => {
+      docDirty = true;
+      queue({});
+    }, {
+      source: (ids, unsourced) => source(ids, unsourced),
+      chip: voice => chips.chip(voice),
+      name: voice => chips.name(voice),
+      range: (start, end) => `${clock(start / 1000)}–${clock(end / 1000)}`,
+      kind: kind => h("span", { class: "point-kind", "data-kind": kind, contenteditable: "false" }, icon(KIND_GLYPH[kind]), h("span", {}, t(KIND_WORDS[kind]))),
+    });
     host.refreshIcons();
   }
 
   function showStatus(): void {
     if (!meeting) return;
-    const writing = poll !== 0;
+    const writing = poll !== 0 || starting;
     const none = !meeting.summary && !meeting.summaryDoc && !meeting.summaryOnly;
-    // While a pass works the bar says where it is. Without a summary, or after a pass that failed, the line says so.
-    const line = failedPass && !writing ? "liveSummaryFailed" : none && !writing ? (unchosen() ? "docNoSummaryUnchosen" : "docNoSummary") : undefined;
+    // While a pass works the bar says where it is. Without a summary, or after a pass that failed, the line says why.
+    const failure = failedPass && !writing;
+    const line = failure ? failureKey(failedCode) : none && !writing ? (unchosen() ? "docNoSummaryUnchosen" : "docNoSummary") : undefined;
     setHidden(status, line === undefined);
     if (line) setText(statusText, t(line));
     setText(makeWords, t(unchosen() ? "docChooseSummaries" : "docMakeSummary"));
     progress.set(writing);
-    setHidden(makeSummary, writing || !editable || meeting.segments.length === 0 || line === undefined);
+    summaryPanel.toggleAttribute("data-writing", writing);
+    // While a pass writes, nobody types into what it replaces: the keyboard cannot reach the summary or the tasks either.
+    editor?.editor.setEditable(editable && !writing, false);
+    for (const part of [summarySection, tasksSection]) part.inert = writing;
     const noRegen = !editable || meeting.summaryOnly || meeting.segments.length === 0;
-    if (writing || noRegen) regenForm.set(false);
+    // A failed pass offers to try again, and the picker of models; a meeting without a summary offers to write one.
+    setHidden(makeSummary, writing || !editable || meeting.segments.length === 0 || line === undefined || failure);
+    setHidden(retrySummary, !(failure && !noRegen));
+    setHidden(otherModel, !(failure && !noRegen));
+    if (writing || noRegen) askBox.set(false);
+    setHidden(regenSplit, writing || noRegen);
   }
 
-  /** The engines to choose from: this device, the plans that are signed in, and the provider servers. */
-  async function loadEngines(): Promise<void> {
-    const [state, servers] = await Promise.all([desktop.getMeetingsState(), desktop.getProviderServers()]);
-    const options: EngineOption[] = [{ key: "local", label: t("meetingsEngineLocal"), engine: { kind: "local" } }];
-    if (state.plans.chatgpt.signedIn) options.push({ key: "plan:chatgpt", label: t("meetingsEngineChatgpt"), engine: { kind: "plan", plan: "chatgpt" } });
-    if (state.plans.copilot.signedIn) options.push({ key: "plan:copilot", label: t("meetingsEngineCopilot"), engine: { kind: "plan", plan: "copilot" } });
-    for (const server of servers) options.push({ key: `server:${server.id}`, label: server.name, engine: { kind: "provider", server: server.id, model: "" } });
-    engineOptions = options;
-    engineSelect.replaceChildren(...options.map(option => h("option", { value: option.key }, option.label)));
-    // It starts from what Settings use for the summary: the engine, its model, and how much it thinks.
-    const profile = host.settings().summary;
-    const current = profile.engine;
-    const key = current.kind === "local" ? "local" : current.kind === "plan" ? `plan:${current.plan}` : `server:${current.server}`;
-    engineSelect.value = options.some(option => option.key === key) ? key : options[0].key;
-    modelInput.value = (current.kind === "provider" || current.kind === "plan") && engineSelect.value === key ? (current as { model?: string | null }).model ?? "" : "";
-    effort = profile.effort ?? "low";
-    drawEffort();
-    drawEngine();
-  }
-  function drawEngine(): void {
-    const local = engineSelect.value === "local";
-    setHidden(modelField, local);
-    modelInput.placeholder = t("docRegenModelAuto");
-  }
-  function drawEffort(): void {
-    for (const [value, button] of effortButtons) setAttribute(button, "aria-pressed", String(value === effort));
-  }
-  engineSelect.addEventListener("change", () => {
-    modelInput.value = "";
-    drawEngine();
-  });
-  async function showRegen(): Promise<void> {
+  /** "Regenerar": the summary again with the profile that Settings keep. A summary that the person edited asks first, in place. */
+  function askRegenerate(): void {
+    if (!meeting) return;
     tabs.select("summary");
-    askBox.set(false);
-    regenRun.disabled = true;
-    regenForm.set(true);
-    await loadEngines();
-    regenRun.disabled = false;
-    afterReveal(summaryPanel, () => {
-      engineSelect.focus({ preventScroll: true });
-      engineSelect.scrollIntoView({ block: "nearest" });
-    });
-  }
-  regenRun.addEventListener("click", () => {
-    // A summary that exists is replaced with its edits: the person confirms in place.
-    askBox.set(true);
-    regenRun.disabled = true;
-    askNo.focus({ preventScroll: true });
-  });
-  askNo.addEventListener("click", () => {
-    askBox.set(false);
-    regenRun.disabled = false;
-    regenRun.focus({ preventScroll: true });
-  });
-  askYes.addEventListener("click", () => {
-    askBox.set(false);
-    regenRun.disabled = false;
+    if (meeting.edited || meeting.summaryDoc) {
+      askBox.set(true);
+      askNo.focus({ preventScroll: true });
+      return;
+    }
     regenerate().catch((error: unknown) => failed(error));
-  });
+  }
 
-  /** Writes the summary again with the engine of the form, and watches it as `summarize` does. The edits go. */
+  /** "Regenerar con otro modelo": the picker of models, the same as Settings. What it saves is the profile of the summaries, then the summary is written again. */
+  function regenerateWithAnother(): void {
+    if (!openModelsFor(regenMore.button, askRegenerate)) failed("meetingsEngineFailed");
+  }
+
+  /** Writes the summary again with the saved profile, and watches it as `summarize` does. The edits go. */
   async function regenerate(): Promise<void> {
     if (!meeting) return;
     const id = meeting.id;
-    const option = engineOptions.find(known => known.key === engineSelect.value) ?? engineOptions[0];
-    const model = modelInput.value.trim();
+    const reset = !!(meeting.summaryDoc || meeting.edited);
     const epoch = saveEpoch;
     if (!await canLeave() || epoch !== saveEpoch) return;
-    regenForm.set(false);
-    if (meeting.summaryDoc || meeting.edited) await desktop.updateMeeting(id, { resetSummary: true });
-    if (epoch !== saveEpoch) return;
-    await summarize({ engine: option.engine, ...(option.engine.kind !== "local" && model ? { model } : {}), effort }, true);
+    askBox.set(false);
+    await startPass(epoch, reset ? id : undefined, () => summarize(() => desktop.regenerateMeetingSummary(id), true));
+  }
+
+  /** Locks the summary at once, resets it when asked, and starts the pass: nobody types into it while the calls run. */
+  async function startPass(epoch: number, resetId: string | undefined, run: () => Promise<void>): Promise<void> {
+    starting = true;
+    showStatus();
+    try {
+      if (resetId) await desktop.updateMeeting(resetId, { resetSummary: true });
+      if (epoch !== saveEpoch) return;
+      await run();
+    } finally {
+      starting = false;
+      showStatus();
+    }
+  }
+
+  /** "Procesar de nuevo": the summary, the title and what the app does after them, with the same progress. */
+  async function processAgain(): Promise<void> {
+    if (!meeting) return;
+    const id = meeting.id;
+    const reset = !!(meeting.summaryDoc || meeting.edited);
+    const epoch = saveEpoch;
+    if (!await canLeave() || epoch !== saveEpoch) return;
+    await startPass(epoch, reset ? id : undefined, async () => {
+      if (!isTauri()) organize.simulate();
+      await summarize(() => desktop.processMeetingAgain(id), true);
+    });
   }
 
   /** The words of the work of this pass reach the bar. A pass that failed stops the wait. */
   function onSummaryEvent(event: SummaryEvent): void {
-    if (!meeting || event.meeting !== meeting.id || poll === 0) return;
+    if (!meeting || event.meeting !== meeting.id) return;
+    organize.event(event);
+    if (poll === 0) return;
     if (event.kind === "stage") drawProgress({ stage: event.stage, part: event.part, of: event.of });
     else if (event.kind === "state" && event.state === "failed") {
       failedPass = true;
+      failedCode = event.code;
       window.clearInterval(poll);
       poll = 0;
       showStatus();
@@ -1088,6 +1190,7 @@ export function mountMeetingDocument(host: Host) {
   /** Shows what the vault holds of a meeting, with new editors for the summary. */
   function show(next: MeetingDocument): void {
     const changedDocument = meeting?.id !== next.id;
+    if (changedDocument) organize.reset();
     meeting = next;
     segments = new Map(next.segments.map(line => [line.id, line]));
     if (changedDocument || title !== document.activeElement) {
@@ -1103,8 +1206,10 @@ export function mountMeetingDocument(host: Host) {
     showSuggestion();
     drawLoss();
     drawToolbar();
+    drawPeople();
     mountEditors();
     tasksList.set(next.tasks);
+    showTasksSection();
     drawSegments();
     showStatus();
     setHidden(splitTip, tabs.selected() === "transcript");
@@ -1121,19 +1226,40 @@ export function mountMeetingDocument(host: Host) {
     if (meeting === current && chain === saved && !docDirty && Object.keys(pending).length === 0) show(next);
   }
 
+  /** The new summary opens in: the sections come up from a little below while they fade in. */
+  function opensIn(): void {
+    for (const part of [summarySection, tasksSection]) {
+      if (still(part)) continue;
+      part.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: durations.move * 1.4, easing });
+    }
+  }
+
   /**
-   * Asks for the summary and watches for it: the meeting is read again every few seconds until the summary changes. With
-   * `again` the engine, model and effort are the ones the person chose in the form, and the model's summary shows at once.
+   * Asks for the summary and watches for it: the meeting is read again every few seconds until the summary changes. `request`
+   * is the pass to start (the running one by default); after a reset the model's summary shows at once.
    */
-  async function summarize(again?: { engine: MeetingEngine; model?: string; effort: Effort }, afterReset = false): Promise<void> {
+  async function summarize(request?: () => Promise<void>, afterReset = false): Promise<void> {
     if (!meeting) return;
     const id = meeting.id;
     const epoch = saveEpoch;
     const before = meeting.summary?.updatedAt ?? 0;
     failedPass = false;
+    failedCode = null;
     drawProgress();
-    if (again) await desktop.regenerateMeetingSummary(id, again);
-    else await desktop.updateMeetingSummary(id);
+    starting = true;
+    showStatus();
+    try {
+      await (request ? request() : desktop.updateMeetingSummary(id));
+    } catch (error) {
+      starting = false;
+      if (epoch === saveEpoch) {
+        failedPass = true;
+        failedCode = typeof error === "string" ? error : null;
+        showStatus();
+      }
+      throw error;
+    }
+    starting = false;
     if (epoch !== saveEpoch) return;
     window.clearInterval(poll);
     polls = 0;
@@ -1146,6 +1272,7 @@ export function mountMeetingDocument(host: Host) {
         if (done || polls >= POLL_LIMIT) {
           stop();
           await reload();
+          if (done) opensIn();
         }
       } catch (error) {
         if (epoch !== saveEpoch) return;
@@ -1177,24 +1304,29 @@ export function mountMeetingDocument(host: Host) {
       poll = 0;
       setPanel(false);
       failedPass = false;
-      regenForm.set(false);
+      failedCode = null;
+      askBox.set(false);
       const next = await desktop.getMeeting(id);
       if (!current()) return;
       setHidden(root, false);
       root.inert = top.inert = false;
-      participants?.draw(null);
+      showParticipants(null);
       voices.close();
       viewer.close();
       saveEpoch += 1;
+      // The pass of the last meeting no longer watches this one.
+      window.clearInterval(poll);
+      poll = 0;
+      starting = false;
       pending = {};
       docDirty = false;
       activeSource = undefined;
-      properties.removeAttribute("data-edit-tags");
       setHidden(returnSource, true);
       tabs.select(tab);
       if (tab === "transcript") dockTranscript();
       article.scrollTop = 0;
       show(next);
+      void organize.load();
       void follow(id).catch(() => {});
     },
     /** Saves what is queued and drops the meeting from memory: the editors, the lines, and the summary. */
@@ -1212,17 +1344,18 @@ export function mountMeetingDocument(host: Host) {
       saveEpoch += 1;
       window.clearInterval(poll);
       poll = 0;
+      starting = false;
       stopLive();
       more.close();
       more.root.querySelector(".more-menu-panel")?.replaceChildren();
       folderPopover.close();
-      participants?.draw(null);
+      showParticipants(null);
       voices.close();
       voices.root.replaceChildren();
       viewer.close();
-      for (const editor of editors.values()) editor.destroy();
-      editors = new Map();
-      for (const box of sectionBoxes.values()) box.replaceChildren();
+      editor?.destroy();
+      editor = null;
+      summaryBox.replaceChildren();
       transcriptList.replaceChildren();
       segments = new Map();
       meeting = null;
@@ -1247,6 +1380,8 @@ export function mountMeetingDocument(host: Host) {
     id: () => meeting?.id ?? null,
     /** Redraw only the folder. A library refresh must leave an unfinished edit alone. */
     foldersChanged: showFolder,
+    /** Reads the open meeting again: its type, tags or folder changed elsewhere. */
+    refresh: reload,
     /** Saves now. */
     flush,
     /** Shows the cited line in the transcript panel. */
@@ -1257,6 +1392,7 @@ export function mountMeetingDocument(host: Host) {
       tabs.retranslate();
       people.retranslate();
       tags.retranslate();
+      organize.retranslate();
       tasksList.retranslate();
       if (meeting) {
         showProperties();
@@ -1264,11 +1400,11 @@ export function mountMeetingDocument(host: Host) {
         drawSegments();
         drawToolbar();
         drawLoss();
-        drawSourceNames();
-        for (const label of root.querySelectorAll<HTMLElement>("[data-source-time]")) {
-          const time = label.dataset.sourceTime;
-          setText(label, time ? `${t("docViewSource")} · ${time}` : t("docViewSource"));
+        const missing = t(meeting.summaryOnly ? "docSourceGone" : "docUnsourced");
+        for (const circle of root.querySelectorAll<HTMLElement>(".doc-cite")) {
+          circle.setAttribute("aria-label", circle.hasAttribute("aria-disabled") ? missing : fill(t("docSourceAria"), { time: circle.dataset.sourceTime ?? "" }));
         }
+        chips.refresh();
       }
       setText(transcriptEmpty, t(meeting?.summaryOnly ? "docSourceGone" : "docTranscriptEmpty"));
     },

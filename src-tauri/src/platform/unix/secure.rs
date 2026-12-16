@@ -11,6 +11,13 @@ use std::{
     path::Path,
 };
 
+/// The permission bits of a file or folder, for the tests that check `0600` and `0700`.
+#[cfg(test)]
+pub fn mode(path: &Path) -> io::Result<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Ok(std::fs::metadata(path)?.permissions().mode() & 0o777)
+}
+
 /// Opens a file for reading and writing that only this user reads. `create_new` fails when it exists.
 pub fn open_private(path: &Path, create_new: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();

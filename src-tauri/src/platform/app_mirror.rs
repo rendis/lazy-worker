@@ -106,6 +106,10 @@ pub trait MirrorProcess: Send {
     fn end(&mut self);
     /// Waits until it ends by itself and says why: `Ok` when the other end closed.
     fn wait(&mut self) -> Result<(), Code>;
+    /// How it ended (`code 1`, `signal 9`), once it has: for the log, so a close always has a reason.
+    fn exit(&self) -> Option<String> {
+        None
+    }
 }
 
 /// One end of a mirror: the bytes it takes, the bytes it gives, and the program behind them.
@@ -126,6 +130,8 @@ pub trait AppMirror: Send + Sync {
     fn show(&self, title: &str, words: MirrorWords) -> Result<MirrorSession, Code>;
     /// Whether the application is a terminal: using it is running commands as the person there, which is the shell.
     fn runs_commands(&self, bundle_id: &str) -> bool;
+    /// Where the programs behind mirrors keep their diagnostic lines (a file in the private folder of the app).
+    fn keep_log(&self, _path: std::path::PathBuf) {}
     /// What the system shows on the icon of each open application (the count of what waits there), by bundle id.
     /// It never asks for a permission: without one there is none.
     fn badges(&self) -> std::collections::HashMap<String, String>;

@@ -362,7 +362,7 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
                         progress.fetch_max(segment.end_ms, Ordering::SeqCst);
                     }
                 }
-                Event::Partial { .. } => {}
+                Event::Partial { .. } | Event::Replaced { .. } => {}
             }
         }));
         recorder.set_consumer(transcription.consumer());
@@ -413,7 +413,7 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
     let mut segments = call.segments;
     segments.sort_by_key(|s| (s.start_ms, s.id));
     let summary = local_summary(&folder.0, &segments);
-    f.vault.put_summary(&f.meeting, &summary).unwrap();
+    f.vault.put_summary(&f.meeting, f.vault.stand(&f.meeting), &summary).unwrap();
     assert!(!f.vault.expire(Retention::Days7, due - 1));
     wait_for("retention after the writer releases the vault", || f.vault.expire(Retention::Days7, due));
     f.vault.lock();

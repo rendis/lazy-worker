@@ -157,12 +157,12 @@ extension HostSession {
         heldButtons = []
         heldLock.unlock()
         for key in keys {
-            CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false)?.post(tap: .cghidEventTap)
+            postHID(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false))
         }
         if let here = CGEvent(source: nil)?.location {
             for button in buttons {
                 let kind: CGEventType = [.leftMouseUp, .rightMouseUp, .otherMouseUp][button]
-                CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: here, mouseButton: [.left, .right, .center][button])?.post(tap: .cghidEventTap)
+                postHID(CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: here, mouseButton: [.left, .right, .center][button]))
             }
         }
         note("ending: \(keys.count) keys and \(buttons.count) buttons let go")
@@ -172,10 +172,21 @@ extension HostSession {
     func restore() {
         guard let original, let element else { return }
         fixed = nil
+        // The person here moved the window while the mirror gave way: it stays where they put it.
+        if movedLocally {
+            note("the window stays where the person here put it")
+            return
+        }
+        // A full screen that the viewer chose on the mirror's display ends first: a window in full screen takes no frame.
+        if attribute(element, "AXFullScreen") as? Bool == true {
+            AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, kCFBooleanFalse)
+            for _ in 0..<12 where attribute(element, "AXFullScreen") as? Bool != false { usleep(50_000) }
+            // The window still animates out for a moment, and takes no frame until it ends (within the second `onCleanup` gives).
+            usleep(200_000)
+        }
         // A window that was in full screen first gets the frame it had as a window, so leaving full screen later
         // gives the person there the window they had.
-        let frame = wasFullScreen ? windowed : original
-        if let frame {
+        if let frame = (wasFullScreen ? windowed : original).map(onDisplayHere) {
             var (point, size) = (frame.origin, frame.size)
             if let value = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) }
             if let value = AXValueCreate(.cgPoint, &point) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
@@ -185,9 +196,47 @@ extension HostSession {
         note("the window went back to \(Int(original.minX)),\(Int(original.minY)) \(Int(original.width))x\(Int(original.height))\(wasFullScreen ? ", full screen" : "")\(wasMinimized ? ", minimized" : "")")
     }
 
+    /// The frame, or the same size moved onto the main display when no display that stays (not one of the mirrors')
+    /// holds its middle: the display it was on went away while the mirror ran.
+    func onDisplayHere(_ frame: CGRect) -> CGRect {
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &ids, &count)
+        let made = screens.map(\.bounds) + [ownScreen].compactMap { $0 }
+        let staying = ids.prefix(Int(count)).map { CGDisplayBounds($0) }.filter { bounds in !made.contains { $0.intersects(bounds) } }
+        let middle = CGPoint(x: frame.midX, y: frame.midY)
+        guard !staying.contains(where: { $0.contains(middle) }) else { return frame }
+        let main = CGDisplayBounds(CGMainDisplayID())
+        guard let room = staying.first(where: { $0 == main }) ?? staying.first else { return frame }
+        let size = CGSize(width: min(frame.width, room.width), height: min(frame.height, room.height))
+        note("the window's display is gone; it goes back to the main display")
+        return CGRect(origin: CGPoint(x: room.midX - size.width / 2, y: room.midY - size.height / 2), size: size)
+    }
+
+    /// Puts the window on its display again (a resume): out of minimized and full screen, at its place and size.
+    func place() {
+        guard let fixed, let element = axWindow() else { return }
+        if attribute(element, kAXMinimizedAttribute) as? Bool == true {
+            AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        // A full screen that the person here chose is not something to put back at the end, and the frame it had
+        // as a window before the mirror began stays the one to give back.
+        let (was, before) = (wasFullScreen, windowed)
+        leaveFullScreen()
+        (wasFullScreen, windowed) = (was, before)
+        var (point, size) = (fixed.origin, fixed.size)
+        if let value = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) }
+        if let value = AXValueCreate(.cgPoint, &point) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
+        note("the window was placed on its display again")
+    }
+
     /// What the viewer says it reads. It may come before the picture is ready, when no other message counts yet.
     func greet(_ message: [String: Any]) {
-        guard message["t"] as? String == "hello", message["badge"] as? Bool == true else { return }
+        guard message["t"] as? String == "hello" else { return }
+        if message["state"] as? Bool == true { readsState = true }
+        if message["reason"] as? Bool == true { readsReason = true }
+        guard message["badge"] as? Bool == true else { return }
         scanQueue.async {
             self.readsBadge = true
             self.badge()
@@ -197,7 +246,18 @@ extension HostSession {
     func input(_ body: Data) {
         guard let message = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let type = message["t"] as? String
-        else { return }
+        else { return dropped("input") }
+        // While the mirror gives way to the person here, no pointer or key is applied. A viewer that cannot show
+        // that (an older one) takes the window back with its next input.
+        if ["mouse", "scroll", "key"].contains(type) {
+            if paused {
+                if !readsState { frames.async { self.resume() } }
+                return
+            }
+            touchRemote()
+        }
+        // What the input does (a wait for the front, a press) ends after the instant it was sent.
+        defer { if ["mouse", "scroll", "key"].contains(type) { touchRemote() } }
         let flags = CGEventFlags(rawValue: (message["f"] as? UInt64) ?? 0)
         var point = CGPoint.zero
         // A pointer message is posted only at a place inside the picture: one without a place would land at the
@@ -218,12 +278,17 @@ extension HostSession {
         if (type == "key" && pressed) || (type == "mouse" && message["k"] as? String == "down") { bringToFront() }
         if type == "key", pressed { focusShown() }
         switch type {
-        case "window": control(message)
+        case "window": if !paused { control(message) }
+        case "resume": frames.async { self.resume() }
+        case "present": touchPresent()
         case "hello": greet(message)
         case "shown":
             let on = message["on"] as? Bool ?? true
             frames.async {
                 self.shown = on
+                self.hiddenSinceNs = on ? 0 : nowNs()
+                // A viewer that is back in sight is looked at: it cannot end for idleness a moment later.
+                if on { self.touchPresent() }
                 // The picture starts again from a whole frame.
                 if on, let last = self.last {
                     self.needKey = true
@@ -261,7 +326,7 @@ extension HostSession {
             event.setDoubleValueField(.mouseEventPressure, value: name == "down" || name == "drag" ? 1 : 0)
             event.flags = flags
             address(event, to: target)
-            event.post(tap: .cghidEventTap)
+            postHID(event)
         case "scroll":
             guard placed else { return }
             let precise = message["p"] as? Bool ?? true
@@ -275,7 +340,7 @@ extension HostSession {
             event.location = point
             event.flags = flags
             address(event, to: target)
-            event.post(tap: .cghidEventTap)
+            postHID(event)
         case "key":
             guard let code = message["c"] as? Int, let key = UInt16(exactly: code) else { return }
             if pressed {
@@ -289,7 +354,7 @@ extension HostSession {
             }
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: pressed) else { return }
             event.flags = flags
-            event.post(tap: .cghidEventTap)
+            postHID(event)
         default: break
         }
     }

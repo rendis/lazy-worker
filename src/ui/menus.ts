@@ -1,5 +1,5 @@
 import { drawIcons, h, icon, setAttribute, setText } from "./dom";
-import { confirmInline, iconButton } from "./ui";
+import { confirmInline, iconButton, setTip } from "./ui";
 
 /**
  * A popover that opens under its trigger (the `.popover` of the app) and closes on a press outside, on Escape, and on
@@ -59,8 +59,12 @@ export function mountPopover(trigger: HTMLElement, panel: HTMLElement, options: 
  */
 export function askRow(options: {
   glyph: string; label: string; question: string; danger?: boolean;
+  /** A tip on the row. */
+  tip?: string;
   /** Asks only when it returns true. Otherwise the action runs at once. */
   needsAsk?: () => boolean;
+  /** The row shows but does nothing now; its tip says why. */
+  disabled?: boolean;
   run: () => void | Promise<void>;
   fail: (error: unknown) => void;
 }) {
@@ -73,6 +77,10 @@ export function askRow(options: {
   const { yes, no, question, root: ask } = confirm;
   ask.inert = true;
   const root = h("div", { class: "menu-row", "data-danger": String(!!options.danger) }, face, ask);
+  if (options.tip) {
+    setTip(face, true);
+    face.dataset.tip = options.tip;
+  }
   const set = (asking: boolean, focus = true) => {
     root.toggleAttribute("data-asking", asking);
     ask.inert = !asking;
@@ -84,7 +92,12 @@ export function askRow(options: {
   const run = () => {
     Promise.resolve(options.run()).catch(options.fail);
   };
-  face.addEventListener("click", () => (options.needsAsk?.() ?? true) ? set(true) : run());
+  if (options.disabled) face.setAttribute("aria-disabled", "true");
+  face.addEventListener("click", () => {
+    if (options.disabled) return;
+    if (options.needsAsk?.() ?? true) set(true);
+    else run();
+  });
   yes.addEventListener("click", () => {
     set(false);
     run();
@@ -100,6 +113,10 @@ export type MenuChoice = {
   /** Asks this in the row before it runs, with `label` as the yes. */
   question?: string;
   danger?: boolean;
+  /** Says what the choice does and keeps, as a tip on its row. */
+  tip?: string;
+  /** Shown but not available now (only for a choice that asks); `tip` says why. */
+  disabled?: boolean;
   /** A hairline above this choice, to part the choices that read or copy from the ones that remove. */
   rule?: boolean;
   /** Answers a finished run in the row itself (its icon and words change) and closes the menu a moment later, as "Copied" does. */
@@ -188,7 +205,7 @@ function menuRows(choices: MenuChoice[], menu: { close(): void; fail: (error: un
   function choiceRow(choice: MenuChoice): HTMLElement {
     if (choice.question) {
       const row = askRow({
-        glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, fail: menu.fail,
+        glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, tip: choice.tip, disabled: choice.disabled, fail: menu.fail,
         run: async () => {
           menu.close();
           await choice.run();

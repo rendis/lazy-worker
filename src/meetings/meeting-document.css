@@ -67,10 +67,6 @@
   margin: 0 auto;
   padding-top: clamp(29px, 4.8vh, 58px);
 }
-.doc-cover { height: clamp(92px, 16vh, 170px); background: var(--glass); }
-.doc-cover img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 57%; }
-:root[data-theme="dark"] .doc-cover img { filter: brightness(.81); }
-.doc > .collapse[data-open] + .doc-page { padding-top: clamp(24px, 4vh, 40px); }
 .doc-title {
   display: block;
   width: 100%;
@@ -96,15 +92,18 @@
 .doc-split.access-action.outline:is(:hover, [aria-pressed="true"]) { background: var(--glass); color: var(--text); }
 .doc-title::placeholder { color: var(--secondary); }
 
-.doc-props { display: grid; gap: 2px; margin-top: 17px; }
-.doc-prop { display: grid; grid-template-columns: clamp(105px, 17vw, 145px) minmax(0, 1fr); align-items: start; min-height: 28px; font-size: 14px; }
+.doc-props { display: flex; flex-direction: column; gap: 2px; margin-top: 17px; }
+/* Rows and their list are flex, not grid: WebKit kept a grid row at its first height when the chips wrapped later. */
+.doc-prop { display: flex; align-items: flex-start; min-height: 28px; font-size: 14px; }
 .doc-prop-label, .doc-prop-value { min-height: 28px; }
 .doc-prop-value { display: flex; align-items: center; }
-.doc-prop-label { display: flex; align-items: center; gap: 10px; color: var(--secondary); }
+.doc-prop-label { display: flex; flex: none; align-items: center; gap: 10px; width: clamp(105px, 17vw, 145px); color: var(--secondary); }
 .doc-prop-label .lucide { width: 16px; height: 16px; }
-.doc-prop-value { min-width: 0; }
-.doc-tokens-box { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-width: 0; }
-.doc-tokens { display: contents; }
+.doc-prop-value { flex: 1 1 0; min-width: 0; }
+.doc-people { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; }
+.doc-tokens-box { display: block; min-width: 0; line-height: 27px; }
+.doc-tokens { display: inline; }
+.doc-tokens-box > .tip, .doc-tokens-box > .doc-token-input { vertical-align: middle; }
 .doc-token { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 12px; min-width: 0; min-height: 27px; }
 .doc-token-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-person-initial { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 650; background: var(--choice-wash); color: var(--choice); }
@@ -145,13 +144,46 @@
 .doc-editor .ProseMirror { position: relative; outline: none; white-space: pre-wrap; word-wrap: break-word; font-size: 16px; line-height: 1.65; }
 .doc-editor .ProseMirror p { margin: 0; }
 .doc-editor .ProseMirror ul { margin: 0; padding-inline-start: 17px; }
-.doc-editor .ProseMirror > ul:has(> li:only-child) { padding-inline-start: 0; list-style: none; }
-.doc-editor .ProseMirror > ul > li:only-child { padding-inline-start: 0; }
 .doc-editor .ProseMirror li { margin: 4px 0; padding-inline-start: 2px; }
 .doc-editor .ProseMirror li::marker { color: var(--secondary); }
 .doc-editor .ProseMirror a { color: var(--choice); text-decoration: underline; }
 .doc-editor .ProseMirror-selectednode { outline: 1.5px solid var(--focus); }
 .source-marker { display: none; }
+/* The overview and the topics of the summary live in the editor: "Lo importante" is a section heading, each topic a smaller
+   one with its time range once, in the header. */
+.doc-editor .ProseMirror h2 { margin: 0 0 8px; color: var(--text); font-size: 19px; font-weight: 670; letter-spacing: -.02em; line-height: 1.3; }
+.doc-editor .ProseMirror h3 { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 4px; color: var(--text); font-size: 16.5px; font-weight: 680; letter-spacing: -.01em; line-height: 1.35; }
+.doc-editor .ProseMirror > h2:not(:first-child) { margin-top: 26px; }
+.doc-editor .ProseMirror > h2 + p + h3 { margin-top: 20px; }
+.topic-range { flex: none; color: var(--secondary); font-size: var(--text-s); font-weight: 520; letter-spacing: 0; font-variant-numeric: tabular-nums; user-select: none; }
+/* A point that is no plain one carries a small mark: what it is (a decision, a question, a blocker), with its icon. */
+.point-kind {
+  display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 7px; padding: 0 7px 0 5px; border-radius: 999px; vertical-align: 1px;
+  background: color-mix(in srgb, var(--kind, var(--choice)) 14%, transparent); color: color-mix(in srgb, var(--kind, var(--choice)) 72%, var(--text));
+  font-size: 11.5px; font-weight: 650; letter-spacing: .01em; line-height: 1.6; white-space: nowrap; user-select: none;
+}
+.point-kind .lucide { width: 12px; height: 12px; }
+.point-kind[data-kind="decision"] { --kind: var(--accent); }
+.point-kind[data-kind="question"] { --kind: var(--dot-pending); }
+.point-kind[data-kind="blocker"] { --kind: var(--danger, #c0392b); }
+/* The source of a sentence: a small circle with the number of lines it comes from. Its card shows them on hover and focus. */
+.doc-cite-box { display: inline; margin-inline-start: 5px; white-space: normal; user-select: none; }
+.doc-cite-box .hover-card { display: inline-flex; vertical-align: 1px; }
+.doc-cite {
+  display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; padding: 0; border: 1px solid color-mix(in srgb, var(--choice) 55%, transparent); border-radius: 50%;
+  background: transparent; color: var(--choice); font: inherit; font-size: 10px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+.doc-cite:is(:hover, :focus-visible) { background: var(--choice-wash-strong); border-color: var(--choice); }
+.doc-cite:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 1px; }
+.doc-cite[aria-disabled="true"] { cursor: default; border-style: dashed; color: var(--secondary); border-color: var(--line); }
+.doc-cite-card { z-index: 5; width: min(360px, 80vw); display: grid; gap: 8px; }
+.doc-cite-line { margin: 0; display: grid; gap: 3px; font-size: 14px; line-height: 1.5; }
+.doc-cite-line p { margin: 0; color: var(--text); }
+.doc-cite-by { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--text-s); }
+.doc-cite-by time { color: var(--secondary); font-variant-numeric: tabular-nums; }
+.doc-cite-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--secondary); font-size: var(--text-xs, 12px); }
+.doc-cite-hint .lucide { width: 12px; height: 12px; }
 .doc-section-heading { display: flex; align-items: center; gap: 6px; }
 .doc-section-heading h2 { margin: 0; }
 
@@ -159,11 +191,13 @@
 .doc-tasks { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .doc-task {
   display: grid;
-  grid-template-columns: 17px minmax(0, 1fr) minmax(54px, 15%) minmax(54px, 14%) 23px;
+  grid-template-columns: 17px minmax(0, 1fr) minmax(96px, max-content) minmax(54px, 14%) 23px;
   align-items: center;
   gap: 0 9px;
   min-height: 36px;
 }
+.doc-task-words { display: flex; align-items: center; min-width: 0; }
+.doc-task-words .doc-task-text { flex: 0 1 auto; min-width: 0; width: 100%; }
 .doc-task input:not([type="checkbox"]) { min-width: 0; padding: 4px 3px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; font-size: 15px; text-overflow: ellipsis; }
 .doc-task input:enabled:hover { border-color: var(--hairline); }
 .doc-task input:focus-visible { border-color: var(--choice); }
@@ -172,7 +206,27 @@
 .doc-task-check { width: 17px; height: 17px; margin: 0; accent-color: var(--choice); }
 .doc-task-remove { opacity: 0; transition: opacity var(--motion-fast) ease; }
 .doc-task:is(:hover, :focus-within) .doc-task-remove { opacity: 1; }
-.doc-task .doc-source { grid-column: 2 / -1; }
+/* The owner and the date show when they have something to say: an empty one waits for the pointer or the keyboard on its row. */
+.doc-task-owner-box { position: relative; display: inline-flex; min-width: 0; max-width: 170px; justify-content: flex-end; }
+.doc-task-owner { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 28px; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: 13px; }
+.doc-task-owner:enabled:hover { border-color: var(--hairline); }
+.doc-task-owner:focus-visible { outline: none; border-color: var(--choice); }
+.doc-task-owner .lucide { width: 14px; height: 14px; }
+.doc-task-owner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-task-owner-add { white-space: nowrap; }
+.doc-task-owner .speaker-chip { font-size: 13px; }
+.doc-task :is(.doc-task-owner, .doc-task-due)[data-empty] { opacity: 0; transition: opacity var(--motion-fast) ease; }
+.doc-task:is(:hover, :focus-within) :is(.doc-task-owner, .doc-task-due)[data-empty] { opacity: 1; }
+.doc-task-owner-box:has([aria-expanded="true"]) .doc-task-owner[data-empty] { opacity: 1; }
+.doc-owner-panel { top: calc(100% + 4px); right: 0; z-index: 6; display: grid; gap: 4px; width: 280px; max-height: 320px; padding: 8px; overflow-y: auto; }
+.doc-owner-panel { max-height: var(--owner-room, 320px); }
+.doc-owner-panel.popover[data-open] { max-height: var(--owner-room, 320px); }
+.doc-task-owner-box[data-up] .doc-owner-panel { top: auto; bottom: calc(100% + 4px); }
+.doc-owner-search { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--panel); color: inherit; font-size: var(--text-m); }
+.doc-owner-search:focus-visible { outline: none; border-color: var(--choice); }
+.doc-owner-results { display: grid; gap: 1px; }
+.doc-owner-heading { padding: 8px 6px 2px; color: var(--secondary); font-size: var(--text-xs, 12px); font-weight: 650; }
+.doc-owner-results .menu-item { justify-content: flex-start; }
 .doc-task .doc-task-remove .lucide, .doc-add-task .lucide { width: 15px; height: 15px; }
 
 .doc-notes { display: block; width: 100%; min-height: 230px; padding: 4px 0; border: 0; border-bottom: 1px solid transparent; background: transparent; font-size: 16px; line-height: 1.65; resize: vertical; overflow: auto; }
@@ -218,14 +272,16 @@
 .doc-tab-summary, .doc-tab-notes, .doc-tab-transcript { min-width: 0; }
 .doc-tab-summary > .doc-section:first-of-type { margin-top: 26px; }
 .doc-loss { margin-top: 15px; }
+.turn-gap { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--secondary); font-size: var(--text-s); }
+.turn-gap .lucide { width: 14px; height: 14px; }
+.doc-loss .notice-wash { align-items: center; }
 .doc-loss ul { margin-block: 5px 0; color: var(--secondary); font-size: var(--text-s); }
-
-.doc-source { margin-top: 3px; white-space: normal; }
-.doc-source-toggle, .doc-quote-link, .doc-source-return {
+.doc-source-return {
   display: inline-flex;
   gap: 6px;
   align-items: center;
   min-height: 27px;
+  margin-block: 12px 4px;
   padding: 1px 3px;
   border: 0;
   border-radius: var(--radius-s);
@@ -233,17 +289,9 @@
   color: var(--accent-em);
   font-size: 13px;
 }
-.doc-source-toggle .lucide, .doc-quote-link .lucide, .doc-source-return .lucide { width: 13px; height: 13px; }
-.doc-source-toggle:hover, .doc-quote-link:hover, .doc-source-return:hover { background: var(--choice-wash); }
-.doc-source-toggle .lucide:last-child { transition: rotate var(--motion-fast) ease; }
-.doc-source-toggle[aria-expanded="true"] .lucide:last-child { rotate: 180deg; }
-.doc-source-text { margin: 5px 0 8px; padding-inline-start: 14px; border-inline-start: 2px solid var(--choice); }
-.doc-source-line { margin-bottom: 4px; font-size: 15px; line-height: 1.55; }
-.doc-source-line + .doc-source-line { margin-block-start: 7px; }
-.doc-source-by { display: flex; gap: 11px; align-items: baseline; font-size: 14px; }
-.doc-source-by span, .doc-quote-none { color: var(--secondary); }
-.doc-quote-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.doc-source-return { margin-block: 12px 4px; }
+.doc-source-return .lucide { width: 13px; height: 13px; }
+.doc-source-return:hover { background: var(--choice-wash); }
+.doc-quote-none { color: var(--secondary); }
 
 /* The transcript, beside the document: its width opens over a short time and the document recenters with it. The divider between
    them is dragged (`--transcript-width`, kept for the viewer); "Ampliar" gives the transcript the whole width (`--layout-width`,
@@ -321,15 +369,26 @@
 
 /* The summary header, "Regenerar resumen", and its small form: it unfolds under the header (a `.collapse`). */
 
-.doc-regen { display: grid; gap: var(--space-m); margin-top: 10px; padding: 14px 16px; border-radius: var(--radius-m); background: var(--glass); }
-.doc-regen-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 18px; align-items: end; }
-.doc-regen-field { display: grid; gap: 5px; min-width: 0; }
-.doc-regen-label { font-size: var(--text-xs); font-weight: 650; color: var(--secondary); }
-.doc-regen-model { min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--panel); color: inherit; font-size: var(--text-m); }
-.doc-regen-model:focus-visible { outline: none; border-color: var(--choice); }
-.doc-regen-actions { display: flex; justify-content: flex-end; gap: 7px; }
-.doc-regen-ask { margin-block-start: 2px; }
-.doc-progress { margin-top: 10px; }
+/* Regenerate: an icon button with a small menu beside it, the split of one action and its other way. */
+.doc-regen-split { display: inline-flex; align-items: center; gap: 0; }
+.doc-regen-split .doc-regenerate-more .icon-button { width: 20px; padding: 0; }
+.doc-regen-split .doc-regenerate-more .lucide { width: 13px; height: 13px; }
+.doc-regen-ask { margin-block: 10px 0; }
+/* While the summary is written again, the old one dims under a soft shimmer, and the bar says where the work is. */
+.doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks) { position: relative; opacity: .42; pointer-events: none; user-select: none; transition: opacity var(--motion-fade-in) ease; }
+.doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks)::after {
+  content: ""; position: absolute; inset: -6px -10px; border-radius: var(--radius-m); pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--choice) 11%, transparent) 50%, transparent 80%) 0 0 / 220% 100%;
+  animation: doc-shimmer 1.9s ease-in-out infinite;
+}
+@keyframes doc-shimmer { from { background-position: 130% 0; } to { background-position: -90% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks)::after { animation: none; }
+}
+.doc-status { flex-wrap: wrap; }
+.doc-progress { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-m); background: var(--glass); }
+.doc-progress .live-progress-words { color: var(--text); font-size: var(--text-s); font-weight: 600; }
+.doc-progress .live-progress-bar { justify-self: stretch; height: 5px; }
 
 /* The thumbnails of the shared screens under an item of the summary, and in the quote. */
 
@@ -343,17 +402,40 @@
 /* A thin wash on the page, with no border: a suggestion is not a box of its own. */
 .doc-suggest { margin-top: 10px; }
 
-@container meeting-acta (max-width: 465px) {
-  .doc-tab-bar :is(.meeting-participants-label, .doc-split-label) { display: none; }
+/* The bar gives up its words one step at a time, widest first, so it never clips (the words stay for assistive technology; measured in Spanish, the longest text): the
+   transcript beside the document, then the voices, then the icons of the tabs, then the count. */
+@container meeting-acta (max-width: 720px) {
+  .doc-tab-bar .doc-split-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@container meeting-acta (max-width: 580px) {
+  .doc-tab-bar .meeting-participants-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@container meeting-acta (max-width: 490px) {
   .doc-tabs.tab-segments { gap: 10px; }
 }
+@container meeting-acta (max-width: 440px) {
+  .doc-tabs.tab-segments button > .lucide { display: none; }
+}
 @container meeting-acta (max-width: 390px) {
-  .doc-tab-bar .meeting-participants-count, .doc-tabs.tab-segments button > .lucide { display: none; }
-  .doc-task { grid-template-columns: 17px minmax(0, 1fr) minmax(48px, 13%) minmax(48px, 13%) 22px; gap: 0 5px; }
+  .doc-tab-bar .meeting-participants-count { display: none; }
+  .doc-task { grid-template-columns: 17px minmax(0, 1fr) minmax(80px, max-content) minmax(48px, 13%) 22px; gap: 0 5px; }
   .doc-tab-transcript .turn { padding-inline-start: 52px; }
+}
+/* Narrower than the tabs and the buttons side by side: the buttons take a line of their own, under the tabs, at the end. */
+@container meeting-acta (max-width: 370px) {
+  .doc-tab-bar { flex-wrap: wrap; row-gap: 0; }
+  .doc-tab-end { margin-inline-start: auto; padding-bottom: 4px; }
 }
 @media (max-width: 650px) {
   .doc-top { gap: 5px; }
 }
 
-.doc-props:not([data-tags], [data-edit-tags]) > [data-property="docTags"] { display: none; }
+
+/* Usage: one closed line under the properties; each row is a job with its model and what the calls used. */
+.doc-usage { margin-top: 4px; }
+.doc-usage-trigger { min-height: 28px; color: var(--secondary); font-size: 14px; }
+.doc-usage-list { display: grid; gap: 8px; padding: 4px 0 6px 22px; }
+.doc-usage-row { display: grid; grid-template-columns: clamp(105px, 17vw, 145px) minmax(0, 1fr); column-gap: 10px; font-size: var(--text-s); }
+.doc-usage-job { color: var(--text); font-weight: 600; }
+.doc-usage-model { color: var(--secondary); overflow-wrap: anywhere; }
+.doc-usage-figures { grid-column: 2; color: var(--secondary); font-variant-numeric: tabular-nums; }

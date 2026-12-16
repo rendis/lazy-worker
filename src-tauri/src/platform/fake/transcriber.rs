@@ -1,8 +1,8 @@
 use crate::platform::{
-    transcriber::{Heard, Language, Listening, ModelFiles, Transcriber as Intent, Voice},
+    transcriber::{Heard, Language, Listening, ModelFiles, SpeechFiles, Transcriber as Intent, Tuning, Voice},
     Code,
 };
-use std::sync::{Arc, Mutex};
+use std::{sync::{Arc, Mutex}, time::Duration};
 
 type Answer = dyn Fn(&[f32], Language, bool) -> Heard + Send + Sync;
 
@@ -17,6 +17,16 @@ pub struct Transcriber {
     pub prompts: Arc<Mutex<Vec<String>>>,
     /// The length in samples of every audio that was asked to enroll a voice.
     pub enrolled: Arc<Mutex<Vec<usize>>>,
+    /// The speech model of every session that was opened (`whisper` or `cohere`), in order.
+    pub opened: Arc<Mutex<Vec<&'static str>>>,
+    /// The speech model and the length in samples of every chunk, in order: which session heard what.
+    pub heard_by: Arc<Mutex<Vec<(&'static str, usize)>>>,
+    /// The tuning that each session was given, in order.
+    pub tuned: Arc<Mutex<Vec<Tuning>>>,
+    /// How long opening a session takes, as loading a model does.
+    pub open_delay: Arc<Mutex<Duration>>,
+    /// While true, every final reading fails, as a helper that crashed does.
+    pub failing: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for Transcriber {
@@ -27,13 +37,26 @@ impl Default for Transcriber {
 
 impl Transcriber {
     pub fn answering(answer: impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'static) -> Self {
-        Self { answer: Arc::new(answer), heard: Arc::default(), glimpsed: Arc::default(), prompts: Arc::default(), enrolled: Arc::default() }
+        Self { answer: Arc::new(answer), heard: Arc::default(), glimpsed: Arc::default(), prompts: Arc::default(), enrolled: Arc::default(), opened: Arc::default(), heard_by: Arc::default(), tuned: Arc::default(), open_delay: Arc::default(), failing: Arc::default() }
     }
 }
 
 impl Intent for Transcriber {
-    fn open(&self, _: ModelFiles) -> Result<Box<dyn Listening>, Code> {
-        Ok(Box::new(Session { answer: self.answer.clone(), heard: self.heard.clone(), glimpsed: self.glimpsed.clone(), prompts: self.prompts.clone(), enrolled: self.enrolled.clone() }))
+    fn open(&self, files: ModelFiles) -> Result<Box<dyn Listening>, Code> {
+        std::thread::sleep(*self.open_delay.lock().unwrap());
+        let model = if matches!(files.speech, SpeechFiles::Whisper(_)) { "whisper" } else { "cohere" };
+        self.opened.lock().unwrap().push(model);
+        Ok(Box::new(Session {
+            answer: self.answer.clone(),
+            heard: self.heard.clone(),
+            glimpsed: self.glimpsed.clone(),
+            prompts: self.prompts.clone(),
+            enrolled: self.enrolled.clone(),
+            model,
+            heard_by: self.heard_by.clone(),
+            tuned: self.tuned.clone(),
+            failing: self.failing.clone(),
+        }))
     }
 }
 
@@ -43,12 +66,20 @@ struct Session {
     glimpsed: Arc<Mutex<Vec<usize>>>,
     prompts: Arc<Mutex<Vec<String>>>,
     enrolled: Arc<Mutex<Vec<usize>>>,
+    model: &'static str,
+    heard_by: Arc<Mutex<Vec<(&'static str, usize)>>>,
+    tuned: Arc<Mutex<Vec<Tuning>>>,
+    failing: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Listening for Session {
     fn hear(&mut self, samples: &[f32], language: Language, voices: bool, prompt: &str) -> Result<Heard, Code> {
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("meetingsTranscribeFailed");
+        }
         self.prompts.lock().unwrap().push(prompt.to_owned());
         self.heard.lock().unwrap().push((samples.len(), language, voices));
+        self.heard_by.lock().unwrap().push((self.model, samples.len()));
         Ok((self.answer)(samples, language, voices))
     }
 
@@ -60,6 +91,10 @@ impl Listening for Session {
         let heard = (self.answer)(samples, language, false);
         let words = heard.phrases.iter().map(|phrase| phrase.text.as_str()).collect::<Vec<_>>().join(" ");
         Ok(if words.is_empty() { words } else { format!("{words}…") })
+    }
+
+    fn tune(&mut self, tuning: Tuning) {
+        self.tuned.lock().unwrap().push(tuning);
     }
 
     /// The first voice that the answer function finds in the audio, as the measure of the person who enrolls.

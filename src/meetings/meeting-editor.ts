@@ -1,28 +1,49 @@
 /**
  * The summary of a past meeting as rich text. Tiptap (ProseMirror) edits it, with the extensions of its StarterKit that a
- * summary needs (paragraphs, bullet lists, bold, italic, links, undo) and one of our own: the source marker, a small
- * inline node that holds the ids of the lines of the transcript that an item comes from.
+ * summary needs (paragraphs, headings, bullet lists, bold, italic, links, undo) and three of our own: the source circle,
+ * a small inline node that holds the ids of the lines of the transcript that a sentence comes from; the mention, an inline
+ * node that holds a voice of the meeting and shows its live name as a chip; and the marks that the redesign adds to the
+ * nodes that exist (the time range of a topic, the kind of a point).
  *
- * The summary has three sections that the person edits: Decisiones, Preguntas abiertas and Puntos clave. Each is one
- * editor under its own heading, so the pending items (a structured list, `meeting-tasks.ts`) sit between them as in the
- * mockup. The vault keeps all three as one Tiptap document: a heading, then the blocks of the section, three times in
- * a fixed order. `assemble` and `disassemble` convert between that document and the editors, and `fromSummary` makes
- * the first document from the summary that the model wrote. The text of a meeting is only ever set as text nodes here.
+ * There are two layouts, and the vault keeps each as one Tiptap document. Layout 2 (summary version 2) is the overview
+ * under "Lo importante", then each topic as a third-level heading with its points as a list. Layout 1 (before the redesign)
+ * is a heading and the blocks of a section, three times in a fixed order, because the last stable release reads that: a
+ * section that is empty is left out of the editor and written again when the document is saved. A document of layout 2
+ * says so (`version`), and the text of a meeting is only ever set as text nodes here.
  *
- * Source: https://tiptap.dev/docs/editor/getting-started/install/vanilla-javascript (Editor, StarterKit) and
- * https://tiptap.dev/docs/editor/extensions/custom-extensions (a custom inline atom node).
+ * Source: https://tiptap.dev/docs/editor/getting-started/install/vanilla-javascript (Editor, StarterKit),
+ * https://tiptap.dev/docs/editor/extensions/custom-extensions (a custom inline atom node, `addNodeView`, and
+ * `addGlobalAttributes` to add an attribute to a node that exists).
  */
 import { Editor, Extension, mergeAttributes, Node, type JSONContent } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
-import type { LiveItem, LiveSummary } from "./meeting-live";
+import { drawIcons, h } from "../ui/dom";
+import type { LiveItem, LivePoint, LiveSummary, PointKind } from "../bridge/meeting-types";
+import { splitSpeakers, tokenOf } from "./speaker-tokens";
+import { heading, SECTIONS, type Layout, type Titles } from "./summary-doc";
+import { isVersionTwo } from "./summary-version";
 
-export const SECTIONS = ["decisions", "questions", "keyPoints"] as const;
-export type Section = (typeof SECTIONS)[number];
+export { assemble, disassemble, SECTIONS, type Layout, type Section, type Titles } from "./summary-doc";
 
-/** The marker after an item of the summary. Its ids are lines of the transcript. It has no text of its own. */
-const Source = Node.create({
+
+/** What the editor asks of the page that holds it. */
+export type EditorHooks = {
+  /** The circle after a sentence: its ids are lines of the transcript. */
+  source?(ids: number[], unsourced: boolean): HTMLElement | undefined;
+  /** A person of the meeting as a chip, with the name that voice has now. */
+  chip?(voice: string): HTMLElement;
+  /** The words of a person where a chip cannot show (a plain copy of the selection). */
+  name?(voice: string): string;
+  /** The words of the time range of a topic, from its first line to its last. */
+  range?(startMs: number, endMs: number): string;
+  /** The small mark of a point that is no plain one: a decision, a question, a blocker. */
+  kind?(kind: Exclude<PointKind, "point">): HTMLElement;
+};
+
+/** The marker after a sentence of the summary. Its ids are lines of the transcript. It draws a small circle with their number. */
+const sourceNode = (hooks: EditorHooks) => Node.create({
   name: "source",
   group: "inline",
   inline: true,
@@ -45,44 +66,82 @@ const Source = Node.create({
     const ids = node.attrs.ids as number[];
     return ["sup", mergeAttributes({ class: "source-marker", contenteditable: "false", "aria-hidden": "true" }, HTMLAttributes), ids.length > 0 ? String(ids.length) : "?"];
   },
+  renderText: () => "",
+  addNodeView() {
+    return ({ node }) => ({
+      dom: hooks.source?.(node.attrs.ids as number[], node.attrs.unsourced as boolean) ?? h("span", { class: "source-none", contenteditable: "false" }),
+      // The circle is a button of its own: the editor leaves its events alone and never reads its changes.
+      stopEvent: () => true,
+      ignoreMutation: () => true,
+    });
+  },
 });
 
-/** Renders the evidence underneath each summary item that carries source markers. */
-export type ItemSource = (ids: number[], unsourced: boolean) => HTMLElement | undefined;
+/** A person of the meeting, as a chip. It holds the voice and never the name, so a rename changes it everywhere. */
+const mentionNode = (hooks: EditorHooks) => Node.create({
+  name: "mention",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      voice: {
+        default: "",
+        parseHTML: (element: HTMLElement) => element.getAttribute("data-voice") ?? "",
+        renderHTML: (attributes: { voice: string }) => ({ "data-voice": attributes.voice }),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-mention]" }];
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    return ["span", mergeAttributes({ "data-mention": "" }, HTMLAttributes), hooks.name?.(node.attrs.voice as string) ?? tokenOf(node.attrs.voice as string)];
+  },
+  renderText: ({ node }) => hooks.name?.(node.attrs.voice as string) ?? tokenOf(node.attrs.voice as string),
+  addNodeView() {
+    return ({ node }) => ({
+      dom: hooks.chip?.(node.attrs.voice as string) ?? h("span", {}, tokenOf(node.attrs.voice as string)),
+      stopEvent: () => true,
+      ignoreMutation: () => true,
+    });
+  },
+});
 
-const itemSources = (source: ItemSource) => Extension.create({
-  name: "itemSources",
+/** What the redesign adds to nodes of the StarterKit: the time range of a topic, the section of layout 1, the kind of a point. */
+const redesign = Extension.create({
+  name: "redesign",
+  addGlobalAttributes() {
+    const attribute = <T>(fallback: T) => ({ default: fallback, rendered: false, keepOnSplit: false });
+    return [
+      { types: ["heading"], attributes: { startMs: attribute<number | null>(null), endMs: attribute<number | null>(null), section: attribute<string | null>(null) } },
+      { types: ["listItem"], attributes: { kind: attribute<PointKind>("point") } },
+    ];
+  },
+});
+
+/** The decorations of the redesign: the time range at the end of a topic's title, and the mark at the start of a point of a kind. */
+const marks = (hooks: EditorHooks) => Extension.create({
+  name: "redesignMarks",
   addProseMirrorPlugins() {
     return [new Plugin({
-      key: new PluginKey("itemSources"),
+      key: new PluginKey("redesignMarks"),
       props: {
         decorations: state => {
           const widgets: Decoration[] = [];
-          state.doc.descendants((node, pos, parent) => {
-            if (node.type.name !== "listItem" && !(node.type.name === "paragraph" && parent?.type.name !== "listItem")) return;
-            const ids: number[] = [];
-            let unsourced = false;
-            // Each nested bullet carries its own sources. Only inspect the direct text of this item.
-            node.forEach(child => {
-              if (child.type.name === "source") {
-                ids.push(...(child.attrs.ids as number[]));
-                unsourced ||= child.attrs.unsourced;
-              } else if (child.type.name === "paragraph") {
-                child.forEach(mark => {
-                  if (mark.type.name === "source") {
-                    ids.push(...(mark.attrs.ids as number[]));
-                    unsourced ||= mark.attrs.unsourced;
-                  }
-                });
-              }
-            });
-            if (ids.length === 0 && !unsourced) return;
-            const at = pos + node.nodeSize - 1;
-            const key = `source:${ids.join(",")}:${unsourced}`;
-            widgets.push(Decoration.widget(at, () => source(ids, unsourced) ?? document.createElement("span"), {
-              key, side: 1, ignoreSelection: true,
-              stopEvent: event => event.type !== "wheel",
-            }));
+          state.doc.descendants((node, pos) => {
+            if (node.type.name === "heading" && typeof node.attrs.startMs === "number" && typeof node.attrs.endMs === "number" && hooks.range) {
+              const words = hooks.range(node.attrs.startMs as number, node.attrs.endMs as number);
+              widgets.push(Decoration.widget(pos + node.nodeSize - 1, () => h("span", { class: "topic-range", contenteditable: "false" }, words), { key: `range:${words}`, side: 1, ignoreSelection: true }));
+            } else if (node.type.name === "listItem" && node.attrs.kind !== "point" && hooks.kind) {
+              const kind = node.attrs.kind as Exclude<PointKind, "point">;
+              widgets.push(Decoration.widget(pos + 2, () => {
+                const mark = hooks.kind!(kind);
+                queueMicrotask(drawIcons);
+                return mark;
+              }, { key: `kind:${kind}`, side: -1, ignoreSelection: true }));
+            }
           });
           return DecorationSet.create(state.doc, widgets);
         },
@@ -91,30 +150,29 @@ const itemSources = (source: ItemSource) => Extension.create({
   },
 });
 
-export type SectionEditor = {
+export type SummaryEditor = {
   editor: Editor;
   blocks(): JSONContent[];
   destroy(): void;
 };
 
 /**
- * One editor for one section, in `host`. `onEdit` runs for each change that the person makes, never for the first
+ * One editor for the whole summary, in `host`. `onEdit` runs for each change that the person makes, never for the first
  * content. With `editable` false (a window that reads another device's meeting) nobody can type.
  */
-export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable: boolean, label: string, onEdit: () => void, source?: ItemSource): SectionEditor {
+export function summaryEditor(host: HTMLElement, blocks: JSONContent[], editable: boolean, label: string, onEdit: () => void, hooks: EditorHooks = {}): SummaryEditor {
   const editor = new Editor({
     element: host,
     editable,
     extensions: [
-      // Only what a summary needs. A pasted picture, a heading or a table has no place in it.
+      // Only what a summary needs. A pasted picture, a table or a quote has no place in it.
       StarterKit.configure({
-        heading: false, blockquote: false, codeBlock: false, code: false, horizontalRule: false, orderedList: false, strike: false, underline: false,
+        heading: { levels: [2, 3] }, blockquote: false, codeBlock: false, code: false, horizontalRule: false, orderedList: false, strike: false, underline: false,
         link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow", target: null } },
       }),
-      Source,
-      ...(source ? [itemSources(source)] : []),
+      redesign, sourceNode(hooks), mentionNode(hooks), marks(hooks),
     ],
-    content: { type: "doc", content: blocks.length > 0 ? blocks : [emptyList()] },
+    content: { type: "doc", content: blocks.length > 0 ? blocks : [{ type: "paragraph" }] },
     editorProps: { attributes: { class: "doc-prose", "aria-label": label, role: "textbox", "aria-multiline": "true", spellcheck: "true" } },
     // The page styles the editor itself (`meeting-document.css`), and the policy of the app lets no code add a style.
     injectCSS: false,
@@ -125,41 +183,48 @@ export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable
   return { editor, blocks: () => (editor.getJSON().content ?? []) as JSONContent[], destroy: () => editor.destroy() };
 }
 
-const emptyList = (): JSONContent => ({ type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph" }] }] });
+// --- Content ----------------------------------------------------------------------------------------------------------
 
-/** One item of the model's summary as a list item: its text, then the marker of its sources. */
-function listItem(item: LiveItem): JSONContent {
-  const content: JSONContent[] = [{ type: "text", text: item.text }];
-  if (item.sources.length > 0 || item.unsourced) content.push({ type: "source", attrs: { ids: item.sources, unsourced: item.sources.length === 0 } });
-  return { type: "listItem", content: [{ type: "paragraph", content }] };
+/** What a text becomes in the editor: its words, and a mention for each person in it. */
+export type Mentions = { legacy: boolean; names?: ReadonlyMap<string, string> };
+
+/** The inline nodes of a text: text nodes and mentions. An empty text has none. */
+export function inlineOf(text: string, mentions: Mentions): JSONContent[] {
+  return splitSpeakers(text, { legacy: mentions.legacy, names: mentions.names }).map((part): JSONContent => (part.kind === "text" ? { type: "text", text: part.text } : { type: "mention", attrs: { voice: part.voice } }));
 }
 
-/** The blocks of a section, made from the summary that the model wrote. An empty section keeps one empty item to type into. */
-export function fromSummary(summary: LiveSummary | null, section: Section): JSONContent[] {
-  const items = summary?.[section] ?? [];
-  return items.length > 0 ? [{ type: "bulletList", content: items.map(listItem) }] : [emptyList()];
+const sourceOf = (item: { sources: number[]; unsourced: boolean }): JSONContent[] =>
+  item.sources.length > 0 || item.unsourced ? [{ type: "source", attrs: { ids: item.sources, unsourced: item.sources.length === 0 } }] : [];
+
+/** One sentence of the model's summary as a list item: its text, then the circle of its sources. */
+function listItem(item: LiveItem | LivePoint, mentions: Mentions): JSONContent {
+  const kind = "kind" in item ? item.kind : "point";
+  return { type: "listItem", attrs: { kind }, content: [{ type: "paragraph", content: [...inlineOf(item.text, mentions), ...sourceOf(item)] }] };
 }
 
-const heading = (text: string): JSONContent => ({ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text }] });
 
-/** The three sections as the one document that the vault keeps. `titles` are the headings in the language of the moment. */
-export function assemble(sections: Record<Section, JSONContent[]>, titles: Record<Section, string>): string {
-  return JSON.stringify({ type: "doc", content: SECTIONS.flatMap(section => [heading(titles[section]), ...sections[section]]) });
-}
-
-/** The blocks of each section of a saved document, found by the order of its headings. A damaged document gives empty sections. */
-export function disassemble(saved: string): Record<Section, JSONContent[]> {
-  const sections: Record<Section, JSONContent[]> = { decisions: [], questions: [], keyPoints: [] };
-  let at = -1;
-  try {
-    const doc = JSON.parse(saved) as JSONContent;
-    for (const node of doc.content ?? []) {
-      if (node.type === "heading") at += 1;
-      else if (at >= 0 && at < SECTIONS.length) sections[SECTIONS[at]].push(node);
+/**
+ * The blocks of the summary that the model wrote, and the layout they are in. Parts with nothing in them are not there:
+ * no heading over an empty list. `names` are the names of the voices, for the old text that has names in place of tokens.
+ */
+export function fromSummary(summary: LiveSummary | null, titles: Titles, names: ReadonlyMap<string, string>): { layout: Layout; blocks: JSONContent[] } {
+  if (isVersionTwo(summary)) {
+    const mentions: Mentions = { legacy: false };
+    const blocks: JSONContent[] = [];
+    if (summary!.overview) blocks.push(heading(2, titles.overview), { type: "paragraph", content: inlineOf(summary!.overview, mentions) });
+    for (const topic of summary!.topics ?? []) {
+      if (topic.points.length === 0) continue;
+      blocks.push(
+        heading(3, topic.title.trim() || titles.topic, { startMs: topic.startMs, endMs: topic.endMs }),
+        { type: "bulletList", content: topic.points.map(point => listItem(point, mentions)) },
+      );
     }
-  } catch {
-    // The document stays in the vault as it is; the sections only show empty.
+    return { layout: 2, blocks };
   }
-  for (const section of SECTIONS) if (sections[section].length === 0) sections[section] = [emptyList()];
-  return sections;
+  const mentions: Mentions = { legacy: true, names };
+  const blocks = SECTIONS.flatMap((section): JSONContent[] => {
+    const items = summary?.[section] ?? [];
+    return items.length > 0 ? [heading(2, titles.sections[section], { section }), { type: "bulletList", content: items.map(item => listItem(item, mentions)) }] : [];
+  });
+  return { layout: 1, blocks };
 }

@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Language } from "../../i18n/messages";
 import type {
+  MeetingOrganization, MeetingOrganizeOp, MeetingEstimate, MeetingProposal, MeetingReorganizeStep,
   MeetingChange, MeetingDocument, MeetingEngine, MeetingFilter, MeetingFolder, MeetingLibrary, MeetingModel,
   MeetingModelKind, MeetingPlan, MeetingPlanFlow, MeetingRole, MeetingsPlans, MeetingsSettings, MeetingsState,
   MeetingVoice, MeetingVoices, SearchAnswer, VoiceInput, VoiceReading,
@@ -13,6 +14,11 @@ import { native } from "../preview/base";
 import { call } from "./call";
 
 export type MeetingSpeakerTarget = { kind: "self" } | { kind: "known"; id: string };
+
+async function reorganize(step: MeetingReorganizeStep): Promise<MeetingEstimate | MeetingProposal | null> {
+  if (native) return call("reorganizeMeetings", { step });
+  return preview.meetings.reorganizeMeetings(step);
+}
 
 export const meetingsBridge = {
   /** Calls `open` when the floating window of a recording asks the panel to open its meeting. */
@@ -27,10 +33,51 @@ export const meetingsBridge = {
     if (native) return call("saveMeetingsSettings", { settings });
     return preview.meetings.saveMeetingsSettings(settings);
   },
-  async previewMeetingWindow(language: Language, mode: MeetingsSettings["floatingMode"]): Promise<void> {
+  /** Turns the correction of the text during the meeting on or off, without touching the other settings (the floating panel uses it). */
+  async setMeetingLiveFormat(on: boolean): Promise<void> {
+    if (native) return call("setMeetingLiveFormat", { on });
+    return preview.meetings.setMeetingLiveFormat(on);
+  },
+  /** Turns on or off that the app puts a finished meeting in its type, tags and folder by itself (on by default). */
+  async setMeetingAutoOrganize(on: boolean): Promise<void> {
+    if (native) return call("setMeetingAutoOrganize", { on });
+    return preview.meetings.setMeetingAutoOrganize(on);
+  },
+  /** The types and tags that the app knows. */
+  async getMeetingOrganization(): Promise<MeetingOrganization> {
+    if (native) return call("getMeetingOrganization");
+    return preview.meetings.getMeetingOrganization();
+  },
+  /** A change to the types, the tags, or what a classification did (accept, dismiss, undo). Answers the key of a type that it made. */
+  async organizeMeetings(op: MeetingOrganizeOp): Promise<{ key?: string | null }> {
+    if (native) return call("organizeMeetings", { op });
+    return preview.meetings.organizeMeetings(op);
+  },
+  /** What a reorganization would cost, before anything is sent. */
+  async estimateReorganization(criteria: string): Promise<MeetingEstimate> {
+    return (await reorganize({ step: "estimate", criteria })) as MeetingEstimate;
+  },
+  /** The proposal of the engine: the folders as they would be, where each meeting goes, tag merges, and types. Nothing changes yet. */
+  async proposeReorganization(criteria: string): Promise<MeetingProposal> {
+    return (await reorganize({ step: "propose", criteria })) as MeetingProposal;
+  },
+  /** Applies a proposal as one step. */
+  async applyReorganization(proposal: MeetingProposal): Promise<void> {
+    await reorganize({ step: "apply", proposal });
+  },
+  /** Takes back the last reorganization. */
+  async undoReorganization(): Promise<void> {
+    await reorganize({ step: "undo" });
+  },
+  /** Changes the speech model of the recording that runs (it does not change the saved setting). Audio goes on while the model loads. */
+  async setMeetingSpeechModel(engine: "whisper" | "cohereNano"): Promise<void> {
+    if (native) return call("setMeetingSpeechModel", { engine });
+    return preview.meetings.setMeetingSpeechModel(engine);
+  },
+  async previewMeetingWindow(language: Language): Promise<void> {
     if (native) return call("previewMeetingWindow");
-    const params = new URLSearchParams({ demo: "1", lang: language, mode, theme: document.documentElement.dataset.theme ?? "light" });
-    window.open(`floating.html?${params}`, "_blank", `noopener,popup,width=${mode === "both" ? 660 : 400},height=420`);
+    const params = new URLSearchParams({ demo: "1", lang: language, theme: document.documentElement.dataset.theme ?? "light" });
+    window.open(`floating.html?${params}`, "_blank", `noopener,popup,width=660,height=420`);
   },
   async getMeetingsState(): Promise<MeetingsState> {
     if (native) return call("getMeetingsState");
@@ -141,10 +188,20 @@ export const meetingsBridge = {
     if (native) return call("updateMeetingSummary", { id });
     return preview.meetings.updateMeetingSummary();
   },
-  /** Writes the summary of a past meeting again with the engine, model and effort chosen for this one pass (Local-only). */
-  async regenerateMeetingSummary(id: string, options: { engine?: MeetingEngine; model?: string; effort?: "low" | "medium" | "high" }): Promise<void> {
+  /**
+   * Writes the summary of a past meeting again (Local-only). With only `id` it uses the saved Resumen profile: that is the
+   * whole call for a "Regenerate" that does not ask anything. `engine`, `model` and `effort` are for the one pass that the person
+   * chose in the picker (after a failure, or "Regenerate with another model"). A meeting that still records is refused
+   * (`meetingsSummaryRecording`).
+   */
+  async regenerateMeetingSummary(id: string, options: { engine?: MeetingEngine; model?: string; effort?: "low" | "medium" | "high" } = {}): Promise<void> {
     if (native) return call("regenerateMeetingSummary", { id, ...options });
     return preview.meetings.regenerateMeetingSummary(id);
+  },
+  /** "Procesar de nuevo": the final summary of a past meeting again with the saved profiles, and what the app does after it (Local-only). */
+  async processMeetingAgain(id: string): Promise<void> {
+    if (native) return call("processMeetingAgain", { id });
+    return preview.meetings.processMeetingAgain(id);
   },
   /** Makes the recovery phrase of the vault (24 words, shown once) and unlocks the vault first if the person has to. */
   async createMeetingRecoveryPhrase(): Promise<string> {

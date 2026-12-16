@@ -141,9 +141,11 @@ impl Handler for Dispatcher {
                 let _ = log.append(&entry("appMirrorUse", "ok", bundle));
                 *shared.lock().unwrap_or_else(|error| error.into_inner()) = Some(bundle.to_owned());
             };
-            mirror::serve(stream, &*system, &find, &started);
+            let exit = mirror::serve(stream, &*system, &find, &started);
             if let Some(bundle) = shared.into_inner().unwrap_or_else(|error| error.into_inner()) {
-                let _ = log.append(&entry("appMirrorUseEnd", "ok", &bundle));
+                // How the program ended goes with the application, so a close always has a reason.
+                let detail = exit.map_or(bundle.clone(), |exit| format!("{bundle} · {exit}"));
+                let _ = log.append(&entry("appMirrorUseEnd", "ok", &detail));
             }
             drop(slot);
             changed();
@@ -532,6 +534,7 @@ impl Service {
             Self(layout.and_then(|layout| Self::open(&layout, home, helper, Dispatcher(app.clone()), processes)));
         if let Ok(running) = &service.0 {
             let system = app.state::<crate::platform::System>();
+            system.app_mirror.keep_log(config_dir.join("remote").join("mirror.log"));
             let wanted = app
                 .try_state::<crate::Controller>()
                 .and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().smooth_mirror))
@@ -1578,7 +1581,7 @@ impl Service {
         }
         let _opening = running.mirrors.opening(id, bundle_id)?;
         // The name is read before the stream opens, so the device never waits for the request line meanwhile.
-        let title = format!("{} — {}", self.application_name(&device, bundle_id), device.name);
+        let title = format!("{} - {}", self.application_name(&device, bundle_id), device.name);
         let streams = running.device_streams.clone().ok_or("remoteUnavailable")?;
         let stream = streams.open_service(id, &super::stream::Service::UseApplication)?;
         let mirror::Connected { live, splice } = mirror::connect(stream, id, bundle_id, &title, waiting, &*viewer)?;
@@ -1587,7 +1590,8 @@ impl Service {
         let entry = |request: &str, outcome: &str| Entry::new(Some(id), Some(&device.name), request, outcome).with_detail(bundle_id);
         let _ = running.log.append(&entry("appMirrorStart", "ok"));
         changed();
-        let (log, ended, mirrors, shown) = (running.log.clone(), entry("appMirrorEnd", "ok"), running.mirrors.clone(), live.clone());
+        let (log, mirrors, shown) = (running.log.clone(), running.mirrors.clone(), live.clone());
+        let (name, ends, peer, bundle) = (device.name.clone(), splice.ends.clone(), id.to_owned(), bundle_id.to_owned());
         let smooth = running.smooth.get().cloned();
         let spawned = std::thread::Builder::new().name("app-mirror".into()).spawn(move || {
             mirror::run(splice);
@@ -1595,7 +1599,8 @@ impl Service {
             if let Some(smooth) = smooth {
                 smooth.recompute();
             }
-            let _ = log.append(&ended);
+            let detail = ends.exit().map_or(bundle.clone(), |exit| format!("{bundle} · {exit}"));
+            let _ = log.append(&Entry::new(Some(&peer), Some(&name), "appMirrorEnd", "ok").with_detail(&detail));
             changed();
         });
         if spawned.is_err() {

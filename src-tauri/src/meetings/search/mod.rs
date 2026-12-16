@@ -177,6 +177,10 @@ impl Search {
             let mut fresh: HashMap<usize, Vector> = HashMap::new();
             let missing = doc.missing();
             for places in missing.chunks(MAX_EMBED_TEXTS) {
+                // The meeting let its transcript go meanwhile: what is in flight is dropped, and nothing more is embedded.
+                if self.vault.stand(&doc.item.id).epoch != doc.epoch {
+                    break;
+                }
                 let prompts: Vec<String> = places.iter().map(|place| clip(doc.prompt(*place))).collect();
                 let vectors = self.with_session(|embedding| embedding.embed(&prompts))?;
                 if vectors.len() != places.len() {
@@ -187,12 +191,32 @@ impl Search {
                 }
             }
             let record: Vec<Vector> = (0..doc.passages.len()).filter_map(|place| doc.vectors[place].clone().or_else(|| fresh.remove(&place))).collect();
-            // A meeting deleted or locked since is no loss: the next pass has the new state.
-            if self.vault.put_embeddings(&doc.item.id, &record).is_ok() {
+            // A meeting deleted, locked or kept as its summary since is no loss: the next pass has the new state, and the
+            // vault refuses vectors read before the transcript went (`put_embeddings`).
+            if self.vault.put_embeddings(&doc.item.id, doc.epoch, &record).is_ok() {
                 written += 1;
             }
         }
         Ok(written)
+    }
+
+    /// How alike a text is to each of some names, by meaning (cosine, -1 to 1): what decides whether two tags are one subject.
+    /// Fails when the model of meaning is not on this device; nothing is kept.
+    pub fn similarity(&self, text: &str, names: &[String]) -> Result<Vec<f32>, Code> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self.store.embedding_ready() {
+            return Err(FAILED);
+        }
+        let prompts: Vec<String> = std::iter::once(text).chain(names.iter().map(String::as_str)).map(|name| clip(&corpus::document_prompt("", name))).collect();
+        let mut vectors = Vec::with_capacity(prompts.len());
+        for chunk in prompts.chunks(MAX_EMBED_TEXTS) {
+            vectors.extend(self.with_session(|embedding| embedding.embed(chunk))?);
+        }
+        let (first, rest) = vectors.split_first().ok_or(FAILED)?;
+        let norm = |vector: &[f32]| vector.iter().map(|value| value * value).sum::<f32>().sqrt().max(1e-9);
+        Ok(rest.iter().map(|vector| first.iter().zip(vector).map(|(a, b)| a * b).sum::<f32>() / (norm(first) * norm(vector))).collect())
     }
 
     /// The meetings that match `query` and `filter`, by words and, when the model is on this device, by meaning.

@@ -32,7 +32,7 @@ fn fixture() -> Fixture {
 }
 
 fn segment(id: u64, start_ms: u64, voice: &str) -> Segment {
-    Segment { id, start_ms, end_ms: start_ms + 3_000, speaker: Some(voice.into()), text: format!("phrase {id}") }
+    Segment { id, start_ms, end_ms: start_ms + 3_000, speaker: Some(voice.into()), text: format!("phrase {id}"), tentative: false, model: None }
 }
 
 /// A meeting where `v1` and `v2` talk in turns, three phrases each.
@@ -136,6 +136,29 @@ fn two_voices_given_the_same_name_become_one_voice() {
     assert_eq!(f.naming.alias(&id, "v1"), "v1");
     assert_eq!(f.naming.alias(&id, "v3"), "v3");
     assert_eq!((meeting.item.unnamed, meeting.item.people.len()), (0, 1));
+}
+
+#[test]
+fn a_merge_after_the_end_pass_moves_only_the_speaker_of_the_lines_that_stand() {
+    let f = fixture();
+    let id = meeting(&f);
+    f.naming.name(&id, "v1", "Laura Méndez").unwrap();
+    // v2 had a name of its own (a confirmed voice) when the person says it is Laura too.
+    f.naming.name(&id, "v2", "Pedro").unwrap();
+    // The end pass rewrote line 2 and dropped line 6 (into line 5).
+    let since = f.vault.transcript_epoch(&id);
+    f.vault
+        .replace_transcript(&id, since, |current, _| {
+            let mut lines: Vec<Segment> = current.iter().filter(|line| line.id != 6).cloned().collect();
+            lines[1].text = "phrase 2 heard again".into();
+            Some(crate::meetings::vault::Transcript { segments: lines, moved: std::collections::BTreeMap::from([(6, 5)]) })
+        })
+        .unwrap();
+    f.naming.name(&id, "v2", "laura mendez").unwrap();
+    let meeting = f.vault.read(&id).unwrap();
+    assert_eq!(meeting.segments.iter().map(|line| line.id).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5], "a dropped line never comes back");
+    assert!(meeting.segments.iter().all(|line| line.speaker.as_deref() == Some("v1")), "{:?}", meeting.segments);
+    assert_eq!(meeting.segments[1].text, "phrase 2 heard again", "only the speaker changed");
 }
 
 #[test]

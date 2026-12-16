@@ -75,12 +75,15 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
             Ok(Value::Null)
         }
         Plan::Preview => match parsed {
-            Request::SetMeetingWindow { mode, size } => json(meetings::floating::set_layout(app, meetings::floating::PREVIEW, mode, size)),
+            Request::SetMeetingWindow { size, menu } => json(meetings::floating::set_layout(app, meetings::floating::PREVIEW, size, menu)),
             Request::EditFloatingNotes { editing } => meetings::floating::edit_notes(app, meetings::floating::PREVIEW, editing).await.map(|()| Value::Null),
             Request::SetFloatingOpacity { opacity } => meetings::floating::set_opacity(app, meetings::floating::PREVIEW, opacity).await.map(|()| Value::Null),
             Request::HideMeetingWindow => meetings::floating::close_preview(app).map(|()| Value::Null),
             _ => Err("notPermitted"),
         },
+        Plan::Here if route == Route::Floating && origin::floating_meeting(&parsed).is_some_and(|id| !meetings::floating::shows(app, id)) => {
+            Err("notPermitted")
+        }
         Plan::Here => handle(app, Origin::Local, parsed).await,
         Plan::Forward(id) => forward(app, &id, request, parsed.may_wait_for_person()).await,
         Plan::Refuse => Err("notPermitted"),
@@ -470,6 +473,7 @@ async fn run(
             | Request::RefreshMeetingPlanUsage
             | Request::RecoverMeetings { .. }
             | Request::RegenerateMeetingSummary { .. }
+            | Request::ProcessMeetingAgain { .. }
             | Request::RejectMeetingName { .. }
             | Request::RenameMeetingVoice { .. }
             | Request::SaveMeetingFolders { .. }
@@ -477,6 +481,12 @@ async fn run(
             | Request::SaveMeetingsSettings { .. }
             | Request::SearchMeetings { .. }
             | Request::SetMeetingEngine { .. }
+            | Request::SetMeetingLiveFormat { .. }
+            | Request::SetMeetingAutoOrganize { .. }
+            | Request::OrganizeMeetings { .. }
+            | Request::ReorganizeMeetings { .. }
+            | Request::GetMeetingOrganization
+            | Request::SetMeetingSpeechModel { .. }
             | Request::SetMeetingWindow { .. }
             | Request::EditFloatingNotes { .. }
             | Request::SetFloatingOpacity { .. }

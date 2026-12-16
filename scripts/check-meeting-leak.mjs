@@ -49,7 +49,7 @@ const STORAGE_USES = {
   "meetings/meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
   "meetings/meeting-view.ts": 2, // whether the name hint was seen ("1")
   "meetings/meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
-  "meetings/meetings.ts": 2, // whether Advanced of Summaries is open (a fold id and a flag)
+  "home/home.ts": 2, // whether a meeting was ever recorded, for the first steps (a flag, "recorded")
 };
 const STORAGE_API = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.(open|match))\b/g;
 
@@ -125,19 +125,32 @@ async function drive(browserType, base, profile, marker, { control }) {
   await page.hover(".float-bar");
   await page.locator('.float-actions [data-tip-key="livePause"]').first().click();
   await page.locator('.float-actions [data-tip-key="liveResume"]').click();
-  await page.getByRole("button", { name: "Ajustes de lectura" }).click();
-  await page.getByRole("button", { name: "Aumentar texto" }).click();
-  await page.getByText("110%", { exact: true }).waitFor();
-  const slider = page.getByRole("slider", { name: "Transparencia" });
-  await slider.press("ArrowRight");
-  await page.getByText("5%", { exact: true }).waitFor();
+  // The one menu (⋯) holds the size, the transparency and the text size.
+  const more = page.locator(".float-actions .float-more");
+  const menu = page.locator(".float-menu");
+  const openMenu = async () => {
+    if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+    await menu.waitFor({ state: "visible" });
+  };
+  const closeMenu = async () => {
+    if ((await more.getAttribute("aria-expanded")) === "true") await more.click();
+    await page.locator(".float-menu:not([data-open])").waitFor({ state: "attached" });
+  };
+  await openMenu();
+  await menu.getByRole("button", { name: "Grande", exact: true }).click();
+  await menu.locator('[data-text="large"][aria-pressed="true"]').waitFor();
+  const slider = menu.getByRole("slider", { name: "Transparencia" });
   await slider.press("Home");
-  await page.getByRole("button", { name: "Restablecer tamaño del texto" }).click();
-  await page.getByRole("button", { name: "Ajustes de lectura" }).click();
+  await menu.getByText("20 %", { exact: true }).waitFor();
+  await slider.press("End");
+  await menu.getByText("100 %", { exact: true }).waitFor();
+  await menu.getByRole("button", { name: "Medio", exact: true }).click();
+  await menu.locator('[data-text="medium"][aria-pressed="true"]').waitFor();
+  await closeMenu();
+  // "Texto | Notas": write the marker in the notes, mark it, and come back to the text.
   let edited = false;
-  for (const pane of ["summary", "notes", "text", "notes", "text"]) {
-    await page.locator(`#float-tab-${pane}`).click();
-    await page.locator(`#float-pane-${pane}`).waitFor({ state: "visible" });
+  for (const pane of ["notes", "text", "notes", "text"]) {
+    await page.locator(`.float-pane-segments [data-pane="${pane}"]`).click();
     if (pane === "notes") {
       const field = page.getByRole("textbox", { name: "Notas" });
       await field.waitFor();
@@ -151,17 +164,21 @@ async function drive(browserType, base, profile, marker, { control }) {
         await field.locator("mark", { hasText: marker }).waitFor();
         edited = true;
       }
+    } else {
+      await page.locator("#float-pane-text").waitFor({ state: "visible" });
     }
   }
-  await page.locator('[data-tip-key="floatSideBySide"]').click();
   await page.locator("#float-pane-summary").waitFor({ state: "visible" });
-  // The narrowest native shapes must still let the person pause, stop, and get back to the expanded view.
-  for (const [size, width, height] of [["compact", 280, 220], ["expanded", 660, 420], ["compact", 280, 220], ["minimal", 150, 40], ["expanded", 660, 420]]) {
-    await page.locator(`.float-actions [data-next="${size}"]`).click();
+  // The narrowest native shapes must still let the person pause, stop, open the menu, and get back to the expanded view.
+
+  for (const [size, width, height] of [["compact", 280, 220], ["expanded", 660, 420], ["compact", 280, 220], ["minimal", 200, 46], ["expanded", 660, 420]]) {
+    await page.setViewportSize({ width: Math.max(width, 660), height: Math.max(height, 420) });
+    await openMenu();
+    await menu.locator(`[data-view="${size}"]`).click();
+    await closeMenu();
     await page.locator(`.float[data-size="${size}"] .float-body:not([data-swapping])`).waitFor({ state: "attached" });
     await page.setViewportSize({ width, height });
-    const resize = size === "expanded" ? ["liveSizeCompact"] : size === "compact" ? ["floatExpand", "floatMinimize"] : ["floatExpand"];
-    for (const control of ["livePause", "liveStopTip", ...resize]) {
+    for (const control of ["livePause", "liveStopTip", "floatMenu"]) {
       const button = page.locator(`.float-actions [data-tip-key^="${control}"]`);
       const rect = await button.boundingBox();
       if (!rect || rect.x < 0 || rect.y < 0 || rect.x + rect.width > width || rect.y + rect.height > height) {

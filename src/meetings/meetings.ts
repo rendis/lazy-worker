@@ -19,7 +19,7 @@ import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight } from "../ui/motion";
 import { tabset } from "../ui/tabs";
-import { actionButton, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
+import { actionButton, confirmInline, setOpening, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -150,13 +150,13 @@ export function mountMeetings(host: Host) {
   }
 
   /** A choice from a list, as the Group by select of Tools draws it. */
-  function select<T extends string>(label: HTMLElement, options: readonly (readonly [T, Message])[], read: () => T, write: (value: T) => void) {
+  function select<T extends string>(label: HTMLElement, options: readonly (readonly [T, Message])[], read: () => T, write: (value: T) => void, locked: () => boolean = () => false) {
     const control = h("select", { "aria-labelledby": label.id },
       ...options.map(([value, key]) => bind(h("option", { value }), key)));
     control.addEventListener("change", () => write(control.value as T));
     renders.push(() => {
       if (control.value !== read() && document.activeElement !== control) control.value = read();
-      control.disabled = !enabled;
+      control.disabled = !enabled || locked();
     });
     return h("span", { class: "group-by-control" }, control, icon("chevron-down"));
   }
@@ -185,6 +185,7 @@ export function mountMeetings(host: Host) {
     translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled,
     language: () => host.language(),
     openVault: async from => openVault(from, (await desktop.getMeetingsState()).vault),
+    owner: { value: () => settings.ownerName, save: ownerName => change(current => ({ ...current, ownerName })) },
   });
   const glossary = mountGlossary({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
   renders.push(() => {
@@ -196,11 +197,6 @@ export function mountMeetings(host: Host) {
     start.root.append(choice(start.label, [["ask", "meetingsOnStartAsk", "circle-help"], ["record", "meetingsOnStartRecord", "circle-dot"]] as const,
       () => settings.onStart, onStart => change(current => ({ ...current, onStart }))).root);
 
-    const floating = row("picture-in-picture-2", "meetingsFloating", "meetingsFloatingNote");
-    floating.root.append(choice(floating.label,
-      [["text", "meetingsModeText", "align-left"], ["summary", "meetingsModeSummary", "list-checks"], ["both", "meetingsModeBoth", "columns-2"]] as const,
-      () => settings.floatingMode, floatingMode => change(current => ({ ...current, floatingMode }))).root);
-
     const opening = h("span", { role: "status", class: "visually-hidden" });
     const preview = action("play", "floatTry", async () => {
       if (preview.getAttribute("aria-busy") === "true") return;
@@ -210,7 +206,7 @@ export function mountMeetings(host: Host) {
       try {
         // Open immediately. Keep a fast launch legible for one transition, even if the preview already exists.
         await Promise.all([
-          desktop.previewMeetingWindow(host.language(), settings.floatingMode),
+          desktop.previewMeetingWindow(host.language()),
           new Promise(resolve => window.setTimeout(resolve, durations.move)),
         ]);
       } finally {
@@ -233,7 +229,9 @@ export function mountMeetings(host: Host) {
     const spoken = row("languages", "meetingsSpokenLanguage", "meetingsSpokenLanguageNote");
     spoken.root.append(select(spoken.label, [
       ["auto", "meetingsSpokenAuto"], ["es", "meetingsLanguageEs"], ["en", "meetingsLanguageEn"], ["pair", "meetingsSpokenPair"],
-    ] as const, () => settings.spokenLanguage, spokenLanguage => change(current => ({ ...current, spokenLanguage }))));
+    ] as const, () => settings.spokenLanguage, spokenLanguage => change(current => ({ ...current, spokenLanguage })), () => !!state?.recording));
+    // A recording keeps the language it started with: while one runs, the choice waits for the next.
+    renders.push(() => setText(spoken.note!, t(state?.recording ? "meetingsSpokenLocked" : "meetingsSpokenLanguageNote")));
     // The two languages of "Two languages", named in the language of the interface.
     const pairRow = row("languages", "meetingsSpokenPairRow", undefined);
     pairRow.root.classList.add("meetings-sub-row");
@@ -250,7 +248,7 @@ export function mountMeetings(host: Host) {
         const names = pairNames();
         [...control.options].forEach(option => { option.textContent = names.of(option.value) ?? option.value; });
         if (control.value !== settings.spokenPair[at] && document.activeElement !== control) control.value = settings.spokenPair[at];
-        control.disabled = !enabled;
+        control.disabled = !enabled || !!state?.recording;
       });
       return h("span", { class: "group-by-control" }, control, icon("chevron-down"));
     };
@@ -273,7 +271,7 @@ export function mountMeetings(host: Host) {
     known.root.append(manage);
     // "Tu voz" and the words of the meetings feed the transcript, so they sit with the languages and the voices.
     blocks.voice.push(spoken.root, pairBox, myVoice.root, glossary.root, known.root);
-    blocks.during.push(start.root, floating.root, demo.root, names.root);
+    blocks.during.push(start.root, demo.root, names.root);
     blocks.after.push(language.root);
   }
 
@@ -522,7 +520,10 @@ export function mountMeetings(host: Host) {
         const effort = saved.effort
           ? h("span", { class: "meetings-task-effort" }, effortMark(saved.effort), fill(t("meetingsEffortWord"), { effort: t(efforts.find(([value]) => value === saved.effort)![1]).toLowerCase() }))
           : undefined;
-        now.replaceChildren(h("span", {}, words.filter(Boolean).join(" · ")), ...(effort ? [h("span", { "aria-hidden": "true" }, "·"), effort] : []), ...(why ? [h("span", {}, why)] : []));
+        // Each piece of the line is whole: the engine, the model, its price and the effort wrap as units, never inside.
+        const pieces = [...words.map((word, at) => word && h("span", { class: at === 2 ? "meetings-task-price" : undefined }, word)).filter((piece): piece is HTMLElement => !!piece), ...(effort ? [effort] : [])];
+        pieces.slice(0, -1).forEach(piece => piece.append(h("span", { "aria-hidden": "true" }, " ·")));
+        now.replaceChildren(...pieces, ...(why ? [h("span", {}, why)] : []));
       }
 
       // The suggestion, and whether the profile is already it. A plan with no model saved uses the suggested one.
@@ -549,6 +550,42 @@ export function mountMeetings(host: Host) {
     const root = settingRow({ label, note, class: "meetings-row meetings-sub-row" });
     return { root, label, note };
   }
+
+  // Whether the text is corrected while the meeting runs. Off is the default: one pass at the end. Turning it on explains what it
+  // costs first, in place, and only the answer changes the setting.
+  const liveFormat = subRow("meetingsLiveFormat", "meetingsLiveFormatNote");
+  const liveFormatAsk = confirmInline({
+    question: bind(h("span"), "meetingsLiveFormatAsk"), yes: bind(h("span"), "meetingsLiveFormatTurnOn"), tone: "primary", yesIcon: "type",
+    onYes: () => {
+      liveFormatBox.set(false);
+      change(current => ({ ...current, liveFormat: true }));
+    },
+    onNo: () => liveFormatBox.set(false),
+  });
+  const liveFormatBox = collapse(liveFormatAsk.root);
+  liveFormat.root.append(toggle(liveFormat.label, () => settings.liveFormat, on => {
+    if (!on) {
+      liveFormatBox.set(false);
+      change(current => ({ ...current, liveFormat: false }));
+      return;
+    }
+    // The switch stays off until the person answers.
+    liveFormatBox.set(true);
+    for (const apply of renders) apply();
+  }));
+  const liveFormatNote = () => setText(liveFormat.note!, t(settings.liveFormat ? "meetingsLiveFormatNoteOn" : "meetingsLiveFormatNote"));
+  track(liveFormatNote, false);
+  renders.push(() => {
+    if (settings.liveFormat) liveFormatBox.set(false);
+    liveFormatNote();
+  });
+
+  // Whether a finished meeting gets its type, tags and folder by itself. On is the default; off, they wait as suggestions.
+  const autoOrganize = subRow("meetingsAutoOrganize", "meetingsAutoOrganizeNote");
+  autoOrganize.root.append(toggle(autoOrganize.label, () => settings.autoOrganize, on => change(current => ({ ...current, autoOrganize: on }))));
+  const autoOrganizeNote = () => setText(autoOrganize.note!, t(settings.autoOrganize ? "meetingsAutoOrganizeNoteOn" : "meetingsAutoOrganizeNote"));
+  track(autoOrganizeNote, false);
+  renders.push(autoOrganizeNote);
 
   // How often the running summary updates by itself: off, a preset, or a duration of the person's own. "Actualizar resumen"
   // and the end of the meeting update it either way.
@@ -935,7 +972,7 @@ export function mountMeetings(host: Host) {
   const part = (key: Message, ...children: HTMLElement[]) => h("section", { class: "meetings-block" }, subhead(key), h("div", { class: "meetings-rows" }, ...children));
   const wide = (...children: HTMLElement[]) => h("div", { class: "meetings-block meetings-block-wide" }, ...children);
   const [spokenRow, pairRow, myVoiceRow, glossaryRow, knownRow] = blocks.voice;
-  const [startRow, floatingRow, demoRow, namesRow] = blocks.during;
+  const [startRow, demoRow, namesRow] = blocks.during;
   const [vaultLine, touchRow, relockRow, recoveryRow, ...keptRows] = blocks.privacy;
   const settingsTabs = tabset({
     id: "meetings-settings", label: t("meetingsSettingsTabs"), labelKey: "meetingsSettingsTabs", translate: t, className: "settings-tabs",
@@ -946,10 +983,10 @@ export function mountMeetings(host: Host) {
         part("meetingsGroupVoices", myVoiceRow, knownRow)) },
       { id: "during", title: "meetingsTabDuring", panel: pane(
         part("meetingsGroupStart", startRow, namesRow),
-        part("meetingsGroupFloating", floatingRow, demoRow)) },
+        part("meetingsGroupFloating", demoRow)) },
       { id: "summaries", title: "meetingsTabSummaries", panel: pane(
         part("meetingsSectionEngines", cloud.root, engines),
-        part("meetingsSectionJobs", summaryTask.root, formatTask.root),
+        part("meetingsSectionJobs", formatTask.root, liveFormat.root, liveFormatBox.root, summaryTask.root, autoOrganize.root),
         part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
         part("meetingsSectionModels", limit.root, fallback.root),
         part("meetingsAdvancedConnection", connection)) },
@@ -968,6 +1005,7 @@ export function mountMeetings(host: Host) {
     refreshIcons: host.refreshIcons,
     recordingChanged: () => void api.refresh().catch(() => {}),
     fail: error => host.fail(error),
+    openJobs: from => jobs.open(from, "summary"),
     previewRecording: async () => {
       const recording = (await desktop.getMeetingsState()).recording;
       if (!recording) return null;
@@ -993,6 +1031,8 @@ export function mountMeetings(host: Host) {
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
   let stopInProgress = false;
+  /** The summary or the live text is set to the model of this device, and it is not here yet. */
+  const localMissing = () => !host.remote && !!state && (settings.summary.engine.kind === "local" || settings.format.engine.kind === "local") && state.models.local.status !== "ready";
   const prep = mountPreparation({
     translate: t,
     state: () => state,
@@ -1004,6 +1044,8 @@ export function mountMeetings(host: Host) {
     test: async from => { await myVoice.open(from, "test"); },
     language: () => host.language(),
     fail: host.fail,
+    localMissing,
+    openJobs: from => jobs.open(from, "summary"),
   });
   renders.push(prep.render);
 
@@ -1012,6 +1054,8 @@ export function mountMeetings(host: Host) {
     bind,
     live,
     fail: host.fail,
+    language: () => host.language(),
+    refreshIcons: host.refreshIcons,
     selectedTab: () => tabs.selected(),
     selectTab: id => tabs.select(id),
     focusPage,
@@ -1088,7 +1132,7 @@ export function mountMeetings(host: Host) {
         return { plan, name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0], usage, low: isLow(usage, settings.planLimit) };
       });
     },
-    jobs: () => [summaryTask.said(), formatTask.said()],
+    jobs: () => [formatTask.said(), summaryTask.said()],
     icon: name => icon(name),
     glyph: plan => anyIcon(planGlyph[plan]),
     open: () => api.showSummaries(),
@@ -1257,8 +1301,32 @@ export function mountMeetings(host: Host) {
 
   /** Record was pressed, here, in Inicio or in the menu of the menu bar: it starts, or asks what it cannot know. */
   async function prepare(): Promise<void> {
-    if (host.remote || supported === false || state?.recording) return;
-    await prep.open(record);
+    if (host.remote || supported === false || state?.recording || preparing) return;
+    markPreparing(true);
+    try {
+      await prep.open(record);
+    } finally {
+      markPreparing(false);
+    }
+  }
+
+  /** From the press on Record until the live view shows (or the window asks, or it fails): every Record button says so and waits. */
+  let preparing = false;
+  function markPreparing(on: boolean): void {
+    preparing = on;
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-meetings-record], .lib-record, #home-record button, button#home-record")) {
+      const word = button.querySelector<HTMLElement>(":scope > span:not(.busy-ring)");
+      setOpening(button, on);
+      button.disabled = on || (button === record && (!enabled || supported === false));
+      if (!word) continue;
+      if (on) {
+        word.dataset.before = word.textContent ?? "";
+        word.textContent = t("meetingsPreparing");
+      } else if (word.dataset.before !== undefined) {
+        word.textContent = word.dataset.before;
+        delete word.dataset.before;
+      }
+    }
   }
 
   async function startRecording(source: string, watched: boolean, from: HTMLElement): Promise<void> {
@@ -1275,6 +1343,8 @@ export function mountMeetings(host: Host) {
     try {
       await desktop.startMeetingRecording(source);
       pages.flushNotes();
+      // Recording does not wait for the local model, but the person hears now that the text and summary will.
+      if (localMissing()) host.fail("meetingsLocalNotReady");
     } catch (error) {
       if (error === "meetingSourceUnavailable") await prep.open(record);
       throw error;
@@ -1335,13 +1405,14 @@ export function mountMeetings(host: Host) {
       supported = supports;
       for (const apply of renders) apply();
       greet();
-      record.disabled = !available || supports === false;
+      record.disabled = !available || supports === false || preparing;
       setAttribute(record, "aria-disabled", String(record.disabled));
       if (changed) showSupport();
     },
     /** Sets every word again after a change of language. */
     retranslate(): void {
       retranslate();
+      pages.retranslateOrganize();
       showRecording();
       tabs.retranslate();
       settingsTabs.retranslate();

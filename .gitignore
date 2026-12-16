@@ -3,6 +3,8 @@
 /_site/
 /src-tauri/target/
 /src-tauri/src/platform/macos/transcriber/helper/target/
+/src-tauri/helpers/wire/target/
+/src-tauri/helpers/wire/Cargo.lock
 /src-tauri/binaries/
 /src-tauri/gen/
 .DS_Store

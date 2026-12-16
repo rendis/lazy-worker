@@ -134,6 +134,16 @@ pub enum Role {
     Summary,
 }
 
+impl Role {
+    /// How the use of a meeting names the job.
+    pub fn job(self) -> &'static str {
+        match self {
+            Role::Format => "format",
+            Role::Summary => "summary",
+        }
+    }
+}
+
 /// An engine, and how much it thinks. The model is part of the engine.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -215,12 +225,22 @@ pub enum Retention {
 }
 
 /// The local model that recognizes speech in a meeting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TranscriptionEngine {
     #[default]
     Whisper,
     CohereNano,
+}
+
+impl TranscriptionEngine {
+    /// What a line records of the model that wrote it (`Segment::model`). The webview names it for the person.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Whisper => "whisper-large-v3-turbo",
+            Self::CohereNano => "cohere-nano",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -248,6 +268,9 @@ pub struct Settings {
     /// The two languages of `SpokenLanguage::Pair`.
     #[serde(deserialize_with = "pair_or_default")]
     pub spoken_pair: [String; 2],
+    /// How the person's own name reads in an export ("Tu voz"). `None` writes "Yo" / "Me". On disk it sits at the root of
+    /// the preferences (`preferences::save`), so a version that does not know it still reads the rest.
+    pub owner_name: Option<String>,
     // Inteligencia
     /// The engine of the live formatting.
     pub format: Profile,
@@ -259,6 +282,14 @@ pub struct Settings {
     /// What to do when a plan has little left. On disk it sits at the root of the preferences (`preferences::save`), so a
     /// version that does not know it still reads the rest.
     pub plan_limit: PlanLimit,
+    /// Correct the text while the meeting runs (more calls and credit). Off, the formatting runs once when the meeting ends.
+    /// On disk it sits at the root of the preferences (`preferences::save`), so a version that does not know it still reads
+    /// the rest.
+    pub live_format: bool,
+    /// After a meeting, put its type, tags and folder in place by itself (with Undo). Off, they wait as suggestions. On by
+    /// default. On disk it sits at the root of the preferences (`preferences::save`), so a version that does not know it
+    /// still reads the rest.
+    pub auto_organize: bool,
     // Conexión
     pub output: Output,
     // Privacidad
@@ -285,10 +316,13 @@ impl Default for Settings {
             spoken_language: SpokenLanguage::default(),
             transcription_engine: TranscriptionEngine::default(),
             spoken_pair: default_pair(),
+            owner_name: None,
             format: Profile::default(),
             summary: Profile::default(),
             fallback_local: false,
             plan_limit: PlanLimit::default(),
+            live_format: false,
+            auto_organize: true,
             output: Output::default(),
             hide_on_capture: true,
             require_touch_id: true,
@@ -330,6 +364,17 @@ pub const PLAN_LIMIT_MAX: u8 = 90;
 
 /// The longest id of a server, a model or a device that a setting names.
 const NAME_MAX: usize = 200;
+/// The longest name that the person gives for their own voice, in characters.
+const OWNER_NAME_MAX: usize = 60;
+
+/// The owner's name as this build keeps it: no control characters, trimmed, at most `OWNER_NAME_MAX` characters, and no
+/// name at all when nothing is left.
+pub fn clean_owner_name(name: String) -> Option<String> {
+    let kept: String = name.chars().filter(|c| !c.is_control()).collect();
+    let short: String = kept.trim().chars().take(OWNER_NAME_MAX).collect();
+    let short = short.trim_end();
+    (!short.is_empty()).then(|| short.to_owned())
+}
 
 impl Settings {
     /// Checks what the types cannot: a name is one bounded line. Whether a server, a model or a device exists is
@@ -370,6 +415,11 @@ impl Settings {
         }
         if self.live_summary_seconds != 0 && !(LIVE_SUMMARY_MIN..=LIVE_SUMMARY_MAX).contains(&self.live_summary_seconds) {
             return Err("saveFailed");
+        }
+        if let Some(name) = &self.owner_name {
+            if name.chars().count() > OWNER_NAME_MAX || name.chars().any(char::is_control) {
+                return Err("saveFailed");
+            }
         }
         if let Some(text) = &self.summary_instructions {
             if text.chars().count() > super::summary::prompt::MAX_INSTRUCTIONS || text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {

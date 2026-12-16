@@ -1,0 +1,195 @@
+// The sample device of the types, tags, and reorganization of Meetings. The app never reads this.
+import type {
+  MeetingEstimate, MeetingFolder, MeetingKind, MeetingOrganization, MeetingOrganizeOp, MeetingProposal, MeetingReorganizeStep, MeetingTag,
+} from "../desktop-types";
+import type { PreviewLibrary } from "../meeting-library-sample";
+import { previewQuery } from "./base";
+
+const base = (key: string, en: string, es: string, group?: string): MeetingKind => ({ key, en, es, base: true, ...(group ? { group } : {}) });
+const baseKinds = (): MeetingKind[] => [
+  base("daily", "Daily", "Daily", "rituals"), base("retro", "Retrospective", "Retrospectiva", "rituals"), base("refinement", "Refinement", "Refinamiento", "rituals"),
+  base("planning", "Planning", "Planificación", "rituals"), base("review", "Review / demo", "Review / demo", "rituals"), base("one-to-one", "1:1", "1:1"),
+  base("client", "Client", "Cliente"), base("interview", "Interview", "Entrevista"), base("other", "Other", "Otro"),
+];
+
+let kinds = baseKinds();
+let suggestedKinds: MeetingKind[] = [{ key: "x-security-review", en: "Security review", es: "Revisión de seguridad" }];
+/** Tags that the app made; the others are the person's. */
+const system = new Set(["migración", "precios", "soporte"]);
+let undo: { folders: MeetingFolder[]; meetings: Map<string, { folder: string | null; kind: string | null | undefined; tags: string[] }> } | undefined;
+
+/** `?organization-read-only` shows the registry of a newer release: it reads, and every change is refused. */
+const readOnly = previewQuery.has("organization-read-only");
+
+const slug = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+export function organization(library: PreviewLibrary): MeetingOrganization {
+  const counts = new Map<string, number>();
+  for (const meeting of library.meetings) for (const tag of meeting.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  const tags: MeetingTag[] = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, count]) => ({
+    name, count, origin: system.has(name) ? "system" : "user", aliases: [],
+  }));
+  return { kinds: kinds.map(kind => ({ ...kind })), suggestedKinds: suggestedKinds.map(kind => ({ ...kind })), tags, canUndo: undo !== undefined, readOnly };
+}
+
+export function organize(library: PreviewLibrary, op: MeetingOrganizeOp): { key?: string | null } {
+  if (readOnly) throw "meetingsOrganizationReadOnly";
+  const rewrite = (change: (tags: string[]) => string[]) => {
+    for (const meeting of library.meetings) meeting.tags = [...new Set(change(meeting.tags))];
+  };
+  switch (op.op) {
+    case "addKind": {
+      const name = op.name.trim();
+      if (!name) throw "badRequest";
+      const known = kinds.find(kind => [kind.en, kind.es].some(text => slug(text) === slug(name)));
+      if (known) return { key: known.key };
+      const key = `x-${slug(name)}`;
+      kinds.push({ key, en: name, es: name });
+      return { key };
+    }
+    case "renameKind": {
+      const kind = kinds.find(known => known.key === op.key);
+      if (!kind) throw "meetingNotFound";
+      if (op.language === "es") kind.es = op.name.trim();
+      else kind.en = op.name.trim();
+      return { key: kind.key };
+    }
+    case "removeKind":
+      kinds = kinds.filter(kind => kind.key !== op.key);
+      for (const meeting of library.meetings) if (meeting.kind === op.key) meeting.kind = null;
+      for (const folder of library.folders) if (folder.types?.includes(op.key)) folder.types = folder.types.filter(type => type !== op.key);
+      return {};
+    case "acceptKind": {
+      const found = suggestedKinds.find(kind => kind.key === op.key);
+      if (!found) throw "meetingNotFound";
+      suggestedKinds = suggestedKinds.filter(kind => kind !== found);
+      kinds.splice(kinds.length - 1, 0, found);
+      return { key: found.key };
+    }
+    case "dismissKind":
+      suggestedKinds = suggestedKinds.filter(kind => kind.key !== op.key);
+      return {};
+    case "renameTag":
+      rewrite(tags => tags.map(tag => (tag === op.from ? op.to.trim() : tag)));
+      system.delete(op.from);
+      return {};
+    case "mergeTags":
+      rewrite(tags => tags.map(tag => (tag === op.from ? op.into : tag)));
+      return {};
+    case "removeTag":
+      rewrite(tags => tags.filter(tag => tag !== op.name));
+      return {};
+    case "accept": {
+      const meeting = library.meetings.find(known => known.id === op.id);
+      const suggested = meeting?.suggested;
+      if (!meeting || !suggested) throw "meetingNotFound";
+      const done = { at: Math.floor(Date.now() / 1000), kind: null as string | null, tags: [] as string[], folder: null as string | null, created: [] as string[] };
+      if ((op.part === "kind" || op.part === "all") && suggested.kind) {
+        meeting.kind = suggested.kind;
+        done.kind = suggested.kind;
+        suggested.kind = null;
+      }
+      if (op.part === "tags" || op.part === "all") {
+        meeting.tags = [...new Set([...meeting.tags, ...suggested.tags])];
+        done.tags = suggested.tags;
+        suggested.tags = [];
+      }
+      if ((op.part === "folder" || op.part === "all") && suggested.folder) {
+        const pick = suggested.folder;
+        let id = pick.id;
+        if (!id) {
+          let parent: string | null = null;
+          for (const name of pick.path) {
+            let folder = library.folders.find(known => known.name === name && known.parent === parent);
+            if (!folder) {
+              folder = { id: `f-${slug(name)}`, name, parent, auto: true, ...(name === pick.path[pick.path.length - 1] && pick.kind ? { types: [pick.kind] } : {}) };
+              library.folders.push(folder);
+              done.created.push(folder.id);
+            }
+            parent = folder.id;
+          }
+          id = parent;
+        }
+        meeting.folder = id;
+        done.folder = id;
+        suggested.folder = null;
+      }
+      if (!suggested.kind && suggested.tags.length === 0 && !suggested.folder) meeting.suggested = null;
+      return {};
+    }
+    case "dismiss": {
+      const meeting = library.meetings.find(known => known.id === op.id);
+      if (!meeting) throw "meetingNotFound";
+      meeting.suggested = null;
+      return {};
+    }
+    case "undo": {
+      const meeting = library.meetings.find(known => known.id === op.id);
+      if (!meeting?.organized) throw "meetingNotFound";
+      const done = meeting.organized;
+      meeting.tags = meeting.tags.filter(tag => !done.tags.includes(tag));
+      meeting.kind = null;
+      meeting.folder = null;
+      for (const id of done.created) library.folders = library.folders.filter(folder => folder.id !== id);
+      meeting.organized = null;
+      return {};
+    }
+  }
+}
+
+/** The sample criteria are not read: the proposal is always the same, to show how it looks. */
+export function reorganize(library: PreviewLibrary, step: MeetingReorganizeStep): MeetingEstimate | MeetingProposal | null {
+  if (readOnly && step.step !== "estimate") throw "meetingsOrganizationReadOnly";
+  switch (step.step) {
+    case "estimate":
+      return { meetings: library.meetings.length, leftOut: 0, quote: { engine: "copilot", model: "claude-sonnet-5.5", input: 3_400 + library.meetings.length * 420, output: 1_800, credits: 1.4 } };
+    case "propose": {
+      const find = (title: string) => library.meetings.find(meeting => meeting.title.startsWith(title))?.id;
+      const folders: MeetingFolder[] = [
+        ...library.folders.map(folder => ({ ...folder })),
+        { id: "n-product", name: "Producto", parent: null },
+        { id: "n-interviews", name: "Entrevistas", parent: "f-team" },
+      ].filter(folder => folder.id !== "f-launch");
+      const moves: Record<string, string | null> = {};
+      for (const [title, folder] of [["Revisión del plan", "n-product"], ["Meet 2026", "n-product"], ["Entrevista", "n-interviews"]] as const) {
+        const id = find(title);
+        if (id) moves[id] = folder;
+      }
+      const audit = find("Auditoría");
+      return {
+        folders, moves, merges: [{ from: "q1", into: "producto" }], kinds: audit ? { [audit]: "x-security-review" } : {},
+        newKinds: [{ key: "x-security-review", en: "Security review", es: "Revisión de seguridad" }],
+        base: library.folders.map(folder => ({ ...folder })),
+      };
+    }
+    case "apply": {
+      undo = {
+        folders: library.folders.map(folder => ({ ...folder })),
+        meetings: new Map(library.meetings.map(meeting => [meeting.id, { folder: meeting.folder, kind: meeting.kind, tags: [...meeting.tags] }])),
+      };
+      library.folders = step.proposal.folders.map(folder => ({ ...folder }));
+      for (const [id, folder] of Object.entries(step.proposal.moves)) {
+        const meeting = library.meetings.find(known => known.id === id);
+        if (meeting) meeting.folder = folder;
+      }
+      for (const [id, kind] of Object.entries(step.proposal.kinds)) {
+        const meeting = library.meetings.find(known => known.id === id);
+        if (meeting) meeting.kind = kind;
+      }
+      for (const kind of step.proposal.newKinds) if (!kinds.some(known => known.key === kind.key)) kinds.splice(kinds.length - 1, 0, kind);
+      suggestedKinds = suggestedKinds.filter(kind => !step.proposal.newKinds.some(known => known.key === kind.key));
+      for (const merge of step.proposal.merges) for (const meeting of library.meetings) meeting.tags = [...new Set(meeting.tags.map(tag => (tag === merge.from ? merge.into : tag)))];
+      return null;
+    }
+    case "undo": {
+      if (!undo) throw "meetingNotFound";
+      library.folders = undo.folders;
+      for (const meeting of library.meetings) {
+        const before = undo.meetings.get(meeting.id);
+        if (before) Object.assign(meeting, { folder: before.folder, kind: before.kind, tags: before.tags });
+      }
+      undo = undefined;
+      return null;
+    }
+  }
+}

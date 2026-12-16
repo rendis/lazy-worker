@@ -385,8 +385,8 @@ pub enum Request {
     PauseMeetingRecording { paused: bool },
     /// What the live views open with: the recording, its lines and summary so far, the marks, the notes, and the window.
     GetMeetingLive,
-    /// The floating window: the mode and the size that its page chose.
-    SetMeetingWindow { mode: Option<meetings::settings::FloatingMode>, size: Option<meetings::floating::Size> },
+    /// The floating window: the mode and the size that its page chose, and whether the menu of the pill is open (the pill grows for it).
+    SetMeetingWindow { size: Option<meetings::floating::Size>, #[serde(default)] menu: Option<bool> },
     EditFloatingNotes { editing: bool },
     SetFloatingOpacity { opacity: u8 },
     SaveFloatingNotes { id: String, base: String, notes: String },
@@ -414,6 +414,19 @@ pub enum Request {
     SaveMeetingsSettings { settings: meetings::Settings },
     /// Saves the profile (engine, model and effort) of a job: `role` is `format` or `summary`.
     SetMeetingEngine { role: meetings::settings::Role, profile: meetings::settings::Profile },
+    /// Turns the correction of the text during the meeting on or off. The settings and the floating panel use it.
+    SetMeetingLiveFormat { on: bool },
+    /// Turns on or off that a meeting puts its type, tags and folder in place by itself when it ends.
+    SetMeetingAutoOrganize { on: bool },
+    /// What the person does to the types and the tags, or to what the classification proposed or did for one meeting.
+    OrganizeMeetings { op: meetings::organize::Op },
+    /// The types and the tags of the library, with how many meetings carry each.
+    GetMeetingOrganization,
+    /// The steps of "Reorganizar": estimate, propose, approve, take back.
+    ReorganizeMeetings { step: meetings::organize::reorganize::Step },
+    /// Changes the speech model of the recording that runs, when both are on this device. Audio goes on being captured while
+    /// the other model loads. It does not change the saved setting. The settings and the floating panel use it.
+    SetMeetingSpeechModel { engine: meetings::settings::TranscriptionEngine },
     /// Checks that the engine of a job answers before a meeting needs it.
     TestMeetingEngine { role: meetings::settings::Role },
     /// The models that a plan (`plan`) or a provider server (`server`) lists for the account, with the efforts each takes.
@@ -421,6 +434,9 @@ pub enum Request {
     /// "Regenerar resumen": the final summary of a finished meeting again, with the saved Resumen profile where a field is
     /// left out. The summary that the person edited stays.
     RegenerateMeetingSummary { id: String, engine: Option<meetings::settings::Engine>, model: Option<String>, effort: Option<meetings::settings::Effort> },
+    /// "Procesar de nuevo": runs everything that the app does after a meeting ends once more with the saved profiles: the final summary now,
+    /// and later the type, tags, folder and title. A meeting that still records is refused.
+    ProcessMeetingAgain { id: String },
     /// Starts the sign-in of a plan (a device code, or GitHub's), and answers the code that the person types.
     StartMeetingPlanSignIn { plan: meetings::settings::Plan },
     CancelMeetingPlanSignIn,

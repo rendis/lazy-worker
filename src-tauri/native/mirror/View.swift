@@ -99,6 +99,19 @@ final class MirrorView: NSView {
     }
 }
 
+/// Covers the picture while the person at the other device uses the window: it takes every pointer event, so nothing
+/// reaches the picture behind it.
+final class InUseOverlay: NSView {
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func rightMouseUp(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+    override func mouseMoved(with event: NSEvent) {}
+}
+
 final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let wire: Wire
     let title: String?
@@ -119,6 +132,14 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The decoder gives the buffer back to its pool when nobody holds it, and would draw the next frame over the one in view.
     var shownBuffer: CVPixelBuffer?
     let badge = NSImageView()
+    /// The person at the other device is using the window: the picture is covered by this, with a way to resume.
+    let inUse = InUseOverlay()
+    let inUseLabel = NSTextField(labelWithString: "")
+    var inUseOn = false
+    var resumeButton: NSButton?
+    var deviceName = ""
+    var lastShown = true
+    var presence: DispatchSourceTimer?
     var level = arg("quality") ?? "sharp"
 
     /// The words come from the app, in its language (`--waiting`). Alone, the system language decides.
@@ -139,6 +160,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         panel.center()
         panel.title = title ?? "Mirror"
+        // The Dock and the application switcher show the same words as the title bar ("<App> - <device>").
+        if let title, !title.isEmpty { showAs(title) }
         // The app's icon, marked as remote, before its name in the title bar.
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .leading
@@ -153,6 +176,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.delegate = self
         panel.collectionBehavior = [.fullScreenPrimary]
         view.send = { [weak self] message in
+            // Nothing is sent to a window that is in use there, except what leads out of it.
+            if self?.inUseOn == true, ["mouse", "scroll", "key"].contains(message["t"] as? String ?? "") { return }
             guard let body = try? JSONSerialization.data(withJSONObject: message) else { return }
             self?.wire.send(.input, body)
         }
@@ -178,6 +203,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         loading.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loading)
         NSLayoutConstraint.activate([loading.centerXAnchor.constraint(equalTo: view.centerXAnchor), loading.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
+        buildInUse()
         panel.acceptsMouseMovedEvents = true
         panel.makeFirstResponder(view)
         panel.makeKeyAndOrderFront(nil)
@@ -191,7 +217,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // asked, because an older viewer ends on a frame it does not know. It is said at the first frame,
                 // because the other device drops what arrives before it is ready.
                 self.greeted = true
-                self.view.send?(["t": "hello", "badge": true])
+                self.view.send?(["t": "hello", "badge": true, "state": true, "reason": true])
             }
             switch kind {
             case .format: self.setFormat(body)
@@ -215,11 +241,20 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .badge:
                 // The count that waits in the application there, on this window's icon in the Dock.
                 let label = body.count <= 256 ? String(decoding: body, as: UTF8.self) : ""
-                DispatchQueue.main.async { NSApp.dockTile.badgeLabel = label.isEmpty ? nil : String(label.prefix(8)) }
+                // Blank is the host's way to say it cleared (a frame with no text is also accepted).
+                let text = label.trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async { NSApp.dockTile.badgeLabel = text.isEmpty ? nil : String(text.prefix(8)) }
+            case .state: self.setInUse(body.first == 1)
+            case .reason: self.setEnded(body.first)
             case .pulse, .input: break
             }
         }
         wire.start()
+        wire.endOnTerminate(drain: true)
+        presence = DispatchSource.makeTimerSource(queue: .main)
+        presence?.schedule(deadline: .now() + 60, repeating: 60)
+        presence?.setEventHandler { [weak self] in self?.present() }
+        presence?.resume()
         beat = pulse(wire, on: DispatchQueue(label: "mirror.view.pulse"))
     }
 
@@ -249,11 +284,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func setInfo(_ body: Data) {
-        guard body.count >= 4 else { return }
+        guard body.count >= 4 else { return dropped("info") }
         let length = Int(readBE(body, 0, UInt32.self))
         guard length <= body.count - 4,
               let about = try? JSONSerialization.jsonObject(with: body.subdata(in: body.startIndex + 4..<body.startIndex + 4 + length)) as? [String: Any]
-        else { return }
+        else { return dropped("info") }
         // The icon comes from another device: only a PNG of at most 256 points a side and 512 KiB is decoded.
         let picture = body.subdata(in: body.startIndex + 4 + length..<body.endIndex)
         let signature: [UInt8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
@@ -263,6 +298,9 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.async {
             let name = String((about["name"] as? String ?? "").prefix(80)), device = String((about["device"] as? String ?? "").prefix(80))
             // A title given on the command line is the app's own choice and stays.
+            self.deviceName = device
+            if self.title == nil, !name.isEmpty { showAs(device.isEmpty ? name : "\(name) - \(device)") }
+            self.showInUseText()
             if self.title == nil {
                 if !name.isEmpty { self.panel?.title = name }
                 let remote = self.spanish ? "Remoto" : "Remote"
@@ -312,7 +350,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The level the other device uses now. On a slow connection it is lower than the one picked: the check is on
     /// the level in use, and the picked one keeps a dash.
     func setLevel(_ body: Data) {
-        guard let step = body.first, step <= 2 else { return }
+        guard let step = body.first, step <= 2 else { return dropped("level") }
         let used = ["sharp", "balanced", "light"][Int(step)]
         DispatchQueue.main.async {
             for item in NSApp.mainMenu?.items.last?.submenu?.items ?? [] {
@@ -322,27 +360,124 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    // MARK: in use at the other device
+
+    func buildInUse() {
+        inUse.wantsLayer = true
+        inUse.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+        inUse.translatesAutoresizingMaskIntoConstraints = false
+        inUse.isHidden = true
+        inUseLabel.textColor = .white
+        inUseLabel.font = .systemFont(ofSize: 16, weight: .medium)
+        inUseLabel.alignment = .center
+        inUseLabel.lineBreakMode = .byTruncatingMiddle
+        let resume = NSButton(title: spanish ? "Retomar" : "Resume", target: self, action: #selector(resumeMirror))
+        resume.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+        resume.imagePosition = .imageLeading
+        resume.bezelStyle = .rounded
+        resumeButton = resume
+        let stack = NSStackView(views: [inUseLabel, resume])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        inUse.addSubview(stack)
+        view.addSubview(inUse)
+        NSLayoutConstraint.activate([
+            inUse.leadingAnchor.constraint(equalTo: view.leadingAnchor), inUse.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            inUse.topAnchor.constraint(equalTo: view.topAnchor), inUse.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            stack.centerXAnchor.constraint(equalTo: inUse.centerXAnchor), stack.centerYAnchor.constraint(equalTo: inUse.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: inUse.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: inUse.trailingAnchor, constant: -20),
+        ])
+        showInUseText()
+    }
+
+    func showInUseText() {
+        let on = deviceName.isEmpty ? (spanish ? "el otro dispositivo" : "the other device") : deviceName
+        inUseLabel.stringValue = spanish ? "En uso en \(on)" : "In use on \(on)"
+    }
+
+    func setInUse(_ on: Bool) {
+        DispatchQueue.main.async {
+            self.inUseOn = on
+            self.inUse.isHidden = !on
+            if on {
+                // The keys that went down here come up there with the device's own release.
+                self.view.held = []
+            }
+        }
+    }
+
+    /// The other device ended the mirror and said why: the words stay on the window for a moment before it closes
+    /// (the program waits a few seconds when it is ended after this).
+    func setEnded(_ code: UInt8?) {
+        let text: String
+        switch code.flatMap(Reason.init(rawValue:)) {
+        case .idle: text = spanish ? "Se cerró tras 30 min sin uso" : "Closed after 30 min without use"
+        case .hidden: text = spanish ? "Se cerró tras 10 min fuera de vista" : "Closed after 10 min out of sight"
+        case nil: return
+        }
+        onCleanup { sleep(4) }
+        DispatchQueue.main.async {
+            self.inUseOn = true
+            self.resumeButton?.isHidden = true
+            self.inUseLabel.stringValue = text
+            self.inUse.isHidden = false
+            self.view.held = []
+        }
+    }
+
+    @objc func resumeMirror() { view.send?(["t": "resume"]) }
+
+    /// Once a minute, when someone is looking at this window (it is the key window and its person used the keyboard or
+    /// pointer in the last 5 minutes), the other device is told so: a mirror nobody looks at ends there after a while.
+    func present() {
+        guard let panel, panel.isKeyWindow, panel.occlusionState.contains(.visible) else { return }
+        let any = CGEventType(rawValue: ~0) ?? .null
+        guard CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) < 300 else { return }
+        view.send?(["t": "present"])
+    }
+
+    /// Nobody sees a minimized or covered window: the other device stops sending the picture until it is back,
+    /// and ends the mirror when that lasts.
+    func sendShown() {
+        guard let panel else { return }
+        let on = panel.occlusionState.contains(.visible) && !panel.isMiniaturized
+        guard on != lastShown else { return }
+        lastShown = on
+        view.send?(["t": "shown", "on": on])
+        if on { present() }
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) { sendShown() }
+
+    /// Becoming the key window is being looked at: the other device hears it at once, not at the next minute.
+    func windowDidBecomeKey(_ notification: Notification) { present() }
+
     func windowDidResignKey(_ notification: Notification) { view.releaseAll() }
 
-    // Nobody sees a minimized window: the other device stops sending the picture until it is back.
     func windowDidMiniaturize(_ notification: Notification) {
         view.releaseAll()
-        view.send?(["t": "shown", "on": false])
+        sendShown()
     }
-    func windowDidDeminiaturize(_ notification: Notification) { view.send?(["t": "shown", "on": true]) }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        sendShown()
+        present()
+    }
 
     func setFormat(_ body: Data) {
-        guard !body.isEmpty else { return }
+        guard !body.isEmpty else { return dropped("format") }
         var sets: [Data] = []
         var at = 1
         for _ in 0..<Int(body[body.startIndex]) {
-            guard at + 2 <= body.count else { return }
+            guard at + 2 <= body.count else { return dropped("format") }
             let size = Int(readBE(body, at, UInt16.self))
-            guard at + 2 + size <= body.count else { return }
+            guard at + 2 + size <= body.count else { return dropped("format") }
             sets.append(body.subdata(in: body.startIndex + at + 2..<body.startIndex + at + 2 + size))
             at += 2 + size
         }
-        guard !sets.isEmpty else { return }
+        guard !sets.isEmpty else { return dropped("format") }
         let pointers = sets.map { set in
             let copy = UnsafeMutablePointer<UInt8>.allocate(capacity: set.count)
             set.copyBytes(to: copy, count: set.count)
@@ -353,7 +488,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         CMVideoFormatDescriptionCreateFromH264ParameterSets(
             allocator: nil, parameterSetCount: sets.count, parameterSetPointers: pointers,
             parameterSetSizes: sets.map(\.count), nalUnitHeaderLength: 4, formatDescriptionOut: &made)
-        guard let made else { return }
+        guard let made else { return dropped("format") }
         if let format, CMFormatDescriptionEqual(format, otherFormatDescription: made), session != nil { return }
         format = made
         if let session { VTDecompressionSessionInvalidate(session) }
@@ -372,7 +507,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let message = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let width = number(message["w"], within: 20_000), let height = number(message["h"], within: 20_000),
               width >= 1, height >= 1
-        else { return }
+        else { return dropped("geometry") }
         DispatchQueue.main.async {
             guard let panel = self.panel else { return }
             let size = NSSize(width: width, height: height)

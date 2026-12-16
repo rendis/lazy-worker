@@ -294,6 +294,23 @@ fn floating_edits_are_local_to_their_own_window() {
 }
 
 #[test]
+fn floating_writes_name_the_meeting_they_touch_so_only_the_shown_one_passes() {
+    let named = Request::NameMeetingSpeaker { meeting: "m1".into(), voice: "v1".into(), name: "Ana".into() };
+    let rejected = Request::RejectMeetingName { meeting: "m2".into(), voice: "v1".into() };
+    let titled = Request::UpdateMeeting { id: "m3".into(), change: meetings::model::Change { title: Some("A".into()), ..Default::default() } };
+    let notes = Request::SaveFloatingNotes { id: "m4".into(), base: String::new(), notes: "a".into() };
+    // A summary run is a paid call that replaces the summary: only the meeting the window shows.
+    let updated = Request::UpdateMeetingSummary { id: "m5".into() };
+    let regenerated = Request::RegenerateMeetingSummary { id: "m6".into(), engine: None, model: None, effort: None };
+    for (request, meeting) in [(&named, "m1"), (&rejected, "m2"), (&titled, "m3"), (&notes, "m4"), (&updated, "m5"), (&regenerated, "m6")] {
+        assert_eq!(plan(&Route::Floating, request), Plan::Here);
+        assert_eq!(origin::floating_meeting(request), Some(meeting));
+    }
+    assert_eq!(origin::floating_meeting(&Request::GetMeetingLive), None);
+    assert_eq!(origin::floating_meeting(&Request::StopMeetingRecording), None);
+}
+
+#[test]
 fn the_floating_window_sends_its_own_controls_and_nothing_else() {
     let local = Route::of_window("main", |_| false);
     assert_eq!(local, Ok(Route::Local));
@@ -308,6 +325,7 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
         json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
         json!({"command": "stopMeetingRecording"}),
         json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
+        json!({"command": "setMeetingLiveFormat", "args": {"on": true}}),
         json!({"command": "setMeetingWindow", "args": {"size": "minimal"}}),
         json!({"command": "hideMeetingWindow"}),
         json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
@@ -367,7 +385,7 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         // The live transcript and the floating window are the person's here: a remote window never shows them.
         json!({"command": "getMeetingLive"}),
         json!({"command": "retryMeetingTranscription", "args": {"id": "m1"}}),
-        json!({"command": "setMeetingWindow", "args": {"mode": "text", "size": "compact"}}),
+        json!({"command": "setMeetingWindow", "args": {"size": "compact"}}),
         json!({"command": "showMeetingWindow"}),
         json!({"command": "previewMeetingWindow"}),
         json!({"command": "hideMeetingWindow"}),
@@ -378,12 +396,18 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "testMeetingEngine", "args": {"role": "summary"}}),
         json!({"command": "listMeetingModels", "args": {"plan": "chatgpt"}}),
         json!({"command": "regenerateMeetingSummary", "args": {"id": "m1"}}),
+        json!({"command": "processMeetingAgain", "args": {"id": "m1"}}),
         json!({"command": "startMeetingPlanSignIn", "args": {"plan": "chatgpt"}}),
         json!({"command": "openMeetingPlanPage", "args": {"plan": "copilot"}}),
         json!({"command": "cancelMeetingPlanSignIn"}),
         json!({"command": "pollMeetingPlanSignIn"}),
         json!({"command": "signOutMeetingPlan", "args": {"plan": "copilot"}}),
         json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
+        json!({"command": "setMeetingLiveFormat", "args": {"on": true}}),
+        json!({"command": "setMeetingAutoOrganize", "args": {"on": false}}),
+        json!({"command": "getMeetingOrganization"}),
+        json!({"command": "organizeMeetings", "args": {"op": {"op": "renameTag", "from": "a", "to": "b"}}}),
+        json!({"command": "reorganizeMeetings", "args": {"step": {"step": "estimate", "criteria": "by client"}}}),
         json!({"command": "downloadMeetingModel", "args": {"model": "local"}}),
         json!({"command": "pauseMeetingModel", "args": {"model": "local"}}),
         json!({"command": "cancelMeetingModel", "args": {"model": "local"}}),

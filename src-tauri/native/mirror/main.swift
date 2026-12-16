@@ -205,6 +205,9 @@ func usage() -> Never {
     """, code: 2)
 }
 
+// A closed pipe (the app that reads standard error or output is gone) is an answer, never a reason to die by a signal.
+signal(SIGPIPE, SIG_IGN)
+
 switch CommandLine.arguments.dropFirst().first {
 case "status":
     printStatus()

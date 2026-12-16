@@ -232,7 +232,7 @@ fn transcribe(
             generation: 1,
             turns: turns.to_vec(),
         };
-        transcription.apply(&id, &mut ledger, &refresh, &events);
+        transcription.apply(&id, &mut ledger, &refresh, &events, true);
     } else {
         transcription.finish(&id, &mut ledger, &events);
     }

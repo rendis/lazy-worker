@@ -80,7 +80,7 @@ impl Id<'_> {
 }
 
 fn segment(id: u64, start_ms: u64, text: &str) -> Segment {
-    Segment { id, start_ms, end_ms: start_ms + 900, speaker: None, text: text.into() }
+    Segment { id, start_ms, end_ms: start_ms + 900, speaker: None, text: text.into(), tentative: false, model: None }
 }
 
 /// The unique marker of a test: a string that no code writes anywhere but into a meeting.
@@ -180,7 +180,7 @@ fn old_transcripts_go_after_the_time_the_person_chose_and_the_summary_stays() {
         let id = open.0.create_meeting(Meta { title: title.into(), started_at, seconds: 600, ..Meta::default() }).unwrap();
         f.vault.append_segment(&id, &segment(1, 0, &spoken)).unwrap();
         if summary {
-            f.vault.put_summary(&id, &json!({"text": "kept"})).unwrap();
+            f.vault.put_summary(&id, f.vault.stand(&id), &json!({"text": "kept"})).unwrap();
         }
         id
     };
@@ -237,7 +237,7 @@ fn a_meeting_round_trips_through_a_restart() {
     f.vault.append_segment(&id, &segment(2, 2000, "second")).unwrap();
     f.vault.append_segment(&id, &segment(1, 1000, "first")).unwrap();
     f.vault.append_segment(&id, &Segment { speaker: Some("v1".into()), ..segment(2, 2000, "second, fixed") }).unwrap();
-    f.vault.put_summary(&id, &json!({"items": [{"text": "decided", "sources": [1]}]})).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &json!({"items": [{"text": "decided", "sources": [1]}]})).unwrap();
     f.vault.put_notes(&id, "old notes").unwrap();
     f.vault.put_notes(&id, "new notes").unwrap();
     let picture = PictureInfo { id: 7, at_ms: 1500, mime: "image/png".into(), width: 0, height: 0 };
@@ -265,7 +265,7 @@ fn a_meeting_round_trips_through_a_restart() {
 }
 
 fn folder_of(id: &str, name: &str) -> crate::meetings::model::Folder {
-    crate::meetings::model::Folder { id: id.into(), name: name.into(), parent: None }
+    crate::meetings::model::Folder { id: id.into(), name: name.into(), parent: None, ..Default::default() }
 }
 
 #[test]
@@ -415,7 +415,7 @@ fn a_crash_after_the_rename_and_before_the_keychain_write_loses_nothing() {
     f.secrets.set(NEXT_NAME, next.bytes()).unwrap();
     {
         let mut inner = f.vault.guard().unwrap();
-        inner.as_mut().unwrap().container.rewrite(Rewrite { key: next.copy(), recovery: None, rekey: None, supersede: &[] }).unwrap();
+        inner.as_mut().unwrap().container.rewrite(Rewrite { key: next.copy(), recovery: None, rekey: None, supersede: &[], replace: None }).unwrap();
     }
     assert_ne!(f.key(), next.bytes().to_vec(), "the Keychain item of the vault key is still the old one");
     f.restart();
@@ -446,7 +446,7 @@ fn keeping_only_the_summary_destroys_the_transcript_the_pictures_and_the_voicepr
         f.vault.append_segment(&target, &segment(index, index * 1000, &secret)).unwrap();
         f.vault.append_segment(&other, &segment(index, index * 1000, "other text")).unwrap();
     }
-    f.vault.put_summary(&target, &json!({"text": "the summary"})).unwrap();
+    f.vault.put_summary(&target, f.vault.stand(&target), &json!({"text": "the summary"})).unwrap();
     f.vault.put_notes(&target, "my notes").unwrap();
     f.vault.put_picture(&target, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into(), width: 0, height: 0 }, &[3u8; 5000]).unwrap();
     f.vault.put_voiceprint(Some(&target), &Voiceprint { id: "v".into(), name: None, embedding: vec![1.0; 8] }).unwrap();
@@ -462,6 +462,13 @@ fn keeping_only_the_summary_destroys_the_transcript_the_pictures_and_the_voicepr
     assert_eq!(meeting.summary.unwrap()["text"], "the summary");
     assert_eq!(meeting.notes, "my notes");
     assert!(f.vault.voiceprints(Some(&target)).unwrap().is_empty());
+    // A recording that still names voices brings no print back, nor any other record of the transcript.
+    let print = Voiceprint { id: "v".into(), name: None, embedding: vec![1.0; 8] };
+    assert_eq!(f.vault.put_voiceprint(Some(&target), &print), Err(crate::meetings::NOT_FOUND));
+    assert_eq!(f.vault.put_voices(&target, &Voices::default()), Err(crate::meetings::NOT_FOUND));
+    assert_eq!(f.vault.put_picture(&target, &PictureInfo { id: 2, at_ms: 0, mime: "image/png".into(), width: 0, height: 0 }, &[3u8; 50]), Err(crate::meetings::NOT_FOUND));
+    assert!(f.vault.voiceprints(Some(&target)).unwrap().is_empty());
+    f.vault.put_voiceprint(None, &print).unwrap();
     assert_eq!(f.vault.picture(&target, 1).unwrap_err(), crate::meetings::NOT_FOUND);
     assert_eq!(f.vault.read(&other).unwrap().segments.len(), 4);
     assert_ne!(f.key(), old_key);
@@ -587,7 +594,7 @@ fn damage_in_the_middle_opens_what_comes_before_it_read_only_and_deletes_nothing
     assert!(!container.has_meeting(2));
     assert_eq!(container.append(1, records::SEGMENT, b"x"), Err(container::READ_ONLY));
     assert_eq!(container.create_meeting(3), Err(container::READ_ONLY));
-    assert_eq!(container.rewrite(Rewrite { key: SecretKey::random(), recovery: None, rekey: None, supersede: &[] }), Err(container::READ_ONLY));
+    assert_eq!(container.rewrite(Rewrite { key: SecretKey::random(), recovery: None, rekey: None, supersede: &[], replace: None }), Err(container::READ_ONLY));
     drop(container);
     assert_eq!(fs::read(&path).unwrap(), bytes, "the file keeps every byte");
 }
@@ -643,7 +650,7 @@ fn a_rewrite_drops_old_versions_of_replaced_records_and_keeps_the_newest() {
     }
     assert_eq!(container.superseded_bytes(records::REPLACED), 4 * BLOCK as u64);
     let newest_before = container.newest(&[records::NOTES, records::SEGMENT]);
-    container.rewrite(Rewrite { key: SecretKey::random(), recovery: None, rekey: None, supersede: records::REPLACED }).unwrap();
+    container.rewrite(Rewrite { key: SecretKey::random(), recovery: None, rekey: None, supersede: records::REPLACED, replace: None }).unwrap();
     assert_eq!(container.superseded_bytes(records::REPLACED), 0);
     let notes = container.read(1, &[records::NOTES]).unwrap();
     assert_eq!(notes.len(), 1);
@@ -722,7 +729,7 @@ fn nothing_of_a_meeting_reaches_the_disk_in_plain() {
     }
     f.vault.put_notes(&id, &note).unwrap();
     f.vault.put_picture(&id, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into(), width: 0, height: 0 }, picture.as_bytes()).unwrap();
-    f.vault.put_summary(&id, &json!({"text": text})).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &json!({"text": text})).unwrap();
     f.vault.delete(&open.meeting("other")).unwrap();
     f.vault.keep_only_summary(&id).unwrap();
     let started = std::time::SystemTime::now() - Duration::from_secs(120);
@@ -838,10 +845,10 @@ fn the_summary_that_the_person_edits_is_kept_and_the_models_next_summary_leaves_
     let mut f = Fixture::new("edits");
     let id = f.open().meeting("m");
     let summary = |text: &str| json!({"live": false, "decisions": [{"text": "model decision", "sources": [1]}], "tasks": [{"text": text, "owner": "Pedro", "sources": [1], "unsourced": false}]});
-    f.vault.put_summary(&id, &summary("Review prices")).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &summary("Review prices")).unwrap();
     // Until the person edits the items, they are the model's, and they follow its next summary.
     assert_eq!(f.vault.read(&id).unwrap().item.tasks.iter().map(|task| task.text.as_str()).collect::<Vec<_>>(), ["Review prices"]);
-    f.vault.put_summary(&id, &summary("Review the new prices")).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &summary("Review the new prices")).unwrap();
     assert_eq!(f.vault.read(&id).unwrap().item.tasks[0].text, "Review the new prices");
 
     // The person edits the text, a task, the people and the notes: all of it round-trips, also over a restart.
@@ -850,7 +857,7 @@ fn the_summary_that_the_person_edits_is_kept_and_the_models_next_summary_leaves_
     task.done = true;
     let change = Change { summary_doc: Some(doc.clone()), tasks: Some(vec![task]), people: Some(vec!["Laura".into()]), notes: Some("notes".into()), ..Change::default() };
     f.vault.update(&id, &change).unwrap();
-    f.vault.put_summary(&id, &summary("A third summary")).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &summary("A third summary")).unwrap();
     f.restart();
     f.vault.unlock(false).unwrap();
     let meeting = f.vault.read(&id).unwrap();
@@ -886,7 +893,7 @@ fn a_line_is_marked_and_unmarked_by_its_id_and_the_marks_survive_a_restart() {
 fn deleting_a_folder_sends_its_meetings_back_to_recientes_and_a_meeting_needs_a_folder_that_exists() {
     let f = Fixture::new("folders");
     let id = f.open().meeting("m");
-    let folder = |id: &str, parent: Option<&str>| Folder { id: id.into(), name: id.into(), parent: parent.map(str::to_string) };
+    let folder = |id: &str, parent: Option<&str>| Folder { id: id.into(), name: id.into(), parent: parent.map(str::to_string), ..Default::default() };
     assert_eq!(f.vault.update(&id, &Change { folder: Some("f1".into()), ..Change::default() }).unwrap_err(), crate::meetings::NOT_FOUND);
     f.vault.put_folders(vec![folder("f1", None), folder("f2", Some("f1"))]).unwrap();
     f.vault.update(&id, &Change { folder: Some("f2".into()), ..Change::default() }).unwrap();
@@ -909,14 +916,49 @@ fn keeping_only_the_summary_keeps_the_edited_summary_and_the_tasks() {
 }
 
 #[test]
+fn keeping_only_the_summary_writes_the_names_of_its_people_into_it() {
+    let f = Fixture::new("keep-names");
+    let id = f.open().meeting("m");
+    f.vault.append_segment(&id, &Segment { speaker: Some("v3".into()), ..segment(1, 0, "I approve the budget") }).unwrap();
+    f.vault.put_voices(&id, &Voices { names: [("v3".to_owned(), "Laura".to_owned())].into(), merged: [("v5".to_owned(), "v1".to_owned())].into(), ..Voices::default() }).unwrap();
+    let summary = json!({"version": 2, "overview": "@{v3} approved the budget with @{you} and @{v5}.",
+        "topics": [{"title": "Budget", "points": [{"text": "@{v3} approved it", "kind": "decision", "sources": [1]}]}],
+        "tasks": [{"text": "Laura sends the plan", "owner": "Laura", "ownerVoice": "v3", "sources": [1]}]});
+    f.vault.put_summary(&id, f.vault.stand(&id), &summary).unwrap();
+    let doc = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+        {"type": "text", "text": "Lau", "marks": [{"type": "link", "attrs": {"href": "lazy-worker:voice/v3"}}]},
+        {"type": "text", "text": " decided"}]}]});
+    f.vault.update(&id, &Change { summary_doc: Some(doc.to_string()), ..Change::default() }).unwrap();
+
+    f.vault.keep_only_summary(&id).unwrap();
+    let meeting = f.vault.read(&id).unwrap();
+    assert!(meeting.summary_only && meeting.voices.names.is_empty(), "the voices go with the transcript");
+    let kept = meeting.summary.clone().unwrap();
+    assert_eq!(kept["overview"], "Laura approved the budget with @{you} and @{v1}.", "the owner and an unnamed voice read the same without the voices");
+    assert_eq!(kept["topics"][0]["points"][0]["text"], "Laura approved it");
+    assert!(kept["tasks"][0].get("ownerVoice").is_none() && meeting.item.tasks[0].owner_voice.is_none() && meeting.item.tasks[0].owner.as_deref() == Some("Laura"));
+    let edited: Value = serde_json::from_str(meeting.summary_doc.as_deref().unwrap()).unwrap();
+    assert_eq!(edited["content"][0]["content"][0], json!({"type": "text", "text": "Laura"}));
+    let language = crate::meetings::export::Language::En;
+    let exported = crate::meetings::export::summary_markdown(&meeting, language, None);
+    assert!(exported.contains("Laura") && !exported.contains("Person 3"), "{exported}");
+    let model = Meeting { summary_doc: None, ..meeting };
+    let exported = crate::meetings::export::summary_markdown(&model, language, None);
+    assert!(exported.contains("Laura approved the budget") && !exported.contains("Person 3"), "{exported}");
+    let corpus = f.vault.search_corpus().unwrap();
+    let texts: Vec<String> = (0..corpus.passages() as u32).map(|at| { let (docs, place) = corpus.at(at); docs.prompt(place).to_owned() }).collect();
+    assert!(texts.iter().any(|text| text.contains("Laura")) && !texts.iter().any(|text| text.contains("Person 3")), "{texts:?}");
+}
+
+#[test]
 fn a_folder_tree_from_the_webview_is_checked() {
-    let folder = |id: &str, parent: Option<&str>| Folder { id: id.into(), name: "name".into(), parent: parent.map(str::to_string) };
+    let folder = |id: &str, parent: Option<&str>| Folder { id: id.into(), name: "name".into(), parent: parent.map(str::to_string), ..Default::default() };
     assert!(Folder::validate_tree(&[folder("a", None), folder("b", Some("a"))]).is_ok());
     assert!(Folder::validate_tree(&[folder("a", Some("b")), folder("b", Some("a"))]).is_err(), "a cycle");
     assert!(Folder::validate_tree(&[folder("a", Some("a"))]).is_err(), "its own parent");
     assert!(Folder::validate_tree(&[folder("a", Some("missing"))]).is_err());
     assert!(Folder::validate_tree(&[folder("a", None), folder("a", None)]).is_err(), "two with one id");
-    assert!(Folder::validate_tree(&[Folder { id: "a".into(), name: "  ".into(), parent: None }]).is_err());
+    assert!(Folder::validate_tree(&[Folder { id: "a".into(), name: "  ".into(), parent: None, ..Default::default() }]).is_err());
 }
 
 // ---- the review fixes (V1 to V14) ----
@@ -964,7 +1006,7 @@ fn a_keep_only_summary_that_failed_before_the_rewrite_is_not_marked_and_is_tried
     vault.unlock(false).unwrap();
     let id = vault.create_meeting(Meta { started_at: 0, seconds: 60, ..Meta::default() }).unwrap();
     vault.append_segment(&id, &segment(1, 0, "spoken")).unwrap();
-    vault.put_summary(&id, &json!({"text": "kept"})).unwrap();
+    vault.put_summary(&id, vault.stand(&id), &json!({"text": "kept"})).unwrap();
     *secrets.fail_set.lock().unwrap() = Some("vault-key-next");
     assert!(vault.keep_only_summary(&id).is_err());
     let meeting = vault.read(&id).unwrap();
@@ -1007,6 +1049,7 @@ fn a_vault_with_a_damaged_middle_opens_read_only_and_says_so() {
     f.restart();
     f.vault.unlock(false).unwrap();
     assert!(f.vault.state().damaged);
+    assert!(!f.vault.takes_writes(), "work that would only fail its write waits");
     assert_eq!(f.vault.read(&first).unwrap().segments.len(), 1);
     assert_eq!(f.vault.append_segment(&first, &segment(2, 0, "y")), Err(container::READ_ONLY));
     assert_eq!(f.vault.create_meeting(Meta::default()).err(), Some(container::READ_ONLY));
@@ -1104,4 +1147,657 @@ fn a_restart_keeps_the_words_and_marks_an_interrupted_writer_without_affecting_n
     assert_eq!(doc.losses[0].reason, Reason::Interrupted);
     assert_eq!(doc.losses[0].end_ms, 44_000);
     assert!(f.vault.lock_if_idle().is_ok());
+}
+
+// ---- the organization ----------------------------------------------------------------------------------------------------
+
+mod organization {
+    use super::*;
+    use crate::meetings::vault::organize::Created;
+    use crate::meetings::{
+        export::Language,
+        organize::{place::Verdict, reorganize::{Merge, Proposal}, Op, Part, Series},
+    };
+
+    fn call(open: &Id, title: &str, window: &str, at: u64) -> String {
+        open.0.create_meeting(Meta { title: title.into(), title_auto: true, window_title: Some(window.into()), series: crate::meetings::organize::series_key(window), started_at: at, ..Meta::default() }).unwrap()
+    }
+
+    fn verdict(kind: &str, tags: &[&str]) -> Verdict {
+        Verdict { kind: Some(kind.into()), tags: tags.iter().map(|tag| tag.to_string()).collect(), title: Some("Avance".into()) }
+    }
+
+    fn folder_name(f: &Fixture, id: &Option<String>) -> Option<String> {
+        let folders = f.vault.list(&Filter::default()).unwrap().folders;
+        let find = |id: &str| folders.iter().find(|folder| folder.id == id).cloned();
+        let folder = find(id.as_deref()?)?;
+        Some(match folder.parent.as_deref().and_then(find) {
+            Some(parent) => format!("{} > {}", parent.name, folder.name),
+            None => folder.name,
+        })
+    }
+
+    #[test]
+    fn a_meeting_from_before_this_release_reads_and_the_new_fields_stay_out_of_the_record_until_used() {
+        let old = br#"{"title":"Plan","favorite":false,"startedAt":5,"seconds":9,"app":"zoom","folder":"f1","tags":["x"],"people":[],"waiting":false,"transcribing":false,"summaryOnly":false,"titleAuto":true,"suggestedTitle":null,"windowTitle":"Daily SOS","tasks":[],"tasksEdited":false,"unnamed":0,"somethingFromTheFuture":1}"#;
+        let meta: Meta = records::decode(old).unwrap();
+        assert_eq!((meta.kind.clone(), meta.series.clone(), meta.suggested.clone(), meta.organized.clone(), meta.placed_by_hand), (None, None, None, None, false));
+        let written = String::from_utf8(records::encode(&meta)).unwrap();
+        for field in ["kind", "kindByHand", "series", "placedByHand", "suggested", "organized"] {
+            assert!(!written.contains(&format!("\"{field}\"")), "{field} must not be written while it holds nothing: {written}");
+        }
+        // The folders that the last stable release wrote read with no rule, and its own reader ignores the rule.
+        let folder: Folder = records::decode(br#"{"id":"a","name":"A","parent":null}"#).unwrap();
+        assert!(folder.types.is_empty() && !folder.auto);
+        assert!(!String::from_utf8(records::encode(&folder)).unwrap().contains("types"));
+        // The library of that release has no ORGANIZATION record: the vault starts from the base list.
+        let f = Fixture::new("org-old");
+        f.open();
+        assert_eq!(f.vault.organization_view().unwrap().kinds.len(), crate::meetings::organize::kinds::base().len());
+        assert!(records::REPLACED.contains(&records::ORGANIZATION) && records::ORGANIZATION == 17);
+    }
+
+    #[test]
+    fn the_registry_survives_a_restart_and_a_rotation_of_the_key() {
+        let mut f = Fixture::new("org-restart");
+        let open = f.open();
+        let a = call(&open, "a", "Daily SOS", 1);
+        f.vault.organize(&Op::AddKind { name: "Kanban".into(), language: Language::En }).unwrap();
+        f.vault.update(&a, &Change { tags: Some(vec!["Presupuesto".into()]), ..Change::default() }).unwrap();
+        let doomed = open.meeting("doomed");
+        f.vault.delete(&doomed).unwrap();
+        f.restart();
+        f.open();
+        let view = f.vault.organization_view().unwrap();
+        assert!(view.kinds.iter().any(|kind| kind.en == "Kanban"));
+        assert!(view.tags.iter().any(|tag| tag.name == "Presupuesto" && tag.count == 1 && tag.origin == crate::meetings::organize::Origin::User));
+    }
+
+    #[test]
+    fn auto_organization_sets_the_type_tags_and_folder_and_undo_takes_them_back_with_the_folders_it_made() {
+        let f = Fixture::new("org-auto");
+        let open = f.open();
+        let first = call(&open, "Retro 1", "Retro Norte", 100);
+        let second = call(&open, "Retro 2", "Retro Sur", 200);
+        // The first meeting of a type groups nothing: type and tags, no folder.
+        let one = f.vault.apply_classification(&first, Language::Es, true, &verdict("retro", &["equipo"]), Created { tags: vec!["equipo".to_string()], kind: Some(("Board".into(), "Junta".into())) }, 1).unwrap();
+        assert!(one.auto && one.organized.as_ref().is_some_and(|organized| organized.folder.is_none()));
+        let meeting = f.vault.read(&first).unwrap();
+        assert_eq!((meeting.item.kind.as_deref(), meeting.item.tags.clone()), (Some("retro"), vec!["equipo".to_string()]));
+        // The second one makes the folder, two levels, with the rule of the type.
+        let two = f.vault.apply_classification(&second, Language::Es, true, &verdict("retro", &["equipo", "nube"]), Created { tags: ["nube".to_string()].to_vec(), kind: None }, 2).unwrap();
+        let organized = two.organized.unwrap();
+        assert_eq!(organized.created.len(), 2);
+        let library = f.vault.list(&Filter::default()).unwrap();
+        let in_folder = library.meetings.iter().find(|item| item.id == second).unwrap().folder.clone();
+        assert_eq!(folder_name(&f, &in_folder).as_deref(), Some("Rituales sprint > Retrospectiva"));
+        let made = library.folders.iter().find(|folder| Some(&folder.id) == in_folder.as_ref()).unwrap();
+        assert_eq!((made.types.clone(), made.auto), (vec!["retro".to_string()], true));
+        // The registry has the tag that was created, with the origin of the app; the type that the app proposed waits.
+        let view = f.vault.organization_view().unwrap();
+        assert!(view.tags.iter().any(|tag| tag.name == "nube" && tag.origin == crate::meetings::organize::Origin::System));
+        assert_eq!(view.suggested_kinds.len(), 1);
+        // The title is only proposed.
+        let item = f.vault.read(&second).unwrap().item;
+        assert_eq!((item.title.as_str(), item.suggested_title.is_some()), ("Retro 2", true));
+        // Undo gives the meeting back what it had and removes the folders that nobody else uses.
+        f.vault.organize(&Op::Undo { id: second.clone() }).unwrap();
+        let after = f.vault.read(&second).unwrap().item;
+        assert_eq!((after.folder, after.tags, after.organized), (None, Vec::<String>::new(), None));
+        assert!(f.vault.list(&Filter::default()).unwrap().folders.is_empty());
+        // The folder that was undone is the person's call from now on.
+        assert!(f.vault.organize(&Op::Undo { id: second }).is_err(), "there is nothing left to undo");
+    }
+
+    #[test]
+    fn what_the_person_placed_by_hand_is_never_moved_and_the_series_follows_where_they_put_it() {
+        let f = Fixture::new("org-hand");
+        let open = f.open();
+        f.vault.put_folders(vec![Folder { id: "mine".into(), name: "Mía".into(), parent: None, ..Default::default() }, Folder { id: "rule".into(), name: "Dailies".into(), parent: None, types: vec!["daily".into()], auto: false }]).unwrap();
+        let a = call(&open, "Daily 1", "Daily SOS", 100);
+        let b = call(&open, "Daily 2", "Daily SOS 17 dic", 200);
+        let c = call(&open, "Daily 3", "Daily SOS 18 dic", 300);
+        // The person puts the first one in "mine": the folder is theirs, the series learns it.
+        f.vault.update(&a, &Change { folder: Some("mine".into()), ..Change::default() }).unwrap();
+        f.vault.apply_classification(&a, Language::Es, true, &verdict("daily", &[]), Created { tags: [].to_vec(), kind: None }, 1).unwrap();
+        assert_eq!(f.vault.read(&a).unwrap().item.folder.as_deref(), Some("mine"), "a classification does not move what the person placed");
+        // The next meeting of the series goes where the person put the first, over the rule of the type.
+        f.vault.apply_classification(&b, Language::Es, true, &verdict("daily", &[]), Created { tags: [].to_vec(), kind: None }, 2).unwrap();
+        assert_eq!(f.vault.read(&b).unwrap().item.folder.as_deref(), Some("mine"));
+        // A meeting that the person took out of every folder stays out.
+        f.vault.update(&c, &Change { folder: Some(String::new()), ..Change::default() }).unwrap();
+        f.vault.apply_classification(&c, Language::Es, true, &verdict("daily", &[]), Created { tags: [].to_vec(), kind: None }, 3).unwrap();
+        assert_eq!(f.vault.read(&c).unwrap().item.folder, None);
+    }
+
+    #[test]
+    fn deleting_a_meeting_takes_its_series_and_its_undo_line_out_of_the_registry() {
+        let f = Fixture::new("org-delete");
+        let open = f.open();
+        let a = call(&open, "a", "Acme layoffs sync", 100);
+        let b = call(&open, "b", "Daily SOS", 200);
+        let c = call(&open, "c", "Daily SOS 2", 300);
+        for id in [&a, &b] {
+            f.vault.update(id, &Change { kind: Some("daily".into()), ..Change::default() }).unwrap();
+        }
+        {
+            let mut inner = f.vault.guard().unwrap();
+            let undo = &mut inner.as_mut().unwrap().organization.undo;
+            let line = || [(a.clone(), Default::default()), (c.clone(), Default::default())].into();
+            *undo = Some(crate::meetings::organize::Undo { meetings: line(), applied: line(), series: [("acme layoffs sync".to_owned(), Default::default())].into(), ..Default::default() });
+        }
+        f.vault.delete(&a).unwrap();
+        let check = |vault: &Vault| {
+            let organization = vault.organization().unwrap();
+            assert!(!organization.series.contains_key("acme layoffs sync") && organization.series.contains_key("daily sos"));
+            let undo = organization.undo.unwrap();
+            assert!(!undo.meetings.contains_key(&a) && !undo.applied.contains_key(&a) && undo.meetings.contains_key(&c) && undo.series.is_empty());
+        };
+        check(&f.vault);
+        let mut f = f;
+        f.restart();
+        f.vault.unlock(false).unwrap();
+        check(&f.vault);
+    }
+
+    #[test]
+    fn deleting_a_meeting_keeps_a_series_that_another_meeting_reaches_by_its_window_title() {
+        let f = Fixture::new("org-delete-window");
+        let open = f.open();
+        let organized = call(&open, "a", "Daily SOS", 100);
+        // An older call of the same series: no `series` of its own, only the window title.
+        let older = open.0.create_meeting(Meta { title: "b".into(), window_title: Some("Daily SOS".into()), started_at: 50, ..Meta::default() }).unwrap();
+        assert_eq!(f.vault.read(&older).unwrap().item.series, None);
+        f.vault.update(&organized, &Change { kind: Some("daily".into()), ..Change::default() }).unwrap();
+        assert!(f.vault.organization().unwrap().series.contains_key("daily sos"));
+        f.vault.delete(&organized).unwrap();
+        assert_eq!(f.vault.organization().unwrap().series.get("daily sos").and_then(|series| series.kind.clone()), Some("daily".into()));
+    }
+
+    #[test]
+    fn a_registry_or_a_usage_that_this_version_cannot_read_is_never_written_over() {
+        let mut f = Fixture::new("org-unreadable");
+        let id = f.open().meeting("m");
+        let meeting = meeting_of(&id).unwrap();
+        let future = br#"{"tags": "a shape of a newer release"}"#;
+        {
+            let mut inner = f.vault.guard().unwrap();
+            let unlocked = inner.as_mut().unwrap();
+            unlocked.container.append(LIBRARY, records::ORGANIZATION, future).unwrap();
+            unlocked.container.append(meeting, records::USAGE, future).unwrap();
+        }
+        f.restart();
+        f.vault.unlock(false).unwrap();
+        f.vault.update(&id, &Change { tags: Some(vec!["new".into()]), ..Change::default() }).unwrap();
+        // The person is told the registry is read-only, and an edit is refused instead of vanishing when the vault locks.
+        assert!(f.vault.organization_view().unwrap().read_only);
+        assert_eq!(f.vault.organize(&Op::AddKind { name: "Sprint".into(), language: Language::En }).err(), Some(crate::meetings::vault::organize::ORGANIZATION_READ_ONLY));
+        assert_eq!(f.vault.undo_reorganization().err(), Some(crate::meetings::vault::organize::ORGANIZATION_READ_ONLY));
+        let call = crate::meetings::engine::Spent { job: "summary".into(), engine: "e".into(), model: "m".into(), calls: 1, ..Default::default() };
+        f.vault.add_usage(&id, vec![call]).unwrap();
+        let newest = |meeting: u64, kind: u8| f.vault.guard().unwrap().as_ref().unwrap().container.read(meeting, &[kind]).unwrap().pop().unwrap().2.to_vec();
+        assert_eq!((newest(LIBRARY, records::ORGANIZATION), newest(meeting, records::USAGE)), (future.to_vec(), future.to_vec()));
+    }
+
+    #[test]
+    fn the_type_that_the_person_confirms_is_inherited_by_the_series_and_never_replaced() {
+        let f = Fixture::new("org-series-kind");
+        let open = f.open();
+        let a = call(&open, "a", "Daily SOS", 100);
+        let b = call(&open, "b", "Daily SOS 2", 200);
+        f.vault.update(&a, &Change { kind: Some("daily".into()), ..Change::default() }).unwrap();
+        assert!(f.vault.update(&a, &Change { kind: Some("no-existe".into()), ..Change::default() }).is_err());
+        // The model says retro; the series says daily, and the person's own choice for `a` stands too.
+        f.vault.apply_classification(&b, Language::Es, true, &verdict("retro", &[]), Created { tags: [].to_vec(), kind: None }, 1).unwrap();
+        f.vault.apply_classification(&a, Language::Es, true, &verdict("retro", &[]), Created { tags: [].to_vec(), kind: None }, 1).unwrap();
+        assert_eq!((f.vault.read(&a).unwrap().item.kind.as_deref(), f.vault.read(&b).unwrap().item.kind.as_deref()), (Some("daily"), Some("daily")));
+        assert_eq!(f.vault.organization().unwrap().series.get("daily sos").and_then(|series: &Series| series.kind.clone()), Some("daily".into()));
+    }
+
+    #[test]
+    fn with_auto_organization_off_the_result_waits_as_suggestions_that_one_tap_accepts() {
+        let f = Fixture::new("org-suggest");
+        let open = f.open();
+        let a = call(&open, "a", "Cliente Acme", 100);
+        let b = call(&open, "b", "Cliente Acme", 200);
+        f.vault.apply_classification(&a, Language::Es, false, &verdict("client", &["acme"]), Created { tags: ["acme".to_string()].to_vec(), kind: None }, 1).unwrap();
+        let outcome = f.vault.apply_classification(&b, Language::Es, false, &verdict("client", &["acme"]), Created { tags: [].to_vec(), kind: None }, 2).unwrap();
+        assert!(!outcome.auto);
+        let suggested = outcome.suggested.unwrap();
+        assert_eq!((suggested.kind.as_deref(), suggested.tags.clone()), (Some("client"), vec!["acme".to_string()]));
+        assert_eq!(suggested.folder.as_ref().map(|pick| pick.path.clone()), Some(vec!["Cliente".to_string()]));
+        let before = f.vault.read(&b).unwrap().item;
+        assert_eq!((before.kind, before.folder, before.tags), (None, None, Vec::<String>::new()), "nothing changed yet");
+        f.vault.organize(&Op::Accept { id: b.clone(), part: Part::Kind }).unwrap();
+        assert_eq!(f.vault.read(&b).unwrap().item.suggested.unwrap().kind, None);
+        f.vault.organize(&Op::Accept { id: b.clone(), part: Part::All }).unwrap();
+        let after = f.vault.read(&b).unwrap().item;
+        assert_eq!((after.kind.as_deref(), after.tags.clone(), after.suggested.is_none()), (Some("client"), vec!["acme".to_string()], true));
+        assert_eq!(folder_name(&f, &after.folder).as_deref(), Some("Cliente"));
+        // Dismissing waits for nothing.
+        f.vault.apply_classification(&a, Language::Es, false, &verdict("client", &["otro"]), Created { tags: [].to_vec(), kind: None }, 3).unwrap();
+        f.vault.organize(&Op::Dismiss { id: a.clone() }).unwrap();
+        assert!(f.vault.read(&a).unwrap().item.suggested.is_none());
+    }
+
+    #[test]
+    fn renaming_and_merging_tags_rewrite_every_meeting_and_removing_one_takes_it_off_them() {
+        let f = Fixture::new("org-tags");
+        let open = f.open();
+        let a = open.meeting("a");
+        let b = open.meeting("b");
+        f.vault.update(&a, &Change { tags: Some(vec!["presu".into(), "x".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&b, &Change { tags: Some(vec!["budget".into(), "presu".into()]), ..Change::default() }).unwrap();
+        f.vault.organize(&Op::RenameTag { from: "presu".into(), to: "presupuesto".into() }).unwrap();
+        assert_eq!(f.vault.read(&a).unwrap().item.tags, ["presupuesto", "x"]);
+        f.vault.organize(&Op::MergeTags { from: "budget".into(), into: "presupuesto".into() }).unwrap();
+        assert_eq!(f.vault.read(&b).unwrap().item.tags, ["presupuesto"], "a meeting that had both has one");
+        f.vault.organize(&Op::RemoveTag { name: "x".into() }).unwrap();
+        assert_eq!(f.vault.read(&a).unwrap().item.tags, ["presupuesto"]);
+        assert!(f.vault.organize(&Op::RenameTag { from: "nada".into(), to: "otra".into() }).is_err());
+        assert_eq!(f.vault.list(&Filter::default()).unwrap().tags, ["presupuesto"]);
+    }
+
+    #[test]
+    fn removing_a_type_clears_it_from_the_meetings_and_the_rules_of_folders() {
+        let f = Fixture::new("org-remove-kind");
+        let open = f.open();
+        let a = open.meeting("a");
+        f.vault.put_folders(vec![Folder { id: "r".into(), name: "R".into(), parent: None, types: vec!["client".into(), "daily".into()], auto: false }]).unwrap();
+        f.vault.update(&a, &Change { kind: Some("client".into()), ..Change::default() }).unwrap();
+        f.vault.organize(&Op::RemoveKind { key: "client".into() }).unwrap();
+        assert_eq!(f.vault.read(&a).unwrap().item.kind, None);
+        assert_eq!(f.vault.list(&Filter::default()).unwrap().folders[0].types, ["daily"]);
+    }
+
+    fn arrangement(f: &Fixture, a: &str, b: &str) -> Proposal {
+        let mut proposal = Proposal {
+            base: f.vault.folders().unwrap(),
+            folders: vec![Folder { id: "new1".into(), name: "Nueva".into(), parent: None, ..Default::default() }],
+            merges: vec![Merge { from: "presu".into(), into: "presupuesto".into() }],
+            ..Proposal::default()
+        };
+        proposal.moves.insert(a.into(), Some("new1".into()));
+        proposal.moves.insert(b.into(), Some("new1".into()));
+        proposal.kinds.insert(b.into(), "planning".into());
+        proposal
+    }
+
+    #[test]
+    fn a_reorganization_writes_nothing_when_any_part_is_wrong_and_one_undo_restores_everything() {
+        let f = Fixture::new("org-reorganize");
+        let open = f.open();
+        let a = open.meeting("a");
+        let b = open.meeting("b");
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        f.vault.update(&a, &Change { folder: Some("old".into()), tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&b, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+        let snapshot = |f: &Fixture| {
+            let library = f.vault.list(&Filter::default()).unwrap();
+            (library.folders.iter().map(|folder| folder.id.clone()).collect::<Vec<_>>(), library.meetings.iter().map(|item| (item.id.clone(), item.folder.clone(), item.kind.clone(), item.tags.clone())).collect::<Vec<_>>())
+        };
+        let before = snapshot(&f);
+        // Each of these has one wrong part, and the right ones with it must not be written.
+        let mut wrong = arrangement(&f, &a, &b);
+        wrong.kinds.insert(a.clone(), "no-existe".into());
+        assert!(f.vault.apply_reorganization(&wrong).is_err());
+        let mut wrong = arrangement(&f, &a, &b);
+        wrong.moves.insert("ffffffffffffffff".into(), None);
+        assert!(f.vault.apply_reorganization(&wrong).is_err());
+        let mut wrong = arrangement(&f, &a, &b);
+        wrong.merges.push(Merge { from: "no".into(), into: "presupuesto".into() });
+        assert!(f.vault.apply_reorganization(&wrong).is_err());
+        let mut wrong = arrangement(&f, &a, &b);
+        wrong.folders[0].parent = Some("new1".into());
+        assert!(f.vault.apply_reorganization(&wrong).is_err());
+        let mut wrong = arrangement(&f, &a, &b);
+        wrong.moves.remove(&a);
+        assert!(f.vault.apply_reorganization(&wrong).is_err(), "the folder that goes still holds a meeting");
+        assert_eq!(snapshot(&f), before);
+        assert!(!f.vault.organization_view().unwrap().can_undo);
+        // The right one applies as one step.
+        f.vault.apply_reorganization(&arrangement(&f, &a, &b)).unwrap();
+        let (folders, meetings) = snapshot(&f);
+        assert_eq!(folders, ["new1"]);
+        assert!(meetings.iter().all(|(_, folder, _, tags)| folder.as_deref() == Some("new1") && tags == &["presupuesto".to_string()]));
+        assert_eq!(f.vault.read(&b).unwrap().item.kind.as_deref(), Some("planning"));
+        assert!(f.vault.read(&a).unwrap().item.title == "a", "a title never changes");
+        assert!(f.vault.organization_view().unwrap().can_undo);
+        f.vault.undo_reorganization().unwrap();
+        assert_eq!(snapshot(&f), before);
+        assert!(f.vault.undo_reorganization().is_err());
+        assert!(f.vault.organization().unwrap().tag("presu").is_some(), "the registry is back too");
+    }
+
+    fn folder_ids(f: &Fixture) -> Vec<String> {
+        f.vault.folders().unwrap().into_iter().map(|folder| folder.id).collect()
+    }
+
+    #[test]
+    fn a_proposal_over_folders_that_changed_since_is_refused_and_folders_made_since_are_kept() {
+        let f = Fixture::new("org-stale");
+        let open = f.open();
+        let (a, b) = (open.meeting("a"), open.meeting("b"));
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        f.vault.update(&a, &Change { folder: Some("old".into()), ..Change::default() }).unwrap();
+        f.vault.update(&a, &Change { tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&b, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+        let proposal = arrangement(&f, &a, &b);
+        // The person renames the folder that the proposal saw: nothing is overwritten.
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Renombrada".into(), parent: None, ..Default::default() }]).unwrap();
+        assert_eq!(f.vault.apply_reorganization(&proposal), Err(super::super::organize::ORGANIZATION_CHANGED));
+        assert_eq!(f.vault.folders().unwrap()[0].name, "Renombrada");
+        assert!(!f.vault.organization_view().unwrap().can_undo);
+        // A folder made after the proposal (by hand, or by a classification) is not lost.
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        let proposal = arrangement(&f, &a, &b);
+        let mut folders = f.vault.folders().unwrap();
+        folders.push(Folder { id: "later".into(), name: "Despues".into(), parent: None, ..Default::default() });
+        f.vault.put_folders(folders).unwrap();
+        f.vault.apply_reorganization(&proposal).unwrap();
+        let mut ids = folder_ids(&f);
+        ids.sort();
+        assert_eq!(ids, ["later", "new1"]);
+    }
+
+    /// A meeting that is not in the file: writing it fails after the folders and the other meetings were written.
+    fn ghost(f: &Fixture) -> String {
+        let id = u64::MAX - 1;
+        f.vault.with(|unlocked| {
+            unlocked.index.insert(id, Meta { title: "ghost".into(), ..Meta::default() });
+            Ok(())
+        }).unwrap();
+        id_of(id)
+    }
+
+    #[test]
+    fn a_write_that_fails_midway_puts_memory_and_file_back_as_they_were() {
+        let mut f = Fixture::new("org-rollback");
+        let (a, b) = (f.open().meeting("a"), f.open().meeting("b"));
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        f.vault.update(&a, &Change { folder: Some("old".into()), tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&b, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+        let before = (f.vault.list(&Filter::default()).unwrap().folders, f.vault.metas().unwrap());
+        let mut proposal = arrangement(&f, &a, &b);
+        let ghost = ghost(&f);
+        proposal.moves.insert(ghost, Some("new1".into()));
+        let expected = f.vault.metas().unwrap();
+        assert!(f.vault.apply_reorganization(&proposal).is_err());
+        assert_eq!(f.vault.metas().unwrap(), expected, "memory is as before");
+        assert_eq!(f.vault.folders().unwrap(), before.0);
+        assert!(!f.vault.organization_view().unwrap().can_undo);
+        assert!(f.vault.organization().unwrap().tag("presu").is_some());
+        // The file says the same after a restart.
+        f.restart();
+        let _open = f.open();
+        assert_eq!(f.vault.folders().unwrap(), before.0);
+        assert_eq!(f.vault.metas().unwrap(), before.1);
+        assert!(!f.vault.organization_view().unwrap().can_undo);
+    }
+
+    #[test]
+    fn undo_reverts_only_what_is_still_as_the_reorganization_left_it() {
+        let f = Fixture::new("org-undo-selective");
+        let open = f.open();
+        let (a, b, c) = (open.meeting("a"), open.meeting("b"), open.meeting("c"));
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        for id in [&a, &b] {
+            f.vault.update(id, &Change { folder: Some("old".into()), ..Change::default() }).unwrap();
+        }
+        f.vault.update(&a, &Change { tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&c, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+        let mut proposal = arrangement(&f, &a, &b);
+        proposal.kinds.remove(&b);
+        f.vault.apply_reorganization(&proposal).unwrap();
+        // Afterwards the person moves b, a folder is made that holds c, and the series of a learns another folder.
+        let mut folders = f.vault.folders().unwrap();
+        folders.push(Folder { id: "mine".into(), name: "Mia".into(), parent: None, ..Default::default() });
+        folders.push(Folder { id: "empty".into(), name: "Vacia".into(), parent: None, ..Default::default() });
+        f.vault.put_folders(folders).unwrap();
+        f.vault.update(&b, &Change { folder: Some("mine".into()), ..Change::default() }).unwrap();
+        f.vault.update(&c, &Change { folder: Some("mine".into()), ..Change::default() }).unwrap();
+        f.vault.undo_reorganization().unwrap();
+        let folder_of = |id: &str| f.vault.read(id).unwrap().item.folder;
+        assert_eq!(folder_of(&a).as_deref(), Some("old"), "a was still as left, so it goes back");
+        assert_eq!(folder_of(&b).as_deref(), Some("mine"), "b was moved since: it stays");
+        assert_eq!(folder_of(&c).as_deref(), Some("mine"));
+        let mut ids = folder_ids(&f);
+        ids.sort();
+        assert_eq!(ids, ["empty", "mine", "old"], "what was made after stays; the folder of the reorganization is gone only when empty");
+        assert!(f.vault.organization().unwrap().tag("presu").is_some());
+        assert!(f.vault.read(&a).unwrap().item.tags.contains(&"presu".to_string()));
+    }
+
+    #[test]
+    fn undo_keeps_a_folder_of_the_reorganization_that_holds_a_meeting_and_a_folder_that_no_longer_exists_clears_the_id() {
+        let f = Fixture::new("org-undo-folders");
+        let open = f.open();
+        let (a, b) = (open.meeting("a"), open.meeting("b"));
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        f.vault.update(&a, &Change { folder: Some("old".into()), ..Change::default() }).unwrap();
+        f.vault.update(&a, &Change { tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&b, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+        f.vault.apply_reorganization(&arrangement(&f, &a, &b)).unwrap();
+        // A third meeting lands in the new folder after the reorganization.
+        let c = f.open().meeting("c");
+        f.vault.update(&c, &Change { folder: Some("new1".into()), ..Change::default() }).unwrap();
+        // The person deletes the folder the meetings were in before.
+        f.vault.put_folders(f.vault.folders().unwrap().into_iter().filter(|folder| folder.id != "old").collect()).unwrap();
+        f.vault.undo_reorganization().unwrap();
+        let ids = folder_ids(&f);
+        assert!(ids.contains(&"new1".to_string()), "the folder that holds c stays");
+        assert!(!ids.contains(&"old".to_string()) || f.vault.read(&a).unwrap().item.folder.as_deref() == Some("old"));
+        for id in [&a, &b, &c] {
+            let folder = f.vault.read(id).unwrap().item.folder;
+            assert!(folder.is_none_or(|folder| ids.contains(&folder)), "no meeting points at a folder that is gone");
+        }
+    }
+
+    #[test]
+    fn undo_puts_back_the_folder_that_a_reorganization_taught_a_series() {
+        let f = Fixture::new("org-undo-series");
+        let open = f.open();
+        let a = call(&open, "Standup", "Standup 16 dic", 100);
+        let b = open.meeting("b");
+        f.vault.put_folders(vec![Folder { id: "old".into(), name: "Vieja".into(), parent: None, ..Default::default() }]).unwrap();
+        f.vault.update(&a, &Change { folder: Some("old".into()), ..Change::default() }).unwrap();
+        let key = f.vault.read(&a).unwrap().item.series.clone().expect("a series key");
+        f.vault.update(&a, &Change { tags: Some(vec!["presu".into()]), ..Change::default() }).unwrap();
+        f.vault.update(&b, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+
+        let learned_before = f.vault.organization().unwrap().series.get(&key).cloned();
+        f.vault.apply_reorganization(&arrangement(&f, &a, &b)).unwrap();
+        assert_eq!(f.vault.organization().unwrap().series.get(&key).and_then(|learned| learned.folder.clone()).as_deref(), Some("new1"));
+        f.vault.undo_reorganization().unwrap();
+        assert_eq!(f.vault.organization().unwrap().series.get(&key).cloned(), learned_before, "the series is as it was before the reorganization");
+    }
+
+    #[test]
+    fn a_recurring_series_shares_one_folder_named_by_the_series_that_the_first_meeting_joins_too() {
+        let f = Fixture::new("org-series-folder");
+        let open = f.open();
+        let a = call(&open, "Standup 1", "Standup 16 dic", 100);
+        let classify = |id: &str, at: u64| f.vault.apply_classification(id, Language::Es, true, &verdict("other", &[]), Created { tags: [].to_vec(), kind: None }, at).unwrap();
+        classify(&a, 1);
+        assert_eq!(f.vault.read(&a).unwrap().item.folder, None, "one meeting is not a series yet");
+        let b = call(&open, "Standup 2", "Standup 17 dic", 200);
+        let c = call(&open, "Standup 3", "Standup 18 dic", 300);
+        classify(&b, 2);
+        let folder = f.vault.read(&b).unwrap().item.folder.clone();
+        assert_eq!(folder_name(&f, &folder).as_deref(), Some("Standup"), "named by the series, not by this call");
+        assert_eq!(f.vault.read(&a).unwrap().item.folder, folder, "the first meeting joins it");
+        let key = f.vault.read(&b).unwrap().item.series.clone().unwrap();
+        assert_eq!(f.vault.organization().unwrap().series.get(&key).and_then(|series| series.folder.clone()), folder, "the series learned its folder");
+        classify(&c, 3);
+        assert_eq!(f.vault.read(&c).unwrap().item.folder, folder);
+        assert_eq!(f.vault.folders().unwrap().iter().filter(|folder| folder.name.starts_with("Standup")).count(), 1, "one folder for the whole series");
+    }
+}
+
+#[test]
+fn the_end_pass_replaces_the_transcript_atomically_and_what_cites_a_line_follows_it() {
+    let f = Fixture::new("replace-transcript");
+    let id = f.open().meeting("pass");
+    for (n, text) in [(1, "hola a todos"), (2, "el lanzamiento es el quince"), (3, "de enero sin falta"), (4, "reviso los precios")].into_iter() {
+        f.vault.append_segment(&id, &segment(n, n * 1000, text)).unwrap();
+    }
+    f.vault.append_formatted(&id, f.vault.stand(&id), &[records::Formatted { id: 1, text: "Hola a todos.".into() }, records::Formatted { id: 4, text: "Reviso los precios.".into() }]).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &json!({ "topics": [{ "title": "Plan", "points": [{ "text": "Fecha", "sources": [2, 3] }] }], "tasks": [{ "text": "Precios", "sources": [4, 9] }] })).unwrap();
+    f.vault.edit_meta(&id, |meta| meta.tasks = vec![crate::meetings::model::Task { text: "Precios".into(), sources: vec![2, 4, 3], ..Default::default() }]).unwrap();
+    // The summary that the person edited cites lines with its markers too.
+    let edited = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Fecha" }, { "type": "source", "attrs": { "ids": [3, 2], "unsourced": false } }, { "type": "source", "attrs": { "ids": [9] } }] }] });
+    f.vault.update(&id, &Change { summary_doc: Some(edited.to_string()), ..Change::default() }).unwrap();
+    let key = f.key();
+    let meeting = meeting_of(&id).unwrap();
+    f.vault.with(|unlocked| unlocked.container.append(meeting, records::MARKED, &records::encode(&vec![3u64]))).unwrap();
+    // The pass hears lines 2 and 3 as one line (id 2), changes the words of line 4, and keeps line 1 as it was.
+    let old = marker("old-words");
+    f.vault.append_segment(&id, &segment(4, 4000, &old)).unwrap();
+    let lines = f
+        .vault
+        .replace_transcript(&id, f.vault.transcript_epoch(&id), |current, _| {
+            assert_eq!(current.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 3, 4], "the plan reads the newest lines");
+            Some(Transcript {
+                segments: vec![segment(1, 1000, "hola a todos"), segment(2, 2000, "el lanzamiento es el quince de enero sin falta"), segment(4, 4000, "reviso los precios mañana")],
+                moved: BTreeMap::from([(3, 2)]),
+            })
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(lines.len(), 3);
+    let doc = f.vault.read(&id).unwrap();
+    assert_eq!(doc.segments.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 4]);
+    assert_eq!(doc.segments[1].text, "el lanzamiento es el quince de enero sin falta");
+    // A formatted line stays only where its line kept its text.
+    assert_eq!(doc.formatted.iter().map(|line| line.id).collect::<Vec<_>>(), vec![1]);
+    // The citations of line 3 now point to line 2; one that named no line goes.
+    let summary = doc.summary.unwrap();
+    assert_eq!(summary["topics"][0]["points"][0]["sources"], json!([2]));
+    assert_eq!(summary["tasks"][0]["sources"], json!([4]));
+    // [2, 4, 3] re-points to [2, 4, 2]: each line is cited once.
+    assert_eq!(doc.item.tasks[0].sources, vec![2, 4]);
+    assert_eq!(doc.marked, vec![2]);
+    let markers: Value = serde_json::from_str(doc.summary_doc.as_deref().unwrap()).unwrap();
+    assert_eq!(markers["content"][0]["content"][1]["attrs"]["ids"], json!([2]), "the edited summary follows the line");
+    assert_eq!(markers["content"][0]["content"][2]["attrs"]["ids"], json!([]), "a marker of a line that never was cites none");
+    // The pass changes no key: the Keychain is not written.
+    assert_eq!(f.key(), key);
+    // The old words are not in the file any more, and the vault reads the same after a restart.
+    assert!(find_in_files(f.folder.path(), old.as_bytes()).is_empty());
+    let mut f = f;
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().segments.len(), 3);
+    // A plan that keeps the live text changes nothing.
+    let since = f.vault.transcript_epoch(&id);
+    assert_eq!(f.vault.replace_transcript(&id, since, |_, _| None).unwrap(), None);
+    assert_eq!(f.vault.read(&id).unwrap().segments.len(), 3);
+}
+
+#[test]
+fn an_end_pass_that_lands_after_keep_only_summary_or_delete_writes_nothing() {
+    let f = Fixture::new("replace-after-keep-only");
+    let id = f.open().meeting("pass");
+    let said = marker("live-words");
+    f.vault.append_segment(&id, &segment(1, 1000, &said)).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &json!({ "topics": [{ "title": "Plan", "points": [{ "text": "Fecha", "sources": [1] }] }] })).unwrap();
+    f.vault.edit_meta(&id, |meta| meta.improving = true).unwrap();
+    // The pass starts, and the person keeps only the summary while it reads.
+    let since = f.vault.transcript_epoch(&id);
+    f.vault.keep_only_summary(&id).unwrap();
+    let heard = marker("heard-again");
+    let wrote = f.vault.replace_transcript(&id, since, |_, _| Some(Transcript { segments: vec![segment(1, 1000, &heard)], moved: BTreeMap::new() })).unwrap();
+    assert_eq!(wrote, None);
+    let doc = f.vault.read(&id).unwrap();
+    assert!(doc.summary_only && doc.segments.is_empty() && !doc.improving && !doc.improve_failed);
+    assert!(find_in_files(f.folder.path(), heard.as_bytes()).is_empty() && find_in_files(f.folder.path(), said.as_bytes()).is_empty());
+    // A summary-only meeting never takes a transcript, even from a pass that began after the keep.
+    let after = f.vault.transcript_epoch(&id);
+    assert_eq!(f.vault.replace_transcript(&id, after, |_, _| Some(Transcript { segments: vec![segment(1, 1000, &heard)], moved: BTreeMap::new() })).unwrap(), None);
+    assert!(f.vault.read(&id).unwrap().segments.is_empty());
+    // A deleted meeting: nothing to write, and no error.
+    let other = Id(&f.vault).meeting("gone");
+    f.vault.append_segment(&other, &segment(1, 0, "texto")).unwrap();
+    let since = f.vault.transcript_epoch(&other);
+    f.vault.delete(&other).unwrap();
+    assert_eq!(f.vault.replace_transcript(&other, since, |_, _| Some(Transcript { segments: vec![segment(1, 0, "otro")], moved: BTreeMap::new() })).unwrap(), None);
+}
+
+#[test]
+fn the_marks_of_the_end_pass_are_absent_when_false_so_the_last_stable_release_reads_them() {
+    // What this build writes: the new fields only when they say something.
+    let plain = serde_json::to_value(Meta { title: "t".into(), ..Meta::default() }).unwrap();
+    assert!(plain.get("improving").is_none() && plain.get("improveFailed").is_none() && plain.get("improve_failed").is_none(), "{plain}");
+    let failed = serde_json::to_value(Meta { improve_failed: true, ..Meta::default() }).unwrap();
+    // A record of 1.0.0-beta.43 (no such fields) reads with both false, and a newer one reads back.
+    let old: Meta = serde_json::from_value(plain).unwrap();
+    assert!(!old.improving && !old.improve_failed);
+    let back: Meta = serde_json::from_value(failed).unwrap();
+    assert!(back.improve_failed);
+}
+
+#[test]
+fn a_crash_during_the_end_pass_leaves_the_live_text_and_says_it_was_not_improved() {
+    let mut f = Fixture::new("crash-improving");
+    let id = f.open().meeting("pass");
+    f.vault.append_segment(&id, &segment(1, 0, "texto en vivo")).unwrap();
+    f.vault.edit_meta(&id, |meta| {
+        meta.transcribing = true;
+        meta.improving = true;
+    })
+    .unwrap();
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    let doc = f.vault.read(&id).unwrap();
+    assert!(!doc.improving && doc.improve_failed && !doc.transcribing);
+    assert!(doc.losses.is_empty(), "every live line was sealed before the pass began");
+    assert_eq!(doc.segments.len(), 1);
+}
+
+#[test]
+fn a_meeting_that_let_its_transcript_go_takes_no_line_formatted_line_voice_or_summary_made_before() {
+    let f = Fixture::new("let-go-writes");
+    let open = f.open();
+    let id = open.meeting("Contrato");
+    f.vault.append_segment(&id, &segment(1, 0, "la clausula es secreta")).unwrap();
+    f.vault.put_summary(&id, f.vault.stand(&id), &json!({"overview": "resumen"})).unwrap();
+    // A worker read the lines here.
+    let (_, before) = f.vault.read_standing(&id).unwrap();
+    f.vault.keep_only_summary(&id).unwrap();
+    let formatted = [records::Formatted { id: 1, text: "La cláusula es secreta.".into() }];
+    assert!(f.vault.append_formatted(&id, before, &formatted).is_err());
+    assert!(f.vault.put_summary(&id, before, &json!({"overview": "@{v1} otra"})).is_err(), "a summary in flight does not land over the settled one");
+    // Nor does anything made after it: a meeting that keeps only its summary takes no line, mask or voice again.
+    let now = f.vault.stand(&id);
+    assert_ne!(now, before);
+    assert!(f.vault.append_formatted(&id, now, &formatted).is_err());
+    assert!(f.vault.put_summary(&id, now, &json!({"overview": "otra"})).is_err());
+    assert!(f.vault.append_segment(&id, &segment(2, 1000, "vuelve")).is_err());
+    assert!(f.vault.put_voices(&id, &Voices::default()).is_err());
+    // What it keeps can still change: the notes are the person's.
+    f.vault.put_notes(&id, "notas").unwrap();
+    let read = f.vault.read(&id).unwrap();
+    assert!(read.segments.is_empty() && read.formatted.is_empty());
+    assert_eq!(read.summary.unwrap()["overview"], json!("resumen"));
+    // A deleted meeting takes nothing either.
+    let gone = open.meeting("Otra");
+    let (_, read_before) = f.vault.read_standing(&gone).unwrap();
+    f.vault.delete(&gone).unwrap();
+    assert!(f.vault.put_summary(&gone, read_before, &json!({})).is_err());
+    assert!(f.vault.append_formatted(&gone, read_before, &formatted).is_err());
+}
+
+#[test]
+fn formatted_lines_of_words_that_the_end_pass_replaced_are_not_written() {
+    let f = Fixture::new("stale-format");
+    let open = f.open();
+    let id = open.meeting("Paso");
+    f.vault.append_segment(&id, &segment(1, 0, "hola a todos")).unwrap();
+    let before = f.vault.stand(&id);
+    f.vault
+        .replace_transcript(&id, f.vault.transcript_epoch(&id), |current, _| Some(Transcript { segments: vec![Segment { text: "hola a todas".into(), ..current[0].clone() }], moved: BTreeMap::new() }))
+        .unwrap();
+    assert!(f.vault.append_formatted(&id, before, &[records::Formatted { id: 1, text: "Hola a todos.".into() }]).is_err());
+    f.vault.append_formatted(&id, f.vault.stand(&id), &[records::Formatted { id: 1, text: "Hola a todas.".into() }]).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().formatted.len(), 1);
 }

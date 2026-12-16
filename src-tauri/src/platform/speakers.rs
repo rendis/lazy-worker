@@ -23,6 +23,15 @@ pub struct Turn {
     pub speaker: u32,
 }
 
+/// The speaker that a stretch sounds most like in the last diarization, and how much: cosine similarity between the
+/// stretch and the speaker's centroid, both raw WeSpeaker embeddings (the space `THRESHOLD` of the voices belongs to). An
+/// adapter with no measure says 1.0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Match {
+    pub speaker: u32,
+    pub score: f32,
+}
+
 pub trait Speakers: Send + Sync {
     /// Loads the models. It waits for them, so it takes seconds.
     fn open(&self, models: SpeakerModels) -> Result<Box<dyn Diarizing>, Code>;
@@ -33,7 +42,7 @@ pub trait Diarizing: Send {
     fn listen(&mut self, samples: &[f32]) -> Result<(), Code>;
     /// Who spoke when in everything heard so far. It takes about a second for each minute of the stream.
     fn diarize(&mut self) -> Result<Vec<Turn>, Code>;
-    /// The speaker of each stretch `(start_ms, end_ms)`, among those of the last `diarize`; none when there is no
-    /// diarization yet or the stretch is too short to measure.
-    fn who(&mut self, spans: &[(u64, u64)]) -> Result<Vec<Option<u32>>, Code>;
+    /// The nearest speaker of each stretch `(start_ms, end_ms)`, among those of the last `diarize`, with the score; none
+    /// when there is no diarization yet or the stretch is too short to measure. It never decides that nobody matches.
+    fn who(&mut self, spans: &[(u64, u64)]) -> Result<Vec<Option<Match>>, Code>;
 }

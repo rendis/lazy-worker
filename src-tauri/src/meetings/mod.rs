@@ -25,6 +25,7 @@ pub mod glossary;
 pub mod model;
 pub mod models;
 pub mod naming;
+pub mod organize;
 pub mod recorder;
 pub mod screens;
 pub mod search;
@@ -48,6 +49,8 @@ pub use vault::Vault;
 pub const UNSUPPORTED: &str = "meetingsUnsupported";
 /// The answer for an id that names no meeting.
 pub const NOT_FOUND: &str = "meetingNotFound";
+/// "Delete the transcript" waits while the meeting is being recorded or its end pass reads it.
+pub const TRANSCRIPT_IN_USE: &str = "meetingsTranscriptInUse";
 /// The answer to a device that reads the meeting that is still recording: its transcript is never live there.
 pub const RECORDING: &str = "meetingRecording";
 
@@ -92,6 +95,9 @@ pub struct Recording {
     /// The title that the person accepted or typed while the recording runs, read from the vault, so a view that
     /// loads again still names the meeting by it. `None` while the title is the recorder's own.
     pub title: Option<String>,
+    /// The speech model that writes the lines now (`TranscriptionEngine::id`), or the one it is changing to. Meetings::recording
+    /// adds it from the writer.
+    pub speech_model: Option<&'static str>,
 }
 
 /// What the Meetings view reads about this device: whether it supports meetings and why not, whether detection is
@@ -188,6 +194,19 @@ impl Meetings {
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
+        // A meeting deleted (or kept as its summary only) loses at once what is kept outside the vault for it: the audio of its
+        // end pass, and the lines that its summary worker holds.
+        let (heard, summarized) = (Arc::downgrade(&transcription), Arc::downgrade(&summaries));
+        vault.set_forget(Arc::new(move |meeting| {
+            if let Some(transcription) = heard.upgrade() {
+                transcription.forget_audio(meeting);
+            }
+            if let Some(summaries) = summarized.upgrade() {
+                summaries.let_go(meeting);
+            }
+        }));
+        let ranking = search.clone();
+        summaries.organizer().set_meaning(Arc::new(move |text, names| ranking.similarity(text, names).ok()));
         Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, screen, voice, audio, detecting: None }
     }
 
@@ -227,6 +246,12 @@ impl Meetings {
     }
 
     /// The models on this device. A download runs in the background, so a caller holds no lock of the app for it.
+    /// Keeps the audio of each recording, sealed, in `folder` until the end-of-meeting pass is over, and deletes what a
+    /// process that ended left there. A meeting deleted (or kept as its summary only) loses its audio at once (`Vault::set_forget`).
+    pub fn keep_audio_in(&self, folder: std::path::PathBuf) {
+        self.transcription.set_audio(transcribe::audio::AudioStore::open(folder));
+    }
+
     /// Starts by itself the downloads that Meetings always needs: the speech model of the saved setting (Whisper
     /// unless the person chose another in the advanced mode), the voice models and the search model. Called once at
     /// launch; a download that the person stopped goes on at the next one, and a paused one stays paused.
@@ -292,12 +317,28 @@ impl Meetings {
         self.recorder.set_detecting(self.detecting.is_some());
     }
 
+    /// Changes the speech model of the recording that runs, when its files are on this device. The setting is not saved:
+    /// the next recording starts with the model of the settings.
+    pub fn switch_speech_model(&self, engine: settings::TranscriptionEngine) -> Result<(), &'static str> {
+        let recording = self.recorder.recording().ok_or("meetingNoRecording")?;
+        let models = self.models.state();
+        let model = match engine {
+            settings::TranscriptionEngine::Whisper => models.transcription,
+            settings::TranscriptionEngine::CohereNano => models.cohere_nano,
+        };
+        if model.status != model::ModelStatus::Ready {
+            return Err("meetingsModelsMissing");
+        }
+        self.transcription.switch(&recording.id, engine)
+    }
+
     /// The recording that runs, with the title that its summary proposed.
     pub fn recording(&self) -> Option<Recording> {
         self.recorder.recording().map(|recording| Recording {
             transcription_interrupted: self.transcription.interrupted(&recording.id),
             suggested_title: self.vault.suggested_title(&recording.id),
             title: self.vault.own_title(&recording.id),
+            speech_model: self.transcription.engine_of(&recording.id).map(settings::TranscriptionEngine::id),
             ..recording
         })
     }
@@ -347,6 +388,12 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
                 settings::Role::Format => current.format = profile,
                 settings::Role::Summary => current.summary = profile,
             })
+        }
+        SetMeetingLiveFormat { on } => save(controller, |current| current.live_format = on),
+        SetMeetingAutoOrganize { on } => save(controller, |current| current.auto_organize = on),
+        SetMeetingSpeechModel { engine } => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.switch_speech_model(engine)?;
+            Ok(Value::Null)
         }
         // Capture and detection. The recorder works with no lock of the app held: starting waits for the vault.
         GetMeetingSources => json(recorder_of(controller)?.sources()),
@@ -436,6 +483,30 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             summaries.regenerate(&meeting, profile)?;
             Ok(Value::Null)
         }
+        ProcessMeetingAgain { id: meeting } => {
+            id(&meeting)?;
+            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            readable(controller)?;
+            summaries.process_again(&meeting)?;
+            Ok(Value::Null)
+        }
+        GetMeetingOrganization => json(readable(controller)?.organization_view()?),
+        OrganizeMeetings { op } => {
+            op.validate()?;
+            let organizer = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries().organizer();
+            let reply = readable(controller)?.organize(&op)?;
+            // A type that the person named gets its other language from the engine, once, in the background.
+            if let Some((key, typed, language)) = reply.translate.clone() {
+                organizer.translate_kind(key, typed, language);
+            }
+            json(reply)
+        }
+        ReorganizeMeetings { step } => {
+            step.validate()?;
+            let organizer = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries().organizer();
+            readable(controller)?;
+            organizer.reorganize(&step)
+        }
         DownloadMeetingModel { model } => {
             let models = controller.lock().map_err(|_| "workerUnavailable")?.meetings.models();
             models.download(model)?;
@@ -513,7 +584,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         KeepOnlyMeetingSummary { id: meeting } => {
             id(&meeting)?;
-            readable(controller)?.keep_only_summary(&meeting)?;
+            keep_only_summary(&*readable(controller)?, &meeting)?;
             Ok(Value::Null)
         }
         SaveMeetingFolders { folders } => {
@@ -525,7 +596,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             id(&meeting)?;
             let vault = readable(controller)?;
             let meeting = vault.read(&meeting)?;
-            crate::clipboard::write_concealed(&export::summary_markdown(&meeting, language))?;
+            crate::clipboard::write_concealed(&export::summary_markdown(&meeting, language, owner_name(controller).as_deref()))?;
             Ok(Value::Null)
         }
         // Voices: the known ones that later meetings recognize, and the names of one meeting.
@@ -671,8 +742,13 @@ pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str,
         return Ok(Value::Null);
     };
     let path = path.into_path().map_err(|_| "badRequest")?;
-    std::fs::write(path, export::markdown(&meeting, folder.as_deref(), language, !meeting.summary_only)).map_err(|_| "saveFailed")?;
+    std::fs::write(path, export::markdown(&meeting, folder.as_deref(), language, !meeting.summary_only, owner_name(controller).as_deref())).map_err(|_| "saveFailed")?;
     Ok(Value::Bool(true))
+}
+
+/// The name that the person gave for their own voice, for the exports ("Yo" / "Me" when there is none).
+fn owner_name(controller: &Controller) -> Option<String> {
+    controller.lock().ok()?.activity.preferences().meetings.owner_name
 }
 
 /// The names of voices. Like the recorder, it works with no lock of the app held.
@@ -737,9 +813,38 @@ fn save(controller: &Controller, change: impl FnOnce(&mut Settings)) -> Result<V
     Ok(Value::Null)
 }
 
+/// "Delete the transcript", refused while the recording or its end pass still writes the transcript (the menu says so too).
+fn keep_only_summary(vault: &Vault, meeting: &str) -> Result<(), &'static str> {
+    let read = vault.read(meeting)?;
+    if read.transcribing || read.improving {
+        return Err(TRANSCRIPT_IN_USE);
+    }
+    vault.keep_only_summary(meeting)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_transcript_of_a_meeting_that_records_or_improves_is_not_deleted() {
+        let system = fake::system();
+        let root = crate::test_support::fresh_path("lw-meetings-keep-busy");
+        let vault = Vault::new(root.join("meetings"), system.secrets, system.verification, system.session_activity);
+        vault.unlock(false).unwrap();
+        let id = vault.create_meeting(vault::Meta { transcribing: true, ..vault::Meta::default() }).unwrap();
+        assert_eq!(keep_only_summary(&vault, &id), Err(TRANSCRIPT_IN_USE));
+        vault.edit_meta(&id, |meta| {
+            meta.transcribing = false;
+            meta.improving = true;
+        }).unwrap();
+        assert_eq!(keep_only_summary(&vault, &id), Err(TRANSCRIPT_IN_USE));
+        assert!(!vault.read(&id).unwrap().summary_only);
+        vault.edit_meta(&id, |meta| meta.improving = false).unwrap();
+        assert_eq!(keep_only_summary(&vault, &id), Ok(()));
+        assert!(vault.read(&id).unwrap().summary_only);
+        let _ = std::fs::remove_dir_all(root);
+    }
     use crate::platform::{fake, Reason, Support};
 
     fn meetings(support: Support) -> Meetings {

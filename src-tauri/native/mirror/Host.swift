@@ -6,6 +6,11 @@ import ApplicationServices
 import ScreenCaptureKit
 import VideoToolbox
 
+/// Two frames within a point of each other: Accessibility rounds what it reports.
+func same(_ a: CGRect, _ b: CGRect) -> Bool {
+    abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
+}
+
 /// A window of the app or of one of its helper processes, as the window server lists it.
 struct Spot {
     let pid: pid_t
@@ -44,6 +49,40 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     var lastBadge = ""
     /// The viewer said that it reads `badge` frames. An older one ends on a frame it does not know.
     var readsBadge = false
+    /// The four flags below are set on one queue and read on others, so they are read and written under `flagLock`.
+    private let flagLock = NSLock()
+    private var flags = (readsState: false, readsReason: false, paused: false, movedLocally: false)
+    private func flag<T>(_ read: (inout (readsState: Bool, readsReason: Bool, paused: Bool, movedLocally: Bool)) -> T) -> T {
+        flagLock.lock(); defer { flagLock.unlock() }
+        return read(&flags)
+    }
+    /// The viewer said that it reads `state` frames ("in use there"). One that does not is resumed by its own input.
+    var readsState: Bool { get { flag { $0.readsState } } set { flag { $0.readsState = newValue } } }
+    /// The viewer said that it reads `reason` frames (why the host ended the mirror).
+    var readsReason: Bool { get { flag { $0.readsReason } } set { flag { $0.readsReason = newValue } } }
+    /// The person at this device is using the window: the mirror stopped moving it and stopped the picture, and
+    /// waits for the viewer to ask to resume. It never fights the person who is here.
+    var paused: Bool { get { flag { $0.paused } } set { flag { $0.paused = newValue } } }
+    /// The person here moved or resized the window, so it stays where they put it when the mirror ends.
+    var movedLocally: Bool { get { flag { $0.movedLocally } } set { flag { $0.movedLocally = newValue } } }
+    /// The window's frame and full screen when the mirror gave way, to see whether the person here changed it. Under `flagLock`.
+    private var pausedAtStore: (frame: CGRect, full: Bool)?
+    var pausedAt: (frame: CGRect, full: Bool)? {
+        get { flagLock.lock(); defer { flagLock.unlock() }; return pausedAtStore }
+        set { flagLock.lock(); pausedAtStore = newValue; flagLock.unlock() }
+    }
+    /// When the viewer last sent input, and when it last said that someone looks at it (the host's own clock). Under `heldLock`.
+    var lastRemoteNs: UInt64 = 0
+    var lastPresentNs: UInt64 = 0
+    /// Since when the viewer window cannot be seen (minimized or covered), 0 while it can.
+    var hiddenSinceNs: UInt64 = 0
+    /// What `pin` saw at its last check, whether that check wrote, and how many writes in a row did not take.
+    var pinSeen: CGRect?
+    var pinWrote = false
+    var pinWrites = 0
+    /// When the present minute of write-backs started, and how many `pin` made in it.
+    var pinMinuteNs: UInt64 = 0
+    var pinMinuteWrites = 0
     /// A window in place moved to another display, and the capture is moving there.
     var moving = false
     /// A drag of the app's top bar was handed to the viewer.
@@ -144,6 +183,9 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             self.faster()
             self.follow()
             self.followPlace()
+            self.watchLocal()
+            self.watchPaused()
+            self.watchIdle()
             self.pin()
             let tick = self.ticks
             self.scanQueue.async {
@@ -176,6 +218,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         live = true
         needKey = true
         refined = 0
+        touchRemote()
+        touchPresent()
         geometry()
         info()
         beat = pulse(wire, on: frames)
@@ -251,6 +295,11 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             return
         }
         if shown != nil {
+            // While the person here uses the window, a window they hid or minimized stays as they left it.
+            if paused {
+                goneTicks = 0
+                return
+            }
             if let app = NSRunningApplication(processIdentifier: pid), app.isHidden {
                 app.unhide()
                 return
@@ -288,11 +337,19 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         let label = dockBadges()[bundle] ?? ""
         guard label != lastBadge else { return }
         lastBadge = label
-        wire.send(.badge, Data(label.utf8))
+        // A viewer that reads `state` frames also reads an empty one, which clears the badge. An older viewer ends on
+        // an empty frame, so it gets one space, which it shows as a badge with no text: it has no way to clear one.
+        wire.send(.badge, Data((label.isEmpty && !readsState ? " " : label).utf8))
     }
 
-    func finish(_ why: String) -> Never {
+    /// Ends the mirror. A viewer that reads `reason` frames is told why first (`code`, see `Reason`), and the frame
+    /// is written before the program ends, waiting one second at most for a viewer that no longer reads.
+    func finish(_ why: String, reason code: Reason? = nil) -> Never {
         note(why)
+        if let code, readsReason {
+            wire.send(.reason, Data([code.rawValue]))
+            wire.flush(within: 1)
+        }
         cleanUp()
         exit(0)
     }
@@ -375,15 +432,20 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// person means for the mirror, would move it inside that display and uncover what lies behind.
     /// A press that starts to move the window (the app's own top bar) is not for the app: the press is let go there,
     /// the window goes back, and the viewer moves its own window with that drag instead.
+    /// Only a press that came from the viewer counts: a drag by the person at this device is theirs, and is never
+    /// let go or undone (`pin` sees the move and the mirror gives way).
     func watchMove() {
-        guard let fixed, let element, !handed, CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
+        guard !paused, let fixed, let element, !handed else { return }
+        heldLock.lock(); let remote = heldButtons.contains(0); heldLock.unlock()
+        guard remote, CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
         var point = CGPoint.zero
         guard let place = attribute(element, kAXPositionAttribute) else { return }
         AXValueGetValue(place as! AXValue, .cgPoint, &point)
         guard abs(point.x - fixed.minX) > 1 || abs(point.y - fixed.minY) > 1 else { return }
         handed = true
+        heldLock.lock(); heldButtons.remove(0); heldLock.unlock()
         if let here = CGEvent(source: nil)?.location {
-            CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: here, mouseButton: .left)?.post(tap: .cghidEventTap)
+            postHID(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: here, mouseButton: .left))
         }
         var back = fixed.origin
         if let value = AXValueCreate(.cgPoint, &back) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
@@ -392,12 +454,45 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     /// Puts the window back at its place and size once the button is up.
+    ///
+    /// The person here never reaches this: their input pauses the mirror first (`watchLocal`), and a change made while
+    /// paused is theirs (`watchPaused`). So a change seen here is the viewer's or the application's own: a full screen
+    /// is undone (on its own display the window stays windowed, as `control` keeps it), and a frame is written back.
+    /// A frame that stays as the application made it after our own write (a size it clamps) is written back three
+    /// times at most, then left; and an application that keeps moving its own window gets at most
+    /// `pinWritesPerMinute` write-backs a minute, then keeps the frame it chose until the minute ends.
     func pin() {
-        guard let fixed, let element = axWindow(), CGEventSource.buttonState(.combinedSessionState, button: .left) == false else { return }
+        guard !paused, let fixed, let element = axWindow(), CGEventSource.buttonState(.combinedSessionState, button: .left) == false else { return }
         var point = CGPoint.zero, size = CGSize.zero
         guard let place = attribute(element, kAXPositionAttribute), let extent = attribute(element, kAXSizeAttribute) else { return }
         AXValueGetValue(place as! AXValue, .cgPoint, &point)
         AXValueGetValue(extent as! AXValue, .cgSize, &size)
+        let now = CGRect(origin: point, size: size)
+        if same(now, fixed) {
+            pinSeen = now
+            pinWrote = false
+            pinWrites = 0
+            return
+        }
+        if attribute(element, "AXFullScreen") as? Bool == true {
+            // Full screen that the viewer asked for (the green button or a shortcut in the picture).
+            AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, kCFBooleanFalse)
+            pinSeen = nil
+            return
+        }
+        // What the application made of our own write is judged at the next check.
+        if pinWrote {
+            pinSeen = now
+            pinWrote = false
+            return
+        }
+        if let seen = pinSeen, !same(now, seen) { pinWrites = 0 }
+        guard pinWrites < 3 else { return }
+        let tick = nowNs()
+        if tick &- pinMinuteNs > 60_000_000_000 { (pinMinuteNs, pinMinuteWrites) = (tick, 0) }
+        guard pinMinuteWrites < Self.pinWritesPerMinute else { return }
+        pinMinuteWrites += 1
+        if pinMinuteWrites == Self.pinWritesPerMinute { note("the application keeps moving its window; it stays as it is for the rest of the minute") }
         if abs(point.x - fixed.minX) > 1 || abs(point.y - fixed.minY) > 1 {
             var back = fixed.origin
             if let value = AXValueCreate(.cgPoint, &back) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
@@ -405,6 +500,108 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         if abs(size.width - fixed.width) > 1 || abs(size.height - fixed.height) > 1 {
             var whole = fixed.size
             if let value = AXValueCreate(.cgSize, &whole) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) }
+        }
+        pinWrites += 1
+        pinWrote = true
+        pinSeen = now
+    }
+
+    // MARK: the person at this device, and how long a mirror may sit unused
+
+    /// The most times `pin` writes the window back in a minute.
+    static let pinWritesPerMinute = 12
+    /// Input here that is newer than the last input from the viewer by this much was not caused by it.
+    static let localMargin = 0.15
+    /// No input from a viewer that someone looks at for this long ends the mirror.
+    static let idleEndNs: UInt64 = 30 * 60 * 1_000_000_000
+    /// A viewer window that cannot be seen (minimized or covered) for this long ends the mirror.
+    static let hiddenEndNs: UInt64 = 10 * 60 * 1_000_000_000
+
+    func touchRemote() { heldLock.lock(); lastRemoteNs = nowNs(); heldLock.unlock() }
+    func touchPresent() { heldLock.lock(); lastPresentNs = nowNs(); heldLock.unlock() }
+
+    /// Seconds since the viewer last sent input.
+    func remoteAge() -> Double {
+        heldLock.lock(); defer { heldLock.unlock() }
+        return Double(nowNs() &- lastRemoteNs) / 1e9
+    }
+
+    /// The mirror yields to the person here: it stops moving the window and stops the picture, lets go of what the
+    /// viewer holds down, and tells a viewer that reads it, which shows "In use" and a way to resume.
+    func giveWay(_ why: String) {
+        guard !paused else { return }
+        pausedAt = windowState()
+        paused = true
+        note("\(why); the mirror yields and waits")
+        if readsState { wire.send(.state, Data([1])) }
+        inputQueue.async { self.letGo() }
+    }
+
+    /// Whether the person here used the pointer or the keyboard in the last `seconds`: input that no mirror posted.
+    /// The system's idle counters count posted events too, so input newer than the last that any mirror helper of
+    /// this user posted (`Posted`, shared by all of them) or that this viewer sent is what counts. Reading the
+    /// counters needs no permission. Input that another program posts (Screen Sharing, automation) still counts.
+    func localInput(within seconds: Double, types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .rightMouseDown, .keyDown, .flagsChanged, .scrollWheel]) -> Bool {
+        let idle = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
+        return idle < seconds && idle < min(remoteAge(), Posted.age()) - Self.localMargin
+    }
+
+    /// Input at this device that no mirror sent. Not for a window in place, which the person here is expected to use.
+    func watchLocal() {
+        guard live, !paused, !inPlace, fixed != nil, localInput(within: 0.5) else { return }
+        giveWay("the person here is using this device")
+    }
+
+    /// The window's frame and full screen state, as Accessibility gives them.
+    func windowState() -> (frame: CGRect, full: Bool)? {
+        guard let element = axWindow(),
+              let place = attribute(element, kAXPositionAttribute), let extent = attribute(element, kAXSizeAttribute)
+        else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        AXValueGetValue(place as! AXValue, .cgPoint, &point)
+        AXValueGetValue(extent as! AXValue, .cgSize, &size)
+        return (CGRect(origin: point, size: size), attribute(element, "AXFullScreen") as? Bool == true)
+    }
+
+    /// While the mirror gives way, nothing from the viewer reaches the window, so a window that left the frame or the
+    /// full screen state it had when the mirror paused was changed by the person here: it stays as they left it when
+    /// the mirror ends (`restore`). A viewer that resumes takes it back.
+    func watchPaused() {
+        guard paused, !movedLocally, let was = pausedAt, let now = windowState() else { return }
+        guard now.full != was.full || (!now.full && !same(now.frame, was.frame)) else { return }
+        movedLocally = true
+        note(now.full ? "the person here put the window in full screen" : "the person here moved or resized the window")
+    }
+
+    /// A mirror nobody uses ends and puts the window back: the viewer sent no input and nobody looked at it for
+    /// 30 minutes, or its window could not be seen for 10.
+    /// Only for a viewer that negotiated `reason` or `state`: an older one would see the end as a lost connection.
+    func watchIdle() {
+        guard live, readsReason || readsState else { return }
+        let now = nowNs()
+        if !shown, hiddenSinceNs != 0, now &- hiddenSinceNs > Self.hiddenEndNs { finish("the viewer has been out of sight for 10 minutes", reason: .hidden) }
+        heldLock.lock(); let last = max(lastRemoteNs, lastPresentNs); heldLock.unlock()
+        if now &- last > Self.idleEndNs { finish("nobody has used the mirror for 30 minutes", reason: .idle) }
+    }
+
+    /// The viewer asks to take the window back: it is placed on its display again and the picture goes on.
+    func resume() {
+        guard paused else { return }
+        touchRemote()
+        inputQueue.async {
+            self.place()
+            self.frames.async {
+                self.paused = false
+                self.movedLocally = false
+                self.pausedAt = nil
+                self.pinSeen = nil
+                self.pinWrote = false
+                self.pinWrites = 0
+                self.needKey = true
+                if self.readsState { self.wire.send(.state, Data([0])) }
+                if let last = self.last { self.encode(last, at: self.lastTime, again: true) }
+                note("resumed")
+            }
         }
     }
 
@@ -428,6 +625,9 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         let (dx, dy) = (now.minX - was.minX, now.minY - was.minY)
         ownScreen = now
         fixed = fixed?.offsetBy(dx: dx, dy: dy)
+        pinSeen = pinSeen?.offsetBy(dx: dx, dy: dy)
+        if let was = pausedAt { pausedAt = (was.frame.offsetBy(dx: dx, dy: dy), was.full) }
+        pinWrites = 0
         area = area?.offsetBy(dx: dx, dy: dy)
         lastOrigin = CGPoint(x: lastOrigin.x + dx, y: lastOrigin.y + dy)
         note("the displays moved; following by \(Int(dx)), \(Int(dy))")
@@ -512,7 +712,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     func encode(_ pixels: CVPixelBuffer, at time: CMTime, again: Bool = false) {
-        guard shown else { return }
+        guard shown, !paused else { return }
         // The other end is slower than the picture: this frame is skipped, so the mirror shows what is there now
         // and not what was there seconds ago. The newest one is encoded again once the wait is over.
         guard wire.backlog < backlogLimit else {

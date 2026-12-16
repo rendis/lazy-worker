@@ -294,6 +294,8 @@
 .meetings-task-controls { gap: var(--space-s); justify-content: end; }
 .meetings-task-now { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 2px; color: var(--text); font-weight: 560; }
 .meetings-task-effort { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+/* The price ("150 entrada · 750 salida") and the effort move to the next line whole. The engine and the model, which can be long, may wrap between words. */
+.meetings-task-price { white-space: nowrap; }
 /* The mark of an effort: three bars that rise, as many lit as the effort is high. */
 .meetings-effort-mark { display: inline-flex; align-items: flex-end; gap: 2px; flex: none; height: 12px; }
 .meetings-effort-mark > span { width: 3px; border-radius: 1px; background: currentColor; opacity: .28; }
@@ -657,7 +659,8 @@
 .meetings-model-head { position: sticky; top: -4px; z-index: 1; grid-template-columns: minmax(0, 1fr) 62px 62px; align-items: center; min-height: 26px; padding: 0 10px 0 32px; border-bottom: 1px solid var(--hairline); background: var(--panel); color: var(--secondary); font-size: var(--text-xs); }
 .meetings-model-head > :first-child { justify-self: start; }
 .meetings-model-price { grid-column: 4; color: var(--secondary); font-size: var(--text-xs); font-weight: 400; }
-.meetings-model-list { display: grid; align-content: start; gap: 2px; height: 248px; overflow: auto; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-m); }
+/* The box gives room to what is under it (the effort and the action): in a window 640 px high it is shorter, and every row shows. */
+.meetings-model-list { display: grid; align-content: start; gap: 2px; height: clamp(96px, calc(100vh - 470px), 248px); overflow: auto; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-m); }
 .meetings-model {
   display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px 5px 6px;
   border: 0; border-radius: var(--radius-s); background: none; color: var(--text); font: inherit; font-size: var(--text-s); text-align: start;

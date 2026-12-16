@@ -83,6 +83,17 @@ pub struct Rewrite<'a> {
     pub rekey: Option<(u64, &'a [u8])>,
     /// Sub kinds whose newer record replaces the older ones: only the newest of each stays in the new file.
     pub supersede: &'a [u8],
+    /// Replaces records of one meeting in the same atomic rewrite: none of its records of the `drop` sub kinds goes to the
+    /// new file, and `add` (sub kind, data) follows at its end, sealed with the meeting's key. Never with `rekey` of the
+    /// same meeting.
+    pub replace: Option<Replace>,
+}
+
+/// Records of one meeting that a rewrite replaces (`Rewrite::replace`).
+pub struct Replace {
+    pub meeting: u64,
+    pub drop: Vec<u8>,
+    pub add: Vec<(u8, Vec<u8>)>,
 }
 
 pub struct Container {
@@ -103,6 +114,8 @@ pub struct Container {
     damaged_at: Option<u64>,
     /// A rewrite failed after the rename: this state no longer matches the file. The vault locks and opens again.
     broken: bool,
+    /// The last write of a record failed (a full disk, say). The next one that lands clears it.
+    write_failed: bool,
 }
 
 fn build_header(key: &SecretKey, recovery: Option<&Recovery>) -> Vec<u8> {
@@ -169,6 +182,7 @@ impl Container {
             torn_bytes: 0,
             damaged_at: None,
             broken: false,
+            write_failed: false,
         }
     }
 
@@ -185,6 +199,11 @@ impl Container {
     /// Whether a rewrite failed after the rename, so the caller must close this container and open the file again.
     pub fn is_broken(&self) -> bool {
         self.broken
+    }
+
+    /// Whether a write may land: the file is not damaged or out of step, and the last write did not fail.
+    pub fn takes_writes(&self) -> bool {
+        self.writable().is_ok() && !self.write_failed
     }
 
     fn writable(&self) -> Result<(), Code> {
@@ -399,8 +418,9 @@ impl Container {
         let offset = self.end;
         let header = Self::seal_header(&self.key, offset, kind, sub, meeting, seq, body.len());
         let record = Self::record_bytes(&header, body);
-        io_failed(platform::write_at(&self.file, &record, offset))?;
-        io_failed(platform::sync(&self.file, self.durable))?;
+        let written = io_failed(platform::write_at(&self.file, &record, offset)).and_then(|()| io_failed(platform::sync(&self.file, self.durable)));
+        self.write_failed = written.is_err();
+        written?;
         self.end = offset + record.len() as u64;
         let entry = Entry { kind, sub, meeting, seq, offset, total: record.len() as u64 };
         self.entries.push(entry);
@@ -497,11 +517,23 @@ impl Container {
     /// vault key is there until the new file is durable. After the rename this container holds the new file and key
     /// at once; if a step after it fails, the container is marked broken and the caller closes it and opens the file again.
     pub fn rewrite(&mut self, plan: Rewrite) -> Result<(), Code> {
+        self.rewrite_with(plan, None)
+    }
+
+    /// `rewrite` with the vault key and the header that the file has now: the records of one meeting are replaced and the
+    /// old versions of `supersede` kinds dropped, in the same atomic steps, and the Keychain is not involved.
+    pub fn rewrite_in_place(&mut self, supersede: &[u8], replace: Replace) -> Result<(), Code> {
+        let mut header = vec![0u8; HEADER_LEN as usize];
+        io_failed(platform::read_at(&self.file, &mut header, 0))?;
+        self.rewrite_with(Rewrite { key: self.key.copy(), recovery: None, rekey: None, supersede, replace: Some(replace) }, Some(header))
+    }
+
+    fn rewrite_with(&mut self, plan: Rewrite, header: Option<Vec<u8>>) -> Result<(), Code> {
         self.writable()?;
         let temporary_path = self.dir.join(COMPACT_NAME);
         let _ = std::fs::remove_file(&temporary_path);
         let temporary = io_failed(platform::open_private(&temporary_path, true))?;
-        let result = self.rewrite_into(&temporary, &plan).and_then(|()| io_failed(platform::sync(&temporary, self.durable)));
+        let result = self.rewrite_into(&temporary, &plan, header.as_deref()).and_then(|()| io_failed(platform::sync(&temporary, self.durable)));
         if result.is_err() {
             drop(temporary);
             let _ = std::fs::remove_file(&temporary_path);
@@ -517,12 +549,19 @@ impl Container {
         Ok(())
     }
 
-    fn rewrite_into(&self, temporary: &File, plan: &Rewrite) -> Result<(), Code> {
-        io_failed(platform::write_at(temporary, &build_header(&plan.key, plan.recovery.as_ref()), 0))?;
+    fn rewrite_into(&self, temporary: &File, plan: &Rewrite, header: Option<&[u8]>) -> Result<(), Code> {
+        let header = header.map_or_else(|| build_header(&plan.key, plan.recovery.as_ref()), <[u8]>::to_vec);
+        io_failed(platform::write_at(temporary, &header, 0))?;
         let new_meeting_key = plan.rekey.map(|_| SecretKey::random());
         let newest = self.newest_of(plan.supersede);
+        if let Some(replace) = &plan.replace {
+            if plan.rekey.is_some_and(|(meeting, _)| meeting == replace.meeting) || replace.add.iter().any(|(_, data)| data.len() > MAX_RECORD) {
+                return Err(FAILED);
+            }
+        }
+        let replaced = |entry: &Entry| plan.replace.as_ref().is_some_and(|replace| entry.kind == T_DATA && entry.meeting == replace.meeting && replace.drop.contains(&entry.sub));
         let mut at = HEADER_LEN;
-        for entry in self.entries.iter().filter(|entry| !self.deleted.contains(&entry.meeting) && !self.is_superseded(entry, &newest)) {
+        for entry in self.entries.iter().filter(|entry| !self.deleted.contains(&entry.meeting) && !self.is_superseded(entry, &newest) && !replaced(entry)) {
             let body = self.read_body(entry)?;
             let rekeyed = matches!(plan.rekey, Some((meeting, _)) if meeting == entry.meeting);
             let body = match entry.kind {
@@ -550,6 +589,17 @@ impl Container {
             let record = Self::record_bytes(&header, &body);
             io_failed(platform::write_at(temporary, &record, at))?;
             at += record.len() as u64;
+        }
+        if let Some(replace) = &plan.replace {
+            let key = self.keys.get(&replace.meeting).ok_or(NO_MEETING)?;
+            let first = *self.next_seq.get(&replace.meeting).ok_or(NO_MEETING)?;
+            for (seq, (sub, data)) in (first..).zip(&replace.add) {
+                let body = crypto::seal(key, &crypto::record_aad(replace.meeting, seq), &crypto::pad(data, RECORD_EXTRA));
+                let header = Self::seal_header(&plan.key, at, T_DATA, *sub, replace.meeting, seq, body.len());
+                let record = Self::record_bytes(&header, &body);
+                io_failed(platform::write_at(temporary, &record, at))?;
+                at += record.len() as u64;
+            }
         }
         Ok(())
     }
