@@ -26,6 +26,8 @@ type AppsState = {
   opening: Set<string>;
   /** The applications that were asked to show in a window here and have not settled yet. */
   using: Set<string>;
+  /** The applications that were asked to quit there and have not settled yet. */
+  quitting: Set<string>;
   /** The code that ended the last try to use each application, until the next try. */
   failed: Map<string, string>;
   /** What the device said it lacks to share an application, read when a try fails for that. */
@@ -65,7 +67,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
   function appsOf(id: string): AppsState {
     let state = appsStates.get(id);
     if (!state) {
-      state = { opening: new Set(), using: new Set(), failed: new Map() };
+      state = { opening: new Set(), using: new Set(), quitting: new Set(), failed: new Map() };
       appsStates.set(id, state);
     }
     return state;
@@ -265,6 +267,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       const through = app.route?.through || t("appRouteSomeDevice");
       return fill(t(code), { app: app.name, name, through });
     }
+    if (code === "appQuitSelf" || code === "appNotOpen" || code === "appQuitFailed") return t(code);
     if (code === "appMirrorUnsupported") return fill(t("appMirrorUnsupportedNote"), { name });
     // The device shows four applications to one device at a time, and one application opens once.
     if (code === "busy" || code === "streamsFull") return fill(t("appMirrorBusy"), { name });
@@ -393,9 +396,9 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     };
   }
 
-  function paintApp(state: HTMLElement, open: ReturnType<typeof appOpenButton>, app: RemoteApp, busy: boolean): void {
-    state.toggleAttribute("data-on", app.open);
-    fadeText(state, t(app.open ? "stateOpen" : "stateClosed"));
+  function paintApp(state: HTMLElement, open: ReturnType<typeof appOpenButton>, app: RemoteApp, busy: boolean, quitting: boolean): void {
+    state.toggleAttribute("data-on", app.open && !quitting);
+    fadeText(state, t(quitting ? "appQuitting" : app.open ? "stateOpen" : "stateClosed"));
     open.set(`${t("open")} ${app.name}`, busy ? t("appsOpening") : t("open"), busy);
   }
 
@@ -438,7 +441,10 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
   /** Asks the device to quit an open application, as its own Quit command does there, then reads the list again. */
   async function quitApp(deviceId: string, app: RemoteApp): Promise<void> {
     const state = appsOf(deviceId);
+    if (state.quitting.has(app.bundleId)) return;
+    state.quitting.add(app.bundleId);
     state.failed.delete(app.bundleId);
+    ctx.render();
     try {
       await desktop.remoteQuitApplication(deviceId, app.bundleId);
       await new Promise(resolve => window.setTimeout(resolve, openSettle));
@@ -446,9 +452,12 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       if (error === "notPermitted") {
         state.permitted = false;
         state.apps = undefined;
-      } else if (error !== "appNotOpen") {
-        host.fail(error);
+      } else {
+        // Its row says why, as a failed open does.
+        state.failed.set(app.bundleId, typeof error === "string" ? error : "appQuitFailed");
       }
+    } finally {
+      state.quitting.delete(app.bundleId);
     }
     ctx.render();
     void readApps(deviceId);
@@ -482,7 +491,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
         update(current) {
           latest = current;
           paintPin(current);
-          paintApp(state, open, current, appsOf(device.id).opening.has(current.bundleId));
+          paintApp(state, open, current, appsOf(device.id).opening.has(current.bundleId), appsOf(device.id).quitting.has(current.bundleId));
           const failed = appsOf(device.id).failed.get(current.bundleId);
           failure.set(failed ? failureText(device.id, current, failed) : "");
         },
@@ -506,10 +515,11 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       choices: () => [
         { glyph: "monitor-up", label: t("appOpenThere"), run: () => openApp(device.id, latest) },
         ...isInUse(device.id, latest.bundleId) ? [{ glyph: "x", label: t("appCloseHere"), run: () => closeApp(device.id, latest.bundleId) }] : [],
-        // Quitting it there may lose what is not saved, so it asks in its row. Lazy Worker itself carries this link.
+        // It asks in its row, as a safe question: the application itself asks there about unsaved work. Lazy Worker itself
+        // carries this link, so it is never offered.
         ...latest.open && latest.bundleId !== "com.rendis.lazyworker" ? [{
-          glyph: "power", label: t("appQuitThere"), danger: true, rule: true,
-          question: fill(t("appQuitThereQuestion"), { app: latest.name, name: deviceName(device.id) }),
+          glyph: "power", label: t("appQuitThere"), rule: true,
+          question: fill(t("appQuitThereQuestion"), { app: latest.name }),
           run: () => quitApp(device.id, latest),
         }] : [],
       ],
@@ -525,8 +535,9 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
         const using = progress.using.has(current.bundleId);
         const inUse = isInUse(device.id, current.bundleId);
         const opening = using || progress.opening.has(current.bundleId);
-        state.toggleAttribute("data-on", !opening && (inUse || current.open));
-        fadeText(state, t(opening ? "appsOpening" : inUse ? "appInUse" : current.open ? "stateOpen" : "stateClosed"));
+        const quitting = progress.quitting.has(current.bundleId);
+        state.toggleAttribute("data-on", !opening && !quitting && (inUse || current.open));
+        fadeText(state, t(quitting ? "appQuitting" : opening ? "appsOpening" : inUse ? "appInUse" : current.open ? "stateOpen" : "stateClosed"));
         fadeText(word, t(inUse ? "appView" : "appUseHere"));
         setAttribute(main, "aria-label", `${t(inUse ? "appView" : "appUseHere")} ${current.name}`);
         setTone(main, inUse ? "primary" : "secondary");
