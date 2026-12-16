@@ -1,7 +1,6 @@
 import "./meetings.css";
 import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
-import { meetingTitle } from "../bridge/meeting-title";
 import { speechModels } from "../bridge/meeting-asr";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import { formatBytes } from "../bridge/files";
@@ -11,6 +10,7 @@ import { messages, type Language, type Message } from "../i18n/messages";
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, rememberedModels } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
+import { mountMeetingPages } from "./meetings-pages";
 import { costText, effortMark, isLow, mountPlanMeter, usageText, type MeterJob } from "./meeting-plans";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { mountStatus, needs, setSlot } from "./meeting-readiness";
@@ -975,14 +975,15 @@ export function mountMeetings(host: Host) {
       return { ...recording, title: doc && !doc.titleAuto ? doc.title : null };
     },
     notesChanged: () => {
-      drawRecovery();
-      if (tabs.selected() === "finish") void updateFinish();
+      pages.drawRecovery();
+      if (tabs.selected() === "finish") void pages.updateFinish();
     },
     headline: words => { liveWords = words; drawHeader(); },
   });
   const library = mountLibrary({
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
-    settings: () => settings, live, record: () => record.click(), beforeLock: prepareNotesForLock, onLocked: clearPrivatePages,
+    settings: () => settings, live, record: () => record.click(),
+    beforeLock: () => pages.prepareNotesForLock(), onLocked: () => pages.clearPrivatePages(),
     summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings, state.models), choose: from => jobs.open(from, "summary") },
   });
   renders.push(() => library.summariesChanged());
@@ -1006,204 +1007,17 @@ export function mountMeetings(host: Host) {
   });
   renders.push(prep.render);
 
-  const finishHeading = bind(h("h2", { class: "meeting-page-title", tabindex: "-1" }), "meetingFinishTitle");
-  const finishName = h("h3");
-  const finishNotes = actionButton({ label: bind(h("span"), "meetingFinishNotesAction"), onClick: () => openFinished("notes") });
-  const finishOpen = actionButton({ label: bind(h("span"), "meetingFinishOpen"), tone: "primary", onClick: () => openFinished("summary") });
-  const finishRecover = actionButton({ label: bind(h("span"), "meetingNotesRecover"), attributes: { hidden: true },
-    onClick: () => openRecovery(finished?.id) });
-  const finishText: Record<string, HTMLElement> = {};
-  function finishCheck(glyph: string, title: Message, key: string): HTMLElement {
-    const value = h("span", { class: "meeting-check", role: "status" });
-    finishText[key] = value;
-    return settingRow({ icon: glyph, label: bind(h("span"), title), control: value, class: "meetings-row" });
-  }
-  const finishPanel = h("div", { class: "meeting-paper-scroll" },
-    h("div", { class: "meeting-paper meeting-finish" }, icon("check"), finishHeading,
-      bind(h("p", { class: "meeting-page-intro" }), "meetingFinishIntro"),
-      h("section", { class: "meeting-page-section" }, finishName,
-        finishCheck("notebook-pen", "meetingFinishNotes", "notes"),
-        finishCheck("audio-lines", "meetingPrepLocalTranscription", "transcript"),
-        finishCheck("users", "meetingFinishVoiceReview", "voices"),
-        finishCheck("file-text", "liveSummary", "summary")),
-      h("div", { class: "meeting-paper-actions" }, finishNotes, finishRecover, h("span", { class: "meeting-paper-spacer" }), finishOpen)));
-  let finished: NonNullable<MeetingsState["recording"]> | undefined;
-  let finishPoll = 0;
-  let finishWatchUntil = 0;
-
-  function openFinished(tab: "summary" | "notes"): void {
-    if (finished) api.open(finished.id, undefined, tab);
-  }
-
-  async function updateFinish(): Promise<void> {
-    window.clearTimeout(finishPoll);
-    const item = finished;
-    if (!item || tabs.selected() !== "finish") return;
-    const doc = await desktop.getMeeting(item.id).catch(() => undefined);
-    if (finished !== item || tabs.selected() !== "finish") return;
-    setText(finishName, doc ? meetingTitle(doc, t) : item.title ?? t("meetings"));
-    const pending = t("meetingFinishPending");
-    const ready = t("meetingPrepReady");
-    const notesPending = live.pendingNotes(item.id);
-    const canRecover = live.noteDrafts().some(draft => draft.id === item.id);
-    const notesSaved = !!doc?.notes.trim() && !notesPending;
-    finishText.notes.dataset.ready = String(notesSaved);
-    setText(finishText.notes, canRecover ? t("meetingNotesUnsaved") : !doc || notesPending ? pending
-      : notesSaved ? t("meetingFinishNotesSaved") : t("meetingFinishNoNotes"));
-    setHidden(finishRecover, !canRecover);
-    const partial = item.partial || !!doc?.losses?.length;
-    const hasText = !!doc?.segments.length;
-    finishText.transcript.dataset.ready = String(!partial && !!doc && !doc.transcribing && hasText);
-    setText(finishText.transcript, partial ? t("meetingFinishPartial") : doc?.transcribing ? pending : hasText ? ready : t("meetingFinishNoText"));
-    finishText.voices.dataset.ready = String(!!doc && !doc.transcribing && !doc.unnamed && hasText);
-    setText(finishText.voices, !doc || doc.transcribing ? pending : doc.unnamed ? t("meetingFinishReviewPending") : hasText ? ready : t("meetingFinishNoText"));
-    const summaryReady = !!doc?.summary && !doc.summary.live;
-    finishText.summary.dataset.ready = String(summaryReady);
-    setText(finishText.summary, summaryReady ? t("meetingFinishSummaryReady") : !doc || doc.transcribing ? pending : hasText ? t("meetingFinishSummaryPending") : t("meetingFinishNoText"));
-    finishNotes.disabled = !doc;
-    finishOpen.disabled = !doc;
-    if (Date.now() < finishWatchUntil && (!doc || (notesPending && !canRecover) || doc.transcribing || (!partial && hasText && !summaryReady))) {
-      finishPoll = window.setTimeout(() => void updateFinish(), 2200);
-    }
-  }
-
-  const notesHeading = bind(h("h2", { class: "meeting-page-title", tabindex: "-1" }), "meetingNotesTitle");
-  const notesInput = bind(h("textarea", { class: "meeting-notes-only", spellcheck: "true", rows: "8" }), "liveNotesPlaceholder", "placeholder");
-  bind(notesInput, "meetingNotesTitle", "aria-label");
-  const notesSaved = h("span", { class: "setting-note", role: "status" });
-  const notesBack = actionButton({ label: bind(h("span"), "meetingNotesBack"), onClick: () => {
-    void saveScratch();
-    tabs.select("library");
-  } });
-  const notesPanel = h("div", { class: "meeting-paper-scroll" },
-    h("div", { class: "meeting-paper meeting-finish" }, icon("notebook-pen"), notesHeading,
-      bind(h("p", { class: "meeting-page-intro" }), "meetingNotesIntro"), notesInput,
-      h("div", { class: "meeting-paper-actions" }, notesBack, h("span", { class: "meeting-paper-spacer" }), notesSaved)));
-  let notesId: string | undefined;
-  let notesBase = "";
-  let notesTimer = 0;
-
-  async function saveScratch(): Promise<void> {
-    window.clearTimeout(notesTimer);
-    const id = notesId;
-    if (!id) return;
-    const saved = await live.writeDraft(id);
-    if (notesId !== id) return;
-    if (saved) notesBase = notesInput.value;
-    setText(notesSaved, t(saved ? "liveNotesSaved" : "meetingNotesUnsaved"));
-  }
-
-  function clearScratch(): void {
-    window.clearTimeout(notesTimer);
-    notesId = undefined;
-    notesBase = "";
-    notesInput.value = "";
-    setText(notesSaved, "");
-  }
-
-  notesInput.addEventListener("input", () => {
-    if (!notesId) return;
-    live.stageNotes(notesId, notesBase, notesInput.value, t("meetingNotesTitle"));
-    setText(notesSaved, "");
-    window.clearTimeout(notesTimer);
-    notesTimer = window.setTimeout(() => void saveScratch(), 1200);
-  });
-  notesInput.addEventListener("blur", () => void saveScratch());
-
-  let recoveryId: string | undefined;
-  let recoveryWriting: string | undefined;
-  const recoveryHeading = bind(h("h2", { class: "meeting-page-title", tabindex: "-1" }), "meetingNotesRecover");
-  const recoveryStatus = h("p", { class: "setting-note", role: "status" });
-  const recoveryChoice = bind(h("select"), "meetingNotesRecover", "aria-label");
-  const recoveryText = bind(h("textarea", { class: "meeting-notes-only", rows: "8", readonly: true }), "liveNotes", "aria-label");
-  const recoveryRetry = actionButton({ label: bind(h("span"), "liveRetry"), tone: "primary" });
-  const recoveryCopy = actionButton({ label: bind(h("span"), "copy") });
-  const recoveryOpen = actionButton({ label: bind(h("span"), "meetingFinishNotesAction") });
-  const recoveryBack = actionButton({ label: bind(h("span"), "meetingsSettingsBack"), onClick: () => api.showLibrary() });
-  const discard = actionButton({ label: bind(h("span"), "meetingNotesLockAnyway"), tone: "danger", onClick: () => {
-    void library.lockNow(true).catch(host.fail);
-  } });
-  const lockWarning = collapse(notice({ icon: "triangle-alert", tone: "warning", role: "alert",
-    text: bind(h("span"), "meetingNotesLockWarning"), action: discard }));
-  const recoveryPanel = h("div", { class: "meeting-paper-scroll" },
-    h("div", { class: "meeting-paper meeting-finish" }, recoveryHeading, recoveryStatus, recoveryChoice, recoveryText,
-      h("div", { class: "meeting-paper-actions" }, recoveryBack, recoveryOpen, recoveryCopy, recoveryRetry), lockWarning.root));
-  const recoverNotes = actionButton({ label: bind(h("span"), "meetingNotesRecover"), onClick: () => openRecovery() });
-  const recoveryNotice = collapse(notice({ icon: "triangle-alert", text: bind(h("span"), "meetingNotesUnsaved"), action: recoverNotes }));
-
-  function drawRecovery(): void {
-    const pending = live.noteDrafts();
-    const selected = pending.find(draft => draft.id === recoveryId);
-    recoveryNotice.set(pending.length > 0);
-    recoveryChoice.replaceChildren(...pending.map(draft => h("option", { value: draft.id }, draft.label)));
-    recoveryChoice.value = selected?.id ?? "";
-    setHidden(recoveryChoice, pending.length < 2);
-    recoveryText.value = selected ? live.noteDraft(selected.id) ?? "" : "";
-    setText(recoveryStatus, selected ? t(selected.error === "conflict" ? "meetingNotesConflict" : "meetingNotesUnsaved") : "");
-    const writing = !!selected && recoveryWriting === selected.id;
-    recoveryRetry.disabled = !selected || writing;
-    recoveryCopy.disabled = !selected;
-    recoveryOpen.disabled = !selected || writing;
-  }
-
-  function openRecovery(id?: string): void {
-    const pending = live.noteDrafts();
-    recoveryId = pending.find(draft => draft.id === id)?.id ?? pending[0]?.id;
-    if (!recoveryId) return;
-    drawRecovery();
-    tabs.select("recover-notes");
-    focusPage(recoveryHeading, "recover-notes");
-  }
-
-  async function prepareNotesForLock(): Promise<boolean> {
-    window.clearTimeout(notesTimer);
-    const saved = await live.saveAllNotes();
-    if (!saved) {
-      openRecovery();
-      lockWarning.set(true);
-    }
-    return saved;
-  }
-
-  function clearPrivatePages(): void {
-    if (notesId) clearScratch();
-    recoveryId = recoveryWriting = undefined;
-    recoveryText.value = "";
-    recoveryChoice.replaceChildren();
-    live.forgetNotes();
-    if (finished) {
-      finished = undefined;
-      setText(finishName, "");
-      for (const value of Object.values(finishText)) setText(value, "");
-    }
-    if (["notes", "finish", "recover-notes"].includes(tabs.selected())) api.showLibrary();
-  }
-
-  recoveryChoice.addEventListener("change", () => {
-    recoveryId = recoveryChoice.value;
-    drawRecovery();
-  });
-  recoveryRetry.addEventListener("click", () => {
-    const id = recoveryId;
-    if (!id || recoveryRetry.disabled) return;
-    recoveryWriting = id;
-    drawRecovery();
-    void live.writeDraft(id).then(saved => {
-      if (recoveryWriting === id) recoveryWriting = undefined;
-      if (recoveryId !== id || tabs.selected() !== "recover-notes") return;
-      if (saved) api.open(id, undefined, "notes");
-      else drawRecovery();
-    });
-  });
-  recoveryCopy.addEventListener("click", () => {
-    const id = recoveryId;
-    const draft = id ? live.noteDraft(id) : undefined;
-    if (id && draft !== undefined) {
-      void desktop.copyMeetingText(draft).then(() => live.copiedDraft(id, draft)).catch(host.fail);
-    }
-  });
-  recoveryOpen.addEventListener("click", () => {
-    if (recoveryId) api.open(recoveryId, undefined, "notes");
+  const pages = mountMeetingPages({
+    translate: t,
+    bind,
+    live,
+    fail: host.fail,
+    selectedTab: () => tabs.selected(),
+    selectTab: id => tabs.select(id),
+    focusPage,
+    openMeeting: (id, tab) => api.open(id, undefined, tab),
+    showLibrary: () => api.showLibrary(),
+    lockNow: discardDrafts => library.lockNow(discardDrafts),
   });
 
   const tabs = tabset({
@@ -1212,23 +1026,14 @@ export function mountMeetings(host: Host) {
       { id: "library", title: "meetingsTabLibrary", panel: library.root, icon: "calendar-days" },
       { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },
       ...(!host.remote ? [
-        { id: "finish", title: "meetingFinishBreadcrumb", panel: finishPanel },
-        { id: "notes", title: "meetingPrepNotes", panel: notesPanel },
-        { id: "recover-notes", title: "meetingNotesRecover", panel: recoveryPanel },
+        { id: "finish", title: "meetingFinishBreadcrumb", panel: pages.finishPanel },
+        { id: "notes", title: "meetingPrepNotes", panel: pages.notesPanel },
+        { id: "recover-notes", title: "meetingNotesRecover", panel: pages.recoveryPanel },
       ] as const : []),
     ],
     onSelect: id => {
       drawHeader();
-      if (id !== "finish") window.clearTimeout(finishPoll);
-      if (id !== "notes" && notesId) {
-        void saveScratch();
-        clearScratch();
-      }
-      if (id !== "recover-notes") {
-        lockWarning.set(false);
-        recoveryId = undefined;
-        recoveryText.value = "";
-      }
+      pages.onTabSelect(id);
     },
   });
   // Keep recording independent of the controls for automatic detection and Quick start.
@@ -1402,7 +1207,7 @@ export function mountMeetings(host: Host) {
     damagedBox.inert = !open;
   });
   // What the vault or the summaries still need is said in the column of the library, the pane it concerns, and in the settings of the engines.
-  library.notices.append(damagedBox, recoveryNotice.root);
+  library.notices.append(damagedBox, pages.recoveryNotice.root);
   const shown = h("div", { class: "meetings-shown" }, tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
@@ -1419,11 +1224,7 @@ export function mountMeetings(host: Host) {
     // Enter live on start and keep the saved meeting one action away after stopping.
     if (on && !before && !host.remote) tabs.select("library");
     if (!on && before && !host.remote && (stopInProgress || liveWords !== null)) {
-      finished = before;
-      finishWatchUntil = Date.now() + 120_000;
-      tabs.select("finish");
-      focusPage(finishHeading, "finish");
-      void updateFinish();
+      pages.showFinish(before);
     }
     drawHeader();
     if (state) void library.state(state);
@@ -1473,8 +1274,7 @@ export function mountMeetings(host: Host) {
     await host.saveBeforeRecording?.();
     try {
       await desktop.startMeetingRecording(source);
-      void saveScratch();
-      clearScratch();
+      pages.flushNotes();
     } catch (error) {
       if (error === "meetingSourceUnavailable") await prep.open(record);
       throw error;
@@ -1484,11 +1284,7 @@ export function mountMeetings(host: Host) {
 
   async function startNotes(from: HTMLElement): Promise<void> {
     if (!state || !(await openVault(from, state.vault))) return;
-    if (!notesId) {
-      notesId = await desktop.createMeetingNotes();
-    }
-    tabs.select("notes");
-    focusPage(notesHeading, "notes");
+    await pages.openNotes();
   }
 
   async function stopRecording(): Promise<void> {
@@ -1557,8 +1353,8 @@ export function mountMeetings(host: Host) {
       jobs.retranslate();
       status.retranslate();
       prep.retranslate();
-      if (tabs.selected() === "finish") void updateFinish();
-      drawRecovery();
+      if (tabs.selected() === "finish") void pages.updateFinish();
+      pages.drawRecovery();
       for (const apply of renders) apply();
       showSupport();
     },
@@ -1595,7 +1391,7 @@ export function mountMeetings(host: Host) {
       if (host.remote) return;
       const [nextState, nextVoices, overview, nextServers, nextAccessibility] = await Promise.all([
         desktop.getMeetingsState().then(current => {
-          if (current.vault.locked) clearPrivatePages();
+          if (current.vault.locked) pages.clearPrivatePages();
           return current;
         }),
         desktop.listMeetingVoices().catch(() => []),
