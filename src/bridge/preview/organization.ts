@@ -137,13 +137,25 @@ export function organize(library: PreviewLibrary, op: MeetingOrganizeOp): { key?
   }
 }
 
+/** A sample of our base criteria (the app's own text lives in `organize::reorganize`). */
+const ours = {
+  en: "Keep what is already well organized, and change only what does not fit.\n- A recurring meeting (the same call, week after week) gets its own folder, named after the call.\n- The sprint rituals (dailies, retrospectives, refinements, plannings and reviews) go together in one folder, with a folder inside it for each ritual that has several meetings.\n- Each client or project with at least two meetings gets its own folder, named after it.\n- One-to-ones go together, and interviews go together.\n- A meeting that fits no folder stays where it is.\n- Folder names are short and say what is inside.",
+  es: "Mantener lo que ya está bien organizado y cambiar solo lo que no encaja.\n- Una reunión recurrente (la misma llamada, semana tras semana) tiene su propia carpeta, con el nombre de la llamada.\n- Los rituales del sprint (dailies, retrospectivas, refinamientos, planificaciones y reviews) van juntos en una carpeta, con una carpeta dentro para cada ritual que tenga varias reuniones.\n- Cada cliente o proyecto con al menos dos reuniones tiene su propia carpeta, con su nombre.\n- Las reuniones 1:1 van juntas, y las entrevistas también.\n- Una reunión que no encaja en ninguna carpeta se queda donde está.\n- Los nombres de las carpetas son cortos y dicen qué hay dentro.",
+};
+
+/** `?reorganize=organized` shows a library that is already organized: the proposal changes nothing. */
+const organized = previewQuery.get("reorganize") === "organized";
+
 /** The sample criteria are not read: the proposal is always the same, to show how it looks. */
 export function reorganize(library: PreviewLibrary, step: MeetingReorganizeStep): MeetingEstimate | MeetingProposal | null {
   if (readOnly && step.step !== "estimate") throw "meetingsOrganizationReadOnly";
   switch (step.step) {
-    case "estimate":
-      return { meetings: library.meetings.length, leftOut: 0, quote: { engine: "copilot", model: "claude-sonnet-5.5", input: 3_400 + library.meetings.length * 420, output: 1_800, credits: 1.4 } };
+    case "estimate": {
+      const loose = library.meetings.filter(meeting => !meeting.folder).length;
+      return { meetings: library.meetings.length, calls: loose > 0 ? 2 : 1, quote: { engine: "copilot", model: "claude-sonnet-5.5", input: 3_100 + loose * 90, output: 900 + loose * 25, credits: 1.4 }, ours };
+    }
     case "propose": {
+      if (organized) return { folders: library.folders.map(folder => ({ ...folder })), moves: {}, merges: [], base: library.folders.map(folder => ({ ...folder })), leftOut: 0 };
       const find = (title: string) => library.meetings.find(meeting => meeting.title.startsWith(title))?.id;
       const folders: MeetingFolder[] = [
         ...library.folders.map(folder => ({ ...folder })),
@@ -155,12 +167,7 @@ export function reorganize(library: PreviewLibrary, step: MeetingReorganizeStep)
         const id = find(title);
         if (id) moves[id] = folder;
       }
-      const audit = find("Auditoría");
-      return {
-        folders, moves, merges: [{ from: "q1", into: "producto" }], kinds: audit ? { [audit]: "x-security-review" } : {},
-        newKinds: [{ key: "x-security-review", en: "Security review", es: "Revisión de seguridad" }],
-        base: library.folders.map(folder => ({ ...folder })),
-      };
+      return { folders, moves, merges: [{ from: "q1", into: "producto" }], base: library.folders.map(folder => ({ ...folder })), leftOut: 0 };
     }
     case "apply": {
       undo = {
@@ -172,12 +179,6 @@ export function reorganize(library: PreviewLibrary, step: MeetingReorganizeStep)
         const meeting = library.meetings.find(known => known.id === id);
         if (meeting) meeting.folder = folder;
       }
-      for (const [id, kind] of Object.entries(step.proposal.kinds)) {
-        const meeting = library.meetings.find(known => known.id === id);
-        if (meeting) meeting.kind = kind;
-      }
-      for (const kind of step.proposal.newKinds) if (!kinds.some(known => known.key === kind.key)) kinds.splice(kinds.length - 1, 0, kind);
-      suggestedKinds = suggestedKinds.filter(kind => !step.proposal.newKinds.some(known => known.key === kind.key));
       for (const merge of step.proposal.merges) for (const meeting of library.meetings) meeting.tags = [...new Set(meeting.tags.map(tag => (tag === merge.from ? merge.into : tag)))];
       return null;
     }

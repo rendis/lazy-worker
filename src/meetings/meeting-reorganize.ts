@@ -1,19 +1,19 @@
-import { desktop, type MeetingEstimate, type MeetingFolder, type MeetingItem, type MeetingKind, type MeetingOrganization, type MeetingProposal } from "../bridge/desktop";
+import { desktop, type MeetingEstimate, type MeetingFolder, type MeetingItem, type MeetingOrganization, type MeetingProposal } from "../bridge/desktop";
 import type { Language, Message } from "../i18n/messages";
 import { collapse, fill, h, icon } from "../ui/dom";
 import { moreMenu } from "../ui/menus";
-import { fadeThrough, setHidden } from "../ui/motion";
+import { fadeText, fadeThrough, setHidden } from "../ui/motion";
 import { actionButton, confirmInline, iconButton, notice, progressBar, textField } from "../ui/ui";
 import { modelName } from "../ui/model-picker";
 import { mountWindow } from "../ui/windows";
 import { meetingTitle } from "./meeting-live";
-import { kindName } from "./meeting-organize";
 
 /**
- * "Reorganizar": the person writes how they want their meetings organized, sees what it would cost, and the engine proposes a
- * tree of folders beside the current one. The person can rename folders and move meetings in the proposal, skip a tag merge
- * or a type, and applies it as one step, which Undo takes back whole. It never changes a title. Titles, folders and tags here
- * came from meetings and from the person: they are shown as text only.
+ * "Reorganizar": the app proposes a tree of folders for the whole library by a policy, the base criteria (ours by default,
+ * shown in the language of the app, editable and saved), plus optional instructions for this run that win where the two
+ * conflict. The person sees what it would cost, can rename folders and move meetings in the proposal, skip a tag merge, and
+ * applies it as one step, which Undo takes back whole. It never changes a title. Titles, folders and tags here came from
+ * meetings and from the person: they are shown as text only.
  */
 type Host = {
   translate(key: Message): string;
@@ -23,7 +23,12 @@ type Host = {
   library(): { meetings: MeetingItem[]; folders: MeetingFolder[] };
   /** The library changed: it reads its lists again. */
   changed(): Promise<void> | void;
+  /** The person's own base criteria (`null` is ours), and where they are saved. */
+  criteria: { saved(): string | null; save(text: string | null): void };
 };
+
+/** How long the base criteria wait after the last key before they are saved, and the cost is measured again. */
+const SAVE_DELAY = 700;
 
 type Step = "ask" | "working" | "review" | "done";
 
@@ -32,21 +37,36 @@ export function mountReorganize(host: Host) {
   const shell = document.getElementById("meetings-reorganize-window")!;
   const body = document.getElementById("meetings-reorganize-body")!;
   let step: Step = "ask";
-  let criteria = "";
+  /** The base criteria as the window shows them, and the instructions for this run. */
+  let base = "";
+  let extra = "";
   let estimate: MeetingEstimate | undefined;
   let proposal: MeetingProposal | undefined;
   let organization: MeetingOrganization | undefined;
   let moved = 0;
   let canUndo = false;
   let epoch = 0;
+  let saveTimer = 0;
+  /** A save of the base criteria waits for its timer. */
+  let saveWaiting = false;
+  let measureTimer = 0;
   const skippedMerges = new Set<number>();
-  const skippedKinds = new Set<string>();
-  const dialog = mountWindow(shell, document.getElementById("meetings-reorganize-close") ?? undefined, { onClose: () => { epoch += 1; body.replaceChildren(); } });
+  const dialog = mountWindow(shell, document.getElementById("meetings-reorganize-close") ?? undefined, { onClose: () => { flushSave(); epoch += 1; body.replaceChildren(); } });
 
-  const kindOf = (key: string): string => {
-    const known: MeetingKind | undefined = organization?.kinds.find(kind => kind.key === key) ?? proposal?.newKinds.find(kind => kind.key === key);
-    return known ? kindName(known, host.language()) : key;
-  };
+  /** Our base criteria in the language of the app. */
+  const ours = (): string => (estimate ? estimate.ours[host.language()] : "");
+  const isOurs = (text: string): boolean => !!estimate && [estimate.ours.en, estimate.ours.es].some(own => own.trim() === text.trim());
+  /** What the engine gets: `null` while the text is ours (in either language), so the app's own text is the one of its language. */
+  const shownCriteria = (): string | null => (isOurs(base) || !base.trim() ? null : base.trim());
+
+  /** Saves the base criteria now, when a save is waiting. Only a text that differs from ours is kept. */
+  function flushSave(): void {
+    if (!saveWaiting) return;
+    window.clearTimeout(saveTimer);
+    saveWaiting = false;
+    const next = shownCriteria();
+    if (next !== host.criteria.saved()) host.criteria.save(next);
+  }
 
   function go(next: Step): void {
     step = next;
@@ -141,31 +161,101 @@ export function mountReorganize(host: Host) {
 
   const costWords = (): string => {
     if (!estimate) return "";
-    const { quote } = estimate;
+    const { quote, calls } = estimate;
     const plan = quote.engine === "copilot" ? t("meetingsEngineCopilot").split(" · ")[0] : quote.engine === "chatgpt" ? t("meetingsEngineChatgpt").split(" · ")[0] : quote.engine;
     const engine = quote.engine === "local" ? t("meetingsEngineLocal") : quote.model ? `${plan} · ${modelName(quote.model)}` : plan;
     const tokens = (quote.input + quote.output).toLocaleString(host.language());
-    return quote.credits === null ? fill(t("orgReorgCost"), { tokens, engine }) : fill(t("orgReorgCostCredits"), { tokens, engine, credits: quote.credits.toLocaleString(host.language(), { maximumFractionDigits: 2 }) });
+    const cost = quote.credits === null ? fill(t("orgReorgCost"), { tokens, engine }) : fill(t("orgReorgCostCredits"), { tokens, engine, credits: quote.credits.toLocaleString(host.language(), { maximumFractionDigits: 2 }) });
+    return calls > 1 ? `${cost} · ${fill(t("orgReorgCalls"), { n: calls })}` : cost;
   };
 
   function drawAsk(): HTMLElement[] {
-    const input = textField({ rows: 4, class: "org-criteria", attributes: { maxlength: "2000", "aria-label": t("orgReorgCriteria"), placeholder: t("orgReorgPlaceholder") } }) as HTMLTextAreaElement;
-    input.value = criteria;
     // A newer release wrote the registry: nothing here could be kept, so nothing is offered (and no paid proposal is made).
     const readOnly = !!organization?.readOnly;
-    input.disabled = readOnly;
-    const propose = actionButton({ icon: "sparkles", tone: "primary", label: t("orgReorgPropose") });
+    const criteria = textField({ rows: 5, class: "org-criteria", attributes: { maxlength: "2000", "aria-label": t("orgReorgBase"), id: "org-reorg-base" } }) as HTMLTextAreaElement;
+    criteria.value = base;
+    criteria.disabled = readOnly;
+    const state = h("span", { class: "org-base-state", role: "status" }, icon("check"), h("span", {}));
+    const stateText = state.lastElementChild as HTMLElement;
+    const showState = () => {
+      const own = isOurs(base);
+      state.dataset.state = own ? "ours" : "saved";
+      fadeText(stateText, t(own ? "orgReorgBaseOurs" : "orgReorgBaseSaved"));
+    };
+    const restore = actionButton({ icon: "rotate-ccw", label: t("orgReorgRestore"), class: "org-restore" });
+    const ask = confirmInline({
+      question: t("orgReorgRestoreAsk"), yes: t("orgReorgRestoreYes"), yesIcon: "rotate-ccw", tone: "primary", class: "org-ask",
+      onYes: () => { closeAsk(); setBase(ours()); flushSave(); criteria.focus({ preventScroll: true }); },
+      onNo: () => { closeAsk(); restore.focus({ preventScroll: true }); },
+    });
+    const asking = collapse(ask.root);
+    const closeAsk = () => { asking.set(false); setHidden(restore, false); };
+    restore.addEventListener("click", () => {
+      setHidden(restore, true);
+      asking.set(true);
+      ask.no.focus({ preventScroll: true });
+    });
+    const syncRestore = () => { restore.disabled = readOnly || isOurs(base); };
+    const setBase = (text: string) => {
+      base = text;
+      criteria.value = text;
+      showState();
+      syncRestore();
+      queueSave();
+    };
+    const extraField = textField({ rows: 2, class: "org-criteria", attributes: { maxlength: "2000", "aria-label": t("orgReorgExtra"), placeholder: t("orgReorgPlaceholder"), id: "org-reorg-extra" } }) as HTMLTextAreaElement;
+    extraField.value = extra;
+    extraField.disabled = readOnly;
     const cost = h("p", { class: "setting-note org-cost" }, costWords());
-    const left = estimate && estimate.leftOut > 0 ? [h("p", { class: "setting-note org-left" }, (estimate.leftOut === 1 ? t("orgReorgLeftOutOne") : fill(t("orgReorgLeftOut"), { n: estimate.leftOut })))] : [];
-    input.addEventListener("input", () => { criteria = input.value; propose.disabled = readOnly || !criteria.trim(); });
-    propose.disabled = readOnly || !criteria.trim();
+    criteria.addEventListener("input", () => { base = criteria.value; syncRestore(); queueSave(); });
+    extraField.addEventListener("input", () => { extra = extraField.value; queueMeasure(cost); });
+    // Saved a moment after the last key, then the cost is measured again for the new words.
+    const queueSave = () => {
+      window.clearTimeout(saveTimer);
+      saveWaiting = true;
+      saveTimer = window.setTimeout(() => { flushSave(); showState(); }, SAVE_DELAY);
+      queueMeasure(cost);
+    };
+    showState();
+    syncRestore();
+    // Both fields may stay as they are: the base criteria alone are enough for a proposal.
+    const propose = actionButton({ icon: "sparkles", tone: "primary", label: t("orgReorgPropose") });
+    propose.disabled = readOnly;
     propose.addEventListener("click", () => void proposeNow());
     const last = canUndo && !readOnly ? [h("div", { class: "org-last" }, icon("history"), h("span", {}, t("orgReorgLast")), (() => {
       const undo = actionButton({ icon: "undo-2", label: t("orgReorgUndo") });
       undo.addEventListener("click", () => void undoLast());
       return undo;
     })())] : [];
-    return [...(readOnly ? [notice({ icon: "info", text: t("meetingsOrganizationReadOnly") })] : []), h("p", { class: "setting-note org-intro" }, t("orgReorgIntro")), h("label", { class: "org-label" }, t("orgReorgCriteria")), input, cost, ...left, h("div", { class: "org-footer" }, propose), ...last];
+    return [
+      ...(readOnly ? [notice({ icon: "info", text: t("meetingsOrganizationReadOnly") })] : []),
+      h("p", { class: "setting-note org-intro" }, t("orgReorgIntro")),
+      h("section", { class: "org-field" },
+        h("div", { class: "org-field-head" }, h("label", { class: "org-label", for: "org-reorg-base" }, t("orgReorgBase")), state),
+        criteria,
+        h("div", { class: "org-field-foot" }, h("p", { class: "setting-note" }, t("orgReorgBaseNote")), restore),
+        asking.root),
+      h("section", { class: "org-field" },
+        h("label", { class: "org-label", for: "org-reorg-extra" }, t("orgReorgExtra")),
+        extraField,
+        h("p", { class: "setting-note" }, t("orgReorgExtraNote"))),
+      cost,
+      h("div", { class: "org-footer" }, propose),
+      ...last,
+    ];
+  }
+
+  /** Measures the cost again for the words now in the fields, a moment after the last key. */
+  function queueMeasure(cost: HTMLElement): void {
+    window.clearTimeout(measureTimer);
+    const mine = epoch;
+    measureTimer = window.setTimeout(() => {
+      void desktop.estimateReorganization(shownCriteria(), extra.trim()).then(next => {
+        if (mine !== epoch || step !== "ask") return;
+        estimate = next;
+        fadeText(cost, costWords());
+      }).catch(() => undefined);
+    }, SAVE_DELAY);
   }
 
   function drawWorking(): HTMLElement[] {
@@ -177,44 +267,42 @@ export function mountReorganize(host: Host) {
   /** What the proposal changes, as the app would apply it now: only the moves that differ, the merges and types not skipped. */
   function effective(): MeetingProposal {
     const current = new Map(host.library().meetings.map(item => [item.id, item.folder]));
-    const base = proposal!;
+    const offer = proposal!;
     return {
-      folders: base.folders,
-      moves: Object.fromEntries(Object.entries(base.moves).filter(([id, folder]) => (current.get(id) ?? null) !== folder)),
-      merges: base.merges.filter((_, at) => !skippedMerges.has(at)),
-      kinds: Object.fromEntries(Object.entries(base.kinds).filter(([id]) => !skippedKinds.has(id))),
-      newKinds: base.newKinds.filter(kind => Object.entries(base.kinds).some(([id, key]) => key === kind.key && !skippedKinds.has(id))),
-      base: base.base,
+      folders: offer.folders,
+      moves: Object.fromEntries(Object.entries(offer.moves).filter(([id, folder]) => (current.get(id) ?? null) !== folder)),
+      merges: offer.merges.filter((_, at) => !skippedMerges.has(at)),
+      base: offer.base,
+      leftOut: offer.leftOut,
     };
   }
 
   function drawReview(): HTMLElement[] {
-    const base = proposal!;
-    const { meetings, folders } = host.library();
+    const offer = proposal!;
+    const { folders } = host.library();
     const plan = effective();
     const known = new Set(folders.map(folder => folder.id));
-    const fresh = base.folders.filter(folder => !known.has(folder.id)).length;
-    const changes = Object.keys(plan.moves).length + fresh + plan.merges.length + Object.keys(plan.kinds).length + base.folders.filter(folder => known.has(folder.id) && folders.find(other => other.id === folder.id)?.name !== folder.name).length + folders.filter(folder => !base.folders.some(other => other.id === folder.id)).length;
-    const titles = new Map(meetings.map(item => [item.id, meetingTitle(item, t)]));
+    const fresh = offer.folders.filter(folder => !known.has(folder.id)).length;
+    const renamed = offer.folders.filter(folder => known.has(folder.id) && folders.find(other => other.id === folder.id)?.name !== folder.name).length;
+    const gone = folders.filter(folder => !offer.folders.some(other => other.id === folder.id)).length;
+    const changes = Object.keys(plan.moves).length + fresh + renamed + gone + plan.merges.length;
     const current = tree(folders, item => item.folder, false);
-    const proposed = tree(base.folders, item => (item.id in base.moves ? base.moves[item.id] : item.folder), true);
-    const skip = (key: string, set: Set<string> | Set<number>, id: string | number): HTMLElement => {
-      const off = (set as Set<string | number>).has(id);
+    const proposed = tree(offer.folders, item => (item.id in offer.moves ? offer.moves[item.id] : item.folder), true);
+    const skip = (at: number): HTMLElement => {
+      const off = skippedMerges.has(at);
       const button = iconButton({ icon: off ? "rotate-ccw" : "x", label: t("orgReorgSkip"), class: "org-skip" });
-      button.button.addEventListener("click", () => { if (off) (set as Set<string | number>).delete(id); else (set as Set<string | number>).add(id); draw(); });
-      button.root.dataset.key = key;
+      button.button.addEventListener("click", () => { if (off) skippedMerges.delete(at); else skippedMerges.add(at); draw(); });
+      button.root.dataset.key = `m${at}`;
       return button.root;
     };
-    const merges = base.merges.length === 0 ? [] : [h("section", { class: "org-section" }, h("h3", { class: "org-head" }, icon("git-merge"), t("orgReorgMerges")),
-      ...base.merges.map((merge, at) => h("div", { class: "org-change", ...(skippedMerges.has(at) ? { "data-skipped": "" } : {}) }, h("span", { class: "org-change-text" }, `#${merge.from} → #${merge.into}`), skip(`m${at}`, skippedMerges, at))))];
-    const kindRows = Object.entries(base.kinds);
-    const kinds = kindRows.length === 0 ? [] : [h("section", { class: "org-section" }, h("h3", { class: "org-head" }, icon("shapes"), t("orgReorgKinds")),
-      ...kindRows.map(([id, key]) => h("div", { class: "org-change", ...(skippedKinds.has(id) ? { "data-skipped": "" } : {}) },
-        h("span", { class: "org-change-text" }, `${titles.get(id) ?? id}: ${kindOf(key)}${base.newKinds.some(kind => kind.key === key) ? ` (${t("orgReorgNewKind")})` : ""}`), skip(`k${id}`, skippedKinds, id))))];
+    const merges = offer.merges.length === 0 ? [] : [h("section", { class: "org-section" }, h("h3", { class: "org-head" }, icon("git-merge"), t("orgReorgMerges")),
+      ...offer.merges.map((merge, at) => h("div", { class: "org-change", ...(skippedMerges.has(at) ? { "data-skipped": "" } : {}) }, h("span", { class: "org-change-text" }, `#${merge.from} → #${merge.into}`), skip(at))))];
+    const left = offer.leftOut > 0 ? [h("p", { class: "setting-note org-left" }, offer.leftOut === 1 ? t("orgReorgLeftOutOne") : fill(t("orgReorgLeftOut"), { n: offer.leftOut }))] : [];
     const apply = actionButton({ icon: "check", tone: "primary", label: t("orgReorgApply") });
     const back = actionButton({ icon: "arrow-left", label: t("orgReorgBack") });
     const ask = confirmInline({ question: t("orgReorgApplyAsk"), yes: t("orgReorgApply"), yesIcon: "check", tone: "primary", class: "org-ask", onYes: () => void applyIt(), onNo: () => { asking.set(false); setHidden(apply, false); apply.focus({ preventScroll: true }); } });
     const asking = collapse(ask.root);
+    // An organized library: nothing to approve.
     apply.disabled = changes === 0;
     apply.addEventListener("click", () => {
       setHidden(apply, true);
@@ -222,12 +310,15 @@ export function mountReorganize(host: Host) {
       ask.no.focus({ preventScroll: true });
     });
     back.addEventListener("click", () => go("ask"));
+    const summary = changes === 0
+      ? h("p", { class: "org-summary", role: "status", "data-unchanged": "" }, icon("circle-check"), h("span", {}, t("orgReorgNothing")))
+      : h("p", { class: "org-summary" }, summaryOf(Object.keys(plan.moves).length, fresh, plan.merges.length));
     return [
-      h("p", { class: "org-summary" }, changes === 0 ? t("orgReorgNothing") : summaryOf(Object.keys(plan.moves).length, fresh, plan.merges.length)),
+      summary,
       h("div", { class: "org-columns" },
         h("div", { class: "org-pane" }, h("h3", { class: "org-head" }, icon("history"), t("orgReorgCurrent")), current),
         h("div", { class: "org-pane" }, h("h3", { class: "org-head" }, icon("wand-sparkles"), t("orgReorgProposed")), proposed)),
-      h("div", { class: "org-extras" }, ...merges, ...kinds),
+      h("div", { class: "org-extras" }, ...merges, ...left),
       h("div", { class: "org-bar" }, h("div", { class: "org-footer" }, back, apply), asking.root),
     ];
   }
@@ -248,14 +339,15 @@ export function mountReorganize(host: Host) {
   // --- The calls ------------------------------------------------------------------------------------------------------
 
   async function proposeNow(): Promise<void> {
+    flushSave();
+    window.clearTimeout(measureTimer);
     const mine = ++epoch;
     go("working");
     try {
-      const next = await desktop.proposeReorganization(criteria.trim());
+      const next = await desktop.proposeReorganization(shownCriteria(), extra.trim());
       if (mine !== epoch) return;
       proposal = next;
       skippedMerges.clear();
-      skippedKinds.clear();
       go("review");
     } catch (error) {
       if (mine !== epoch) return;
@@ -323,18 +415,23 @@ export function mountReorganize(host: Host) {
       epoch += 1;
       step = "ask";
       proposal = undefined;
+      const saved = host.criteria.saved();
       try {
-        [organization, estimate] = await Promise.all([desktop.getMeetingOrganization(), desktop.estimateReorganization(criteria.trim())]);
+        [organization, estimate] = await Promise.all([desktop.getMeetingOrganization(), desktop.estimateReorganization(saved, extra.trim())]);
         canUndo = organization.canUndo;
       } catch (error) {
         host.fail(error);
         return;
       }
+      base = saved ?? ours();
       draw();
       dialog.open(from);
     },
     retranslate(): void {
-      if (dialog.isOpen()) draw();
+      if (!dialog.isOpen()) return;
+      // Ours follows the language of the app; the person's own version stays as they wrote it.
+      if (step === "ask" && host.criteria.saved() === null && !saveWaiting) base = ours();
+      draw();
     },
   };
 }

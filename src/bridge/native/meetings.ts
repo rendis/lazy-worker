@@ -54,12 +54,12 @@ export const meetingsBridge = {
     return preview.meetings.organizeMeetings(op);
   },
   /** What a reorganization would cost, before anything is sent. */
-  async estimateReorganization(criteria: string): Promise<MeetingEstimate> {
-    return (await reorganize({ step: "estimate", criteria })) as MeetingEstimate;
+  async estimateReorganization(criteria: string | null, extra: string): Promise<MeetingEstimate> {
+    return (await reorganize({ step: "estimate", criteria, extra })) as MeetingEstimate;
   },
-  /** The proposal of the engine: the folders as they would be, where each meeting goes, tag merges, and types. Nothing changes yet. */
-  async proposeReorganization(criteria: string): Promise<MeetingProposal> {
-    return (await reorganize({ step: "propose", criteria })) as MeetingProposal;
+  /** The proposal: the folders as they would be, where each meeting goes, and tag merges. Nothing changes yet. */
+  async proposeReorganization(criteria: string | null, extra: string): Promise<MeetingProposal> {
+    return (await reorganize({ step: "propose", criteria, extra })) as MeetingProposal;
   },
   /** Applies a proposal as one step. */
   async applyReorganization(proposal: MeetingProposal): Promise<void> {

@@ -290,6 +290,10 @@ pub struct Settings {
     /// default. On disk it sits at the root of the preferences (`preferences::save`), so a version that does not know it
     /// still reads the rest.
     pub auto_organize: bool,
+    /// The person's own base criteria of "Reorganize" (`organize::reorganize`). `None` is ours, and only a text that differs
+    /// from ours is kept. On disk it sits at the root of the preferences (`preferences::save`), so a version that does not
+    /// know it still reads the rest.
+    pub organize_criteria: Option<String>,
     // Conexión
     pub output: Output,
     // Privacidad
@@ -323,6 +327,7 @@ impl Default for Settings {
             plan_limit: PlanLimit::default(),
             live_format: false,
             auto_organize: true,
+            organize_criteria: None,
             output: Output::default(),
             hide_on_capture: true,
             require_touch_id: true,
@@ -425,6 +430,9 @@ impl Settings {
             if text.chars().count() > super::summary::prompt::MAX_INSTRUCTIONS || text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
                 return Err("saveFailed");
             }
+        }
+        if self.organize_criteria.as_deref().is_some_and(|text| !super::organize::reorganize::valid_criteria(text)) {
+            return Err("saveFailed");
         }
         if let Output::Device { device } = &self.output {
             word(device)?;

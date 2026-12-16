@@ -378,8 +378,10 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
     use Request::*;
     match request {
         GetMeetingsState => json(controller.lock().map_err(|_| "workerUnavailable")?.meetings.state()),
-        SaveMeetingsSettings { settings } => {
+        SaveMeetingsSettings { mut settings } => {
             settings.validate()?;
+            // Only base criteria that differ from ours are kept.
+            settings.organize_criteria = settings.organize_criteria.take().and_then(organize::reorganize::clean_criteria);
             save(controller, |current| *current = settings)
         }
         SetMeetingEngine { role, profile } => {

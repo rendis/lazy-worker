@@ -109,6 +109,10 @@ pub struct Meta {
     /// The person put the meeting in its folder (or took it out): the classification never moves it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub placed_by_hand: bool,
+    /// A reorganization that the person approved put the meeting in its folder: the classification never moves it, and a
+    /// later reorganization may (only `placed_by_hand` holds against one).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reorganized: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggested: Option<crate::meetings::organize::Suggested>,
     #[serde(skip_serializing_if = "Option::is_none")]

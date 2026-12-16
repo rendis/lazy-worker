@@ -81,7 +81,7 @@ pub fn title(window: Option<&str>, content: Option<&str>, recurring: bool, start
 /// The folder for a meeting: what its series learned, a folder whose rule names its type, or a folder that groups something
 /// real. Never more than two levels, and never for a meeting that the person placed.
 fn place(ctx: &Context, kind: Option<&str>, series: Option<&str>) -> Placement {
-    if ctx.meta.placed_by_hand {
+    if ctx.meta.placed_by_hand || ctx.meta.reorganized {
         return Placement::Keep;
     }
     let exists = |id: &str| ctx.folders.iter().any(|folder| folder.id == id);

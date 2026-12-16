@@ -101,7 +101,8 @@ main > [data-module-view="meetings"][data-view-wide] {
   position: fixed;
   display: flex;
   height: var(--titlebar-height);
-  inset: 0 56px auto calc(var(--titlebar-content-start) + 13px);
+  /* Ends before the guide button (right 46px, 28px wide) and the bell, with the header's own gap. */
+  inset: 0 84px auto calc(var(--titlebar-content-start) + 13px);
   z-index: 6;
   justify-content: end;
   align-items: center;
