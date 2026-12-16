@@ -57,7 +57,7 @@ const KNOWN_CODES: &[&str] = &[
     "socketBindFailed", "socketPathBusy", "socketPathTooLong", "sshDenied", "sshFailed",
     "sshHostKeyChanged", "sshHostKeyUnknown", "sshInputTooLarge", "sshOutputTooLarge",
     "sshRefused", "sshTimeout", "sshUnreachable", "unsupported", "updateChanged", "updateCheckFailed",
-    "updateFailed", "userAuthMissing", "workerExited", "workerUnavailable",
+    "updateFailed", "userAuthMissing", "userAuthUnreadable", "workerExited", "workerUnavailable",
     "providerClientFailed", "providerInvalid", "providerKeyFailed", "providerKeyRejected", "providerNoList",
     "providerNotShared", "providerOff", "providerPortInUse", "providerStartFailed", "providerTestFailed",
     "providerTimeout", "providerUnreachable", "providerUrlInvalid", "providerUrlNotLocal",
@@ -67,7 +67,7 @@ const KNOWN_CODES: &[&str] = &[
 /// Errors after which the other side ends the session, so the next request opens a new one.
 const ENDS_SESSION: &[&str] = &[
     "appNotRunning", "argumentsInvalid", "badHello", "busy", "commandNotAllowed", "lineTooLong",
-    "notPaired", "remoteUnavailable", "responseTooLong", "userAuthMissing",
+    "notPaired", "remoteUnavailable", "responseTooLong", "userAuthMissing", "userAuthUnreadable",
 ];
 
 /// The error word as one of ours. A word that we do not know is `remoteFailed`.
@@ -99,7 +99,9 @@ pub trait Transport: Send + Sync + 'static {
     fn open(&self, device: &Controlled) -> Result<Pipes, &'static str>;
     /// Ends the shared connection to the device, so the next link logs in again. A device answers
     /// `userAuthMissing` to a session of a connection that logged in before its SSH protection was
-    /// updated: that connection carries no record of the key, and only a new login has one.
+    /// updated: that connection carries no record of the key, and only a new login has one. It answers
+    /// `userAuthUnreadable` when the record of an old login is gone: the system clears the files of
+    /// `/tmp` that nothing used for some days, and a shared connection may live longer.
     fn renew(&self, _device: &Controlled) {}
 }
 
@@ -310,9 +312,10 @@ impl Client {
                 Ok(answer) => {
                     self.live.store(true, Ordering::Release);
                     match answer {
-                        // The shared connection logged in before the device updated its protection. A new
-                        // login carries the record of the key, so the request goes once more on one.
-                        Err("userAuthMissing") if attempt == 0 => {
+                        // The shared connection logged in before the device updated its protection, or so
+                        // long ago that the system there cleared the record of its login. A new login
+                        // carries the record of the key, so the request goes once more on one.
+                        Err("userAuthMissing" | "userAuthUnreadable") if attempt == 0 => {
                             self.drop_link(&mut state, &Dead::Ended);
                             self.transport.renew(device);
                             continue;
@@ -851,17 +854,19 @@ mod tests {
             opened: Arc<AtomicUsize>,
             renewed: Arc<AtomicUsize>,
             always: bool,
+            refusal: &'static str,
         }
         impl Transport for Stale {
             fn open(&self, _: &Controlled) -> Result<Pipes, &'static str> {
                 let stale = self.always || self.renewed.load(Ordering::SeqCst) == 0;
+                let refusal = format!("{{\"error\":\"{}\"}}\n", self.refusal);
                 self.opened.fetch_add(1, Ordering::SeqCst);
                 let (ours, theirs) = UnixStream::pair().unwrap();
                 let mut reader = BufReader::new(theirs.try_clone().unwrap());
                 let mut writer = theirs;
                 thread::spawn(move || {
                     while read_line(&mut reader, MAX_DISPATCH_LINE).ok().flatten().is_some() {
-                        let answer = if stale { "{\"error\":\"userAuthMissing\"}\n" } else { "{\"ok\":\"fresh\"}\n" };
+                        let answer = if stale { refusal.as_str() } else { "{\"ok\":\"fresh\"}\n" };
                         let _ = writer.write_all(answer.as_bytes());
                         if stale {
                             let _ = writer.shutdown(std::net::Shutdown::Both);
@@ -880,14 +885,17 @@ mod tests {
             }
         }
         let device = device(ID_A, "Studio");
-        let (opened, renewed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: false });
-        assert_eq!(clients.call(&device, &status()), Ok(serde_json::json!("fresh")));
-        assert_eq!((opened.load(Ordering::SeqCst), renewed.load(Ordering::SeqCst)), (2, 1));
+        // The record is missing (an older protection) or gone (the system cleared an old login's file).
+        for refusal in ["userAuthMissing", "userAuthUnreadable"] {
+            let (opened, renewed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: false, refusal });
+            assert_eq!(clients.call(&device, &status()), Ok(serde_json::json!("fresh")), "{refusal}");
+            assert_eq!((opened.load(Ordering::SeqCst), renewed.load(Ordering::SeqCst)), (2, 1), "{refusal}");
+        }
 
         // A device that still refuses after a new login answers the refusal, renewed once, and backs off.
         let (opened, renewed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: true });
+        let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: true, refusal: "userAuthMissing" });
         assert_eq!(clients.call(&device, &status()), Err("userAuthMissing"));
         assert_eq!(clients.call(&device, &status()), Err("userAuthMissing"));
         assert_eq!((opened.load(Ordering::SeqCst), renewed.load(Ordering::SeqCst)), (2, 1));
