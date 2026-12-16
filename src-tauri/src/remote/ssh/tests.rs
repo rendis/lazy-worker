@@ -1265,7 +1265,9 @@ impl crate::remote::hub::HubServices for TestHub {
                 let device = device.to_owned();
                 Ok(Box::new(move |stream| providers.serve_stream(&server, &device, stream)))
             }
-            crate::remote::stream::Service::Screen | crate::remote::stream::Service::Bridged { .. } => Err("hubUnavailable"),
+            crate::remote::stream::Service::Screen | crate::remote::stream::Service::UseApplication | crate::remote::stream::Service::Bridged { .. } => {
+                Err("hubUnavailable")
+            }
         }
     }
 

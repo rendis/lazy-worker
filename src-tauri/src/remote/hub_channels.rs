@@ -143,12 +143,12 @@ impl HubShares {
         match service {
             Service::PassThrough => self.pass_through,
             Service::Provider(id) => self.providers.iter().any(|server| server.id == *id),
-            // A hub shares no screen.
-            Service::Screen => false,
+            // A hub shares no screen and no application.
+            Service::Screen | Service::UseApplication => false,
             Service::Bridged { device, service } => self.bridged_from(device).is_some_and(|bridged| match &**service {
                 Service::PassThrough => bridged.pass_through,
                 Service::Provider(id) => bridged.providers.iter().any(|server| server.id == *id),
-                Service::Screen | Service::Bridged { .. } => false,
+                Service::Screen | Service::UseApplication | Service::Bridged { .. } => false,
             }),
         }
     }

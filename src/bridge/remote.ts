@@ -49,6 +49,8 @@ const localOnly = new Set([
   "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "testMeetingEngine", "startMeetingPlanSignIn", "cancelMeetingPlanSignIn", "pollMeetingPlanSignIn", "refreshMeetingPlanUsage", "signOutMeetingPlan", "updateMeetingSummary", "regenerateMeetingSummary", "listMeetingModels", "downloadMeetingModel", "pauseMeetingModel", "cancelMeetingModel", "deleteMeetingModel",
   "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "saveMeetingFolders", "copyMeeting", "exportMeeting",
   "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker", "assignMeetingSpeaker", "rejectMeetingName",
+  // Using an application of another device in a window here, and every choice about it, belong to the person at this device.
+  "requestAppMirrorAccess", "useApplication", "getAppMirrors", "endAppMirror", "getAppMirrorQuickStart", "setAppMirrorQuickStart", "setSmoothMirror",
   "getMyMeetingVoice", "listMyMeetingVoiceInputs", "openMyMeetingVoice", "askMeetingMicrophone", "finishMyMeetingVoice", "closeMyMeetingVoice", "watchMyMeetingVoice", "cancelMyMeetingVoice", "deleteMyMeetingVoice", "getMeetingGlossary", "saveMeetingGlossary",
 ]);
 /**
@@ -60,6 +62,7 @@ const needs: Record<string, CapabilityId> = {
   setActivityRun: "awake", setActivityAwake: "awake", setSchedule: "awake", saveCaffeinateSettings: "awake", setLidMode: "awake",
   setProviderActive: "providers",
   listApplications: "applications", getAppIcon: "applications", openApplication: "applications",
+  getAppMirrorStatus: "useApplications", getSmoothMirror: "useApplications",
   listMeetings: "meetings", getMeeting: "meetings", searchMeetings: "meetings",
   listActions: "actions", runAction: "actions", getActionRun: "actions", stopActionRun: "actions", scheduleAction: "actions", clearSchedule: "actions",
 };

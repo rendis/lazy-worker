@@ -9,6 +9,7 @@ mod discovery;
 mod documents;
 mod install;
 mod jobs;
+mod link_priority;
 mod login_item;
 mod web_page;
 mod meeting_audio;
@@ -22,6 +23,7 @@ mod screen;
 mod screen_cover;
 mod secrets;
 mod session_activity;
+mod app_mirror;
 mod settings;
 mod ssh_server;
 mod terminal;
@@ -38,6 +40,7 @@ pub use discovery::Discovery;
 pub use documents::{Document, Documents};
 pub use install::Install;
 pub use jobs::Jobs;
+pub use link_priority::LinkPriority;
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
 pub use meeting_audio::{wav, wav_samples, MeetingAudio};
@@ -51,6 +54,7 @@ pub use screen::ScreenSharing;
 pub use screen_cover::ScreenCover;
 pub use secrets::Secrets;
 pub use session_activity::SessionActivity;
+pub use app_mirror::{AppMirror, TERMINAL};
 pub use settings::SystemSettings;
 pub use ssh_server::SshServer;
 pub use terminal::Terminal;
@@ -83,6 +87,8 @@ pub fn system() -> System {
         login_item: Arc::new(LoginItem::default()),
         web_page: Arc::new(WebPage::default()),
         settings: Arc::new(SystemSettings::default()),
+        app_mirror: Arc::new(AppMirror::default()),
+        link_priority: Arc::new(LinkPriority::default()),
         meeting_support: Arc::new(MeetingSupport::default()),
         meeting_audio: Arc::new(MeetingAudio::default()),
         meeting_screen: Arc::new(MeetingScreen::default()),

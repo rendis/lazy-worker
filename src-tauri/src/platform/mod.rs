@@ -22,6 +22,7 @@ mod discovery;
 mod documents;
 mod install;
 mod jobs;
+mod link_priority;
 mod login_item;
 pub mod web_page;
 mod meeting_audio;
@@ -35,6 +36,7 @@ mod screen;
 mod screen_cover;
 mod secrets;
 mod session_activity;
+mod app_mirror;
 mod settings;
 mod ssh_server;
 mod terminal;
@@ -83,6 +85,9 @@ pub use unix::duplex::{end as end_local, Duplex};
 /// The default of every signal for a new session, in a child before its `exec`.
 #[cfg(unix)]
 pub use unix::signals::reset_signals;
+/// The exit code of a process that a hangup ended, for the tests of a remote shell.
+#[cfg(all(unix, test))]
+pub use unix::signals::HANGUP_EXIT;
 /// Whether a process with this id runs. Only the tests ask it, for the folders of test processes that ended.
 #[cfg(all(unix, test))]
 pub use unix::process::exists as process_exists;
@@ -102,6 +107,7 @@ pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
 pub use documents::{BackupExclusion, Documents};
 pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
+pub use link_priority::{LinkPriority, LINK_PRIORITY_CANCELED, LINK_PRIORITY_FAILED};
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
 pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, InputDevice, MeetingAudio, Message, MicrophoneAccess, Route, Source, SAMPLE_RATE};
@@ -115,6 +121,7 @@ pub use screen::{ScreenSharing, ScreenState};
 pub use screen_cover::{Cover, Report as CoverReport, ScreenCover, Watching};
 pub use secrets::{Secret, SecretName, SecretStore};
 pub use session_activity::SessionActivity;
+pub use app_mirror::{valid_bundle_id, AppMirror, MirrorPermission, MirrorProcess, MirrorSession, MirrorSize, MirrorStatus, MirrorWords, MIRROR_FAILED, MIRROR_NEEDS_SHELL, MIRROR_NOT_ALLOWED, MIRROR_UNSUPPORTED};
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::Terminal;
@@ -205,6 +212,8 @@ pub struct System {
     pub login_item: Arc<dyn LoginItem>,
     pub web_page: Arc<dyn WebPage>,
     pub settings: Arc<dyn SystemSettings>,
+    pub app_mirror: Arc<dyn AppMirror>,
+    pub link_priority: Arc<dyn LinkPriority>,
     pub meeting_support: Arc<dyn MeetingSupport>,
     pub meeting_audio: Arc<dyn MeetingAudio>,
     pub meeting_screen: Arc<dyn MeetingScreen>,

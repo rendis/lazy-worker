@@ -303,7 +303,7 @@ What a level can allow, as the Custom window lists it:
 - **Tools**: see the tools and their state, and change their settings.
 - **Awake**: turn Appear active and Keep awake on or off, and choose how long they run.
 - **AI**: use the Shared internet of this device; use its AI servers, see their models, and turn them on or off (the key stays here); and share the device's own Shared internet and AI servers with this device, as a hub.
-- **Applications**: see the apps on this device and open them, Terminal too. It cannot type into them.
+- **Applications**: see the apps on this device and open them, Terminal too. It cannot type into them. **Use applications** is its own switch there: it lets that device use an app of this one in a window, so it sees it, clicks, and types in it, and can do whatever that app can. A terminal app is used that way only while **Full shell** is also on for that device. Turning it on turns **Applications** on too, because it needs the list.
 - **Actions**: run and schedule the actions saved here, and see what they print. It cannot change them.
 - **Mailbox**: leave texts, files, and folders here, and pick up what you send it. It cannot see your folders.
 
@@ -333,6 +333,22 @@ In the **Tools** tab of a device you control, each tool shows its state. You can
 ### Applications
 
 With **Applications** allowed, a device shows its installed applications in its **Applications** tab. Each shows whether it is open. Pin up to three that you use often. Search the rest. Select **Open** to open an application on that device. A device opens only applications from its own list.
+
+### Use an application of another device
+
+With **Use applications** allowed, each application in that tab has **Use here**. It opens the application on that device if it is closed, and shows it in a window of its own on this one. You click, type, scroll, and drag in it as in any window. The button says **Opening…** until the window shows, and the window says so until the first picture arrives.
+
+While you use an application, its row says **In use here** and the button is **View**, which brings that window to the front. Close the window to stop. The application stays open on the other device, and its window goes back to where it was there. The **More** button of a row has **Open there**, which only opens it on that device, and **Close here**.
+
+Select the bolt of a row to mark the application for Quick start. Lazy Worker then opens its window when it starts, or when that device comes online. A device shows four applications at once, so it takes four marks.
+
+On a slow connection the picture skips frames to stay current, so it never falls behind what you do, and the quality lowers by itself while the connection stays slow. The **Quality** menu of the window shows the level in use with a check, and the one you picked with a dash while it is lower. Pick **Balanced** or **Light** there to keep a lower level.
+
+The window ends by itself when the application quits on the other device or closes its last window. In full screen the picture keeps its shape, with bars at two sides. When you leave the window with a key held, that key is let go on the other device.
+
+The device that shares needs two macOS permissions: **Screen Recording** and **Accessibility**. The person there allows them in **Devices**, **This device**, **Access**, on the **Use applications** row. Lazy Worker explains each one before macOS asks. Until then, **Use here** says which permission is missing and on which device. It needs macOS 12.3 or later there.
+
+**Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control while such a window is open, and brings them back when it closes. Their radio interrupts Wi-Fi for an instant about twice a second, which shows as small pauses. It is off by default, it works when both devices have it on, and macOS asks for an administrator password the first time on each one.
 
 ### Actions and schedules
 
@@ -466,7 +482,7 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 
 - Nothing is reachable until you turn on remote access.
 - Lazy Worker sets SSH to accept keys only.
-- A new device gets **Custom** with the tools, Awake, Shared internet, the AI servers, and the hub. **Applications**, **Actions**, and **Mailbox** start off. **Screen**, **Files**, and **Shell** are never on at pairing.
+- A new device gets **Custom** with the tools, Awake, Shared internet, the AI servers, and the hub. **Applications**, **Use applications**, **Actions**, and **Mailbox** start off. **Screen**, **Files**, and **Shell** are never on at pairing.
 - A device with **Custom** never gets something that a later version adds until you turn it on. **Full control** does get it.
 - Lazy Worker checks each request again, on the device that receives it, against the permissions it has at that moment. Removing a device works at once.
 - Files are shared only in the folders you choose (or your home folder, or the whole disk), for a time. Each path is resolved on this device and must stay inside its shared folder. A link that leaves it, a device file, a socket, and a pipe are refused. Lazy Worker's data and your SSH keys are never shared, also with **My home folder** and **Whole disk**.

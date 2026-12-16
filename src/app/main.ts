@@ -1127,6 +1127,13 @@ function changeSelected(active: boolean): void {
     if (active && ids.includes("activity") && JSON.stringify(requested.activityRun) !== JSON.stringify(savedPreferences.activityRun)) throw "saveFailed";
     await runToolChanges(ids, active, active ? "selectedStartFailed" : "selectedStopFailed");
     if (active) await proxy.launchQuickStart();
+    // The applications of other devices marked for Quick start open too. As at launch, one that cannot open stays
+    // closed without a notice, and Use here in its row says why.
+    if (active && !remote) {
+      void desktop.getAppMirrorQuickStart()
+        .then(marks => marks.forEach(mark => void desktop.useApplication(mark.id, mark.bundleId).catch(() => undefined)))
+        .catch(() => undefined);
+    }
   }, { fallback: "workerUnavailable", keepQuickStartLayout: true });
 }
 

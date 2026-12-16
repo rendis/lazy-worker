@@ -6,6 +6,10 @@
 //! `sshd` give a new session the default of every signal, and so does the helper for the shell it
 //! starts (`remote/helper.rs`).
 
+/// The exit code of a process that a hangup ended, as a shell reports it.
+#[cfg(test)]
+pub const HANGUP_EXIT: i32 = 128 + libc::SIGHUP;
+
 /// Gives every signal its default action and blocks none. It calls only `signal` and
 /// `sigprocmask`, which are async-signal-safe, so it may run in a child between `fork` and `exec`.
 pub fn reset_signals() {

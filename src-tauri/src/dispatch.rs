@@ -267,6 +267,28 @@ pub enum Request {
     OpenFullDiskAccess,
     /// Opens the screen of a device that this one controls, in Screen Sharing. Same rule as `OpenShell`.
     OpenScreen { id: String },
+    /// What this device still needs before another can use one of its applications in a window there. A paired
+    /// device with Use applications reads it.
+    GetAppMirrorStatus,
+    /// Asks macOS for Screen Recording or Accessibility, and opens its pane when it is still not allowed. Only the
+    /// person at this device does it.
+    RequestAppMirrorAccess { permission: crate::platform::MirrorPermission },
+    /// Uses one application of a device that this one controls in a window here. Same rule as `OpenScreen`.
+    UseApplication { id: String, bundle_id: String },
+    /// The applications of other devices that this one shows in a window now.
+    GetAppMirrors,
+    /// Ends one of those windows' mirrors.
+    EndAppMirror { id: String, bundle_id: String },
+    /// The applications of devices that startup Quick start opens in a window here. Only the person at this device.
+    GetAppMirrorQuickStart,
+    /// Marks or unmarks one of those applications for startup Quick start. Only the person at this device.
+    SetAppMirrorQuickStart { id: String, bundle_id: String, on: bool },
+    /// Whether this device pauses AirDrop and Handoff while an application is shown, and whether the one-time step
+    /// for that is done. A paired device with Use applications reads it.
+    GetSmoothMirror,
+    /// Turns that on or off. Turning it on asks for the one-time administrator step when it is missing. Only the
+    /// person at this device.
+    SetSmoothMirror { on: bool },
     /// The installed applications of this device, and which are open.
     ListApplications,
     /// The icon of an application of that list, as base64 text of one PNG.
@@ -685,6 +707,8 @@ impl Request {
             Self::LeaveDevice => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Capability(Capability::Screen),
+            // What sharing an application still needs: only a device that may use its applications asks.
+            Self::GetAppMirrorStatus | Self::GetSmoothMirror => Access::Capability(Capability::UseApplications),
             Self::ListFiles { .. } | Self::StatFile { .. } | Self::ReadFileChunk { .. } => {
                 Access::Files { write: false }
             }
@@ -764,6 +788,13 @@ impl Request {
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
+            | Self::RequestAppMirrorAccess { .. }
+            | Self::UseApplication { .. }
+            | Self::GetAppMirrors
+            | Self::EndAppMirror { .. }
+            | Self::GetAppMirrorQuickStart
+            | Self::SetAppMirrorQuickStart { .. }
+            | Self::SetSmoothMirror { .. }
             | Self::SaveProxyApps { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
@@ -945,6 +976,10 @@ impl Request {
             | Self::GetSession
             | Self::GetStatuses
             | Self::GetScreenSharing
+            | Self::GetAppMirrorStatus
+            | Self::GetAppMirrors
+            | Self::GetAppMirrorQuickStart
+            | Self::GetSmoothMirror
             | Self::GetLidStatus
             | Self::GetLoginLaunch
             | Self::GetUpdateStatus
@@ -1027,6 +1062,11 @@ impl Request {
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
+            | Self::RequestAppMirrorAccess { .. }
+            | Self::UseApplication { .. }
+            | Self::EndAppMirror { .. }
+            | Self::SetAppMirrorQuickStart { .. }
+            | Self::SetSmoothMirror { .. }
             | Self::OpenApplication { .. }
             | Self::CreateAction { .. }
             | Self::UpdateAction { .. }
@@ -1264,6 +1304,15 @@ impl Request {
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
+            | Self::GetAppMirrorStatus
+            | Self::RequestAppMirrorAccess { .. }
+            | Self::UseApplication { .. }
+            | Self::GetAppMirrors
+            | Self::EndAppMirror { .. }
+            | Self::GetAppMirrorQuickStart
+            | Self::SetAppMirrorQuickStart { .. }
+            | Self::GetSmoothMirror
+            | Self::SetSmoothMirror { .. }
             | Self::OpenApplication { .. }
             | Self::CreateAction { .. }
             | Self::UpdateAction { .. }
@@ -1445,6 +1494,11 @@ impl Request {
                 | Self::SetPinnedApps { .. }
                 | Self::OpenShell { .. }
                 | Self::OpenScreen { .. }
+                | Self::UseApplication { .. }
+                | Self::GetAppMirrors
+                | Self::EndAppMirror { .. }
+                | Self::GetAppMirrorQuickStart
+                | Self::SetAppMirrorQuickStart { .. }
                 | Self::ShellCommand { .. }
                 | Self::TestActionCommand { .. }
                 | Self::ActionCommandLine { .. }
@@ -1509,6 +1563,8 @@ impl Request {
             self,
             Self::GetStatuses
                 | Self::GetScreenSharing
+                | Self::GetAppMirrorStatus
+                | Self::GetSmoothMirror
                 | Self::SetToolActive { .. }
                 | Self::GetSession
                 | Self::ListApplications
@@ -1911,6 +1967,15 @@ async fn run(
             | Request::OpenPairing { .. }
             | Request::OpenRemoteWindow { .. }
             | Request::OpenScreen { .. }
+            | Request::GetAppMirrorStatus
+            | Request::RequestAppMirrorAccess { .. }
+            | Request::UseApplication { .. }
+            | Request::GetAppMirrors
+            | Request::EndAppMirror { .. }
+            | Request::GetAppMirrorQuickStart
+            | Request::SetAppMirrorQuickStart { .. }
+            | Request::GetSmoothMirror
+            | Request::SetSmoothMirror { .. }
             | Request::OpenScreenSharingSettings
             | Request::OpenSharingSettings
             | Request::OpenShell { .. }

@@ -19,6 +19,10 @@ export const releases: readonly Release[] = [
     version: "1.0.0",
     date: "2026-12-13",
     changes: [
+      { en: "Use one application of a device you control in a window of its own here: see it, click and type in it. Use here is in the Applications tab of the device, the bolt marks it for Quick start, and Prioritize smoothness pauses AirDrop while you use it. The other device allows Use applications first.",
+        es: "Usa una aplicación de un dispositivo que controlas en una ventana propia aquí: la ves, haces clic y escribes en ella. Usar aquí está en la pestaña Aplicaciones del dispositivo, el rayo la marca para Inicio rápido y Priorizar fluidez pausa AirDrop mientras la usas. El otro dispositivo permite antes Usar aplicaciones." },
+      { en: "Open, Screen and Terminal say Opening… while they work, so a press never looks ignored.",
+        es: "Abrir, Pantalla y Terminal dicen Abriendo… mientras trabajan, así una pulsación nunca parece ignorada." },
       { en: "A Guide, from the play button beside the bell, shows each tool moving, what it can do and its first steps. A guided tour walks through it the first time, and you can take it again from there.",
         es: "Una Guía, desde el botón de reproducir junto a la campana, muestra cada herramienta en movimiento, lo que puede hacer y sus primeros pasos. Una visita guiada la recorre la primera vez, y puedes repetirla desde ahí." },
       { en: "Home lists your first steps and checks each one as you do it: see what each tool does, choose who writes your summaries, record, mark Quick start, allow Accessibility and pair a device.",

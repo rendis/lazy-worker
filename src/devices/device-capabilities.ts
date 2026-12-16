@@ -34,6 +34,7 @@ const capabilityText: Record<CapabilityId, { icon: string; label: Message }> = {
   mailbox: { icon: "mail", label: "capMailbox" },
   meetings: { icon: "mic", label: "capMeetings" },
   screen: { icon: "monitor", label: "capScreen" },
+  useApplications: { icon: "mouse-pointer-2", label: "capUseApplications" },
 };
 const moduleNames: Record<CapabilityModule, Message> = {
   tools: "tools", awake: "awake", ai: "ai", applications: "sectionApplications", actions: "sectionActions", mailbox: "mailbox", meetings: "meetings", screen: "permScreen",
@@ -143,6 +144,13 @@ export function mountCapabilityWindow(host: Host) {
         input.addEventListener("change", () => {
           if (input.checked) chosen.add(id);
           else chosen.delete(id);
+          // Using an application needs its list, so the two switches move together where one needs the other.
+          if (id === "useApplications" && input.checked) chosen.add("applications");
+          if (id === "applications" && !input.checked) chosen.delete("useApplications");
+          for (const other of list.querySelectorAll<HTMLInputElement>("input[data-capability]")) {
+            const on = chosen.has(other.dataset.capability as CapabilityId);
+            if (other.checked !== on) other.checked = on;
+          }
           render();
           apply();
         });

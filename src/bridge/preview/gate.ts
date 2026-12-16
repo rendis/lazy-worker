@@ -40,9 +40,11 @@ export function previewPermissions(): Session["permissions"] {
   const control = level !== "none";
   const applications = !previewQuery.has("no-apps");
   const actions = level !== "none" && level !== "control" && !previewQuery.has("no-actions");
+  // `?no-use-apps` shows a device that did not allow using its applications in a window here.
+  const useApplications = level !== "none" && !previewQuery.has("no-use-apps");
   const capabilities: CapabilityId[] = [
     ...(control ? ["tools", "awake", "passThrough", "providers", "hub"] as const : []),
-    ...(applications ? ["applications"] as const : []), ...(actions ? ["actions"] as const : []), "mailbox",
+    ...(applications ? ["applications"] as const : []), ...(actions ? ["actions"] as const : []), ...(useApplications ? ["useApplications"] as const : []), "mailbox",
   ];
   // `?no-screen` shows a device that has not allowed its screen.
   return { control, applications, actions, screen: level !== "none" && !previewQuery.has("no-screen"), capabilities };

@@ -15,6 +15,7 @@
     "externalBin": [
       "binaries/activity-helper",
       "binaries/meeting-capture-helper",
+      "binaries/app-mirror-helper",
       "binaries/meetings-models",
       "binaries/meetings-llm",
       "binaries/meetings-speakers"

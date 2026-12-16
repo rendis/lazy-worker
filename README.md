@@ -154,6 +154,7 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 - Shows whether each device is online, checks again every few seconds, and has a button to check one now. It says when a device removed this one or turned its remote access off.
 - Forgets a device on both sides. A device that is away waits as pending until the two meet again, and you can undo it.
 - Lists the applications of another device, and opens them.
+- Uses one application of another device in a window of its own here: you see it, click, and type in it as if it ran here. Only the device itself allows it, and it needs Screen Recording and Accessibility there. Mark an application for Quick start to open it with Lazy Worker.
 - Runs saved actions on another device, and schedules them once, daily, or weekly.
 - Allows a full shell for a limited time, and only at the device that is shared. Pairing never turns it on.
 - Shares files with another device. It starts with the folder `~/Lazy Worker`, read only, for one hour, and you can choose other folders or the whole disk, read and write, or another time. It sends and saves files over the same SSH connection, with progress and a Stop button. Only the device itself turns it on.

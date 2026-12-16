@@ -242,6 +242,9 @@ pub struct Preferences {
     pub start_tools_on_launch: bool,
     pub caffeinate: CaffeinateSettings,
     pub hide_while_sharing: bool,
+    /// Pause the side links of the system (AirDrop, Handoff) while an application is used from another device,
+    /// so the picture stays smooth. Only the person at this device sets it.
+    pub smooth_mirror: bool,
     pub proxy: ProxySettings,
     /// The settings of Meetings. Only the person at this device changes them.
     pub meetings: crate::meetings::Settings,
@@ -276,6 +279,7 @@ impl Default for Preferences {
             start_tools_on_launch: true,
             caffeinate: CaffeinateSettings::default(),
             hide_while_sharing: true,
+            smooth_mirror: false,
             proxy: ProxySettings::default(),
             meetings: crate::meetings::Settings::default(),
             lid_awake: crate::lid::LidMode::default(),
@@ -479,6 +483,16 @@ mod tests {
                 .unwrap()
                 .hide_while_sharing
         );
+    }
+
+    #[test]
+    fn smoothness_is_off_by_default_and_kept_once_chosen() {
+        assert!(!Preferences::default().smooth_mirror);
+        let previous: Preferences = serde_json::from_str(r#"{"language":"es"}"#).unwrap();
+        assert!(!previous.smooth_mirror);
+        let chosen: Preferences = serde_json::from_str(r#"{"smoothMirror":true}"#).unwrap();
+        let saved = serde_json::to_string(&chosen).unwrap();
+        assert!(serde_json::from_str::<Preferences>(&saved).unwrap().smooth_mirror);
     }
 
     #[test]

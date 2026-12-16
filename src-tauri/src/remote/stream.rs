@@ -55,6 +55,7 @@ use std::{
 const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
 const SCREEN: &str = "screen";
+const APP: &str = "app";
 /// A multiplexed link to a service of the device that runs the command.
 const LINK: &str = "mux:";
 /// A multiplexed link of the hub that controls this device, which serves its own service to apps here.
@@ -69,8 +70,9 @@ const LINK_ANSWER: Duration = Duration::from_secs(20);
 /// The longest status line of a new link.
 const MAX_LINE: usize = 256;
 
-/// A service that one device offers another: a provider server, by its id, the Pass-through, or
-/// the screen. A hub shares no screen, so `mux:hub:screen` is no name.
+/// A service that one device offers another: a provider server, by its id, the Pass-through, the
+/// screen, or one application (`UseApplication`, a stream for each application, see `super::mirror`).
+/// A hub shares no screen and no application, so `mux:hub:screen` and `mux:hub:app` are no names.
 ///
 /// `Bridged` is the Pass-through or a provider server of another device that the hub controls,
 /// which the hub bridges to a device it controls (`via:<device id>:<service>`). It is a name of a
@@ -81,6 +83,7 @@ pub enum Service {
     PassThrough,
     Provider(String),
     Screen,
+    UseApplication,
     Bridged { device: String, service: Box<Service> },
 }
 
@@ -91,22 +94,25 @@ impl Service {
     }
 
     /// Reads what a hub may share: `passthrough`, `provider:<slug id>`, or either after
-    /// `via:<device id>:`. Never the screen.
+    /// `via:<device id>:`. Never the screen or an application.
     pub fn parse_shared(text: &str) -> Option<Self> {
-        let own = |text: &str| Self::parse(text).filter(|service| *service != Self::Screen);
+        let own = |text: &str| Self::parse(text).filter(|service| !matches!(service, Self::Screen | Self::UseApplication));
         let Some(rest) = text.strip_prefix(VIA) else { return own(text) };
         let (device, service) = rest.split_once(':')?;
         super::identity::DeviceId::parse(device).ok()?;
         Some(Self::bridged(device, own(service)?))
     }
 
-    /// Reads `passthrough`, `screen`, or `provider:<slug id>`, and nothing else.
+    /// Reads `passthrough`, `screen`, `app`, or `provider:<slug id>`, and nothing else.
     pub fn parse(text: &str) -> Option<Self> {
         if text == PASS_THROUGH {
             return Some(Self::PassThrough);
         }
         if text == SCREEN {
             return Some(Self::Screen);
+        }
+        if text == APP {
+            return Some(Self::UseApplication);
         }
         let server = text.strip_prefix(PROVIDER)?;
         crate::providers::is_slug(server).then(|| Self::Provider(server.to_owned()))
@@ -117,6 +123,7 @@ impl Service {
             Self::Provider(server) => format!("{PROVIDER}{server}"),
             Self::PassThrough => PASS_THROUGH.to_owned(),
             Self::Screen => SCREEN.to_owned(),
+            Self::UseApplication => APP.to_owned(),
             Self::Bridged { device, service } => format!("{VIA}{device}:{}", service.argument()),
         }
     }
@@ -555,6 +562,21 @@ mod tests {
             assert_eq!(from_command(bad), None, "{bad:?}");
         }
         assert_eq!(StreamName::parse("mux:hub:screen"), None);
+    }
+
+    #[test]
+    fn using_an_application_is_one_exact_name_and_never_a_hub_link() {
+        assert_eq!(from_command("stream mux:app"), Some(StreamName::Link(Service::UseApplication)));
+        assert_eq!(StreamName::Link(Service::UseApplication).argument(), "mux:app");
+        for bad in [
+            "stream mux:app ", "stream  mux:app", "stream mux:App", "stream mux:app:com.apple.TextEdit", "stream mux:app\n", "stream mux:apps",
+            "stream mux:app mux:screen", "mux:app", "stream app", "stream mux:hub:app", "stream mux:provider:app:x", "stream mux:app;id",
+        ] {
+            assert_eq!(from_command(bad), None, "{bad:?}");
+        }
+        assert_eq!(StreamName::parse("mux:hub:app"), None);
+        assert_eq!(Service::parse_shared("app"), None);
+        assert_eq!(Service::parse_shared("via:0123456789abcdef0123456789abcdef:app"), None);
     }
 
     #[test]

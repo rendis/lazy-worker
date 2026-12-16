@@ -3,7 +3,7 @@ import { mailboxBlocked } from "./mailbox";
 import { h, icon, fill, setText, setAttribute } from "../ui/dom";
 import { reducedMotion, fadeText, only, setHidden } from "../ui/motion";
 import { moreMenu } from "../ui/menus";
-import { textLink, tip } from "../ui/ui";
+import { textLink, tip, whileOpening } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
 import { type Item, type Row } from "./device-context";
 
@@ -95,7 +95,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
     });
     track(() => more.setLabel(t("deviceMore")));
     open.button.addEventListener("click", () => {
-      if (remote) void desktop.openRemoteWindow(remote.id).catch(error => host.fail(error));
+      if (remote) void whileOpening([{ ...open, opening: t("appsOpening") }], () => desktop.openRemoteWindow(remote.id)).catch(error => host.fail(error));
     });
     refreshButton.button.addEventListener("click", () => {
       if (remote) void refreshDevice(remote);

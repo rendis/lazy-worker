@@ -505,6 +505,16 @@
 .apps-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 2px; border-bottom: 1px solid var(--hairline); content-visibility: auto; contain-intrinsic-size: auto 49px; }
 .apps-row[hidden] { display: none; }
 .apps-row .device-state { min-inline-size: 6rem; }
+/* Using an application here: every row has the same columns (state, bolt, main action, More), so the rows line up
+   whatever their words. The state holds the longest of its words in both languages, and both main actions share a width. */
+.device-row[data-use] .device-state, .apps-row[data-use] .device-state { flex: none; inline-size: 7.75rem; min-inline-size: 7.75rem; }
+.app-use { flex: none; inline-size: 7.5rem; justify-content: center; }
+.quick-button[aria-pressed="true"] { color: var(--control-accent); }
+.quick-button[aria-pressed="true"] .lucide { fill: currentColor; }
+/* The notes under the name wrap inside its column, so a long failure never makes the row scroll sideways. */
+.device-row[data-use] .device-row-text > .collapse, .apps-row[data-use] .device-row-text > .collapse { min-width: 0; }
+/* "Prioritize smoothness": the words, then a second line in the pending color while the other device must turn it on too. */
+.smooth-lines { display: grid; gap: 2px; min-width: 0; }
 .apps-list > .setting-note { padding: 12px 2px; }
 .apps-list > .setting-note[hidden] { display: none; }
 .pin-button[aria-pressed="true"] { color: var(--control-accent); }

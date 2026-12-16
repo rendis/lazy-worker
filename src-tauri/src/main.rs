@@ -350,11 +350,16 @@ fn main() {
             // After an update, the tools that were on return. Their clients are still open.
             #[cfg_attr(not(unix), allow(unused_variables))]
             let mut through_devices = Vec::new();
+            // Startup Quick start also opens the marked applications of devices, as it does the clients of the proxy:
+            // after an update that resumed the running tools, it leaves them alone.
+            #[cfg_attr(not(unix), allow(unused_variables))]
+            let mut open_applications = false;
             if let Some(resumed) = resume::take(&directory) {
                 for tool in resumed {
                     tools.set_active(tool, true);
                 }
             } else if start_tools_on_launch {
+                open_applications = true;
                 tools.start_selected();
                 // Opening an app can wait for a shell, so it stays off the startup path.
                 let settings = tools.activity.preferences().proxy;
@@ -564,6 +569,10 @@ fn main() {
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));
+                // The marked applications of devices open, each once, when its device first answers in this run.
+                if open_applications {
+                    app.state::<remote::service::Service>().arm_quick_applications();
+                }
                 // The engine of Meetings may leave through the Pass-through of a paired device (Conexión): its way out is a
                 // listener of that call, which ends with it.
                 {

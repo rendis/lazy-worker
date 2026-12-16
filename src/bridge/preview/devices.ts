@@ -3,7 +3,7 @@ import claudeIcon from "../../assets/apps/claude.svg";
 import notesIcon from "../../assets/apps/notes.svg";
 import safariIcon from "../../assets/apps/safari.svg";
 import {
-  type AccessLevel, type Controller, type DeclaredCapability, type DevicesOverview, type DiscoveredDevice, type HubShare, type KeysWarning,
+  type AccessLevel, type AppMirror, type AppMirrorPermission, type AppMirrorStatus, type SmoothMirror, type Controller, type DeclaredCapability, type DevicesOverview, type DiscoveredDevice, type HubShare, type KeysWarning,
   type OpenedPairing, type PairingPermissions, type PairingState, type RemoteAccess, type RemoteApp, type RemoteDevice,
   type RemoteLogEntry, type ScreenSharing, type ShellState, type Status, type Statuses, levelAllows, offStatus,
 } from "../desktop-types";
@@ -69,7 +69,7 @@ const previewCapabilities: DeclaredCapability[] = [
   { id: "tools", module: "tools" }, { id: "awake", module: "awake" }, { id: "passThrough", module: "ai" },
   { id: "providers", module: "ai" }, { id: "hub", module: "ai" }, { id: "applications", module: "applications" },
   { id: "actions", module: "actions" }, { id: "mailbox", module: "mailbox" }, { id: "meetings", module: "meetings" },
-  { id: "screen", module: "screen" },
+  { id: "screen", module: "screen" }, { id: "useApplications", module: "applications" },
 ];
 /** What the old Control permission gave, which a pairing window offers first, as `Level::pairing_default`. */
 function previewPairingLevel(): AccessLevel {
@@ -301,6 +301,96 @@ export async function remoteOpenApplication(bundleId: string): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 700));
   if (!previewApps.some(app => app.bundleId === bundleId)) throw "appNotFound";
   previewOpen.add(bundleId);
+}
+
+/**
+ * Using an application in a window here. `?mirror=denied` is a device that lacks Accessibility (and this device lacks both
+ * permissions), `?mirror=unsupported` one whose macOS cannot share, `?mirror=refused` one that does not allow it, and
+ * `?mirror=fails` one that fails for no known reason. `?smooth-remote` is a device that has Prioritize smoothness on.
+ */
+const mirrorMode = previewQuery.get("mirror");
+/** The sample starts with one application in use here and marked for Quick start, so the preview shows every state. */
+const previewMirrors: AppMirror[] = [{ id: "studio", bundleId: "com.anthropic.claudefordesktop" }];
+const previewQuick: AppMirror[] = [{ id: "studio", bundleId: "com.anthropic.claudefordesktop" }];
+const mirrorListeners = new Set<() => void>();
+const previewLocalMirror: AppMirrorStatus = { supported: mirrorMode !== "unsupported", screenRecording: mirrorMode !== "denied", accessibility: mirrorMode !== "denied" };
+const previewSmooth: SmoothMirror = { on: false, ready: false };
+const sameMirror = (a: AppMirror, id: string, bundleId: string): boolean => a.id === id && a.bundleId === bundleId;
+const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+export async function getAppMirrorStatus(): Promise<AppMirrorStatus> {
+  return { ...previewLocalMirror };
+}
+
+export async function remoteAppMirrorStatus(id: string): Promise<AppMirrorStatus> {
+  if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+  if (refusal("getAppMirrorStatus", undefined, previewPermissions())) throw "notPermitted";
+  return { supported: mirrorMode !== "unsupported", screenRecording: true, accessibility: mirrorMode !== "denied" };
+}
+
+export async function requestAppMirrorAccess(permission: AppMirrorPermission): Promise<AppMirrorStatus> {
+  previewGate("requestAppMirrorAccess");
+  await wait(500);
+  previewLocalMirror[permission] = true;
+  return { ...previewLocalMirror };
+}
+
+export async function useApplication(id: string, bundleId: string): Promise<void> {
+  previewGate("useApplication");
+  await wait(mirrorMode === null ? 1200 : 700);
+  if (mirrorMode === "refused") throw "useApplicationsNotAllowed";
+  if (mirrorMode === "unsupported") throw "appMirrorUnsupported";
+  if (mirrorMode === "denied") throw "appMirrorNotAllowed";
+  if (mirrorMode === "fails") throw "appMirrorFailed";
+  if (!previewApps.some(app => app.bundleId === bundleId)) throw "appNotFound";
+  if (previewMirrors.some(mirror => sameMirror(mirror, id, bundleId))) return;
+  previewMirrors.push({ id, bundleId });
+  previewOpen.add(bundleId);
+  mirrorListeners.forEach(listener => listener());
+}
+
+export async function getAppMirrors(): Promise<AppMirror[]> {
+  return previewMirrors.map(mirror => ({ ...mirror }));
+}
+
+export function onAppMirrorsChanged(refresh: () => void): void {
+  mirrorListeners.add(refresh);
+}
+
+export async function endAppMirror(id: string, bundleId: string): Promise<void> {
+  previewGate("endAppMirror");
+  const index = previewMirrors.findIndex(mirror => sameMirror(mirror, id, bundleId));
+  if (index >= 0) previewMirrors.splice(index, 1);
+  mirrorListeners.forEach(listener => listener());
+}
+
+export async function getAppMirrorQuickStart(): Promise<AppMirror[]> {
+  return previewQuick.map(mirror => ({ ...mirror }));
+}
+
+export async function setAppMirrorQuickStart(id: string, bundleId: string, on: boolean): Promise<void> {
+  previewGate("setAppMirrorQuickStart");
+  const index = previewQuick.findIndex(mirror => sameMirror(mirror, id, bundleId));
+  if (on && index < 0) previewQuick.push({ id, bundleId });
+  if (!on && index >= 0) previewQuick.splice(index, 1);
+}
+
+export async function getSmoothMirror(): Promise<SmoothMirror> {
+  return { ...previewSmooth };
+}
+
+export async function remoteSmoothMirror(id: string): Promise<SmoothMirror> {
+  if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+  if (refusal("getSmoothMirror", undefined, previewPermissions())) throw "notPermitted";
+  return { on: previewQuery.has("smooth-remote"), ready: true };
+}
+
+export async function setSmoothMirror(on: boolean): Promise<SmoothMirror> {
+  previewGate("setSmoothMirror");
+  // The first time on, macOS asks for an administrator password.
+  if (on && !previewSmooth.ready) await wait(900);
+  Object.assign(previewSmooth, { on, ready: previewSmooth.ready || on });
+  return { ...previewSmooth };
 }
 
 export async function remoteAppIcon(bundleId: string): Promise<string | null> {
