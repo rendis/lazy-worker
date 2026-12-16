@@ -553,7 +553,13 @@ export type ActionDraft = { name: string; description: string; command: string; 
 export type RemoteTool = { id: ToolId; running: boolean };
 /** An application of another device. `bundleId` names it, and `version` is part of the name of its cached icon. */
 /** `badge` is what the Dock of that device shows on the application's icon (the count of what waits there), when it shows one. `terminal` marks a terminal program: using it from here needs the shell that only the person at that device turns on. */
-export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean; badge?: string; terminal?: boolean };
+/**
+ * Where the desktop app of an AI client leaves its device when it opens there: by the route saved in Open my apps there,
+ * through the device named `through` (empty when that device does not know its name). `routed` says that the copy that
+ * runs now opened by that route.
+ */
+export type RemoteAppRoute = { through: string; routed: boolean };
+export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean; badge?: string; terminal?: boolean; route?: RemoteAppRoute };
 /** What a device lets another one do with its applications in a window there: whether macOS can share them, and the two permissions it needs. */
 export type AppMirrorStatus = { supported: boolean; screenRecording: boolean; accessibility: boolean };
 export type AppMirrorPermission = "screenRecording" | "accessibility";

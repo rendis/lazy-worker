@@ -354,6 +354,10 @@ Minimize the window to keep the application at hand in the Dock; the other devic
 
 The window ends by itself when the application quits on the other device or closes its last window. An application that keeps running with no window, as some do after their window is closed, is asked for a window first. An application that does not answer Accessibility cannot be moved to a display of its own, so it is shown where it is on the other device, and it comes to the front there while you use it.
 
+The Claude and Codex desktop apps open there as **Open** of **Open my apps** there opens them, with the settings saved on that device, such as the device whose internet they use. Their row says **Opens with its Open my apps settings**, and its tip says whose internet it uses. One that is already open is shown as it is, with the connection it was opened with, and its row says so: Lazy Worker cannot tell how someone opened it there. Choose **Quit there** and use it again, and it opens with those settings. When Shared internet of that device is off, the row says so and nothing opens.
+
+**Quit there**, in the **More** menu of an open application, asks it to quit on that device, as its own Quit command does, after asking in its row. An application with unsaved work may ask about it there first. Lazy Worker itself is never quit this way.
+
 A terminal runs commands on the other device, so its **Use here** is off until **Shell** is on there. The person at that device turns it on in **Devices**, **This device**, **Permissions**, and the row says so. In full screen the picture keeps its shape, with bars at two sides. When you leave the window with a key held, that key is let go on the other device.
 
 The device that shares needs two macOS permissions: **Screen Recording** and **Accessibility**. The person there allows them in **Devices**, **This device**, **Access**, on the **Use applications** row. Lazy Worker explains each one before macOS asks. Until then, **Use here** says which permission is missing and on which device. It needs macOS 12.3 or later there.

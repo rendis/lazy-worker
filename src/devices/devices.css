@@ -785,3 +785,9 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .share-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-none { margin: 6px 2px; }
 .app-shell-help { display: inline-flex; align-items: center; gap: 8px; }
+/* The route of the desktop app of an AI client: a quiet line under its name. A copy that was already open says so in the
+   same tone, because Lazy Worker cannot tell which connection it was opened with. */
+/* Its words wrap rather than cut: the column of the name is narrow in the 1040 px window. */
+.app-route { display: flex; align-items: flex-start; gap: 6px; min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.35; }
+.app-route > .lucide { flex: none; width: 13px; height: 13px; margin-top: 1px; }
+.app-route > span:first-of-type { min-width: 0; }

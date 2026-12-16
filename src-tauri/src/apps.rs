@@ -54,7 +54,34 @@ pub struct Listed {
     /// A terminal program: using it from another device is a shell here, so it needs the shell grant.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub terminal: bool,
+    /// The desktop app of an AI client that opens here by the route saved in Open my apps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<AppRoute>,
 }
+
+/// Where the desktop app of an AI client leaves this device when it opens: as Open of Open my apps does, by the
+/// route that the person here saved for it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRoute {
+    /// The name of the device it leaves through, as this device knows it, as text only. Empty when unknown.
+    pub through: String,
+    /// Whether the copy that runs now was opened by that route. False while it is closed.
+    pub routed: bool,
+}
+
+/// Opening an application that is the desktop app of an AI client with a saved route: what Open of Open my apps
+/// does. The app keeps it in its state where such routes exist, so the list and the openings find it.
+pub trait ByRoute: Send + Sync {
+    /// Where the application leaves this device when it opens, or `None` for one that opens as it is.
+    fn note(&self, bundle: &str) -> Option<AppRoute>;
+    /// Opens a closed application by its route, and answers whether it did. One that runs, or has no route,
+    /// is left to open as any application does.
+    fn open(&self, bundle: &str) -> Result<bool, &'static str>;
+}
+
+/// The one `ByRoute` of the app.
+pub struct Routes(pub Box<dyn ByRoute>);
 
 /// 1 to 255 characters of letters, digits, dots, and hyphens. It never starts with a hyphen, so
 /// no command could read it as an option.
@@ -114,6 +141,7 @@ pub fn list(
             open: open.contains(&app.bundle_id),
             badge: badges.get(&app.bundle_id).cloned(),
             terminal: terminal(&app.bundle_id),
+            route: None,
         })
         .collect())
 }
@@ -127,6 +155,23 @@ fn open_command(path: &std::path::Path) -> Result<Command, &'static str> {
     let mut command = crate::spawn::command("/usr/bin/open");
     command.arg(path);
     Ok(command)
+}
+
+/// The bundle id of Lazy Worker itself: quitting it from another device would end the link it asked through.
+const OWN_BUNDLE: &str = "com.rendis.lazyworker";
+
+/// Asks an application of the scanned list to quit, as its own Quit command does: it may still ask the person there
+/// about unsaved work. Lazy Worker itself is never quit this way, and one that is not open answers `appNotOpen`.
+pub fn quit(applications: &dyn crate::platform::Applications, bundle_id: &str) -> Result<(), &'static str> {
+    if bundle_id == OWN_BUNDLE || bundle_id.starts_with("com.rendis.lazyworker.") {
+        return Err("appQuitSelf");
+    }
+    if path_of(bundle_id).is_none() {
+        return Err("appNotFound");
+    }
+    let app = crate::platform::AppId::new(bundle_id);
+    let pid = applications.pid(&app).ok_or("appNotOpen")?;
+    applications.quit(&app, pid).map_err(|_| "appQuitFailed")
 }
 
 /// Opens an application of the scanned list. It brings an open one forward.
@@ -211,6 +256,15 @@ fn run_limited(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_device_never_quits_lazy_worker_or_an_application_it_does_not_list() {
+        let system = crate::platform::fake::system();
+        for own in ["com.rendis.lazyworker", "com.rendis.lazyworker.dev"] {
+            assert_eq!(quit(&*system.applications, own), Err("appQuitSelf"));
+        }
+        assert_eq!(quit(&*system.applications, "com.example.not-installed"), Err("appNotFound"));
+    }
 
     #[test]
     fn a_bundle_id_is_short_and_made_of_safe_characters() {

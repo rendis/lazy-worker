@@ -161,6 +161,7 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 - Forgets a device on both sides. A device that is away waits as pending until the two meet again, and you can undo it.
 - Lists every application of another device with a search, opens them, and keeps the ones you pin at the top. A row shows the count that the application's icon shows in the Dock there, such as unread messages.
 - Uses one application of another device in a window of its own here: you see it, click, and type in it as if it ran here. Only the device itself allows it, and it needs Screen Recording and Accessibility there. Mark an application for Quick start to open it with Lazy Worker. Minimize the window to keep it in the Dock, where its icon shows that count.
+- Opens the Claude and Codex desktop apps of another device as Open of Open my apps there does, with the internet of the device chosen there, and says on their row when one was already open. Quits an open application there from its row.
 - Shares a terminal application that way only while Full shell is also on for that device. The window ends when the application quits there.
 - Prioritize smoothness pauses AirDrop, Handoff, and Universal Control while such a window is open, when both devices have it on. It is off by default.
 - Runs saved actions on another device, and schedules them once, daily, or weekly.

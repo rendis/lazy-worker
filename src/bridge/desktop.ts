@@ -106,6 +106,11 @@ export const desktop = {
     if (native) return call("remoteCall", { id, request: { command: "openApplication", args: { bundleId } } });
     return preview.devices.remoteOpenApplication(bundleId);
   },
+  /** Asks an open application of another device to quit, as its own Quit command does there. */
+  async remoteQuitApplication(id: string, bundleId: string): Promise<void> {
+    if (native) return call("remoteCall", { id, request: { command: "quitApplication", args: { bundleId } } });
+    return preview.devices.remoteQuitApplication(bundleId);
+  },
   /** What this device needs to share an application, and has. */
   async getAppMirrorStatus(): Promise<AppMirrorStatus> {
     if (native) return call("getAppMirrorStatus");

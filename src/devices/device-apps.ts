@@ -260,6 +260,11 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     if (isLinkError(code)) return t("remoteLost");
     if (code === "useApplicationsNotAllowed" || code === "notPermitted") return fill(t("appUseNotAllowed"), { name });
     if (code === "appMirrorNeedsShell") return fill(t("appMirrorNeedsShell"), { app: app.name, name });
+    // The desktop app of an AI client opens there by its saved route, as Open of Open my apps there does.
+    if (code === "appRouteOff" || code === "appRouteFailed") {
+      const through = app.route?.through || t("appRouteSomeDevice");
+      return fill(t(code), { app: app.name, name, through });
+    }
     if (code === "appMirrorUnsupported") return fill(t("appMirrorUnsupportedNote"), { name });
     // The device shows four applications to one device at a time, and one application opens once.
     if (code === "busy" || code === "streamsFull") return fill(t("appMirrorBusy"), { name });
@@ -407,6 +412,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     const state = appsOf(deviceId);
     if (state.opening.has(app.bundleId)) return;
     state.opening.add(app.bundleId);
+    state.failed.delete(app.bundleId);
     ctx.render();
     try {
       await desktop.remoteOpenApplication(deviceId, app.bundleId);
@@ -416,11 +422,33 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       if (error === "notPermitted") {
         state.permitted = false;
         state.apps = undefined;
+      } else if (error === "appRouteOff" || error === "appRouteFailed") {
+        // Its row says why, with the names of the devices.
+        state.failed.set(app.bundleId, error);
       } else {
         host.fail(error);
       }
     } finally {
       state.opening.delete(app.bundleId);
+    }
+    ctx.render();
+    void readApps(deviceId);
+  }
+
+  /** Asks the device to quit an open application, as its own Quit command does there, then reads the list again. */
+  async function quitApp(deviceId: string, app: RemoteApp): Promise<void> {
+    const state = appsOf(deviceId);
+    state.failed.delete(app.bundleId);
+    try {
+      await desktop.remoteQuitApplication(deviceId, app.bundleId);
+      await new Promise(resolve => window.setTimeout(resolve, openSettle));
+    } catch (error) {
+      if (error === "notPermitted") {
+        state.permitted = false;
+        state.apps = undefined;
+      } else if (error !== "appNotOpen") {
+        host.fail(error);
+      }
     }
     ctx.render();
     void readApps(deviceId);
@@ -455,6 +483,8 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
           latest = current;
           paintPin(current);
           paintApp(state, open, current, appsOf(device.id).opening.has(current.bundleId));
+          const failed = appsOf(device.id).failed.get(current.bundleId);
+          failure.set(failed ? failureText(device.id, current, failed) : "");
         },
       };
     }
@@ -476,6 +506,12 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       choices: () => [
         { glyph: "monitor-up", label: t("appOpenThere"), run: () => openApp(device.id, latest) },
         ...isInUse(device.id, latest.bundleId) ? [{ glyph: "x", label: t("appCloseHere"), run: () => closeApp(device.id, latest.bundleId) }] : [],
+        // Quitting it there may lose what is not saved, so it asks in its row. Lazy Worker itself carries this link.
+        ...latest.open && latest.bundleId !== "com.rendis.lazyworker" ? [{
+          glyph: "power", label: t("appQuitThere"), danger: true, rule: true,
+          question: fill(t("appQuitThereQuestion"), { app: latest.name, name: deviceName(device.id) }),
+          run: () => quitApp(device.id, latest),
+        }] : [],
       ],
     });
     main.addEventListener("click", () => void useApp(device.id, latest));
@@ -521,19 +557,49 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     };
   }
 
+  /**
+   * The line of the desktop app of an AI client: it opens there as Open of Open my apps there does, by its saved route,
+   * and its tip says so. A copy that was already open is shown as it is, with whatever connection it was opened with,
+   * and the line says that and how to open it with the route: Lazy Worker knows only the launches it made itself.
+   */
+  function routeLine(deviceId: string) {
+    const words = h("span", {});
+    const info = infoTip();
+    const root = h("span", { class: "app-route" }, icon("globe"), words, info);
+    setHidden(root, true);
+    return {
+      root,
+      update(app: RemoteApp): void {
+        const route = app.route;
+        setHidden(root, !route);
+        if (!route) return;
+        const name = deviceName(deviceId);
+        const through = route.through || t("appRouteSomeDevice");
+        const straight = app.open && !route.routed;
+        root.toggleAttribute("data-straight", straight);
+        fadeText(words, fill(t(straight ? "appRouteStraight" : "appRouteNote"), { name, through }));
+        const explained = fill(t(straight ? "appRouteStraightTip" : "appRouteTip"), { app: app.name, name, through });
+        setTip(info, explained);
+        setAttribute(info, "aria-label", explained);
+      },
+    };
+  }
+
   function appRow(device: { id: string }): (app: AppItem) => Row<AppItem> {
     return app => {
       const controls = appControls(device, app, app.use);
+      const route = routeLine(device.id);
       // What waits in the application there, as its icon in the Dock of that device says.
       const waiting = countBadge("", { class: "app-waiting" });
       const tipped = tipOf({ text: "", class: "app-waiting-tip" }, waiting);
       setHidden(tipped, true);
       const root = h("div", { class: "device-row app-row", "data-use": app.use || undefined },
-        appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), controls.failure.root, controls.help), tipped, ...controls.nodes);
+        appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), route.root, controls.failure.root, controls.help), tipped, ...controls.nodes);
       return {
         root,
         update(current) {
           controls.update(current);
+          route.update(current);
           const badge = current.badge ?? "";
           if (badge) {
             waiting.textContent = badge;

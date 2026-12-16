@@ -146,6 +146,10 @@ export function moreMenu(options: {
       window.removeEventListener("scroll", onScroll, true);
     },
   });
+  // A question that opens in a row makes the menu taller: it is placed again, so it never runs out of the window.
+  new ResizeObserver(() => {
+    if (popover.isOpen()) place();
+  }).observe(panel);
   function onScroll(event: Event): void {
     if (!panel.contains(event.target as Node)) popover.close();
   }

@@ -298,6 +298,9 @@ export async function remoteApplications(id: string): Promise<RemoteApp[]> {
     // The sample shows one application with something waiting, as the Dock of that device would.
     ...bundleId === "com.tinyspeck.slackmacgap" ? { badge: "3" } : {},
     ...bundleId === "com.apple.Terminal" ? { terminal: true } : {},
+    // Claude leaves that device through this one, as Open of Open my apps there opens it. `?route=straight` is a copy
+    // that was opened without its route.
+    ...bundleId === "com.anthropic.claudefordesktop" ? { route: { through: "MacBook Pro", routed: previewQuery.get("route") !== "straight" } } : {},
   }));
 }
 
@@ -306,6 +309,14 @@ export async function remoteOpenApplication(bundleId: string): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 700));
   if (!previewApps.some(app => app.bundleId === bundleId)) throw "appNotFound";
   previewOpen.add(bundleId);
+}
+
+export async function remoteQuitApplication(bundleId: string): Promise<void> {
+  if (refusal("quitApplication", undefined, previewPermissions())) throw "notPermitted";
+  await new Promise(resolve => setTimeout(resolve, 700));
+  if (bundleId === "com.rendis.lazyworker") throw "appQuitSelf";
+  if (!previewOpen.has(bundleId)) throw "appNotOpen";
+  previewOpen.delete(bundleId);
 }
 
 /**

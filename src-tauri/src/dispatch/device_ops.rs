@@ -299,10 +299,18 @@ pub(super) async fn run(
         }
         Request::ListApplications => {
             let system = app.state::<crate::platform::System>().app_mirror.clone();
+            let app = app.clone();
             json(
-                tauri::async_runtime::spawn_blocking(move || apps::list(&system.badges(), |id| system.runs_commands(id)))
-                    .await
-                    .map_err(|_| "workerUnavailable")??,
+                tauri::async_runtime::spawn_blocking(move || {
+                    let mut listed = apps::list(&system.badges(), |id| system.runs_commands(id))?;
+                    // The desktop app of an AI client says where it leaves this device when it opens.
+                    if let Some(routes) = app.try_state::<apps::Routes>() {
+                        listed.iter_mut().for_each(|entry| entry.route = routes.0.note(&entry.bundle_id));
+                    }
+                    Ok::<_, &'static str>(listed)
+                })
+                .await
+                .map_err(|_| "workerUnavailable")??,
             )
         }
         Request::GetAppIcon { bundle_id } => json(serde_json::json!({
@@ -311,9 +319,21 @@ pub(super) async fn run(
                 .map_err(|_| "appIconFailed")??,
         })),
         Request::OpenApplication { bundle_id } => {
-            tauri::async_runtime::spawn_blocking(move || apps::open(&bundle_id))
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                // The desktop app of an AI client opens as Open of Open my apps does: by its saved route.
+                let routed = app.try_state::<apps::Routes>().map(|routes| routes.0.open(&bundle_id)).transpose()?.unwrap_or(false);
+                if routed { Ok(()) } else { apps::open(&bundle_id) }
+            })
                 .await
                 .map_err(|_| "appOpenFailed")?
+                .map(|()| Value::Null)
+        }
+        Request::QuitApplication { bundle_id } => {
+            let applications = app.state::<crate::platform::System>().applications.clone();
+            tauri::async_runtime::spawn_blocking(move || apps::quit(&*applications, &bundle_id))
+                .await
+                .map_err(|_| "appQuitFailed")?
                 .map(|()| Value::Null)
         }
         Request::GetCachedIcon { id, bundle_id, version } => {
