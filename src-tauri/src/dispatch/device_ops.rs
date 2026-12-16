@@ -297,11 +297,14 @@ pub(super) async fn run(
             }
             forward(app, &id, request, parsed.may_wait_for_person()).await
         }
-        Request::ListApplications => json(
-            tauri::async_runtime::spawn_blocking(apps::list)
-                .await
-                .map_err(|_| "workerUnavailable")??,
-        ),
+        Request::ListApplications => {
+            let system = app.state::<crate::platform::System>().app_mirror.clone();
+            json(
+                tauri::async_runtime::spawn_blocking(move || apps::list(&system.badges(), |id| system.runs_commands(id)))
+                    .await
+                    .map_err(|_| "workerUnavailable")??,
+            )
+        }
         Request::GetAppIcon { bundle_id } => json(serde_json::json!({
             "png": tauri::async_runtime::spawn_blocking(move || apps::icon_base64(&bundle_id))
                 .await

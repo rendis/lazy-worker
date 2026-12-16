@@ -2,7 +2,7 @@ import "../ui/style.css";
 import "../ui/tips";
 import { renderIcons } from "./icons";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
-import { mountGuide, type GuideStep } from "./guide";
+import { guidePlaces, mountGuide, type GuideStep } from "./guide";
 import { mountAwake } from "../awake/awake";
 import { mountSettings } from "../settings/settings";
 import { mountDevices } from "../devices/devices";
@@ -335,8 +335,7 @@ if (!remote) {
 /** Opens the place of a step of the guide, presses what leads further in, and lights what the step names. */
 function followGuide(step: Omit<GuideStep, "text">): void {
   if (step.route) return openRoute(step.route);
-  if (tools.some(tool => tool.id === step.view)) openView(step.view as ToolId);
-  else document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${step.view}"]`)?.click();
+  openPlace(step.view);
   window.setTimeout(() => {
     if (step.press) document.querySelector<HTMLElement>(step.press)?.click();
     const target = step.spot;
@@ -450,7 +449,16 @@ const meetings = mountMeetings({
   },
 });
 
-const navigation = mountNavigation({ translate, openView, meetings, remote: !!remote });
+/** Opens a view by the name of its section in the page: a tool's view, or a place of the sidebar. */
+function openPlace(view: string): void {
+  if (tools.some(tool => tool.id === view)) openView(view as ToolId);
+  else document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${view}"]`)?.click();
+}
+const navigation = mountNavigation({
+  translate, openView, openPlace, meetings, remote: !!remote,
+  guide: () => remote ? [] : guidePlaces(translate),
+  prepare: async () => { if (!remote && activeView().dataset.moduleView !== "devices") await devices.refresh(); },
+});
 const devices = mountDevices({
   updateDevices: home.updateDevices,
   translate,

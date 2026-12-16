@@ -471,6 +471,10 @@ impl AppMirror for Unsupported {
     fn runs_commands(&self, _: &str) -> bool {
         false
     }
+
+    fn badges(&self) -> std::collections::HashMap<String, String> {
+        Default::default()
+    }
 }
 
 impl LinkPriority for Unsupported {

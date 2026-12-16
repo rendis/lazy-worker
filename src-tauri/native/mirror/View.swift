@@ -134,7 +134,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let panel = NSWindow(
             contentRect: NSRect(x: 80, y: 80, width: 640, height: 400),
-            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        panel.center()
         panel.title = title ?? "Mirror"
         // The app's icon, marked as remote, before its name in the title bar.
         let accessory = NSTitlebarAccessoryViewController()
@@ -202,6 +203,10 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.panel?.makeKeyAndOrderFront(nil)
                 }
             case .level: self.setLevel(body)
+            case .badge:
+                // The count that waits in the application there, on this window's icon in the Dock.
+                let label = body.count <= 32 ? String(decoding: body, as: UTF8.self) : ""
+                DispatchQueue.main.async { NSApp.dockTile.badgeLabel = label.isEmpty ? nil : String(label.prefix(8)) }
             case .pulse, .input: break
             }
         }
@@ -310,6 +315,13 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) { view.releaseAll() }
 
+    // Nobody sees a minimized window: the other device stops sending the picture until it is back.
+    func windowDidMiniaturize(_ notification: Notification) {
+        view.releaseAll()
+        view.send?(["t": "shown", "on": false])
+    }
+    func windowDidDeminiaturize(_ notification: Notification) { view.send?(["t": "shown", "on": true]) }
+
     func setFormat(_ body: Data) {
         guard !body.isEmpty else { return }
         var sets: [Data] = []
@@ -362,9 +374,24 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.remote = size
             panel.contentAspectRatio = size
             guard !panel.styleMask.contains(.fullScreen), panel.contentLayoutRect.size != size else { return }
+            self.place(panel, size, first: !self.placed)
             self.placed = true
-            panel.setContentSize(size)
         }
+    }
+
+    /// Gives the window the size of the application, whole inside the screen: smaller with the same shape when the
+    /// application is larger than the room, centered the first time, and afterwards where the person put it.
+    func place(_ panel: NSWindow, _ size: NSSize, first: Bool) {
+        guard let room = (panel.screen ?? NSScreen.main)?.visibleFrame else { return panel.setContentSize(size) }
+        let bars = panel.frame.height - panel.contentLayoutRect.height
+        let scale = min(1, room.width / size.width, (room.height - bars) / size.height)
+        let frame = NSSize(width: (size.width * scale).rounded(.down), height: (size.height * scale).rounded(.down) + bars)
+        var origin = first
+            ? NSPoint(x: room.midX - frame.width / 2, y: room.midY - frame.height / 2)
+            : NSPoint(x: panel.frame.minX, y: panel.frame.maxY - frame.height)
+        origin.x = max(room.minX, min(origin.x, room.maxX - frame.width))
+        origin.y = max(room.minY, min(origin.y, room.maxY - frame.height))
+        panel.setFrame(NSRect(origin: origin, size: frame), display: true)
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) { view.send?(["t": "window", "full": true]) }

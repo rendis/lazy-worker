@@ -39,6 +39,9 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     var refined = 0
     /// Set once the display is captured: from then on the viewer gets the picture.
     var live = false
+    /// False while the window of the viewer is minimized: no frame is encoded or sent.
+    var shown = true
+    var lastBadge = ""
     /// A drag of the app's top bar was handed to the viewer.
     var handed = false
     var moveWatch: DispatchSourceTimer?
@@ -92,6 +95,10 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     var area: CGRect?
     /// Where the window must stay on its display.
     var fixed: CGRect?
+    /// The application does not answer Accessibility, so its window cannot be moved: it is shown where the
+    /// person there has it, and it comes to the front there when it is used.
+    var inPlace = false
+    var appURL: URL?
     /// The displays stay alive as long as the session does.
     var screens: [VirtualScreen] = []
     let source = CGEventSource(stateID: .hidSystemState)
@@ -134,7 +141,10 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             self.follow()
             self.pin()
             let tick = self.ticks
-            self.scanQueue.async { self.scan(tick) }
+            self.scanQueue.async {
+                self.scan(tick)
+                if tick % 8 == 0 { self.badge() }
+            }
             self.ticks += 1
         }
         ticker.resume()
@@ -266,6 +276,16 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         if goneTicks >= 12 { finish("the application has no window any more") }
     }
 
+    /// What the Dock there shows on the application's icon goes to the viewer, which shows it on its own icon.
+    /// Runs on the scan queue, every two seconds.
+    func badge() {
+        guard live, let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return }
+        let label = dockBadges()[bundle] ?? ""
+        guard label != lastBadge else { return }
+        lastBadge = label
+        wire.send(.badge, Data(label.utf8))
+    }
+
     func finish(_ why: String) -> Never {
         note(why)
         cleanUp()
@@ -301,12 +321,26 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
     /// The app has a display of its own and nobody looks at it: capture the part of the display under the window,
     /// so that what the app opens over it (menus, dialogs, popovers, other windows) is in the picture.
+    ///
+    /// A window that could not be moved (`inPlace`) is captured on the display where it is, and still only the
+    /// windows of its application: the person's other windows are never in the picture.
     func captureDisplay() async throws {
-        guard let frame = bounds(), frame.width > 1 else { return }
+        guard let frame = bounds(), frame.width > 1 else {
+            if inPlace { fail("the window has no place") }
+            return
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else {
+            if inPlace { fail("no display under the window") }
             note("no display under the window")
             return
+        }
+        // Only the display made for this application is ever captured: a window that did not move there stays
+        // on a display with the person's other windows.
+        if !inPlace {
+            guard let ownScreen, display.frame.intersects(ownScreen), display.frame.size == ownScreen.size else {
+                fail("the window did not move to its own display")
+            }
         }
         area = display.frame
         lastSize = frame.size
@@ -317,12 +351,12 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         // Only the app and its helper processes: another app that has a window on this display stays out.
         let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "-"
         let own = content.applications.filter { $0.processID == pid || $0.bundleIdentifier.hasPrefix(bundle + ".") }
-        let filter = !own.isEmpty
-            ? SCContentFilter(display: display, including: own, exceptingWindows: [])
-            : SCContentFilter(display: display, excludingWindows: [])
+        guard !own.isEmpty else { fail("the application has no window on its display") }
+        let filter = SCContentFilter(display: display, including: own, exceptingWindows: [])
         try await stream?.updateContentFilter(filter)
         try await stream?.updateConfiguration(config)
-        fixed = frame
+        // A window in place keeps the place the person or the application gives it, and the picture follows it.
+        if !inPlace { fixed = frame }
         note("capturing display \(display.displayID) under the window, \(config.sourceRect)")
     }
 
@@ -455,6 +489,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     func encode(_ pixels: CVPixelBuffer, at time: CMTime, again: Bool = false) {
+        guard shown else { return }
         // The other end is slower than the picture: this frame is skipped, so the mirror shows what is there now
         // and not what was there seconds ago. The newest one is encoded again once the wait is over.
         guard wire.backlog < backlogLimit else {

@@ -48,6 +48,12 @@ pub struct Listed {
     pub name: String,
     pub version: String,
     pub open: bool,
+    /// What the system shows on the application's icon, such as the count of what waits there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// A terminal program: using it from another device is a shell here, so it needs the shell grant.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub terminal: bool,
 }
 
 /// 1 to 255 characters of letters, digits, dots, and hyphens. It never starts with a hyphen, so
@@ -91,9 +97,12 @@ pub fn path_of(bundle_id: &str) -> Option<PathBuf> {
     find(bundle_id).ok().map(|app| app.path)
 }
 
-/// Every installed application, with whether it is open now. It reads the disk and the system,
+/// Every installed application, with whether it is open now and the badge of its icon. It reads the disk and the system,
 /// so call it off the main thread.
-pub fn list() -> Result<Vec<Listed>, &'static str> {
+pub fn list(
+    badges: &std::collections::HashMap<String, String>,
+    terminal: impl Fn(&str) -> bool,
+) -> Result<Vec<Listed>, &'static str> {
     platform::supported()?;
     let open = platform::running();
     Ok(installed()
@@ -103,6 +112,8 @@ pub fn list() -> Result<Vec<Listed>, &'static str> {
             name: app.name.clone(),
             version: app.version.clone(),
             open: open.contains(&app.bundle_id),
+            badge: badges.get(&app.bundle_id).cloned(),
+            terminal: terminal(&app.bundle_id),
         })
         .collect())
 }

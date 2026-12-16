@@ -110,7 +110,7 @@ export function mountActionRows(ctx: DevicesContext): ActionRowsApi {
       const name = h("strong", {}, action.name);
       const description = h("span", { class: "setting-note action-description" });
       const summary = h("span", { class: "setting-note" });
-      const schedule = iconButton(fill(t("scheduleAction"), { action: action.name }), "calendar-clock", "outlined");
+      const schedule = iconButton(fill(t("scheduleAction"), { action: action.name }), "calendar-clock", "outlined schedule-action");
       schedule.button.setAttribute("aria-haspopup", "dialog");
       const run = ctx.appOpenButton();
       // A row shows its two main actions, Schedule and Run. Its own device also edits and deletes it, from the one More menu.

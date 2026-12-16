@@ -309,7 +309,8 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   });
   // The line for a terminal is for one who wants it, so it waits in a disclosure.
   const terminal = disclosure({ label: [h("span", { class: "setting-label" }, t("terminalUse"))] }, commandRow);
-  const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
+  // `data-door` names the control that opens this part of the window, so the search finds its rows and gets to them.
+  const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, "data-door": `.tool-row-link[data-app="${CSS.escape(app.id)}"]`, hidden: true },
     routeRow,
     modelsWrap,
     streamsRow,

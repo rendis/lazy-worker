@@ -35,7 +35,7 @@ use std::{
 
 const VERSION: u32 = 1;
 /// How many applications a device can have pinned.
-pub const MAX_PINNED: usize = 3;
+pub const MAX_PINNED: usize = 24;
 /// A device is checked again for reachability at most this often.
 const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// A device is looked for among the Bonjour servers at most this often.
@@ -1183,7 +1183,7 @@ mod tests {
         store.set_pinned(ID_A, &pins(&["com.apple.Safari", "com.apple.Notes"])).unwrap();
         assert_eq!(store.get(ID_A).unwrap().pinned, pins(&["com.apple.Safari", "com.apple.Notes"]));
         for bad in [
-            pins(&["a.b", "c.d", "e.f", "g.h"]),
+            (0..=MAX_PINNED).map(|index| format!("a.b{index}")).collect(),
             pins(&["a.b", "a.b"]),
             pins(&["bad id"]),
             pins(&["-b"]),

@@ -159,8 +159,8 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 - Shows the selected device beside the list when space allows, with shortcuts to its screen, files and mailbox when permitted.
 - Reaches a device on another network through Tailscale when both use it. It learns that address by itself.
 - Forgets a device on both sides. A device that is away waits as pending until the two meet again, and you can undo it.
-- Lists the applications of another device, and opens them.
-- Uses one application of another device in a window of its own here: you see it, click, and type in it as if it ran here. Only the device itself allows it, and it needs Screen Recording and Accessibility there. Mark an application for Quick start to open it with Lazy Worker.
+- Lists every application of another device with a search, opens them, and keeps the ones you pin at the top. A row shows the count that the application's icon shows in the Dock there, such as unread messages.
+- Uses one application of another device in a window of its own here: you see it, click, and type in it as if it ran here. Only the device itself allows it, and it needs Screen Recording and Accessibility there. Mark an application for Quick start to open it with Lazy Worker. Minimize the window to keep it in the Dock, where its icon shows that count.
 - Shares a terminal application that way only while Full shell is also on for that device. The window ends when the application quits there.
 - Prioritize smoothness pauses AirDrop, Handoff, and Universal Control while such a window is open, when both devices have it on. It is off by default.
 - Runs saved actions on another device, and schedules them once, daily, or weekly.
@@ -179,6 +179,7 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 - Has a card in Tools with its status, Quick start and power button. Pin a card to keep it at the front.
 - Shows in the menu bar while it runs: the key of the icon turns terracotta.
 - Lists in the bell only what is current: the newest version, a problem that is still there, and news you have not seen. Nothing needs to be cleared by hand.
+- Finds every setting, tab and action from the search (**⌘K**) by the words its view shows, goes there and lights it.
 - Has a tab in the Guide, the play button beside the bell: its clip, what it can do, and first steps that lead to the right place. A guided tour walks through every tab, and opens once on a new installation.
 - Has its first steps on Home, checked as you do them: see what each tool does, choose who writes your summaries, record, mark Quick start, allow Accessibility, and pair a device.
 - Updates in place, on the kind of updates you choose: Stable, or Beta for new features first. Choosing Stable again goes back to the newest stable version and keeps your data.

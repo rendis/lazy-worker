@@ -15,7 +15,7 @@ export type RemoteApi = {
 };
 
 export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
-  const { list, host, toolRow, appRow, moreApps, openApps, smoothRow, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
+  const { list, host, toolRow, appRow, smoothRow, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
 
 
   function remoteBody(device: RemoteDevice, quickMail: HTMLElement) {
@@ -25,14 +25,14 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
       tool => toolRow(device, tool));
     const appHost = h("div", {});
     const appList = list<AppItem>(appHost, app => JSON.stringify([host.language(), app.name, app.version, app.use]), appRow(device));
+    const appSearch = searchField("appsSearch", () => ctx.render());
     let latest = device;
-    const more = moreApps(button => openApps(latest, button));
     const actionHost = h("div", {});
     const actionList = list<SavedAction>(actionHost, actionSignature, actionRow(device));
     const actionSearch = searchField("searchActions", () => ctx.render());
     const toolsBody = tabBody(toolRows);
     const smooth = smoothRow();
-    const appsBody = tabBody(smooth.root, appHost, more.root);
+    const appsBody = tabBody(smooth.root, appHost);
     const actionsBody = tabBody(actionHost);
 
     const shellNote = h("span", { class: "setting-note" });
@@ -58,7 +58,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     for (const trigger of [screen.button, quickScreen.button]) trigger.addEventListener("click", () => {
       void whileOpening([screen, { ...quickScreen, opening: t("appsOpening") }], () => desktop.openScreen(latest.id)).catch(error => host.fail(error));
     });
-    const screenRow = h("div", { class: "device-row" },
+    const screenRow = h("div", { class: "device-row", "data-connect-screen": "" },
       h("span", { class: "action-icon" }, icon("monitor")),
       h("div", { class: "device-row-text" }, h("strong", {}, t("connectScreen")), screenState),
       h("div", { class: "device-end shell-buttons" }, screen.root));
@@ -80,7 +80,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const share = shareTab(device);
     const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
       { id: "tools", title: "tools", icon: "layout-grid", panel: toolsPanel },
-      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody) },
+      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody, h("div", { class: "tab-head" }, appSearch.root)) },
       { id: "actions", title: "sectionActions", icon: "square-terminal", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
       { id: "connect", title: "tabConnect", icon: "plug-zap", panel: tabColumn(connectBody) },
       { id: "share", title: "tabShare", icon: "share-2", panel: share.panel },
@@ -111,14 +111,17 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         const listed = state.apps ?? [];
         const denied = state.permitted === false;
         const use = found?.permissions?.capabilities?.includes("useApplications") === true;
-        const shown = denied ? [] : shownApps(current, listed);
+        // The device says whether its shell is on. Only the person at that device turns it on.
+        const grant = found?.shell ?? null;
+        const on = grant !== null && (grant.until === "untilOff" || grant.until > seconds());
+        const shown = denied ? [] : shownApps(current, listed, appSearch.query(), on);
         appList.sync(shown);
-        more.update(denied ? 0 : Math.max(0, listed.length - shown.length));
         // The device says whether it allowed applications. Until it answers, the tab says that it is reading.
         let message = "";
         if (denied) message = fill(t("appsNotAllowed"), { name: current.name });
         else if (!state.apps) message = state.error ? t(isLinkError(state.error) ? "remoteLost" : "appsUnavailable") : t("appsLoading");
         if (!message && listed.length === 0) message = t("appsNone");
+        if (!message && shown.length === 0) message = t("appsEmpty");
         appsBody.say(message);
         // The line only shows for a device that lets this one use its applications, and while its list shows.
         smooth.update({ shown: use && !denied && state.apps !== undefined, name: current.name, remote: state.smooth });
@@ -142,9 +145,6 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         actionsBody.say(actionsMessage);
         tabs.summary("actions", actionsDenied || !actionState.actions ? "" : String(listedActions.length));
 
-        // The device says whether its shell is on. Only the person at that device turns it on.
-        const grant = found?.shell ?? null;
-        const on = grant !== null && (grant.until === "untilOff" || grant.until > seconds());
         const until = !on ? t("off") : grant.until === "untilOff" ? t("deviceShellOnUntilOff")
           : fill(t("deviceShellOn"), { time: formatClock(grant.until, host.language()) });
         const { sharing, screenText, screenReady, filesText, filesReady } = connectState(current);
