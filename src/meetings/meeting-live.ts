@@ -13,14 +13,19 @@ import { collapse, fill, h, icon, setText } from "../ui/dom";
 import { durations, easing, fadeText, inTiming, only, outTiming, reducedMotion, still } from "../ui/motion";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 import { actionButton } from "../ui/ui";
+import { failureKey } from "./summary-words";
+import type { People, PeopleData } from "./speaker-chips";
+import { isVersionTwo } from "./summary-version";
+import { chipState } from "./speaker-tokens";
+import { modelChanges, speechModelName } from "./speech-model";
 export { appName, meetingTitle } from "../bridge/meeting-title";
 
 export type {
-  FloatingMode, FloatingSize, FormattedLine, Layer, LiveItem, LivePicture, LiveProposal, LiveRecording, LiveScreen, LiveSegment, LiveState,
+  FloatingSize, FormattedLine, Layer, LiveItem, LivePicture, LiveProposal, LiveRecording, LiveScreen, LiveSegment, LiveState,
   LiveSummary, LiveVoices, PictureEvent, SummaryEvent, SummaryStage, TranscriptEvent, TranscriptState, VoicesEvent, WindowState,
 } from "../bridge/meeting-types";
 import type {
-  Layer, LivePicture, LiveProposal, LiveRecording, LiveScreen, LiveSegment, LiveState, LiveSummary, LiveVoices, PictureEvent, SummaryEvent, SummaryStage,
+  Layer, LivePicture, LiveProposal, LiveRecording, LiveScreen, LiveSegment, LiveState, LiveSummary, LiveVoices, PictureEvent, PointKind, SummaryEvent, SummaryStage,
   TranscriptEvent, TranscriptState, VoicesEvent,
 } from "../bridge/meeting-types";
 
@@ -114,6 +119,10 @@ type Provisional = { slot: number; speaker: string | null; text: string; sinceMs
 const ADOPT_BEFORE_MS = 1500;
 const ADOPT_AFTER_MS = 2500;
 
+/** How long the press shows as waiting without news of the pass, and how long "already up to date" shows. */
+const QUEUED_FOR_MS = 10_000;
+const UP_TO_DATE_MS = 4_000;
+
 /** Everything a live view shows, merged from the first read and the events. `changed` runs after each change. */
 export class LiveModel {
   meeting: string | null = null;
@@ -130,6 +139,12 @@ export class LiveModel {
   /** The names that the meeting window showed, which wait for a yes. */
   proposals: ReadonlyMap<string, LiveProposal> = new Map();
   pictures: LivePicture[] = [];
+  /** What the chips of every view need to say a voice: its name, its proposal, its merge, and whether its speaker is still a guess. */
+  get peopleData(): PeopleData {
+    const tentative = new Set<string>();
+    for (const segment of this.segments.values()) if (segment.tentative && segment.speaker && segment.speaker !== "you") tentative.add(segment.speaker);
+    return { names: this.names, proposals: this.proposals, merged: this.voices.merged, tentative };
+  }
   /** The state of the transcription (`loading`, `behind`, ...) that the view says in words. */
   transcription: TranscriptState | null = null;
 
@@ -150,6 +165,16 @@ export class LiveModel {
   /** The part of a long meeting that works, kept while its stages come. */
   private part: { part: number; of: number } | null = null;
   summaryFailed = false;
+  /** Why the last summary failed (a code with words, see `failureKey`). */
+  summaryCode: string | null = null;
+  /** The press of "Actualizar resumen" that no pass has started yet: shown at once, and cleared by the next event of the pass. */
+  queued = false;
+  /** Nothing new came since the summary, so the press changed nothing. Said for a few seconds. */
+  upToDate = false;
+  /** Why the live text correction does not work, if it does not (`meetingsLocalMissing`: the model of this device). */
+  formatCode: string | null = null;
+  private queuedTimer: ReturnType<typeof setTimeout> | undefined;
+  private upToDateTimer: ReturnType<typeof setTimeout> | undefined;
   screen: LiveScreen = { state: "idle" };
   /** The provisional text of each channel, if it shows. Kept in memory only, like everything here. */
   private partials = new Map<"you" | "others", Provisional>();
@@ -157,6 +182,8 @@ export class LiveModel {
   private masks = new Map<number, string>();
   /** The place on screen of a final line that took over a provisional phrase. */
   private slots = new Map<number, number>();
+  /** The other final lines of a chunk whose provisional text a line took over: their words were on screen, so they fade in. */
+  private fades = new Set<number>();
   private nextSlot = 0;
   /** "Ver original": show the real text of the lines that were formatted. */
   private original = false;
@@ -179,6 +206,7 @@ export class LiveModel {
       this.partials.clear();
       this.masks.clear();
       this.slots.clear();
+      this.fades.clear();
       this.summary = null;
       this.summaryAt = null;
       this.setVoices({ names: {}, known: [], proposals: {}, merged: {} });
@@ -188,9 +216,21 @@ export class LiveModel {
       this.stage = null;
       this.part = null;
       this.summaryFailed = false;
+      this.summaryCode = null;
+      this.formatCode = null;
+      this.setQueued(false);
+      this.upToDate = false;
       this.screen = { state: "idle" };
     }
     this.meeting = next;
+    if (state.summaryStatus) {
+      const status = state.summaryStatus;
+      this.working = { format: status.format, running: status.running, final: status.final };
+      this.setQueued(status.queued);
+      this.summaryCode = status.failed;
+      this.summaryFailed = status.failed !== null;
+      this.formatCode = status.formatFailed;
+    }
     this.readRecording(state.recording);
     for (const segment of state.segments) this.segments.set(segment.id, segment);
     for (const line of state.formatted ?? []) this.masks.set(line.id, line.text);
@@ -263,6 +303,16 @@ export class LiveModel {
       this.adopt(event.segments);
       // A line with the same id replaces the one before it (a speaker that changed).
       for (const segment of event.segments) this.putSegment(segment);
+    } else if (event.kind === "replaced") {
+      // The end-of-meeting pass: every line again. A formatted text belonged to the old words of its line.
+      const kept = new Map(event.segments.map(segment => [segment.id, segment]));
+      for (const id of [...this.masks.keys()]) if (kept.get(id)?.text !== this.segments.get(id)?.text) this.masks.delete(id);
+      this.segments.clear();
+      this.slots.clear();
+      this.fades.clear();
+      this.partials.clear();
+      this.marked = new Set([...this.marked].filter(id => kept.has(id)));
+      for (const segment of event.segments) this.putSegment(segment);
     } else if (event.kind === "formatted") {
       for (const line of event.lines) this.masks.set(line.id, line.text);
     } else if (event.kind === "partial") {
@@ -277,8 +327,35 @@ export class LiveModel {
     this.changed();
   }
 
+  private setQueued(queued: boolean): void {
+    this.queued = queued;
+    clearTimeout(this.queuedTimer);
+    // The press never waits for ever on screen: if no event of the pass comes, the button goes back.
+    if (queued) this.queuedTimer = setTimeout(() => { this.queued = false; this.changed(); }, QUEUED_FOR_MS);
+  }
+
+  /** The press of the summary button: it shows at once, and the events of the pass take over. */
+  queue(): void {
+    if (this.working.running || this.working.final) return;
+    this.summaryFailed = false;
+    this.summaryCode = null;
+    this.upToDate = false;
+    this.setQueued(true);
+    this.changed();
+  }
+
+  /** The press did not reach the app. */
+  unqueue(): void {
+    this.setQueued(false);
+    this.changed();
+  }
+
   summaryEvent(event: SummaryEvent): void {
     if (event.meeting !== this.meeting && this.meeting !== null) return;
+    // The classification after the final summary is the document's card, not a pass of the summary.
+    if (event.kind === "classified") return;
+    if (event.kind === "state" && event.pass === "classify") return;
+    if (event.kind === "stage" && event.pass === "classify") return;
     if (event.kind === "summary") {
       this.summary = event.summary;
       this.summaryAt = Date.now();
@@ -291,12 +368,25 @@ export class LiveModel {
       return;
     } else {
       this.working = { ...this.working, [event.pass]: event.state === "working" };
-      if (event.pass !== "format") {
-        if (event.state === "working") this.summaryFailed = false;
-        else {
+      if (event.pass === "format") {
+        if (event.state === "done") this.formatCode = null;
+        else if (event.state === "failed") this.formatCode = event.code ?? "meetingsEngineFailed";
+      } else if (event.state === "queued") {
+        this.setQueued(true);
+      } else {
+        this.setQueued(false);
+        if (event.state === "working") {
+          this.summaryFailed = false;
+          this.summaryCode = null;
+          this.upToDate = false;
+        } else {
           this.stage = null;
           this.part = null;
           this.summaryFailed = event.state === "failed";
+          this.summaryCode = event.state === "failed" ? event.code : null;
+          this.upToDate = event.state === "current";
+          clearTimeout(this.upToDateTimer);
+          if (this.upToDate) this.upToDateTimer = setTimeout(() => { this.upToDate = false; this.changed(); }, UP_TO_DATE_MS);
         }
       }
     }
@@ -323,6 +413,10 @@ export class LiveModel {
       if (!heir) continue;
       this.slots.set(heir.id, partial.slot);
       this.partials.delete(channel);
+      // The rest of the chunk was in the provisional text too.
+      for (const sibling of segments) {
+        if (sibling !== heir && !this.segments.has(sibling.id) && (sibling.speaker === "you") === (channel === "you") && sibling.startMs >= heir.startMs) this.fades.add(sibling.id);
+      }
     }
   }
 
@@ -351,7 +445,7 @@ export class LiveModel {
     const out: LiveSegment[] = [];
     for (const segment of this.segments.values()) {
       const masked = this.isFormatted(segment) && !this.original;
-      out.push({ ...segment, text: masked ? this.masks.get(segment.id)! : segment.text, slot: this.slots.get(segment.id), layer: masked ? "formatted" : "final" });
+      out.push({ ...segment, text: masked ? this.masks.get(segment.id)! : segment.text, slot: this.slots.get(segment.id), layer: masked ? "formatted" : "final", fade: this.fades.has(segment.id) || undefined });
     }
     if (!settled) {
       for (const partial of this.partials.values()) {
@@ -419,6 +513,10 @@ export type TranscriptOptions = {
   proposals?: ReadonlyMap<string, LiveProposal>;
   /** A voice was pressed. Without it the names are not buttons (the floating window, a window that only reads). */
   onVoice?: (turn: Turn, head: HTMLElement) => void;
+  /** Yes or no to a name that waits: the head of a suggested voice shows the two answers beside it (the floating window, whose names are not buttons). */
+  onAnswer?: (turn: Turn, name: string, yes: boolean) => void;
+  /** The words of a voice that is still being identified, which take the place of its name. */
+  identifying?: string;
   pictures?: PictureOptions;
   /** A line was marked or unmarked from its hover button. Without it the lines offer no button (a view that only reads). */
   onMark?: (segment: number, marked: boolean) => void;
@@ -564,8 +662,15 @@ const PARTIAL_OPACITY = 0.6;
  * scroll position stays; a text that changes fades in from a dip of its own opacity (a provisional text that grows only
  * dips a little), and a layer that changes fades through the `opacity` transition of the line. The first text of a line shows at once.
  */
-function swapLine(line: HTMLElement, text: string, layer: Layer, stream: boolean): void {
+function swapLine(line: HTMLElement, text: string, layer: Layer, stream: boolean, fade = false): void {
   const first = line.dataset.layer === undefined;
+  // A final line whose words were already on screen in the provisional text of its chunk fades in where it lands.
+  if (first && fade && stream && !still(line)) {
+    line.dataset.layer = layer;
+    line.textContent = text;
+    line.animate([{ opacity: 0.1 }, { opacity: 1 }], inTiming);
+    return;
+  }
   const from = line.dataset.layer;
   line.dataset.layer = layer;
   // A crossfade is on its way: it writes the newest text when the old one is gone.
@@ -620,7 +725,7 @@ export function transcriptDrawer(container: HTMLElement) {
   /** The elements of the lines of each turn, so a formatted line replaces its raw one in place. */
   const lines = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
   /** What the press on a head needs: the turn it shows now, and what to do. */
-  const pressed = new WeakMap<HTMLElement, { turn: Turn; press?: (turn: Turn, head: HTMLElement) => void }>();
+  const pressed = new WeakMap<HTMLElement, { turn: Turn; name?: string; press?: (turn: Turn, head: HTMLElement) => void }>();
   let current: TranscriptOptions | null = null;
   // The hover button sits in the scroll area, beside the lines, and is no entry of the list.
   markButton(container, () => current?.translate ?? (key => key), () => current?.onMark);
@@ -632,6 +737,8 @@ export function transcriptDrawer(container: HTMLElement) {
     if (all.length > 0) stream = true;
     const turns = options.last === undefined ? all : all.slice(-options.last);
     const entries = entriesOf(turns, options.pictures?.list ?? []);
+    // The lines where the speech model changed mid-meeting: a thin divider before each (and the name on hover, below).
+    const changed = modelChanges(turns.flatMap(turn => turn.segments));
     reconcile(
       container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : `p${entry.picture.id}`,
       entry => {
@@ -643,7 +750,16 @@ export function transcriptDrawer(container: HTMLElement) {
         const name = h("span", { class: "turn-name" });
         // The "?" of a name that waits for a yes: shown only while a proposal stands (`data-proposed` on the head).
         const pending = h("span", { class: "turn-pending", "aria-hidden": "true" }, "?");
-        const head = h("div", { class: "turn-head" }, dot, name, pending, h("time", { class: "turn-time" }));
+        const answers = h("span", { class: "turn-answers" },
+          h("button", { type: "button", class: "turn-yes" }, icon("check")), h("button", { type: "button", class: "turn-no" }, icon("x")));
+        const head = h("div", { class: "turn-head" }, dot, name, pending, answers, h("time", { class: "turn-time" }));
+        for (const [button, yes] of [[answers.firstElementChild!, true], [answers.lastElementChild!, false]] as const) {
+          button.addEventListener("click", event => {
+            event.stopPropagation();
+            const known = pressed.get(head);
+            if (known?.turn && known.name && current?.onAnswer) current.onAnswer(known.turn, known.name, yes);
+          });
+        }
         head.addEventListener("click", () => {
           const known = pressed.get(head);
           if (known?.press) known.press(known.turn, head);
@@ -678,22 +794,39 @@ export function transcriptDrawer(container: HTMLElement) {
           return;
         }
         const { turn } = entry;
-        element.querySelector<HTMLElement>(".turn-dot")!.style.setProperty("--speaker", speakerColor(turn.speaker));
+        // The color is the turn's, so the dot, the name and a chip made of them share it.
+        element.style.setProperty("--speaker", speakerColor(turn.speaker));
         const name = element.querySelector<HTMLElement>(".turn-name")!;
         const proposed = pendingName(turn.speaker, options.names, options.proposals);
-        const label = proposed ?? speakerName(turn.speaker, options.translate, options.names);
+        const state = turn.speaker === null ? null : chipState({ voice: turn.speaker, named: options.names.has(turn.speaker), proposed: proposed !== undefined, tentative: turn.segments.some(segment => segment.tentative) });
+        const label = proposed ?? (state === "progress" && options.identifying ? options.identifying : speakerName(turn.speaker, options.translate, options.names));
         if (name.textContent !== label) name.textContent = label;
         const pendingMark = element.querySelector<HTMLElement>(".turn-pending")!;
         if (pendingMark.dataset.tip !== options.translate("voicePending")) pendingMark.dataset.tip = options.translate("voicePending");
         // A voice that the person can name is a button: it shows dashed until it has a name, with a mark when a name waits.
         const head = element.querySelector<HTMLElement>(".turn-head")!;
         const press = options.onVoice && turn.speaker !== null && turn.speaker !== "you" ? options.onVoice : undefined;
-        pressed.set(head, { turn, press });
+        pressed.set(head, { turn, name: proposed, press });
         const time = clock(turn.startMs / 1000);
         const stamp = element.querySelector<HTMLElement>(".turn-time")!;
         if (stamp.textContent !== time) stamp.textContent = time;
         head.toggleAttribute("data-unnamed", unnamed(turn.speaker, options.names) && proposed === undefined);
         head.toggleAttribute("data-proposed", proposed !== undefined);
+        // The same three states as the chips of the summary: confirmed, suggested, and a voice that is still being identified.
+        if (state === null) head.removeAttribute("data-state");
+        else head.dataset.state = state;
+        // The answers of a suggested name: only for a view that takes them, and only while the name waits.
+        const answerable = options.onAnswer !== undefined && proposed !== undefined;
+        head.toggleAttribute("data-answerable", answerable);
+        const yes = element.querySelector<HTMLButtonElement>(".turn-yes")!;
+        const no = element.querySelector<HTMLButtonElement>(".turn-no")!;
+        if (answerable) {
+          yes.setAttribute("aria-label", fill(options.translate("voiceYes"), { name: proposed.split(" ")[0] }));
+          no.setAttribute("aria-label", options.translate("voiceNo"));
+          yes.dataset.tip = yes.getAttribute("aria-label")!;
+          no.dataset.tip = options.translate("voiceNo");
+        }
+        yes.inert = no.inert = !answerable;
         if (press) {
           head.setAttribute("role", "button");
           head.tabIndex = 0;
@@ -709,10 +842,14 @@ export function transcriptDrawer(container: HTMLElement) {
           element.querySelector<HTMLElement>(".turn-text")!, turn.segments.map((segment, index) => ({ segment, text: turn.texts[index] })), item => String(item.segment.slot ?? item.segment.id),
           () => h("span", { class: "turn-line" }),
           (line, { segment, text }) => {
-            swapLine(line, text, segment.layer ?? "final", streaming);
+            swapLine(line, text, segment.layer ?? "final", streaming, segment.fade);
             // The document of a past meeting finds a cited line by its id.
             line.dataset.segment = String(segment.id);
             line.toggleAttribute("data-marked", options.marked.has(segment.id));
+            // The model that wrote it shows on hover only, as a tip; the divider says where it changed.
+            if (segment.model) line.dataset.model = speechModelName(segment.model);
+            else delete line.dataset.model;
+            line.toggleAttribute("data-model-changed", changed.has(segment.id));
           },
           lines.get(element)!,
         );
@@ -734,12 +871,6 @@ export function markedIds(segments: Iterable<LiveSegment>, marks: readonly numbe
   return ids;
 }
 
-const SECTIONS = [
-  ["decisions", "liveAgreements"],
-  ["tasks", "livePending"],
-  ["questions", "liveQuestions"],
-] as const;
-
 /** Opens `node` from no height while it fades in, so what is under it moves down instead of jumping. */
 function grow(node: HTMLElement): void {
   if (still(node)) return;
@@ -760,10 +891,50 @@ function shrink(node: HTMLElement): void {
   window.setTimeout(end, durations.move + 80);
 }
 
+/** The sections of a summary from before the redesign, in the order they show. */
+const OLD_SECTIONS = [
+  ["decisions", "liveAgreements"],
+  ["tasks", "livePending"],
+  ["questions", "liveQuestions"],
+] as const;
+
+/** A row of the running summary: a sentence with its people as chips, or a task with its owner and date. */
+type SummaryRow = { key: string; text: string; kind?: PointKind; task?: boolean; owner?: string | null; ownerVoice?: string | null; due?: string | null };
+/** A section of the running summary: the overview, a topic, the tasks, or one of the four of version 1. */
+type SummaryBlock = { key: string; title: string; paragraph?: boolean; rows: SummaryRow[]; range?: string };
+
+const KIND_ICON: Record<Exclude<PointKind, "point">, string> = { decision: "circle-check", question: "circle-help", blocker: "triangle-alert" };
+const KIND_WORDS: Record<Exclude<PointKind, "point">, Message> = { decision: "kindDecision", question: "kindQuestion", blocker: "kindBlocker" };
+
+/** The sections to show, from the summary: version 2 as overview, topics and tasks; version 1 as its sections that have items. */
+export function summaryBlocks(summary: LiveSummary | null, translate: (key: Message) => string): SummaryBlock[] {
+  if (!summary) return [];
+  const tasks = (summary.tasks ?? []).map((item): SummaryRow => ({
+    key: `${item.text}\u0000${item.owner ?? ""}\u0000${item.ownerVoice ?? ""}\u0000${item.due ?? ""}`, text: item.text, task: true, owner: item.owner, ownerVoice: item.ownerVoice, due: item.due,
+  }));
+  if (isVersionTwo(summary)) {
+    const blocks: SummaryBlock[] = [];
+    if (summary.overview) blocks.push({ key: "overview", title: translate("docOverview"), paragraph: true, rows: [{ key: summary.overview, text: summary.overview }] });
+    (summary.topics ?? []).forEach(topic => {
+      if (topic.points.length === 0) return;
+      const range = topic.startMs !== null && topic.endMs !== null ? `${clock(topic.startMs / 1000)}–${clock(topic.endMs / 1000)}` : undefined;
+      blocks.push({ key: `topic:${topic.title}`, title: topic.title.trim() || translate("docTopic"), range, rows: topic.points.map(point => ({ key: `${point.kind}\u0000${point.text}`, text: point.text, kind: point.kind })) });
+    });
+    if (tasks.length > 0) blocks.push({ key: "tasks", title: translate("livePending"), rows: tasks });
+    return blocks;
+  }
+  return OLD_SECTIONS.flatMap(([field, title]): SummaryBlock[] => {
+    if (field === "tasks") return tasks.length > 0 ? [{ key: field, title: translate(title), rows: tasks }] : [];
+    const items = summary[field] ?? [];
+    return items.length > 0 ? [{ key: field, title: translate(title), rows: items.map(item => ({ key: item.text, text: item.text })) }] : [];
+  });
+}
+
 /**
- * The running summary as a document: agreements, pending items, questions. A task shows its owner and date. A new
- * summary changes it in place: an item that stays keeps its element, a new one opens and writes itself in, and one
- * that went closes, so nothing in it jumps.
+ * The running summary as a document: the overview, the topics with their points, the tasks. Version 1 shows its sections
+ * instead. A task shows its owner and date. A new summary changes it in place: a row that stays keeps its element, a new
+ * one opens and writes itself in, and one that went closes, so nothing in it jumps. The people in it are chips of `people`,
+ * which keep their names current when a voice is named or confirmed anywhere.
  */
 export function summaryDrawer(container: HTMLElement) {
   const sections = new Map<string, HTMLElement>();
@@ -771,13 +942,13 @@ export function summaryDrawer(container: HTMLElement) {
   const empty = h("p", { class: "live-empty" });
   let drawn = false;
   /** Answers whether it added nodes, so the caller draws the icons of the new ones. */
-  return (summary: LiveSummary | null, translate: (key: Message) => string, note: string): boolean => {
+  return (summary: LiveSummary | null, translate: (key: Message) => string, note: string, people: People): boolean => {
     const animate = drawn;
     drawn = true;
     let added = false;
-    const shown = SECTIONS.filter(([field]) => (summary?.[field] ?? []).length > 0);
+    const blocks = summaryBlocks(summary, translate);
     // The note of an empty summary, in place of the sections.
-    if (shown.length === 0) {
+    if (blocks.length === 0) {
       setText(empty, note);
       if (!empty.isConnected) {
         container.prepend(empty);
@@ -787,51 +958,59 @@ export function summaryDrawer(container: HTMLElement) {
       if (animate) shrink(empty);
       else empty.remove();
     }
-    for (const [field, title] of SECTIONS) {
-      const list = summary?.[field] ?? [];
-      let section = sections.get(field);
-      if (list.length === 0) {
-        if (section) {
-          sections.delete(field);
-          if (animate) shrink(section);
-          else section.remove();
-        }
-        continue;
-      }
+    const live = new Set(blocks.map(block => block.key));
+    for (const [key, section] of sections) {
+      if (live.has(key)) continue;
+      sections.delete(key);
+      if (animate) shrink(section);
+      else section.remove();
+    }
+    let before: HTMLElement | null = null;
+    for (const block of blocks) {
+      let section = sections.get(block.key);
       const fresh = !section;
       if (!section) {
-        section = h("section", { class: "summary-section" }, h("h3", {}), h("ul", {}));
-        sections.set(field, section);
+        section = h("section", { class: "summary-section" }, h("h3", {}, h("span", { class: "summary-title" }), h("span", { class: "summary-range" })), block.paragraph ? h("div", { class: "summary-overview-box" }) : h("ul", {}));
+        sections.set(block.key, section);
         items.set(section, new Map());
-        // In the order of SECTIONS, after the sections that come before it.
-        const after = SECTIONS.slice(0, SECTIONS.findIndex(([name]) => name === field)).map(([name]) => sections.get(name)).filter((node): node is HTMLElement => !!node && node.isConnected).pop();
-        if (after) after.after(section);
-        else container.append(section);
         added = true;
       }
-      setText(section.querySelector("h3")!, translate(title));
-      const ul = section.querySelector("ul")!;
+      // In the order of the blocks, after the section that comes before it.
+      if (before ? section.previousElementSibling !== before : section !== container.querySelector(".summary-section")) {
+        if (before) before.after(section);
+        else if (empty.isConnected) empty.after(section);
+        else container.prepend(section);
+      }
+      before = section;
+      setText(section.querySelector(".summary-title")!, block.title);
+      setText(section.querySelector(".summary-range")!, block.range ?? "");
       const known = items.get(section)!;
+      const list = section.querySelector<HTMLElement>("ul, .summary-overview-box")!;
       const keep = new Set<string>();
-      list.forEach((item, index) => {
-        const detail = field === "tasks" ? [item.owner, item.due].filter((part): part is string => !!part).join(" · ") : "";
-        const key = `${item.text}\u0000${detail}`;
-        keep.add(key);
-        let row = known.get(key);
-        if (!row) {
-          const words = h("span", {});
-          row = h("li", { class: field === "tasks" ? "summary-task" : undefined }, field === "tasks" ? icon("circle") : false, words,
-            // The owner and the date come once the words are written, so they never sit beside a half line.
-            detail ? h("span", { class: "summary-detail", "data-later": animate ? "" : undefined }, ` · ${detail}`) : false);
-          known.set(key, row);
-          ul.insertBefore(row, ul.children[index] ?? null);
+      block.rows.forEach((row, index) => {
+        keep.add(row.key);
+        let element = known.get(row.key);
+        if (!element) {
+          const words = block.paragraph ? h("p", { class: "summary-overview" }) : h("span", { class: "summary-words" });
+          const detail = row.task && (row.ownerVoice || row.owner || row.due) ? h("span", { class: "summary-detail", "data-later": animate ? "" : undefined }) : undefined;
+          if (detail) {
+            if (row.ownerVoice) detail.append(people.chip(row.ownerVoice));
+            else if (row.owner) detail.append(row.owner);
+            if (row.due) detail.append(`${row.ownerVoice || row.owner ? " · " : ""}${row.due}`);
+          }
+          const lead = row.kind && row.kind !== "point"
+            ? h("span", { class: "summary-kind", "data-kind": row.kind, role: "img", "aria-label": translate(KIND_WORDS[row.kind]) }, icon(KIND_ICON[row.kind]))
+            : row.task ? icon("circle") : false;
+          element = block.paragraph ? words : h("li", { class: row.task ? "summary-task" : row.kind && row.kind !== "point" ? "summary-point" : undefined }, lead, words, detail || false);
+          known.set(row.key, element);
+          list.insertBefore(element, list.children[index] ?? null);
           added = true;
-          if (animate && !fresh) grow(row);
-          // Its words write themselves in, as the transcript does.
-          if (animate) typeText(words, item.text);
-          else words.textContent = item.text;
-        } else if (ul.children[index] !== row) {
-          ul.insertBefore(row, ul.children[index] ?? null);
+          if (animate && !fresh) grow(element);
+          // Its words write themselves in, as the transcript does. A text with people in it opens at once: chips cannot be typed.
+          if (animate && !/@\{/.test(row.text)) typeText(words, row.text);
+          else people.text(words, row.text, { legacy: !isVersionTwo(summary) });
+        } else if (list.children[index] !== element) {
+          list.insertBefore(element, list.children[index] ?? null);
         }
       });
       for (const [key, row] of known) {
@@ -849,11 +1028,48 @@ export function summaryDrawer(container: HTMLElement) {
 /**
  * Keeps a scroll area at its end while the person reads the newest words, and lets go when they scroll back: then it
  * stays where they are, whatever arrives, and `button` (an "end" button over the area) brings them back. Reaching the end
- * by hand follows again. The scroll glides to the end as the words come in, never jumps.
+ * by hand follows again. The scroll glides to the end as the words come in, never jumps. While the person reads back, the
+ * line at the top of the area stays where it is when the lines above it change (a final text that replaces a provisional
+ * one, the end-of-meeting pass): WebKit has no scroll anchoring (`overflow-anchor`), so this does it for every engine.
  */
 export function followEnd(scroll: HTMLElement, content: HTMLElement, button: HTMLElement) {
   let following = true;
   let gliding = 0;
+  // The engine's own anchoring would move the scroll a second time where it exists.
+  scroll.style.overflowAnchor = "none";
+  /** The first lines that show at the top of the area, and how far below the top each was. The end-of-meeting pass may
+   * drop the first one (its words joined another line): the next one that stays holds the place then. */
+  type Held = { line: HTMLElement; id: string | undefined; top: number };
+  const HELD = 4;
+  let anchor: Held[] = [];
+  const visible = (): HTMLElement[] => {
+    const lines = content.querySelectorAll<HTMLElement>("[data-segment]");
+    const top = scroll.getBoundingClientRect().top;
+    // The lines are in document order: the first whose bottom is below the top of the area.
+    let low = 0;
+    let high = lines.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (lines[middle].getBoundingClientRect().bottom <= top) low = middle + 1;
+      else high = middle;
+    }
+    return Array.from(lines).slice(low, low + HELD);
+  };
+  const remember = (): void => {
+    const top = scroll.getBoundingClientRect().top;
+    anchor = following ? [] : visible().map(line => ({ line, id: line.dataset.segment, top: line.getBoundingClientRect().top - top }));
+  };
+  /** Puts the remembered place back where it was. A line that another took over is found again by its id. */
+  const hold = (): void => {
+    for (const held of anchor) {
+      const line = held.line.isConnected ? held.line : held.id ? content.querySelector<HTMLElement>(`[data-segment="${held.id}"]`) : null;
+      if (!line) continue;
+      const moved = line.getBoundingClientRect().top - scroll.getBoundingClientRect().top - held.top;
+      if (Math.abs(moved) >= 1) scroll.scrollTop += moved;
+      break;
+    }
+    remember();
+  };
   const bottom = (): number => scroll.scrollHeight - scroll.clientHeight;
   const atEnd = (): boolean => bottom() - scroll.scrollTop < 24;
   const show = (): void => {
@@ -889,13 +1105,16 @@ export function followEnd(scroll: HTMLElement, content: HTMLElement, button: HTM
       gliding = 0;
     }
     if (was !== following) show();
+    remember();
   }, { passive: true });
-  // New words make the content taller: follow them when following.
+  // New words make the content taller: follow them when following, or keep the person's place when not.
   new ResizeObserver(() => {
     if (following) glide();
+    else hold();
   }).observe(content);
   button.addEventListener("click", () => {
     following = true;
+    anchor = [];
     show();
     scroll.scrollTo({ top: bottom(), behavior: reducedMotion.matches ? "auto" : "smooth" });
   });
@@ -904,6 +1123,7 @@ export function followEnd(scroll: HTMLElement, content: HTMLElement, button: HTM
     /** Back to the end at once, for a view that opens. */
     reset(): void {
       following = true;
+      anchor = [];
       show();
       scroll.scrollTop = bottom();
     },
@@ -953,22 +1173,25 @@ export function progressDrawer(translate: (key: Message) => string, retry: () =>
   return {
     root: box.root,
     draw(model: LiveModel, active: boolean): void {
-      const failed = model.summaryFailed && !active;
+      const failed = model.summaryFailed && !active && !model.queued;
+      const queued = model.queued && !active;
       const stage = active ? model.stage : null;
-      box.set(active || failed);
+      box.set(active || queued || failed);
       box.root.dataset.failed = String(failed);
       only([again, bar], failed ? [again] : [bar]);
       // The words stay while the box closes, so it does not empty before it is gone.
-      if (failed) last = translate("liveSummaryFailed");
+      if (failed) last = translate(failureKey(model.summaryCode));
+      else if (queued) last = translate("liveQueued");
       else if (stage) last = stageWords(stage, translate);
       else if (active) last = translate("liveStageSending");
       // Each stage crossfades into the next, so the words never jump.
       fadeText(words, last);
       // The bar keeps its last place while the box closes.
-      const value = stage ? Math.round(progressOf(stage) * 100) : failed ? 0 : active ? 5 : lastValue;
+      const value = stage ? Math.round(progressOf(stage) * 100) : failed ? 0 : active || queued ? 5 : lastValue;
       lastValue = value;
       bar.setAttribute("aria-valuenow", String(value));
       bar.setAttribute("aria-label", last);
+      words.title = last;
       fillBar.style.setProperty("--progress", `${value}%`);
     },
   };

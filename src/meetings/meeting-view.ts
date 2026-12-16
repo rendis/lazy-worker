@@ -5,11 +5,15 @@ import {
   ago, appName, clock, followEnd, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording
 } from "./meeting-live";
 import { tabset } from "../ui/tabs";
+import { moreMenu, type MenuChoice } from "../ui/menus";
+import { engineOf, SPEECH_MODELS, speechModelName, type SpeechEngine } from "./speech-model";
 import { actionButton, iconButton, suggestionBar } from "../ui/ui";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { desktop } from "../bridge/desktop";
 import { meetingParticipants } from "./meeting-participants";
+import { formatWords } from "./summary-words";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
+import { createPeople } from "./speaker-chips";
 import { fadeText, only, setHidden } from "../ui/motion";
 
 /** The current recording has one document with personal notes above the live text and summary. */
@@ -25,6 +29,8 @@ type Host = {
   previewRecording?: () => Promise<LiveRecording | null>;
   /** The words of the view header while a recording shows: the title of the meeting, and the program and microphone under it. `null` when it stops showing. */
   headline?(words: { title: string; source: string } | null): void;
+  /** Opens the table of the jobs, where the model of this device is downloaded. */
+  openJobs?(from: HTMLElement): void;
 };
 
 const NOTES_DELAY = 1200;
@@ -82,8 +88,27 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   });
   const windowTip = windowControl.root;
   windowTip.dataset.tipText = "liveShowWindow";
+  // The speech model: with two on this device it changes while recording, and the audio goes on while the other loads.
+  const speechReady: Record<SpeechEngine, boolean> = { whisper: false, cohereNano: false };
+  const speechMenu = moreMenu({
+    icon: "audio-lines", label: t("liveSpeechModel"), fail: host.fail, refreshIcons: host.refreshIcons,
+    choices: () => (Object.keys(SPEECH_MODELS) as SpeechEngine[]).filter(engine => speechReady[engine]).map((engine): MenuChoice => ({
+      glyph: engineOf(model.recording?.speechModel) === engine ? "check" : "audio-lines",
+      label: speechModelName(SPEECH_MODELS[engine]),
+      run: () => desktop.setMeetingSpeechModel(engine).then(() => poll()),
+    })),
+  });
+  track(() => speechMenu.setLabel(t("liveSpeechModel")));
+  setHidden(speechMenu.root, true);
+  /** Reads which speech models are on this device; the menu shows only when there are two to choose from. */
+  async function readSpeech(): Promise<void> {
+    const { models } = await desktop.getMeetingsState();
+    speechReady.whisper = models.transcription.status === "ready";
+    speechReady.cohereNano = models.cohereNano.status === "ready";
+    if (shown) setHidden(speechMenu.root, !(speechReady.whisper && speechReady.cohereNano));
+  }
   const capsule = h("div", { class: "meeting-live-controls" }, title, source,
-    h("span", { class: "live-actions" }, pauseButton, stop, windowTip));
+    h("span", { class: "live-actions" }, pauseButton, stop, speechMenu.root, windowTip));
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, });
@@ -150,6 +175,13 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   });
   const screenLine = h("p", { class: "live-screen", role: "status" }, icon("monitor"), screenText);
   const screenBox = collapse(h("div", { class: "live-screen-row" }, screenLine, screenSettings));
+  // The live text correction, quietly: while it works, when it failed, or when it is off because the local model is missing.
+  const formatText = h("span", {});
+  const formatLine = h("p", { class: "live-screen", role: "status" }, icon("type"), formatText);
+  const formatOpen = actionButton({ icon: "hard-drive", label: "", class: "live-audio-settings", attributes: { hidden: true } });
+  bind(formatOpen.querySelector("span")!, "liveFormatOpen");
+  formatOpen.addEventListener("click", () => host.openJobs?.(formatOpen));
+  const formatBox = collapse(h("div", { class: "live-screen-row" }, formatLine, formatOpen));
   // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
   const original = originalToggle(model, t);
   // The first time an unnamed voice shows, one line says how to name it. It goes once the person opens a name.
@@ -170,7 +202,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     nameHint.set(false);
   });
   const left = bind(h("section", { class: "live-pane" },
-    nameHint.root, h("div", { class: "live-scroll-wrap" }, scroll, endControl.button), h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root)), "liveTranscript", "aria-label");
+    nameHint.root, h("div", { class: "live-scroll-wrap" }, scroll, endControl.button), h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root, formatBox.root)), "liveTranscript", "aria-label");
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
@@ -178,7 +210,12 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   track(() => refreshControl.setLabel(t("liveRefresh")));
   const refresh = refreshControl.button;
   const askSummary = () => {
-    if (model.meeting) bridge.refreshSummary(model.meeting).catch((error: unknown) => host.fail(error));
+    if (!model.meeting) return;
+    model.queue();
+    bridge.refreshSummary(model.meeting).catch((error: unknown) => {
+      model.unqueue();
+      host.fail(error);
+    });
   };
   refresh.addEventListener("click", askSummary);
   const refreshTip = refreshControl.root;
@@ -282,6 +319,17 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, left);
   const viewer = pictureViewer({ translate: t });
   const drawSummary = summaryDrawer(summaryBody);
+  /** The popover that names a voice: the same from the transcript and from a chip of the summary. */
+  function nameVoice(voice: string | null, from: HTMLElement): void {
+    if (!voice || !model.meeting) return;
+    rememberHint();
+    voices.open(from, {
+      meeting: model.meeting, voice, voiceState: model.voiceState, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
+      proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.settledTurns, voice),
+      applied: next => model.voicesEvent({ kind: "voices", meeting: model.meeting!, voices: next }),
+    });
+  }
+  const people = createPeople({ translate: t, open: nameVoice });
 
   // --- State -------------------------------------------------------------------------------------------------------
 
@@ -316,16 +364,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     } : null);
     drawTranscript(model.turns, {
       translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks, model.marked), onMark: markLine, proposals: model.proposals,
-      onVoice: (turn, head) => {
-        const voice = turn.speaker;
-        if (!voice || !model.meeting) return;
-        rememberHint();
-        voices.open(head, {
-          meeting: model.meeting, voice, voiceState: model.voiceState, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
-          proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.settledTurns, voice),
-          applied: next => model.voicesEvent({ kind: "voices", meeting: model.meeting!, voices: next }),
-        });
-      },
+      onVoice: (turn, head) => nameVoice(turn.speaker, head),
       pictures: {
         list: model.pictures, url: picture => desktop.meetingPictureUrl(model.meeting ?? "", picture.id), caption: picture => pictureCaption(t, picture),
         open: picture => viewer.open(desktop.meetingPictureUrl(model.meeting ?? "", picture.id), pictureCaption(t, picture)),
@@ -333,7 +372,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     });
     nameHint.set(!hintSeen && model.turns.some(turn => turn.speaker && turn.speaker !== "you" && !model.names.has(turn.speaker)));
     const paused = !!recording?.paused;
-    const states: Record<string, Message> = { loading: "liveStateLoading", behind: "liveStateBehind", unavailable: "liveStateUnavailable" };
+    const states: Record<string, Message> = { loading: "liveStateLoading", behind: "liveStateBehind", unavailable: "liveStateUnavailable", improving: "meetingFinishImproving" };
     // A warning of the recording (a closed lid with the built-in microphone) says so where the person is looking.
     const code = recording?.warning;
     const note = model.transcription === "unavailable" ? "" : paused ? t("livePausedListening")
@@ -364,13 +403,19 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     retry.disabled = retryPending || !recording;
     partial.set((!!recording?.partial || model.transcription === "incomplete") && model.transcription !== "unavailable");
     const working = model.working.running || model.working.final;
-    refresh.disabled = working || !model.meeting;
-    refresh.dataset.busy = String(working);
+    refresh.disabled = working || model.queued || !model.meeting;
+    refresh.dataset.busy = String(working || model.queued);
     progress.draw(model, working);
-    setText(age, working ? t("liveUpdating") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
+    const correcting = formatWords({ working: model.working.format, code: model.formatCode }, t);
+    if (correcting !== "") setText(formatText, correcting);
+    formatBox.set(correcting !== "");
+    setHidden(formatOpen, !host.openJobs || model.working.format || model.formatCode !== "meetingsLocalMissing");
+    formatLine.dataset.state = model.formatCode && !model.working.format ? "failed" : "working";
+    setText(age, model.queued && !working ? t("liveQueued") : working ? t("liveUpdating") : model.upToDate ? t("liveUpToDate") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
     // A narrow pane cuts the words with an ellipsis; the whole text is the tip.
     setAttribute(age, "title", age.textContent ?? "");
-    if (drawSummary(model.summary, t, t("liveEmptySummary"))) host.refreshIcons();
+    people.update(model.peopleData);
+    if (drawSummary(model.summary, t, t("liveEmptySummary"), people)) host.refreshIcons();
     fadeText(pauseWords, t(paused ? "liveResume" : "livePause"));
     pauseButton.dataset.paused = String(paused);
     pauseButton.disabled = !recording;
@@ -490,6 +535,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     retryPending = false;
     model.load(state);
     readAt = Date.now();
+    void readSpeech().catch(() => {});
     notesMeeting = state.recording?.id;
     const draft = notesMeeting ? drafts.get(notesMeeting) : undefined;
     notesBase = draft?.base ?? state.notes;

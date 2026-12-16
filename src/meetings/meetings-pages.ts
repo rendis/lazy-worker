@@ -1,9 +1,10 @@
 import { desktop, type MeetingsState } from "../bridge/desktop";
 import { meetingTitle } from "../bridge/meeting-title";
-import type { Message } from "../i18n/messages";
+import type { Language, Message } from "../i18n/messages";
 import { collapse, h, icon, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
 import { actionButton, notice, settingRow } from "../ui/ui";
+import { mountLiveOrganize } from "./meeting-live-organize";
 import type { mountLiveView } from "./meeting-view";
 
 type Live = ReturnType<typeof mountLiveView>;
@@ -14,6 +15,8 @@ export type MeetingPagesHost = {
   bind: Bind;
   live: Live;
   fail(error: unknown): void;
+  language(): Language;
+  refreshIcons(): void;
   selectedTab(): string;
   selectTab(id: "library" | "settings" | "finish" | "notes" | "recover-notes"): void;
   focusPage(element: HTMLElement, page: string): void;
@@ -41,6 +44,7 @@ export function mountMeetingPages(host: MeetingPagesHost) {
     finishText[key] = value;
     return settingRow({ icon: glyph, label: bind(h("span"), title), control: value, class: "meetings-row" });
   }
+  const organize = mountLiveOrganize({ translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: host.fail });
   const finishPanel = h("div", { class: "meeting-paper-scroll" },
     h("div", { class: "meeting-paper meeting-finish" }, icon("check"), finishHeading,
       bind(h("p", { class: "meeting-page-intro" }), "meetingFinishIntro"),
@@ -48,7 +52,7 @@ export function mountMeetingPages(host: MeetingPagesHost) {
         finishCheck("notebook-pen", "meetingFinishNotes", "notes"),
         finishCheck("audio-lines", "meetingPrepLocalTranscription", "transcript"),
         finishCheck("users", "meetingFinishVoiceReview", "voices"),
-        finishCheck("file-text", "liveSummary", "summary")),
+        finishCheck("file-text", "liveSummary", "summary"), organize.card),
       h("div", { class: "meeting-paper-actions" }, finishNotes, finishRecover, h("span", { class: "meeting-paper-spacer" }), finishOpen)));
   let finished: NonNullable<MeetingsState["recording"]> | undefined;
   let finishPoll = 0;
@@ -77,7 +81,10 @@ export function mountMeetingPages(host: MeetingPagesHost) {
     const partial = item.partial || !!doc?.losses?.length;
     const hasText = !!doc?.segments.length;
     finishText.transcript.dataset.ready = String(!partial && !!doc && !doc.transcribing && hasText);
-    setText(finishText.transcript, partial ? t("meetingFinishPartial") : doc?.transcribing ? pending : hasText ? ready : t("meetingFinishNoText"));
+    // The end-of-meeting pass reads the meeting again: said while it runs, and said when the live text had to stay.
+    const improving = !!doc?.improving;
+    setText(finishText.transcript, partial ? t("meetingFinishPartial") : improving ? t("meetingFinishImproving") : doc?.transcribing ? pending
+      : hasText ? (doc?.improveFailed ? t("meetingFinishNotImproved") : ready) : t("meetingFinishNoText"));
     finishText.voices.dataset.ready = String(!!doc && !doc.transcribing && !doc.unnamed && hasText);
     setText(finishText.voices, !doc || doc.transcribing ? pending : doc.unnamed ? t("meetingFinishReviewPending") : hasText ? ready : t("meetingFinishNoText"));
     const summaryReady = !!doc?.summary && !doc.summary.live;
@@ -85,6 +92,8 @@ export function mountMeetingPages(host: MeetingPagesHost) {
     setText(finishText.summary, summaryReady ? t("meetingFinishSummaryReady") : !doc || doc.transcribing ? pending : hasText ? t("meetingFinishSummaryPending") : t("meetingFinishNoText"));
     finishNotes.disabled = !doc;
     finishOpen.disabled = !doc;
+    // A long meeting takes minutes to read again: the page waits for the pass, then for the summary that follows it.
+    if (improving) finishWatchUntil = Math.max(finishWatchUntil, Date.now() + 120_000);
     if (Date.now() < finishWatchUntil && (!doc || (notesPending && !canRecover) || doc.transcribing || (!partial && hasText && !summaryReady))) {
       finishPoll = window.setTimeout(() => void updateFinish(), 2200);
     }
@@ -233,6 +242,7 @@ export function mountMeetingPages(host: MeetingPagesHost) {
 
   function showFinish(item: NonNullable<MeetingsState["recording"]>): void {
     finished = item;
+    organize.follow(item.id).catch(() => {});
     finishWatchUntil = Date.now() + 120_000;
     host.selectTab("finish");
     host.focusPage(finishHeading, "finish");
@@ -263,6 +273,7 @@ export function mountMeetingPages(host: MeetingPagesHost) {
   }
 
   return {
+    retranslateOrganize: organize.retranslate,
     finishPanel,
     notesPanel,
     recoveryPanel,

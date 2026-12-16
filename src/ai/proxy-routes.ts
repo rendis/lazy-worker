@@ -137,7 +137,7 @@ export function createRouteList(ctx: ProxyContext, app: ProxyApp) {
     none: HTMLElement; noneWrap: HTMLElement;
   };
   const hubGroups = new Map<string, HubGroup>();
-  const routeList = h("div", { class: "route-list", role: "radiogroup", "aria-labelledby": `proxy-app-${app.id}-name` },
+  const routeList = h("div", { class: "route-list", role: "radiogroup", "aria-label": app.name },
     planRow.root, hereWrap, deviceBox, hubBox);
 
   type PowerRow = RouteRow & { power: ReturnType<typeof routePower> };

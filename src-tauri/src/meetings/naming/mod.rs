@@ -217,6 +217,17 @@ impl Naming {
                 });
                 self.refresh(meeting);
             }
+            // The end-of-meeting pass gave every line again: the voices count on the new lines.
+            transcribe::Event::Replaced { meeting, segments } => {
+                self.live(meeting, |live| {
+                    live.turns.clear();
+                    for segment in segments {
+                        if let Some(voice) = segment.speaker.as_deref().filter(|voice| *voice != YOU) {
+                            live.turns.insert(segment.id, Turn { start_ms: segment.start_ms, end_ms: segment.end_ms, voice: voice.to_owned() });
+                        }
+                    }
+                });
+            }
             transcribe::Event::State { meeting, state: "done" | "incomplete" } => self.finish(meeting),
             // Provisional text is for the views only: it is never counted, kept or summarized.
             transcribe::Event::State { .. } | transcribe::Event::Partial { .. } => {}
@@ -416,9 +427,11 @@ impl Naming {
             Ok((voices.clone(), voice != target, target, replaced))
         })?;
         if merged {
-            for segment in read.segments.iter().filter(|segment| segment.speaker.as_deref().is_some_and(|speaker| voices.resolve(speaker) == target && speaker != target)) {
-                self.vault.append_segment(meeting, &Segment { speaker: Some(target.clone()), ..segment.clone() })?;
-            }
+            // Under the vault lock, from the newest lines, changing only the speaker: a line that the end pass rewrote or
+            // dropped since `read` keeps its new words, or stays gone.
+            self.vault.move_speakers(meeting, |segment| {
+                segment.speaker.as_deref().filter(|speaker| voices.resolve(speaker) == target && *speaker != target).map(|_| target.clone())
+            })?;
         }
         let fresh = self.read(meeting)?;
         self.save(meeting, &voices, Some(&fresh.segments), replaced.as_deref())?;

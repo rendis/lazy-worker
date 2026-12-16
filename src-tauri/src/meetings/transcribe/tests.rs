@@ -454,8 +454,8 @@ fn until(done: impl Fn() -> bool) {
 fn the_diarization_of_the_meeting_tells_apart_voices_that_one_chunk_cannot() {
     let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 1500, "una frase de la reunión", Some(0))], voices: vec![voice(0, 2)] }, null_files());
     // Turn k runs from k * 4.5 s for 3 s, by person k % 2.
-    let turns = |heard_ms: u64| -> Vec<crate::platform::Turn> {
-        (0..40u64).map(|k| crate::platform::Turn { start_ms: k * 4500, end_ms: k * 4500 + 3000, speaker: (k % 2) as u32 }).filter(|turn| turn.start_ms < heard_ms).collect()
+    let turns = move |heard_ms: u64| -> Vec<crate::platform::Turn> {
+        (0..40u64).map(|k| crate::platform::Turn { start_ms: k * 5500, end_ms: k * 5500 + 3000, speaker: (k % 2) as u32 }).filter(|turn| turn.start_ms < heard_ms).collect()
     };
     let speakers = Arc::new(fake::Speakers::answering(turns));
     let refreshed = speakers.refreshed.clone();
@@ -463,13 +463,13 @@ fn the_diarization_of_the_meeting_tells_apart_voices_that_one_chunk_cannot() {
     let id = meeting(&f.vault);
     let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
     for k in 0..12u64 {
-        talk(&sink, Speaker::Others, k * 4500, 3.0, 1.5);
+        talk(&sink, Speaker::Others, k * 5500, 3.0, 2.5);
         if k == 7 {
             // 36 s of the channel: the first diarization runs before the rest of the meeting comes.
             until(|| !refreshed.lock().unwrap().is_empty());
         }
     }
-    sink.send(Signal::Ended { at_ms: 12 * 4500 }).unwrap();
+    sink.send(Signal::Ended { at_ms: 12 * 5500 }).unwrap();
     until(|| f.events.lock().unwrap().iter().any(|event| matches!(event, Event::State { state: "done", .. })));
     let mut segments = f.vault.read(&id).unwrap().segments;
     segments.sort_by_key(|s| s.start_ms);
@@ -492,9 +492,9 @@ fn without_the_speaker_models_the_voices_of_the_transcriber_decide() {
     let id = meeting(&f.vault);
     let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
     for k in 0..4u64 {
-        talk(&sink, Speaker::Others, k * 4500, 3.0, 1.5);
+        talk(&sink, Speaker::Others, k * 5500, 3.0, 2.5);
     }
-    sink.send(Signal::Ended { at_ms: 4 * 4500 }).unwrap();
+    sink.send(Signal::Ended { at_ms: 4 * 5500 }).unwrap();
     until(|| f.events.lock().unwrap().iter().any(|event| matches!(event, Event::State { state: "done", .. })));
     let labels: std::collections::BTreeSet<String> = f.vault.read(&id).unwrap().segments.iter().filter_map(|s| s.speaker.clone()).collect();
     assert_eq!(labels.into_iter().collect::<Vec<_>>(), vec!["v1"]);
@@ -514,7 +514,7 @@ fn stalled_or_disconnected_work_queues_count_final_speech_only() {
         talk(&sink, Speaker::You, 0, 1.5, 1.0);
         talk(&sink, Speaker::Others, 5000, 1.5, 1.0);
         drop(sink);
-        read(&incoming, &work, "m1", &capture, &pace, None);
+        read(&incoming, &work, "m1", &capture, &pace, None, None);
         let losses = pace.losses.snapshot();
         assert_eq!(losses.len(), 2);
         assert!(losses.iter().all(|loss| loss.reason == Reason::Queue && loss.end_ms > loss.start_ms));
@@ -574,7 +574,7 @@ fn a_retry_resumes_the_same_writer_for_new_speech_and_preserves_the_lost_range()
     let id = meeting(&f.vault);
     let losses = Arc::new(Losses::default());
     let sink = (f.transcription.consumer())(&id, losses.clone()).unwrap();
-    talk(&sink, Speaker::You, 0, 1.0, 1.0);
+    talk(&sink, Speaker::You, 0, 1.0, 2.5);
     until(|| losses.partial());
     assert!(f.vault.read(&id).unwrap().transcribing);
     // Reopening a view after the event recovers the status even while the retry is in flight.
@@ -588,7 +588,7 @@ fn a_retry_resumes_the_same_writer_for_new_speech_and_preserves_the_lost_range()
     assert!(!f.transcription.interrupted(&id));
     assert!(losses.partial());
     assert_eq!(f.transcription.retry(&id), Err("meetingNoRecording"));
-    talk(&sink, Speaker::You, 4000, 1.0, 1.0);
+    talk(&sink, Speaker::You, 4000, 1.0, 2.5);
     drop(sink);
     wait_done(&f);
     let doc = f.vault.read(&id).unwrap();
@@ -617,7 +617,7 @@ fn final_diarization_preserves_named_phrases_and_explicit_moves_across_merges_an
         let start_ms = at as u64 * 1000;
         Draft {
             start_ms, end_ms: start_ms + 1000, live: Some(voice.clone()), speaker: Some(voice),
-            observation: None, text: format!("Phrase {at}"), others: true, print: None,
+            observation: None, text: format!("Phrase {at}"), others: true, print: None, tentative: false, model: None,
         }
     }).collect();
     let mut lines = ledger.number(drafts);
@@ -631,7 +631,7 @@ fn final_diarization_preserves_named_phrases_and_explicit_moves_across_merges_an
     f.vault.append_segment(&id, &lines[3]).unwrap();
     let events = f.transcription.events.lock().unwrap().clone();
     let merged = vec![Turn { start_ms: 0, end_ms: 4000, speaker: 9 }];
-    f.transcription.apply(&id, &mut ledger, &Refresh { generation: 1, turns: merged.clone() }, &events);
+    f.transcription.apply(&id, &mut ledger, &Refresh { generation: 1, turns: merged.clone() }, &events, false);
     let future = ledger.voice_of(9).unwrap();
     assert!(future != a && future != b, "a conflicting cluster must not claim either identity");
     assert_eq!(f.vault.read(&id).unwrap().segments, lines);
@@ -639,13 +639,13 @@ fn final_diarization_preserves_named_phrases_and_explicit_moves_across_merges_an
         let start_ms = u64::from(speaker) * 1000;
         Turn { speaker, start_ms, end_ms: start_ms + 1000 }
     }).collect();
-    f.transcription.apply(&id, &mut ledger, &Refresh { generation: 2, turns: split }, &events);
+    f.transcription.apply(&id, &mut ledger, &Refresh { generation: 2, turns: split }, &events, false);
     assert_eq!(f.vault.read(&id).unwrap().segments, lines);
 
     // A deliberate correction can still combine the two. The old model's labels must not undo it.
     naming.name(&id, &b, "Rosa").unwrap();
     lines[2].speaker = Some(a.clone());
-    f.transcription.apply(&id, &mut ledger, &Refresh { generation: 3, turns: merged }, &events);
+    f.transcription.apply(&id, &mut ledger, &Refresh { generation: 3, turns: merged }, &events, false);
     assert_eq!(ledger.voice_of(9).as_deref(), Some(a.as_str()));
     let read = f.vault.read(&id).unwrap();
     assert_eq!(read.segments, lines);
@@ -657,7 +657,7 @@ fn final_diarization_preserves_named_phrases_and_explicit_moves_across_merges_an
 fn a_cross_meeting_guess_is_not_a_manual_assignment() {
     let f = fixture(|_, _, _| Heard::default(), null_files());
     let id = meeting(&f.vault);
-    let line = Segment { id: 1, start_ms: 0, end_ms: 1000, text: "Hello".into(), speaker: Some("v1".into()) };
+    let line = Segment { id: 1, start_ms: 0, end_ms: 1000, text: "Hello".into(), speaker: Some("v1".into()), tentative: false, model: None };
     f.vault.append_segment(&id, &line).unwrap();
     let mut voices = f.vault.voices(&id).unwrap();
     voices.names.insert("v1".into(), "Rosa".into());
@@ -666,4 +666,531 @@ fn a_cross_meeting_guess_is_not_a_manual_assignment() {
     let changed = f.vault.relabel_speakers(&id, |_| Some("v2".into())).unwrap();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0].speaker.as_deref(), Some("v2"));
+}
+
+/// A ledger whose meeting channel was diarized: speaker 0 is voice "v1", heard as direction 0 in the sounds.
+fn diarized_ledger() -> Ledger {
+    let mut ledger = Ledger { diarized: true, ..Ledger::default() };
+    ledger.voices.insert(0, None);
+    let sure = Named { voice: ledger.voice_of(0), sure: true };
+    let first = Heard { phrases: vec![phrase(0, 3000, "Uno de los puntos", Some(0))], voices: vec![voice(0, 0)] };
+    let a = ledger.segments_named(Speaker::Others, &chunk(0, 4), first, &[sure]);
+    assert_eq!(a[0].speaker.as_deref(), Some("v1"));
+    assert!(!a[0].tentative);
+    ledger
+}
+
+fn said(ledger: &mut Ledger, start_ms: u64, direction: usize, named: Named) -> Segment {
+    let heard = Heard { phrases: vec![phrase(0, 3000, "Otra frase de la reunión", Some(0))], voices: vec![voice(0, direction)] };
+    ledger.segments_named(Speaker::Others, &chunk(start_ms, 4), heard, &[named]).remove(0)
+}
+
+#[test]
+fn a_distinct_voice_after_the_diarization_gets_a_new_id_at_once_and_asks_for_a_sooner_pass() {
+    let mut ledger = diarized_ledger();
+    // The helper's nearest speaker is v1, but the phrase sounds like nobody the diarization knows.
+    let strange = said(&mut ledger, 5_000, 3, Named { voice: Some("v1".into()), sure: false });
+    assert_eq!(strange.speaker.as_deref(), Some("v2"), "a voice of its own, not argmax");
+    assert!(strange.tentative);
+    assert!(std::mem::take(&mut ledger.novel), "the diarization is asked to look again");
+    // The same new person a moment later keeps that id, and does not ask again.
+    let again = said(&mut ledger, 10_000, 3, Named { voice: Some("v1".into()), sure: false });
+    assert_eq!(again.speaker.as_deref(), Some("v2"));
+    assert!(!ledger.novel);
+}
+
+#[test]
+fn a_similar_voice_keeps_the_existing_id() {
+    let mut ledger = diarized_ledger();
+    let same = said(&mut ledger, 5_000, 0, Named { voice: Some("v1".into()), sure: true });
+    assert_eq!((same.speaker.as_deref(), same.tentative), (Some("v1"), false));
+    // The helper doubts it, but the sound is the print of v1: the voice stays, as a guess, and nobody is new.
+    let doubted = said(&mut ledger, 10_000, 0, Named { voice: Some("v1".into()), sure: false });
+    assert_eq!((doubted.speaker.as_deref(), doubted.tentative), (Some("v1"), true));
+    // No answer from the helper: the nearest print above the floor, as a guess.
+    let unanswered = said(&mut ledger, 15_000, 0, Named::default());
+    assert_eq!((unanswered.speaker.as_deref(), unanswered.tentative), (Some("v1"), true));
+    assert!(!ledger.novel);
+}
+
+#[test]
+fn a_sound_too_short_to_be_a_person_is_not_a_new_voice() {
+    let mut ledger = diarized_ledger();
+    let heard = Heard { phrases: vec![phrase(0, 3000, "Otra frase de la reunión", Some(0))], voices: vec![Voice { speech_ms: voices::ENROLL_MS - 1, ..voice(0, 3) }] };
+    let short = ledger.segments_named(Speaker::Others, &chunk(5_000, 4), heard, &[Named { voice: Some("v1".into()), sure: false }]).remove(0);
+    assert_eq!((short.speaker.as_deref(), short.tentative), (Some("v1"), true));
+    assert!(!ledger.novel);
+}
+
+#[test]
+fn a_provisional_voice_becomes_the_diarized_speaker_and_keeps_its_id() {
+    provisional_voice_is_diarized(12);
+}
+
+#[test]
+fn a_provisional_phrase_that_no_final_turn_covers_takes_the_nearest_speaker() {
+    // The final diarization leaves the last phrase of B out: it is no phantom person and no guess any more.
+    provisional_voice_is_diarized(11);
+}
+
+/// Person A, then B whose live phrases are provisional; the diarization finds B's turns up to (not including) `b_until`.
+fn provisional_voice_is_diarized(b_until: u64) {
+    let f = fixture(
+        |samples, _, _| {
+            // The first half of the meeting is person A (direction 0), the second person B (direction 3); a tone's
+            // amplitude says which.
+            let direction = if samples.iter().fold(0.0f32, |peak, x| peak.max(x.abs())) > 0.2 { 3 } else { 0 };
+            Heard { phrases: vec![phrase(0, 1500, "una frase de la reunión", Some(0))], voices: vec![voice(0, direction)] }
+        },
+        null_files(),
+    );
+    // Live, the diarization only knows A (one speaker); the final pass finds B as speaker 1. B sounds like nobody the
+    // first one knows.
+    let turns = move |heard_ms: u64| -> Vec<crate::platform::Turn> {
+        let mut turns: Vec<crate::platform::Turn> = (0..8u64).map(|k| crate::platform::Turn { start_ms: k * 5500, end_ms: k * 5500 + 3000, speaker: 0 }).collect();
+        if heard_ms > 48_000 {
+            turns.extend((8..b_until).map(|k| crate::platform::Turn { start_ms: k * 5500, end_ms: k * 5500 + 3000, speaker: 1 }));
+        }
+        turns
+    };
+    let speakers = Arc::new(fake::Speakers::answering(turns).scoring(|start, _| if start >= 41_000 { 0.3 } else { 0.9 }));
+    let refreshed = speakers.refreshed.clone();
+    f.transcription.set_speakers(speakers, Arc::new(|| Ok(crate::platform::SpeakerModels { files: Vec::new() })));
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
+    let loud = |start_ms: u64| {
+        let step = SAMPLE_RATE as usize / 50;
+        for i in 0..150u64 {
+            let samples = (0..step).map(|n| 0.3 * ((i as usize * step + n) as f32 * 0.21).sin()).collect();
+            sink.send(Signal::Audio(Frame { speaker: Speaker::Others, start_ms: start_ms + i * 20, samples })).unwrap();
+        }
+        for i in 150..275u64 {
+            sink.send(Signal::Audio(Frame { speaker: Speaker::Others, start_ms: start_ms + i * 20, samples: vec![0.0; step] })).unwrap();
+        }
+    };
+    for k in 0..8u64 {
+        talk(&sink, Speaker::Others, k * 5500, 3.0, 2.5);
+        if k == 7 {
+            until(|| !refreshed.lock().unwrap().is_empty());
+        }
+    }
+    for k in 8..12u64 {
+        loud(k * 5500);
+    }
+    // The live phrases of B are provisional, with an id of their own.
+    until(|| f.vault.read(&id).unwrap().segments.len() >= 12);
+    let live = f.vault.read(&id).unwrap().segments;
+    let strangers: Vec<&Segment> = live.iter().filter(|s| s.start_ms >= 41_000).collect();
+    assert!(!strangers.is_empty() && strangers.iter().all(|s| s.tentative), "B is a guess until the diarization looks again: {live:?}");
+    let provisional = strangers[0].speaker.clone().unwrap();
+    assert!(strangers.iter().all(|s| s.speaker.as_deref() == Some(provisional.as_str())), "one new person, one id");
+    assert_ne!(Some(provisional.as_str()), live[0].speaker.as_deref());
+    sink.send(Signal::Ended { at_ms: 12 * 5500 }).unwrap();
+    wait_done(&f);
+    let mut done = f.vault.read(&id).unwrap().segments;
+    done.sort_by_key(|s| s.start_ms);
+    assert!(done.iter().all(|s| !s.tentative), "the final diarization confirms everything: {done:?}");
+    assert!(done.iter().filter(|s| s.start_ms >= 41_000).all(|s| s.speaker.as_deref() == Some(provisional.as_str())), "B keeps the id it had: {done:?}");
+    assert!(done.iter().filter(|s| s.start_ms < 41_000).all(|s| s.speaker.as_deref() == done[0].speaker.as_deref()), "{done:?}");
+}
+
+/// Files for either speech model, chosen from the settings of the recording, as the app's `open_for` does.
+fn both_models() -> Files {
+    Arc::new(|settings| {
+        let none = || File::open("/dev/null").unwrap();
+        let speech = match settings.transcription_engine {
+            TranscriptionEngine::Whisper => SpeechFiles::Whisper(none()),
+            TranscriptionEngine::CohereNano => SpeechFiles::CohereNano { weights: none(), tokenizer: none(), alignment: none(), whisper: None },
+        };
+        Ok(ModelFiles { speech, voice_segmentation: none(), voice_embedding: none(), voice_activity: none() })
+    })
+}
+
+fn wait_until(what: &str, ready: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if ready() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("{what}");
+}
+
+#[test]
+fn the_speech_model_changes_mid_recording_and_no_audio_is_lost_or_heard_twice() {
+    let counter = Arc::new(AtomicUsize::new(0));
+    let turn = counter.clone();
+    let f = fixture(
+        move |_, _, _| Heard { phrases: vec![phrase(0, 900, &format!("Frase número {} del grupo", turn.fetch_add(1, Ordering::SeqCst) + 1), None)], voices: vec![] },
+        both_models(),
+    );
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
+    // The first phrase is written by Whisper.
+    talk(&sink, Speaker::You, 0, 1.5, 2.5);
+    wait_until("the first chunk was not heard", || f.transcriber.heard_by.lock().unwrap().len() == 1);
+    assert_eq!(f.transcription.engine_of(&id), Some(TranscriptionEngine::Whisper));
+    // The model changes, and loading takes a while. Audio keeps coming meanwhile.
+    *f.transcriber.open_delay.lock().unwrap() = Duration::from_millis(600);
+    f.transcription.switch(&id, TranscriptionEngine::CohereNano).unwrap();
+    assert_eq!(f.transcription.engine_of(&id), Some(TranscriptionEngine::CohereNano));
+    thread::sleep(Duration::from_millis(100));
+    for round in 1..=3u64 {
+        talk(&sink, Speaker::You, round * 4000, 1.5, 2.5);
+    }
+    sink.send(Signal::Ended { at_ms: 20_000 }).unwrap();
+    wait_done(&f);
+
+    // Two sessions, Whisper first. Every chunk was heard once: the first by Whisper, the three that came while the new
+    // model loaded, all of them, by Cohere Nano, in order.
+    assert_eq!(*f.transcriber.opened.lock().unwrap(), vec!["whisper", "cohere"]);
+    let by = f.transcriber.heard_by.lock().unwrap().clone();
+    assert_eq!(by.iter().map(|(model, _)| *model).collect::<Vec<_>>(), vec!["whisper", "cohere", "cohere", "cohere"]);
+    let read = f.vault.read(&id).unwrap();
+    assert_eq!(read.segments.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+    // Each chunk was written once and in order (the quick readings of a phrase in progress also count, so the numbers may skip).
+    let numbers: Vec<usize> = read.segments.iter().map(|s| s.text.split_whitespace().nth(2).unwrap().parse().unwrap()).collect();
+    assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]), "{numbers:?}");
+    assert_eq!(read.segments.iter().map(|s| s.model.as_deref().unwrap()).collect::<Vec<_>>(), vec!["whisper-large-v3-turbo", "cohere-nano", "cohere-nano", "cohere-nano"]);
+    assert!(read.losses.is_empty(), "{:?}", read.losses);
+    assert!(f.warnings.lock().unwrap().is_empty());
+    let states: Vec<&str> = f.events.lock().unwrap().iter().filter_map(|e| if let Event::State { state, .. } = e { Some(*state) } else { None }).collect();
+    assert_eq!(states, vec!["loading", "ready", "loading", "ready", "done"]);
+    // The recording is over: nothing keeps its model.
+    assert_eq!(f.transcription.engine_of(&id), None);
+    assert_eq!(f.transcription.switch(&id, TranscriptionEngine::Whisper), Err("meetingNoRecording"));
+}
+
+#[test]
+fn a_model_that_cannot_load_leaves_the_recording_with_the_one_it_had() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let opened = calls.clone();
+    let none = || File::open("/dev/null").unwrap();
+    let files: Files = Arc::new(move |settings| {
+        if settings.transcription_engine == TranscriptionEngine::CohereNano {
+            opened.fetch_add(1, Ordering::SeqCst);
+            return Err("meetingsModelsMissing");
+        }
+        Ok(ModelFiles { speech: SpeechFiles::Whisper(none()), voice_segmentation: none(), voice_embedding: none(), voice_activity: none() })
+    });
+    let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 900, "Una frase del grupo", None)], voices: vec![] }, files);
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
+    talk(&sink, Speaker::You, 0, 1.5, 2.5);
+    wait_until("the first chunk was not heard", || f.transcriber.heard_by.lock().unwrap().len() == 1);
+    f.transcription.switch(&id, TranscriptionEngine::CohereNano).unwrap();
+    wait_until("the change was not tried", || calls.load(Ordering::SeqCst) == 1);
+    wait_until("the old model did not come back", || f.transcriber.opened.lock().unwrap().len() == 2);
+    talk(&sink, Speaker::You, 5000, 1.5, 2.5);
+    sink.send(Signal::Ended { at_ms: 9000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(*f.warnings.lock().unwrap(), vec!["meetingsModelsMissing"]);
+    assert!(f.transcriber.heard_by.lock().unwrap().iter().all(|(model, _)| *model == "whisper"));
+    assert!(f.vault.read(&id).unwrap().segments.iter().all(|s| s.model.as_deref() == Some("whisper-large-v3-turbo")));
+}
+
+#[test]
+fn a_segment_reads_and_writes_as_before_when_it_has_no_model() {
+    let old = r#"{"id":4,"startMs":10,"endMs":20,"speaker":"v1","text":"hola"}"#;
+    let line: Segment = serde_json::from_str(old).unwrap();
+    assert_eq!(line.model, None);
+    // Nothing new is written for a line with no model, so the last stable release reads exactly what it did.
+    assert_eq!(serde_json::to_string(&line).unwrap(), old);
+    let marked = Segment { model: Some("cohere-nano".into()), ..line };
+    let text = serde_json::to_string(&marked).unwrap();
+    assert!(text.contains(r#""model":"cohere-nano""#));
+    assert_eq!(serde_json::from_str::<Segment>(&text).unwrap(), marked);
+}
+
+/// The fixture with the audio of each recording kept for the end-of-meeting pass, and the vault telling it of deleted
+/// meetings, as `Meetings::keep_audio_in` wires them.
+fn with_audio(f: &Fixture) -> Arc<audio::AudioStore> {
+    let store = audio::AudioStore::open(f._folder.0.join("meeting-audio"));
+    f.transcription.set_audio(store.clone());
+    let transcription = Arc::downgrade(&f.transcription);
+    f.vault.set_forget(Arc::new(move |meeting| {
+        if let Some(transcription) = transcription.upgrade() {
+            transcription.forget_audio(meeting);
+        }
+    }));
+    store
+}
+
+/// Live, a chunk of up to 4 s is one phrase "en vivo"; the end pass hears windows of many seconds and answers one phrase
+/// for each 5.5 s turn in them ("final").
+fn live_and_pass(samples: &[f32], _: Language, _: bool) -> Heard {
+    let ms = samples.len() as u64 * 1000 / SAMPLE_RATE as u64;
+    if ms <= 4500 {
+        return Heard { phrases: vec![phrase(0, ms.min(3000), "una frase dicha en vivo por la persona", None)], voices: vec![] };
+    }
+    let phrases = (0..ms.div_ceil(5500)).map(|k| phrase(k * 5500, (k * 5500 + 3000).min(ms), &format!("la frase final número {k} de esta ventana"), None)).collect();
+    Heard { phrases, voices: vec![] }
+}
+
+fn four_turns(f: &Fixture, id: &str) -> Sink {
+    let sink = (f.transcription.consumer())(id, Arc::default()).unwrap();
+    for k in 0..4u64 {
+        talk(&sink, Speaker::You, k * 5500, 3.0, 2.5);
+    }
+    // Every live chunk is written before the recording ends.
+    until(|| f.vault.read(id).unwrap().segments.len() == 4);
+    sink
+}
+
+fn states(f: &Fixture) -> Vec<&'static str> {
+    f.events.lock().unwrap().iter().filter_map(|event| if let Event::State { state, .. } = event { Some(*state) } else { None }).collect()
+}
+
+#[test]
+fn the_end_pass_replaces_the_live_text_keeps_the_ids_and_deletes_the_audio() {
+    let f = fixture(live_and_pass, null_files());
+    let store = with_audio(&f);
+    let id = meeting(&f.vault);
+    let sink = four_turns(&f, &id);
+    assert!(store.holds(&id), "the audio waits for the pass while the meeting runs");
+    assert_eq!(store.files(), 1);
+    sink.send(Signal::Ended { at_ms: 4 * 5500 }).unwrap();
+    wait_done(&f);
+    let doc = f.vault.read(&id).unwrap();
+    assert_eq!(doc.segments.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 3, 4], "the new lines keep the ids of the live lines under them");
+    assert!(doc.segments.iter().all(|s| s.text.starts_with("la frase final") && s.speaker.as_deref() == Some(YOU)), "{:?}", doc.segments);
+    assert!(!doc.improving && !doc.improve_failed && !doc.transcribing);
+    let events = f.events.lock().unwrap();
+    let replaced = events.iter().find_map(|event| if let Event::Replaced { segments, .. } = event { Some(segments.clone()) } else { None }).expect("the views hear of the new transcript");
+    assert_eq!(replaced.len(), 4);
+    drop(events);
+    assert_eq!(states(&f).iter().rev().take(2).copied().collect::<Vec<_>>(), vec!["done", "improving"]);
+    // The pass reads with its own pacing, from beam 5.
+    assert!(f.transcriber.tuned.lock().unwrap().iter().all(|tuning| tuning.beam == Tuning::FINAL.beam));
+    assert!(!store.holds(&id));
+    assert_eq!(store.files(), 0, "no audio is left once the meeting is processed");
+}
+
+#[test]
+fn a_failed_end_pass_keeps_the_live_text_says_so_and_deletes_the_audio() {
+    let f = fixture(live_and_pass, null_files());
+    let store = with_audio(&f);
+    let id = meeting(&f.vault);
+    let sink = four_turns(&f, &id);
+    f.transcriber.failing.store(true, Ordering::SeqCst);
+    sink.send(Signal::Ended { at_ms: 4 * 5500 }).unwrap();
+    wait_done(&f);
+    let doc = f.vault.read(&id).unwrap();
+    assert_eq!(doc.segments.len(), 4);
+    assert!(doc.segments.iter().all(|s| s.text == "una frase dicha en vivo por la persona"));
+    assert!(doc.improve_failed && !doc.improving);
+    assert!(!f.events.lock().unwrap().iter().any(|event| matches!(event, Event::Replaced { .. })));
+    assert_eq!(store.files(), 0);
+}
+
+#[test]
+fn deleting_a_meeting_deletes_its_audio_at_once() {
+    let f = fixture(live_and_pass, null_files());
+    let store = with_audio(&f);
+    let id = meeting(&f.vault);
+    let sink = four_turns(&f, &id);
+    assert_eq!(store.files(), 1);
+    f.vault.delete(&id).unwrap();
+    assert!(!store.holds(&id));
+    assert_eq!(store.files(), 0, "the audio of a deleted meeting goes before the recording ends");
+    // Audio that still comes is dropped, and the end of the recording finds nothing to read again.
+    talk(&sink, Speaker::You, 30_000, 3.0, 2.5);
+    sink.send(Signal::Ended { at_ms: 36_000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(store.files(), 0);
+}
+
+#[test]
+fn the_beam_steps_down_only_on_sustained_slowness_after_a_warm_up_and_never_up_again() {
+    let mut pacing = Pacing::default();
+    assert_eq!(pacing.tuning(), Tuning::FINAL);
+    // The first measured chunk is a cold start (kernels, beams): however slow, it does not count.
+    assert!(!pacing.heard(20_000, 40_000));
+    // Short chunks say nothing; chunks read in a third of their time keep the beam.
+    assert!(!pacing.heard(2_000, 10_000));
+    for _ in 0..10 {
+        assert!(!pacing.heard(20_000, 6_000));
+    }
+    // One hard chunk (music, a long fallback), even a very slow one, is not sustained slowness.
+    assert!(!pacing.heard(20_000, 60_000));
+    for _ in 0..3 {
+        assert!(!pacing.heard(20_000, 4_000));
+    }
+    // Two slow chunks out of three are not either.
+    for rtf in [16_000, 4_000, 16_000, 4_000] {
+        assert!(!pacing.heard(20_000, rtf));
+    }
+    assert_eq!(pacing.beam, 5);
+    // Sustained: 5, then 3 (after a warm-up chunk and three slow ones at the new width), then greedy, and no lower.
+    let mut steps = Vec::new();
+    for _ in 0..40 {
+        if pacing.heard(20_000, 16_000) {
+            steps.push(pacing.beam);
+        }
+    }
+    assert_eq!(steps, vec![3, 1]);
+    // Fast again: it stays where it is for the rest of the recording.
+    for _ in 0..10 {
+        pacing.heard(20_000, 2_000);
+    }
+    assert_eq!(pacing.beam, 1);
+    // The end pass paces itself from beam 5, and keeps it while it reads faster than real time.
+    let mut pass = Pacing::pass();
+    assert_eq!(pass.tuning(), Tuning::FINAL);
+    for _ in 0..10 {
+        assert!(!pass.heard(30_000, 24_000));
+    }
+    assert_eq!(pass.beam, 5);
+}
+
+/// Live and pass answers as `live_and_pass`, and every window of the end pass (longer than a live chunk) waits while `hold`
+/// is on. `windows` counts the windows that the pass started.
+fn holding_pass(hold: &Arc<std::sync::atomic::AtomicBool>, windows: &Arc<AtomicUsize>) -> impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'static {
+    let (hold, windows) = (hold.clone(), windows.clone());
+    move |samples, language, voices| {
+        if samples.len() > 4500 * SAMPLE_RATE as usize / 1000 {
+            windows.fetch_add(1, Ordering::SeqCst);
+            let started = std::time::Instant::now();
+            while hold.load(Ordering::SeqCst) && started.elapsed() < crate::test_support::WAIT_BOUND {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        live_and_pass(samples, language, voices)
+    }
+}
+
+#[test]
+fn keeping_only_the_summary_during_the_end_pass_wins_and_nothing_comes_back() {
+    let (hold, windows) = (Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+    let f = fixture(holding_pass(&hold, &windows), null_files());
+    let store = with_audio(&f);
+    let id = meeting(&f.vault);
+    // The meeting channel speaks: the pass reads it last, after it opened the file for the last time.
+    let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
+    for k in 0..4u64 {
+        talk(&sink, Speaker::Others, k * 5500, 3.0, 2.5);
+    }
+    until(|| f.vault.read(&id).unwrap().segments.len() == 4);
+    sink.send(Signal::Ended { at_ms: 4 * 5500 }).unwrap();
+    until(|| windows.load(Ordering::SeqCst) == 1);
+    // The person keeps only the summary while the pass reads its last window.
+    f.vault.keep_only_summary(&id).unwrap();
+    assert_eq!(store.files(), 0, "the audio goes at once");
+    hold.store(false, Ordering::SeqCst);
+    wait_done(&f);
+    let doc = f.vault.read(&id).unwrap();
+    assert!(doc.summary_only && doc.segments.is_empty(), "{:?}", doc.segments);
+    assert!(!doc.improving && !doc.improve_failed);
+    assert!(!f.events.lock().unwrap().iter().any(|event| matches!(event, Event::Replaced { .. })), "the views never hear of lines that are gone");
+    assert_eq!(store.files(), 0);
+}
+
+#[test]
+fn an_end_pass_lets_its_helper_go_while_another_recording_runs_and_goes_on_after_it() {
+    let (hold, windows) = (Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+    let f = fixture(holding_pass(&hold, &windows), null_files());
+    with_audio(&f);
+    // The first meeting: 44 s of speech, two windows for the pass.
+    let first = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&first, Arc::default()).unwrap();
+    for k in 0..8u64 {
+        talk(&sink, Speaker::You, k * 5500, 3.0, 2.5);
+    }
+    until(|| f.vault.read(&first).unwrap().segments.len() == 8);
+    sink.send(Signal::Ended { at_ms: 8 * 5500 }).unwrap();
+    until(|| windows.load(Ordering::SeqCst) == 1);
+    // The next meeting starts while the pass reads its first window.
+    let second = meeting(&f.vault);
+    let next = (f.transcription.consumer())(&second, Arc::default()).unwrap();
+    hold.store(false, Ordering::SeqCst);
+    talk(&next, Speaker::You, 0, 3.0, 2.5);
+    until(|| f.vault.read(&second).unwrap().segments.len() == 1);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(windows.load(Ordering::SeqCst), 1, "the pass waits for the recording before its next window");
+    assert_eq!(f.transcriber.opened.lock().unwrap().len(), 2, "one helper per recording, none for the waiting pass");
+    next.send(Signal::Ended { at_ms: 5500 }).unwrap();
+    until(|| f.events.lock().unwrap().iter().filter(|event| matches!(event, Event::State { state: "done", .. })).count() == 2);
+    // The pass opened a helper again and read the rest.
+    assert!(f.transcriber.opened.lock().unwrap().len() >= 3);
+    assert!(windows.load(Ordering::SeqCst) >= 2);
+    let doc = f.vault.read(&first).unwrap();
+    assert!(!doc.improve_failed && doc.segments.iter().all(|s| s.text.starts_with("la frase final")), "{:?}", doc.segments);
+}
+
+#[test]
+fn end_passes_run_first_in_first_out_and_a_waiting_one_stops_when_its_meeting_goes() {
+    let turns = Arc::new(Turns::default());
+    let running = turns.line_up();
+    assert!(turns.first(&running));
+    // Three passes line up while one runs, in the order their recordings ended.
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let waiting: Vec<_> = (0..3)
+        .map(|n| {
+            let (turns, order, turn) = (turns.clone(), order.clone(), turns.line_up());
+            thread::spawn(move || {
+                // Each starts to wait in reverse order: the queue, not the timing, decides.
+                thread::sleep(Duration::from_millis(30 * (3 - n)));
+                assert!(turns.wait_first(&turn, || false));
+                order.lock().unwrap().push(n);
+                thread::sleep(Duration::from_millis(20));
+            })
+        })
+        .collect();
+    // A fourth one stops as soon as its meeting lets its transcript go, without waiting for the others.
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = {
+        let (turns, gone, turn) = (turns.clone(), gone.clone(), turns.line_up());
+        thread::spawn(move || turns.wait_first(&turn, || gone.load(Ordering::SeqCst)))
+    };
+    thread::sleep(Duration::from_millis(150));
+    gone.store(true, Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    assert!(!stopped.join().unwrap());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(order.lock().unwrap().is_empty(), "none ran while the first one held its turn");
+    drop(running);
+    for waiter in waiting {
+        waiter.join().unwrap();
+    }
+    assert_eq!(*order.lock().unwrap(), vec![0, 1, 2]);
+    assert!(turns.queue.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_end_pass_never_keeps_the_vault_from_locking_and_a_lock_stops_it_with_its_audio() {
+    let (hold, windows) = (Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+    let f = fixture(holding_pass(&hold, &windows), null_files());
+    let store = with_audio(&f);
+    let id = meeting(&f.vault);
+    let sink = four_turns(&f, &id);
+    assert!(f.vault.busy(), "the recording holds the vault open");
+    sink.send(Signal::Ended { at_ms: 4 * 5500 }).unwrap();
+    until(|| windows.load(Ordering::SeqCst) == 1);
+    // The pass reads: the vault may lock (screen locked, idle), as `Vault::tick` would.
+    assert!(!f.vault.busy(), "the pass holds no lock on the vault");
+    f.vault.lock_if_idle().unwrap();
+    hold.store(false, Ordering::SeqCst);
+    wait_done(&f);
+    assert_eq!(store.files(), 0, "the audio goes with the pass");
+    assert!(f.warnings.lock().unwrap().is_empty(), "a locked vault is no failure to tell");
+    assert!(!f.events.lock().unwrap().iter().any(|event| matches!(event, Event::Replaced { .. })));
+    // Open again: the meeting reads as its live text, whole.
+    f.vault.unlock(false).unwrap();
+    let doc = f.vault.read(&id).unwrap();
+    assert!(doc.improve_failed && !doc.improving && !doc.transcribing && doc.losses.is_empty());
+    assert!(doc.segments.len() == 4 && doc.segments.iter().all(|s| s.text == "una frase dicha en vivo por la persona"));
+}
+
+#[test]
+fn a_segment_is_silence_only_when_the_model_says_no_speech_and_is_unsure_of_its_words() {
+    use meetings_wire::no_speech;
+    // OpenAI's transcribe.py and whisper.cpp: no_speech_prob > 0.6 AND avg_logprob < -1.
+    assert!(no_speech(0.9, -1.5));
+    // Sure of its words: speech, however likely silence looked (a quiet "sí").
+    assert!(!no_speech(0.9, -0.4));
+    // Unsure of its words but not silence: speech (the fallback already tried hotter decodes).
+    assert!(!no_speech(0.3, -1.5));
+    // The bounds are strict, as in the references.
+    assert!(!no_speech(0.6, -1.5));
+    assert!(!no_speech(0.9, -1.0));
 }

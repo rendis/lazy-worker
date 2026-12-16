@@ -5,7 +5,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FloatingMode, FloatingSize, Level, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
+import type { FloatingSize, Level, LiveSegment, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
+import { SPEECH_MODELS, type SpeechEngine } from "./speech-model";
 import { sampleFormatted, sampleVoices, samplePartial, sampleSegments, sampleSummary } from "../bridge/meeting-sample";
 
 export type Handlers = {
@@ -44,8 +45,18 @@ export type Bridge = {
   setTitle(id: string, title: string): Promise<void>;
   editNotes(editing: boolean): Promise<void>;
   saveNotes(id: string, base: string, notes: string): Promise<void>;
+  /** The glass of the panel, in percent: the app keeps it for the next recording. */
   setOpacity(opacity: number): Promise<void>;
-  setWindow(change: { mode?: FloatingMode; size?: FloatingSize }): Promise<WindowState>;
+  /** A size, or the menu of the pill opening (the pill grows for it) and closing. */
+  setWindow(change: { size?: FloatingSize; menu?: boolean }): Promise<WindowState>;
+  /** Corrects the text while the meeting runs, or only when it ends. */
+  setLiveFormat(on: boolean): Promise<void>;
+  /** Changes the speech model of the recording that runs; the audio goes on while the other one loads. */
+  setSpeechModel(engine: SpeechEngine): Promise<void>;
+  /** The speech models that are on this device. */
+  speechModels(): Promise<SpeechEngine[]>;
+  /** "Yes" to the name that waits for a voice, or "No" (it is not proposed again). */
+  answerName(meeting: string, voice: string, name: string | null): Promise<LiveVoices>;
   /** Tells the app that the page has painted, so the window shows. */
   ready(): Promise<void>;
   /** Starts moving the window with the pointer. */
@@ -85,10 +96,20 @@ function nativeBridge(): Bridge {
     editNotes: editing => call("editFloatingNotes", { editing }),
     setOpacity: opacity => call("setFloatingOpacity", { opacity }),
     setWindow: change => call("setMeetingWindow", change),
+    setLiveFormat: on => call("setMeetingLiveFormat", { on }),
+    setSpeechModel: engine => call("setMeetingSpeechModel", { engine }),
+    speechModels: () => readySpeechModels(),
+    answerName: (meeting, voice, name) => name === null ? call("rejectMeetingName", { meeting, voice }) : call("nameMeetingSpeaker", { meeting, voice, name }),
     ready: () => call("windowReady"),
     drag: () => getCurrentWindow().startDragging(),
     resize: () => getCurrentWindow().startResizeDragging("SouthEast"),
   };
+}
+
+/** The speech models that are downloaded: the menu offers only these. */
+async function readySpeechModels(): Promise<SpeechEngine[]> {
+  const { models } = await call<{ models: { transcription: { status: string }; cohereNano: { status: string } } }>("getMeetingsState");
+  return [...(models.transcription.status === "ready" ? ["whisper" as const] : []), ...(models.cohereNano.status === "ready" ? ["cohereNano" as const] : [])];
 }
 
 /** What the preview needs from the page that hosts it. */
@@ -100,7 +121,7 @@ export type PreviewOptions = {
   readNotes?: (id: string) => Promise<string>;
   writeTitle?: (id: string, title: string) => Promise<void>;
   pause?: (paused: boolean) => Promise<void>;
-  /** The window state to start from (`?mode=` and `?size=` of the floating page). */
+  /** The window state to start from (`?size=` of the floating page). */
   window?: Partial<WindowState>;
   /** A text added to every sample line, for the leak check (`scripts/check-meeting-leak.mjs`) to look for. */
   marker?: string;
@@ -108,12 +129,19 @@ export type PreviewOptions = {
 
 /** Plays the sample meeting from the moment this was made, so the views show text arriving as it does in a call. */
 function previewBridge(options: PreviewOptions): Bridge {
-  const started = Date.now() - (options.demo ? 12000 : 0);
+  // `?at=24` starts the sample 24 s into the meeting.
+  const started = Date.now() - (Number(new URLSearchParams(location.search).get("at")) * 1000 || (options.demo ? 12000 : 0));
   // `?screen=denied|searching|off` plays the state of the screen watcher, `?summary=fail` a summary that fails, and `?warning=` a warning key.
   const query = new URLSearchParams(location.search);
   let sampleNotes: string | undefined;
-  let frame: WindowState = { look: "glass", size: "expanded", mode: "both", ...options.window };
-  let paused: number | null = null;
+  let frame: WindowState = { look: "glass", size: "expanded", opacity: 100, menu: false, ...options.window };
+  let liveFormat = query.has("fix");
+  const pass = query.get("pass");
+  // `?speech=chunks`: provisional text over whole chunks, replaced by their final lines (see `meeting-sample.ts`).
+  const chunked = query.get("speech") === "chunks";
+  let speech: SpeechEngine = "whisper";
+  // `?paused` starts the sample paused.
+  let paused: number | null = query.has("paused") ? Date.now() : null;
   let pausedBefore = 0;
   let ended = false;
   let outsidePaused = false;
@@ -146,9 +174,18 @@ function previewBridge(options: PreviewOptions): Bridge {
     const interrupted = query.has("interrupted");
     const partial = interrupted || query.has("partial");
     return ended ? null : {
-      id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle, title: ownTitle,
+      id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle, title: ownTitle, speechModel: SPEECH_MODELS[speech],
       transcriptionInterrupted: interrupted, partial, firstLossMs: partial ? 0 : null,
     };
+  };
+  // `?chips` plays the three states of a name: Carlos is named, Laura waits for a yes, and Pedro is still being identified.
+  const sampleNamed: Record<string, string> = query.has("chips") ? { v1: "Carlos Vega" } : {};
+  const rejected = new Set<string>();
+  const guess = (lines: LiveSegment[]): LiveSegment[] => query.has("chips") ? lines.map(line => line.speaker === "v3" ? { ...line, tentative: true } : line) : lines;
+  const voicesNow = (named: boolean): LiveVoices => {
+    const base = query.has("chips") ? { names: {}, proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" as const } }, known: [], merged: {} } : sampleVoices(named, true);
+    const proposals = Object.fromEntries(Object.entries(base.proposals).filter(([voice]) => !rejected.has(voice) && !sampleNamed[voice]));
+    return { ...base, names: { ...base.names, ...sampleNamed }, proposals };
   };
   const sent = new Set<number>();
   const sentFormatted = new Set<number>();
@@ -170,15 +207,17 @@ function previewBridge(options: PreviewOptions): Bridge {
       const current = await recording();
       const time = current?.seconds ?? 0;
       const resume = current?.sample?.resumeMs ?? 0;
-      const lines = current?.warning === "meetingIncomplete" ? [] : sampleSegments(time, options.marker).filter(line => line.startMs >= resume);
+      const lines = current?.warning === "meetingIncomplete" ? [] : guess(sampleSegments(time, options.marker, chunked).filter(line => line.startMs >= resume));
       lines.forEach(line => sent.add(line.id));
-      const formatted = sampleFormatted(time, options.marker).filter(line => lines.some(s => s.id === line.id));
+      const formatted = sampleFormatted(time, options.marker, chunked).filter(line => lines.some(s => s.id === line.id));
       formatted.forEach(line => sentFormatted.add(line.id));
       // The browser's main window can leave the call and return after confirming or merging voices.
-      const voices: LiveVoices = current?.sample?.voices ?? sampleVoices(!!options.demo || query.has("names"), true);
+      const voices: LiveVoices = current?.sample?.voices ?? voicesNow(!!options.demo || query.has("names"));
       const watching = !current?.sample || current.sample.screens || current.sample.names;
       return {
-        recording: current, window: frame, segments: lines, formatted, summary: current?.partial ? null : sampleSummary(time),
+        recording: current, window: frame, liveFormat, segments: lines, formatted, summary: current?.partial ? null : sampleSummary(time),
+        // `?pass=work|fix|queue|fail` shows a state of the summary work without an engine.
+        summaryStatus: pass ? { format: pass === "fix", running: pass === "work", final: false, queued: pass === "queue", failed: pass === "fail" ? "meetingsSummaryFailed" : null, formatFailed: null } : undefined,
         marks: [], marked: [...marked], notes: sampleNotes ?? (current && options.readNotes ? await options.readNotes(current.id).catch(() => "") : ""), voices,
         pictures: current?.sample?.screens !== false && time >= 14 ? (slideSent = true, [slide]) : [],
         screen: watching ? screen : { state: "off" },
@@ -187,6 +226,8 @@ function previewBridge(options: PreviewOptions): Bridge {
     recording,
     async subscribe(handlers) {
       sink = handlers;
+      // `?pass=work` also says where the pass is, so the share of the button can be seen.
+      if (pass === "work") handlers.summary({ kind: "stage", meeting, pass: "running", stage: "waiting", part: null, of: null });
       timers.push(globalThis.setInterval(async () => {
         const current = await recording();
         if (!current) return;
@@ -197,25 +238,25 @@ function previewBridge(options: PreviewOptions): Bridge {
           handlers.transcript({ kind: "state", meeting, state: next });
         }
         if (next === "unavailable") {
-          sampleSegments(time, options.marker).forEach(line => sent.add(line.id));
-          sampleFormatted(time, options.marker).forEach(line => sentFormatted.add(line.id));
+          sampleSegments(time, options.marker, chunked).forEach(line => sent.add(line.id));
+          sampleFormatted(time, options.marker, chunked).forEach(line => sentFormatted.add(line.id));
           return;
         }
         const resume = current.sample?.resumeMs ?? 0;
-        const valid = sampleSegments(time, options.marker).filter(line => line.startMs >= resume);
-        const fresh = valid.filter(line => !sent.has(line.id));
+        const valid = sampleSegments(time, options.marker, chunked).filter(line => line.startMs >= resume);
+        const fresh = guess(valid.filter(line => !sent.has(line.id)));
         if (fresh.length > 0 && !paused) {
           fresh.forEach(line => sent.add(line.id));
           handlers.transcript({ kind: "segments", meeting, segments: fresh });
         }
         // The formatting comes later, apart from the lines, and a view shows it in place.
-        const masks = sampleFormatted(time, options.marker).filter(line => valid.some(s => s.id === line.id) && !sentFormatted.has(line.id));
+        const masks = sampleFormatted(time, options.marker, chunked).filter(line => valid.some(s => s.id === line.id) && !sentFormatted.has(line.id));
         if (masks.length > 0 && !paused) {
           masks.forEach(line => sentFormatted.add(line.id));
           handlers.transcript({ kind: "formatted", meeting, lines: masks });
         }
         // The phrase that is being said shows as provisional text, and the final line takes its place.
-        const candidate = !paused ? samplePartial(time, options.marker) : null;
+        const candidate = !paused ? samplePartial(time, options.marker, chunked) : null;
         const partial = candidate && candidate.sinceMs >= resume ? candidate : null;
         const text = partial?.text ?? "";
         if (text !== partialText) {
@@ -282,10 +323,21 @@ function previewBridge(options: PreviewOptions): Bridge {
     },
     async editNotes() {},
     async saveNotes(_id, _base, value) { sampleNotes = value; },
-    async setOpacity(opacity) { document.documentElement.style.opacity = String(opacity / 100); },
+    async setOpacity(opacity) { frame = { ...frame, opacity }; },
     async setWindow(change) {
-      frame = { ...frame, ...change };
+      const { menu, ...shape } = change;
+      frame = { ...frame, ...shape, menu: menu ?? frame.menu };
       return frame;
+    },
+    async setLiveFormat(on) { liveFormat = on; },
+    async setSpeechModel(engine) { speech = engine; },
+    async speechModels() { return ["whisper", "cohereNano"]; },
+    async answerName(_meeting, voice, name) {
+      if (name !== null) sampleNamed[voice] = name;
+      else rejected.add(voice);
+      const voices = voicesNow(!!options.demo || query.has("names"));
+      sink?.voices?.({ kind: "voices", meeting, voices });
+      return voices;
     },
     async ready() {},
     async drag() {},

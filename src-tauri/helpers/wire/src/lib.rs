@@ -89,7 +89,7 @@ impl Language {
 pub enum Request {
     /// Writes down one chunk of 16 kHz mono audio (the samples follow the JSON). With `voices`, the helper also
     /// separates the speakers of the chunk.
-    Transcribe { language: Language, voices: bool, #[serde(default)] prompt: String },
+    Transcribe { language: Language, voices: bool, #[serde(default)] prompt: String, #[serde(default)] tuning: Tuning },
     /// A quick, provisional reading of the audio of a phrase that is still being said (a sliding window, the idea of
     /// whisper.cpp's `stream` example). The answer is `Heard` with the words and no voices. It never changes the language
     /// of the meeting, and the app never stores it.
@@ -100,6 +100,35 @@ pub enum Request {
     Enroll,
     /// The helper ends.
     Quit,
+}
+
+/// How Whisper decodes a chunk that is written down (`Request::Transcribe`; a provisional reading is always greedy with one
+/// decoder). Every value keeps the temperature fallback of the reference (`whisper/transcribe.py`, whisper.cpp
+/// `whisper-cli`): 0.0 then +0.2 up to 1.0 while the compression (whisper.cpp: entropy) passes 2.4 or the average log
+/// probability is under -1.0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tuning {
+    /// Beam search of this width. 0 or 1 is greedy decoding, with the five samples of the reference (`best_of` 5) when the
+    /// fallback raises the temperature.
+    pub beam: u8,
+}
+
+impl Tuning {
+    /// What the final text of a meeting uses: beam search of 5, the default of OpenAI's CLI, whisper.cpp's `whisper-cli`,
+    /// faster-whisper and WhisperX (Whisper paper, section 4.5: it loops less than greedy decoding).
+    pub const FINAL: Self = Self { beam: 5 };
+}
+
+/// The no-speech rule of the reference: a segment is silence only when the model says so (`no_speech_prob` over 0.6)
+/// AND it is not confident of its words (average log probability under -1.0). OpenAI `transcribe.py` and whisper.cpp
+/// (`is_no_speech`) apply both together; the Whisper paper (section 4.5) says the no-speech probability alone is not
+/// enough, and on its own it drops short, quiet replies ("sí", a name) that the model read with confidence.
+pub const NO_SPEECH_THRESHOLD: f32 = 0.6;
+pub const LOGPROB_THRESHOLD: f32 = -1.0;
+
+pub fn no_speech(no_speech_prob: f32, avg_logprob: f32) -> bool {
+    no_speech_prob > NO_SPEECH_THRESHOLD && avg_logprob < LOGPROB_THRESHOLD
 }
 
 /// One thing that was said, with times counted from the start of the chunk.
@@ -276,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_request_round_trips_with_its_audio() {
-        let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), voices: true, prompt: "Laura, Zoom".into() };
+        let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), voices: true, prompt: "Laura, Zoom".into(), tuning: Tuning { beam: 5 } };
         let bytes = encode_request(&request, &[0.0, 0.5, -1.0]).unwrap();
         assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.0, 0.5, -1.0]));
     }

@@ -6,7 +6,7 @@
 
 use super::helper_link::Link;
 use crate::platform::{
-    speakers::{Diarizing, SpeakerModels, Speakers, Turn},
+    speakers::{Diarizing, Match, SpeakerModels, Speakers, Turn},
     Code, UNSUPPORTED,
 };
 use meetings_wire::{
@@ -153,10 +153,13 @@ impl Diarizing for Session {
         }
     }
 
-    fn who(&mut self, spans: &[(u64, u64)]) -> Result<Vec<Option<u32>>, Code> {
+    fn who(&mut self, spans: &[(u64, u64)]) -> Result<Vec<Option<Match>>, Code> {
         let request = SpeakersRequest::Who { spans: spans.iter().map(|&(start, end)| [start, end]).collect() };
         match self.ask(&request, &[], WHO_WAIT)? {
-            SpeakersAnswer::Speakers { speakers } if speakers.len() == spans.len() => Ok(speakers),
+            SpeakersAnswer::Speakers { speakers, scores } if speakers.len() == spans.len() => {
+                // A helper that sends no scores (older) never says that a stretch sounds like nobody.
+                Ok(speakers.into_iter().enumerate().map(|(at, speaker)| speaker.map(|speaker| Match { speaker, score: scores.get(at).copied().flatten().unwrap_or(1.0) })).collect())
+            }
             _ => Err(FAILED),
         }
     }

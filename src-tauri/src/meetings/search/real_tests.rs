@@ -126,10 +126,10 @@ fn the_real_model_finds_a_meeting_by_what_it_says_and_not_by_its_words() {
         let id = vault.create_meeting(Meta { title: (*title).into(), started_at: 1_700_000_000 + at as u64 * 86_400, ..Meta::default() }).unwrap();
         for (line, text) in lines.iter().enumerate() {
             let segment = line as u64 + 1;
-            vault.append_segment(&id, &Segment { id: segment, start_ms: segment * 8000, end_ms: segment * 8000 + 6000, speaker: None, text: (*text).into() }).unwrap();
+            vault.append_segment(&id, &Segment { id: segment, start_ms: segment * 8000, end_ms: segment * 8000 + 6000, speaker: None, text: (*text).into(), tentative: false, model: None }).unwrap();
         }
         if let Some(summary) = summary {
-            vault.put_summary(&id, &json!({ "decisions": [{ "text": summary, "sources": [1] }] })).unwrap();
+            vault.put_summary(&id, vault.stand(&id), &json!({ "decisions": [{ "text": summary, "sources": [1] }] })).unwrap();
         }
     }
     let search = Search::manual(vault.clone(), platform::system().language_model, store);

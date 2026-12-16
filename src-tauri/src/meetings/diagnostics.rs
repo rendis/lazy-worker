@@ -1,6 +1,6 @@
 //! Numbers to tune Meetings with, kept only by a copy that is not a release (a local build or Lazy Worker Dev):
 //! `meetings-diagnostics.log` in the app's folder, 0600. A line holds a time, a kind and numbers: how much each voice
-//! sounds like the person's print, how long a chunk waited and how long the model took. Never a word, a name, a
+//! sounds like the person's print, how long a chunk waited and how long the model took, and why a shared screen was kept or dropped (status words, counts, reason codes). Never a word, a name, a
 //! sound or an embedding of a meeting, and a release writes nothing at all.
 
 use std::{

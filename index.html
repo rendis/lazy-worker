@@ -321,9 +321,9 @@
 
             <div id="proxy-client">
               <h2 data-text="sectionApplications">Applications</h2>
-              <p class="setting-note" data-text="aiAppsHint">Choose a connection for each app before opening it.</p>
+              <p class="setting-note" data-text="aiAppsHint">Choose each app's connection before opening it.</p>
               <div class="proxy-apps" id="proxy-apps">
-                <!-- One row for each app, built by createClientRow in src/ai/proxy-client.ts. -->
+                <!-- One card for each provider, with a row for each app, built in src/ai/proxy-client.ts. -->
               </div>
               <span data-ui="actionButton" data-ui-tone="secondary" class="proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
                 aria-controls="proxy-modal" disabled data-ui-icon="plus" data-ui-words="proxyAddCommand"></span>
@@ -822,6 +822,12 @@
       <template data-ui="window" id="meetings-voices-window" class="meetings-voices-window" data-ui-icon="users" data-ui-title="meetingsKnownVoices">
         <div class="known-voices" id="meetings-voices-list"></div>
         <p class="setting-note" data-text="knownNote"></p>
+      </template>
+      <template data-ui="window" id="meetings-organize-window" class="meetings-organize-window" data-ui-icon="tags" data-ui-title="orgManage">
+        <div class="org-manage" id="meetings-organize-body"></div>
+      </template>
+      <template data-ui="window" id="meetings-reorganize-window" class="meetings-reorganize-window" data-ui-icon="wand-sparkles" data-ui-title="orgReorgTitle">
+        <div class="org-reorg" id="meetings-reorganize-body"></div>
       </template>
       <template data-ui="window" id="meetings-myvoice-window" class="meetings-myvoice-window" data-ui-icon="mic" data-ui-title="meetingsVoiceTitle">
         <p class="setting-note" id="meetings-myvoice-intro"></p>

@@ -47,6 +47,8 @@ pub struct Docs {
     extra: bool,
     /// When this was read, which is when the meeting last changed. A meeting that still grows is not indexed yet.
     pub built: Instant,
+    /// Where the transcript stood when this was read (`Vault::stand`): vectors made from it are refused once it moved.
+    pub epoch: u64,
 }
 
 impl Docs {
@@ -69,7 +71,7 @@ impl Docs {
         let extra = stored.len() != passages.len() || stored.iter().any(|vector| !digests.contains(&vector.digest));
         let by_digest: HashMap<[u8; 16], Vector> = stored.into_iter().map(|vector| (vector.digest, vector)).collect();
         let vectors = digests.iter().map(|digest| by_digest.get(digest).cloned()).collect();
-        Self { meeting, item, passages, digests, prompts, terms, lens, vectors, extra, built: Instant::now() }
+        Self { meeting, item, passages, digests, prompts, terms, lens, vectors, extra, built: Instant::now(), epoch: 0 }
     }
 
     /// The passages that have no vector yet.
@@ -224,7 +226,7 @@ mod tests {
     use crate::meetings::search::text::Kind;
 
     fn item(id: &str) -> Item {
-        Item { id: id.into(), title: id.into(), started_at: 0, seconds: 0, app: None, folder: None, tags: vec![], people: vec![], favorite: false, cover: None, waiting: false, unnamed: 0, suggested_title: None, title_auto: false, tasks: Vec::new() }
+        Item { id: id.into(), title: id.into(), started_at: 0, seconds: 0, app: None, folder: None, tags: vec![], people: vec![], favorite: false, cover: None, waiting: false, unnamed: 0, suggested_title: None, title_auto: false, kind: None, series: None, suggested: None, organized: None, tasks: Vec::new() }
     }
 
     fn docs(meeting: u64, title: &str, summary: &str, segments: &[(u64, &str)]) -> Arc<Docs> {

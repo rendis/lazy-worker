@@ -4,7 +4,7 @@
 //! frames of `meetings-wire`. No socket, no file name, no audio on the disk.
 
 use crate::platform::{
-    transcriber::{Heard, Language, Listening, ModelFiles, SpeechFiles, Transcriber, Voice},
+    transcriber::{Heard, Language, Listening, ModelFiles, SpeechFiles, Transcriber, Tuning, Voice},
     Code, UNSUPPORTED,
 };
 use super::helper_link::Link;
@@ -89,7 +89,7 @@ impl Transcriber for Helper {
             LOAD_FAILED
         })?;
         match link.first(LOAD_WAIT) {
-            Some(Answer::Ready { sandboxed: true }) => Ok(Box::new(Session { link })),
+            Some(Answer::Ready { sandboxed: true }) => Ok(Box::new(Session { link, tuning: Tuning::FINAL })),
             Some(Answer::Ready { sandboxed: false }) => {
                 link.stop(quit());
                 Err(UNSAFE)
@@ -111,6 +111,7 @@ fn dup_above(fd: RawFd) -> std::io::Result<OwnedFd> {
 
 struct Session {
     link: Link<Answer>,
+    tuning: Tuning,
 }
 
 /// The frame that asks the helper to end.
@@ -125,12 +126,16 @@ fn quit() -> Vec<u8> {
 impl Listening for Session {
     fn hear(&mut self, samples: &[f32], language: Language, voices: bool, prompt: &str) -> Result<Heard, Code> {
         // A helper that does not answer in time is killed by the link, and the caller opens a new session.
-        self.ask_heard(&Request::Transcribe { language, voices, prompt: prompt.to_owned() }, samples, HEAR_WAIT)
+        self.ask_heard(&Request::Transcribe { language, voices, prompt: prompt.to_owned(), tuning: self.tuning }, samples, HEAR_WAIT)
     }
 
     fn hear_now(&mut self, samples: &[f32], language: Language, prompt: &str) -> Result<String, Code> {
         let heard = self.ask_heard(&Request::Provisional { language, prompt: prompt.to_owned() }, samples, HEAR_WAIT)?;
         Ok(heard.phrases.iter().map(|phrase| phrase.text.as_str()).collect::<Vec<_>>().join(" "))
+    }
+
+    fn tune(&mut self, tuning: Tuning) {
+        self.tuning = tuning;
     }
 
     fn enroll(&mut self, samples: &[f32]) -> Result<Voice, Code> {

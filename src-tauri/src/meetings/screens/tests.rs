@@ -237,7 +237,7 @@ fn the_names_read_on_the_window_are_votes_and_the_frames_are_not_kept() {
     let reading = || Look { frame: 0, layout: Layout::Zoom, width: 4, height: 2, faces: Vec::new(), tiles: Vec::new(), texts: vec![text("Laura Méndez", 0.36, 0.31)], highlight: Some(tile) };
     let f = fixture(false, true, vec![Message::Event(ScreenEvent::Window(Layout::Zoom)), Message::Look(reading()), Message::Look(reading()), Message::Look(reading())]);
     // The transcript says that v1 talks all the while.
-    f.naming.heard(&transcribe::Event::Segments { meeting: f.meeting.clone(), segments: vec![Segment { id: 1, start_ms: 0, end_ms: 600_000, speaker: Some("v1".into()), text: "hola".into() }] });
+    f.naming.heard(&transcribe::Event::Segments { meeting: f.meeting.clone(), segments: vec![Segment { id: 1, start_ms: 0, end_ms: 600_000, speaker: Some("v1".into()), text: "hola".into(), tentative: false, model: None }] });
     wait_for("the proposal", || f.vault.voices(&f.meeting).map(|voices| voices.proposals.contains_key("v1")).unwrap_or(false));
     let proposal = f.vault.voices(&f.meeting).unwrap().proposals["v1"].clone();
     assert_eq!((proposal.name.as_str(), proposal.votes), ("Laura Méndez", 3));

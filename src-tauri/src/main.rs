@@ -298,6 +298,8 @@ fn main() {
             preferences::prepare(&directory)?;
             // A copy that is not a release keeps the numbers of Meetings to tune it (never content).
             meetings::diagnostics::start(&directory);
+            // And keeps the audio of a recording for the speech benchmark only when asked (`LW_KEEP_SPEECH_AUDIO`).
+            meetings::transcribe::keep::start(&directory);
             let path = directory.join("preferences.json");
             let first_run = !path.exists();
             // A new installation reads nothing of the Keychain until the setup guide says why (`keychain_gate`).
@@ -347,6 +349,8 @@ fn main() {
                 ),
             };
             tools.meetings.prepare_required(&tools.activity.preferences().meetings);
+            // The audio of a recording waits there, sealed with a key in memory, until its meeting is processed.
+            tools.meetings.keep_audio_in(directory.join("meeting-audio"));
             // After an update, the tools that were on return. Their clients are still open.
             #[cfg_attr(not(unix), allow(unused_variables))]
             let mut through_devices = Vec::new();
@@ -392,6 +396,17 @@ fn main() {
                 tools.meetings.transcription().set_settings(read.clone());
                 tools.meetings.screens().set_settings(read.clone());
                 tools.meetings.summaries().set_settings(read);
+                // The names of folders and the dates in titles that the app writes by itself use the language of the app.
+                let speaking = Arc::downgrade(&controller);
+                tools.meetings.summaries().organizer().set_language(Arc::new(move || {
+                    let language = speaking.upgrade().and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().language));
+                    match language {
+                        Some(preferences::Language::Es) => meetings::export::Language::Es,
+                        Some(preferences::Language::En) => meetings::export::Language::En,
+                        _ if matches!(preferences::system_language(), preferences::Language::Es) => meetings::export::Language::Es,
+                        _ => meetings::export::Language::En,
+                    }
+                }));
                 tools.meetings.engines().set_source(meetings::engine::Source::reading(&controller));
                 // The system prompt of the vault says what the app wants in the language the app speaks now. The vault
                 // opens with no lock of the app held, so this reads the preferences safely.
@@ -659,6 +674,7 @@ fn main() {
                 tools.proxy.status();
                 tools.reconcile_lid();
                 let vault = tools.meetings.vault();
+                let summaries = tools.meetings.summaries();
                 let settings = tools.activity.preferences().meetings;
                 drop(tools);
                 // The vault locks when the screen locks, or after the idle time that the person chose.
@@ -668,7 +684,11 @@ fn main() {
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
                     // On a thread of its own: a rewrite copies the whole file and must not stall the tray.
                     let vault = vault.clone();
-                    thread::spawn(move || vault.maintain(settings.keep_transcripts, now));
+                    thread::spawn(move || {
+                        vault.maintain(settings.keep_transcripts, now);
+                        // What a process that stopped left undone after a recording: its final summary and formatting.
+                        summaries.resume();
+                    });
                 }
                 #[cfg(target_os = "macos")]
                 {

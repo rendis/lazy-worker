@@ -267,20 +267,26 @@ func run() async -> Int32 {
             // A stretch the stream does not hold yet, or no refresh yet: no speaker.
             let asked = raw.enumerated().filter { !voices.isEmpty && Double($0.element[0]) / 1000 < heard }
             var speakers = [Any](repeating: NSNull(), count: raw.count)
+            var scores = [Any](repeating: NSNull(), count: raw.count)
             if !asked.isEmpty {
                 do {
                     let spans = asked.map { (Double($0.element[0]) / 1000)..<min(heard, Double($0.element[1]) / 1000) }
                     let embeddings = try await manager.embedSpans(audioSource: stream, spans: spans)
                     for ((index, _), embedding) in zip(asked, embeddings) {
-                        if let best = voices.max(by: { cosine($0.1, embedding) < cosine($1.1, embedding) }) {
+                        // The app decides what a score is worth (a stretch that sounds like nobody is a new voice).
+                        // A score that is not a number (a broken embedding) names nobody and never wins over a voice
+                        // that has one: JSON cannot carry it, and the serializer would abort the helper on it.
+                        let scored = voices.map { ($0.0, cosine($0.1, embedding)) }.filter { $0.1.isFinite }
+                        if let best = scored.max(by: { $0.1 < $1.1 }) {
                             speakers[index] = best.0
+                            scores[index] = best.1
                         }
                     }
                 } catch {
                     // A stretch too short to measure: no speaker, and the app keeps who spoke last.
                 }
             }
-            guard answer(["answer": "speakers", "speakers": speakers]) else { return 1 }
+            guard answer(["answer": "speakers", "speakers": speakers, "scores": scores]) else { return 1 }
         case "quit":
             return 0
         default:

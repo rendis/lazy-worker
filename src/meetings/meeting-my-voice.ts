@@ -25,7 +25,11 @@ type Host = {
   language(): "es" | "en";
   /** Opens the vault, explaining first what the system asks. False when the person declines. */
   openVault(from: HTMLElement): Promise<boolean>;
+  /** The name that copies and exports give the person ("Your name in shared summaries"), and how it is kept. */
+  owner: { value(): string | null; save(name: string | null): void };
 };
+/** The longest name that the settings keep for the person. */
+const OWNER_MAX = 60;
 
 /** How often the window asks the app how the reading goes. It is also how the app knows the window is still there. */
 const WATCH_EVERY = 150;
@@ -75,7 +79,21 @@ export function mountMyVoice(host: Host) {
     confirm.set(true);
     no.focus({ preventScroll: true });
   });
-  const root = h("div", { class: "meetings-my-voice" }, row, confirm.root);
+
+  // The name that shared summaries (copies, exports) give the person where the summary says them. In the app they see "Tú".
+  const ownerInput = h("input", {
+    type: "text", class: "meetings-glossary-input meetings-owner-input", maxlength: String(OWNER_MAX), spellcheck: "false", autocomplete: "off",
+    "aria-labelledby": "meetings-owner-label",
+  });
+  const ownerLabel = bind(h("span", { id: "meetings-owner-label" }), "meetingsOwnerName");
+  const ownerNote = h("span", { class: "setting-note" });
+  const ownerRow = settingRow({ icon: "pencil", class: "meetings-row", label: ownerLabel, note: ownerNote, control: ownerInput });
+  ownerInput.addEventListener("change", () => {
+    const name = ownerInput.value.trim().slice(0, OWNER_MAX);
+    ownerInput.value = name;
+    host.owner.save(name === "" ? null : name);
+  });
+  const root = h("div", { class: "meetings-my-voice" }, row, confirm.root, ownerRow);
 
   const words = () => {
     setText(question, t("meetingsMyVoiceDeleteAsk"));
@@ -83,6 +101,8 @@ export function mountMyVoice(host: Host) {
     setText(noteText, t(enrolled ? "meetingsMyVoiceDone" : "meetingsMyVoiceNote"));
     setText(record.querySelector("span")!, t(enrolled ? "meetingsMyVoiceAgain" : "meetingsMyVoiceRecord"));
     removeControl.setLabel(t("meetingsMyVoiceDelete"));
+    setText(ownerNote, t("meetingsOwnerNameNote"));
+    ownerInput.placeholder = t("meetingsOwnerNamePlaceholder");
   };
 
   // --- The window ----------------------------------------------------------------------------------------------------
@@ -424,6 +444,8 @@ export function mountMyVoice(host: Host) {
     const on = host.enabled();
     record.disabled = !on;
     remove.disabled = !on || !enrolled;
+    ownerInput.disabled = !on;
+    if (document.activeElement !== ownerInput) ownerInput.value = host.owner.value() ?? "";
     if (!enrolled) confirm.set(false);
     words();
     if (isOpen()) show();

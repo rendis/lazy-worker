@@ -346,13 +346,31 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let engine = saved.remove("meetingTranscriptionEngine").and_then(|value| serde_json::from_value(value).ok());
     // The same for what to do when a plan has little left.
     let limit = saved.remove("meetingPlanLimit").and_then(|value| serde_json::from_value(value).ok());
+    // And the name that the person gave for their own voice.
+    let owner = saved.remove("meetingOwnerName").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
+    // And whether the text is corrected while the meeting runs.
+    let live_format = saved.remove("meetingLiveFormat").and_then(|value| serde_json::from_value::<bool>(value).ok());
+    // And whether the library organizes itself after a meeting.
+    let auto_organize = saved.remove("meetingAutoOrganize").and_then(|value| serde_json::from_value::<bool>(value).ok());
     let mut preferences = read_parts(saved)?;
+    if let Some(on) = live_format {
+        preferences.meetings.live_format = on;
+    }
+    if let Some(on) = auto_organize {
+        preferences.meetings.auto_organize = on;
+    }
     if let Some(engine) = engine {
         preferences.meetings.transcription_engine = engine;
     }
     if let Some(limit) = limit {
         preferences.meetings.plan_limit = limit;
     }
+    if let Some(owner) = owner {
+        preferences.meetings.owner_name = owner;
+    }
+    // A hand edit or a later build may have written a name that this one refuses to save: read it as this build keeps it,
+    // so it never blocks every save of the Meetings settings.
+    preferences.meetings.owner_name = preferences.meetings.owner_name.take().and_then(crate::meetings::settings::clean_owner_name);
     Ok(preferences)
 }
 
@@ -393,6 +411,12 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingTranscriptionEngine"] = engine;
     let limit = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("planLimit")).ok_or("saveFailed")?;
     saved["meetingPlanLimit"] = limit;
+    let owner = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownerName")).ok_or("saveFailed")?;
+    saved["meetingOwnerName"] = owner;
+    let live_format = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("liveFormat")).ok_or("saveFailed")?;
+    saved["meetingLiveFormat"] = live_format;
+    let auto_organize = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("autoOrganize")).ok_or("saveFailed")?;
+    saved["meetingAutoOrganize"] = auto_organize;
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {
@@ -550,6 +574,64 @@ mod tests {
         assert!(disk["meetings"].get("planLimit").is_none(), "the Meetings part holds only what the last stable release reads");
         assert_eq!(disk["meetingPlanLimit"], serde_json::json!({"action": "stop", "percent": 35}));
         assert_eq!(load(&path).unwrap().meetings.plan_limit, chosen.meetings.plan_limit);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_owner_name_is_kept_at_the_root_where_the_previous_reader_ignores_it() {
+        let directory = crate::remote::testing::scratch("preferences-owner-name");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert_eq!(chosen.meetings.owner_name, None);
+        chosen.meetings.owner_name = Some("Reynaldo".into());
+        assert_eq!(chosen.meetings.validate(), Ok(()));
+        save(&path, &chosen).unwrap();
+        let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("ownerName").is_none(), "the Meetings part holds only what the last stable release reads");
+        assert_eq!(disk["meetingOwnerName"], "Reynaldo");
+        assert_eq!(load(&path).unwrap().meetings.owner_name.as_deref(), Some("Reynaldo"));
+        chosen.meetings.owner_name = Some("x".repeat(61));
+        assert!(chosen.meetings.validate().is_err());
+        // A name that this build would refuse to save reads back as one it accepts.
+        disk["meetingOwnerName"] = serde_json::json!(format!("  Rey\nnaldo{}  ", "x".repeat(80)));
+        fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+        let read = load(&path).unwrap();
+        assert_eq!(read.meetings.validate(), Ok(()));
+        let name = read.meetings.owner_name.unwrap();
+        assert!(name.starts_with("Reynaldo") && name.chars().count() == 60, "{name}");
+        disk["meetingOwnerName"] = serde_json::json!(" \t ");
+        fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+        assert_eq!(load(&path).unwrap().meetings.owner_name, None);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn live_formatting_is_off_by_default_and_kept_at_the_root_where_the_previous_reader_ignores_it() {
+        let directory = crate::remote::testing::scratch("preferences-live-format");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert!(!chosen.meetings.live_format);
+        chosen.meetings.live_format = true;
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("liveFormat").is_none(), "the Meetings part holds only what the last stable release reads");
+        assert_eq!(disk["meetingLiveFormat"], true);
+        assert!(load(&path).unwrap().meetings.live_format);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn organizing_by_itself_is_on_by_default_and_kept_at_the_root_where_the_previous_reader_ignores_it() {
+        let directory = crate::remote::testing::scratch("preferences-auto-organize");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert!(chosen.meetings.auto_organize);
+        chosen.meetings.auto_organize = false;
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("autoOrganize").is_none(), "the Meetings part holds only what the last stable release reads");
+        assert_eq!(disk["meetingAutoOrganize"], false);
+        assert!(!load(&path).unwrap().meetings.auto_organize);
         fs::remove_dir_all(directory).unwrap();
     }
 

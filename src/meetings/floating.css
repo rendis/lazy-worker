@@ -1,318 +1,367 @@
-/* The floating window of a recording (src/floating.ts). It floats over a call, so it is clear: the material of the
+/* The floating panel of a recording (src/meetings/floating.ts). It floats over a call, so it is clear: the material of the
    system (Liquid Glass on macOS 26, the blurred material before) is drawn by the app behind this transparent page, and
-   `data-look` says which one it got. Only editing notes requests keyboard focus. */
+   `data-look` says which one it got. The tint over it follows the slider of the menu (`--float-glass`).
+   Three sizes share one bar: `data-size` is minimal (the pill), compact (standard) and expanded. */
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color-scheme: light;
   --easing: cubic-bezier(.22, .7, .36, 1);
   --motion-fast: .16s;
   --motion-fade-in: .18s;
+  --motion-move: .22s;
   --radius: 16px;
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 8px;
   --float-line: var(--hairline);
   --text-s: 13px;
+  --float-rec: #ff5a5f;
+  --float-amber: #e0a100;
+  --float-stop: #a32830;
+  /* The library pieces of the menu (segments, switch, popover) read these from the app's base. */
+  --selection-duration: var(--motion-move);
+  --selection-easing: var(--easing);
+  --shadow-pop: 0 10px 30px var(--shadow);
+  --focus: var(--choice);
+  --focus-ring: 1.5px solid var(--focus);
+  --theme-motion: 0s;
+  --theme-ink-motion: 0s;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --float-stop: #ff8a8f;
+  --float-amber: #e9b45a;
 }
 
 html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
 body { color: var(--text); font-size: 14px; line-height: 1.4; -webkit-font-smoothing: antialiased; cursor: default; }
-/* Outside the notes editor, prevent selection: the system's copy would put the rich text of the meeting on the
-   pasteboard (p7). The window has no copy action and no context menu. */
+/* The window has no copy action and no context menu: the system's copy would put the text of the meeting on the pasteboard. */
 .float, .float * { -webkit-user-select: none; user-select: none; }
 button { font: inherit; color: inherit; }
 
 .float {
   position: fixed;
   inset: 0;
+  isolation: isolate;
   display: grid;
-  grid-template-rows: 58px auto auto minmax(0, 1fr);
+  grid-template-rows: 50px auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
-  padding: 0 18px;
   border-radius: var(--radius);
-  background: var(--panel);
   box-shadow: inset 0 1px 0 var(--float-glint), inset 0 0 0 1px var(--float-line);
 }
-
+/* The tint is its own layer, so the slider changes the glass and never the words. */
+.float::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--panel);
+  opacity: var(--float-glass, 1);
+  pointer-events: none;
+}
 /* The native window supplies the blur. Keep the page ink on a steadier tint than the controls. */
-.float:is([data-look="glass"], [data-look="blur"]) {
+.float:is([data-look="glass"], [data-look="blur"])::before {
   background: linear-gradient(180deg, var(--float-bar-tint), var(--float-page-tint) 98px);
 }
 @media (prefers-reduced-transparency: reduce) {
-  .float:is([data-look="glass"], [data-look="blur"]) { background: var(--panel); }
+  .float:is([data-look="glass"], [data-look="blur"])::before { background: var(--panel); opacity: 1; }
 }
+.float[data-size="minimal"] { grid-template-rows: 46px; }
+
+/* --- The bar: the same in the three sizes ------------------------------------------------------------------------- */
+.float-bar {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--float-line);
+  transition: padding var(--motion-move) var(--easing), border-color var(--motion-fast) ease, opacity var(--motion-fade-in) var(--easing);
+}
+.float[data-size="expanded"] .float-bar { padding-inline: 18px 14px; }
+.float[data-size="minimal"] .float-bar { padding: 0 6px 0 11px; gap: 4px; border-bottom-color: transparent; }
+.float-rec { display: inline-flex; align-items: center; gap: 7px; flex: none; font-variant-numeric: tabular-nums; font-weight: 650; }
+.float-time { min-width: 5.4ch; font-weight: 450; color: var(--secondary); transition: opacity var(--motion-fast) ease; }
+.float-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--float-rec); animation: float-pulse 2.4s ease-in-out infinite; transition: background-color var(--motion-fast) ease; }
+@keyframes float-pulse { 50% { opacity: .45; } }
+/* Paused: an amber dot that holds still and the timer dimmed. After the end the dot is quiet. */
+.float[data-paused="true"] .float-dot { background: var(--float-amber); animation: none; }
+.float[data-paused="true"] .float-time { opacity: .6; }
+.float[data-ended="true"] .float-dot { background: var(--secondary); animation: none; }
+.float-record-word { font-size: 12px; font-weight: 600; color: var(--pending-color); white-space: nowrap; }
+:root[data-theme="dark"] .float-record-word { color: var(--float-amber); }
+.float-record-word:empty { display: none; }
+.float[data-size="minimal"] .float-record-word { display: none; }
+/* In the standard size the indicator and the word of a pause would crowd the bar: the pause shows by the dot and the dimmed time. */
+.float[data-size="compact"]:not([data-indicator=""]) .float-record-word { display: none; }
 .float-demo {
   padding: 2px 7px; border-radius: 6px; color: var(--pending-color); background: var(--pending-panel);
   font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
 }
-
-/* --- The bar ------------------------------------------------------------------------------------------------------ */
-.float-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0; border-bottom: 1px solid var(--float-line); }
-.float-rec { display: inline-flex; align-items: center; gap: 8px; flex: none; font-weight: 650; font-variant-numeric: tabular-nums; }
-.float-time { min-width: 7ch; font-weight: 450; color: var(--secondary); }
-.float-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff5a5f; animation: float-pulse 2.4s ease-in-out infinite; }
-.float[data-paused="true"] .float-dot, .float[data-ended="true"] .float-dot { background: var(--secondary); animation: none; }
-@keyframes float-pulse { 50% { opacity: .45; } }
-/* Paused: an amber dot that holds still, the timer dimmed, and the word beside it. */
-.float[data-paused="true"]:not([data-ended="true"]) .float-dot { background: #e0a100; }
-.float[data-paused="true"]:not([data-ended="true"]) .float-time { opacity: .6; }
-/* After the end the window fades out during the last second of its stay (it closes at 3 s). */
+.float[data-demo] .float-dot, .float[data-demo][data-size="minimal"] .float-demo { display: none; }
+.float[data-demo][data-size="minimal"] .float-dot { display: inline-block; }
+/* After the end of the recording the window fades out during the last second of its stay (it closes at 3 s). */
 .float[data-leaving] { animation: float-leave 700ms ease-in 2200ms forwards; }
 @keyframes float-leave { to { opacity: 0; } }
 
-.float-views { display: flex; align-items: center; gap: 5px; border-bottom: 1px solid var(--float-line); }
-.float-tabs { display: flex; margin-right: auto; gap: clamp(10px, 3vw, 20px); align-items: stretch; }
-.float-views .float-button[aria-pressed="true"] { background: var(--float-line); color: var(--text); }
-.float-views .float-button[data-tip]::after { left: auto; right: 0; transform: none; }
-.float-views .float-button[hidden] { display: none; }
-.float-tabs button {
-  display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 550;
-  padding: 10px 0 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--secondary);
-  cursor: pointer; transition: color var(--motion-fast), border-color var(--motion-fast); font-size: 13px;
+/* The one indicator: it opens and closes by its width, so the bar never jumps. */
+.float-indicator-box { display: grid; grid-template-columns: 0fr; min-width: 0; transition: grid-template-columns var(--motion-move) var(--easing); }
+.float-indicator-box[data-shown="true"] { grid-template-columns: 1fr; }
+.float-indicator {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 24px; min-width: 0; max-width: 150px; padding: 0 9px 0 7px;
+  overflow: visible; border: 0; border-radius: 12px; background: var(--glass-strong); color: var(--secondary); font-size: 12px; font-weight: 620;
+  cursor: default; white-space: nowrap; opacity: 0; transform: scale(.92); transform-origin: left center;
+  transition: opacity var(--motion-fade-in) var(--easing), transform var(--motion-fade-in) var(--easing), background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
-.float-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
-.float-tabs button:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 0; }
-.float-actions { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.float-indicator[data-shown="true"] { opacity: 1; transform: none; }
+.float-indicator > span:last-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.float-indicator-icons { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; }
+.float-indicator-icons > * { grid-area: 1 / 1; opacity: 0; transition: opacity var(--motion-fast) ease; }
+.float-indicator[data-kind="working"] .float-indicator-icons > .float-ring, .float-indicator[data-kind="fixing"] .float-indicator-icons > .float-ring,
+.float-indicator[data-kind="failed"] .float-indicator-icons > svg:nth-child(2), .float-indicator[data-kind="queued"] .float-indicator-icons > svg:nth-child(3) { opacity: 1; }
+.float-indicator-icons svg { width: 14px; height: 14px; }
+.float-indicator[data-kind="working"], .float-indicator[data-kind="fixing"] { color: var(--accent-em); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.float-indicator[data-kind="fixing"] .float-ring { animation: float-spin .9s linear infinite, float-pulse 1.3s ease-in-out infinite; }
+.float-indicator[data-kind="failed"] { color: var(--warning); background: var(--warning-panel); }
+.float-indicator[data-press] { cursor: pointer; }
+.float-indicator:focus-visible, .float-sum:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 1px; }
+.float[data-size="minimal"] .float-indicator { width: 24px; padding: 0; justify-content: center; max-width: 24px; }
+.float[data-size="minimal"] .float-indicator > span:last-child { display: none; }
+.float-ring {
+  width: 13px; height: 13px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor; animation: float-spin .9s linear infinite;
+}
+@keyframes float-spin { to { transform: rotate(360deg); } }
 
+.float-actions { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.float[data-size="minimal"] .float-actions { gap: 0; }
 .float-button {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-  opacity: .82;
+  position: relative; display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; cursor: pointer; opacity: .85;
   transition: background var(--motion-fast) var(--easing), opacity var(--motion-fast) var(--easing), color var(--motion-fast) var(--easing);
 }
+.float[data-size="minimal"] .float-actions .float-button { width: 24px; height: 26px; }
 .float-button svg { width: 16px; height: 16px; }
-.float-button-with-word { width: auto; grid-auto-flow: column; gap: 6px; padding: 0 9px; font: inherit; font-size: var(--text-s); font-weight: 600; color: inherit; }
-.float-actions > .float-button-with-word:not(.float-stop) {
-  opacity: 1; background: var(--glass-strong); box-shadow: inset 0 1px 0 var(--float-glint), inset 0 0 0 1px var(--float-line);
-}
-.float-actions .float-button-with-word + .float-button { margin-inline-start: 5px; }
 .float-button:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 1px; }
 .float-button:hover:enabled { opacity: 1; background: var(--float-line); }
 .float-button:disabled { opacity: .35; cursor: default; }
+.float-more[aria-expanded="true"] { opacity: 1; background: var(--float-line); }
 /* Stop is the one red action, as the Stop of the panel. */
-.float-stop, .float-stop:hover:enabled { opacity: 1; color: #a32830; background: rgba(229, 72, 77, .12); }
-.float-stop:hover:enabled { background: rgba(229, 72, 77, .20); }
-:root[data-theme="dark"] .float-stop { color: #ff8a8f; }
+.float-stop, .float-stop:hover:enabled { opacity: 1; color: var(--float-stop); background: rgba(229, 72, 77, .12); }
+.float-stop:hover:enabled { background: rgba(229, 72, 77, .2); }
 .float-stop svg { fill: currentColor; width: 12px; height: 12px; }
-.float-button[aria-pressed="true"] { opacity: 1; background: var(--choice); color: var(--choice-ink); }
-/* Both glyphs share their cell so the control never jumps when its meaning changes. */
-.float-pause svg, .float-button[data-next] svg {
-  grid-area: 1 / 1;
-  transition: transform var(--motion-fade-in) var(--easing), opacity var(--motion-fast) ease;
-}
-.float-pause[data-paused="true"] svg:first-child, .float-pause:not([data-paused="true"]) svg:nth-child(2),
-.float-button[data-next="expanded"] svg:first-child, .float-button[data-next="compact"] svg:nth-child(2) {
-  transform: scale(.74); opacity: 0;
-}
-.float-pause .float-button-word { text-align: center; min-width: 7.2ch; }
-.float-time, .float-dot { transition: opacity var(--motion-fast) ease, background-color var(--motion-fast) ease; }
-.float:not([data-size="compact"]) .float-minimize { display: none; }
-.float-bar, .float-views, .float-notes { transition: opacity var(--motion-fade-in) var(--easing); }
-.float[data-swapping] :is(.float-bar, .float-views, .float-notes) { transition-duration: .1s; opacity: 0; pointer-events: none; }
-.float-button[data-done="true"] { color: var(--choice); opacity: 1; }
-.float-button[data-done="true"] svg { fill: currentColor; }
+/* Both glyphs of Pause share their cell, so the control never jumps when its meaning changes. */
+.float-pause svg { grid-area: 1 / 1; transition: transform var(--motion-fade-in) var(--easing), opacity var(--motion-fast) ease; }
+.float-pause[data-paused="true"] svg:first-child, .float-pause:not([data-paused="true"]) svg:nth-child(2) { transform: scale(.74); opacity: 0; }
 
-/* The tip of a control: the name of what it does, below it. It also names the button for a screen reader. */
-.float-button[data-tip]::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 50%;
-  z-index: 3;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--text);
-  color: var(--panel);
-  font-size: 12px;
-  line-height: 1.3;
-  white-space: nowrap;
-  opacity: 0;
-  transform: translate(-50%, -2px);
-  pointer-events: none;
-  transition: opacity var(--motion-fast) var(--easing) 0s, transform var(--motion-fast) var(--easing) 0s;
+/* The tip of a control or of the indicator: what it does or why, below it. It also names the control for a screen reader. */
+.float [data-tip]::after {
+  content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 50%; z-index: 20; padding: 4px 8px; border-radius: 6px;
+  background: var(--text); color: var(--panel); font-size: 12px; font-weight: 500; line-height: 1.3; white-space: nowrap; opacity: 0;
+  transform: translate(-50%, -2px); pointer-events: none; transition: opacity var(--motion-fast) var(--easing) 0s, transform var(--motion-fast) var(--easing) 0s;
 }
-.float-actions .float-button:last-child[data-tip]::after, .float-actions .float-button:nth-last-child(2)[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
-.float-button[data-tip]:hover::after, .float-button[data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .45s; }
-.float-actions .float-button:last-child[data-tip]:hover::after, .float-actions .float-button:nth-last-child(2)[data-tip]:hover::after { transform: translate(0, 0); }
-.float-heading-row .float-button[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
-.float-heading-row .float-button[data-tip]:hover::after { transform: translate(0, 0); }
-.float[data-size="minimal"] .float-button[data-tip]::after { display: none; }
+.float [data-tip]:is(:hover, :focus-visible)::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .45s; }
+.float-actions .float-button:is(:last-child, :nth-last-child(2))[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
+.float-actions .float-button:is(:last-child, :nth-last-child(2))[data-tip]:is(:hover, :focus-visible)::after { transform: none; }
+.float-indicator[data-tip]::after { left: 0; transform: translate(0, -2px); width: max-content; max-width: 230px; white-space: normal; }
+.float-indicator[data-tip]:is(:hover, :focus-visible)::after { transform: none; }
+.float-heading-row [data-tip]::after, .float-suggest-inner .float-button[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
+.float-heading-row [data-tip]:hover::after { transform: none; }
+.float[data-size="minimal"] [data-tip]::after { display: none; }
 
-/* --- The columns -------------------------------------------------------------------------------------------------- */
-/* The proposed title: a thin line under the bar that opens and closes by its height, so nothing jumps. */
+/* --- Notes under the bar: the proposed title, why the screen is not read, a warning ---------------------------------- */
+.float-notes { display: grid; min-width: 0; padding-inline: 14px; }
+.float[data-size="expanded"] .float-notes { padding-inline: 18px; }
 .float-suggest { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--motion-glide, .32s) var(--easing), opacity var(--motion-glide, .32s) var(--easing); }
 .float-suggest[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
-.float-suggest-inner { display: flex; align-items: center; gap: 6px; min-height: 0; min-width: 0; overflow: hidden; padding-inline: 14px 8px; font-size: 12.5px; }
+.float-suggest-inner { display: flex; align-items: center; gap: 6px; min-height: 0; min-width: 0; overflow: hidden; font-size: 12.5px; }
 .float-suggest[data-open="true"] .float-suggest-inner { padding-block: 4px; border-bottom: 1px solid var(--float-line); }
 .float-suggest-inner > svg { flex: none; width: 14px; height: 14px; color: var(--choice, #9a5946); }
 .float-suggest-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.float[data-size="minimal"] .float-suggest, .float[data-size="minimal"] .float-notes { display: none; }
-/* The notes under the bar (the proposed title, then why the screen is not read) share one row of the window. */
-.float-notes { display: grid; min-width: 0; }
 .float-warning { color: var(--warning); }
 .float[data-warning] .float-dot { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--warning); animation: none; }
-.float-screen .float-suggest-inner > svg { color: var(--secondary); }
-.float-screen .float-suggest-text { color: var(--secondary); }
+.float-screen .float-suggest-inner > svg, .float-screen .float-suggest-text { color: var(--secondary); }
+
+/* --- The body: the transcript, and the summary column in the expanded size ----------------------------------------- */
 .float-body {
-  display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 0fr);
-  transition: opacity var(--motion-fade-in) var(--easing), grid-template-columns .22s var(--easing);
+  display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 0fr); padding-inline: 14px;
+  transition: opacity var(--motion-fade-in) var(--easing), grid-template-columns var(--motion-move) var(--easing);
 }
-.float-body:has(#float-pane-text:not([hidden]) ~ #float-pane-summary:not([hidden])) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+.float[data-size="expanded"] .float-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-inline: 18px; }
+.float-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 8px 0 12px; }
+.float-summary-column { opacity: 0; padding-inline-start: 0; transition: opacity var(--motion-fade-in) var(--easing); }
+.float[data-size="expanded"] .float-summary-column { opacity: 1; padding-inline-start: 14px; margin-inline-start: 14px; border-inline-start: 1px solid var(--float-line); transition-delay: .12s; }
+.float[data-size="minimal"] :is(.float-body, .float-strip, .float-notes, .float-grip) { display: none; }
+.float-heading-row { display: flex; align-items: center; gap: 8px; min-height: 30px; min-width: 0; }
+.float-heading { color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.float-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 12px; }
+.float-heading-row > :last-child { margin-inline-start: auto; }
+.float-heading-row .live-original { margin-inline-start: auto; }
+.float-panes { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.float-text-pane, .float-panes > .float-column { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.float-panes > .float-column { display: grid; grid-template-rows: minmax(0, 1fr) auto; padding: 0; }
+.float-text-pane[hidden], .float-panes > [hidden] { display: none; }
+.float-note-state { grid-row: 2; min-height: 16px; margin-top: 4px; color: var(--secondary); font-size: 12px; }
+.float-pane-segments { flex: none; min-width: 0; }
+.float-heading-row [hidden] { display: none; }
+.float-scroll-wrap { position: relative; display: grid; flex: 1; min-height: 0; }
+.float-scroll {
+  min-height: 0; flex: 1; overflow: hidden auto; padding-inline-end: 4px; padding-bottom: 14px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
 }
-#float-pane-text:not([hidden]) ~ #float-pane-summary { grid-column: 2; padding-inline-start: 12px; border-inline-start: 1px solid var(--float-line); }
-/* While the window changes shape the columns wait out of sight, so no column jumps to its new width. */
-.float-body[data-swapping] { opacity: 0; transition-duration: var(--motion-fade-out, .1s); }
-.float-column { display: grid; grid-area: 1 / 1; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; padding: 6px 0 14px; overflow: hidden; }
-.float-column[hidden] { display: none; }
-.float-column:not([hidden]) { animation: float-in var(--motion-fade-in) var(--easing); }
-#float-pane-text { grid-template-rows: minmax(0, 1fr) auto auto; }
-.float-views .live-original { margin-inline-start: 0; }
-.float-views:not([data-pane="text"]) .live-original { opacity: 0; visibility: hidden; pointer-events: none; }
-@keyframes float-in { from { opacity: 0; } }
-/* Vidrio: the column headings are quiet labels, so the words of the meeting lead. */
-.float-heading { margin: 0 0 4px; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
-.float-heading-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.float-heading-row .float-button { align-self: center; margin-inline-start: auto; }
-.float-heading-row .float-button[data-busy="true"] svg { animation: float-pulse 1.2s ease-in-out infinite; }
-.float-age { color: var(--secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.float-scroll-wrap { position: relative; display: grid; min-height: 0; }
-.float-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; padding-bottom: 14px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
-/* "Actualizar resumen" is an icon with its tip, as in the panel: its words never take room from the column. */
-.float-heading-row .float-refresh { opacity: 1; }
-.float-heading-row .float-refresh span { display: none; }
-.float-heading-row .float-refresh[data-busy="true"] svg { animation: float-pulse 1.2s ease-in-out infinite; }
+.float-scroll-wrap > .float-scroll { min-height: 0; }
 .float-scroll::-webkit-scrollbar { width: 7px; }
 .float-scroll::-webkit-scrollbar-track { background: transparent; }
 .float-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--float-line); }
 .float-status { margin: 6px 0 0; font-size: 12px; opacity: .78; }
-.float-status[hidden] { display: none; }
+.float-status[hidden], .float-audio-settings[hidden] { display: none; }
 .float-audio-settings { align-self: flex-start; margin-top: 6px; }
-.float-audio-settings[hidden] { display: none; }
 
-.float-transcript { --turn-inset: clamp(44px, 10vw, 66px); }
-#float-pane-notes { grid-template-rows: minmax(0, 1fr) auto; }
-.float-note-state { font-size: 12px; color: var(--secondary); }
-.float-transcript, .float-summary { font-size: var(--float-font, 14px); transition: font-size var(--motion-fast) var(--easing); }
-.float-tabs svg { width: 15px; height: 15px; }
-.float-reading-anchor { position: relative; }
-.float-reading-anchor > [aria-expanded="true"] { background: var(--float-line); opacity: 1; }
-.float-reading {
-  position: absolute; right: 0; top: calc(100% + 2px); z-index: 5;
-  width: min(230px, 100vw - 54px); padding: 9px 12px 11px; box-sizing: border-box;
-  border: 1px solid var(--float-line); border-radius: 11px; background: var(--panel);
-  box-shadow: 0 6px 22px #0002; font-size: 12px;
+/* The words of the transcript, and a name as a chip: confirmed solid, suggested dashed with a question mark and its two
+   answers, and a voice that is still being identified dim, with a soft pulse. */
+.float-transcript, .float-summary { font-size: var(--float-font, 13.5px); }
+.float-transcript .turn { padding: 6px 0 7px; gap: 1px; }
+.float-transcript .turn-time { display: none; }
+.float-transcript .turn-text { padding-inline-start: 0; line-height: 1.42; }
+.float-transcript .turn-head {
+  display: inline-flex; align-self: start; width: fit-content; max-width: 100%; height: 22px; padding: 0 8px 0 7px; gap: 5px; border-radius: 11px;
+  font-size: 12px; font-weight: 650; box-sizing: border-box; position: relative;
+  transition: background-color var(--motion-fade-in) ease, border-color var(--motion-fade-in) ease, opacity var(--motion-fade-in) ease;
 }
-.float-reading > div, .float-reading label { display: flex; align-items: center; flex-wrap: wrap; }
-.float-reading > div { padding-bottom: 5px; border-bottom: 1px solid var(--float-line); margin-bottom: 7px; }
-.float-reading > div > button:first-child, .float-reading output { margin-inline-start: auto; }
-.float-reading output, .float-zoom { font-variant-numeric: tabular-nums; color: var(--secondary); }
-.float-reading input { width: 100%; margin: 5px 0 0; accent-color: var(--choice); cursor: pointer; }
-.float-zoom { background: transparent; border: none; font: inherit; padding: 3px; cursor: pointer; }
-.float-zoom:hover { color: var(--text); }
-@media (max-width: 440px) {
-  .float-tabs { gap: 6px; }
-  .float-tabs button { min-width: 28px; }
-  .float-tabs button span { display: none; }
-  .float-actions .float-stop .float-button-word { display: none; }
-  .float-actions .float-stop { width: 28px; }
+.float-transcript .turn-dot { width: 8px; height: 8px; }
+.float-transcript .turn-name { color: var(--text); font-weight: inherit; text-decoration: none; }
+.float-transcript .turn-head[data-state="confirmed"] {
+  background: color-mix(in srgb, var(--speaker, var(--speaker-none)) 17%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--speaker, var(--speaker-none)) 38%, transparent);
 }
-@media (max-height: 260px) {
-  .float-reading { top: -4px; right: 30px; padding-block: 5px; }
+.float-transcript .turn-head[data-state="suggested"] { padding-inline-end: 3px; border: 1.4px dashed color-mix(in srgb, var(--speaker, var(--speaker-none)) 70%, transparent); font-weight: 600; }
+.float-transcript .turn-head[data-state="progress"], .float-transcript .turn-head[data-state="unnamed"] { background: var(--glass); color: var(--secondary); font-weight: 550; }
+.float-transcript .turn-head[data-state="progress"] .turn-name, .float-transcript .turn-head[data-state="unnamed"] .turn-name { color: var(--secondary); }
+.float-transcript .turn-head[data-state="progress"] .turn-dot { background: var(--secondary); }
+.float-transcript .turn-head[data-state="progress"] > :is(.turn-dot, .turn-name) { animation: none; }
+.float-transcript .turn-head[data-state="progress"] { animation: float-pulse 1.5s ease-in-out infinite; }
+.float-transcript .turn-head[data-proposed] .turn-pending {
+  display: inline; width: auto; height: auto; border: 0; margin-inline-start: -3px; color: var(--secondary); font-size: 12px; font-weight: 700;
 }
-@media (max-width: 329px) {
-  .float-tabs button { min-width: 26px; }
-  .float[data-demo] .float-rec { gap: 4px; }
+.float-transcript .turn-pending[data-tip]::after { display: none; }
+.float-transcript .turn-head[data-answerable] .turn-answers { display: inline-flex; align-items: center; }
+.float-transcript .turn-answers button {
+  position: relative; display: inline-grid; place-items: center; width: 18px; height: 18px; margin-inline-start: 1px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--secondary); cursor: pointer; transition: background-color .15s ease, color .15s ease;
 }
-.float[data-demo][data-size="minimal"] .float-wave { display: none; }
-@media (max-width: 355px) {
-  .float[data-demo] .float-stop .float-button-word { display: none; }
-  .float[data-demo] .float-stop { width: 28px; }
-}
-@media (max-width: 210px) {
-  .float[data-demo] .float-rec { flex-direction: column; gap: 0; }
-  .float-demo { font-size: 10px; padding: 0 4px; }
-  .float[data-demo] .float-time { text-align: center; font-size: 10px; }
-}
+.float-transcript .turn-answers svg { width: 12px; height: 12px; stroke-width: 2.4; }
+.float-transcript .turn-yes:hover { background: var(--online-panel); color: var(--online); }
+.float-transcript .turn-no:hover { background: var(--warning-panel); color: var(--warning); }
+.float-transcript .turn-answers button:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 1px; }
+.float-transcript .turn-answers button[data-tip]::after { top: calc(100% + 6px); left: auto; right: 0; transform: translate(0, -2px); }
+.float-transcript .turn-answers button[data-tip]:hover::after { transform: none; }
+.float-transcript .turn-answers button:inert { pointer-events: none; }
+.float-views .live-original { margin-inline-start: 0; }
+.float-summary-column .float-scroll { flex: 1; }
+.float-summary-column[data-working="true"] .float-summary { opacity: .55; }
+.float-summary { transition: opacity var(--motion-fade-in) ease; }
 
-/* In the smallest shape the recording controls still fit on one line. */
-.float[data-size="minimal"] { grid-template-rows: minmax(0, 1fr); padding-inline: 8px; }
-.float[data-size="minimal"] .float-actions > .float-button { margin-inline-start: 0; }
-.float[data-size="minimal"] .float-bar { border-bottom: 0; gap: 4px; }
-.float[data-size="minimal"] .float-rec { gap: 4px; font-size: 12px; }
-.float[data-size="minimal"] .float-time { min-width: 5ch; }
-.float[data-size="minimal"] :is(.float-body, .float-grip, .float-views, .float-actions > .float-button:nth-child(n+4), .float-button-word) { display: none; }
-.float[data-size="minimal"] .float-actions .float-button { width: 24px; height: 26px; padding-inline: 0; }
-.float-wave { display: none; align-items: center; gap: 3px; height: 20px; margin-inline-start: auto; transition: opacity var(--motion-fast) var(--easing); }
-@media (min-width: 280px) {
-  .float[data-size="minimal"] .float-wave { display: inline-flex; }
+/* The progress of the summary and why it failed, in the column of the expanded size. */
+.float-stage { padding-block: 2px 6px; }
+.float-stage-line { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 4px; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.float-stage-line > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float-stage-track { display: block; height: 3px; border-radius: 2px; background: var(--glass-strong); overflow: hidden; }
+.float-stage-fill { display: block; height: 100%; width: var(--progress, 0%); border-radius: 2px; background: var(--accent); transition: width .3s linear; }
+.float-fail {
+  display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; color: var(--warning);
+  background: var(--warning-panel); box-shadow: inset 0 0 0 1px var(--warning-border);
 }
-@media (max-width: 225px) {
-  .float[data-size="minimal"] .float-record-word { display: none; }
-}
-@media (max-width: 174px) {
-  .float[data-size="minimal"] { padding-inline: 4px; }
-  .float[data-size="minimal"] .float-rec { font-size: 11px; }
-  .float[data-size="minimal"] .float-dot { width: 7px; height: 7px; }
-  .float[data-size="minimal"] .float-actions { gap: 0; }
-}
-/* The bars follow the level of the recording (`drawLevel` sets `--level`): flat in silence, up with a voice. */
-.float-wave span { width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .4; transform-origin: center; transform: scaleY(var(--level, .1)); transition: transform 90ms linear, background-color var(--motion-fast) ease, opacity var(--motion-fast) ease; }
-.float-wave span[data-who="you"] { background: var(--speaker-you); opacity: .9; }
-.float-wave span[data-who="others"] { background: var(--accent, var(--speaker-1)); opacity: .9; }
-.float[data-paused="true"] .float-wave span, .float[data-ended="true"] .float-wave span { transform: scaleY(.12); }
+.float-fail svg { flex: none; width: 15px; height: 15px; margin-top: 2px; }
+.float-fail p { margin: 0; }
+.float-fail strong { display: block; font-weight: 650; }
+.float-fail span { color: var(--text); opacity: .85; }
 
+/* The button that writes the summary now, in its five states: the summary, waiting, working with its share, up to date, failed. */
+.float-sum {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; min-width: 96px; padding: 0 11px 0 9px;
+  border: 0; border-radius: 8px; overflow: hidden; cursor: pointer; font-size: 12.5px; font-weight: 650; white-space: nowrap;
+  background: var(--choice); color: var(--choice-ink);
+  transition: background-color var(--motion-fade-in) ease, color var(--motion-fade-in) ease, box-shadow var(--motion-fade-in) ease, transform .12s var(--easing);
+}
+.float-sum:active { transform: scale(.96); }
+.float-sum > * { position: relative; }
+.float-sum::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--progress, 0%); background: color-mix(in srgb, var(--accent) 24%, transparent); transition: width .3s linear; }
+.float-sum svg { width: 14px; height: 14px; }
+.float-sum > :is(svg, .float-ring) { display: none; }
+.float-sum[data-state="idle"] > svg:nth-child(1), .float-sum[data-state="queued"] > svg:nth-child(1), .float-sum[data-state="working"] > .float-ring,
+.float-sum[data-state="current"] > svg:nth-child(3), .float-sum[data-state="failed"] > svg:nth-child(4) { display: inline-block; }
+.float-sum[data-state="idle"]:hover { background: var(--choice-hover); }
+.float-sum[data-state="queued"], .float-sum[data-state="working"] { cursor: default; background: var(--glass-strong); box-shadow: inset 0 1px 0 var(--float-glint), inset 0 0 0 1px var(--float-line); }
+.float-sum[data-state="queued"] { color: var(--secondary); }
+.float-sum[data-state="queued"] svg { animation: float-pulse 1s ease-in-out infinite; }
+.float-sum[data-state="working"] { color: var(--accent-em); }
+.float-sum[data-state="current"] { color: var(--online); background: var(--online-panel); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--online) 30%, transparent); cursor: default; }
+.float-sum[data-state="failed"] { color: var(--warning); background: var(--warning-panel); box-shadow: inset 0 0 0 1px var(--warning-border); }
+.float-sum[data-state="failed"]:hover { background: var(--warning-border); }
 
-/* After the recording. */
-.float-saved { position: absolute; inset-inline: 10px; bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--panel); box-shadow: 0 6px 18px var(--shadow), inset 0 0 0 1px var(--float-line); font-weight: 650; animation: float-in var(--motion-fade-in) var(--easing); }
+/* The strip under the transcript of the standard size: when the summary was written, or why not, and the button. */
+.float-strip {
+  display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px 14px 10px; border-top: 1px solid var(--float-line); font-size: 12.5px; color: var(--secondary);
+  transition: opacity var(--motion-fade-in) var(--easing);
+}
+.float-strip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float-strip-text[data-failed="true"] { color: var(--warning); }
+.float[data-size="expanded"] .float-strip { display: none; }
+
+/* A window that changes shape waits out of sight, so no column jumps to its new width. */
+.float[data-swapping] :is(.float-bar, .float-body, .float-notes, .float-strip) { transition-duration: .1s; opacity: 0; pointer-events: none; }
+
+/* --- The menu ----------------------------------------------------------------------------------------------------- */
+.float-menu {
+  top: 46px; right: 8px; width: 272px; padding: 8px 12px 10px; z-index: 10; border-radius: 14px; border-color: var(--float-line);
+  background: color-mix(in srgb, var(--panel) 97%, transparent); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .22), inset 0 0 0 1px var(--float-line), inset 0 1px 0 var(--float-glint); transform-origin: top right;
+  max-height: calc(100% - 54px); overflow: hidden auto;
+}
+.float[data-size="expanded"] .float-menu { right: 14px; }
+.float[data-size="minimal"] .float-menu { top: 48px; left: 8px; right: 8px; width: auto; }
+/* The pill grows first, then the menu shows in it. */
+.float[data-size="minimal"] .float-menu[data-open] { transition-delay: .2s, .2s, 0s, 0s, 0s, 0s; }
+.float-menu-row { display: grid; gap: 4px; padding-block: 4px 5px; border-bottom: 1px solid var(--float-line); }
+.float-menu-row[hidden] { display: none; }
+.float-menu-head { display: flex; align-items: center; gap: 7px; min-height: 22px; font-size: 12.5px; font-weight: 650; }
+.float-menu-head > svg { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.float-menu-head > output { margin-inline-start: auto; color: var(--secondary); font-weight: 450; font-variant-numeric: tabular-nums; }
+.float-menu-head > .switch { margin-inline-start: auto; }
+.float-menu-hint { margin: 0 0 0 23px; color: var(--secondary); font-size: 11.5px; line-height: 1.35; }
+.float-menu .segments { display: grid; width: 100%; box-sizing: border-box; }
+.float-menu .segments button { min-height: 26px; padding: 0 4px; gap: 4px; font-size: 11.5px; font-weight: 600; }
+.float-menu .segments svg { width: 13px; height: 13px; }
+.float-menu input[type="range"] { width: 100%; margin: 3px 0 0; accent-color: var(--choice); cursor: pointer; height: 16px; }
+.float-menu-inline { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.float-menu .float-menu-inline .segments { width: 120px; }
+.float-a { line-height: 1; font-weight: 650; }
+.float-a[data-step="small"] { font-size: 11px; }
+.float-a[data-step="medium"] { font-size: 14px; }
+.float-a[data-step="large"] { font-size: 18px; }
+.float-menu-foot { display: flex; gap: 6px; padding-top: 8px; }
+.float-menu-foot:empty { display: none; }
+.float-menu-button {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 8px;
+  background: var(--glass-strong); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color var(--motion-fast) ease;
+}
+.float-menu-button:hover { background: var(--float-line); }
+.float-menu-button:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 1px; }
+.float-menu-button svg { width: 14px; height: 14px; flex: none; }
+
+/* --- After the recording, and the corner ------------------------------------------------------------------------- */
+.float-saved { position: absolute; inset-inline: 10px; bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--float-line); font-size: 13px; }
 .float-saved[hidden] { display: none; }
 .float[data-size="minimal"] .float-saved:not([hidden]) { inset: 0; padding: 6px; justify-content: center; border-radius: inherit; }
 .float[data-size="minimal"] .float-saved > span { display: none; }
 .float-view { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 11px; border: 0; border-radius: 8px; background: var(--choice); color: var(--choice-ink); font-weight: 650; cursor: pointer; }
 .float-view svg { width: 14px; height: 14px; }
-
 /* The corner resizes the window: a 20 px place with the resize cursor, the two lines drawn in its corner. */
-.float-grip { position: absolute; z-index: 4; inset-inline-end: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; opacity: .4; transition: opacity var(--motion-fast) var(--easing); background: linear-gradient(135deg, transparent 0 46%, currentColor 46% 54%, transparent 54% 66%, currentColor 66% 74%, transparent 74%) right 5px bottom 5px / 12px 12px no-repeat; }
+.float-grip {
+  position: absolute; z-index: 4; inset-inline-end: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; opacity: .4; transition: opacity var(--motion-fast) var(--easing);
+  background: linear-gradient(135deg, transparent 0 55%, currentColor 55% 60%, transparent 60% 72%, currentColor 72% 77%, transparent 77%);
+}
 .float-grip:hover { opacity: .8; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-
-/* Below the standard compact width the dot and clock leave room for the entire action group. */
-@media (max-width: 479px) {
-  .float:not([data-size="minimal"]) { grid-template-rows: auto auto auto minmax(0, 1fr); }
-  .float:not([data-size="minimal"]) .float-bar { flex-wrap: wrap; row-gap: 2px; padding-block: 8px 6px; min-height: 44px; box-sizing: border-box; }
-  .float-actions { flex: 1 1 auto; justify-content: flex-end; }
-  .float-actions .float-button-with-word:not(.float-stop) .float-button-word { display: none; }
-  .float-actions .float-button-with-word:not(.float-stop) { width: 28px; padding: 0; }
-}
-@media (min-width: 226px) and (max-width: 380px) {
-  .float:not([data-size="minimal"]) { padding-inline: 12px; }
-  .float-rec { gap: 5px; font-size: 12px; }
-  .float-record-word { display: none; }
-  .float:not([data-size="minimal"]) .float-bar { gap: 5px; }
-  .float-actions .float-stop { padding-inline: 6px; }
-  .float-actions { gap: 0; }
-  .float-actions .float-button-with-word + .float-button { margin-inline-start: 2px; }
-  .float-time { min-width: 5ch; }
-}
-@media (max-height: 280px) {
-  .float:not([data-size="minimal"]) .float-column { padding-bottom: 6px; }
-  .float-tabs button { padding-block: 6px; }
-  .float-transcript .turn { padding-block: 5px; }
-}
-
-.float-button[data-busy="true"]:not(.float-refresh) { opacity: .5; }
-#float-pane-summary { grid-template-rows: auto auto minmax(0, 1fr); }
-.float-column .live-progress { padding-block: 2px 4px; }

@@ -32,7 +32,7 @@ export type Host = {
 export function appIcon(app: ProxyApp): HTMLElement {
   const tool = builtInClient(app.id)?.tool;
   const mark = anyIcon(tool ? builtInBrands[tool] : app.icon);
-  // The brand color that an open app lights up with (`.proxy-app-card[data-running]`).
+  // The brand color that an open app lights up with (`.proxy-provider-card[data-running]`).
   if (tool) mark.dataset.brand = builtInBrands[tool];
   return mark;
 }

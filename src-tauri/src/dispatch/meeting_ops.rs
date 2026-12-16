@@ -11,12 +11,12 @@ pub(super) async fn run(
 ) -> Result<Value, &'static str> {
     match request {
         Request::GetMeetingLive => meetings::floating::live(app, controller),
-        Request::SetMeetingWindow { mode, size } => json(meetings::floating::set_layout(app, meetings::floating::LABEL, mode, size)),
+        Request::SetMeetingWindow { size, menu } => json(meetings::floating::set_layout(app, meetings::floating::LABEL, size, menu)),
         Request::PreviewMeetingWindow => meetings::floating::preview(app).await.map(|()| Value::Null),
         Request::EditFloatingNotes { editing } => meetings::floating::edit_notes(app, meetings::floating::LABEL, editing).await.map(|()| Value::Null),
         Request::SetFloatingOpacity { opacity } => meetings::floating::set_opacity(app, meetings::floating::LABEL, opacity).await.map(|()| Value::Null),
         Request::SaveFloatingNotes { id, base, notes } => {
-            if !meetings::floating::accepts_notes(app, &id) {
+            if !meetings::floating::shows(app, &id) {
                 return Err("notPermitted");
             }
             let change = meetings::model::Change { notes: Some(notes.clone()), expected_notes: Some(base.clone()), ..Default::default() };
@@ -62,6 +62,13 @@ pub(super) async fn run(
             }
             meetings::export_to_file(app, controller, &id, language)
         }
+        // Estimating and proposing a reorganization call the engine (long answers, a retry): never on an async worker.
+        request @ Request::ReorganizeMeetings { .. } => {
+            let (app, remote) = (app.clone(), matches!(origin, Origin::Remote(_)));
+            tauri::async_runtime::spawn_blocking(move || meetings::run(request, &app.state::<Controller>(), remote))
+                .await
+                .map_err(|_| "workerUnavailable")?
+        }
         request @ (Request::GetMeetingsState
         | Request::OpenMeetingAudioSettings
         | Request::GetMeetingSources
@@ -73,6 +80,11 @@ pub(super) async fn run(
         | Request::AnswerMeetingPrompt { .. }
         | Request::SaveMeetingsSettings { .. }
         | Request::SetMeetingEngine { .. }
+        | Request::SetMeetingLiveFormat { .. }
+        | Request::SetMeetingAutoOrganize { .. }
+        | Request::OrganizeMeetings { .. }
+        | Request::GetMeetingOrganization
+        | Request::SetMeetingSpeechModel { .. }
         | Request::TestMeetingEngine { .. }
         | Request::StartMeetingPlanSignIn { .. }
         | Request::CancelMeetingPlanSignIn
@@ -81,6 +93,7 @@ pub(super) async fn run(
         | Request::SignOutMeetingPlan { .. }
         | Request::UpdateMeetingSummary { .. }
             | Request::RegenerateMeetingSummary { .. }
+            | Request::ProcessMeetingAgain { .. }
             | Request::ListMeetingModels { .. }
         | Request::DownloadMeetingModel { .. }
         | Request::PauseMeetingModel { .. }

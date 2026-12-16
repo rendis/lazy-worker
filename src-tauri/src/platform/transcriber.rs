@@ -8,7 +8,7 @@
 use super::Code;
 use std::fs::File;
 
-pub use meetings_wire::{Heard, Language, Phrase, Voice};
+pub use meetings_wire::{Heard, Language, Phrase, Tuning, Voice};
 
 pub enum SpeechFiles {
     Whisper(File),
@@ -46,6 +46,9 @@ pub trait Listening: Send {
     /// A quick, provisional reading of the audio of a phrase that is still being said: the words so far, or an empty
     /// text. It never separates voices, never moves the language of the meeting, and what it returns is not kept.
     fn hear_now(&mut self, samples: &[f32], language: Language, prompt: &str) -> Result<String, Code>;
+    /// How the speech model decodes the chunks that follow. The default is what meetings use; only the dev-only speech
+    /// benchmark (`npm run test:speech`) sets another. An adapter that cannot tune ignores it.
+    fn tune(&mut self, _: Tuning) {}
     /// Measures the voice of the person who spoke to the microphone alone: how it sounds, as the average over the speech
     /// of `samples`, and how much speech there was (`Voice::speech_ms`). The caller drops the audio at once.
     fn enroll(&mut self, samples: &[f32]) -> Result<Voice, Code>;

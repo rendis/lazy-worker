@@ -77,7 +77,7 @@ Lazy Worker brings all four into **one calm, native macOS workspace** — sharin
     <td width="50%" valign="top">
       <a href="#meetings"><img src="docs/images/screens/meetings.png" width="100%" alt="Meetings view showing an encrypted meeting summary, source citations, tasks, and side-by-side transcript with captured shared screens"></a>
       <h3>Meetings — Built-in local encrypted notes</h3>
-      <p>Optional on-device meeting companion on Apple silicon: transcribes locally with Whisper or Cohere Nano (zero saved audio), separates voices, captures shared slides, writes cited summaries, and seals everything with Touch ID.</p>
+      <p>Optional on-device meeting companion on Apple silicon: transcribes locally with Whisper or Cohere Nano (no audio kept once a meeting is processed), separates voices, captures shared slides, writes cited summaries, and seals everything with Touch ID.</p>
       <p><a href="#meetings">Details</a> · <a href="docs/user-guide.md#meetings">Watch Miga clip →</a></p>
     </td>
   </tr>
@@ -89,7 +89,7 @@ Lazy Worker brings all four into **one calm, native macOS workspace** — sharin
 
 Control your other Macs over an end-to-end encrypted, multiplexed SSH link (`yamux`) — with zero cloud relays and per-device permissions enforced by the target Mac itself.
 
-- **Single-app mirroring (App Mirror):** use one application from another Mac inside its own native window on this Mac — click, type, see its Dock unread badge, minimize it to the Dock, or mark it for Quick start.
+- **Single-app mirroring (App Mirror):** use one application from another Mac inside its own native window on this Mac — click, type, see its unread badge on a Dock icon named “App - device”, minimize it, or mark it for Quick start. It gives way when you use that Mac and closes by itself after a while unused.
 - **Screen, Files, Mailbox &amp; Ephemeral Secrets:** open macOS Screen Sharing over SSH, browse/transfer scoped folders (default `~/Lazy Worker`, read-only, 1 hour), or exchange texts, files, folders, and 10-minute in-memory secrets in Mailbox.
 - **Remote tools, actions &amp; timed shell:** open a remote device window to control its tools, run saved actions once/daily/weekly, launch its Claude/Codex apps with its configured route, or grant a time-limited full shell (always turned on locally).
 - **Zero-trust local authority:** pair with a one-time 6-digit SPAKE2 code never sent over the network, work seamlessly across networks via Tailscale, inspect every incoming request in the audit log, and cut all access with one click.
@@ -105,7 +105,7 @@ Control your other Macs over an end-to-end encrypted, multiplexed SSH link (`yam
 - Reaches paired Macs across networks automatically via Tailscale when both devices use it.
 - Forgets a device on both sides (queues as pending if offline, with undo).
 - Lists all applications on another Mac with search, pinned apps at the top, and live Dock badge counts; opens or quits apps remotely.
-- Runs one application of another Mac in its own native window here (App Mirror), requiring local permission plus Screen Recording and Accessibility on the host. Terminal apps require Full shell to be active. Optional **Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control during a session.
+- Runs one application of another Mac in its own native window here (App Mirror), requiring local permission plus Screen Recording and Accessibility on the host. It yields to the person at the host, ends after 30 minutes unused (10 out of sight) and says why. Terminal apps require Full shell to be active. Optional **Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control during a session.
 - Opens Claude and Codex desktop apps on another Mac using that Mac's own **Open my apps** route configuration.
 - Runs saved actions on another Mac and schedules them once, daily, or weekly.
 - Shares files over SSH with progress and a Stop button; defaults to `~/Lazy Worker` (read-only, 1 hour) and lets the host pick other folders, whole disk, read/write, or custom duration.
@@ -121,7 +121,7 @@ Control your other Macs over an end-to-end encrypted, multiplexed SSH link (`yam
 
 Keep using your AI coding tools cleanly across work and personal Macs without duplicating API keys or setting up manual proxies.
 
-- **Open my apps:** one card per tool (Claude Desktop, Claude Code, Codex Desktop, Codex CLI, plus custom commands with your own name/icon) with a route selector covering this Mac and every paired Mac — even turning a remote server on directly from the card.
+- **Open my apps:** one card per provider (Claude and Codex, each with an App row and a Code row, plus custom commands with your own name/icon), every row with its own route selector covering this Mac and every paired Mac — even turning a remote server on directly from the card.
 - **Shared internet &amp; Provider gateways:** run an in-app HTTP/HTTPS forward proxy (strictly public ports 80/443 over SSH, never LAN/localhost) and local provider gateways (Kimi, OpenRouter, etc.) backed by the macOS Keychain, with a live 200-request in-memory monitor.
 - **Hub &amp; Hub bridge:** a hub Mac shares its own servers — and bridges another controlled Mac's servers — to the Macs it controls. Connections are always initiated by the hub so controlled Macs never dial back, and API keys never leave the Mac that owns them.
 
@@ -165,12 +165,12 @@ Two focused macOS power tools grouped under one view — each with its own timer
 
 ## Meetings
 
-An optional, private meeting notebook built right in for Apple silicon (macOS 14.2+) — no bots joining your calls and no audio saved to disk.
+An optional, private meeting notebook built right in for Apple silicon (macOS 14.2+) — no bots joining your calls and no audio kept once a meeting is processed.
 
-- **No audio on disk, no bot in the call:** captures the meeting app and microphone in memory with WebRTC AEC3 echo cancellation, auto-detects Zoom, Meet, and Teams, and always asks before recording unless you opt in.
-- **Local speech &amp; speaker recognition:** runs Whisper or Cohere Nano locally, separates speakers, learns your voiceprint (**Your voice**), and lets you rename or merge voices across meetings.
-- **Live floating companion:** take formatted notes while watching the live transcript and running summary side by side in a transparent, resizable panel that hides during screen sharing.
-- **Cited summaries &amp; encrypted library:** use your ChatGPT/Copilot plan (with quota tracking), any OpenAI-compatible/BYOK provider, or a local model — only text is sent, never images or audio. Organize in folders and tags, search by meaning or words (`⌘K`), and track tasks right from Home.
+- **No audio kept, no bot in the call:** captures the meeting app and microphone with WebRTC AEC3 echo cancellation, auto-detects Zoom, Meet, and Teams, and always asks before recording unless you opt in.
+- **Local speech &amp; speaker recognition:** runs Whisper or Cohere Nano locally, separates speakers, learns your voiceprint (**Your voice**), and lets you rename or merge voices across meetings. Change the speech model mid-recording; each line remembers which one wrote it.
+- **Live floating companion:** take notes or follow the live transcript and running summary in a transparent panel in three sizes (pill, standard, expanded) with one ⋯ menu, hidden during screen sharing.
+- **Cited summaries &amp; encrypted library:** topics, people chips, source circles, and **Tasks**, written by your ChatGPT/Copilot plan (with quota tracking), any OpenAI-compatible/BYOK provider, or a local model — only text is sent, never images or audio. Meetings get a type, tags, and a folder by themselves (with Undo and **Reorganize**), search by meaning or words (`⌘K`), and show their tasks in Home.
 
 <p align="center">
   <img src="docs/images/screens/floating.png" width="760" alt="Floating meeting window displaying live speaker-labeled transcript beside a running summary">
@@ -179,21 +179,22 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 <details>
 <summary>Full Meetings capability list</summary>
 
-- Follows a meeting and writes it down on this device. Hears the meeting app and your microphone, tells voices apart, and keeps no audio. Requires Apple silicon and macOS 14.2 or later.
+- Follows a meeting and writes it down on this device. Hears the meeting app and your microphone, tells voices apart, and keeps no audio once the meeting is processed. Requires Apple silicon and macOS 14.2 or later.
 - Records a call in progress with one click, and asks for the audio source only when it sees no call or several. Notes-only mode works even without speech models.
 - Asks before recording when Zoom, Meet, or Teams opens the microphone (a notice that closes by itself counts as "Not now"), or records automatically if you choose. Only the person at the device starts a recording.
 - Previews the floating window with sample content before a call. Adjust transparency and text size, edit and highlight notes, or read the transcript and summary together. Pause, resume, and stop in all three sizes.
 - Transcribes locally with Whisper or Cohere Nano. Whisper downloads by itself; choose the other under Advanced mode. In automatic or two-language mode, Nano also uses Whisper.
-- Shows gaps in a partial transcript and lets you retry transcription during recording.
-- Lists participants alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me**, or confirm a merge when one person appears twice.
+- Shows missing audio inline in the transcript, with a dismissible banner for long gaps, and lets you retry transcription during recording. **Record** says Preparing until the live view opens, and the spoken language stays locked while recording.
+- Lists **Participants** alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me**, or confirm a merge when one person appears twice.
 - Captures shared screens cropped to their content area and only when they change. Never keeps faces, and never sends pictures to the AI engine.
-- Writes a running summary and a final summary whose items link directly to the transcript lines they came from. Choose update frequency and summary language.
+- Writes a running summary and a final summary whose items link directly to the transcript lines they came from. Choose update frequency and summary language. Regenerate the summary beside the tabs (with another model if you like) or use **Process again**; each meeting lists its **Usage**.
 - Supports ChatGPT or Copilot plans (choose model and reasoning effort separately for live text and summaries, view remaining quota and renewal date, and configure low-quota behavior), BYOK providers (including custom OpenAI-compatible endpoints), or a local on-device model.
-- Mark important transcript lines live so the summary covers every marked line.
+- Mark important transcript lines live so the summary covers every marked line. Text correction runs once at the end of the meeting; turn on live correction to run it while you record.
+- Types, tags, and folders by rule when a meeting ends (turn it off for one-tap suggestions); **Reorganize** proposes a new tree from your criteria and can be undone.
 - Learns your voice from a short reading (**Your voice**); the voiceprint stays inside the encrypted store.
 - Keeps favorites in the sidebar, organizes meetings in folders and tags, searches by meaning or words (`⌘K`), tracks tasks across meetings (completable from Home), copies summaries, and exports Markdown.
 - Seals every meeting in one XChaCha20-Poly1305 encrypted vault with its key in the Keychain. Unlocks with Touch ID, locks with the screen or after 10 minutes idle, and restores via a 24-word BIP39 recovery phrase.
-- Configurable retention: keep transcripts indefinitely or auto-remove transcripts and shared pictures after 30 or 7 days while keeping summaries and notes.
+- Configurable retention: keep transcripts indefinitely or auto-remove transcripts and shared pictures after 30 or 7 days while keeping summaries and notes. **Delete the transcript** does the same for one meeting, permanently.
 - Covers its windows while another app captures the screen, and never hides the macOS microphone indicator.
 - Lets a paired device read your meetings only when the Meetings permission is explicitly enabled (off by default).
 
@@ -231,7 +232,7 @@ Every pillar lives inside the same calm macOS desktop shell:
 ## Privacy &amp; architecture
 
 - **No account, no telemetry, no backend:** settings, vault data, and logs stay on your Macs. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
-- **Zero-audio encrypted Meetings:** audio stays in memory and is discarded after local transcription; transcripts, summaries, notes, and voiceprints are sealed with **XChaCha20-Poly1305**, keyed in the macOS Keychain, unlocked with Touch ID, and recoverable via a 24-word BIP39 phrase.
+- **Encrypted Meetings, no audio kept:** audio is encrypted with a key held only in memory and deleted once the meeting is processed; transcripts, summaries, notes, and voiceprints are sealed with **XChaCha20-Poly1305**, keyed in the macOS Keychain, unlocked with Touch ID, and recoverable via a 24-word BIP39 phrase.
 - **Peer-to-peer SSH everywhere:** all inter-device features run over key-only SSH + `yamux` after a 6-digit SPAKE2 handshake. Every app server binds to `127.0.0.1` only.
 - **Strict permission boundaries:** Accessibility is requested only for Appear active and Hide while sharing; Screen Recording only for shared-slide capture or App Mirror; remote permissions are enforced locally on the target Mac.
 

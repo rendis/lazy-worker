@@ -20,7 +20,7 @@
 
 use super::{
     effort::{self, ModelChoice},
-    plans::Plans, Prompt, Writer, BUSY, FAILED, FORBIDDEN, KEY_REJECTED, NO_SERVER, REMOTE_BUDGET, SIGNED_OUT, TIMEOUT, TOO_LONG, TRUNCATED, UNREACHABLE,
+    plans::Plans, Prompt, Tokens, Writer, BUSY, FAILED, FORBIDDEN, KEY_REJECTED, NO_SERVER, REMOTE_BUDGET, SIGNED_OUT, TIMEOUT, TOO_LONG, TRUNCATED, UNREACHABLE,
 };
 use crate::{
     meetings::settings::{Effort, Plan},
@@ -74,6 +74,9 @@ pub const CHATGPT_FAST_MODEL: &str = "gpt-6-luna";
 const CHATGPT_CLIENT_VERSION: &str = "0.177.4";
 /// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/github_copilot (served on Chat Completions).
 pub const COPILOT_MODEL: &str = "claude-sonnet-5.5";
+/// The cheap model of the same family, for the formatting while the model list has not been read (10 and 50 credits for a
+/// million tokens, against 200 and 1000 of Sonnet, read 2026-12-15).
+pub const COPILOT_FAST_MODEL: &str = "claude-haiku-5.5";
 /// The integration that Copilot serves the tokens of `plans::COPILOT_CLIENT_ID` as (LiteLLM's `copilot_integration_id`).
 pub const COPILOT_INTEGRATION: &str = "vscode-chat";
 /// The API version that the Copilot extension of VS Code sends with its model list (`networking.ts`, read 2026-12-15).
@@ -210,7 +213,7 @@ impl Chat {
     }
 
     /// `used` gets the access token that went into the request, so a refusal renews that one and no other.
-    fn attempt(&self, client: &Client, prompt: &Prompt, schema: Option<&Value>, effort: Option<Effort>, used: &mut Option<String>) -> Result<String, Code> {
+    fn attempt(&self, client: &Client, prompt: &Prompt, schema: Option<&Value>, effort: Option<Effort>, used: &mut Option<String>) -> Result<(String, Tokens), Code> {
         let user = prompt.user_text();
         let bound = self.bound(prompt);
         let (path, mut body) = match &self.wire {
@@ -273,7 +276,7 @@ impl Chat {
         request = self.authorize(request, used, false)?;
         let response = request.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
         let response = check_status(response)?;
-        let text = match &self.wire {
+        let (text, tokens) = match &self.wire {
             Wire::Responses => read_stream(response)?,
             wire => {
                 let body = read_body(response)?;
@@ -281,8 +284,8 @@ impl Chat {
                     return Err(code);
                 }
                 match wire {
-                    Wire::Messages => messages_text(&body),
-                    _ => completions_text(&body),
+                    Wire::Messages => messages_text(&body).map(|text| (text, messages_tokens(&body))),
+                    _ => completions_text(&body).map(|text| (text, completions_tokens(&body))),
                 }
                 .ok_or(FAILED)?
             }
@@ -290,7 +293,7 @@ impl Chat {
         if text.trim().is_empty() || text.len() > MAX_TEXT {
             return Err(FAILED);
         }
-        Ok(text)
+        Ok((text, tokens))
     }
 
     /// How each service documents it: OpenAI Chat Completions and Gemini's compatible endpoint take `reasoning_effort`
@@ -357,7 +360,7 @@ impl Chat {
 
     /// One call. When a server refuses it (HTTP 400), the same call without the structured field, and then without the
     /// effort: a model that does not take them still answers.
-    fn call(&self, client: &Client, prompt: &Prompt, used: &mut Option<String>) -> Result<String, Code> {
+    fn call(&self, client: &Client, prompt: &Prompt, used: &mut Option<String>) -> Result<(String, Tokens), Code> {
         let mut schema = prompt.schema.as_ref().filter(|_| self.structured);
         let mut effort = self.effort;
         loop {
@@ -371,7 +374,7 @@ impl Chat {
 }
 
 impl Writer for Chat {
-    fn complete(&self, prompt: &Prompt) -> Result<String, Code> {
+    fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
         let client = upstream_client(self.route.as_ref().map(EngineRoute::proxy), TIMEOUT_CALL).map_err(|_| FAILED)?;
         self.renewing(|used| self.call(&client, prompt, used))
     }
@@ -519,6 +522,39 @@ pub fn completions_text(body: &[u8]) -> Option<String> {
     }
 }
 
+/// What a Chat Completions answer says it used: `usage.prompt_tokens` and `completion_tokens` (OpenAI, Gemini, OpenRouter,
+/// Copilot), with the cached part in `prompt_tokens_details.cached_tokens`. An answer without them says nothing.
+pub fn completions_tokens(body: &[u8]) -> Tokens {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else { return Tokens::default() };
+    let number = |pointer: &str| value.pointer(pointer).and_then(Value::as_u64);
+    match (number("/usage/prompt_tokens"), number("/usage/completion_tokens")) {
+        (Some(input), Some(output)) => Tokens::of(input, output, number("/usage/prompt_tokens_details/cached_tokens").unwrap_or(0)),
+        _ => Tokens::default(),
+    }
+}
+
+/// A Messages answer: `usage.input_tokens` counts what was not read from the cache, so the cache reads and writes are added.
+pub fn messages_tokens(body: &[u8]) -> Tokens {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else { return Tokens::default() };
+    let number = |pointer: &str| value.pointer(pointer).and_then(Value::as_u64);
+    match (number("/usage/input_tokens"), number("/usage/output_tokens")) {
+        (Some(input), Some(output)) => {
+            let (read, wrote) = (number("/usage/cache_read_input_tokens").unwrap_or(0), number("/usage/cache_creation_input_tokens").unwrap_or(0));
+            Tokens::of(input.saturating_add(read).saturating_add(wrote), output, read)
+        }
+        _ => Tokens::default(),
+    }
+}
+
+/// The `response.completed` event of a Responses stream: `response.usage.input_tokens`, `output_tokens` and the cached part.
+fn responses_tokens(event: &Value) -> Tokens {
+    let number = |pointer: &str| event.pointer(pointer).and_then(Value::as_u64);
+    match (number("/response/usage/input_tokens"), number("/response/usage/output_tokens")) {
+        (Some(input), Some(output)) => Tokens::of(input, output, number("/response/usage/input_tokens_details/cached_tokens").unwrap_or(0)),
+        _ => Tokens::default(),
+    }
+}
+
 /// The text blocks of a Messages answer.
 pub fn messages_text(body: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
@@ -529,13 +565,19 @@ pub fn messages_text(body: &[u8]) -> Option<String> {
 /// The text of a Responses stream: the `delta` of each `response.output_text.delta` event, until `response.completed`.
 /// A stream with no delta gives the text of the completed response. A failed response, or a stream that ends before it
 /// completes, is an error.
-fn read_stream(response: Response) -> Result<String, Code> {
-    stream_text(BufReader::new(response.take(MAX_BODY)))
+fn read_stream(response: Response) -> Result<(String, Tokens), Code> {
+    stream_counted(BufReader::new(response.take(MAX_BODY)))
 }
 
+#[cfg(test)]
 pub fn stream_text(reader: impl BufRead) -> Result<String, Code> {
+    stream_counted(reader).map(|(text, _)| text)
+}
+
+pub fn stream_counted(reader: impl BufRead) -> Result<(String, Tokens), Code> {
     let mut text = String::new();
     let mut done = false;
+    let mut tokens = Tokens::default();
     for line in reader.lines() {
         let line = line.map_err(|_| TIMEOUT)?;
         let Some(data) = line.strip_prefix("data:") else { continue };
@@ -553,6 +595,7 @@ pub fn stream_text(reader: impl BufRead) -> Result<String, Code> {
                 if text.is_empty() {
                     text = completed_text(&event);
                 }
+                tokens = responses_tokens(&event);
                 done = true;
                 break;
             }
@@ -564,7 +607,7 @@ pub fn stream_text(reader: impl BufRead) -> Result<String, Code> {
             _ => {}
         }
     }
-    if done { Ok(text) } else { Err(FAILED) }
+    if done { Ok((text, tokens)) } else { Err(FAILED) }
 }
 
 /// The text of the finished response: the `output_text` parts of its `message` items.
@@ -582,6 +625,18 @@ fn completed_text(event: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_wire_says_what_a_call_used_and_an_answer_without_counts_says_nothing() {
+        let chat = br#"{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":1200,"completion_tokens":80,"prompt_tokens_details":{"cached_tokens":1024}}}"#;
+        assert_eq!(completions_tokens(chat), Tokens::of(1200, 80, 1024));
+        // Messages count what was not cached apart, so the cache reads and writes are part of what was read.
+        let messages = br#"{"content":[],"usage":{"input_tokens":50,"cache_read_input_tokens":900,"cache_creation_input_tokens":100,"output_tokens":20}}"#;
+        assert_eq!(messages_tokens(messages), Tokens::of(1050, 20, 900));
+        let stream = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hola\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":300,\"output_tokens\":7,\"input_tokens_details\":{\"cached_tokens\":128}}}}\n";
+        assert_eq!(stream_counted(stream.as_bytes()), Ok(("Hola".to_owned(), Tokens::of(300, 7, 128))));
+        assert!(!completions_tokens(br#"{"choices":[]}"#).known && !messages_tokens(b"not json").known);
+    }
 
     #[test]
     fn the_text_of_each_wire_is_read_and_a_wrong_shape_is_refused() {

@@ -12,7 +12,7 @@
 //!
 //! A model that is not here gets no effort, and the control is hidden for it.
 
-use super::chat::{CHATGPT_FAST_MODEL, CHATGPT_MODEL, COPILOT_MODEL};
+use super::chat::{CHATGPT_FAST_MODEL, CHATGPT_MODEL, COPILOT_FAST_MODEL, COPILOT_MODEL};
 use crate::meetings::settings::{Effort, Plan, Role};
 #[cfg(test)]
 use crate::meetings::settings::Engine;
@@ -79,13 +79,29 @@ pub fn choices(template: &str, model: &str) -> Vec<Effort> {
     if supported(template, model) { vec![Effort::Low, Effort::Medium, Effort::High] } else { Vec::new() }
 }
 
-/// The documented pick of a plan for a job: the fast model formats, the main one writes the summary.
+/// The documented pick of a plan for a job: the fast model formats, the main one writes the summary. Copilot's formatting
+/// pick is the cheap Haiku until its model list says better (`practical`).
 pub fn suggested_model(plan: Plan, role: Role) -> &'static str {
     match (plan, role) {
         (Plan::Chatgpt, Role::Format) => CHATGPT_FAST_MODEL,
         (Plan::Chatgpt, Role::Summary) => CHATGPT_MODEL,
-        (Plan::Copilot, _) => COPILOT_MODEL,
+        (Plan::Copilot, Role::Format) => COPILOT_FAST_MODEL,
+        (Plan::Copilot, Role::Summary) => COPILOT_MODEL,
     }
+}
+
+/// A model that cannot answer without thinking at length, which a light job such as formatting must not wait for.
+fn reasoning_only(id: &str) -> bool {
+    let id = id.to_lowercase();
+    ["thinking", "reasoner", "-r1"].iter().any(|word| id.contains(word))
+}
+
+/// The model to format with, from a list that says what each one costs: the cheapest that answers without long thinking, never
+/// the expensive one. `None` when the list names no price.
+pub fn practical(list: &[ModelChoice]) -> Option<&ModelChoice> {
+    list.iter()
+        .filter(|model| model.cost.is_some() && !reasoning_only(&model.id))
+        .min_by(|a, b| a.cost.map_or(f64::MAX, |cost| cost.weight()).total_cmp(&b.cost.map_or(f64::MAX, |cost| cost.weight())))
 }
 
 /// The suggested model of each plan for one job.
@@ -152,6 +168,27 @@ mod tests {
         assert!(supported("anthropic", "claude-sonnet-5-5") && !supported("anthropic", "claude-3-5-haiku-latest"));
         assert!(supported("openrouter", "vendor/any") && !supported("kimi", "kimi-k2"));
         assert_eq!(choices("deepseek", "deepseek-chat"), Vec::<Effort>::new());
+    }
+
+    fn priced(id: &str, input: f64, output: f64) -> ModelChoice {
+        ModelChoice { id: id.into(), name: id.into(), efforts: Vec::new(), cost: Some(Cost { multiplier: None, input: Some(input), output: Some(output) }) }
+    }
+
+    #[test]
+    fn formatting_takes_the_cheap_fast_model_of_the_list_and_never_the_expensive_one() {
+        // The Copilot list of 2026-12-15, in any order.
+        let mut list = vec![
+            priced("claude-opus-5.5", 400.0, 2000.0), priced("kimi-k3", 300.0, 1500.0), priced("gemini-4-neon", 300.0, 1500.0),
+            priced("claude-sonnet-5.5", 200.0, 1000.0), priced("gemini-4-hydrogen", 150.0, 750.0), priced("claude-haiku-5.5", 10.0, 50.0),
+        ];
+        assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
+        // A cheaper model that only reasons is no pick for a light job, and a model with no price is not compared.
+        list.push(priced("deepseek-r1", 5.0, 20.0));
+        list.push(ModelChoice { id: "free".into(), name: "free".into(), efforts: Vec::new(), cost: None });
+        assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
+        assert_eq!(practical(&[]), None);
+        // Without a list, Copilot formats with the cheap model and writes summaries with the main one.
+        assert_eq!((suggested_model(Plan::Copilot, Role::Format), suggested_model(Plan::Copilot, Role::Summary)), (COPILOT_FAST_MODEL, COPILOT_MODEL));
     }
 
     #[test]

@@ -324,6 +324,8 @@ fn warning_text(code: &str, spanish: bool) -> (&'static str, &'static str) {
         ("meetingsModelsMissing", false) => ("Models are missing", "Download the voice and transcription models in Meetings before recording."),
         ("meetingIncomplete", true) => ("Transcripción parcial", "Parte del audio no se pudo transcribir. Revisa los tramos afectados en Reuniones."),
         ("meetingIncomplete", false) => ("Partial transcript", "Some audio could not be transcribed. Review the affected times in Meetings."),
+        ("meetingsImproveDiskFull", true) => ("No se pudo mejorar la transcripción", "El disco está lleno. La reunión queda con el texto en vivo."),
+        ("meetingsImproveDiskFull", false) => ("Couldn't improve the transcript", "The disk is full. The meeting keeps its live text."),
         ("meetingRecordingBusy", true) => ("Captura en curso", "Termina la otra grabación o el registro de tu voz antes de grabar."),
         ("meetingRecordingBusy", false) => ("Capture in progress", "Finish the other recording or voice enrollment before recording."),
         ("meetingsModelCorrupt" | "meetingsModelLoadFailed" | "meetingsTranscribeFailed" | "meetingsHelperUnsafe", true) => ("No se puede transcribir", "Abre Reuniones para revisar los modelos de voz y transcripción."),

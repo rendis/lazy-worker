@@ -2,6 +2,7 @@
 //! passages, and how a hit shows its snippet. Everything here is a pure function of text. The text came from a meeting,
 //! so it never reaches a log or an error.
 
+use crate::meetings::{export::Language, summary::Roster};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -157,42 +158,66 @@ fn chunk(lines: impl IntoIterator<Item = String>) -> Vec<String> {
     out
 }
 
-/// The strings of a JSON value that are text: the `text` of an item of the summary, and the text nodes of the rich
-/// text of the person's own summary.
-fn texts_of(value: &Value, out: &mut Vec<String>) {
+/// The strings of a JSON value that are text: the `text` of an item or a point of the summary, the title of a topic, and the
+/// text nodes of the rich text of the person's own summary. A person that a rich text names with a node is its name.
+fn texts_of(value: &Value, out: &mut Vec<String>, top: bool, roster: &Roster) {
     match value {
         Value::Object(map) => {
+            // The three headings of the document that the last published release reads say nothing of the meeting.
+            if map.get("type").and_then(Value::as_str) == Some("heading") && value.pointer("/attrs/compat").and_then(Value::as_bool) == Some(true) {
+                return;
+            }
+            if let Some(name) = roster.mention(value, Language::En) {
+                out.push(name);
+                return;
+            }
             if let Some(Value::String(text)) = map.get("text") {
                 out.push(text.clone());
             }
             for (key, inner) in map {
-                if key != "text" && key != "sources" && !(key == "type" || key == "attrs") {
-                    texts_of(inner, out);
+                match (key.as_str(), inner) {
+                    // The title and the overview of the summary itself come first (`summary_text`); a topic has its own title.
+                    ("title", Value::String(title)) if !top => out.push(title.clone()),
+                    ("text" | "sources" | "type" | "attrs", _) => {}
+                    _ => texts_of(inner, out, false, roster),
                 }
             }
         }
-        Value::Array(items) => items.iter().for_each(|item| texts_of(item, out)),
+        Value::Array(items) => items.iter().for_each(|item| texts_of(item, out, false, roster)),
         _ => {}
     }
 }
 
-/// The text of a summary record: the model's `{ title, decisions: [{ text }], ... }` or the rich text document. A
-/// Tiptap document may arrive as a JSON string that holds the JSON.
-pub fn summary_text(bytes: &[u8]) -> String {
+/// The text of a summary record: the model's `{ title, overview, topics: [{ title, points: [{ text }] }], tasks }` (or the
+/// four sections of the first version), or the rich text document. A Tiptap document may arrive as a JSON string that holds the
+/// JSON. The people of the text, tokens like `@{v3}`, are their names (`roster`), so a search for a name finds what was said
+/// of that person.
+pub fn summary_text(bytes: &[u8], roster: &Roster) -> String {
     let Ok(mut value) = serde_json::from_slice::<Value>(bytes) else { return String::new() };
     if let Value::String(inner) = &value {
         match serde_json::from_str::<Value>(inner) {
             Ok(parsed) => value = parsed,
-            Err(_) => return inner.clone(),
+            Err(_) => return roster.resolve(inner, Language::En),
         }
     }
     let mut out = Vec::new();
     if let Some(Value::String(title)) = value.get("title") {
         out.push(title.clone());
     }
-    texts_of(&value, &mut out);
+    if let Some(Value::String(overview)) = value.get("overview") {
+        out.push(overview.clone());
+    }
+    // A summary of the second version also holds its text in the four sections that the last stable release reads.
+    if value.get("topics").is_some() || value.get("overview").is_some() {
+        if let Value::Object(map) = &mut value {
+            for key in ["decisions", "questions", "keyPoints"] {
+                map.remove(key);
+            }
+        }
+    }
+    texts_of(&value, &mut out, true, roster);
     out.retain(|text| !text.trim().is_empty());
-    out.join("\n")
+    roster.resolve(&out.join("\n"), Language::En)
 }
 
 /// What a meeting is made of, as the vault reads it.
@@ -336,12 +361,27 @@ mod tests {
     #[test]
     fn the_text_of_a_summary_is_the_text_of_its_items_or_of_the_rich_text_nodes() {
         let model = serde_json::json!({ "title": "Lanzamiento", "decisions": [{ "text": "Sale el 15", "sources": [1, 2] }], "tasks": [{ "text": "Enviar plan", "owner": "Ana" }] });
-        assert_eq!(summary_text(&serde_json::to_vec(&model).unwrap()), "Lanzamiento\nSale el 15\nEnviar plan");
+        let nobody = Roster::default();
+        assert_eq!(summary_text(&serde_json::to_vec(&model).unwrap(), &nobody), "Lanzamiento\nSale el 15\nEnviar plan");
         let doc = serde_json::json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Hola" }, { "type": "text", "text": "mundo", "marks": [{ "type": "bold" }] }] }] });
-        assert_eq!(summary_text(&serde_json::to_vec(&doc).unwrap()), "Hola\nmundo");
+        assert_eq!(summary_text(&serde_json::to_vec(&doc).unwrap(), &nobody), "Hola\nmundo");
         // The same document as a JSON string that holds JSON.
-        assert_eq!(summary_text(&serde_json::to_vec(&doc.to_string()).unwrap()), "Hola\nmundo");
-        assert_eq!(summary_text(b"not json"), "");
+        assert_eq!(summary_text(&serde_json::to_vec(&doc.to_string()).unwrap(), &nobody), "Hola\nmundo");
+        assert_eq!(summary_text(b"not json", &nobody), "");
+    }
+
+    #[test]
+    fn the_text_of_a_summary_of_version_two_names_its_people_once() {
+        use std::collections::BTreeMap;
+        let roster = Roster::new(BTreeMap::from([("v3".to_owned(), "Jimmy".to_owned())]), BTreeMap::from([("v2".to_owned(), "Laura".to_owned())]));
+        let model = serde_json::json!({
+            "version": 2, "title": "Precios", "overview": "@{v3} fija la subida.",
+            "topics": [{"title": "Contrato", "startMs": 1, "points": [{"text": "@{v2} revisa el contrato con @{v1}.", "kind": "decision", "sources": [4]}]}],
+            "tasks": [{"text": "Enviar el plan", "owner": "@{v3}", "sources": [4]}],
+            "decisions": [{"text": "copia para la versión anterior"}], "keyPoints": [{"text": "otra copia"}]});
+        assert_eq!(summary_text(&serde_json::to_vec(&model).unwrap(), &roster), "Precios\nJimmy fija la subida.\nEnviar el plan\nLaura revisa el contrato con Person 1.\nContrato");
+        let doc = serde_json::json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Habló con" }, { "type": "mention", "attrs": { "voice": "v3" } }] }] });
+        assert_eq!(summary_text(&serde_json::to_vec(&doc).unwrap(), &roster), "Habló con\nJimmy");
     }
 
     #[test]

@@ -43,10 +43,10 @@ impl Fixture {
         let id = self.vault.create_meeting(meta).unwrap();
         for (at, text) in lines.iter().enumerate() {
             let id_of_segment = at as u64 + 1;
-            self.vault.append_segment(&id, &Segment { id: id_of_segment, start_ms: id_of_segment * 8000, end_ms: id_of_segment * 8000 + 6000, speaker: None, text: (*text).into() }).unwrap();
+            self.vault.append_segment(&id, &Segment { id: id_of_segment, start_ms: id_of_segment * 8000, end_ms: id_of_segment * 8000 + 6000, speaker: None, text: (*text).into(), tentative: false, model: None }).unwrap();
         }
         if let Some(items) = summary {
-            self.vault.put_summary(&id, &json!({ "decisions": items.iter().map(|text| json!({ "text": text, "sources": [1] })).collect::<Vec<_>>() })).unwrap();
+            self.vault.put_summary(&id, self.vault.stand(&id), &json!({ "decisions": items.iter().map(|text| json!({ "text": text, "sources": [1] })).collect::<Vec<_>>() })).unwrap();
         }
         id
     }
@@ -107,7 +107,7 @@ fn the_filter_narrows_the_answer_and_a_folder_includes_the_folders_below_it() {
     let f = Fixture::new("filter", false);
     let a = f.meeting("Reunión de ventas", &["ventas"], &["revisamos las ventas"], None);
     let b = f.meeting("Reunión de equipo", &["equipo"], &["revisamos al equipo"], None);
-    f.vault.put_folders(vec![Folder { id: "top".into(), name: "Top".into(), parent: None }, Folder { id: "sub".into(), name: "Sub".into(), parent: Some("top".into()) }]).unwrap();
+    f.vault.put_folders(vec![Folder { id: "top".into(), name: "Top".into(), parent: None, ..Default::default() }, Folder { id: "sub".into(), name: "Sub".into(), parent: Some("top".into()), ..Default::default() }]).unwrap();
     f.vault.update(&a, &crate::meetings::model::Change { folder: Some("sub".into()), ..Default::default() }).unwrap();
     let ids = |filter: Filter| f.search.search("reunion", &filter).unwrap().hits.into_iter().map(|hit| hit.item.id).collect::<Vec<_>>();
     assert_eq!(ids(Filter::default()).len(), 2);
@@ -175,6 +175,23 @@ fn keeping_only_the_summary_leaves_no_vector_made_from_the_transcript() {
     let new: Vec<String> = f.model.embedded.lock().unwrap()[marker..].to_vec();
     assert_eq!(new.len(), 2, "the title and the summary only: {new:?}");
     assert!(new.iter().all(|text| !text.contains("rescision") && !text.contains("firmamos")));
+    assert_eq!(f.vault.embeddings(&id).unwrap().len(), 2);
+}
+
+#[test]
+fn vectors_read_from_the_lines_before_keeping_only_the_summary_are_refused() {
+    let f = Fixture::new("summary-only-late", true);
+    let id = f.meeting("Contrato", &[], &["la clausula de rescision es secreta"], Some(&["Se firma el viernes"]));
+    // The indexer read the lines and embeds them while the person keeps only the summary.
+    let corpus = f.vault.search_corpus().unwrap();
+    let doc = corpus.docs.iter().find(|doc| doc.item.id == id).unwrap().clone();
+    assert!(doc.passages.iter().any(|passage| passage.text.contains("rescision")));
+    f.vault.keep_only_summary(&id).unwrap();
+    let late: Vec<Vector> = (0..doc.passages.len()).map(|place| Vector::new(doc.digest(place), &[1.0, 0.0, 0.0])).collect();
+    assert_eq!(f.vault.put_embeddings(&id, doc.epoch, &late), Err(crate::meetings::NOT_FOUND));
+    assert!(f.vault.embeddings(&id).unwrap().is_empty(), "no vector of a dropped line comes back");
+    // The next pass reads the summary that stands and writes its vectors.
+    assert_eq!(f.search.index_pending(Duration::ZERO).unwrap(), 1);
     assert_eq!(f.vault.embeddings(&id).unwrap().len(), 2);
 }
 

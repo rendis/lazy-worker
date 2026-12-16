@@ -1,7 +1,7 @@
 // The types and defaults of `desktop`, for the native app and for a browser preview alike.
 import { type Language } from "../i18n/messages";
 import { type FilesGrant } from "./files";
-import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, type LiveSummary, type LiveVoices } from "./meeting-types";
+import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, type LiveSummary, type LiveVoices, type MeetingFolderPick, type MeetingOrganized, type MeetingSuggested } from "./meeting-types";
 import { type ToolId } from "./tools";
 
 export type Theme = "system" | "light" | "dark";
@@ -295,7 +295,6 @@ export type MeetingPlanLimit = { action: "off" | "warn" | "stop"; percent: numbe
 export type MeetingsSettings = {
   transcriptionEngine: "whisper" | "cohereNano";
   onStart: "ask" | "record";
-  floatingMode: "text" | "summary" | "both";
   /** Seconds between the updates of the running summary, from 30; 0 is off. */
   liveSummarySeconds: number;
   sharedScreens: boolean;
@@ -307,11 +306,17 @@ export type MeetingsSettings = {
   spokenLanguage: "auto" | "es" | "en" | "pair";
   /** The two languages of `pair` (Whisper codes). */
   spokenPair: [string, string];
+  /** How the person's own name reads in an export ("Tu voz"); `null` writes "Yo" / "Me". Bounded to 60 characters. */
+  ownerName: string | null;
   /** Live formatting of the transcript. */
   format: MeetingProfile;
   /** The running summary, the final summary and the title. An older file called it `engine`. */
   summary: MeetingProfile;
   fallbackLocal: boolean;
+  /** Correct the text while the meeting runs (more requests and credit). Off, the text is corrected once when the meeting ends. */
+  liveFormat: boolean;
+  /** A finished meeting gets its type, tags, and folder by itself (on by default). Off, they wait as suggestions. */
+  autoOrganize: boolean;
   planLimit: MeetingPlanLimit;
   output: { kind: "direct" } | { kind: "device"; device: string };
   hideOnCapture: boolean;
@@ -349,7 +354,7 @@ export type MeetingsState = {
   screenRecording: boolean;
 };
 /** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
-export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
+export type MeetingTask = { text: string; owner: string | null; /** The voice of the owner (`v3`, `you`) when it is a person of the meeting: the view shows a chip. */ ownerVoice?: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
 /** A meeting as a line of the library (`meetings::model::Item`). Its text came from a meeting, so the view shows it as text only. */
 export type MeetingItem = {
   favorite?: boolean;
@@ -364,8 +369,52 @@ export type MeetingItem = {
   suggestedTitle?: string | null;
   /** The title is still the recorder's (program and time): a view names it with `meetingTitle` instead. */
   titleAuto?: boolean;
+  /** The one type of the meeting (a key of the list of types), and the series that its window name makes. */
+  kind?: string | null;
+  series?: string | null;
+  /** What the classification proposes while it waits for a yes (the app does not organize by itself, or the person cleared it). */
+  suggested?: MeetingSuggested | null;
+  /** What the last classification did by itself, so Undo can take it back. */
+  organized?: MeetingOrganized | null;
 };
-export type MeetingFolder = { id: string; name: string; parent: string | null };
+/** `types` is the rule of a folder (keys of types that land in it when the app organizes by itself); `auto` says the app made it. */
+export type MeetingFolder = { id: string; name: string; parent: string | null; types?: string[]; auto?: boolean };
+/** A type of meeting: the key never changes, the names are what each language shows. */
+export type MeetingKind = { key: string; en: string; es: string; group?: string | null; base?: boolean };
+export type MeetingTag = { name: string; origin: "user" | "system"; aliases: string[]; count: number };
+/** The types and tags that the app knows (`meetings::organize::View`). */
+export type MeetingOrganization = { kinds: MeetingKind[]; suggestedKinds: MeetingKind[]; tags: MeetingTag[]; canUndo: boolean;
+  /** A newer release wrote the registry: it reads here, and every change is refused (`meetingsOrganizationReadOnly`). */
+  readOnly: boolean };
+export type MeetingPart = "kind" | "tags" | "folder" | "all";
+export type MeetingOrganizeOp =
+  | { op: "addKind"; name: string; language: "en" | "es" }
+  | { op: "renameKind"; key: string; name: string; language: "en" | "es" }
+  | { op: "removeKind"; key: string }
+  | { op: "acceptKind"; key: string }
+  | { op: "dismissKind"; key: string }
+  | { op: "renameTag"; from: string; to: string }
+  | { op: "mergeTags"; from: string; into: string }
+  | { op: "removeTag"; name: string }
+  | { op: "accept"; id: string; part: MeetingPart }
+  | { op: "dismiss"; id: string }
+  | { op: "undo"; id: string };
+/** A reorganization: the folders as they would be, where each meeting goes (`null` takes it out of every folder), tag merges, and types. */
+export type MeetingProposal = {
+  folders: MeetingFolder[];
+  moves: Record<string, string | null>;
+  merges: { from: string; into: string }[];
+  kinds: Record<string, string>;
+  newKinds: MeetingKind[];
+  /** The folders as they were when it was proposed: applying it is refused when the person changed them since. */
+  base: MeetingFolder[];
+};
+export type MeetingEstimate = { meetings: number; leftOut: number; quote: { engine: string; model: string; input: number; output: number; credits: number | null } };
+export type MeetingReorganizeStep =
+  | { step: "estimate"; criteria: string }
+  | { step: "propose"; criteria: string }
+  | { step: "apply"; proposal: MeetingProposal }
+  | { step: "undo" };
 export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]; tags: string[] };
 /** The filters behind the funnel icon. Times are seconds since the Unix epoch. */
 export type MeetingFilter = { folder?: string; tag?: string; person?: string; from?: number; to?: number };
@@ -374,11 +423,15 @@ export type MeetingChange = {
   favorite?: boolean;
   cover?: boolean;
   title?: string; folder?: string; tags?: string[]; people?: string[]; notes?: string;
+  /** The type of the meeting (a key of the list of types). */
+  kind?: string;
   expectedNotes?: string;
   /** The summary as the person edited it (Tiptap JSON). Empty goes back to the summary of the model. */
   summaryDoc?: string; tasks?: MeetingTask[];
   /** The edits go, and the items come from the summary of the model again. */
   resetSummary?: boolean;
+  /** The note about missing audio or text was dismissed (`true`) or brought back. */
+  lossesSeen?: boolean;
   /** A line marked as important, or no longer: the summary covers every marked line. */
   mark?: { segment: number; marked: boolean };
 };
@@ -386,12 +439,29 @@ export type MeetingChange = {
 export type MeetingPicture = { id: number; atMs: number; mime: string; width: number; height: number };
 /** The names of the voices of a meeting (`meetings::vault::VoicesView`). A name came from the person, or from a known voice (`known`). */
 export type MeetingVoices = LiveVoices;
+/**
+ * What the calls of a meeting used, for one job with one engine and model (`engine::spend::Spent`). `engine` is `local`,
+ * `chatgpt`, `copilot` or the name of the provider server. When `measured` is below `calls`, the totals are a lower bound.
+ * `credits` is an estimate from the price list of the plan and is absent when no price is known.
+ */
+export type MeetingUsageLine = {
+  job: "format" | "summary" | "classify";
+  engine: string; model: string;
+  calls: number; failed: number; measured: number;
+  input: number; output: number; cached: number;
+  credits?: number;
+};
 /** A meeting with everything the document shows (`meetings::vault::Meeting`). */
 export type MeetingDocument = MeetingItem & {
   /** Only the summary is kept: the transcript and the pictures are gone. */
   summaryOnly: boolean;
   transcribing?: boolean;
+  /** The end-of-meeting pass reads the meeting again now ("Improving the transcript…"). */
+  improving?: boolean;
+  /** The end-of-meeting pass could not run or failed: the transcript is the live text. */
+  improveFailed?: boolean;
   losses?: MeetingLoss[];
+  lossesSeen?: boolean;
   segments: LiveSegment[];
   summary: LiveSummary | null;
   summaryDoc: string | null;
@@ -403,11 +473,13 @@ export type MeetingDocument = MeetingItem & {
   /** The lines that the person marked, by segment id. */
   marked: number[];
   voices: MeetingVoices;
+  /** What the meeting's calls used, a line for each job, engine and model. Empty when it made none. */
+  usage: MeetingUsageLine[];
 };
 export type SearchHit = { item: MeetingItem; kind: "title" | "properties" | "summary" | "notes" | "transcript"; snippet: string; segment: number | null; meaning: boolean };
 /** `meaning` says the query was also read by meaning, and `pending` how many meetings wait for the index. */
 export type SearchAnswer = { hits: SearchHit[]; meaning: boolean; pending: number };
-export type { LiveItem, LiveSegment, LiveSummary };
+export type { LiveItem, LiveSegment, LiveSummary, MeetingFolderPick, MeetingOrganized, MeetingSuggested };
 /** A voice that this device knows. Its name came from the person or from a meeting, so it is shown as text only. */
 export type MeetingVoice = { id: string; name: string };
 /** The reading of the person's own voice ("Tu voz"): where it is, how loud they are, and why it failed (a message key). */
@@ -686,7 +758,6 @@ export const defaults: Preferences = {
   },
   meetings: {
     onStart: "ask",
-    floatingMode: "both",
     liveSummarySeconds: 600,
     sharedScreens: preparedPreview,
     proposeNames: preparedPreview,
@@ -695,9 +766,12 @@ export const defaults: Preferences = {
     transcriptionEngine: "whisper",
     spokenLanguage: "auto",
     spokenPair: ["es", "en"],
+    ownerName: null,
     format: { engine: { kind: "local" }, effort: null },
     summary: { engine: { kind: "local" }, effort: null },
     fallbackLocal: false,
+    liveFormat: false,
+    autoOrganize: true,
     planLimit: { action: "warn", percent: 20 },
     output: { kind: "direct" },
     hideOnCapture: true,

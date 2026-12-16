@@ -24,7 +24,7 @@ use std::{
 };
 
 /// The records whose change changes what search finds or knows.
-const SEARCHED: &[u8] = &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::EMBEDDINGS];
+const SEARCHED: &[u8] = &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::EMBEDDINGS, records::VOICES];
 /// The start of a record of vectors. It names the model and the layout, so another model never reads these.
 const MAGIC: &[u8; 4] = b"LWE1";
 const DIGEST_LEN: usize = 16;
@@ -115,16 +115,21 @@ pub struct Texts {
 fn read_texts(unlocked: &Unlocked, meeting: u64) -> Result<Texts, Code> {
     let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
     let mut segments: BTreeMap<u64, records::Segment> = BTreeMap::new();
-    let (mut summary, mut doc, mut notes, mut stored) = (String::new(), String::new(), String::new(), Vec::new());
+    let (mut summary, mut doc, mut notes, mut stored) = (Vec::new(), Vec::new(), String::new(), Vec::new());
+    let mut voices = records::Voices::default();
     for (sub, _, data) in unlocked.container.read(meeting, SEARCHED)? {
         match sub {
             records::SEGMENT => segments.extend(records::decode::<records::Segment>(&data).map(|segment| (segment.id, segment))),
-            records::SUMMARY => summary = summary_text(&data),
-            records::SUMMARY_DOC => doc = summary_text(&data),
+            records::SUMMARY => summary = data.to_vec(),
+            records::SUMMARY_DOC => doc = data.to_vec(),
             records::NOTES => notes = String::from_utf8_lossy(&data).into_owned(),
+            records::VOICES => voices = records::decode(&data).unwrap_or_default(),
             _ => stored = decode(&data).unwrap_or_default(),
         }
     }
+    // The people of a summary are tokens; search reads their names as of now, so a rename or a yes changes what is found.
+    let roster = crate::meetings::summary::Roster::of(&voices, None, std::iter::empty::<records::Segment>());
+    let (summary, doc) = (summary_text(&summary, &roster), summary_text(&doc, &roster));
     let mut segments: Vec<records::Segment> = segments.into_values().collect();
     segments.sort_by_key(|segment| (segment.start_ms, segment.id));
     // The summary that the person wrote replaces the one that the model made. A meeting kept as its summary has no transcript.
@@ -135,7 +140,7 @@ fn read_texts(unlocked: &Unlocked, meeting: u64) -> Result<Texts, Code> {
     if edited || meta.tasks_edited {
         for task in &meta.tasks {
             summary.push('\n');
-            summary.push_str(&task.text);
+            summary.push_str(&roster.resolve(&task.text, crate::meetings::export::Language::En));
         }
     }
     Ok(Texts { meta, summary, notes, segments, stored })
@@ -215,9 +220,12 @@ impl Vault {
         let mut fresh = Vec::new();
         for (meeting, print) in &changed {
             // A meeting deleted since the list was made is gone from the next one.
-            let Ok(texts) = self.with(|unlocked| read_texts(unlocked, *meeting)) else { continue };
+            // The epoch is read under the same lock as the lines: a keep-only after it moves it (`put_embeddings`).
+            let Ok((texts, epoch)) = self.with(|unlocked| Ok((read_texts(unlocked, *meeting)?, self.epoch(*meeting)))) else { continue };
             let parts = Parts { title: &texts.meta.title, tags: &texts.meta.tags, people: &texts.meta.people, summary: &texts.summary, notes: &texts.notes, segments: &texts.segments };
-            fresh.push((*meeting, Cached { fingerprint: *print, docs: Arc::new(Docs::new(*meeting, texts.meta.item(id_of(*meeting)), &parts, texts.stored.clone())) }));
+            let mut docs = Docs::new(*meeting, texts.meta.item(id_of(*meeting)), &parts, texts.stored.clone());
+            docs.epoch = epoch;
+            fresh.push((*meeting, Cached { fingerprint: *print, docs: Arc::new(docs) }));
         }
         let mut state = self.search.state.lock().map_err(|_| LOCKED)?;
         if built && fresh.is_empty() && removed.is_empty() {
@@ -234,9 +242,17 @@ impl Vault {
         Ok(corpus)
     }
 
-    /// Replaces the vectors of a meeting. They are kept only while their digests are those of the passages.
-    pub fn put_embeddings(&self, id: &str, vectors: &[Vector]) -> Result<(), Code> {
-        self.append(id, records::EMBEDDINGS, &encode(vectors))
+    /// Replaces the vectors of a meeting. They are kept only while their digests are those of the passages. `epoch` is where
+    /// the transcript stood when the passages were read (`Docs::epoch`): vectors of a meeting that let its transcript go
+    /// since are refused under the lock, so no vector of a dropped line comes back.
+    pub fn put_embeddings(&self, id: &str, epoch: u64, vectors: &[Vector]) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            if self.epoch(meeting) != epoch || !unlocked.index.contains_key(&meeting) {
+                return Err(crate::meetings::NOT_FOUND);
+            }
+            unlocked.container.append(meeting, records::EMBEDDINGS, &encode(vectors))
+        })
     }
 
     /// The vectors that a meeting has.

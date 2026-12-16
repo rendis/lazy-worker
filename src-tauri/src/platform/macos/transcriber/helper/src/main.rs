@@ -21,8 +21,8 @@ mod cohere;
 mod faces;
 
 use meetings_wire::{
-    check_answer, decode_pixels, decode_request, language::Guard, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Voice, FIRST_MODEL_FD,
-    COHERE_MODE, COHERE_WHISPER_MODE, PIXELS, REQUEST, SAMPLE_RATE,
+    check_answer, decode_pixels, decode_request, language::Guard, no_speech, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Tuning, Voice,
+    FIRST_MODEL_FD, COHERE_MODE, COHERE_WHISPER_MODE, LOGPROB_THRESHOLD, NO_SPEECH_THRESHOLD, PIXELS, REQUEST, SAMPLE_RATE,
 };
 use sherpa_onnx::{
     FastClusteringConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, OfflineSpeakerDiarizationSegment,
@@ -47,8 +47,13 @@ const MAX_VOICE_SAMPLES: usize = 15 * SAMPLE_RATE as usize;
 /// window under the minimum is dropped (a short stretch measures a voice badly).
 const ENROLL_WINDOW: usize = 8 * SAMPLE_RATE as usize;
 const ENROLL_MIN_WINDOW: usize = 3 * SAMPLE_RATE as usize;
-/// A phrase that the model itself calls non-speech above this probability is dropped.
-const NO_SPEECH: f32 = 0.7;
+/// The temperature fallback of the reference (OpenAI `transcribe.py`, whisper.cpp `whisper-cli`): start at 0, add 0.2 up to
+/// 1.0 while the text repeats itself (entropy under 2.4, whisper.cpp's stand-in for the compression ratio) or the model is
+/// unsure of it (average log probability under -1.0). They are also whisper.cpp's defaults; set here so they never drift.
+const TEMPERATURE_INC: f32 = 0.2;
+const ENTROPY_THRESHOLD: f32 = 2.4;
+/// The samples that greedy decoding draws when the fallback raises the temperature (`best_of`, 5 in the reference).
+const BEST_OF: i32 = 5;
 const WHISPER_THREADS: usize = 4;
 /// Silero's settings: the threshold and window are the ones of the sherpa-onnx examples (window 512 at 16 kHz). A pause
 /// of 0.3 s ends a stretch of speech, and a stretch under 0.15 s is a click.
@@ -191,11 +196,22 @@ fn clean(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `quick` is the provisional reading of a phrase that is still being said: one segment, no timestamps, so the decoder
-/// does the least work (the settings of whisper.cpp's `stream` example). A non-empty `prompt` is the initial prompt of
-/// whisper.cpp (`set_initial_prompt`): the words of the person, which bias the model toward their spelling.
-fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32], quick: bool, prompt: &str) -> Result<Vec<Phrase>, &'static str> {
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+/// `quick` is the provisional reading of a phrase that is still being said: one segment, no timestamps, greedy with one
+/// decoder, so the decoder does the least work (the settings of whisper.cpp's `stream` example). A final reading decodes as
+/// `tuning` says (`Tuning::FINAL`: beam search of 5). A non-empty `prompt` is the initial prompt of whisper.cpp
+/// (`set_initial_prompt`): the words of the person, which bias the model toward their spelling. `eot` is the first special
+/// token of the model: the tokens from it on are not words and do not count in a segment's average log probability.
+fn decode_with(state: &mut WhisperState, eot: i32, language: &'static str, samples: &[f32], quick: bool, prompt: &str, tuning: Tuning) -> Result<Vec<Phrase>, &'static str> {
+    // whisper-rs 0.16 sets `greedy.best_of` only for the greedy strategy: under beam search the fallback samples with one
+    // decoder (whisper.cpp leaves it at -1, read as 1), where `whisper-cli` uses 5. The beam itself is the reference's.
+    let strategy = if quick {
+        SamplingStrategy::Greedy { best_of: 1 }
+    } else if tuning.beam > 1 {
+        SamplingStrategy::BeamSearch { beam_size: i32::from(tuning.beam), patience: -1.0 }
+    } else {
+        SamplingStrategy::Greedy { best_of: BEST_OF }
+    };
+    let mut params = FullParams::new(strategy);
     params.set_language(Some(language));
     params.set_n_threads(WHISPER_THREADS as i32);
     // Each chunk stands alone: what came before is not context, so one wrong chunk cannot start a loop (p1).
@@ -203,7 +219,13 @@ fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32]
     params.set_translate(false);
     params.set_suppress_blank(true);
     params.set_suppress_nst(true);
-    params.set_no_speech_thold(0.6);
+    params.set_no_speech_thold(NO_SPEECH_THRESHOLD);
+    params.set_temperature(0.0);
+    // A provisional reading is replaced within seconds: one greedy decode, never the fallback's up to six (`stream` sets no
+    // fallback either). The final reading keeps the reference's fallback.
+    params.set_temperature_inc(if quick { 0.0 } else { TEMPERATURE_INC });
+    params.set_entropy_thold(ENTROPY_THRESHOLD);
+    params.set_logprob_thold(LOGPROB_THRESHOLD);
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
@@ -220,7 +242,7 @@ fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32]
     let mut phrases = Vec::new();
     for segment in state.as_iter() {
         let text = clean(&segment.to_str_lossy().map_err(|_| "meetingsTranscribeFailed")?);
-        if text.is_empty() || segment.no_speech_probability() > NO_SPEECH {
+        if text.is_empty() || no_speech(segment.no_speech_probability(), average_logprob(&segment, eot)) {
             continue;
         }
         phrases.push(Phrase {
@@ -232,6 +254,21 @@ fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32]
         });
     }
     Ok(phrases)
+}
+
+/// The average log probability of the words of a segment (its tokens before the special ones), as the reference averages
+/// it over the decoded text. A segment with no word tokens counts as unsure.
+fn average_logprob(segment: &whisper_rs::WhisperSegment<'_>, eot: i32) -> f32 {
+    let (mut sum, mut count) = (0.0f32, 0u32);
+    for index in 0..segment.n_tokens() {
+        let Some(token) = segment.get_token(index) else { continue };
+        let data = token.token_data();
+        if data.id < eot && data.plog.is_finite() {
+            sum += data.plog;
+            count += 1;
+        }
+    }
+    if count == 0 { f32::NEG_INFINITY } else { sum / count as f32 }
 }
 
 /// The probability that the model gives each allowed language for this chunk (one pass of its language detection).
@@ -248,6 +285,8 @@ fn language_scores(state: &mut WhisperState, allowed: &[String], samples: &[f32]
 
 struct Speech {
     whisper: Option<WhisperState>,
+    /// The end-of-text token of the Whisper model: the special tokens start there.
+    eot: i32,
     cohere: Option<cohere::Model>,
     /// The language of the meeting, kept across chunks and channels.
     guard: Guard,
@@ -284,20 +323,21 @@ impl Speech {
             Some(COHERE_WHISPER_MODE) => (Some(cohere::Model::load(FIRST_MODEL_FD, FIRST_MODEL_FD + 4, FIRST_MODEL_FD + 5)?), Some(6)),
             _ => return None,
         };
-        let whisper = match whisper_file {
+        let (whisper, eot) = match whisper_file {
             Some(index) => {
                 let mut parameters = WhisperContextParameters::default();
                 parameters.flash_attn(true);
                 let context = WhisperContext::new_with_params(fd_path(index), parameters).ok()?;
-                Some(context.create_state().ok()?)
+                let eot = context.token_eot();
+                (Some(context.create_state().ok()?), eot)
             }
-            None => None,
+            None => (None, i32::MAX),
         };
-        Some(Self { whisper, cohere, guard: Guard::default() })
+        Some(Self { whisper, eot, cohere, guard: Guard::default() })
     }
 
     /// Use the same allowed language and hysteresis for both speech models. A provisional read never moves the guard.
-    fn recognize(&mut self, language: Language, samples: &[f32], seconds: f32, quick: bool, prompt: &str) -> Result<Transcript, &'static str> {
+    fn recognize(&mut self, language: Language, samples: &[f32], seconds: f32, quick: bool, prompt: &str, tuning: Tuning) -> Result<Transcript, &'static str> {
         const FAILED: &str = "meetingsTranscribeFailed";
         let allowed = language.allowed();
         let current = self.guard.current().filter(|code| allowed.iter().any(|candidate| candidate == code));
@@ -320,7 +360,7 @@ impl Speech {
             return Ok(Transcript::Cohere(recognition, chosen));
         }
         let code = whisper_rs::get_lang_id(&chosen).and_then(whisper_rs::get_lang_str).ok_or(FAILED)?;
-        decode_with(self.whisper.as_mut().ok_or(FAILED)?, code, samples, quick, prompt).map(Transcript::Whisper)
+        decode_with(self.whisper.as_mut().ok_or(FAILED)?, self.eot, code, samples, quick, prompt, tuning).map(Transcript::Whisper)
     }
 }
 
@@ -332,7 +372,7 @@ fn provisional(engine: &mut Engine, language: Language, samples: Vec<f32>, promp
     if samples.len() < MIN_SAMPLES {
         samples.resize(MIN_SAMPLES, 0.0);
     }
-    let transcript = engine.speech.recognize(language, &samples, 0.0, true, prompt)?;
+    let transcript = engine.speech.recognize(language, &samples, 0.0, true, prompt, Tuning::default())?;
     let mut phrases = transcript.phrases(samples.len(), None, &[]);
     let offset_ms = offset as u64 * 1000 / u64::from(SAMPLE_RATE);
     for phrase in &mut phrases {
@@ -433,7 +473,7 @@ fn enroll(engine: &Engine, samples: &[f32]) -> Option<Voice> {
     (length > 1e-6).then(|| Voice { id: 0, speech_ms: speech.len() as u64 * 1000 / u64::from(SAMPLE_RATE), embedding: sum.iter().map(|x| x / length).collect() })
 }
 
-fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f32>, prompt: &str) -> Result<Heard, &'static str> {
+fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f32>, prompt: &str, tuning: Tuning) -> Result<Heard, &'static str> {
     let Some((mut samples, offset)) = speech_only(&engine.activity, &samples) else { return Ok(Heard::default()) };
     let unpadded = samples.len();
     let duration = unpadded as u64 * 1000 / u64::from(SAMPLE_RATE);
@@ -448,7 +488,7 @@ fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f3
             let engine = EngineRef { diarizer, embedder };
             voices.then(|| separate(&engine, &samples))
         });
-        let transcript = speech.recognize(language, &samples, duration as f32 / 1000.0, false, prompt);
+        let transcript = speech.recognize(language, &samples, duration as f32 / 1000.0, false, prompt, tuning);
         (transcript, voices_job.join().unwrap_or(None))
     });
     let (turns, voices) = separated.unwrap_or_default();
@@ -568,7 +608,7 @@ fn main() {
         };
         let reply = match request {
             Request::Quit => break,
-            Request::Transcribe { language, voices, prompt } => match handle(&mut engine, language, voices, samples, &prompt) {
+            Request::Transcribe { language, voices, prompt, tuning } => match handle(&mut engine, language, voices, samples, &prompt, tuning) {
                 Ok(heard) => Answer::Heard(heard),
                 Err(code) => Answer::Failed { code: code.into() },
             },

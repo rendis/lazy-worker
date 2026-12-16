@@ -477,6 +477,133 @@ fn a_failed_microphone_marks_the_interval_while_playback_continues() {
 }
 
 #[test]
+fn a_meeting_channel_that_fails_mid_call_never_reopens_the_microphone_and_the_gap_is_real() {
+    // The helper builds its tap again by itself: the app sends no second capture, which would close and reopen the microphone.
+    let f = fixture(fake::MeetingAudio::scripted(vec![
+        Message::Audio { channel: Channel::Meeting, at_ns: 1_000_000_000, samples: vec![0.1; 16_000] },
+        Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")),
+        Message::Audio { channel: Channel::Meeting, at_ns: 5_000_000_000, samples: vec![0.1; 16_000] },
+    ]), Settings::default());
+    let active = f.recorder.start_manual("everything").unwrap();
+    thread::sleep(RECOVER_GRACE * 2);
+    assert!(!f.host.warnings.lock().unwrap().contains(&"meetingsCaptureFailed"), "a channel that came back is not told");
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    assert_eq!(f.audio.commands.all().iter().filter(|command| matches!(command, Command::Capture(_))).count(), 1);
+    let lost = f.vault.read(&active.id).unwrap().losses;
+    assert_eq!(lost.iter().map(|span| (span.reason, span.start_ms, span.end_ms)).collect::<Vec<_>>(), vec![(Reason::Capture, 1000, 4000)]);
+}
+
+#[test]
+fn a_meeting_channel_that_stays_away_is_told_after_the_grace_and_the_loss_runs_on() {
+    let f = fixture(fake::MeetingAudio::scripted(vec![
+        Message::Audio { channel: Channel::Meeting, at_ns: 1_000_000_000, samples: vec![0.1; 16_000] },
+        Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")),
+        Message::Audio { channel: Channel::Microphone, at_ns: 5_000_000_000, samples: vec![0.1; 16_000] },
+    ]), Settings::default());
+    let active = f.recorder.start_manual("everything").unwrap();
+    let started = Instant::now();
+    wait_for("the warning", || f.host.warnings.lock().unwrap().contains(&"meetingsCaptureFailed"));
+    assert!(started.elapsed() >= RECOVER_GRACE, "the helper gets its grace first: {:?}", started.elapsed());
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    assert_eq!(f.audio.commands.all().iter().filter(|command| matches!(command, Command::Capture(_))).count(), 1, "the microphone is never reopened");
+    let lost = f.vault.read(&active.id).unwrap().losses;
+    assert_eq!(lost.iter().map(|span| (span.reason, span.start_ms, span.end_ms)).collect::<Vec<_>>(), vec![(Reason::Capture, 1000, 5000)]);
+}
+
+#[test]
+fn a_meeting_channel_told_as_failed_takes_the_warning_back_once_it_returns() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let f = fixture(fake::MeetingAudio::scripted(vec![
+        Message::Audio { channel: Channel::Meeting, at_ns: 1_000_000_000, samples: vec![0.1; 16_000] },
+        Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")),
+        // The helper rebuilt the tap after the grace: meeting audio comes back.
+        Message::Audio { channel: Channel::Meeting, at_ns: 20_000_000_000, samples: vec![0.1; 16_000] },
+    ]), Settings::default());
+    f.audio.hold.store(true, SeqCst);
+    f.audio.pass.store(1, SeqCst);
+    f.recorder.start_manual("everything").unwrap();
+    wait_for("the warning", || f.recorder.recording().is_some_and(|recording| recording.warning == Some("meetingsCaptureFailed")));
+    f.audio.pass.store(1, SeqCst);
+    wait_for("the warning to clear", || f.recorder.recording().is_some_and(|recording| recording.warning.is_none()));
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+}
+
+#[test]
+fn a_channel_that_fails_while_the_call_is_quiet_is_left_to_the_helper_and_not_told() {
+    let call = vec![process("us.zoom.xos", true)];
+    let audio = fake::MeetingAudio::scripted(vec![
+        Message::Event(Event::Processes(call)),
+        // The program stops all audio: the recording is quiet, and its end waits for the grace time.
+        Message::Event(Event::Processes(Vec::new())),
+        Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")),
+    ]);
+    let f = fixture(audio, Settings { on_start: OnStart::Record, ..Settings::default() });
+    f.recorder.set_detecting(true);
+    wait_for("the recording", || f.recorder.recording().is_some());
+    thread::sleep(RECOVER_GRACE * 3);
+    assert_eq!(f.audio.commands.all().iter().filter(|command| matches!(command, Command::Capture(_))).count(), 1);
+    assert!(!f.host.warnings.lock().unwrap().contains(&"meetingsCaptureFailed"));
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+}
+
+#[test]
+fn a_channel_missing_across_a_pause_loses_no_paused_time() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let f = fixture(fake::MeetingAudio::scripted(vec![
+        Message::Audio { channel: Channel::Meeting, at_ns: 1_000_000_000, samples: vec![0.1; 16_000] },
+        Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")),
+        Message::Audio { channel: Channel::Microphone, at_ns: 1_000_000_000, samples: vec![0.1; 32_000] },
+        // After the pause: the meeting clock went on to 10 s.
+        Message::Audio { channel: Channel::Meeting, at_ns: 10_000_000_000, samples: vec![0.1; 16_000] },
+    ]), Settings::default());
+    f.audio.hold.store(true, SeqCst);
+    f.audio.pass.store(2, SeqCst);
+    let active = f.recorder.start_manual("everything").unwrap();
+    wait_for("the audio before the pause", || f.audio.pass.load(SeqCst) == 0);
+    thread::sleep(Duration::from_millis(100));
+    f.recorder.pause(true).unwrap();
+    wait_for("the pause", || f.audio.commands.all().contains(&Command::Stop));
+    f.recorder.pause(false).unwrap();
+    wait_for("the resume", || f.audio.commands.all().iter().filter(|command| matches!(command, Command::Capture(_))).count() == 2);
+    f.audio.pass.store(1, SeqCst);
+    wait_for("the audio after the resume", || f.audio.pass.load(SeqCst) == 0);
+    thread::sleep(Duration::from_millis(100));
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    let lost = f.vault.read(&active.id).unwrap().losses;
+    assert_eq!(lost.iter().map(|span| (span.reason, span.start_ms, span.end_ms)).collect::<Vec<_>>(), vec![(Reason::Capture, 1000, 2000)]);
+}
+
+#[test]
+fn a_channel_that_fails_as_the_call_ends_is_no_loss() {
+    let f = fixture(fake::MeetingAudio::scripted(vec![
+        Message::Audio { channel: Channel::Meeting, at_ns: 1_000_000_000, samples: vec![0.1; 16_000] },
+        Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")),
+    ]), Settings::default());
+    f.audio.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    let active = f.recorder.start_manual("everything").unwrap();
+    f.recorder.shared.lock().unwrap().recording.as_mut().unwrap().call_closed = Some(Instant::now());
+    f.audio.pass.store(1, std::sync::atomic::Ordering::SeqCst);
+    wait_for("the failure to be read", || f.audio.pass.load(std::sync::atomic::Ordering::SeqCst) == 0);
+    thread::sleep(Duration::from_millis(100));
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    assert_eq!(f.audio.commands.all().iter().filter(|command| matches!(command, Command::Capture(_))).count(), 1);
+    assert!(f.vault.read(&active.id).unwrap().losses.is_empty());
+}
+
+#[test]
+fn starting_after_the_sources_were_listed_reuses_the_session_without_a_second_probe() {
+    let f = fixture(fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("zoom.us", true)]))]), Settings::default());
+    let listed = Instant::now();
+    f.recorder.sources();
+    let first = listed.elapsed();
+    let again = Instant::now();
+    f.recorder.sources();
+    // The helper session is still up: the second listing reads the list it has, with no probe and no wait.
+    assert!(again.elapsed() <= first.max(Duration::from_millis(50)), "{:?} then {first:?}", again.elapsed());
+    assert!(f.recorder.control.lock().unwrap().is_some(), "the thread stays up for the start that follows");
+}
+
+#[test]
 fn a_writer_that_cannot_start_never_opens_audio() {
     let f = fixture(fake::MeetingAudio::default(), Settings::default());
     f.recorder.set_consumer(Arc::new(|_, _| Err("meetingsTranscribeFailed")));

@@ -2,7 +2,7 @@
 //! Its reasoning is off (the helper uses the model's raw chat format with no thought channel). The model is 8 GB, so the
 //! session is opened when work comes and closed after `IDLE` with none.
 
-use super::{Prompt, Writer, LOCAL_BUDGET, NO_LOCAL_MODEL, TOO_LONG};
+use super::{Prompt, Tokens, Writer, LOCAL_BUDGET, NO_LOCAL_MODEL, TOO_LONG};
 use crate::{
     meetings::models::ModelStore,
     platform::{Code, LanguageModel, Writing},
@@ -50,7 +50,7 @@ impl Local {
 }
 
 impl Writer for Arc<Local> {
-    fn complete(&self, prompt: &Prompt) -> Result<String, Code> {
+    fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
         let mut session = self.session.lock().unwrap();
         if session.is_none() {
             let file = self.store.open_local().map_err(|code| if code == crate::meetings::models::MISSING { NO_LOCAL_MODEL } else { code })?;
@@ -60,7 +60,7 @@ impl Writer for Arc<Local> {
         let result = writing.complete(&prompt.local_parts(), prompt.max_tokens);
         *used = Instant::now();
         match result {
-            Ok(done) => Ok(done.text),
+            Ok(done) => Ok((done.text, Tokens::of(u64::from(done.prompt_tokens), u64::from(done.output_tokens), 0))),
             Err(code) => {
                 // A helper that failed may be gone or stuck: the next call starts a new one.
                 *session = None;

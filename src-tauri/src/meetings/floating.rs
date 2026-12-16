@@ -16,7 +16,6 @@
 //!   controls another device never gets either: those requests are Local-only.
 
 use super::{
-    settings::FloatingMode,
     vault::Segment,
     Recording,
 };
@@ -62,6 +61,10 @@ const APP_GRACE: Duration = Duration::from_millis(2500);
 /// How long the window must stay where it is before it is saved and snapped.
 const SETTLE: Duration = Duration::from_millis(400);
 /// A corner closer than this many points pulls the window in, and the margin it keeps from the edges.
+/// The pill grows to this while its menu is open, so the menu fits in the window, and shrinks back when it closes.
+const MENU: Dims = Dims { width: 300.0, height: 440.0 };
+/// The panel never shows less glass than this, so its words keep a ground to read on.
+const LEAST_GLASS: u8 = 20;
 const SNAP: f64 = 48.0;
 const MARGIN: f64 = 14.0;
 
@@ -116,16 +119,14 @@ struct Dims {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Wide,
-    Single,
     Compact,
     Minimal,
 }
 
 impl Slot {
-    fn of(size: Size, mode: FloatingMode) -> Self {
+    fn of(size: Size) -> Self {
         match size {
-            Size::Expanded if mode == FloatingMode::Both => Self::Wide,
-            Size::Expanded => Self::Single,
+            Size::Expanded => Self::Wide,
             Size::Compact => Self::Compact,
             Size::Minimal => Self::Minimal,
         }
@@ -134,7 +135,6 @@ impl Slot {
     fn standard(self) -> Dims {
         match self {
             Self::Wide => Dims { width: 660.0, height: 420.0 },
-            Self::Single => Dims { width: 400.0, height: 420.0 },
             Self::Compact => Dims { width: 340.0, height: 400.0 },
             Self::Minimal => Dims { width: 200.0, height: 46.0 },
         }
@@ -144,9 +144,10 @@ impl Slot {
     fn least(self) -> Dims {
         match self {
             Self::Wide => Dims { width: 500.0, height: 280.0 },
-            Self::Single => Dims { width: 340.0, height: 280.0 },
             Self::Compact => Dims { width: 280.0, height: 220.0 },
-            Self::Minimal => Dims { width: 150.0, height: 40.0 },
+            // The pill's bar at its widest (floating.css): 17 of padding, the dot and an "1:59:59" timer (69), the
+            // indicator (28) and its three buttons (76). Its one row is 46 high.
+            Self::Minimal => Dims { width: 192.0, height: 46.0 },
         }
     }
 }
@@ -168,10 +169,10 @@ struct Saved {
     y: Option<f64>,
     size: Size,
     expanded: Option<Dims>,
-    /// The expanded size with one column (Text or Summary).
-    single: Option<Dims>,
     compact: Option<Dims>,
     minimal: Option<Dims>,
+    /// How much of its glass the panel shows, in percent (the slider of the menu). Only this window's own look.
+    glass: Option<u8>,
 }
 
 impl Saved {
@@ -182,7 +183,6 @@ impl Saved {
     fn dims(&self, slot: Slot) -> Option<Dims> {
         match slot {
             Slot::Wide => self.expanded,
-            Slot::Single => self.single,
             Slot::Compact => self.compact,
             Slot::Minimal => self.minimal,
         }
@@ -191,7 +191,6 @@ impl Saved {
     fn set_dims(&mut self, slot: Slot, dims: Dims) {
         match slot {
             Slot::Wide => self.expanded = Some(dims),
-            Slot::Single => self.single = Some(dims),
             Slot::Compact => self.compact = Some(dims),
             Slot::Minimal => self.minimal = Some(dims),
         }
@@ -257,7 +256,10 @@ fn decide(recording: Option<&str>, open: bool, hidden_for: Option<&str>, ended_f
 pub struct WindowState {
     pub look: Option<Look>,
     pub size: Size,
-    pub mode: FloatingMode,
+    /// The glass of the panel, in percent.
+    pub opacity: u8,
+    /// The pill is grown for its menu.
+    pub menu: bool,
 }
 
 struct Inner {
@@ -269,7 +271,8 @@ struct Inner {
     ended_since: Option<Instant>,
     look: Option<Look>,
     size: Size,
-    mode: FloatingMode,
+    /// The menu of the pill is open: the window is grown for it, from this place.
+    menu: Option<(f64, f64)>,
     saved: Saved,
     covered: bool,
     protected: bool,
@@ -277,7 +280,17 @@ struct Inner {
 
 impl Default for Inner {
     fn default() -> Self {
-        Self { notes_for: None, hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), mode: FloatingMode::default(), saved: Saved::default(), covered: false, protected: true }
+        Self { notes_for: None, hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), menu: None, saved: Saved::default(), covered: false, protected: true }
+    }
+}
+
+impl Inner {
+    /// What belongs to one window only: a new window starts without it, and a closed one leaves none of it behind (a
+    /// menu that was open when the window went would keep the next pill "grown" and its old place).
+    fn forget_window(&mut self) {
+        self.look = None;
+        self.covered = false;
+        self.menu = None;
     }
 }
 
@@ -325,8 +338,9 @@ fn area(app: &AppHandle, window: Option<&WebviewWindow>) -> Area {
     }
 }
 
-/// The webview may only finish writing the recording this panel belongs to, never an arbitrary meeting.
-pub fn accepts_notes(app: &AppHandle, id: &str) -> bool {
+/// The webview may only write to the recording this panel belongs to (its notes, title, marks, and names), never an
+/// arbitrary meeting.
+pub fn shows(app: &AppHandle, id: &str) -> bool {
     let panel = state(app);
     let inner = panel.inner.lock().unwrap();
     inner.notes_for.as_deref() == Some(id) && inner.ended_since.is_none_or(|end| end.elapsed() < END_SHOW)
@@ -336,7 +350,7 @@ pub fn accepts_notes(app: &AppHandle, id: &str) -> bool {
 fn window_state(app: &AppHandle, label: &str) -> WindowState {
     let floating = panel(app, label);
     let inner = floating.inner.lock().unwrap();
-    WindowState { look: inner.look, size: inner.size, mode: inner.mode }
+    WindowState { look: inner.look, size: inner.size, opacity: inner.saved.glass.unwrap_or(100), menu: inner.menu.is_some() }
 }
 
 /// Runs `run` with the native window, on the thread that owns windows.
@@ -393,14 +407,30 @@ pub async fn edit_notes(app: &AppHandle, label: &str, editing: bool) -> Result<(
     apply(app, label, move |system, native| system.edit_notes(native, editing)).await
 }
 
-/// Even at maximum transparency the controls to pause and end must remain visible.
+/// The glass of the panel keeps a ground for its words.
 fn checked_opacity(opacity: u8) -> Result<u8, &'static str> {
-    (40..=100).contains(&opacity).then_some(opacity).ok_or("badRequest")
+    (LEAST_GLASS..=100).contains(&opacity).then_some(opacity).ok_or("badRequest")
 }
 
+/// The slider of the menu: how much glass the panel shows. The page draws it; the app keeps the number for the next
+/// recording (the preview keeps none).
 pub async fn set_opacity(app: &AppHandle, label: &str, opacity: u8) -> Result<(), &'static str> {
     let opacity = checked_opacity(opacity)?;
-    apply(app, label, move |system, native| system.set_opacity(native, opacity)).await
+    if !matches!(label, LABEL | PREVIEW) {
+        return Err("notPermitted");
+    }
+    let floating = panel(app, label);
+    let saved = {
+        let mut inner = floating.inner.lock().unwrap();
+        inner.saved.glass = Some(opacity);
+        inner.saved
+    };
+    if label != PREVIEW {
+        if let Some(path) = app.path().app_config_dir().ok().map(|directory| directory.join(FILE)) {
+            write(&path, &saved);
+        }
+    }
+    Ok(())
 }
 
 fn present_panel(window: &WebviewWindow) {
@@ -503,6 +533,7 @@ pub fn close(app: &AppHandle) {
     let _ = destroy(app, LABEL);
     let floating = state(app);
     let mut inner = floating.inner.lock().unwrap();
+    inner.forget_window();
     inner.ended_since = None;
     inner.notes_for = None;
     inner.hidden_for = None;
@@ -595,12 +626,9 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
         let mut inner = floating.inner.lock().unwrap();
         inner.saved = path.as_deref().map(Saved::read).unwrap_or_default();
         inner.size = inner.saved.size;
-        // Both columns need the room of the expanded size: a smaller one opens on the transcript.
-        inner.mode = if inner.size != Size::Expanded && settings.floating_mode == FloatingMode::Both { FloatingMode::Text } else { settings.floating_mode };
-        inner.look = None;
-        inner.covered = false;
+        inner.forget_window();
         inner.protected = settings.hide_on_capture;
-        (inner.saved, inner.protected, Slot::of(inner.size, inner.mode))
+        (inner.saved, inner.protected, Slot::of(inner.size))
     };
     let area = area(app, None);
     let dims = fit(slot, saved.dims(slot), area);
@@ -615,12 +643,7 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
         reveal::created(app, label);
     }
     let page = if label == PREVIEW {
-        let mode = match settings.floating_mode {
-            FloatingMode::Both => "both",
-            FloatingMode::Summary => "summary",
-            FloatingMode::Text => "text",
-        };
-        format!("{PAGE}?demo=1&lang={language}&mode={mode}&size=expanded")
+        format!("{PAGE}?demo=1&lang={language}&size=expanded")
     } else {
         format!("{PAGE}?lang={language}")
     };
@@ -695,11 +718,14 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     let floating = panel(app, window.label());
     let saved = {
         let mut inner = floating.inner.lock().unwrap();
-        let (size, slot) = (inner.size, Slot::of(inner.size, inner.mode));
-        inner.saved.x = Some(x);
-        inner.saved.y = Some(y);
-        inner.saved.size = size;
-        inner.saved.set_dims(slot, dims);
+        let (size, slot) = (inner.size, Slot::of(inner.size));
+        // A pill grown for its menu is not a size the person chose, and it returns to where it was: keep both.
+        if inner.menu.is_none() {
+            inner.saved.x = Some(x);
+            inner.saved.y = Some(y);
+            inner.saved.size = size;
+            inner.saved.set_dims(slot, dims);
+        }
         inner.saved
     };
     if let Some(path) = path {
@@ -707,36 +733,59 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     }
 }
 
-/// The page chose a mode, a size, or both. A new shape gives the window the dimensions it had last time in that shape:
-/// a new size, or one column after two in the expanded size (and back).
-pub fn set_layout(app: &AppHandle, label: &str, mode: Option<FloatingMode>, size: Option<Size>) -> WindowState {
+/// The dimensions of a shape. The pill grows for its menu and keeps its own saved size for when it closes.
+fn shape(slot: Slot, menu: bool, saved: Option<Dims>, area: Area) -> Dims {
+    let dims = fit(slot, saved, area);
+    if menu && slot == Slot::Minimal {
+        Dims { width: dims.width.max(MENU.width).min(area.width), height: dims.height.max(MENU.height).min(area.height) }
+    } else {
+        dims
+    }
+}
+
+/// The page chose a size, or opened or closed the menu of the pill. A new shape gives the window the
+/// dimensions it had last time in that size. The
+/// pill grows while its menu is open and goes back to the place it had.
+pub fn set_layout(app: &AppHandle, label: &str, size: Option<Size>, menu: Option<bool>) -> WindowState {
     let floating = panel(app, label);
+    let window = app.get_webview_window(label);
+    let here = window.as_ref().and_then(|window| {
+        let scale = window.scale_factor().ok()?;
+        window.outer_position().ok().map(|position| position.to_logical::<f64>(scale))
+    });
     let changed = {
         let mut inner = floating.inner.lock().unwrap();
-        let before = Slot::of(inner.size, inner.mode);
-        if let Some(mode) = mode {
-            inner.mode = mode;
-        }
+        let before = (Slot::of(inner.size), inner.menu.is_some());
         if let Some(size) = size {
             inner.size = size;
         }
-        let after = Slot::of(inner.size, inner.mode);
-        (after != before).then_some((after, inner.saved))
+        let slot = Slot::of(inner.size);
+        // The menu grows the pill only; the other sizes show it over their own page.
+        let grown = menu.unwrap_or(inner.menu.is_some()) && slot == Slot::Minimal;
+        let from = if grown {
+            if inner.menu.is_none() {
+                inner.menu = here.map(|position| (position.x, position.y)).or(Some((0.0, 0.0)));
+            }
+            None
+        } else {
+            inner.menu.take()
+        };
+        ((slot, grown) != before).then_some((slot, grown, from, inner.saved))
     };
-    if let (Some((slot, saved)), Some(window)) = (changed, app.get_webview_window(label)) {
+    if let (Some((slot, menu, from, saved)), Some(window)) = (changed, window) {
         let handle = app.clone();
         let target = window.clone();
         let system = app.state::<platform::System>().floating_window.clone();
         let _ = window.run_on_main_thread(move || {
             let area = area(&handle, Some(&target));
-            let dims = fit(slot, saved.dims(slot), area);
+            let dims = shape(slot, menu, saved.dims(slot), area);
             let least = slot.least();
             // The least first, so a window that is smaller than the old least can shrink.
             let _ = target.set_min_size(Some(LogicalSize::new(least.width.min(dims.width), least.height.min(dims.height))));
             // The window keeps its top left corner, stays inside the screen, and glides to its new shape.
             let (Ok(scale), Ok(position)) = (target.scale_factor(), target.outer_position()) else { return };
             let position = position.to_logical::<f64>(scale);
-            let (x, y) = place((position.x, position.y), dims, area);
+            let (x, y) = place(from.unwrap_or((position.x, position.y)), dims, area);
             let frame = platform::Frame { x, y, width: dims.width, height: dims.height };
             let settle = target.clone();
             with_native(&target, move |native| {
@@ -777,22 +826,27 @@ struct Live {
     pictures: Vec<super::vault::PictureInfo>,
     /// What the watcher of the meeting window does (names of programs only).
     screen: super::screens::Status,
+    /// The summary passes that work now, so a view that opens late shows them right.
+    summary_status: super::summary::Status,
+    /// The text is corrected while the meeting runs (the switch of the menu).
+    live_format: bool,
 }
 
 /// What the live views need when they open: the recording, the lines and the summary so far, the marks and the notes.
 /// Later changes arrive as events.
 pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
-    let (recording, vault, screens) = {
+    let (recording, vault, screens, summaries, live_format) = {
         let tools = controller.lock().map_err(|_| "workerUnavailable")?;
-        (tools.meetings.recording(), tools.meetings.vault(), tools.meetings.screens())
+        (tools.meetings.recording(), tools.meetings.vault(), tools.meetings.screens(), tools.meetings.summaries(), tools.activity.preferences().meetings.live_format)
     };
     let window = window_state(app, LABEL);
     let Some(current) = recording else {
-        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), marked: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default() }).map_err(|_| "workerUnavailable");
+        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), marked: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default(), summary_status: Default::default(), live_format }).map_err(|_| "workerUnavailable");
     };
     let meeting = vault.read(&current.id)?;
     let screen = screens.status(&current.id);
-    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, formatted: meeting.formatted, summary: meeting.summary, marks: meeting.marks, marked: meeting.marked, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen })
+    let summary_status = summaries.status(&current.id);
+    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, formatted: meeting.formatted, summary: meeting.summary, marks: meeting.marks, marked: meeting.marked, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen, summary_status, live_format })
         .map_err(|_| "workerUnavailable")
 }
 
@@ -817,11 +871,11 @@ mod tests {
     const SCREEN: Area = Area { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 };
 
     #[test]
-    fn the_window_cannot_be_made_invisible_by_a_slider_request() {
-        for opacity in [0, 39, 101, 255] {
+    fn the_glass_keeps_a_ground_for_the_words_whatever_the_slider_asks() {
+        for opacity in [0, 19, 101, 255] {
             assert_eq!(checked_opacity(opacity), Err("badRequest"));
         }
-        for opacity in [40, 75, 100] {
+        for opacity in [20, 75, 100] {
             assert_eq!(checked_opacity(opacity), Ok(opacity));
         }
     }
@@ -853,12 +907,33 @@ mod tests {
     }
 
     #[test]
+    fn the_pill_grows_for_its_menu_and_no_other_size_does() {
+        let pill = shape(Slot::Minimal, false, None, SCREEN);
+        assert_eq!(pill, Slot::Minimal.standard());
+        let grown = shape(Slot::Minimal, true, None, SCREEN);
+        assert!(grown.width >= MENU.width && grown.height >= MENU.height);
+        // A pill that the person made larger than the menu keeps its size.
+        let big = Dims { width: 500.0, height: 600.0 };
+        assert_eq!(shape(Slot::Minimal, true, Some(big), SCREEN), big);
+        assert_eq!(shape(Slot::Compact, true, None, SCREEN), Slot::Compact.standard());
+        assert_eq!(shape(Slot::Wide, true, None, SCREEN), Slot::Wide.standard());
+    }
+
+    #[test]
+    fn a_window_that_closes_with_its_menu_open_leaves_the_next_one_not_grown() {
+        let mut inner = Inner { menu: Some((40.0, 80.0)), covered: true, ..Inner::default() };
+        inner.forget_window();
+        assert_eq!(inner.menu, None);
+        assert!(!inner.covered);
+    }
+
+    #[test]
     fn the_geometry_file_holds_numbers_and_reads_back() {
         let path = crate::test_support::temp_root().join(format!("lw-meeting-window-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let mut saved = Saved { x: Some(10.0), y: Some(30.0), ..Saved::default() };
+        let mut saved = Saved { x: Some(10.0), y: Some(30.0), glass: Some(55), ..Saved::default() };
         saved.set_dims(Slot::Compact, Dims { width: 300.0, height: 250.0 });
-        saved.set_dims(Slot::Single, Dims { width: 380.0, height: 410.0 });
+        saved.set_dims(Slot::Wide, Dims { width: 700.0, height: 410.0 });
         write(&path, &saved);
         assert_eq!(Saved::read(&path), saved);
         // A shorter file after a longer one leaves nothing of the old.
@@ -875,16 +950,7 @@ mod tests {
         assert_eq!(fit(Slot::Wide, huge, SCREEN), Dims { width: 1440.0, height: 875.0 });
         assert_eq!(fit(Slot::Wide, tiny, SCREEN), Slot::Wide.least());
         assert_eq!(fit(Slot::Compact, None, SCREEN), Slot::Compact.standard());
-    }
-
-    #[test]
-    fn one_column_narrows_the_expanded_window_and_both_widen_it_again() {
-        assert_eq!(Slot::of(Size::Expanded, FloatingMode::Both), Slot::Wide);
-        assert_eq!(Slot::of(Size::Expanded, FloatingMode::Text), Slot::Single);
-        assert_eq!(Slot::of(Size::Expanded, FloatingMode::Summary), Slot::Single);
-        assert_eq!(Slot::of(Size::Compact, FloatingMode::Summary), Slot::Compact);
-        assert!(Slot::Single.standard().width < Slot::Wide.standard().width);
-        assert!(Slot::Single.least().width < Slot::Wide.least().width);
+        assert_eq!(fit(Slot::Minimal, tiny, SCREEN), Slot::Minimal.least(), "the pill never clips its buttons");
     }
 
     #[test]

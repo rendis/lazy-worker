@@ -34,8 +34,13 @@ const can: Record<string, Can[]> = {
     { icon: "mic", title: "guideMeetingsCanRecord", text: "guideMeetingsCanRecordText" },
     { icon: "users", title: "guideMeetingsCanVoices", text: "guideMeetingsCanVoicesText" },
     { icon: "sparkles", title: "guideMeetingsCanSummary", text: "guideMeetingsCanSummaryText" },
+    { icon: "user-round", title: "guideMeetingsCanChips", text: "guideMeetingsCanChipsText" },
+    { icon: "quote", title: "guideMeetingsCanSources", text: "guideMeetingsCanSourcesText" },
+    { icon: "refresh-cw", title: "guideMeetingsCanRegen", text: "guideMeetingsCanRegenText" },
     { icon: "picture-in-picture-2", title: "guideMeetingsCanFloating", text: "guideMeetingsCanFloatingText" },
+    { icon: "shapes", title: "guideMeetingsCanOrganize", text: "guideMeetingsCanOrganizeText" },
     { icon: "search", title: "guideMeetingsCanLibrary", text: "guideMeetingsCanLibraryText" },
+    { icon: "triangle-alert", title: "guideMeetingsCanGaps", text: "guideMeetingsCanGapsText" },
     { icon: "lock", title: "guideMeetingsCanPrivate", text: "guideMeetingsCanPrivateText" },
   ],
   caffeinate: [

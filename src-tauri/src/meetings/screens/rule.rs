@@ -25,6 +25,20 @@ pub enum Dropped {
     NoGate,
 }
 
+impl Dropped {
+    /// A fixed word for the dev-only diagnostics.
+    pub fn code(self) -> &'static str {
+        match self {
+            Dropped::NoAnswer => "no_answer",
+            Dropped::NotShared => "not_shared",
+            Dropped::People => "people",
+            Dropped::BadBox => "bad_box",
+            Dropped::Face => "face",
+            Dropped::NoGate => "no_gate",
+        }
+    }
+}
+
 /// The area to cut, from the model's answer. The box is checked as data from outside: finite, inside the window and big enough.
 pub fn shared_area(answer: Option<&Analysis>) -> Result<Rect, Dropped> {
     let answer = answer.ok_or(Dropped::NoAnswer)?;

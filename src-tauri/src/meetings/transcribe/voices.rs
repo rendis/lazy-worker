@@ -102,11 +102,12 @@ fn cosine_distance(a: &[f32], b: &[f32]) -> f32 {
     1.0 - dot / (na.sqrt() * nb.sqrt()).max(1e-9)
 }
 
-/// The cosine similarity that `THRESHOLD` stands for between two unit vectors.
-#[cfg(test)]
-pub fn same_voice_similarity() -> f32 {
-    1.0 - THRESHOLD * THRESHOLD / 2.0
-}
+/// The cosine similarity that `THRESHOLD` stands for between two unit vectors (about 0.752): below it two sounds are
+/// not one voice. It is the floor of a voice match after the diarization has named the voices. The speakers helper's
+/// scores are cosines of the raw WeSpeaker ResNet34 embeddings of FluidAudio's offline pipeline (`speakerDatabase` and
+/// `embedSpans`, no PLDA), the same model as the voices here, so pyannote's number carries over; FluidAudio's own `0.7`
+/// belongs to its online `DiarizerManager` (a distance) and is not used.
+pub const SAME_VOICE: f32 = 1.0 - THRESHOLD * THRESHOLD / 2.0;
 
 impl Book {
     /// The voices that are still themselves (not merged into another).
@@ -499,7 +500,7 @@ mod tests {
     #[test]
     fn the_threshold_is_pyannotes_and_means_a_cosine_of_about_075() {
         assert!((THRESHOLD - 0.704_565_5).abs() < 1e-6);
-        assert!((same_voice_similarity() - 0.7518).abs() < 1e-3);
+        assert!((SAME_VOICE - 0.7518).abs() < 1e-3);
     }
 
     #[test]
@@ -654,7 +655,7 @@ mod tests {
         ];
         let found = identify(&at(0.1, 0.0), &enrolled).unwrap();
         assert_eq!(found.id, "me");
-        assert!(found.similarity > same_voice_similarity());
+        assert!(found.similarity > SAME_VOICE);
         assert_eq!(identify(&at(1.0, 0.0), &enrolled), None, "between two voices and near neither");
         assert_eq!(identify(&[1.0, 0.0], &enrolled), None, "another model");
         assert_eq!(identify(&[], &enrolled), None);

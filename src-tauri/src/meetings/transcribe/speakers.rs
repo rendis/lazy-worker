@@ -7,15 +7,17 @@
 //! the speakers helper as one stream, and diarizes all of it again from time to time: first after `FIRST_MS`, then each
 //! `MIN_EVERY_MS` or `COST_SHARE` times the last diarization, whichever is longer, so it takes about a tenth of the time
 //! of the meeting at most. Each diarization can change who said what so far, and the writer relabels the phrases. A new
-//! phrase between two diarizations is named by the speaker that sounds most like it (`who`). The last diarization runs
+//! phrase between two diarizations is named by the speaker that sounds most like it (`who`), unless it sounds like none of
+//! them (the writer opens a provisional voice and calls `soon`, which pulls the next diarization forward). The last diarization runs
 //! when the recording ends and is the final transcript.
 //!
 //! The stream has its own clock: the audio of the channel end to end. A short hole is filled with silence, a long one
 //! (a pause) is skipped, and `Clock` maps the times of the meeting to the stream and back.
 
-use crate::platform::{Code, Diarizing, SpeakerModels, Speakers, Turn, SAMPLE_RATE};
+use crate::platform::{Code, Diarizing, Match, SpeakerModels, Speakers, Turn, SAMPLE_RATE};
 use std::{
     sync::{
+        atomic::{AtomicBool, Ordering},
         mpsc::{channel, Receiver, RecvTimeoutError, Sender},
         Arc, Mutex,
     },
@@ -32,6 +34,10 @@ const FIRST_MS: u64 = 30_000;
 const MIN_EVERY_MS: u64 = 60_000;
 /// The next diarization waits at least this many times as long as the last one took.
 const COST_SHARE: u32 = 10;
+/// A voice that sounds like nobody the diarization knows pulls the next diarization forward (`sooner`), but the cost
+/// stays within this many times the last diarization (twice the share of `COST_SHARE`), so the helper never takes more
+/// than a fifth of the meeting.
+const EARLY_COST_SHARE: u64 = 5;
 /// A hole in the channel up to this long is filled with silence. A longer one (a pause) is left out of the stream.
 const PAD_MS: u64 = 5_000;
 /// The most audio that waits for the helper while it diarizes: more is dropped, and the stream skips it.
@@ -123,8 +129,8 @@ struct Pending {
 }
 
 enum Command {
-    /// The speakers of stretches of the meeting, with the diarization they come from.
-    Who(Vec<(u64, u64)>, Sender<Option<(u64, Vec<Option<u32>>)>>),
+    /// The nearest speakers of stretches of the meeting, with the diarization they come from.
+    Who(Vec<(u64, u64)>, Sender<Option<(u64, Vec<Option<Match>>)>>),
     /// The final diarization, then the thread ends.
     End(Sender<Option<Vec<Turn>>>),
 }
@@ -132,6 +138,15 @@ enum Command {
 struct Shared {
     pending: Mutex<Pending>,
     latest: Mutex<Option<Refresh>>,
+    /// The writer heard a voice that sounds like nobody the last diarization found.
+    soon: AtomicBool,
+}
+
+/// When the next diarization is due after a voice that nobody matches: `MIN_EVERY_MS` of stream from now, so the new
+/// voice has some speech to be found by, and never sooner than `EARLY_COST_SHARE` times the last diarization after it
+/// ended (`last_end_ms`, `took_ms`).
+fn sooner(heard_ms: u64, last_end_ms: u64, took_ms: u64) -> u64 {
+    (heard_ms + MIN_EVERY_MS).max(last_end_ms + took_ms * EARLY_COST_SHARE)
 }
 
 /// The thread that diarizes the meeting channel of one recording.
@@ -144,7 +159,7 @@ pub struct Diarist {
 impl Diarist {
     /// Starts the thread. It opens the helper itself, so the writer does not wait for the models.
     pub fn start(speakers: Arc<dyn Speakers>, files: SpeakerFiles) -> Self {
-        let shared = Arc::new(Shared { pending: Mutex::default(), latest: Mutex::default() });
+        let shared = Arc::new(Shared { pending: Mutex::default(), latest: Mutex::default(), soon: AtomicBool::new(false) });
         let (commands, incoming) = channel();
         let worker = {
             let shared = shared.clone();
@@ -163,9 +178,14 @@ impl Diarist {
         self.shared.latest.lock().unwrap().take()
     }
 
-    /// The speaker of each stretch, by the diarization of `generation`. None when the helper is busy, gone, or has no
-    /// diarization yet.
-    pub fn who(&self, spans: &[(u64, u64)]) -> Option<(u64, Vec<Option<u32>>)> {
+    /// Asks for the next diarization sooner: the writer heard a voice that matches nobody. One call per diarization counts.
+    pub fn soon(&self) {
+        self.shared.soon.store(true, Ordering::Release);
+    }
+
+    /// The nearest speaker of each stretch, by the diarization of `generation`. None when the helper is busy, gone, or has
+    /// no diarization yet.
+    pub fn who(&self, spans: &[(u64, u64)]) -> Option<(u64, Vec<Option<Match>>)> {
         let (reply, answer) = channel();
         self.commands.send(Command::Who(spans.to_vec(), reply)).ok()?;
         answer.recv_timeout(WHO_WAIT).ok().flatten()
@@ -215,6 +235,8 @@ fn work(speakers: &Arc<dyn Speakers>, files: &SpeakerFiles, shared: &Shared, com
     let mut clock = Clock::default();
     let mut generation = 0;
     let mut due = FIRST_MS;
+    // Where the last diarization ended in the stream, and how long it took.
+    let (mut last_end, mut last_took) = (0, 0);
     loop {
         let command = match commands.recv_timeout(TICK) {
             Ok(command) => Some(command),
@@ -238,6 +260,10 @@ fn work(speakers: &Arc<dyn Speakers>, files: &SpeakerFiles, shared: &Shared, com
             }
             None => {}
         }
+        // Only once a diarization exists to be wrong: the first one is already the earliest.
+        if shared.soon.swap(false, Ordering::AcqRel) && generation > 0 {
+            due = due.min(sooner(clock.heard_ms(), last_end, last_took));
+        }
         if clock.heard_ms() >= due {
             let started = Instant::now();
             let Ok(turns) = session.diarize() else { break };
@@ -245,6 +271,7 @@ fn work(speakers: &Arc<dyn Speakers>, files: &SpeakerFiles, shared: &Shared, com
             *shared.latest.lock().unwrap() = Some(Refresh { generation, turns: in_meeting(&clock, turns) });
             let took = started.elapsed().as_millis() as u64;
             super::diagnostics::note(format_args!("speakers refresh={generation} stream_ms={} model_ms={took}", clock.heard_ms()));
+            (last_end, last_took) = (clock.heard_ms(), took);
             due = clock.heard_ms() + MIN_EVERY_MS.max(took * COST_SHARE as u64);
         }
     }
@@ -302,6 +329,15 @@ pub fn speaker_of(turns: &[Turn], start_ms: u64, end_ms: u64) -> Option<u32> {
     overlaps.into_iter().max_by_key(|(_, overlap)| *overlap).map(|(speaker, _)| speaker)
 }
 
+/// The speaker of the turn closest to `start_ms..end_ms`, for a phrase that no turn covers (the diarization left a short
+/// stretch out): the gap to a turn, then its start, decide.
+pub fn nearest_speaker(turns: &[Turn], start_ms: u64, end_ms: u64) -> Option<u32> {
+    turns
+        .iter()
+        .min_by_key(|turn| (turn.start_ms.saturating_sub(end_ms).max(start_ms.saturating_sub(turn.end_ms)), turn.start_ms))
+        .map(|turn| turn.speaker)
+}
+
 /// Gives each speaker of a diarization one of the voices the meeting already has, one to one, by how much of what each
 /// voice said the speaker said (`weights`: speaker, voice, ms). The heaviest pair goes first. A speaker left with no voice
 /// is new, and gets None.
@@ -326,6 +362,16 @@ mod tests {
 
     fn tone(ms: u64) -> Vec<f32> {
         vec![0.5; ms_samples(ms)]
+    }
+
+    #[test]
+    fn a_voice_nobody_matches_pulls_the_next_diarization_forward_within_its_cost() {
+        // A pass at minute 20 that took 2 s: the next one was due at 20:00 + 60 s, a new voice at 20:30 asks for 21:30.
+        assert_eq!(sooner(1_230_000, 1_200_000, 2_000), 1_290_000);
+        // Without the cost rule it would be 21:30 too; with a slow helper (30 s a pass) the cost rule holds it back.
+        assert_eq!(sooner(1_230_000, 1_200_000, 30_000), 1_350_000);
+        // Four minutes of waiting would have been due at 20:00 + 10 x 24 s: the early pass still comes sooner.
+        assert!(sooner(1_230_000, 1_200_000, 24_000) < 1_200_000 + 24_000 * COST_SHARE as u64);
     }
 
     #[test]

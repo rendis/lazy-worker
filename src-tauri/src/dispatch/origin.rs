@@ -176,6 +176,8 @@ pub(super) fn floating_may(request: &Request) -> bool {
             | Request::PauseMeetingRecording { .. }
             | Request::StopMeetingRecording
             | Request::UpdateMeetingSummary { .. }
+            | Request::SetMeetingLiveFormat { .. }
+            | Request::SetMeetingSpeechModel { .. }
             | Request::RegenerateMeetingSummary { .. }
             | Request::ListMeetingModels { .. }
             | Request::SetMeetingWindow { .. }
@@ -183,10 +185,24 @@ pub(super) fn floating_may(request: &Request) -> bool {
             | Request::SetFloatingOpacity { .. }
             | Request::SaveFloatingNotes { .. }
             | Request::HideMeetingWindow
+            | Request::NameMeetingSpeaker { .. }
+            | Request::RejectMeetingName { .. }
             | Request::OpenMeetingInApp { .. }
             | Request::OpenMeetingAudioSettings
             | Request::OpenMeetingPrivacySettings { .. }
     ) || matches!(request, Request::UpdateMeeting { change, .. } if change.is_live())
+}
+
+/// The meeting that a write of the floating window touches: it must be the one the window shows (`floating::shows`).
+pub(super) fn floating_meeting(request: &Request) -> Option<&str> {
+    match request {
+        Request::NameMeetingSpeaker { meeting, .. } | Request::RejectMeetingName { meeting, .. } => Some(meeting),
+        Request::UpdateMeeting { id, .. }
+        | Request::SaveFloatingNotes { id, .. }
+        | Request::UpdateMeetingSummary { id }
+        | Request::RegenerateMeetingSummary { id, .. } => Some(id),
+        _ => None,
+    }
 }
 
 pub(super) fn plan(route: &Route, request: &Request) -> Plan {

@@ -113,6 +113,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       signing = undefined;
       form = undefined;
       models = undefined;
+      afterUse = undefined;
       body.replaceChildren();
     },
   });
@@ -130,11 +131,19 @@ export function mountEnginePicker(host: EnginePickerHost) {
   /** The catalog was shown since the window opened, so Back has a catalog to return to. Opened on a sign-in or a form directly, the window has no Back. */
   let fromCatalog = false;
   let models: Models | undefined;
+  /** What to do once the person chose models and pressed "Usar estos modelos" (the view that opened the picker asked for it). */
+  let afterUse: (() => void) | undefined;
 
   const templateOf = (id: string) => templates.find(entry => entry.id === id);
 
-  function heading(text: string): void {
+  function heading(text: string, glyph = "sparkles"): void {
     setText(title, text);
+    // The icon of the title follows the view: the sliders of the Change button for the model and effort.
+    const lead = shell.querySelector<Element>("header > :is(svg, i[data-lucide])");
+    if (lead && !lead.classList.contains(`lucide-${glyph}`) && lead.getAttribute("data-lucide") !== glyph) {
+      lead.replaceWith(icon(glyph));
+      host.refreshIcons();
+    }
     setHidden(back, !(fromCatalog && view !== "add"));
     back.setAttribute("aria-label", t("meetingsEngineBack"));
   }
@@ -215,7 +224,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
   // --- The model and effort of a plan --------------------------------------------------------------------------------
 
   const planName = (plan: MeetingPlan) => t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
-  const roles = ["summary", "format"] as const;
+  const roles = ["format", "summary"] as const;
+  const roleIcon: Record<MeetingRole, string> = { format: "type", summary: "sparkles" };
   const keyOf = (engine: MeetingEngine) => (engine.kind === "local" ? "local" : engine.kind === "plan" ? `plan:${engine.plan}` : `provider:${engine.server}`);
   const sourceOf = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
   const engineName = (engine: MeetingEngine) => (engine.kind === "local" ? t("meetingsEngineLocal") : engine.kind === "plan" ? planName(engine.plan)
@@ -290,7 +300,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
       next[job] = chosen;
     }
     host.useProfiles(next);
+    const after = afterUse;
     dialog.close();
+    after?.();
   }
 
   const effortWords = [["low", "meetingsEffortLow"], ["medium", "meetingsEffortMedium"], ["high", "meetingsEffortHigh"]] as const;
@@ -305,13 +317,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const current = models;
     if (!current) return show("add");
     view = "models";
-    heading(t("meetingsModelChange"));
+    heading(t("meetingsModelChange"), "sliders-horizontal");
     const role = current.role;
     const chosen = current.chosen[role];
     const engine = chosen.engine;
 
     // The job: both choose the same way, one at a time.
-    const jobs = segments({ name: "job", fit: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, label: t(job === "summary" ? "meetingsModelsSummary" : "meetingsModelsFormat") })) });
+    const jobs = segments({ name: "job", fit: true, icons: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, icon: roleIcon[job], label: t(job === "summary" ? "meetingsModelsSummary" : "meetingsModelsFormat") })) });
     [...jobs.querySelectorAll("button")].forEach((button, at) => {
       button.setAttribute("aria-pressed", String(roles[at] === role));
       button.setAttribute("data-models-focus", `job:${roles[at]}`);
@@ -724,7 +736,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     })();
   }
 
-  return {
+  const api = {
     /** "Agregar motor": the catalog of plans and providers. With a job, a provider saved there becomes its engine. */
     openAdd(from: HTMLElement, forRole?: MeetingRole): void {
       openWith(from, forRole, () => show("add"));
@@ -734,8 +746,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
       openWith(from, undefined, () => startSignIn(plan));
     },
     /** The model and effort of the two jobs, on the one that `role` names. With a plan, both jobs move to it. */
-    openModels(from: HTMLElement, plan?: MeetingPlan, role: MeetingRole = "summary"): void {
+    openModels(from: HTMLElement, plan?: MeetingPlan, role: MeetingRole = "summary", after?: () => void): void {
       openWith(from, undefined, () => openModels(role, plan));
+      afterUse = after;
     },
     /** The model of a server that Proxy lists: its form asks for the model, and the job gets the engine when it is saved. */
     openServer(from: HTMLElement, forRole: MeetingRole, server: ProviderServerState): void {
@@ -757,6 +770,21 @@ export function mountEnginePicker(host: EnginePickerHost) {
     isOpen: () => dialog.isOpen(),
     trigger: () => trigger,
   };
+  mounted = api;
+  return api;
 }
 
 export type EnginePicker = ReturnType<typeof mountEnginePicker>;
+
+/** The picker of this page, once Settings mounted it: another view asks it for the model of a job and says what to do after. */
+let mounted: EnginePicker | undefined;
+
+/**
+ * Opens the model and effort picker of the summaries (the real one of Settings) from `from`, and runs `after` when the person
+ * uses the models they chose. Answers false when the page has no picker (it is not mounted).
+ */
+export function openModelsFor(from: HTMLElement, after?: () => void, role: MeetingRole = "summary"): boolean {
+  if (!mounted) return false;
+  mounted.openModels(from, undefined, role, after);
+  return true;
+}

@@ -62,6 +62,13 @@ import Foundation
             ("teams", "Reunión semanal | Microsoft Teams — Mozilla Firefox", "Reunión semanal"),
             ("teams", "Microsoft Teams", nil),
             ("teams", "Chat | Microsoft Teams", nil),
+            ("teams", "Chat | Pedro | Microsoft Teams", nil),
+            ("teams", "Daily Norte", "Daily Norte"),
+            ("teams", "  Daily Norte - Microsoft Teams - Google Chrome", "Daily Norte"),
+            ("teams", "Microsoft Teams - Google Chrome", nil),
+            ("teams", "Microsoft Teams (work or school)", nil),
+            ("teams", "Microsoft Teams (work or school) - Microsoft Teams", nil),
+            ("teams", "microsoft teams", nil),
             ("meet", "Meet - Planning Q3 - Google Chrome", "Planning Q3"),
             ("meet", "Meet – Planning Q3", "Planning Q3"),
             ("meet", "Meet - abc-defg-hij - Google Chrome", nil),
@@ -72,7 +79,10 @@ import Foundation
         ]
         for (layout, title, want) in names {
             check(meetingName(layout: layout, title: title), want, "name of \(title.prefix(40))")
+            if let want { check(meetingKey(layout: layout, title: title), want, "key of \(title.prefix(40))") }
         }
+        check(meetingKey(layout: "meet", title: "Meet - abc-defg-hij - Google Chrome"), "abc-defg-hij", "a room with no name")
+        check(meetingKey(layout: "zoom", title: "Zoom Meeting"), nil, "Zoom does not tell its meetings apart")
         checkFlag(isCallProgram(bundle: "com.microsoft.teams2", browsers: browsers), true, "Teams is a program")
         checkFlag(isCallProgram(bundle: "com.google.Chrome.app.abc", browsers: browsers), false, "a page of Chrome is not")
         let assertions: [(String, String, String, Bool)] = [

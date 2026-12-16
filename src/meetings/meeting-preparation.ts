@@ -20,6 +20,10 @@ type Host = {
   notes(from: HTMLElement): Promise<void>;
   test(from: HTMLElement): Promise<void>;
   language(): string;
+  /** The summary or the live text is set to the model of this device, which is not here yet. */
+  localMissing(): boolean;
+  /** Opens the table of jobs, where that model downloads. */
+  openJobs(from: HTMLElement): void;
   fail(error: unknown): void;
 };
 
@@ -64,11 +68,16 @@ export function mountPreparation(host: Host) {
     h("span", { class: "meetings-status-text" }, h("span", { class: "meetings-status-line" }, waitTitle, waitFigure), waitBar.root, waitNote),
     h("span", { class: "meetings-stack" }, prepare, pause.root, resume.root));
 
+  // The summary or the live text will wait for the model of this device: recording does not.
+  const localDownload = actionButton({ icon: "download", label: bind(h("span"), "meetingPrepLocalAction"), class: "meetings-fade" });
+  localDownload.addEventListener("click", () => host.openJobs(localDownload));
+  const localNotice = notice({ icon: "info", text: bind(h("span"), "meetingPrepLocalMissing"), action: localDownload, class: "meeting-prep-notice" });
+
   const notes = textLink({ label: bind(h("span"), "meetingPrepNotesOnly") });
   const test = textLink({ label: bind(h("span"), "meetingPrepTest") });
   const start = actionButton({ label: bind(h("span"), "meetingsRecord"), icon: "circle-dot", tone: "primary" });
   const status = h("p", { class: "setting-note meeting-prep-status", role: "status" });
-  document.getElementById("meetings-record-body")!.append(title, list, searching, microphone, waiting, status);
+  document.getElementById("meetings-record-body")!.append(title, list, searching, microphone, localNotice, waiting, status);
   document.getElementById("meetings-record-foot")!.append(notes, test, h("span", { class: "action-spacer" }), start);
   const dialog = mountWindow(document.getElementById("meetings-record-window")!, document.getElementById("meetings-record-close") ?? undefined);
 
@@ -140,6 +149,7 @@ export function mountPreparation(host: Host) {
     setHidden(microphoneSettings, mic !== "denied");
     allow.disabled = microphoneSettings.disabled = busy;
 
+    setHidden(localNotice, !host.localMissing());
     setHidden(waiting, ready || !state);
     if (!ready) {
       const missing = open.open;

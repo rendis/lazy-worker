@@ -1,0 +1,27 @@
+/* A person in the text of a summary (`speaker-chips.ts`): the dot of the speaker's color and the name. The state is told by
+   the shape, not only the color: solid (confirmed), dashed with a "?" (a name that waits for a yes), dim with a soft pulse
+   (a voice still being identified), and a plain dotted outline for a settled voice that nobody named. */
+.speaker-chip {
+  --chip-ink: color-mix(in srgb, var(--speaker, var(--speaker-none)) 55%, var(--text));
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; margin-inline: 1px; padding: 0 8px 0 6px;
+  border: 1px solid color-mix(in srgb, var(--speaker, var(--speaker-none)) 58%, transparent); border-radius: 999px;
+  background: color-mix(in srgb, var(--speaker, var(--speaker-none)) 15%, transparent); color: var(--text);
+  font: inherit; font-size: .94em; font-weight: 620; line-height: 1.55; white-space: nowrap; vertical-align: baseline;
+  transition: background-color var(--motion-fast, .16s) ease, border-color var(--motion-fast, .16s) ease, color var(--motion-fast, .16s) ease;
+}
+button.speaker-chip { cursor: pointer; }
+button.speaker-chip:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--speaker, var(--speaker-none)) 26%, transparent); }
+button.speaker-chip:focus-visible { outline: 1.5px solid var(--choice, #9a5946); outline-offset: 1px; }
+.speaker-chip-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--speaker, var(--speaker-none)); transition: background-color var(--motion-fast, .16s) ease; }
+.speaker-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.speaker-chip-mark { display: none; flex: none; color: var(--choice, #9a5946); font-size: .86em; font-weight: 800; }
+.speaker-chip[data-state="suggested"] { border-style: dashed; border-color: var(--choice, #9a5946); background: transparent; }
+.speaker-chip[data-state="suggested"] .speaker-chip-mark { display: inline; }
+.speaker-chip[data-state="unnamed"] { border-style: dotted; border-color: var(--line); background: transparent; }
+/* The tip lives on the chip, so the dimming sits on its parts. */
+.speaker-chip[data-state="progress"] { border-style: dotted; background: transparent; }
+.speaker-chip[data-state="progress"] > :is(.speaker-chip-dot, .speaker-chip-name) { opacity: .6; animation: speaker-chip-pulse 2.2s ease-in-out infinite; }
+@keyframes speaker-chip-pulse { 50% { opacity: .32; } }
+@media (prefers-reduced-motion: reduce) {
+  .speaker-chip[data-state="progress"] > :is(.speaker-chip-dot, .speaker-chip-name) { animation: none; }
+}

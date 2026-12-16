@@ -66,8 +66,13 @@ pub enum SpeakersAnswer {
     Kept { heard_ms: u64 },
     /// Who spoke when: `[start_ms, end_ms, speaker]`, speakers numbered from 0 for this refresh only.
     Turns { turns: Vec<[u64; 3]> },
-    /// For each stretch of a `Who`, its speaker in the last refresh, or none.
-    Speakers { speakers: Vec<Option<u32>> },
+    /// For each stretch of a `Who`, its speaker in the last refresh, or none, and how alike the stretch sounds to that
+    /// speaker (cosine similarity of raw WeSpeaker embeddings). An older helper sends no `scores`.
+    Speakers {
+        speakers: Vec<Option<u32>>,
+        #[serde(default)]
+        scores: Vec<Option<f32>>,
+    },
     /// A request failed. `code` is a message key of the webview.
     Failed { code: String },
 }
@@ -98,7 +103,9 @@ pub fn read_speakers_answer(payload: &[u8]) -> io::Result<SpeakersAnswer> {
     let answer: SpeakersAnswer = serde_json::from_slice(payload).map_err(|_| bad("answer"))?;
     let ok = match &answer {
         SpeakersAnswer::Turns { turns } => turns.len() <= MAX_TURNS && turns.iter().all(|[start, end, speaker]| start <= end && *speaker < u64::from(MAX_SPEAKERS)),
-        SpeakersAnswer::Speakers { speakers } => speakers.len() <= MAX_SPANS && speakers.iter().flatten().all(|speaker| *speaker < MAX_SPEAKERS),
+        SpeakersAnswer::Speakers { speakers, scores } => {
+            speakers.len() <= MAX_SPANS && speakers.iter().flatten().all(|speaker| *speaker < MAX_SPEAKERS) && (scores.is_empty() || scores.len() == speakers.len())
+        }
         SpeakersAnswer::Failed { code } => code.len() <= 64,
         SpeakersAnswer::Ready { .. } | SpeakersAnswer::Kept { .. } => true,
     };
@@ -133,7 +140,11 @@ mod tests {
         assert_eq!(read_speakers_answer(&payload).unwrap(), SpeakersAnswer::Turns { turns: vec![[0, 1500, 0], [1500, 4000, 1]] });
         assert!(read_speakers_answer(br#"{"answer":"turns","turns":[[10,5,0]]}"#).is_err());
         assert!(read_speakers_answer(br#"{"answer":"speakers","speakers":[0,null,99]}"#).is_err());
-        assert_eq!(read_speakers_answer(br#"{"answer":"speakers","speakers":[0,null]}"#).unwrap(), SpeakersAnswer::Speakers { speakers: vec![Some(0), None] });
+        assert_eq!(read_speakers_answer(br#"{"answer":"speakers","speakers":[0,null]}"#).unwrap(), SpeakersAnswer::Speakers { speakers: vec![Some(0), None], scores: Vec::new() });
+        assert_eq!(
+            read_speakers_answer(br#"{"answer":"speakers","speakers":[0,null],"scores":[0.8,null]}"#).unwrap(),
+            SpeakersAnswer::Speakers { speakers: vec![Some(0), None], scores: vec![Some(0.8), None] }
+        );
         assert_eq!(read_speakers_answer(br#"{"answer":"kept","heardMs":2000}"#).unwrap(), SpeakersAnswer::Kept { heard_ms: 2000 });
     }
 }

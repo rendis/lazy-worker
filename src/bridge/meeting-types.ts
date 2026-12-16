@@ -12,16 +12,47 @@ export type Layer = "partial" | "final" | "formatted";
  * cite. A new event with the same id replaces it (a speaker that changed). The formatted text of a line comes apart, as
  * `{id, text}` (`FormattedLine`). `slot` and `layer` are set by `LiveModel` for the views, never by the app.
  */
-export type LiveSegment = { id: number; startMs: number; endMs: number; speaker: string | null; text: string; slot?: number; layer?: Layer };
+export type LiveSegment = { id: number; startMs: number; endMs: number; speaker: string | null; text: string; slot?: number; layer?: Layer; /** A final line of a chunk whose provisional text another line took over: it fades in instead of writing itself in, as its words were on screen already. */ fade?: boolean; /** The speaker is a first guess that the next diarization may change. Absent when false. */ tentative?: boolean; /** The speech model that wrote the line (`speech-model.ts`). Absent for a meeting from an earlier release. */ model?: string };
 /** The text of a line after the formatting: a mask over the real text of the line with the same id. */
 export type FormattedLine = { id: number; text: string };
-/** One thing the summary says, with the ids of the lines it comes from. */
-export type LiveItem = { text: string; owner: string | null; due: string | null; sources: number[]; unsourced: boolean };
+/**
+ * One thing the summary says, with the ids of the lines it comes from. The text of a point holds person tokens (`@{v3}` for a
+ * voice of the meeting, `@{you}` for the person at the device; see `PersonToken`). A task holds names, never tokens, because
+ * the last stable release shows its text as it is: its owner is a voice in `ownerVoice`.
+ */
+export type LiveItem = {
+  text: string; owner: string | null;
+  /** The voice of the owner (`v3`, `you`) when the owner is a person of the meeting: the view shows a chip with its live name. `owner` is the name at the time. */
+  ownerVoice?: string | null;
+  due: string | null; sources: number[]; unsourced: boolean;
+};
+/** What a point of a topic is (`meetings::summary::prompt::Kind`). */
+export type PointKind = "point" | "decision" | "question" | "blocker";
+/** One or two sentences of a topic. `text` may hold person tokens. `sources` were checked to be lines of the meeting. */
+export type LivePoint = { text: string; kind: PointKind; sources: number[]; unsourced: boolean };
+/** A subject of the meeting, in the order of the meeting. The program computes `startMs` / `endMs` from the lines the points cite. */
+export type LiveTopic = { title: string; startMs: number | null; endMs: number | null; points: LivePoint[] };
+/**
+ * A person inside the text of a summary: `@{v3}` is voice 3 of this meeting (a merged voice is resolved to its owner), and
+ * `@{you}` is the person at the device. The summary never stores a name: the view shows the live name of the voice (confirmed,
+ * proposed, or "Persona n"). Text written before version 2 may still hold "Person n" / "Persona n"; show it as the same chip.
+ * `meetings::summary::people::Roster` is the Rust twin of this contract (labels to tokens, tokens to names).
+ */
+export type PersonToken = `@{${string}}`;
 export type LiveSummary = {
   live: boolean;
+  /** 2 when `overview` / `topics` are the summary (also true when `topics` is not empty or `overview` is set). Absent or less: a summary from before the redesign, in the four sections only. */
+  version?: number;
   title: string | null;
-  decisions: LiveItem[];
+  /** Two or three sentences with what matters most. `null` when the meeting is too small for one. */
+  overview?: string | null;
+  topics?: LiveTopic[];
   tasks: LiveItem[];
+  /**
+   * The four sections of version 1. A summary of version 2 fills decisions, questions and keyPoints from its own text (names in
+   * place of tokens) only for the last stable release; views of version 2 read `overview` and `topics` and ignore them.
+   */
+  decisions: LiveItem[];
   questions: LiveItem[];
   keyPoints: LiveItem[];
   droppedSources: number;
@@ -46,6 +77,8 @@ export type LiveRecording = {
   partial?: boolean;
   /** True until a failed engine is available again. A past loss remains partial. */
   transcriptionInterrupted?: boolean;
+  /** The speech model that writes the lines now, or the one it is changing to (`speech-model.ts`). */
+  speechModel?: string | null;
   firstLossMs?: number | null;
   /** Only the browser sample supplies this. The native app delivers the corresponding events. */
   sample?: { screens: boolean; names: boolean; resumeMs: number; voices: LiveVoices };
@@ -59,10 +92,9 @@ export type LiveRecording = {
 export type LiveScreen =
   | { state: "idle" | "off" | "paused" | "unwatched" | "searching" | "denied" | "failed" }
   | { state: "following"; app: "zoom" | "meet" | "teams" | null };
-export type FloatingMode = "text" | "summary" | "both";
 export type FloatingSize = "expanded" | "compact" | "minimal";
 /** What the page knows about its own window: the material that the system gave it, the size, and the mode. */
-export type WindowState = { look: "glass" | "blur" | "plain" | null; size: FloatingSize; mode: FloatingMode };
+export type WindowState = { look: "glass" | "blur" | "plain" | null; size: FloatingSize; /** How much glass the panel shows, in percent (its own slider). */ opacity: number; /** The pill is grown for its menu. */ menu: boolean };
 /** What a live view opens with (`meetings::floating::live`). */
 export type LiveState = {
   recording: LiveRecording | null;
@@ -79,20 +111,35 @@ export type LiveState = {
   voices: LiveVoices;
   pictures: LivePicture[];
   screen?: LiveScreen;
+  /** The summary passes that work now, so a view that opens late shows them right (`meetings::summary::Status`). */
+  summaryStatus?: SummaryStatus;
+  /** The text is corrected while the meeting runs (the switch of the floating menu). */
+  liveFormat?: boolean;
 };
-export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "incomplete" | "done";
+/** `failed` is why the last summary failed; `formatFailed` why the live text correction does not work (`meetingsLocalMissing`: no local model). */
+export type SummaryStatus = { format: boolean; running: boolean; final: boolean; queued: boolean; failed: string | null; formatFailed: string | null; classify?: boolean; classifyFailed?: string | null };
+export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "improving" | "incomplete" | "done";
 export type TranscriptEvent =
   | { kind: "segments"; meeting: string; segments: LiveSegment[] }
   /** Lines that the formatting wrote: a view shows each one in place of the line with the same id. */
   | { kind: "formatted"; meeting: string; lines: FormattedLine[] }
   /** The words of the phrase that a channel is saying now (provisional): each one replaces the last, and an empty `text` clears it. */
   | { kind: "partial"; meeting: string; channel: "you" | "others"; speaker: string | null; text: string; sinceMs: number }
-  | { kind: "state"; meeting: string; state: TranscriptState };
+  | { kind: "state"; meeting: string; state: TranscriptState }
+  /** The end-of-meeting pass replaced the whole transcript: these are every line now, and a line that is not among them is gone. */
+  | { kind: "replaced"; meeting: string; segments: LiveSegment[] };
 export type VoicesEvent = { kind: "voices"; meeting: string; voices: LiveVoices };
 export type PictureEvent = { kind: "picture"; meeting: string; picture: LivePicture } | { kind: "screen"; meeting: string; status: LiveScreen };
 /** Where a pass of the summary is now (`meetings::summary::Event::Stage`): said when the work reaches it, never on a timer. */
 export type SummaryStage = { stage: "sending" | "waiting" | "checking" | "part" | "merging"; part: number | null; of: number | null };
 export type SummaryEvent =
-  | { kind: "state"; meeting: string; pass: "format" | "running" | "final"; state: "working" | "done" | "failed"; code: string | null }
-  | { kind: "stage"; meeting: string; pass: "format" | "running" | "final"; stage: SummaryStage["stage"]; part: number | null; of: number | null }
-  | { kind: "summary"; meeting: string; summary: LiveSummary };
+  | { kind: "state"; meeting: string; pass: "format" | "running" | "final" | "classify"; state: "queued" | "working" | "done" | "current" | "failed"; code: string | null }
+  | { kind: "stage"; meeting: string; pass: "format" | "running" | "final" | "classify"; stage: SummaryStage["stage"]; part: number | null; of: number | null }
+  | { kind: "summary"; meeting: string; summary: LiveSummary }
+  /** The classification is done: what it did by itself (`auto`), or what it proposes. A view reads the meeting and the library again. */
+  | { kind: "classified"; meeting: string; auto: boolean; organized: MeetingOrganized | null; suggested: MeetingSuggested | null };
+
+/** A folder that the classification chose: `id` when it exists, else `path` (the names of the folders to make) and the type that its rule holds. */
+export type MeetingFolderPick = { id: string | null; path: string[]; kind?: string | null };
+export type MeetingSuggested = { kind: string | null; tags: string[]; folder: MeetingFolderPick | null };
+export type MeetingOrganized = { at: number; kind: string | null; tags: string[]; folder: string | null; created: string[] };

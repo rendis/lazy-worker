@@ -369,7 +369,7 @@
 .lib-task-group h3 > span { flex: none; color: var(--secondary); font-weight: 400; font-size: var(--text-s); }
 .lib-task {
   display: grid;
-  grid-template-columns: 17px minmax(0, 1fr) minmax(65px, 18%) minmax(80px, 15%);
+  grid-template-columns: 17px minmax(0, 1fr) minmax(88px, 24%) minmax(80px, 15%);
   grid-template-rows: minmax(46px, auto);
   align-items: center;
   column-gap: 11px;
@@ -379,7 +379,9 @@
 .lib-task-title { overflow-wrap: anywhere; font-size: 15px; }
 .lib-task[data-done="true"] .lib-task-title { color: var(--secondary); text-decoration: line-through; }
 .lib-task-owner, .lib-task-due { color: var(--secondary); font-size: 13px; }
-.lib-task-owner, .lib-task-due { overflow: hidden; text-overflow: ellipsis; text-align: end; white-space: nowrap; }
+.lib-task-due { overflow: hidden; text-overflow: ellipsis; text-align: end; white-space: nowrap; }
+/* A name has room, and wraps by words before it is cut. */
+.lib-task-owner { overflow-wrap: anywhere; text-align: end; }
 .lib-task-meeting {
   display: flex;
   align-items: center;
@@ -412,7 +414,7 @@
 @container meeting-library (max-width: 500px) {
   .lib-table-row { grid-template-columns: minmax(0, 1fr) 19% 24%; }
   .lib-table-row > :last-child { display: none; }
-  .lib-task { grid-template-columns: 17px minmax(0, 1fr) minmax(40px, 13%) minmax(45px, 13%); grid-template-rows: minmax(32px, auto); column-gap: 7px; padding-block: 5px; }
+  .lib-task { grid-template-columns: 17px minmax(0, 1fr) minmax(64px, 24%) minmax(45px, 13%); grid-template-rows: minmax(32px, auto); column-gap: 7px; padding-block: 5px; }
 }
 
 .lib-lock { padding-block: 0; max-width: 560px; }

@@ -51,9 +51,6 @@ pub trait FloatingWindow: Send + Sync {
     /// Give the editor keyboard input while the person is writing, without activating the rest of the app.
     fn edit_notes(&self, window: Native, editing: bool) -> Result<(), Code>;
 
-    /// Change the opacity of the entire floating window, including its material.
-    fn set_opacity(&self, window: Native, opacity: u8) -> Result<(), Code>;
-
     /// Moves and sizes the window to `frame` (logical points, from the top left of the main screen) in a glide of a fixed
     /// time, so a change of shape never jumps, and calls `done` on the same thread when it ends: a size limit that the
     /// new shape needs goes on then, since the framework resizes a window at once to meet a new limit. Call it from the

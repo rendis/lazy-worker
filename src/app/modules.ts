@@ -65,9 +65,9 @@ export const tools: readonly Tool[] = [
     view: "activity",
   },
   {
-    id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "boxes",
+    id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "bot-message-square",
     help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
-    section: { id: "ai", title: "ai", icon: "boxes" },
+    section: { id: "ai", title: "ai", icon: "bot-message-square" },
     row: { title: "ai" },
     serverTimers: true,
   },
@@ -496,7 +496,7 @@ export function mountTools(): (view: string) => void {
     label(word, title);
     word.textContent = messages[document.documentElement.lang === "es" ? "es" : "en"][title];
     const symbol = view === "tools" ? "house" : view === "settings" ? "settings" : view === "devices" ? "monitor-smartphone"
-      : view === "activity" ? awakeSection.icon : view === "proxy" ? "boxes" : "audio-lines";
+      : view === "activity" ? awakeSection.icon : view === "proxy" ? "bot-message-square" : "audio-lines";
     location.replaceChildren(icon(symbol), word);
     const entering = changed && !tabSwitch && !reducedMotion.matches
       ? document.querySelector<HTMLElement>(`[data-module-view="${view}"]`) : null;

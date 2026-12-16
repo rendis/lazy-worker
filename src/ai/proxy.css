@@ -6,23 +6,93 @@
   letter-spacing: -.025em;
 }
 .proxy-providers-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; }
-.proxy-apps { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 10px; }
+.proxy-apps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 10px; }
+/* One card for each provider: its mark and name over a row for each way of opening it. The rows share their columns across
+   cards (name and state, connection, actions), so the page reads as one table grouped by provider. */
+.proxy-provider-card { border: 1px solid var(--hairline); border-radius: 14px; background: var(--track); }
+/* Collapsed, a card is one line: name, a pill for each way, where they go, and the chevron. The pills and the summary share
+   the line with the state of the provider (shown open), so the name and mark never move. Opening fades the line out, then
+   eases the height and brings the rows in one after another; closing runs it backwards. The delays use the motion tokens. */
+.proxy-provider-head { display: grid; grid-template-columns: 150px auto minmax(0, 1fr) 34px; align-items: center; column-gap: 14px; min-height: 58px; padding: 0 10px 0 16px; }
+.proxy-provider-head { cursor: pointer; user-select: none; -webkit-user-select: none; }
+.proxy-provider-name { grid-column: 1; display: flex; align-items: center; gap: 11px; min-width: 0; }
+.proxy-provider-name > .brand-icon, .proxy-provider-name > .lucide { flex: none; width: 24px; height: 24px; }
+.proxy-provider-name strong { min-width: 0; overflow: hidden; font-size: 16px; font-weight: 600; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-provider-name > .brand-icon { color: var(--secondary); transition: color var(--selection-duration) ease; }
+.proxy-provider-name > .brand-icon[data-brand="claude"] { color: var(--brand-claude); }
+.proxy-provider-card[data-running] .proxy-provider-name > .brand-icon[data-brand="openai"] { color: var(--text); }
+.proxy-provider-pills { grid-column: 2; display: flex; gap: 8px; align-items: center; }
+.proxy-provider-summary, .proxy-provider-live { grid-column: 3; grid-row: 1; justify-self: end; display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--secondary); }
+.proxy-provider-summary span:last-child, .proxy-provider-live span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-provider-live > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dot-on); display: none; }
+.proxy-provider-live[data-on] { color: var(--online); }
+.proxy-provider-live[data-on] > i { display: block; }
+.proxy-provider-chevron { grid-column: 4; grid-row: 1; }
+.proxy-provider-chevron .lucide { transition: transform var(--selection-duration) var(--selection-easing); }
+.proxy-provider-chevron[aria-expanded="true"] .lucide { transform: rotate(180deg); }
+.proxy-pill-group { cursor: default; display: inline-flex; align-items: center; border: 1px solid var(--hairline); border-radius: 9px; height: 30px; }
+.proxy-pill { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.proxy-pill-glyph { display: inline-grid; flex: none; width: 15px; height: 15px; }
+.proxy-pill-glyph > * { grid-area: 1 / 1; width: 15px; height: 15px; color: var(--secondary); opacity: 0; scale: .6; transition: opacity var(--motion-fade-in) ease, scale var(--motion-fade-in) var(--selection-easing); }
+.proxy-pill-group[data-shape="play"] .proxy-pill-glyph > :nth-child(1), .proxy-pill-group[data-shape="check"] .proxy-pill-glyph > :nth-child(2),
+.proxy-pill-group[data-shape="install"] .proxy-pill-glyph > :nth-child(3), .proxy-pill-group[data-shape="reopen"] .proxy-pill-glyph > :nth-child(4) { opacity: 1; scale: 1; }
+.proxy-pill-dot { flex: none; width: 0; height: 7px; margin-inline-end: -7px; border-radius: 50%; background: var(--online); opacity: 0; scale: .3; transition: width var(--motion-fade-in) var(--selection-easing), margin var(--motion-fade-in) var(--selection-easing), opacity var(--motion-fade-in) ease, scale var(--motion-fade-in) var(--selection-easing); }
+.proxy-pill-group[data-on] .proxy-pill-dot { width: 7px; margin-inline-end: 0; opacity: 1; scale: 1; }
+.proxy-pill-tip { display: flex; }
+.proxy-pill-group > :not(.proxy-pill-tip) { align-self: stretch; display: flex; align-items: center; border-inline-start: 1px solid var(--hairline); }
+.proxy-pill-group > :not(.proxy-pill-tip) button { height: 28px; border-radius: 0 8px 8px 0; }
+.proxy-pill-group:has(> :nth-child(2)) .proxy-pill { border-start-end-radius: 0; border-end-end-radius: 0; }
+.proxy-pill[aria-disabled="true"] { cursor: default; }
+.proxy-pill-group[data-on] { border-color: var(--online-border); background: var(--online-panel); }
+.proxy-pill-group[data-on] .proxy-pill-glyph > * { color: var(--online); }
+.proxy-pill-group[data-missing] .proxy-pill-glyph > * { color: var(--pending-color); }
+.proxy-pill-group[data-opening] .proxy-pill { opacity: .6; }
+/* Collapsed (the default): the line shows. Each piece comes in after the height has closed, App then Code then the summary. */
+.proxy-provider-pills > *, .proxy-provider-summary {
+  transition: opacity var(--motion-fade-in) var(--selection-easing) calc(var(--motion-move) + var(--i, 0) * 45ms),
+    transform var(--motion-fade-in) var(--selection-easing) calc(var(--motion-move) + var(--i, 0) * 45ms);
+}
+.proxy-provider-pills > :nth-child(2) { --i: 1; }
+.proxy-provider-summary { --i: 2; }
+.proxy-provider-live { opacity: 0; transform: translateY(3px); pointer-events: none; transition: opacity var(--motion-fade-out) ease-in, transform var(--motion-fade-out) ease-in; }
+.proxy-provider-card[data-open] .proxy-provider-pills > *, .proxy-provider-card[data-open] .proxy-provider-summary {
+  opacity: 0; transform: translateY(-3px) scale(.96); pointer-events: none;
+  transition: opacity var(--motion-fade-out) ease-in, transform var(--motion-fade-out) ease-in;
+}
+.proxy-provider-card[data-open] .proxy-provider-live {
+  opacity: 1; transform: none; pointer-events: auto;
+  transition: opacity var(--motion-fade-in) var(--selection-easing) calc(var(--motion-fade-out) + 60ms), transform var(--motion-fade-in) var(--selection-easing) calc(var(--motion-fade-out) + 60ms);
+}
+/* The height closes at once and opens after the line has faded. */
+.proxy-provider-body { transition-delay: 0s; }
+.proxy-provider-card[data-open] > .proxy-provider-body { transition-delay: var(--motion-fade-out); }
+.proxy-provider-card .proxy-app-card { opacity: 0; transform: translateY(-6px); transition: opacity var(--motion-fade-out) ease-in, transform var(--motion-fade-out) ease-in, background-color var(--motion-fast) ease; }
+.proxy-provider-card[data-open] .proxy-app-card {
+  opacity: 1; transform: none;
+  transition: opacity var(--motion-fade-in) var(--selection-easing) calc(var(--motion-fade-out) + 60ms + var(--i, 0) * 60ms),
+    transform var(--motion-fade-in) var(--selection-easing) calc(var(--motion-fade-out) + 60ms + var(--i, 0) * 60ms), background-color var(--motion-fast) ease;
+}
+.proxy-provider-card .proxy-app-card:nth-child(2) { --i: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .proxy-provider-card, .proxy-provider-card * { transition-duration: 0s !important; transition-delay: 0s !important; }
+}
 .proxy-app-card {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(120px, .7fr) minmax(145px, max-content);
+  grid-template-columns: minmax(0, 1fr) minmax(150px, .9fr) 210px;
   grid-template-areas: "name chip actions" "status chip actions";
   gap: 2px 20px;
   align-items: center;
   min-height: 70px;
-  padding-block: 10px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 10px 18px;
+  border-top: 1px solid var(--hairline);
   transition: background-color var(--motion-fast) ease;
 }
+.proxy-provider-card .proxy-app-card:last-child { border-radius: 0 0 13px 13px; }
 .proxy-app-card:hover { background: var(--track); }
 .proxy-app-card .tool-name { grid-area: name; }
 .proxy-card .tool-name strong, #proxy-shared-devices strong { font-size: 15px; font-weight: 480; }
-.proxy-app-card .tool-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.proxy-app-card .tool-name strong { font-weight: 520; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .proxy-app-card .proxy-card-status-tip { margin-inline-start: 28px; min-height: 1.35em; }
 .route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
 .route-chip-tip { display: block; }
@@ -129,7 +199,6 @@
   #proxy-share-overview { border-inline-start: 1px solid var(--hairline); padding-inline-start: calc(var(--workspace-gap) / 2); }
 }
 @container workspace (min-width: 1230px) {
-  .proxy-apps { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--workspace-gap); }
   #proxy-provider-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--workspace-gap); }
 }
 
@@ -272,9 +341,6 @@
 
 /* Apps de IA: a closed app keeps its mark quiet; an open one lights it up in its brand color, with a teal dot on its
    line, whoever opened it. A mark with no color of its own (OpenAI) takes the ink of the words. */
-.proxy-app-card .tool-name .brand-icon { color: var(--secondary); transition: color var(--selection-duration) ease; }
-.proxy-app-card[data-running] .tool-name .brand-icon { color: var(--text); }
-.proxy-app-card[data-running] .tool-name .brand-icon[data-brand="claude"] { color: var(--brand-claude); }
 .proxy-card-status-tip[data-running]::before {
   content: ""; flex: none; width: 7px; height: 7px; margin-inline: 3px 1px; border-radius: 50%; background: var(--dot-on);
 }

@@ -270,6 +270,12 @@ impl Request {
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
+            | Self::SetMeetingLiveFormat { .. }
+            | Self::SetMeetingAutoOrganize { .. }
+            | Self::OrganizeMeetings { .. }
+            | Self::ReorganizeMeetings { .. }
+            | Self::GetMeetingOrganization
+            | Self::SetMeetingSpeechModel { .. }
             | Self::TestMeetingEngine { .. }
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
@@ -278,6 +284,7 @@ impl Request {
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
+            | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::PauseMeetingModel { .. }
@@ -530,6 +537,11 @@ impl Request {
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
+            | Self::SetMeetingLiveFormat { .. }
+            | Self::SetMeetingAutoOrganize { .. }
+            | Self::OrganizeMeetings { .. }
+            | Self::ReorganizeMeetings { .. }
+            | Self::SetMeetingSpeechModel { .. }
             | Self::TestMeetingEngine { .. }
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
@@ -538,6 +550,7 @@ impl Request {
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
+            | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::PauseMeetingModel { .. }
@@ -582,6 +595,7 @@ impl Request {
             | Self::ListMyMeetingVoiceInputs
             | Self::WatchMyMeetingVoice
             | Self::GetMeetingGlossary
+            | Self::GetMeetingOrganization
             | Self::MailboxSummary => true,
         }
     }
@@ -802,6 +816,12 @@ impl Request {
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
+            | Self::SetMeetingLiveFormat { .. }
+            | Self::SetMeetingAutoOrganize { .. }
+            | Self::OrganizeMeetings { .. }
+            | Self::ReorganizeMeetings { .. }
+            | Self::GetMeetingOrganization
+            | Self::SetMeetingSpeechModel { .. }
             | Self::TestMeetingEngine { .. }
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
@@ -810,6 +830,7 @@ impl Request {
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
+            | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::PauseMeetingModel { .. }
