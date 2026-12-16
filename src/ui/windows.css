@@ -1,0 +1,489 @@
+/* The tab bar sits 19px under the top of the panel, above the view header. */
+.section-tabs { display: flex; gap: 22px; margin: calc(19px - var(--main-pad-top)) 0 18px; border-bottom: 1px solid var(--hairline); }
+.section-tab {
+  position: relative;
+  padding: 0 2px 9px;
+  color: var(--secondary);
+  font-size: 15px;
+  font-weight: 680;
+}
+.section-tab { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; font-family: inherit; cursor: pointer; transition: color var(--motion-fast) ease; }
+.section-tab:hover { color: var(--text); }
+.section-tab[aria-current="true"] { color: var(--text); cursor: default; }
+/* A module that runs, seen from another tab of its section. */
+.section-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dot-on); opacity: 0; transform: scale(.6); transition: opacity .18s ease, transform .18s var(--selection-easing); }
+.section-tab[data-running] .section-tab-dot { opacity: 1; transform: none; }
+.section-tab:not([data-running]) .section-tab-dot { width: 0; margin-inline-start: -6px; }
+
+/* The underline of the open tab. It is an element, so a tab change can slide it. */
+.section-tab-line { position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: var(--choice); transform-origin: left; }
+.section-tab:not([aria-current="true"]) .section-tab-line { display: none; }
+/* The power, status, and timer belong to the server role. */
+[data-module-view="proxy"][data-role="client"] .module-actions,
+[data-module-view="proxy"][data-role="client"] .module-actions * { visibility: hidden; }
+/* A choice with an icon and a word keeps the two on one line. */
+.segment-icons label > span { display: inline-flex; align-items: center; gap: 6px; }
+.segment-icons .lucide { width: 15px; height: 15px; }
+.icon-segments .lucide { width: 17px; height: 17px; }
+.mini-segments { --segment-inset: 2px; border-radius: var(--radius-m); }
+.mini-segments label { display: flex; min-height: 26px; padding: 2px 11px; border-radius: var(--radius-s); font-size: var(--text-xs); cursor: pointer; }
+.mini-segments label > span { display: grid; place-items: center; }
+.mini-segments .lucide { width: 15px; height: 15px; }
+/* A hint that names an icon waits a little, so it does not flash while the pointer passes. */
+.mini-segments .tip[data-tip]::after { right: auto; left: 50%; transform: translateX(-50%); }
+.mini-segments .tip[data-tip]:is(:hover, :has(:focus-visible))::after { transition-delay: .6s, 0s; }
+/* The hint drops over the next row, so its selector rises above that row's controls. */
+.mini-segments:is(:hover, :focus-within) { z-index: 3; }
+.mini-segments .segment-indicator::before { border-radius: var(--radius-s); }
+.setting-note { color: var(--secondary); font-size: var(--text-s); line-height: 1.4; }
+.setting-note[data-warning] { color: var(--pending-color); }
+.icon-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--secondary);
+  transition: background-color .16s ease, color .16s ease;
+}
+.icon-button:hover:enabled { background: var(--glass); color: var(--text); }
+.window-titlebar .icon-button { border-radius: 50%; }
+.icon-button .lucide { width: 16px; height: 16px; }
+.icon-button.confirm { background: var(--choice); color: var(--choice-ink); }
+.icon-button.danger { color: var(--pending-color); }
+.icon-button:disabled { opacity: .4; }
+.icon-button.confirm:hover:enabled { background: var(--choice-hover); color: var(--choice-ink); }
+.text-link {
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 640;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.text-link:hover:enabled { color: var(--text); }
+.text-link:enabled:active, .icon-button:enabled:active { box-shadow: none; }
+.danger-link { color: var(--pending-color); }
+/* A note that opens another place: its own text, an arrow, and an underline on hover. */
+.paired-link { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 3px; text-underline-offset: 3px; transition: color .16s ease; }
+.paired-link .lucide { width: 13px; height: 13px; transition: opacity .16s ease, transform .16s ease; }
+.paired-link:hover:enabled, .paired-link:focus-visible { color: var(--text); text-decoration: underline; }
+.paired-link:hover:enabled .lucide { transform: translateX(2px); }
+.paired-link:disabled { cursor: default; }
+.paired-link:disabled .lucide { opacity: 0; }
+.proxy-command-main code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+#proxy-port { width: 76px; text-align: end; }
+/* The requests open from an icon of the tool group in the header, as the settings of Meetings. */
+.proxy-log-tip { margin-inline-start: 14px; }
+.proxy-log-button { width: 32px; height: 32px; }
+.proxy-log-button[aria-expanded="true"] { background: var(--track); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.log-overlay {
+  position: absolute;
+  z-index: 4;
+  /* The dim covers the whole window, the sidebar too, and the window stays centered over the content. */
+  inset: 0;
+  display: grid;
+  /* One row of the overlay's own height. A row sized by its content would grow past the panel with a long list. */
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  padding: 22px var(--content-inset) 22px calc(var(--sidebar-width) + var(--content-inset));
+  background: rgba(10, 18, 26, .32);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--motion-fade-in) ease, visibility 0s linear var(--motion-fade-in), padding-left var(--sidebar-motion);
+}
+.log-overlay[data-open] { opacity: 1; visibility: visible; transition-delay: 0s; }
+.log-window {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  width: min(680px, 100%);
+  height: min(430px, 100%);
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--panel);
+  box-shadow: var(--shadow-window);
+  transform: translateY(6px) scale(.985);
+  transition: transform var(--selection-duration) var(--selection-easing);
+}
+.log-overlay[data-open] .log-window { transform: none; }
+.log-window header { display: flex; align-items: center; gap: 9px; }
+.log-window header > .lucide { width: 17px; height: 17px; color: var(--secondary); }
+.log-window h2 { font-size: var(--text-l); font-weight: 700; }
+.log-window header .icon-button { margin-inline-start: auto; }
+/* A second action of a window's header stands before its close button. */
+.log-window header .log-copy-tip { margin-inline-start: auto; }
+.log-window header .log-copy-tip .icon-button, .log-window header .log-copy-tip + .icon-button { margin-inline-start: 0; }
+.proxy-log {
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 0 4px 0 0;
+  overflow: hidden auto;
+  border-block: 1px solid var(--hairline);
+  list-style: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.field[aria-invalid="true"] { border-bottom-color: var(--pending-color); box-shadow: 0 1px 0 var(--pending-color); }
+.proxy-log .setting-note { padding: 10px 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.proxy-log-entry {
+  display: grid;
+  /* The first column holds a date with a time for a request from another day. */
+  grid-template-columns: 8em 9em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 5px 6px 5px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-variant-numeric: tabular-nums;
+}
+.proxy-log time { color: var(--secondary); }
+.proxy-links .proxy-log-entry { grid-template-columns: minmax(0, 1fr) auto; }
+.proxy-streams-more { margin-inline-start: 4px; }
+.proxy-log-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-log-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--secondary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.proxy-log-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--online); }
+.proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome { color: var(--pending-color); }
+.proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--control-accent); }
+.brand-icon {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--brand) center / contain no-repeat;
+  mask: var(--brand) center / contain no-repeat;
+}
+.tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
+.tool-name .brand-icon { width: 19px; height: 19px; }
+/* An app that is open already: a calm outlined state, apart from a button that cannot open. */
+.proxy-app-links { display: flex; align-items: center; gap: 2px; }
+.proxy-add-form .setting-row { grid-template-columns: 30px minmax(0, 1fr); }
+/* The add form is short, so its icon picker may open past the modal's edge instead of being clipped by its scroll area. */
+.proxy-modal-body:has(> .proxy-add-form:not([hidden])) { overflow: visible; }
+.proxy-add-form .proxy-icons { inset: calc(100% + 6px) auto auto 0; }
+.proxy-add-hint { padding: 8px 2px 0 44px; }
+.proxy-add-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
+.proxy-icon-picker { position: relative; }
+.proxy-icon-picker > .icon-button { border: 1px solid var(--hairline); color: var(--text); }
+.proxy-icons {
+  position: absolute;
+  z-index: 4;
+  inset: auto auto calc(100% + 6px) 0;
+  display: grid;
+  grid-template-columns: repeat(7, 30px);
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 7px 20px var(--shadow);
+}
+.proxy-icons button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: transparent; }
+.proxy-icons button:hover { background: var(--glass); }
+.proxy-icons button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--choice); }
+.proxy-icons .lucide, .proxy-icons .brand-icon, .proxy-icon-picker > .icon-button .brand-icon { width: 16px; height: 16px; }
+.help-panel[data-text-only] { grid-template-columns: minmax(0, 1fr); width: 340px; padding: 10px 13px; }
+
+@media (min-width: 581px) {
+  body { height: 100vh; }
+  .workspace { grid-template-rows: minmax(0, 1fr); }
+  /* The scroll bar always keeps its space, so content does not shift when it appears. */
+  main { min-height: 0; overflow-y: scroll; padding-inline-end: calc(var(--content-inset) - var(--scrollbar)); }
+  /* A window over the panel hides the scroll bars behind it. The bar keeps its space, so nothing shifts. */
+  .workspace:has(> .log-overlay[data-open]) main::-webkit-scrollbar-thumb { background: transparent; }
+  main { overflow-x: hidden; }
+}
+@media (max-width: 770px) {
+  :root { --content-inset: 15px; }
+  .workspace { --sidebar-width: 149px; }
+  .sidebar { padding: 21px 8px 14px; }
+  .nav-button { gap: 8px; padding-inline: 8px; }
+  main { --main-pad-top: 26px; padding-bottom: 19px; }
+  .segments button { font-size: 12px; padding: 4px 9px; }
+}
+@media (max-width: 580px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .sidebar-toggle, .sidebar-resizer { display: none; }
+  .sidebar-footer { display: contents; }
+  .log-overlay { padding-left: var(--content-inset); }
+  .sidebar { flex-direction: row; align-items: center; gap: 5px; padding: 6px; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); }
+  /* Keep the row breaks stable across languages. */
+  .sidebar nav { display: flex; flex: 0 0 min(100%, 19rem); gap: 2px; }
+  .nav-button { width: auto; min-height: 33px; gap: 5px; padding: 4px 7px; font-size: 12px; }
+  .nav-button .lucide { width: 15px; height: 15px; }
+  .settings-button { flex: 0 0 6rem; margin: 0; }
+}
+@media (max-width: 450px) {
+  .module-header { grid-template-columns: minmax(0, 1fr); }
+  .module-actions { grid-row: 3; justify-self: start; }
+  .quick-start { --catalog-power-size: 30px; }
+  .setting-row { grid-template-columns: 20px minmax(0, 1fr); }
+  .setting-row > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
+  .tool-name { gap: 4px; font-size: 14px; }
+  .tool-name .tool-icon { width: 16px; height: 16px; }
+  .status { font-size: 12px; }
+}
+@media (max-width: 385px) {
+  .tool-name { grid-area: name; }
+  .catalog-switch { grid-area: include; }
+  .catalog-power { grid-area: power; }
+}
+@media (max-width: 360px) {
+  .sidebar nav .nav-button { gap: 3px; padding-inline: 4px; }
+  .settings-permission-dot, .tool-nav-button::after { width: 6px; height: 6px; margin-inline-end: 0; }
+}
+@media (min-width: 581px) and (max-width: 770px) {
+  main { padding-inline-end: calc(var(--content-inset) - var(--scrollbar)); }
+}
+/* Reduced motion stops every transition and keyframe animation here. A rule below that names reduced motion only
+   gives a still look in place of a moving one. Animations made in TypeScript check `reducedMotion` in src/motion.ts. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .power::before, .power .lucide { transform: none; }
+}
+/* A result (`resultPanel` in src/success.ts): its picture, one line, its actions, and the countdown of a panel that
+   closes by itself. Every end state is the base style, so reduced motion shows it at once. */
+.result-panel { position: relative; display: grid; justify-items: center; align-content: center; gap: 16px; min-height: 100%; padding-bottom: 20px; text-align: center; }
+.result-text { max-width: 36ch; margin: 0; font-size: 17px; font-weight: 680; overflow-wrap: anywhere; }
+.result-panel .guide-actions { padding-top: 2px; }
+/* Two devices that connect (`connectVisual`). */
+.connect-visual { position: relative; display: grid; grid-template-columns: auto 96px auto; align-items: center; gap: 12px; }
+.connect-device { display: grid; place-items: center; width: 68px; height: 68px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--track); color: var(--text); }
+.connect-device .lucide { width: 34px; height: 34px; }
+.connect-link { display: flex; align-items: center; justify-content: space-between; }
+.connect-link i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.connect-visual[data-play] .connect-link i { background: var(--choice); }
+.connect-check { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--online); color: var(--panel); box-shadow: var(--shadow-window); translate: -50% -50%; scale: 0; }
+.connect-visual[data-play] .connect-check { scale: 1; }
+.connect-check .lucide { width: 20px; height: 20px; stroke-width: 2.6; }
+.connect-visual[data-play] .connect-left { animation: connect-left .5s var(--selection-easing) both; }
+.connect-visual[data-play] .connect-right { animation: connect-right .5s var(--selection-easing) both; }
+.connect-visual[data-play] .connect-link i { animation: connect-dot .5s ease-out .35s both, connect-flow 1.6s ease-in-out 1.4s infinite; }
+.connect-visual[data-play] .connect-link i:nth-child(2) { animation-delay: .5s, 1.6s; }
+.connect-visual[data-play] .connect-link i:nth-child(3) { animation-delay: .65s, 1.8s; }
+.connect-visual[data-play] .connect-check { animation: connect-check .45s cubic-bezier(.34, 1.56, .64, 1) .95s both; }
+@keyframes connect-left { from { opacity: 0; translate: -18px 0; } }
+@keyframes connect-right { from { opacity: 0; translate: 18px 0; } }
+@keyframes connect-dot { from { background: var(--line); scale: .6; } 60% { scale: 1.4; } }
+@keyframes connect-flow { 50% { opacity: .35; } }
+@keyframes connect-check { from { scale: 0; } }
+/* The time left before a panel closes by itself (`countdown`), at one pace. */
+.countdown { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; overflow: hidden; border-radius: 2px; background: var(--track); opacity: 0; transition: opacity var(--motion-fast) ease; }
+.countdown[data-run] { opacity: 1; }
+.countdown-fill { display: block; height: 100%; background: var(--choice); transform-origin: left; }
+.countdown[data-run] .countdown-fill { animation: countdown var(--countdown) linear both; }
+@keyframes countdown { to { transform: scaleX(0); } }
+/* One turn for every spinner and one pulse for every wait. `--pulse-dim` is the faintest point of a pulse. */
+@keyframes spin { to { rotate: 360deg; } }
+/* A button that opens something (`whileOpening`): a ring turns in the place of its icon until the window is there. */
+.busy-ring { flex: none; width: 15px; height: 15px; box-sizing: border-box; border: 1.75px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin .8s linear infinite, busy-in var(--motion-fade-in) ease-out; }
+[data-opening] { pointer-events: none; }
+[data-opening] > .lucide, [data-opening] > [data-lucide], [data-opening] > .play-icons { display: none; }
+@keyframes busy-in { from { opacity: 0; } }
+@keyframes pulse { 50% { opacity: var(--pulse-dim, .4); } }
+
+/* The first-run setup covers the panel. The canvas stays visible, so the theme crossfades under it. */
+.workspace[data-onboarding] > :not(.onboarding, .notification-stack) { display: none; }
+.onboarding {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template-rows: minmax(0, 1fr);
+  padding: 24px;
+  animation: view-in var(--motion-fade-in) var(--selection-easing);
+}
+.onboarding[hidden] { display: none; }
+.onboarding-footer [data-gone] { opacity: 0; pointer-events: none; }
+#onboarding-back, #onboarding-skip { transition: opacity var(--motion-fade-in) ease, background-color .16s ease, border-color .16s ease; }
+/* The guide has no pane of its own, so the window glass would show the windows behind it. Three layers of the tint
+   make it read as one calm surface. */
+:root[data-glass] .onboarding { background: linear-gradient(var(--glass-tint), var(--glass-tint)), linear-gradient(var(--glass-tint), var(--glass-tint)); }
+/* A column with the footer pinned to the bottom, so the buttons stay in place on every step. */
+.onboarding-card { display: flex; flex-direction: column; width: min(620px, 100%); height: min(520px, 100%); }
+.onboarding-mark { flex: none; align-self: flex-start; margin-bottom: 18px; border-radius: 12px; }
+.onboarding-steps { flex: 1; min-height: 0; }
+.onboarding-step:not([hidden]) { animation: onboarding-forward .26s var(--selection-easing); }
+.onboarding[data-direction="back"] .onboarding-step:not([hidden]) { animation-name: onboarding-back; }
+@keyframes onboarding-forward {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes onboarding-back {
+  from { opacity: 0; transform: translateX(-18px); }
+  to { opacity: 1; transform: none; }
+}
+.onboarding h1 { font-size: 34px; font-weight: 670; letter-spacing: -.038em; }
+.onboarding-lead { margin: 10px 0 22px; color: var(--secondary); font-size: 15px; line-height: 1.45; }
+.onboarding .setting-row { min-height: 58px; }
+.onboarding label.setting-row { cursor: pointer; }
+.onboarding .setting-row .segments { width: 300px; }
+.onboarding .setting-row .settings-slider { width: 300px; max-width: none; }
+.onboarding .setting-row .segments button { gap: 5px; }
+.onboarding .setting-row .segments .lucide { width: 15px; height: 15px; }
+.onboarding-step .option-text { gap: 2px; }
+/* How long a tool runs offers every choice of its view: the choice goes under its label, as wide as the card, so no
+   word is cut in the narrow guide. A step taller than the card scrolls inside it, the footer staying in place. */
+.onboarding-steps { overflow: hidden auto; }
+.onboarding .run-for > .setting-row:first-child { grid-template-columns: 20px minmax(0, 1fr); row-gap: 10px; }
+.onboarding .run-for > .setting-row:first-child > .run-for-modes { grid-column: 1 / -1; width: 100%; }
+.onboarding-footer { display: flex; flex: none; align-items: center; gap: 12px; padding-top: 18px; }
+.onboarding-progress { display: flex; gap: 6px; margin-inline-end: auto; }
+.onboarding-progress span {
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--line);
+  transition: width var(--selection-duration) var(--selection-easing), background-color .2s ease;
+}
+.onboarding-progress span[data-current] { width: 22px; background: var(--choice); }
+.onboarding-footer .text-link { margin-inline-end: 6px; }
+/* As everywhere: the secondary action is outlined, the one to press next is teal. */
+
+#onboarding-permission-state[data-granted], #onboarding-keychain-state[data-granted] { color: var(--online); }
+.onboarding-later { margin-top: 12px; }
+.onboarding .setting-row > .switch { justify-self: end; }
+.onboarding[data-step="tools"] .setting-row { padding-block: 12px; }
+.onboarding[data-step="tools"] .run-for { padding-left: 32px; }
+
+.changelog-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); }
+.changelog { min-height: 0; padding: 4px 6px 4px 2px; overflow: hidden auto; border-top: 1px solid var(--hairline); }
+.changelog section { padding: 12px 0; border-bottom: 1px solid var(--hairline); }
+.changelog section:last-child { border-bottom: 0; }
+.changelog h3 { display: flex; align-items: baseline; gap: 10px; font-size: 15px; font-weight: 720; }
+.changelog time { color: var(--secondary); font-size: 12px; font-weight: 600; }
+/* The release a running beta leads to: its beta, with the flask of the Beta channel, in place of a date. */
+.changelog-beta { display: inline-flex; align-items: center; gap: 4px; align-self: center; padding: 1px 8px 1px 6px; border: 1px solid var(--line); border-radius: var(--radius-l); color: var(--secondary); font-size: 12px; font-weight: 650; }
+.changelog-beta .lucide { width: 13px; height: 13px; }
+.changelog ul { margin: 6px 0 0; padding-inline-start: 18px; }
+.changelog li { margin-top: 4px; font-size: 13.5px; line-height: 1.45; }
+.changelog li::marker { color: var(--choice); }
+
+.caffeinate-lid .setting-row { border-bottom: 0; }
+.caffeinate-lid { padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
+.choice-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 2px 32px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  transition: background-color .2s ease, border-color .2s ease, color .2s ease;
+}
+.choice-note .lucide {
+  flex: none;
+  width: 0;
+  height: 18px;
+  margin-inline-end: -9px;
+  color: var(--warning);
+  opacity: 0;
+  transition: width .2s ease, margin .2s ease, opacity .2s ease;
+}
+.choice-note[data-warning] {
+  border-color: var(--warning-border);
+  background: var(--warning-panel);
+  color: var(--text);
+  font-weight: 680;
+}
+.choice-note[data-warning] .lucide { width: 18px; margin-inline-end: 0; opacity: 1; }
+.caffeinate-lid .setting-label { white-space: nowrap; }
+
+/* The panel fades in once the app knows its language and whether the setup guide opens. */
+.workspace { transition: opacity .22s ease, grid-template-columns var(--sidebar-motion); }
+.workspace[data-booting] { opacity: 0; pointer-events: none; transition: none; }
+
+/* A small moving picture of the macOS Accessibility list: the pointer turns Lazy Worker on. */
+.permission-guide-note { align-items: center; gap: 14px; margin-top: 10px; margin-inline-start: 0; font-weight: 620; }
+.permission-guide-note > .lucide { display: none; }
+.permission-demo {
+  position: relative;
+  display: grid;
+  flex: none;
+  gap: 5px;
+  width: 190px;
+  padding: 8px 10px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+}
+.permission-demo-title { color: var(--secondary); font-size: 10px; font-weight: 700; letter-spacing: .02em; }
+.permission-demo-row { display: flex; align-items: center; gap: 6px; height: 20px; }
+.permission-demo-row img { border-radius: 4px; }
+.permission-demo-row strong { font-weight: 700; }
+.permission-demo-icon { width: 16px; height: 16px; border-radius: 4px; background: var(--track); }
+.permission-demo-line { width: 62px; height: 6px; border-radius: 3px; background: var(--track); }
+.permission-demo-switch {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  margin-inline-start: auto;
+  border-radius: 8px;
+  background: var(--track);
+}
+.permission-demo-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .3);
+}
+.permission-demo-switch[data-target] { animation: permission-track 3.6s ease infinite; }
+.permission-demo-switch[data-target]::after { animation: permission-knob 3.6s ease infinite; }
+.permission-demo > .lucide {
+  position: absolute;
+  right: 12px;
+  bottom: 2px;
+  width: 15px;
+  height: 15px;
+  color: var(--text);
+  fill: var(--panel);
+  animation: permission-pointer 3.6s ease infinite;
+}
+@keyframes permission-pointer {
+  0%, 8% { transform: translate(-96px, 16px); opacity: 0; }
+  16% { opacity: 1; }
+  40%, 46% { transform: translate(0, 0) scale(1); opacity: 1; }
+  50% { transform: translate(0, 0) scale(.82); }
+  56%, 88% { transform: translate(0, 0) scale(1); opacity: 1; }
+  100% { transform: translate(0, 0); opacity: 0; }
+}
+@keyframes permission-track {
+  0%, 50% { background: var(--track); }
+  60%, 92% { background: var(--online); }
+  100% { background: var(--track); }
+}
+@keyframes permission-knob {
+  0%, 50% { transform: translateX(0); }
+  60%, 92% { transform: translateX(11px); }
+  100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .permission-demo-switch[data-target] { background: var(--online); }
+  .permission-demo-switch[data-target]::after { transform: translateX(11px); }
+}
+

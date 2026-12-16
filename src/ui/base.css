@@ -1,0 +1,435 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --sidebar-width: var(--sidebar-user-width, 236px);
+  --rail-width: 68px;
+  --sidebar-motion: .28s var(--glide-easing);
+  --titlebar-height: 49px;
+  --titlebar-content-start: var(--sidebar-width);
+  --workspace-gap: clamp(24px, 3.8vw, 64px);
+  --workspace-section-gap: clamp(24px, 4vh, 44px);
+  --reading-width: 760px;
+  --page-gutter: clamp(32px, 4.4vw, 92px);
+  font-size: 15px;
+  letter-spacing: -.011em;
+  color-scheme: light;
+  --content-inset: 28px;
+  --scrollbar: 9px;
+  /* The motion of the interface. src/motion.ts holds the same values for animations made in TypeScript. */
+  --selection-easing: cubic-bezier(.22, .7, .36, 1);
+  /* What slides along a line, such as what follows a title that grows: it starts and ends softly, so its first frame
+     never covers half the way. */
+  --glide-easing: cubic-bezier(.4, 0, .2, 1);
+  /* Calm, never abrupt: what leaves goes a little faster than what comes, and nothing snaps. */
+  --motion-fade-out: .1s;
+  --motion-fade-in: .18s;
+  --motion-move: .22s;
+  --motion-glide: .26s;
+  /* A small change of state, such as a hover or a color. */
+  --motion-fast: .14s;
+  --selection-duration: var(--motion-move);
+  /* The scales of the shared components (views, tabs, choices, popovers, windows, cards). A new component takes its
+     corners, text sizes, room, and shadows from here. */
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 8px;
+  --radius-xl: 12px;
+  --text-xs: 12px;
+  --text-s: 13px;
+  --text-m: 14px;
+  --text-l: 15px;
+  --text-title: clamp(32px, 2.85vw, 39px);
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --shadow-pop: 0 7px 20px var(--shadow);
+  --shadow-window: 0 18px 44px var(--shadow), 0 2px 8px var(--shadow);
+}
+
+:root[data-wide-page] { --page-gutter: var(--content-inset); --reading-width: 1040px; }
+:root[data-rail] { --sidebar-width: var(--rail-width); }
+:root[data-theme-transition] {
+  --theme-motion: .3s ease-in-out;
+  --theme-ink-motion: .3s cubic-bezier(.85, 0, .15, 1);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-width: 305px;
+  min-height: 100vh;
+  position: relative;
+  isolation: isolate;
+  color: var(--text);
+  background: var(--canvas-light);
+  transition: color var(--theme-ink-motion, 0s);
+}
+/* Keep both canvas layers in place during a theme change. */
+body::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--canvas-dark);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--theme-motion, 0s);
+}
+:root[data-theme="dark"] body::before { opacity: 1; }
+/* On the system glass (`data-glass`, set by public/boot.js in a window of the app), the page is a light tint over it:
+   the person's own desktop shows through, blurred by the system. The browser preview keeps the canvas. */
+:root[data-glass] body { background: var(--glass-tint); transition: color var(--theme-ink-motion, 0s), background-color var(--theme-motion, .2s) ease; }
+/* How much of the desktop shows through the glass is `--glass-alpha`, chosen with the slider of Settings and set before
+   the first paint (public/boot.js). The choice means something only over the system glass. */
+:root:not([data-glass]) :is(#glass-level-setting, #onboarding-glass-row) { display: none; }
+:root[data-glass] body::before { display: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: .53; cursor: default; }
+button:enabled:not([aria-disabled="true"]):active,
+:root .sidebar button:enabled:not([aria-disabled="true"]):active {
+  box-shadow: var(--pressed-shadow);
+}
+/* A press gives a little under the finger and springs back, on every button. `scale` leaves `transform` to the
+   components that move their buttons. A segment, a tab and a row keep still: their pill or their list moves instead, and
+   the entries of the library column are a list, as in a file browser. */
+:where(button) { transition: scale var(--motion-fast) var(--selection-easing); }
+:where(button):enabled:not([aria-disabled="true"], [role="tab"], .segments button, .nav-button, .home-tool-link, .bell-row, .whats-new-row, .lib-item, .lib-folder, .lib-leaf):active { scale: .97; }
+/* Only an action gives under a press. What opens a part (a disclosure), what selects a place (a row, a list entry, a card,
+   a menu entry, a crumb), and a link stay still: neither the give nor the pressed shadow. A disclosure is any trigger of
+   `mountDisclosure` (`.disclosure`), except an icon button, which is an action. This rule comes after the two above and
+   outweighs both. */
+:root :is(.disclosure:not(.icon-button), .disclosure-row, .disclosure-link, .nav-button, .text-link, .menu-item, .home-row, .home-stat, .home-more,
+  .home-tool-link, .tool-row-link, .device-toggle, .device-row, .lib-item, .lib-folder, .lib-leaf, .lib-row, .primer-card, .doc-meta-line,
+  .doc-quote-link, .files-crumb, .paired-link, .bell-row, .whats-new-row, .meetings-pick-option, .tour-step, .home-start-step):is(button):enabled:not([aria-disabled="true"]):active { scale: none; box-shadow: none; }
+/* The one focus ring of every control and every focusable list or panel: thin and close to its edge. An element whose
+   ring a scroll area would clip sets `--focus-offset` while focused, to draw it inside. A bordered field shows focus on its own border
+   instead. A control that draws its look on another element puts `--focus-ring` there. */
+:root { --focus-ring: 1.5px solid var(--focus); }
+:where(button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset, 1px);
+}
+.group-by-control select:focus-visible, .select-control select:focus-visible { outline: none; border-color: var(--choice); }
+p, h1, h2 { margin: 0; }
+/* A thin scroll bar that stays visible without drawing attention. */
+::-webkit-scrollbar { width: var(--scrollbar); height: var(--scrollbar); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 9px;
+  background: var(--line) content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--secondary) content-box; }
+.lucide { display: block; width: 19px; height: 19px; flex-shrink: 0; }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:root[data-glass] {
+  /* Keep the native controls in one uninterrupted strip, even on the narrow rail. */
+  --titlebar-content-start: max(var(--sidebar-width), calc(var(--window-buttons-end, 68px) + 46px));
+  --titlebar-height: calc(2 * var(--window-buttons-center, 24.5px));
+}
+.window-titlebar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: var(--titlebar-height);
+  background: var(--titlebar);
+  color: var(--secondary);
+  font-size: var(--text-s);
+  white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background-color var(--theme-motion, 0s);
+}
+.window-titlebar > * { pointer-events: none; }
+.window-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  width: var(--sidebar-width);
+  height: 100%;
+  padding-left: 18px;
+  border-right: 1px solid var(--hairline);
+  background: var(--sidebar);
+  color: var(--text);
+  font-size: var(--text-m);
+  font-weight: 650;
+  overflow: hidden;
+  transition: width var(--sidebar-motion), background-color var(--theme-motion, 0s);
+}
+.window-location {
+  position: absolute;
+  left: calc(var(--titlebar-content-start) + 20px);
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  transition: opacity var(--motion-fast) ease, left var(--sidebar-motion);
+}
+.window-location[data-document] { opacity: 0; }
+/* Keep the icon's space for Back so the title never glides across its button. */
+.window-location[data-back] { padding-inline-start: 6px; }
+.window-location[data-back] .lucide { visibility: hidden; }
+.window-location .lucide { width: 15px; height: 15px; }
+.window-brand > * { transition: opacity var(--motion-fast) ease; }
+:root[data-rail] .window-brand > * { opacity: 0; }
+:root[data-glass] .window-titlebar { background: transparent; }
+:root[data-glass] .window-brand { display: none; }
+.workspace {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+/* A drag follows the pointer at once. */
+.workspace[data-resizing] { transition: none; cursor: col-resize; -webkit-user-select: none; user-select: none; }
+.workspace[data-resizing] .log-overlay { transition: none; }
+.sidebar {
+  --sidebar-inset: 10px;
+  --rail-entry: calc(var(--rail-width) - 2 * var(--sidebar-inset) - 1px);
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  margin: 0;
+  padding: 11px var(--sidebar-inset) 14px;
+  border-right: 1px solid var(--hairline);
+  background: var(--sidebar);
+  transition: background-color var(--theme-motion, 0s);
+}
+:root[data-glass] .sidebar { background: transparent; }
+.sidebar-section { margin: 20px 12px 5px; color: var(--secondary); font-size: var(--text-xs); font-weight: 560; line-height: 20px; white-space: nowrap; }
+.sidebar-section, .nav-count { transition: opacity var(--motion-fast) ease; }
+.nav-count { margin-left: auto; color: var(--secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nav-shortcut { font-family: inherit; }
+.sidebar-favorites { min-height: 0; overflow: auto; padding-block: 2px; transition: opacity var(--motion-fast) ease, visibility 0s; }
+.sidebar-favorites:empty { display: none; }
+.sidebar-favorites .nav-button { font-size: var(--text-s); min-height: 33px; }
+.sidebar-favorites .nav-button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace[data-sidebar="collapsed"] :is(.sidebar-section, .nav-count) { opacity: 0; }
+/* In the rail the Tools heading gives its place to a line, so Home reads apart from the tools and the gap never looks empty.
+   The words fade through their color, because the line is drawn by the heading itself. */
+#tool-navigation > .sidebar-section { position: relative; transition: color var(--motion-fast) ease; }
+#tool-navigation > .sidebar-section::before {
+  content: ""; position: absolute; inset-inline: 0; top: 50%; height: 1px;
+  background: var(--hairline); opacity: 0; transition: opacity var(--motion-fast) ease;
+}
+.workspace[data-sidebar="collapsed"] #tool-navigation > .sidebar-section { opacity: 1; color: transparent; }
+.workspace[data-sidebar="collapsed"] #tool-navigation > .sidebar-section::before { opacity: 1; }
+.workspace[data-sidebar="collapsed"] .sidebar-favorites {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s, var(--motion-fast);
+}
+.nav-indicator {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  border-radius: var(--radius-m);
+  background: var(--selected);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform var(--motion-move) var(--selection-easing), width var(--motion-move) var(--selection-easing),
+    height var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease, background-color var(--theme-motion, 0s);
+}
+.nav-indicator[data-visible] { opacity: 1; }
+/* The first placement and a fold of the sidebar move it at once, with its entry. */
+.nav-indicator[data-still] { transition: opacity var(--motion-fast) ease; }
+.sidebar .nav-button { z-index: 1; }
+.sidebar .nav-button > .lucide:first-child { transition: transform .14s var(--selection-easing); transform-origin: center; }
+.sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.sidebar .nav-button > .lucide { width: 17px; height: 17px; color: var(--secondary); }
+.sidebar .nav-button[aria-current="page"] > .lucide { color: var(--accent); }
+.sidebar { overflow-x: clip; }
+.nav-button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 11px;
+  color: var(--text);
+  text-align: left;
+  font-size: var(--text-m);
+  font-weight: 400;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--sidebar-motion);
+}
+.nav-button:hover { background: var(--track); }
+.devices-button { padding-inline-end: 32px; }
+/* Anchored by `left` in both widths, so it glides into the rail. There it takes the place of every dot of the rail: its
+   center is the dot's, across and down, so a count and a dot read as one column whatever the count's width. */
+.devices-online {
+  position: absolute; left: calc(100% - 8px); top: 9px; display: grid; place-items: center;
+  transform: translateX(-100%); transform-origin: top left;
+  min-width: 18px; height: 18px; padding-inline: 4px; border-radius: 9px;
+  background: color-mix(in srgb, var(--online) 14%, transparent); color: var(--online);
+  font-size: 12px; font-weight: 620; font-variant-numeric: tabular-nums; line-height: 1;
+  transition: opacity var(--motion-fast) ease, transform var(--sidebar-motion), left var(--sidebar-motion), top var(--sidebar-motion);
+}
+.devices-online:empty { opacity: 0; }
+/* The dots of the rail are 7 px at `top: 7px` and `left: --rail-entry / 2 + 5px`: their middle is 10.5 px down and
+   `--rail-entry / 2 + 8.5px` across. The count at .85 is 15.3 px high, so it starts at 3 px, and it centers on that line. */
+.workspace[data-sidebar="collapsed"] .devices-online {
+  left: calc(var(--rail-entry) / 2 + 8.5px);
+  top: 3px;
+  transform: scale(.85) translateX(-50%);
+}
+/* Center against the final rail, never a percentage of the moving column. */
+.workspace[data-sidebar="collapsed"] .nav-button { padding-inline: calc((var(--rail-entry) - 17px) / 2); }
+.nav-button { position: relative; }
+.nav-button > span:not([class]), .nav-button > [data-text] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity var(--motion-fast) ease;
+}
+.sidebar-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+  margin-top: auto;
+}
+@media (min-width: 581px) {
+  .sidebar-footer { padding-right: 34px; transition: padding var(--sidebar-motion); }
+  .sidebar-footer #appearance-button {
+    position: absolute;
+    bottom: 3px;
+    right: 0;
+    transition: right var(--sidebar-motion), background-color var(--motion-fast) ease;
+  }
+  .workspace[data-sidebar="collapsed"] .sidebar-footer { padding: 0 0 34px; }
+  .workspace[data-sidebar="collapsed"] #appearance-button { right: calc((var(--rail-entry) - 30px) / 2); }
+}
+#appearance-button .lucide { width: 16px; height: 16px; }
+:root[data-theme="light"] #appearance-button .lucide-sun,
+:root[data-theme="dark"] #appearance-button .lucide-moon { display: none; }
+.sidebar-toggle .lucide { width: 17px; height: 17px; }
+/* The title bar follows the window buttons where macOS drew them (`panel::WindowButtons`); the browser preview has none. */
+.window-titlebar > .sidebar-toggle-tip {
+  position: absolute;
+  top: var(--window-buttons-center, 50%);
+  left: calc(var(--sidebar-width) - 43px);
+  transition: left var(--sidebar-motion);
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+:root[data-glass] .window-titlebar > .sidebar-toggle-tip { left: calc(var(--window-buttons-end, 68px) + 16px); }
+:root[data-rail]:not([data-glass]) .window-titlebar > .sidebar-toggle-tip { left: 19px; }
+:root[data-resizing] :is(.window-titlebar > *, .sidebar-footer, #appearance-button, .nav-button, .doc-top) { transition: none; }
+.sidebar-toggle-tip[data-tip]::after { right: auto; left: -4px; }
+.sidebar-toggle[aria-expanded="true"] .lucide:last-child,
+.sidebar-toggle[aria-expanded="false"] .lucide:first-child { display: none; }
+/* The rail keeps every icon where it was and fades the names, so nothing jumps while it folds. */
+.workspace[data-sidebar="collapsed"] .nav-button > span:not([class]),
+.workspace[data-sidebar="collapsed"] .nav-button > [data-text] { opacity: 0; }
+.workspace[data-sidebar="expanded"] :is(.nav-button > span:not([class]), .nav-button > [data-text], .sidebar-section, .nav-count, .sidebar-favorites) {
+  transition-delay: var(--motion-fade-out), 0s;
+}
+.workspace[data-sidebar="collapsed"] .tool-nav-button::after,
+.workspace[data-sidebar="collapsed"] :is(.settings-permission-dot, .live-nav-dot) {
+  position: absolute;
+  top: 7px;
+  left: calc(var(--rail-entry) / 2 + 5px);
+  margin: 0;
+}
+.sidebar-resizer {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  right: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--focus);
+  opacity: 0;
+  transition: opacity .16s ease;
+}
+.sidebar-resizer:hover::after, .workspace[data-resizing] .sidebar-resizer::after { opacity: .5; transition-delay: .15s; }
+/* A short grip shows at rest that the edge can be dragged; the line takes its place on hover. */
+.sidebar-resizer::before { content: ""; position: absolute; top: 50%; left: 2px; width: 2px; height: 32px; border-radius: 2px; background: var(--secondary); opacity: 0; translate: 0 -50%; transition: opacity .16s ease; }
+.sidebar-resizer:is(:hover, :focus-visible)::before, .workspace[data-resizing] .sidebar-resizer::before { opacity: 0; }
+.sidebar-resizer:focus-visible { outline: none; }
+.sidebar-resizer:focus-visible::after { opacity: 1; }
+.rail-tip {
+  position: absolute;
+  z-index: 7;
+  width: max-content;
+  max-width: 220px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 1.3;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-4px, -50%);
+  transition: opacity .14s ease, transform .14s ease, visibility 0s linear .14s;
+}
+.rail-tip[data-visible] { opacity: 1; visibility: visible; transform: translate(0, -50%); transition-delay: .3s, .3s, 0s; }
+/* The pill alone marks the current entry: its words keep their weight, so a long name never gets cut when chosen. */
+.nav-button[aria-current="page"], .nav-button[aria-current="page"]:hover {
+  color: var(--selected-ink);
+  font-weight: 590;
+  background: transparent;
+  transition: color var(--motion-move) var(--selection-easing);
+}
+.settings-permission-dot,
+.tool-nav-button::after {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline: auto 2px;
+  margin-block-start: 1.5px;
+  border-radius: 50%;
+}
+/* A dot in the sidebar leads to a dot on the tab, row or control under it. Pending waits for the person; on runs. */
+.settings-permission-dot {
+  background: var(--dot-pending);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-pending) 14%, transparent);
+}
+.tool-nav-button::after {
+  content: "";
+  background: var(--dot-on);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-on) 14%, transparent);
+  opacity: 0;
+  transform: scale(.75);
+  transition: opacity .18s ease, transform .18s var(--selection-easing);
+}
+.tool-nav-button[data-running]::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
