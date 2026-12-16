@@ -8,6 +8,8 @@
     "check": "tsc --noEmit && node scripts/check-ui.mjs && node scripts/check-layers.mjs",
     "test:web": "node --import ./scripts/ts-loader.mjs --test src/bridge/meeting-asr.test.ts src/bridge/meeting-readiness.test.ts src/bridge/remote.test.ts src/ai/proxy-rules.test.ts src/devices/links.test.ts src/ui/time.test.ts src/meetings/transcript-paragraphs.test.ts src/meetings/voice-input.test.ts src/meetings/voice-reading.test.ts src/i18n/messages.test.ts src/app/versions.test.ts",
     "test:ui": "node scripts/test-ui.mjs",
+    "test:macos": "node scripts/test-macos.mjs",
+    "verify": "node scripts/verify.mjs",
     "check:platform": "sh scripts/check-platform-leaks.sh",
     "check:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "test:capture": "sh scripts/test-capture.sh",
