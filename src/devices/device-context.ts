@@ -17,6 +17,7 @@ import type { LeavingApi } from "./device-leaving";
 import type { ConnectApi } from "./device-connect";
 import type { PairingApi } from "./device-pairing";
 import type { CardsApi } from "./device-cards";
+import type { UpdatesApi } from "./device-updates";
 import type { ViewApi } from "./device-view";
 
 /** How long the result of a pairing that worked stays before its window closes by itself, in milliseconds. */
@@ -43,6 +44,8 @@ export type WarningItem = Omit<KeysWarning, "id"> & { id: string };
 /** What the last read of a device found. The session is read less often than the tools, because it rarely changes. */
 export type LiveDevice = {
   tools?: RemoteTool[]; error?: string; permissions?: Session["permissions"]; shell?: ShellState;
+  /** The version of Lazy Worker there, and the update that waits there, for Update all. */
+  version?: string; update?: Session["update"];
   /** What the device shares with this one, and the code that ended the last read of it. */
   files?: FileShare; filesError?: string;
   /** What the last read of its Screen Sharing found, and the code that ended it when it failed. */
@@ -176,4 +179,5 @@ export type DevicesContext = ReturnType<typeof createContext>
   & ConnectApi
   & PairingApi
   & CardsApi
+  & UpdatesApi
   & ViewApi;

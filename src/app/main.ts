@@ -122,6 +122,10 @@ if (remote) {
     if (error === undefined && wasLost) void reloadRemote();
     wasLost = error !== undefined;
   });
+  // A device about to restart by itself to update says so in its session, a minute ahead, so it is read again often.
+  window.setInterval(() => {
+    if (loaded) void desktop.getSession().then(next => banner.setSession(next)).catch(() => {});
+  }, 15_000);
 }
 const startSelected = element<HTMLButtonElement>("start-selected");
 const stopSelected = element<HTMLButtonElement>("stop-selected");
@@ -153,7 +157,7 @@ const permissionWarnings = document.querySelectorAll<HTMLButtonElement>("[data-p
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
-type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel";
+type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate";
 type PreferenceChange = {
   key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
@@ -795,6 +799,7 @@ async function save(next: Preferences): Promise<void> {
     },
     choice("seenVersion", desktop.saveSeenVersion),
     choice("updateChannel", desktop.saveUpdateChannel),
+    choice("autoUpdate", desktop.saveAutoUpdate),
     choice("notifications", desktop.saveNotifications),
     proxyPart("role", desktop.saveProxyRole),
     proxyPart("port", desktop.saveProxyPort),

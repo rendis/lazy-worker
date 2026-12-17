@@ -262,6 +262,8 @@ export type Preferences = {
   seenVersion: string | null;
   /** Which releases the updater installs. Only the person at this device chooses it. */
   updateChannel: UpdateChannel;
+  /** Whether this device installs an update by itself when nobody needs it. On by default; only the person here changes it. */
+  autoUpdate: boolean;
   /** The provider servers of this Mac. A remote device gets only their id, name, template, icon, and port. */
   providers: ProviderServer[];
   /** Where the app tells the person about something new. */
@@ -756,6 +758,7 @@ export const defaults: Preferences = {
   lastUsed: { activity: null, caffeinate: null, proxy: null, meetings: null },
   seenVersion: null,
   updateChannel: "stable",
+  autoUpdate: true,
   providers: [],
   notifications: { mode: "system", sound: true, soundName: "pop" },
   caffeinate: {

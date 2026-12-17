@@ -14,6 +14,7 @@ import { mountDeviceLeaving } from "./device-leaving";
 import { mountConnectDevice } from "./device-connect";
 import { mountAllowControl } from "./device-pairing";
 import { mountDeviceCards } from "./device-cards";
+import { mountDeviceUpdates } from "./device-updates";
 import { mountDevicesView } from "./device-view";
 
 /**
@@ -36,6 +37,7 @@ export function mountDevices(host: Host) {
   Object.assign(ctx, mountConnectDevice(ctx));
   Object.assign(ctx, mountAllowControl(ctx));
   Object.assign(ctx, mountDeviceCards(ctx));
+  Object.assign(ctx, mountDeviceUpdates(ctx));
   const view = mountDevicesView(ctx);
   Object.assign(ctx, view);
   const { refresh, render, reset, readMailboxes } = view;

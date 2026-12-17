@@ -36,6 +36,11 @@ export function mountRemoteBanner(host: { translate(key: Message): string; langu
       (session.protocol !== PROTOCOL || session.version !== localVersion);
   }
 
+  /** The device gives its one-minute notice before it restarts by itself to update. */
+  function restartsSoon(): boolean {
+    return session?.update?.restartIn != null;
+  }
+
   function render(): void {
     const t = host.translate;
     setHidden(banner, false);
@@ -57,10 +62,17 @@ export function mountRemoteBanner(host: { translate(key: Message): string; langu
     else shell.setAttribute("data-tip", t("shellOnlyThere"));
     shell.setAttribute("tabindex", on ? "-1" : "0");
     // A link that is lost hides the version, because it may be out of date.
-    const note = lost === undefined && differs();
+    const soon = lost === undefined && restartsSoon() && update !== "restarting";
+    const note = lost === undefined && (differs() || soon);
     // The line opens and closes over a short time, and keeps its last text while it closes.
     setCollapse(updateLine, note);
     if (!note) return;
+    if (soon) {
+      // The device restarts by itself in a minute, then this window connects again as after any restart.
+      set(updateText, t("remoteUpdatesSoon"));
+      setHidden(updateButton, true);
+      return;
+    }
     const messages: Record<UpdateState, Message> = {
       idle: "remoteVersionDiffers", working: "remoteUpdating", restarting: "remoteUpdateRestarts",
       none: "remoteNoUpdate", failed: "updateFailed",

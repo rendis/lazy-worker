@@ -39,6 +39,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// When a device last moved a chunk of a file here (Files or Mailbox), in seconds since the Unix epoch. A transfer
+/// sends one every moment, so a recent one means that a transfer runs and a restart would cut it.
+static LAST_CHUNK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a device moved a chunk of a file here in the last `seconds`.
+pub fn chunk_within(now: u64, seconds: u64) -> bool {
+    now.saturating_sub(LAST_CHUNK.load(Ordering::Relaxed)) < seconds
+}
+
 /// Every connection of the app socket at once. A device may hold dozens of Pass-through tunnels too.
 pub const MAX_CONNECTIONS: usize = 160;
 /// Open connections that one paired device may have.
@@ -909,6 +918,9 @@ fn connection(stream: UnixStream, mut slot: Slot) {
             Ok(Ok(request)) => {
                 // A chunk of a file is one of hundreds, so it never fills the log. Uploads and deletes are logged as events.
                 read = request.is_read() || request.is_file_chunk();
+                if request.is_file_chunk() {
+                    LAST_CHUNK.store(super::now(), Ordering::Relaxed);
+                }
                 let origin = Origin::Remote(Permissions {
                     granted: peer.permissions.level.granted(),
                     screen: peer.permissions.screen,

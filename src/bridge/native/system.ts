@@ -92,6 +92,10 @@ export const systemBridge = {
     if (native) return call("setUpdateChannel", { channel });
     return preview.preferences.saveUpdateChannel(channel);
   },
+  async saveAutoUpdate(enabled: boolean): Promise<void> {
+    if (native) return call("setAutoUpdate", { enabled });
+    return preview.preferences.saveAutoUpdate(enabled);
+  },
   /** Plays a notification sound. A browser preview has none. */
   async playNotificationSound(soundName: SoundName): Promise<void> {
     if (macApp) await call("playNotificationSound", { soundName });

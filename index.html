@@ -555,6 +555,13 @@
                     <span data-ui-choice data-ui-value="beta" data-ui-icon="flask-conical" data-ui-words="updateChannelBeta"></span>
                   </div>
                 </div>
+                <div class="settings-row" id="auto-update-row" data-local-only>
+                  <div class="settings-text">
+                    <label class="settings-title" for="auto-update"><i data-lucide="download"></i><span data-text="autoUpdate">Update automatically</span></label>
+                    <p class="settings-switch-description" id="auto-update-description" data-text="autoUpdateNote">Installs a new version when nobody is using this device, never during a meeting, a file transfer or a shell. Only the app restarts.</p>
+                  </div>
+                  <span data-ui="switch" id="auto-update" aria-describedby="auto-update-description" disabled></span>
+                </div>
                 <!-- What's new opens in place (`mountInlineChangelog` in src/app/changelog.ts). -->
                 <div id="whats-new"></div>
               </div>

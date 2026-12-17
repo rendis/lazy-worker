@@ -183,6 +183,8 @@ impl Request {
             | Self::OpenLink { .. }
             // Only the person at this device chooses betas, or Stable, which also takes a beta back.
             | Self::SetUpdateChannel { .. }
+            // Only the person at this device decides whether it restarts by itself to update.
+            | Self::SetAutoUpdate { .. }
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
             | Self::CheckDevice { .. }
@@ -393,6 +395,7 @@ impl Request {
             Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetUpdateChannel { .. }
+            | Self::SetAutoUpdate { .. }
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetActivityRun { .. }
@@ -640,6 +643,7 @@ impl Request {
             | Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetUpdateChannel { .. }
+            | Self::SetAutoUpdate { .. }
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetActivityRun { .. }
@@ -948,6 +952,10 @@ impl Request {
         matches!(
             self,
             Self::GetStatuses
+                // Update all in the Devices view updates each device as the banner of its window does.
+                | Self::GetUpdateStatus
+                | Self::CheckForUpdate
+                | Self::RestartToUpdate
                 | Self::GetScreenSharing
                 | Self::GetAppMirrorStatus
                 | Self::GetSmoothMirror

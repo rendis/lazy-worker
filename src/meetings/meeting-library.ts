@@ -178,6 +178,9 @@ export function mountLibrary(host: Host) {
   const sortControl = iconButton({ icon: "arrow-up-down", label: t("libSortDate"), attributes: { "aria-pressed": "false" } });
   const lockControl = iconButton({ icon: "lock", label: t("libLockNow") });
   const organizeControl = iconButton({ icon: "tags", label: t("orgManage") });
+  // Reorganize is occasional and acts on this column's tree, so it sits with the column's tools as an icon.
+  const reorganizeControl = iconButton({ icon: "wand-sparkles", label: t("orgReorganize") });
+  const reorganizeButton = reorganizeControl.button;
   const newFolder = newFolderControl.button;
   const sortButton = sortControl.button;
   const lockNow = lockControl.button;
@@ -185,7 +188,7 @@ export function mountLibrary(host: Host) {
     track(() => control.setLabel(t(key)));
     return control.root;
   };
-  const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolderControl, "libNewFolder") : false, tip(sortControl, "libSortDate"), editable ? tip(organizeControl, "orgManage") : false, editable ? tip(lockControl, "libLockNow") : false);
+  const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolderControl, "libNewFolder") : false, tip(sortControl, "libSortDate"), editable ? tip(organizeControl, "orgManage") : false, editable ? tip(reorganizeControl, "orgReorganize") : false, editable ? tip(lockControl, "libLockNow") : false);
   const liveItem = h("button", { type: "button", class: "lib-item lib-live", hidden: true }, h("span", { class: "live-dot", "aria-hidden": "true" }), bind(h("span"), "libInProgress"));
   const recentItem = h("button", { type: "button", class: "lib-item", "data-drop": "unfiled" }, icon("clock"), bind(h("span"), "libRecent"), countBadge());
   const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
@@ -634,9 +637,8 @@ export function mountLibrary(host: Host) {
     if (state?.recording) go({ kind: "live" });
     else host.record();
   });
-  const reorganizeButton = actionButton({ icon: "wand-sparkles", label: bind(h("span"), "orgReorganize"), class: "lib-reorganize" });
   reorganizeButton.addEventListener("click", () => void reorganize.open(reorganizeButton).catch(host.fail));
-  const head = h("div", { class: "lib-heading" }, pageIcon, h("div", { class: "lib-heading-line" }, heading, h("span", { class: "lib-heading-actions" }, reorganizeButton, recordButton)));
+  const head = h("div", { class: "lib-heading" }, pageIcon, h("div", { class: "lib-heading-line" }, heading, h("span", { class: "lib-heading-actions" }, recordButton)));
   const allTab = h("button", { type: "button", "aria-pressed": "true" }, icon("table-2"), bind(h("span"), "libAllMeetings"));
   const favoritesTab = h("button", { type: "button", "aria-pressed": "false" }, icon("star"), bind(h("span"), "libFavoriteMeetings"));
   const taskCount = countBadge();
@@ -1078,7 +1080,7 @@ export function mountLibrary(host: Host) {
       setHidden(searchToggle.root, tasks);
       taskFilters.set(tasks);
       hideNow(recordButton, host.remote);
-      hideNow(reorganizeButton, host.remote || data.meetings.length === 0);
+      hideNow(reorganizeControl.root, host.remote || data.meetings.length === 0);
       recordButton.disabled = state?.supported === false || state?.vault.damaged === true;
       const recordLabel = recordButton.querySelector<HTMLElement>("[data-text]");
       if (recordLabel) setText(recordLabel, t(state?.recording ? "libReturnLive" : "meetingsRecord"));

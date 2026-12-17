@@ -994,6 +994,13 @@ impl Service {
         self.end_shell(self.running()?, id, "shellRevoked")
     }
 
+    /// Whether a restart would cut remote work short here: a device has a shell open on this one, this app relays a
+    /// shell to a device it controls, or a device uploads to this one.
+    pub fn busy(&self) -> (bool, bool) {
+        let Ok(running) = self.running() else { return (false, false) };
+        (running.watch.active() || super::attach::relaying(), running.uploads.active())
+    }
+
     /// The shell that a device has now, as it is told in `GetSession`.
     pub fn shell_of(&self, id: &str) -> Option<ShellGrant> {
         let peer = self.running().ok()?.peers.get(id)?;

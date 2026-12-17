@@ -305,7 +305,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
           logDrawn = logVersion;
           renderLog(logList, logCount, logBody);
         }
-        if (ctx.confirming && ctx.confirming !== "cut" && ctx.confirming !== "passwords" && !ctx.confirming.startsWith("drop:") &&
+        if (ctx.confirming && ctx.confirming !== "cut" && ctx.confirming !== "passwords" && ctx.confirming !== "update-all" && !ctx.confirming.startsWith("drop:") &&
           !(ctx.confirming.startsWith("action:") && ctx.localActions.some(({ id }) => `action:${id}` === ctx.confirming)) &&
           !(ctx.confirming.startsWith("shell:") && data.controllers.some(({ id, shell }) => `shell:${id}` === ctx.confirming && shell !== null)) &&
           !(ctx.confirming.startsWith("files:") && data.controllers.some(({ id, files }) => `files:${id}` === ctx.confirming && files !== null)) &&

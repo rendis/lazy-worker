@@ -748,6 +748,8 @@ async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str>
     let own = tauri::async_runtime::spawn_blocking(own)
         .await
         .map_err(|_| "workerUnavailable")??;
+    // The update that waits here, and the seconds until this device restarts by itself to install it.
+    let update = app.try_state::<crate::update_note::UpdateNote>().map_or(Value::Null, |note| note.value());
     json(serde_json::json!({
         "device": { "id": own.id.as_str(), "name": own.name, "kind": own.kind },
         // `capabilities` names what the level grants. The four switches stay for an older device
@@ -762,6 +764,7 @@ async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str>
 
         "shell": shell,
         "version": version,
+        "update": update,
         "protocol": PROTOCOL,
     }))
 }

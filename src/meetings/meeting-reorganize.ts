@@ -46,6 +46,8 @@ export function mountReorganize(host: Host) {
   let proposal: MeetingProposal | undefined;
   let organization: MeetingOrganization | undefined;
   let moved = 0;
+  /** What the last apply changed, in words, for the end of the flow. */
+  let doneSummary = "";
   let canUndo = false;
   let epoch = 0;
   let saveTimer = 0;
@@ -366,7 +368,15 @@ export function mountReorganize(host: Host) {
   function drawDone(): HTMLElement[] {
     const undo = actionButton({ icon: "undo-2", label: t("orgReorgUndo") });
     undo.addEventListener("click", () => void undoLast());
-    return [h("p", { class: "org-done", role: "status" }, icon("circle-check"), (moved === 1 ? t("orgReorgDoneOne") : fill(t("orgReorgDone"), { moved }))), h("div", { class: "org-footer" }, undo)];
+    const close = actionButton({ icon: "check", tone: "primary", label: t("orgReorgClose") });
+    close.addEventListener("click", () => dialog.close());
+    // What changed, then the tree as it is now, so the end of the flow shows its result instead of an empty window.
+    const offer = proposal;
+    const result = offer ? tree(offer.folders, item => (item.id in offer.moves ? offer.moves[item.id] : item.folder), false) : false;
+    const nodes: HTMLElement[] = [h("p", { class: "org-done", role: "status" }, icon("circle-check"), h("span", {}, t("orgReorgDoneTitle"), doneSummary ? h("span", { class: "org-done-detail" }, doneSummary) : false))];
+    if (result) nodes.push(h("div", { class: "org-pane org-result" }, h("h3", { class: "org-head" }, icon("folder-check"), t("orgReorgResult")), result));
+    nodes.push(h("div", { class: "org-bar" }, h("div", { class: "org-footer" }, undo, close)));
+    return nodes;
   }
 
   function draw(): void {
@@ -415,6 +425,10 @@ export function mountReorganize(host: Host) {
     const mine = epoch;
     const plan = effective();
     moved = Object.keys(plan.moves).length;
+    {
+      const known = new Set(host.library().folders.map(folder => folder.id));
+      doneSummary = summaryOf(moved, plan.folders.filter(folder => !known.has(folder.id)).length, plan.merges.length, Object.keys(plan.classified).length);
+    }
     try {
       await desktop.applyReorganization(plan);
     } catch (error) {

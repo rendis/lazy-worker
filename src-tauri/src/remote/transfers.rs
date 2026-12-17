@@ -311,6 +311,12 @@ impl Transfers {
         id
     }
 
+    /// Whether a transfer waits or runs, of Files or of the mailbox. A restart would cut it.
+    pub fn busy(&self) -> bool {
+        let jobs = self.shared.jobs.lock().unwrap_or_else(|error| error.into_inner());
+        jobs.1.iter().any(|job| matches!(job.state, State::Queued | State::Running))
+    }
+
     /// The jobs, oldest first, as the webview reads them.
     pub fn list(&self) -> Value {
         let jobs = self.shared.jobs.lock().unwrap_or_else(|error| error.into_inner());
