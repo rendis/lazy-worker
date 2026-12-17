@@ -17,6 +17,7 @@ import { fadeThrough, hideNow, only, setHidden } from "../ui/motion";
 import { afterReveal } from "./meeting-navigation";
 import { mountLibraryFolders } from "./meeting-library-folders";
 import { mountLibraryTasks } from "./meeting-library-tasks";
+import { stored, store } from "./library-store";
 
 /**
  * The library of the Meetings section (storytelling section 4, mockup 05), like the explorer of Obsidian: a column with the
@@ -65,23 +66,6 @@ const COLUMN = { min: 220, max: 420, fallback: 260, step: 16 } as const;
 const MAIN_ROOM = 420;
 const POLL_MS = 3000;
 const SEARCH_DELAY = 250;
-
-function stored<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? fallback : (JSON.parse(value) as T);
-  } catch {
-    return fallback;
-  }
-}
-
-function store(key: string, value: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // The view only forgets this choice.
-  }
-}
 
 const TAG_COLORS = ["#b5523b", "#1f9d66", "#2f7de1", "#d68a00", "#7b4fe0", "#139fb0"];
 /** A tag keeps one color, from its name. */
@@ -268,7 +252,7 @@ export function mountLibrary(host: Host) {
       },
       ...(editable ? [
         {
-          glyph: "upload", label: t("docExport"), question: t("docExportAsk"),
+          glyph: "upload", label: t("docExport"), question: t("docExportAsk"), detail: t("docExportDetail"),
           run: async () => {
             await saved();
             await desktop.exportMeeting(id, host.language());
@@ -282,7 +266,7 @@ export function mountLibrary(host: Host) {
           },
         }] : []),
         {
-          glyph: "trash-2", label: t("docDelete"), question: t("docDeleteAsk"), danger: true, rule: true,
+          glyph: "trash-2", label: t("docDelete"), question: t("docDeleteAsk"), detail: t("docDeleteDetail"), danger: true, rule: true,
           run: async () => {
             const was = shown();
             await desktop.deleteMeeting(id);
@@ -354,7 +338,7 @@ export function mountLibrary(host: Host) {
             foldersBox.querySelector<HTMLInputElement>(".lib-name-input")?.select();
           },
         },
-        { glyph: "trash-2", label: t("libDeleteFolder"), question: t("libDeleteFolderAsk"), danger: true, run: () => removeFolder(folder.id) },
+        { glyph: "trash-2", label: t("libDeleteFolder"), question: t("libDeleteFolderAsk"), detail: t("libDeleteFolderDetail"), danger: true, run: () => removeFolder(folder.id) },
       ],
     });
     const head = editing?.kind === "rename" && editing.id === folder.id
@@ -468,7 +452,8 @@ export function mountLibrary(host: Host) {
   track(() => search.setWords(t("libSearchPlaceholder"), t("libClearQuery")));
   const funnelControl = iconButton({ icon: "list-filter", label: t("libFilters"), class: "lib-funnel" });
   const funnel = funnelControl.button;
-  funnel.append(bind(h("span", { class: "lib-filter-label" }), "libFilterAction"));
+  const funnelCount = countBadge();
+  funnel.append(bind(h("span", { class: "lib-filter-label" }), "libFilterAction"), funnelCount);
   // The filters unfold under the search box and push the list down; they fold back on the same button.
   const filterPanel = h("div", { class: "lib-filters", role: "group", "aria-label": t("libFilters") });
   const funnelTip = funnelControl.root;
@@ -478,28 +463,30 @@ export function mountLibrary(host: Host) {
     filterPanel.setAttribute("aria-label", t("libFilters"));
   });
   const filterDisclosure = mountDisclosure(funnel, filterBox.root);
+  // Escape folds the filters back and gives the focus to their button.
+  filterPanel.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !filterDisclosure.open) return;
+    event.stopPropagation();
+    filterDisclosure.set(false);
+    funnel.focus({ preventScroll: true });
+  });
   // The toggle of the left column is one button that never moves: it stands over the library, at the start of the
   // column's tools, which keep its room. Open or closed only its icon crossfades, so the pointer finds it where it
   // pressed it, and nothing of the sliding column passes under it.
   const columnIcons = h("span", { class: "lib-toggle-icons" }, icon("panel-left-close"), icon("panel-left-open"));
   const columnControl = iconButton({ icon: columnIcons, label: t("libColumnClose"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
   const columnToggle = columnControl.button;
-  const toggleBox = h("div", { class: "lib-toggle" }, columnControl.root);
+  // Home stands beside it, so a meeting, the live view and every list are one press from all the meetings.
+  const homeControl = iconButton({ icon: "house", label: t("docBack"), class: "lib-home" });
+  track(() => homeControl.setLabel(t("docBack")));
+  const toggleBox = h("div", { class: "lib-toggle" }, columnControl.root, homeControl.root);
   tools.prepend(h("span", { class: "lib-toggle-room", "aria-hidden": "true" }));
-  const searchRow = h("div", { class: "lib-search-row" }, searchBox);
+  const searchRow = h("div", { class: "lib-search-row" }, searchBox, funnelTip);
   const find = h("div", { class: "lib-find" }, searchRow, filterBox.root);
-  const searchToggle = iconButton({ icon: "search", label: t("libMeetingSearch") });
+  // The search is always in the page (the tasks have their own): it folds away only while the tasks show.
   const searchDisclosure = collapse(find);
-  searchToggle.button.setAttribute("aria-controls", "meetings-find");
   find.id = "meetings-find";
-  const finder = mountDisclosure(searchToggle.button, searchDisclosure.root, open => {
-    if (open) afterReveal(input, () => input.focus());
-    drawSearchScope();
-  });
-  track(() => {
-    searchToggle.setLabel(t("libMeetingSearch"));
-    input.setAttribute("aria-label", t("libMeetingSearch"));
-  });
+  track(() => input.setAttribute("aria-label", t("libMeetingSearch")));
 
   const filtering = () => Object.values(filter).some(value => value !== undefined && value !== "");
   const effectiveFilter = (): MeetingFilter => {
@@ -512,29 +499,60 @@ export function mountLibrary(host: Host) {
   };
 
   function drawFilters(): void {
-    const select = (key: Message, options: [string, string][], current: string | undefined, apply: (value: string | undefined) => void) => {
-      const control = h("select", { "aria-label": t(key) }, h("option", { value: "" }, t("libFilterAny")), ...options.map(([value, name]) => h("option", { value }, name)));
+    // A picker names what it filters with an icon; it is outlined in the choice color while it filters.
+    const named = (key: Message, glyph: string, control: HTMLElement, active: boolean) => {
+      control.toggleAttribute("data-active", active);
+      return h("label", { class: "lib-filter" }, h("span", { class: "lib-filter-name" }, icon(glyph), t(key)), control);
+    };
+    const select = (key: Message, glyph: string, options: [string, string][], current: string | undefined, apply: (value: string | undefined) => void) => {
+      const control = selectField({ attributes: { "aria-label": t(key) } });
+      control.append(h("option", { value: "" }, t("libFilterAny")), ...options.map(([value, name]) => h("option", { value }, name)));
       control.value = current ?? "";
-      control.addEventListener("change", () => apply(control.value || undefined));
-      return h("label", { class: "lib-filter" }, h("span", {}, t(key)), h("span", { class: "group-by-control" }, control, icon("chevron-down")));
+      const box = h("span", { class: "group-by-control" }, control, icon("chevron-down"));
+      control.addEventListener("change", () => {
+        box.toggleAttribute("data-active", control.value !== "");
+        apply(control.value || undefined);
+      });
+      return named(key, glyph, box, current !== undefined && current !== "");
     };
     const folderOptions: [string, string][] = [];
     const walk = (parent: string | null, depth: number) => {
       for (const folder of data.folders.filter(other => other.parent === parent).sort(byName)) {
-        folderOptions.push([folder.id, `${" ".repeat(depth)}${folder.name}`]);
+        folderOptions.push([folder.id, `${"\u00a0\u00a0".repeat(depth)}${folder.name}`]);
         walk(folder.id, depth + 1);
       }
     };
     walk(null, 0);
     const people = [...new Set(data.meetings.flatMap(item => item.people))].sort((a, b) => a.localeCompare(b, host.language()));
+    // A date is typed in the order of the app's language (dd/mm/aaaa, mm/dd/yyyy) and starts empty: the browser's own date
+    // field follows the system region and not the app, and shows today when nothing is set.
+    const order = new Intl.DateTimeFormat(host.language(), { day: "2-digit", month: "2-digit", year: "numeric" }).formatToParts(new Date(2000, 11, 25))
+      .filter(part => part.type === "day" || part.type === "month" || part.type === "year").map(part => part.type as "day" | "month" | "year");
+    const letters = host.language().startsWith("es") ? { day: "dd", month: "mm", year: "aaaa" } : { day: "dd", month: "mm", year: "yyyy" };
+    const shape = order.map(part => letters[part]).join("/");
+    const shown = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(host.language(), { day: "2-digit", month: "2-digit", year: "numeric" });
+    const parse = (text: string): Date | undefined => {
+      const found = text.trim().match(/^(\d{1,4})\D+(\d{1,2})\D+(\d{1,4})$/);
+      if (!found) return undefined;
+      const values = { [order[0]]: Number(found[1]), [order[1]]: Number(found[2]), [order[2]]: Number(found[3]) };
+      const year = values.year < 100 ? 2000 + values.year : values.year;
+      const day = new Date(year, values.month - 1, values.day);
+      return day.getFullYear() === year && day.getMonth() === values.month - 1 && day.getDate() === values.day ? day : undefined;
+    };
     const date = (key: Message, current: number | undefined, end: boolean, apply: (value: number | undefined) => void) => {
-      const control = h("input", { type: "date", "aria-label": t(key) });
-      if (current) control.value = new Date(current * 1000).toLocaleDateString("sv");
+      const control = textField({ class: "lib-date", attributes: { type: "text", inputmode: "numeric", autocomplete: "off", placeholder: shape, "aria-label": `${t(key)} (${shape})` } }) as HTMLInputElement;
+      if (current) control.value = shown(current);
       control.addEventListener("change", () => {
-        const [year, month, day] = control.value.split("-").map(Number);
-        apply(control.value ? Math.floor(new Date(year, month - 1, day, end ? 23 : 0, end ? 59 : 0, end ? 59 : 0).getTime() / 1000) : undefined);
+        const empty = control.value.trim() === "";
+        const day = empty ? undefined : parse(control.value);
+        control.toggleAttribute("aria-invalid", !empty && !day);
+        if (!empty && !day) return;
+        control.toggleAttribute("data-active", day !== undefined);
+        if (day && end) day.setHours(23, 59, 59);
+        apply(day ? Math.floor(day.getTime() / 1000) : undefined);
+        if (day) control.value = shown(Math.floor(day.getTime() / 1000));
       });
-      return h("label", { class: "lib-filter" }, h("span", {}, t(key)), control);
+      return named(key, "calendar-days", control, current !== undefined);
     };
     const reset = actionButton({ icon: "x", label: t("libFilterClear"), class: "lib-filter-clear" });
     reset.disabled = !filtering();
@@ -546,20 +564,27 @@ export function mountLibrary(host: Host) {
     const set = (change: Partial<MeetingFilter>) => {
       filter = { ...filter, ...change };
       for (const key of Object.keys(filter) as (keyof MeetingFilter)[]) if (filter[key] === undefined) delete filter[key];
-      funnel.toggleAttribute("data-active", filtering());
+      drawFunnel();
       reset.disabled = !filtering();
       changedSearch(true);
     };
     filterPanel.replaceChildren(
-      select("libFilterFolder", folderOptions, filter.folder, folder => set({ folder })),
-      select("libFilterTag", data.tags.map(tag => [tag, `#${tag}`]), filter.tag, tag => set({ tag })),
-      select("libFilterPerson", people.map(person => [person, person]), filter.person, person => set({ person })),
+      select("libFilterFolder", "folder", folderOptions, filter.folder, folder => set({ folder })),
+      select("libFilterTag", "tag", data.tags.map(tag => [tag, `#${tag}`]), filter.tag, tag => set({ tag })),
+      select("libFilterPerson", "user-round", people.map(person => [person, person]), filter.person, person => set({ person })),
       date("libFilterFrom", filter.from, false, from => set({ from })),
       date("libFilterTo", filter.to, true, to => set({ to })),
-      reset,
+      h("div", { class: "lib-filter-foot" }, reset),
     );
-    funnel.toggleAttribute("data-active", filtering());
+    drawFunnel();
     host.refreshIcons();
+  }
+
+  /** The Filter button says how many filters are on: a count beside its word and its tint. */
+  function drawFunnel(): void {
+    const on = Object.values(filter).filter(value => value !== undefined && value !== "").length;
+    funnel.toggleAttribute("data-active", on > 0);
+    setText(funnelCount, on ? String(on) : "");
   }
 
   input.addEventListener("input", () => {
@@ -655,39 +680,37 @@ export function mountLibrary(host: Host) {
       }
     });
   }
+  homeControl.button.addEventListener("click", () => {
+    favoritesOnly = false;
+    if (view.kind === "dashboard") fadeThrough(content, render);
+    else go({ kind: "dashboard" });
+  });
   tasksTab.addEventListener("click", () => {
     if (view.kind !== "tasks") showTasks();
   });
   const modes = h("div", { class: "lib-table-modes" }, allTab, favoritesTab, tasksTab);
-  const toolsBar = h("div", { class: "lib-table-tools" }, modes, funnelTip, searchToggle.root);
-  const taskSearch = searchField({ placeholder: t("libTaskSearch"), clearLabel: t("libClearQuery") });
-  const taskStatus = bind(selectField({}), "libTaskStatus", "aria-label");
-  for (const [value, label] of [["open", "libToDo"], ["done", "libCompleted"], ["all", "libAllTasks"]] as const) {
-    taskStatus.append(bind(h("option", { value }), label));
-  }
-  const taskFilters = collapse(h("div", { class: "lib-task-filters" }, taskSearch.root,
-    h("span", { class: "group-by-control" }, taskStatus, icon("chevron-down"))));
-  track(() => taskSearch.setWords(t("libTaskSearch"), t("libClearQuery")));
-  taskStatus.addEventListener("change", () => fadeThrough(content, render));
-  taskSearch.input.addEventListener("input", () => {
-    setHidden(taskSearch.clear, !taskSearch.input.value);
-    fadeThrough(content, render);
+  const toolsBar = h("div", { class: "lib-table-tools" }, modes);
+  const taskOps = mountLibraryTasks({
+    editable,
+    content,
+    heading,
+    words: { bind, track },
+    ownerName: () => host.settings().ownerName,
+    refresh: () => fadeThrough(content, render),
+    translate: t,
+    language: host.language,
+    meetings: () => data.meetings,
+    vaultEpoch: () => vaultEpoch,
+    inTasksView: () => view.kind === "tasks",
+    reload,
+    render,
+    openMeeting: id => void openMeeting(id, undefined, "summary", id),
+    reportFailure,
   });
-  function clearTaskSearch(): void {
-    taskSearch.input.value = "";
-    setHidden(taskSearch.clear, true);
-    taskSearch.input.focus();
-    fadeThrough(content, render);
-  }
-  taskSearch.clearButton.addEventListener("click", clearTaskSearch);
-  taskSearch.input.addEventListener("keydown", event => {
-    if (event.key === "Escape" && taskSearch.input.value) {
-      event.stopPropagation();
-      clearTaskSearch();
-    }
-  });
+  const { resetTaskFilters, taskList } = taskOps;
+
   const searchModes = h("div", { class: "lib-scope-filters" });
-  const sheet = h("div", { class: "lib-sheet" }, head, notices, toolsBar, searchDisclosure.root, filterBox.root, searchModes, taskFilters.root, content);
+  const sheet = h("div", { class: "lib-sheet" }, head, notices, toolsBar, searchDisclosure.root, searchModes, taskOps.filters.root, content);
   const listChanged = async () => {
     await reload();
     if (view.kind === "meeting") await doc.refresh();
@@ -733,7 +756,8 @@ export function mountLibrary(host: Host) {
     class: "lib-resizer", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "lib-column",
     "aria-valuemin": String(COLUMN.min), "aria-valuemax": String(COLUMN.max),
   });
-  const root = h("div", { class: "lib" }, column, resizer, main, lockScreen, toggleBox);
+  // The toggle comes first: it is the first thing on the left of the view, so the keyboard meets it first.
+  const root = h("div", { class: "lib" }, toggleBox, column, resizer, main, lockScreen);
   let columnWidth: number = stored<number>(STORE.width, COLUMN.fallback);
   /** The width the column can have now: the limits, and room for the main area in a small window. */
   function fit(width: number): number {
@@ -834,10 +858,7 @@ export function mountLibrary(host: Host) {
         drawFilters();
       }
       view = next;
-      if (next.kind === "tasks") {
-        filterDisclosure.set(false);
-        finder.set(false);
-      }
+      if (next.kind === "tasks") filterDisclosure.set(false);
     }
     render();
     markCurrent();
@@ -928,23 +949,6 @@ export function mountLibrary(host: Host) {
     ];
   }
 
-  const taskOps = mountLibraryTasks({
-    editable,
-    content,
-    heading,
-    taskSearch,
-    taskStatus,
-    translate: t,
-    language: host.language,
-    meetings: () => data.meetings,
-    vaultEpoch: () => vaultEpoch,
-    inTasksView: () => view.kind === "tasks",
-    reload,
-    render,
-    openMeeting: id => void openMeeting(id, undefined, "summary", id),
-    reportFailure,
-  });
-  const { resetTaskFilters, taskList } = taskOps;
 
   function showTasks(): void {
     resetTaskFilters();
@@ -972,19 +976,9 @@ export function mountLibrary(host: Host) {
         delete filter[key];
         drawFilters();
         changedSearch(true);
-        (searchDisclosure.root.hasAttribute("data-open") ? input : funnel).focus({ preventScroll: true });
+        funnel.focus({ preventScroll: true });
       });
       return chip;
-    });
-    const queryChip = inSearch && query.trim() !== "" && !finder.open
-      ? h("button", { type: "button", class: "lib-scope-chip", "aria-label": `${t("libClearQuery")} · ${query.trim()}` }, query.trim(), icon("x"))
-      : undefined;
-    if (queryChip) queryChip.addEventListener("click", () => {
-      input.value = "";
-      query = "";
-      setHidden(clear, true);
-      changedSearch(true);
-      searchToggle.button.focus({ preventScroll: true });
     });
     const scoped = inSearch && (searchScope.kind === "folder" || searchScope.kind === "tag");
     const everywhere = scoped ? h("button", { type: "button", class: "lib-scope-chip" }, t("libSearchEverywhere"), icon("arrow-right")) : undefined;
@@ -995,7 +989,7 @@ export function mountLibrary(host: Host) {
     });
     searchModes.replaceChildren(
       ...(inSearch ? [h("span", { class: "lib-scope-description" }, scoped ? scopeLabel(searchScope) : t("libSearchEverywhere"))] : []),
-      ...(queryChip ? [queryChip] : []), ...chips, ...(everywhere ? [everywhere] : []));
+      ...chips, ...(everywhere ? [everywhere] : []));
     setHidden(searchModes, !inSearch && chips.length === 0);
   }
 
@@ -1054,6 +1048,7 @@ export function mountLibrary(host: Host) {
     root.toggleAttribute("data-live", !shown && view.kind === "live");
     root.toggleAttribute("data-doc", !shown && view.kind === "meeting");
     drawColumnState();
+    homeControl.button.toggleAttribute("data-current", !shown && view.kind === "dashboard" && !favoritesOnly);
     // The lock screen and the library never take room together: the one that goes fades out before the other comes in.
     only([lockScreen, column, main], shown ? [lockScreen] : [column, main]);
     only([sheet, host.live.root, doc.root], shown ? [] : view.kind === "live" ? [host.live.root] : view.kind === "meeting" ? [doc.root] : [sheet]);
@@ -1076,9 +1071,8 @@ export function mountLibrary(host: Host) {
         pageIcon.replaceChildren(icon(glyph));
       }
       setText(heading, scopeLabel(scope));
-      setHidden(funnelTip, tasks);
-      setHidden(searchToggle.root, tasks);
-      taskFilters.set(tasks);
+      searchDisclosure.set(!tasks && !nothing);
+      taskOps.filters.set(tasks);
       hideNow(recordButton, host.remote);
       hideNow(reorganizeControl.root, host.remote || data.meetings.length === 0);
       recordButton.disabled = state?.supported === false || state?.vault.damaged === true;
@@ -1088,7 +1082,6 @@ export function mountLibrary(host: Host) {
       setAttribute(favoritesTab, "aria-pressed", String(!tasks && favoritesOnly));
       setAttribute(tasksTab, "aria-pressed", String(tasks));
       filterBox.root.inert = tasks || !filterBox.root.hasAttribute("data-open");
-      find.inert = tasks;
       drawSearchScope();
       const child = tasks ? taskList()
         : view.kind === "search" ? results()
@@ -1195,7 +1188,6 @@ export function mountLibrary(host: Host) {
     searchModes.replaceChildren();
     setText(heading, "");
     filterDisclosure.set(false);
-    finder.set(false);
     await doc.close(true).catch(() => {});
   }
 

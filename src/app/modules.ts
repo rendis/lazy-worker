@@ -10,7 +10,7 @@ import proxyPoster from "../assets/clips/proxy-poster.jpg";
 import type { Status } from "../bridge/desktop";
 import type { ToolId } from "../bridge/tools";
 import { h, icon } from "../ui/dom";
-import { permissionWarning, powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip, toolPills } from "../ui/ui";
+import { iconButton, permissionWarning, powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip, toolPills } from "../ui/ui";
 import { messages, type Message } from "../i18n/messages";
 import { closeWindows } from "../ui/windows";
 import { sessionTimer } from "../ui/session-timer";
@@ -25,7 +25,8 @@ type Tool = {
   /** One short line of what it does, under its name in Inicio while it is off. */
   note: Message;
   icon: string;
-  help: { text: Message; clip?: { video: string; poster: string; label: Message } };
+  /** The article of Help that the "?" of its header opens (src/help/articles.ts), and its clip for the guide. */
+  help: { article: string; clip?: { video: string; poster: string; label: Message } };
   /**
    * Sidebar entry, when the module sits under a broader section. The modules of one section share one sidebar
    * entry, and a tab bar above each of them leads to the others.
@@ -49,24 +50,24 @@ const awakeSection = { id: "awake", title: "awake", icon: "activity" } as const;
 export const tools: readonly Tool[] = [
   {
     id: "meetings", title: "meetings", description: "meetingsDescription", note: "homeNoteMeetings", icon: "audio-lines",
-    help: { text: "meetingsExplanation", clip: { video: meetingsClip, poster: meetingsPoster, label: "meetingsClip" } },
+    help: { article: "record", clip: { video: meetingsClip, poster: meetingsPoster, label: "meetingsClip" } },
     noHeaderTimer: true,
   },
   {
     id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", note: "homeNoteCaffeinate", icon: "coffee",
-    help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
+    help: { article: "keep-awake", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
     section: awakeSection,
     view: "activity",
   },
   {
     id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "mouse-pointer-2",
-    help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
+    help: { article: "appear-active", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
     section: awakeSection,
     view: "activity",
   },
   {
     id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "bot-message-square",
-    help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
+    help: { article: "ai-open", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
     section: { id: "ai", title: "ai", icon: "bot-message-square" },
     row: { title: "ai" },
     serverTimers: true,
@@ -265,7 +266,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   const card = tool.view && document.querySelector<HTMLElement>(`[data-tool-card="${tool.id}"]`);
   const alone = tool.section && tools.filter(other => other.section?.id === tool.section!.id).length === 1;
   const header = card ? undefined : mountViewHeader(tool.id, {
-    title: alone ? tool.section!.title : tool.title, description: tool.description, help: tool.help,
+    title: alone ? tool.section!.title : tool.title, description: tool.description, help: tool.help.article,
     // Recording works with detection off, so Record keeps its place on the title line.
     actions: h("div", {}, tool.id === "meetings" ? recordButton() : undefined),
   });
@@ -296,8 +297,8 @@ function recordButton(): HTMLElement {
 type ViewHeader = {
   title: Message;
   description?: Message;
-  /** The help popover beside the title: one plain paragraph and the tool's clip. */
-  help?: Tool["help"];
+  /** The article of Help that the "?" beside the title opens (`[data-help-article]`, src/help/help.ts). */
+  help?: string;
   /** What sits at the end of the title line: an element of the view, or "tool" for the status, Quick start, and power of a tool. */
   actions?: HTMLElement | "tool";
 };
@@ -320,20 +321,12 @@ export function mountViewHeader(id: string, options: ViewHeader): HTMLElement {
   else if (!options.actions) actions.remove();
   const help = header.querySelector<HTMLElement>(".module-help")!;
   if (options.help) {
-    const button = help.querySelector<HTMLButtonElement>("[data-help-button]")!;
-    const panel = help.querySelector<HTMLElement>(".help-panel")!;
-    const clip = panel.querySelector("video")!;
-    panel.id = `${id}-help`;
-    button.setAttribute("aria-controls", panel.id);
-    label(panel.querySelector("p")!, options.help.text);
-    if (options.help.clip) {
-      clip.src = options.help.clip.video;
-      clip.poster = options.help.clip.poster;
-      clip.dataset.label = options.help.clip.label;
-    } else {
-      clip.parentElement!.remove();
-      panel.toggleAttribute("data-text-only", true);
-    }
+    const open = iconButton({
+      icon: "circle-help", label: messages.en.helpOpenView,
+      attributes: { "data-label": "helpOpenView", "data-help-article": options.help },
+    });
+    open.root.dataset.tipText = "helpOpenView";
+    help.replaceChildren(open.root);
   } else help.remove();
   document.querySelector(`[data-module-view="${id}"] > .module-body`)!.before(header);
   return header;
@@ -371,10 +364,7 @@ export function mountTools(): (view: string) => void {
   const list = document.getElementById("home-tools")!;
   for (const tool of tools) mountTool(tool, navigation, list);
   // A view shared by the modules of a section has one header: the name of the section, what it is for, and its help.
-  mountViewHeader("activity", {
-    title: "awake", description: "awakeDescription",
-    help: { text: "awakeExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
-  });
+  mountViewHeader("activity", { title: "awake", description: "awakeDescription", help: "keep-awake" });
   // The entry of a recording sits under Meetings.
   navigation.querySelector('[data-view="meetings"]')?.after(document.getElementById("live-nav")!);
   mountSectionTabs();
@@ -383,7 +373,7 @@ export function mountTools(): (view: string) => void {
   delete greeting.dataset.text;
   greeting.before(h("span", { class: "home-date" }, icon("calendar-days"), h("span", { id: "home-day" })));
   document.getElementById("home-record")!.prepend(icon("mic"));
-  mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("devices-actions")! })
+  mountViewHeader("devices", { title: "devices", description: "devicesDescription", help: "pair", actions: document.getElementById("devices-actions")! })
     .classList.add("devices-header");
   mountViewHeader("settings", { title: "settings", description: "settingsDescription" });
 
@@ -495,7 +485,7 @@ export function mountTools(): (view: string) => void {
     const word = h("span");
     label(word, title);
     word.textContent = messages[document.documentElement.lang === "es" ? "es" : "en"][title];
-    const symbol = view === "tools" ? "house" : view === "settings" ? "settings" : view === "devices" ? "monitor-smartphone"
+    const symbol = view === "tools" ? "house" : view === "settings" ? "settings" : view === "help" ? "book-open" : view === "devices" ? "monitor-smartphone"
       : view === "activity" ? awakeSection.icon : view === "proxy" ? "bot-message-square" : "audio-lines";
     location.replaceChildren(icon(symbol), word);
     const entering = changed && !tabSwitch && !reducedMotion.matches

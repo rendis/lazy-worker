@@ -76,7 +76,7 @@ export function mountOrganizeManage(host: Host) {
     const name = h("span", { class: "org-name", title: kindName(kind, language) }, kindName(kind, language));
     const rename = iconButton({ icon: "pencil", label: t("orgKindRename") });
     const remove = iconButton({ icon: "trash-2", label: t("orgKindRemove") });
-    const ask = confirmInline({ question: t("orgKindRemoveAsk"), yes: t("orgKindRemove"), class: "org-ask", onYes: () => void run({ op: "removeKind", key: kind.key }), onNo: () => asking.set(false) });
+    const ask = confirmInline({ question: t("orgKindRemoveAsk"), detail: t("orgKindRemoveDetail"), yes: t("orgKindRemove"), class: "org-ask", onYes: () => void run({ op: "removeKind", key: kind.key }), onNo: () => asking.set(false) });
     const asking = collapse(ask.root);
     const row = line({ glyph: "shapes", name, actions: [rename.root, remove.root], ask: asking.root });
     rename.button.addEventListener("click", () => {

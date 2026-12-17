@@ -273,6 +273,29 @@ export function mountAwake(host: AwakeHost) {
     });
   }
 
+  /**
+   * Says what the timer of a tool's pill means: when it turns off by itself, or that it does not. It shows only while
+   * the tool runs by hand; a schedule says its own times.
+   */
+  function renderEnd(id: (typeof tools)[number]): void {
+    const status = host.statuses()[id];
+    const preferences = host.preferences();
+    const mode = id === "caffeinate" ? preferences.caffeinate.mode : preferences.activityRun.mode;
+    const collapse = element(`${id}-ends-collapse`);
+    const note = element(`${id}-ends`);
+    const open = status.mode === "manual";
+    if (open) {
+      let text: string;
+      if (status.secondsLeft !== null) {
+        const at = new Date(Date.now() + status.secondsLeft * 1000)
+          .toLocaleTimeString(document.documentElement.lang || undefined, { hour: "numeric", minute: "2-digit" });
+        text = host.translate("awakeEndsAt").replace("{time}", at);
+      } else text = host.translate(mode === "process" ? "awakeEndsProcess" : "awakeEndsNever");
+      setText(note, text);
+    }
+    setCollapse(collapse, open);
+  }
+
   for (const field of [start, end, onboardingStart, onboardingEnd]) field.addEventListener("change", saveSchedule);
   for (const form of [scheduleForm, element<HTMLFormElement>("onboarding-schedule-form")]) {
     form.addEventListener("submit", event => event.preventDefault());
@@ -324,6 +347,7 @@ export function mountAwake(host: AwakeHost) {
       for (const id of tools) {
         const { mode } = statuses[id];
         tabs.summary(id, mode === "off" ? "" : host.translate(mode), mode !== "off");
+        renderEnd(id);
       }
       const disabled = unavailable || !statuses.activity.supported;
       activityRun.setDisabled(disabled);

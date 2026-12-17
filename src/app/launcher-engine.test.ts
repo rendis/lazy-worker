@@ -6,13 +6,14 @@ import {
   buildItems,
   emptyUsage,
   filterItems,
+  groupBySection,
   parseQuery,
   recordUsage,
   type LauncherWords,
 } from "./launcher-engine.ts";
 
 const words: LauncherWords = {
-  useHere: "Espejo aquí",
+  useHere: "Abrir aquí",
   closeMirror: "Cerrar espejo",
   openHere: "Abrir aquí",
   openThere: "Abrir allí",
@@ -32,7 +33,7 @@ const words: LauncherWords = {
   resume: "Reanudar",
   stop: "Detener",
   showWindow: "Mostrar ventana",
-  openInApp: "Ver en app",
+  openInApp: "Abrir en Lazy Worker",
   running: "Abierta",
   mirroredHere: "En ventana aquí",
   on: "Encendido",
@@ -43,18 +44,21 @@ const words: LauncherWords = {
   desktopApp: "App de escritorio",
   inTerminal: "En la terminal",
   viaDevice: name => `Vía ${name}`,
-  thisMac: "Este Mac",
+  thisMac: "Este dispositivo",
   keepAwake: "Mantener despierto",
   appearActive: "Parecer activo",
   sharedInternet: "Internet compartido",
   detectMeetings: "Detectar reuniones",
-  quickStart: "Inicio rápido",
+  quickStart: "Encender al abrir",
   recordMeeting: "Grabar una reunión",
   recordingLive: "Grabando",
   recordingPaused: "En pausa",
   thisDevice: "Este dispositivo",
   providerServer: "Proveedor",
+  aiProvider: "Proveedor de IA",
   actionLocal: "Este dispositivo",
+  read: "Leer",
+  help: "Ayuda",
 };
 
 function sampleSnapshot(): LauncherSnapshot {
@@ -166,7 +170,7 @@ test("typing Claude distinguishes local 'This Mac' AI apps with deep-link Open i
   const matches = filterItems(items, "Claude");
   assert.equal(matches[0].item.id, "ai:claude-code");
   assert.equal(matches[1].item.id, "ai:claude-app");
-  assert.deepEqual(matches[0].item.origin, { kind: "local", label: "Este Mac" });
+  assert.deepEqual(matches[0].item.origin, { kind: "local", label: "Este dispositivo" });
   assert.equal(matches[1].actions[0].label, "Abrir aquí");
   assert.deepEqual(matches[0].actions.map(a => a.id), ["open-ai", "copy-ai", "view-ai"]);
   assert.deepEqual(matches[0].actions[2].exec, { kind: "openInApp", route: "ai:claude-code" });
@@ -262,4 +266,37 @@ test("shortcut formatting and DOM keycode mapping match macOS expectations", () 
   assert.equal(keyFromEventCode("KeyK"), "k");
   assert.equal(keyFromEventCode("F12"), "f12");
   assert.equal(keyFromEventCode("CapsLock"), null);
+});
+
+test("the default action of a live row is never a destructive one", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  const live = filterItems(items, "");
+  assert.ok(live.length > 0);
+  for (const m of live) assert.notEqual(m.actions[m.defaultActionIndex].tone, "danger", m.item.id);
+  const target = filterItems(items, "mantener despierto");
+  assert.notEqual(target[0].actions[target[0].defaultActionIndex].tone, "danger");
+});
+
+test("a provider row says what it is", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  const provider = items.find(item => item.id === "provider:local:p1")!;
+  assert.match(provider.subtitle, /^Proveedor de IA · /);
+});
+
+test("groupBySection keeps each section together", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  const grouped = groupBySection(filterItems(items, ""));
+  const seen: string[] = [];
+  for (const m of grouped) if (seen[seen.length - 1] !== m.item.section) seen.push(m.item.section);
+  assert.equal(new Set(seen).size, seen.length);
+});
+
+test("an article of Help is found by its title and opens Help at it", () => {
+  const help = [{ id: "pair", title: "Emparejar un dispositivo", subtitle: "Un código de 6 dígitos", keywords: ["Permitir control"] }];
+  const items = buildItems(sampleSnapshot(), words, [], help);
+  assert.ok(!filterItems(items, "").some(match => match.item.section === "help"));
+  const found = filterItems(items, "emparejar");
+  const hit = found.find(match => match.item.id === "help:pair");
+  assert.ok(hit);
+  assert.deepEqual(hit.actions[hit.defaultActionIndex].exec, { kind: "openInApp", route: "help:pair" });
 });

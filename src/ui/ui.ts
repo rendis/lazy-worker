@@ -173,18 +173,21 @@ export function infoTip(options: { text?: string; textKey?: string; glyph?: stri
 }
 
 /**
- * One question asked where the action started (`.confirm-inline`): a thin wash with a warning mark, the question, and one
- * filled button with the verb of the action (`yesIcon`, the action's own glyph). Cancel is the small cross at the end, and
+ * One question asked where the action started (`.confirm-inline`). It has no box of its own: it reads as the row, a soft
+ * tint with a bar of the tone on its edge, the question in bold, an optional plain line under it (`detail`), and one filled
+ * button with the verb of the action (`yesIcon`, the action's own glyph). Cancel is the small cross at the end, and
  * Escape or a press anywhere outside answers it too, so the question never waits and never needs a second big button.
- * Nothing else of the row moves; the caller shows and hides `root`.
+ * Nothing else of the row moves; the caller shows and hides `root` (`setHidden` fades it out).
  */
 export function confirmInline(options: {
   question: Label; yes: Label; onYes?: () => void; onNo?: () => void; hidden?: boolean; class?: string;
   /** The icon of the yes, the glyph of the action it confirms (`trash-2` for Delete). */
   yesIcon?: string;
   yesAttributes?: Attributes; noAttributes?: Attributes;
-  /** `danger` (the default) is for what cannot be undone; `primary` is for a question about something safe, such as an export. */
-  tone?: "danger" | "primary";
+  /** A plain line under the question that says what the answer does. */
+  detail?: Label;
+  /** `danger` (the default, red) is for what cannot be undone; `warning` (amber) for a grant that can be taken back; `primary` is for a question about something safe, such as an export. */
+  tone?: "danger" | "warning" | "primary";
 }): { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement } {
   const tone = options.tone ?? "danger";
   const question = typeof options.question === "string" ? h("span", {}, options.question) : options.question;
@@ -200,7 +203,8 @@ export function confirmInline(options: {
   if (options.onNo) no.addEventListener("click", options.onNo);
   // The words and the answers are two groups: where the row is narrow the answers go under the words, together.
   const root = h("div", { class: classes("confirm-inline", options.class), "data-tone": tone, hidden: options.hidden },
-    h("span", { class: "confirm-text" }, icon(tone === "danger" ? "triangle-alert" : "circle-help"), question),
+    h("span", { class: "confirm-text" }, icon(tone === "primary" ? "circle-help" : "triangle-alert"),
+      h("span", { class: "confirm-body" }, question, ...(options.detail === undefined ? [] : [h("span", { class: "confirm-detail" }, options.detail)]))),
     h("span", { class: "confirm-answers" }, yes, cancel.root));
   root.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;

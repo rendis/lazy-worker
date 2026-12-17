@@ -25,6 +25,8 @@ export type PeopleData = {
   merged?: Readonly<Record<string, string>>;
   /** The voices whose speaker is still a first guess. */
   tentative?: ReadonlySet<string>;
+  /** The voices that a known voice of an earlier meeting named: the name is there, but it still waits for a yes. */
+  pending?: ReadonlySet<string>;
 };
 
 export type PeopleHost = {
@@ -50,7 +52,7 @@ export function createPeople(host: PeopleHost) {
   };
   const state = (voice: string): ChipState => {
     const own = canon(voice);
-    return chipState({ voice: own, named: data.names.has(own), proposed: proposal(own) !== undefined, tentative: data.tentative?.has(own) ?? false });
+    return chipState({ voice: own, named: data.names.has(own) && !(data.pending?.has(own) ?? false), proposed: proposal(own) !== undefined || (data.pending?.has(own) ?? false), tentative: data.tentative?.has(own) ?? false });
   };
   /** The name to show: the confirmed one, else the one that waits for a yes, else "Persona n". */
   const label = (voice: string): string => {
@@ -95,17 +97,19 @@ export function createPeople(host: PeopleHost) {
     chip.dataset.state = now;
     chip.dataset.voice = own;
     chip.style.setProperty("--speaker", speakerColor(own));
-    setText(chip.querySelector<HTMLElement>(".speaker-chip-name")!, label(own));
+    // A short chip shows the first name and says the whole one in its tip.
+    const brief = chip.hasAttribute("data-brief");
+    setText(chip.querySelector<HTMLElement>(".speaker-chip-name")!, brief ? short(own) : label(own));
     chip.setAttribute("aria-label", note(own, chip.tagName === "BUTTON"));
-    // The tip says what the dashed outline or the pulse means; a settled name needs none.
-    const tipped = now === "suggested" || now === "progress";
+    // The tip says what the dashed outline or the pulse means; a settled name needs none (a short chip says its whole name).
+    const tipped = now === "suggested" || now === "progress" || brief;
     setTip(chip, tipped);
-    if (tipped) chip.dataset.tip = now === "progress" ? t("chipProgress") : t("voicePending");
+    if (tipped) chip.dataset.tip = now === "progress" ? t("chipProgress") : now === "suggested" ? t("voicePending") : label(own);
     else delete chip.dataset.tip;
   }
 
-  /** A chip for a voice. It stays current: `update` draws it again. `plain` makes it a word with no press (inside a button or a card). */
-  function chip(voice: string, plain = false): HTMLElement {
+  /** A chip for a voice. It stays current: `update` draws it again. `plain` makes it a word with no press (inside a button or a card); `brief` shows the first name. */
+  function chip(voice: string, plain = false, brief = false): HTMLElement {
     const own = canon(voice);
     const press = !plain && host.open !== undefined && own !== "you";
     const element = h(press ? "button" : "span", { class: "speaker-chip", ...(press ? { type: "button" } : {}), contenteditable: "false" },
@@ -115,6 +119,7 @@ export function createPeople(host: PeopleHost) {
       event.stopPropagation();
       host.open?.(canon(chips.get(element) ?? voice), element);
     });
+    if (brief) element.setAttribute("data-brief", "");
     chips.set(element, voice);
     draw(element, voice);
     return element;

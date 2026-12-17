@@ -11,7 +11,7 @@ pub(super) async fn run(
 ) -> Result<Value, &'static str> {
     match request {
         Request::GetMeetingLive => meetings::floating::live(app, controller),
-        Request::SetMeetingWindow { size, menu } => json(meetings::floating::set_layout(app, meetings::floating::LABEL, size, menu)),
+        Request::SetMeetingWindow { size } => json(meetings::floating::set_layout(app, meetings::floating::LABEL, size)),
         Request::PreviewMeetingWindow => meetings::floating::preview(app).await.map(|()| Value::Null),
         Request::EditFloatingNotes { editing } => meetings::floating::edit_notes(app, meetings::floating::LABEL, editing).await.map(|()| Value::Null),
         Request::SetFloatingOpacity { opacity } => meetings::floating::set_opacity(app, meetings::floating::LABEL, opacity).await.map(|()| Value::Null),

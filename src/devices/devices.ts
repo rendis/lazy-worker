@@ -57,5 +57,13 @@ export function mountDevices(host: Host) {
     showDevice(id);
     ctx.detailHost.querySelector<HTMLButtonElement>('.device-pane[data-open] [data-tab="share"]')?.click();
   }
-  return { refresh, render, reset, readMailboxes, showAccess, showDevice, showShare };
+  /** Opens the permissions window of a device that controls this one, on Permissions of this device, lit at `focus`. */
+  function showPermissions(peer: string, focus?: "files" | "shell"): void {
+    ctx.select("this");
+    ctx.detailHost.querySelector<HTMLButtonElement>('.device-pane[data-open] [data-tab="who"]')?.click();
+    const open = (): void => ctx.openPermissions(peer, focus);
+    if (ctx.overview?.thisDevice.controllers.some(({ id }) => id === peer)) window.setTimeout(open, 280);
+    else void ctx.refresh().then(() => window.setTimeout(open, 280));
+  }
+  return { refresh, render, reset, readMailboxes, showAccess, showDevice, showShare, showPermissions };
 }

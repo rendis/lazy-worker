@@ -9,9 +9,13 @@ export type RouterHost = {
   openMailbox(party: MailboxParty, name: string, online: boolean | null): void;
   showDevicesAccess(): void;
   showDevice(id: string): void;
+  /** Opens the permissions window of a device that controls this one, lit at Files or Terminal when given. */
+  showPermissions(peer: string, focus?: "files" | "shell"): void;
   showMeetingsDownloads(): void;
   showMeetingsSummaries(): void;
   selectSettings(tab: "general" | "notifications" | "privacy" | "about"): void;
+  /** Opens Help, at an article when given. */
+  openHelp(id?: string): void;
 };
 
 /** Opens notification routes, sidebar places, and guide steps from the outside in. */
@@ -159,6 +163,14 @@ export function createRouter(host: RouterHost) {
       return;
     }
 
+    // `permissions:<id>:<files|shell>` opens what a device that controls this one may do here, at that permission.
+    const permissionsMatch = /^permissions:([A-Za-z0-9._-]+)(?::(files|shell))?$/.exec(route);
+    if (permissionsMatch && !host.remote) {
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+      host.showPermissions(permissionsMatch[1], permissionsMatch[2] as "files" | "shell" | undefined);
+      return;
+    }
+
     // `mailbox:device:<id>` or `mailbox:peer:<id>` opens that conversation in Devices.
     const box = /^mailbox:(device|peer):([0-9a-f]{32})$/.exec(route);
     if (box && !host.remote) {
@@ -172,6 +184,12 @@ export function createRouter(host: RouterHost) {
         const online = box[1] === "device" ? (named as { online: boolean | null }).online === true : null;
         host.openMailbox(box[1] === "device" ? { device: id } : { peer: id }, named.name, online);
       }).catch(() => {});
+      return;
+    }
+    // `help` opens Help where the person left it; `help:<id>` opens that article (Quick launcher finds articles by title).
+    const helpMatch = /^help(?::([a-z-]+))?$/.exec(route);
+    if (helpMatch) {
+      host.openHelp(helpMatch[1]);
       return;
     }
     // `launcher` opens the global floating quick launcher directly.

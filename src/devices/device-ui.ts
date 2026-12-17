@@ -2,14 +2,14 @@ import { type MailboxParty, type DeviceKind } from "../bridge/desktop";
 import { mountActionWindows } from "./device-actions";
 import { mountFilesExplorer } from "./device-explorer";
 import { mountFilesGrantWindow } from "./device-files";
-import { mountShellWindow } from "./device-shell";
-import { mountCapabilityWindow } from "./device-capabilities";
+import { mountCapabilityWindow, type CapabilityWindow } from "./device-capabilities";
+import type { FilesConfig } from "./device-sensitive";
 import { type Message } from "../i18n/messages";
 import { fill, setAttribute, h, icon, type Child } from "../ui/dom";
 import { setHidden, fadeText, reducedMotion } from "../ui/motion";
 import { tip, iconButton as iconButtonOf, withReason, actionButton, textField, confirmInline, settingRow as settingRowOf } from "../ui/ui";
 import { age, type AgeUnit } from "../ui/time";
-import type { SavedAction, MailboxSummary, DeclaredCapability, CapabilityId } from "../bridge/desktop";
+import type { SavedAction, MailboxSummary } from "../bridge/desktop";
 import type { Target } from "./device-actions";
 import type { Explained } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
@@ -26,11 +26,10 @@ export type UiApi = {
   windows: { openForm: (action: SavedAction | undefined, trigger: HTMLElement) => void; openSchedule: (target: Target, action: SavedAction, trigger: HTMLElement) => void; openRun: (target: Target, action: { name: string; }, runId: string, trigger: HTMLElement | undefined) => void; closeAll(): void; retranslate(): void; };
   iconButton: (label: string, name: string, extra?: string) => Explained & { setLabel(text: string): void; };
   oneLine: (name: HTMLElement) => HTMLElement;
-  confirmAsk: (question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options?: { icon?: string; shown?: boolean }) => { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement; };
+  confirmAsk: (question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options?: { icon?: string; shown?: boolean; detail?: string | HTMLElement }) => { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement; };
   mailboxOf: (party: MailboxParty) => MailboxSummary | undefined;
-  capabilityWindow: { open(device: string, capabilities: DeclaredCapability[], current: CapabilityId[], from: HTMLElement, onChange: (capabilities: CapabilityId[]) => Promise<void> | void): void; isOpen: () => boolean; closeAll(): void; retranslate(): void; };
-  shells: { open: (next: { id: string; name: string; }, from: HTMLElement) => void; closeAll(): void; retranslate(): void; };
-  fileGrants: { open: (next: { id: string; name: string; }, from: HTMLElement) => void; closeAll(): void; retranslate(): void; };
+  capabilityWindow: CapabilityWindow;
+  fileGrants: { open: (next: { id?: string; name: string; }, from: HTMLElement, options: { minutes: number | null; initial?: FilesConfig; onDone: (config: FilesConfig) => void; onCancel?: () => void }) => void; closeAll(): void; retranslate(): void; };
   mailboxButton: () => { set(unread: number, blocked?: string): void; button: HTMLButtonElement; root: HTMLElement; disable(reason: string | undefined, name?: string): void; setLabel(text: string): void; };
   kindIcon: (kind: DeviceKind) => HTMLElement;
   setTip: (root: HTMLElement, text: string) => void;
@@ -89,14 +88,6 @@ export function mountDeviceUi(ctx: DevicesContext): UiApi {
     refreshIcons: () => host.refreshIcons(),
     fail: error => host.fail(error),
     changed: () => void ctx.refreshActions(),
-  });
-
-  const shells = mountShellWindow({
-    translate: key => host.translate(key),
-    language: () => host.language(),
-    refreshIcons: () => host.refreshIcons(),
-    fail: error => host.fail(error),
-    changed: () => void ctx.refresh(),
   });
 
   const capabilityWindow = mountCapabilityWindow({
@@ -291,8 +282,8 @@ export function mountDeviceUi(ctx: DevicesContext): UiApi {
   }
 
   /** The one question of a row that asks before it acts, hidden until the row shows it (`confirmInline`). */
-  function confirmAsk(question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options: { icon?: string; shown?: boolean } = {}) {
-    return confirmInline({ question, yes: yesLabel, yesIcon: options.icon, onYes: yes, onNo: no, hidden: !options.shown });
+  function confirmAsk(question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options: { icon?: string; shown?: boolean; detail?: string | HTMLElement } = {}) {
+    return confirmInline({ question, detail: options.detail, yes: yesLabel, yesIcon: options.icon, onYes: yes, onNo: no, hidden: !options.shown });
   }
 
   /** A line of a window: an icon, a label that follows the language, and the control at the end. */
@@ -314,5 +305,5 @@ export function mountDeviceUi(ctx: DevicesContext): UiApi {
       changed();
     });
   }
-  return { elapsed, windows, iconButton, oneLine, confirmAsk, mailboxOf, capabilityWindow, shells, fileGrants, mailboxButton, kindIcon, setTip, list, searchField, tabBody, tabColumn, seconds, bindTip, overlayRow, filtered, explorer, kindTile, labelButton };
+  return { elapsed, windows, iconButton, oneLine, confirmAsk, mailboxOf, capabilityWindow, fileGrants, mailboxButton, kindIcon, setTip, list, searchField, tabBody, tabColumn, seconds, bindTip, overlayRow, filtered, explorer, kindTile, labelButton };
 }

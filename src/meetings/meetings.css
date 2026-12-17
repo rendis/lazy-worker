@@ -365,7 +365,7 @@
 .meeting-check[data-ready="true"] { color: var(--online); }
 .meeting-check[data-ready="true"]::before { content: "✓"; margin-inline-end: 8px; }
 .meeting-prep-notice { margin-top: 18px; }
-.meeting-prep-status { min-height: 1.4em; margin: 8px 0 0; }
+.meeting-prep-status { min-height: 1.4em; margin: 8px 0 0; text-align: end; }
 .meeting-prep-status:empty { margin: 0; min-height: 0; }
 .meeting-finish > .lucide { margin-bottom: 15px; width: 34px; height: 34px; color: var(--choice); }
 
@@ -474,7 +474,7 @@
    for its words, so nothing is covered in part, squeezed, or moved. */
 .meetings-row-ask {
   position: absolute; z-index: 2; inset: 6px 0; margin: 0; max-width: none; flex-wrap: nowrap; animation: none;
-  background: linear-gradient(var(--warning-panel), var(--warning-panel)), var(--panel);
+  background: linear-gradient(color-mix(in srgb, var(--tone) 12%, transparent), color-mix(in srgb, var(--tone) 12%, transparent)), var(--panel);
 }
 .meetings-row-ask .confirm-text { flex: 1 1 auto; align-items: center; }
 .meetings-row-ask .confirm-question { white-space: normal; }
@@ -611,8 +611,14 @@
 }
 .meeting-prep-source:hover { border-color: color-mix(in srgb, var(--text) 22%, transparent); }
 .meeting-prep-source[aria-checked="true"] { border-color: var(--choice); background: color-mix(in srgb, var(--choice) 8%, transparent); }
-.meeting-prep-source-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-.meeting-prep-source[data-call] .meeting-prep-source-dot { background: var(--dot-on); }
+.meeting-prep-source-check {
+  flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid var(--line); border-radius: 50%; color: transparent;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.meeting-prep-source-check .lucide { width: 13px; height: 13px; stroke-width: 3; }
+.meeting-prep-source[aria-checked="true"] .meeting-prep-source-check { border-color: var(--choice); background: var(--choice); color: var(--panel); }
+.meeting-prep-source[aria-checked="true"] { border-width: 1.5px; padding: 10.5px 13.5px; background: color-mix(in srgb, var(--choice) 12%, transparent); }
+.meeting-prep-source[data-call] .meeting-prep-source-name::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-start: 8px; border-radius: 50%; background: var(--dot-on); vertical-align: middle; }
 .meeting-prep-source-words { display: grid; gap: 1px; min-width: 0; }
 .meeting-prep-source-name { font-weight: 600; }
 .meeting-prep-searching { margin: 20px 0 0; }
@@ -681,23 +687,32 @@
 .meetings-model-mark .meetings-effort-mark > :nth-child(3) { height: 10px; }
 /* One run of the summary ("Procesar de nuevo", "Regenerar"): the meeting, what is done again, who does it, and the action. */
 .meetings-run-meeting { margin: 0 2px 2px; overflow: clip; color: var(--secondary); font-size: var(--text-s); text-overflow: ellipsis; white-space: nowrap; }
-.meetings-run-options { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 4px; }
+.meetings-run-options { display: grid; gap: 2px; padding: 2px 0 4px; }
 .meetings-run-option {
-  display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 11px 0 8px; border: 1px solid var(--hairline); border-radius: 999px;
+  display: grid; grid-template-columns: 14px 16px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px 6px 8px; border: 1px solid transparent; border-radius: var(--radius-m);
   color: var(--secondary); font-size: var(--text-s); cursor: pointer; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
-.meetings-run-option[data-checked="true"] { border-color: color-mix(in srgb, var(--choice) 40%, transparent); background: var(--choice-wash); color: var(--text); }
+.meetings-run-option:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.meetings-run-option[data-checked="true"] { border-color: color-mix(in srgb, var(--choice) 32%, transparent); background: var(--choice-wash); color: var(--text); }
 .meetings-run-option:has(input:disabled) { cursor: default; }
 .meetings-run-option:has(input:focus-visible) { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 .meetings-run-option input { width: 14px; height: 14px; margin: 0; accent-color: var(--choice); }
-.meetings-run-option .lucide { width: 14px; height: 14px; }
+.meetings-run-option-words { display: grid; gap: 1px; min-width: 0; }
+.meetings-run-option-name { color: var(--text); font-weight: 600; }
+.meetings-run-option-hint { color: var(--secondary); font-size: var(--text-xs); line-height: 1.35; }
+.meetings-run-option .lucide { width: 15px; height: 15px; }
 /* "Solo para esta vez" sits in the heading of who does it, before its line. */
 .meetings-run-once { order: 0; color: var(--secondary); font-size: var(--text-xs); font-weight: 450; letter-spacing: 0; text-transform: none; }
 .meetings-run-edited { margin-block: 4px 2px; }
-/* The list leaves room for what a run adds, so the effort shows in a window 640 px high. */
-.meetings-engine-body:has(.meetings-run-foot) .meetings-model-list { height: clamp(96px, calc(100vh - 500px), 248px); }
+/* A run scrolls only in the window's body: its list takes the height of its rows (no scroll of its own, no row cut), and its head stays in the flow. */
+/* The body of a run: what scrolls, and under it the foot with the action, which never scrolls. */
+.meetings-engine-body:has(> .meetings-engine-scroll) { grid-template-rows: minmax(0, 1fr) auto; gap: 0; overflow: hidden; padding-inline-end: 0; }
+.meetings-engine-scroll { display: grid; align-content: start; gap: 4px; min-height: 0; padding-inline-end: 2px; overflow: hidden auto; }
+.meetings-engine-scroll > .meetings-model-wait { height: auto; padding-block: 12px; }
+.meetings-engine-body:has(.meetings-run-foot) .meetings-model-list { height: auto; overflow: visible; scroll-snap-type: none; }
+.meetings-engine-body:has(.meetings-run-foot) .meetings-model-head { position: static; }
 .meetings-run-foot {
-  position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-s); margin-top: var(--space-s); padding-top: 10px; padding-bottom: 2px;
+  display: flex; align-items: center; gap: var(--space-s); margin-top: var(--space-s); padding-top: 10px; padding-bottom: 2px;
   border-top: 1px solid var(--hairline); background: var(--panel);
 }
 .meetings-run-estimate { flex: 1 1 auto; min-width: 0; margin: 0; }

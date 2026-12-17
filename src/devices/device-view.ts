@@ -1,4 +1,4 @@
-import { desktop } from "../bridge/desktop";
+import { desktop, type ProviderTemplate } from "../bridge/desktop";
 import { type Language } from "../i18n/messages";
 import { setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
@@ -13,7 +13,7 @@ export type ViewApi = {
 };
 
 export function mountDevicesView(ctx: DevicesContext): ViewApi {
-  const { words, renderFound, renderAddress, renderPairForm, renderPairWindow, windows, shells, capabilityWindow, fileGrants, explorer, searches, guide, addOverlay, pairOverlay, syncTicker, watchTools, watchApps, watchActions, watchSessions, watchLog, watchReach, watchShares, selfList, groupTitle, t, groupCount, groupEmpty, groupHost, devices, ensureSelected, renderHeaderActions, host, readLocalActions, readLocalScreen, addButton } = ctx;
+  const { words, renderFound, renderAddress, renderPairForm, renderPairWindow, windows, capabilityWindow, fileGrants, explorer, searches, guide, addOverlay, pairOverlay, syncTicker, watchTools, watchApps, watchActions, watchSessions, watchLog, watchReach, watchShares, selfList, groupTitle, t, groupCount, groupEmpty, groupHost, devices, ensureSelected, renderHeaderActions, host, readLocalActions, readLocalScreen, addButton } = ctx;
 
   let requested = 0;
   let shownLanguage: Language | undefined;
@@ -39,7 +39,6 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
     renderPairForm();
     renderPairWindow();
     windows.retranslate();
-    shells.retranslate();
     capabilityWindow.retranslate();
     fileGrants.retranslate();
     explorer.retranslate();
@@ -54,7 +53,6 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
     addOverlay.close(false);
     pairOverlay.close(false);
     windows.closeAll();
-    shells.closeAll();
     capabilityWindow.closeAll();
     fileGrants.closeAll();
 
@@ -118,15 +116,17 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
   async function refresh(): Promise<void> {
     const current = ++requested;
     try {
-      const [next, servers] = await Promise.all([
+      const [next, servers, templates] = await Promise.all([
         desktop.getDevices(),
         desktop.getProviderServers().catch(() => undefined),
+        desktop.getProviderTemplates().catch(() => [] as ProviderTemplate[]),
       ]);
       if (current !== requested) return;
       ctx.overview = next;
+      ctx.trackGrants(next.thisDevice.controllers);
       if (servers) {
         ctx.providerNames = new Map(servers.map(server => [server.id, server.name]));
-        ctx.providerServers = servers.map(({ id, name, icon }) => ({ id, name, icon }));
+        ctx.providerServers = servers.map(({ id, name, icon, on, template }) => ({ id, name, icon, on, keyless: templates.find(item => item.id === template)?.needsKey === false }));
       }
     } catch {
       // Keep the last list. A first failure still shows this device, without its details.

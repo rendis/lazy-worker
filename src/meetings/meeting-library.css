@@ -60,12 +60,14 @@
 /* The one toggle of the column, over the start of its tools (the column's padding), where `.lib-toggle-room` keeps its
    place. Its two icons share one cell and crossfade. */
 .lib-toggle {
-  position: absolute; z-index: 2; top: 12px; left: 10px; display: flex;
+  position: absolute; z-index: 2; top: 12px; left: 10px; display: flex; gap: 2px;
   opacity: 0; visibility: hidden;
   transition: opacity var(--motion-fade-out) ease-in, visibility 0s linear var(--motion-fade-out);
 }
 .lib-toggle[data-open] { opacity: 1; visibility: visible; transition: opacity var(--motion-fade-in) var(--selection-easing), visibility 0s; }
-.lib-toggle-room { flex: none; width: 30px; height: 30px; }
+.lib-toggle-room { flex: none; width: 62px; height: 30px; }
+.lib-home .lucide { width: 18px; height: 18px; }
+.lib-home[data-current] { color: var(--choice); }
 .lib-toggle-icons { display: grid; }
 .lib-toggle-icons > .lucide { grid-area: 1 / 1; transition: opacity var(--motion-move) var(--selection-easing); }
 .lib-column-toggle[aria-expanded="true"] .lib-toggle-icons > .lucide:last-child,
@@ -196,17 +198,19 @@
   container: meeting-library / inline-size;
   width: calc(100% - 2 * var(--page-gutter, 42px));
   margin: 0 auto;
-  padding: clamp(36px, 6vh, 76px) 0 var(--scroll-end);
+  padding: 48px 0 var(--scroll-end);
 }
 /* One gutter whether the column is open or closed: a share of the main area, so it follows that area's width while the
    column slides and never switches at once. */
 .lib-sheet { --page-gutter: clamp(20px, 5%, 56px); }
-.lib-heading { margin-bottom: clamp(20px, 3.4vh, 32px); }
-.lib-page-icon { display: inline-grid; margin-bottom: 16px; color: var(--accent); }
-.lib-page-icon .lucide { width: 42px; height: 42px; stroke-width: 1.8; }
-.lib-heading-line { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.lib-heading > .tool-pills { margin-top: 14px; }
-.lib-heading h2 { margin: 0; font-size: clamp(29px, 3vw, 36px); letter-spacing: -.044em; line-height: 1.12; overflow-wrap: anywhere; }
+.lib-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px var(--space-m); margin-bottom: 12px; }
+/* One compact line: the title, the detection and the plan on its side, Record at the far end. */
+.lib-heading-line { display: contents; }
+.lib-page-icon { display: inline-grid; margin-inline-end: -4px; color: var(--accent); }
+.lib-page-icon .lucide { width: 26px; height: 26px; stroke-width: 1.8; }
+.lib-heading h2 { margin: 0; font-size: 26px; letter-spacing: -.04em; line-height: 1.15; overflow-wrap: anywhere; }
+.lib-heading .meetings-heading-tools { margin: 0; flex: 1 1 auto; min-width: 0; }
+.lib-heading .lib-heading-actions { margin-inline-start: auto; }
 .lib-table-tools {
   display: flex;
   align-items: center;
@@ -236,28 +240,48 @@
 .lib-sheet .lib-notices .notice-wash { flex-wrap: nowrap; align-items: center; padding: 5px 8px; gap: 8px; }
 .lib-sheet .lib-notices .notice-wash > span { flex: 1 1 auto; min-width: 0; }
 .lib-sheet .lib-notices .notice-wash .access-action { margin-inline-start: auto; flex: none; }
-.lib-sheet .lib-funnel { display: inline-flex; align-items: center; justify-content: start; width: auto; padding-inline: 7px; gap: 6px; }
-.lib-sheet .lib-funnel .lib-filter-label { flex: none; font-size: 13px; }
-.lib-sheet .lib-funnel[data-active]::after { right: 2px; top: 2px; }
-.lib-search-row { display: flex; align-items: center; gap: var(--space-s); }
+/* The search and the Filter button share one line, and every field of it is 34 px with the corners of the app's pickers. */
+.lib-search-row { display: flex; align-items: center; gap: 8px; padding-block: 14px 6px; }
 .lib-search { flex: 1; }
-.lib-funnel[data-active] { color: var(--choice); }
-.lib-funnel[data-active]::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--choice); }
-.lib-funnel { position: relative; }
-/* The filters unfold under the search box (a `.collapse`) and push the list down. */
+.lib-sheet :is(.lib-search, .lib-task-search) { height: 34px; border-radius: 10px; border-color: var(--line); background: var(--glass); }
+.lib-sheet :is(.lib-search, .lib-task-search) .search-field-input { height: 32px; font-size: 14px; }
+.lib-sheet :is(.lib-search, .lib-task-search):focus-within { border-color: var(--secondary); }
+.lib-sheet .lib-funnel {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: auto; height: 34px; gap: 6px; padding-inline: 11px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--glass); color: var(--text);
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.lib-sheet .lib-funnel:hover { border-color: var(--secondary); }
+.lib-sheet .lib-funnel .lib-filter-label { flex: none; font-size: 13.5px; font-weight: 600; }
+.lib-sheet .lib-funnel[aria-expanded="true"] { border-color: var(--secondary); }
+.lib-sheet .lib-funnel[data-active] { border-color: var(--choice); color: var(--choice); }
+.lib-sheet .lib-funnel .count-badge:empty { display: none; }
+/* The filters unfold under the search (a `.collapse`) and push the list down. */
 .lib-find { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-.lib-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 10px; padding: 12px 2px 6px; }
-.lib-search-row { padding-block: 5px; }
+.lib-filters {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+  margin-block: 6px 4px; padding: 14px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--glass);
+}
 .lib-scope-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; color: var(--secondary); font-size: var(--text-s); }
 .lib-scope-description { margin-inline-end: 5px; }
 .lib-scope-chip { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--hairline); border-radius: 6px; padding: 3px 6px; color: var(--secondary); background: transparent; }
 .lib-scope-chip:hover { color: var(--text); background: var(--glass); }
 .lib-scope-chip .lucide { width: 12px; height: 12px; }
-.lib-filter { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 4px; font-size: var(--text-s); font-weight: 600; color: var(--secondary); }
-.lib-filter .group-by-control { max-width: 100%; }
-.lib-filter .group-by-control select { width: 100%; text-overflow: ellipsis; }
-.lib-filter input[type="date"] { min-width: 0; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; }
-.lib-filter-clear { grid-column: 1 / -1; justify-self: end; }
+.lib-filter { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 6px; min-width: 0; }
+.lib-filter-name { display: flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 12px; font-weight: 600; }
+.lib-filter-name .lucide { width: 13px; height: 13px; flex: none; }
+.lib-filter .group-by-control { width: 100%; }
+.lib-filter .group-by-control select { width: 100%; height: 32px; text-overflow: ellipsis; }
+.lib-filter .group-by-control[data-active] select, .lib-filter .lib-date[data-active] { border-color: var(--choice); }
+.lib-filter .lib-date {
+  width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--glass);
+  box-shadow: none; font-size: 13.5px; font-weight: 600;
+}
+.lib-filter .lib-date:is(:hover:enabled) { border-color: var(--secondary); }
+.lib-filter .lib-date:focus-visible { outline: none; border-color: var(--choice); box-shadow: none; }
+.lib-filter .lib-date[aria-invalid] { border-color: var(--danger, #c0392b); }
+@container meeting-library (max-width: 400px) { .lib-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lib-filter-foot { display: flex; align-items: end; justify-content: flex-end; }
 
 /* --- The dashboard and the lists ----------------------------------------------------------------------------------------- */
 .lib-content { display: grid; gap: 4px; align-content: start; min-width: 0; }
@@ -360,28 +384,55 @@
 .lib-table-pending .lucide { width: 7px; height: 7px; fill: currentColor; }
 .lib-table-empty { margin: 26px 0; }
 
-.lib-task-filters { display: flex; align-items: center; gap: 12px; padding-block: 15px 5px; }
-.lib-task-filters .search-field { flex: 1; max-width: 400px; }
-.lib-task-filters select { height: 36px; min-width: 145px; }
+.lib-task-filters { display: grid; gap: 10px; padding-block: 14px 6px; }
+.lib-task-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.lib-task-search { flex: 1 1 240px; max-width: 420px; }
+.lib-task-person select { min-width: 190px; height: 34px; padding-inline-start: 32px; border-radius: 10px; border-color: var(--line); }
+.lib-task-person > .lucide:first-child { right: auto; left: 10px; }
+.lib-task-spacer { flex: 1 1 0; }
 .lib-task-group { min-width: 0; margin-top: 16px; }
 .lib-task-group + .lib-task-group { margin-top: 22px; }
-.lib-task-group h3 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 16px; letter-spacing: -.018em; }
+.lib-task-group h3 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 16px; letter-spacing: -.018em; }
 .lib-task-group h3 > span { flex: none; color: var(--secondary); font-weight: 400; font-size: var(--text-s); }
+.lib-task-group h3 > .lib-name { flex: 0 1 auto; color: var(--text); font-weight: 600; font-size: 16px; }
+.lib-task-group h3 > .lucide { width: 18px; height: 18px; flex: none; color: var(--secondary); }
+/* One row: the check, the text (which wraps), who owns it, when it is due, and the pencil. The last three have columns of
+   their own, so they line up on every row whatever the text says. */
 .lib-task {
+  --who: 132px; --due: 84px;
   display: grid;
-  grid-template-columns: 17px minmax(0, 1fr) minmax(88px, 24%) minmax(80px, 15%);
-  grid-template-rows: minmax(46px, auto);
+  grid-template-columns: 17px minmax(0, 1fr) var(--who) var(--due) 30px;
   align-items: center;
-  column-gap: 11px;
+  column-gap: 12px;
+  padding-block: 8px;
+  min-height: 46px;
   border-bottom: 1px solid var(--hairline);
 }
+.lib-task-by-person .lib-task { --who: 176px; }
 .lib-task > input[type="checkbox"] { width: 17px; height: 17px; margin: 0; accent-color: var(--choice); }
-.lib-task-title { overflow-wrap: anywhere; font-size: 15px; }
+.lib-task-title { overflow-wrap: anywhere; font-size: 15px; line-height: 1.38; }
 .lib-task[data-done="true"] .lib-task-title { color: var(--secondary); text-decoration: line-through; }
-.lib-task-owner, .lib-task-due { color: var(--secondary); font-size: 13px; }
-.lib-task-due { overflow: hidden; text-overflow: ellipsis; text-align: end; white-space: nowrap; }
-/* A name has room, and wraps by words before it is cut. */
-.lib-task-owner { overflow-wrap: anywhere; text-align: end; }
+.lib-task-who, .lib-task-due-tip { display: flex; align-items: center; min-width: 0; }
+.lib-owner { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; font-size: 13px; }
+.lib-owner-name, .lib-task-due { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-task-due { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.lib-task[data-done="true"] .lib-owner { opacity: .65; }
+.lib-avatar {
+  flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  background: color-mix(in srgb, var(--speaker, var(--speaker-none)) 30%, var(--panel));
+  color: color-mix(in srgb, var(--speaker, var(--speaker-none)) 55%, var(--text));
+  font-size: 10.5px; font-weight: 720; line-height: 1;
+}
+.lib-task-group h3 > .lib-avatar { width: 22px; height: 22px; font-size: 11px; color: color-mix(in srgb, var(--speaker, var(--speaker-none)) 55%, var(--text)); font-weight: 720; }
+.lib-task-source {
+  min-width: 0; max-width: 100%; padding: 0; border: 0; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--secondary); font: inherit; font-size: 13px; text-align: start;
+}
+.lib-task-source:hover { color: var(--choice); }
+.lib-task-edit-slot { justify-self: end; display: flex; opacity: 0; transition: opacity var(--motion-fast) ease; }
+.lib-task:is(:hover, :focus-within) .lib-task-edit-slot, .lib-task-edit-slot:has([aria-expanded="true"]) { opacity: 1; }
+.lib-task-edit .lucide { width: 15px; height: 15px; }
+.lib-task-edit[aria-expanded="true"] { color: var(--choice); }
 .lib-task-meeting {
   display: flex;
   align-items: center;
@@ -407,14 +458,14 @@
 @container meeting-library (max-width: 445px) {
   .lib-table-tools { gap: 3px; }
   .lib-table-modes button > .lucide { display: none; }
-  .lib-task-filters { flex-wrap: wrap; gap: 8px; }
-  .lib-task-filters .search-field { flex-basis: 100%; }
+  .lib-task-search { flex-basis: 100%; max-width: none; }
+  .lib-task-spacer { display: none; }
 }
 
 @container meeting-library (max-width: 500px) {
   .lib-table-row { grid-template-columns: minmax(0, 1fr) 19% 24%; }
   .lib-table-row > :last-child { display: none; }
-  .lib-task { grid-template-columns: 17px minmax(0, 1fr) minmax(64px, 24%) minmax(45px, 13%); grid-template-rows: minmax(32px, auto); column-gap: 7px; padding-block: 5px; }
+  .lib-task { --who: 92px; --due: 62px; column-gap: 8px; }
 }
 
 .lib-lock { padding-block: 0; max-width: 560px; }
@@ -438,20 +489,6 @@
 .lib-main > :not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
 .lib-main > .collapse { animation: none; }
 
-.lib-task-edit {
-  display: inline-flex; align-items: center; gap: 7px;
-  justify-self: start;
-  min-width: 0;
-  min-height: 32px;
-  padding: 2px 0;
-  border: 0;
-  border-radius: var(--radius-s);
-  background: transparent;
-  color: inherit;
-  text-align: start;
-}
-.lib-task-edit .lucide { width: 14px; height: 14px; flex: none; color: var(--secondary); }
-.lib-task-edit:hover, .lib-task-edit[aria-expanded="true"] { color: var(--choice); }
 .lib-task-edit-box { grid-column: 2 / -1; }
 .lib-task-form { display: grid; gap: 10px; margin: 4px 0 8px; padding: 12px; background: var(--glass); border-radius: var(--radius-m); }
 .lib-task-edit-fields { display: grid; gap: 8px; grid-template-columns: minmax(0, 2fr) minmax(70px, 1fr) minmax(70px, 1fr); }
@@ -467,3 +504,12 @@
 .lib-table-line { position: relative; }
 .lib-table-line > .more-menu { position: absolute; inset-inline-end: 6px; top: 50%; translate: 0 -50%; opacity: 0; transition: opacity var(--motion-fast) ease; }
 .lib-table-line:is(:hover, :focus-within) > .more-menu, .lib-table-line > .more-menu:has([aria-expanded="true"]) { opacity: 1; }
+/* With the column closed its toggle and home button float over the document's top-left corner. The document keeps
+   that row for them: a band that stays at the top and stops text scrolling under the buttons, and the sticky tab
+   bar stops below it. */
+.lib:is([data-collapsed], [data-live]) .doc::before {
+  content: ""; display: block; position: sticky; top: 0; z-index: 1; height: 48px; margin-bottom: -48px;
+  background: var(--panel); pointer-events: none;
+}
+.lib:is([data-collapsed], [data-live]) .doc-page { padding-top: 52px; }
+.lib:is([data-collapsed], [data-live]) .doc-tab-bar { top: 48px; }

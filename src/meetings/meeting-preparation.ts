@@ -2,7 +2,7 @@ import { desktop, type MeetingsState } from "../bridge/desktop";
 import { formatBytes } from "../bridge/files";
 import type { MeetingSource } from "../bridge/meeting-types";
 import type { Message } from "../i18n/messages";
-import { fill, h, labels, setText } from "../ui/dom";
+import { fill, h, icon, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
 import { actionButton, iconButton, notice, progressBar, setTone, textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
@@ -77,7 +77,9 @@ export function mountPreparation(host: Host) {
   const test = textLink({ label: bind(h("span"), "meetingPrepTest") });
   const start = actionButton({ label: bind(h("span"), "meetingsRecord"), icon: "circle-dot", tone: "primary" });
   const status = h("p", { class: "setting-note meeting-prep-status", role: "status" });
-  document.getElementById("meetings-record-body")!.append(title, list, searching, microphone, localNotice, waiting, status);
+  document.getElementById("meetings-record-body")!.append(title, list, searching, microphone, localNotice, waiting);
+  // Why Record is off is said above the buttons, where the body never scrolls it away.
+  document.getElementById("meetings-record-foot")!.before(status);
   document.getElementById("meetings-record-foot")!.append(notes, test, h("span", { class: "action-spacer" }), start);
   const dialog = mountWindow(document.getElementById("meetings-record-window")!, document.getElementById("meetings-record-close") ?? undefined);
 
@@ -123,7 +125,7 @@ export function mountPreparation(host: Host) {
     ];
     list.replaceChildren(...entries.map(([key, name, note, call]) => {
       const button = h("button", { type: "button", class: "meeting-prep-source", role: "radio", "aria-checked": String(key === selected), "data-call": call ? "" : undefined },
-        h("span", { class: "meeting-prep-source-dot", "aria-hidden": "true" }),
+        h("span", { class: "meeting-prep-source-check", "aria-hidden": "true" }, icon("check")),
         h("span", { class: "meeting-prep-source-words" }, h("span", { class: "meeting-prep-source-name" }, name), h("span", { class: "setting-note" }, t(note))));
       button.addEventListener("click", () => {
         selected = key;
@@ -169,7 +171,10 @@ export function mountPreparation(host: Host) {
     notes.disabled = busy || !state?.supported;
     start.disabled = busy || !didLoad || !selected || !ready || mic !== "allowed" || !state?.supported;
     setTone(start, "primary");
-    setText(status, t(busy ? "meetingPrepOpening" : loading ? "meetingPrepChecking" : !selected ? "meetingPrepChooseSource" : "meetingPrepEmpty"));
+    // Record is off only for a reason that the page states: nothing chosen yet, the models, or the microphone.
+    const reason: Message = busy ? "meetingPrepOpening" : loading ? "meetingPrepChecking" : !selected ? "meetingPrepChooseSource"
+      : !ready ? "meetingPrepNeedModels" : mic !== "allowed" ? "meetingPrepNeedMic" : "meetingPrepEmpty";
+    setText(status, t(reason));
   }
 
   return {

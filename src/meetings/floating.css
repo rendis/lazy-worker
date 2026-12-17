@@ -202,6 +202,9 @@ button { font: inherit; color: inherit; }
 .float-text-pane[hidden], .float-panes > [hidden] { display: none; }
 .float-note-state { grid-row: 2; min-height: 16px; margin-top: 4px; color: var(--secondary); font-size: 12px; }
 .float-pane-segments { flex: none; min-width: 0; }
+/* "Transcripción | Notas" and "Ver original" share the row down to the narrowest standard window (280). */
+.float-pane-segments button { padding-inline: 10px; }
+.float-pane-segments svg { width: 16px; height: 16px; }
 .float-heading-row [hidden] { display: none; }
 .float-scroll-wrap { position: relative; display: grid; flex: 1; min-height: 0; }
 .float-scroll {
@@ -314,24 +317,40 @@ button { font: inherit; color: inherit; }
 /* A window that changes shape waits out of sight, so no column jumps to its new width. */
 .float[data-swapping] :is(.float-bar, .float-body, .float-notes, .float-strip) { transition-duration: .1s; opacity: 0; pointer-events: none; }
 
-/* --- The menu ----------------------------------------------------------------------------------------------------- */
+/* --- The menu: it floats over the panel and never changes its size (`float-menu.ts`) ------------------------------ */
 .float-menu {
-  top: 46px; right: 8px; width: 272px; padding: 8px 12px 10px; z-index: 10; border-radius: 14px; border-color: var(--float-line);
+  width: 296px; box-sizing: border-box; padding: 8px 12px 10px; border-radius: 14px; border-color: var(--float-line);
+  color: var(--text); font-size: 14px; line-height: 1.4;
   background: color-mix(in srgb, var(--panel) 97%, transparent); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .22), inset 0 0 0 1px var(--float-line), inset 0 1px 0 var(--float-glint); transform-origin: top right;
-  max-height: calc(100% - 54px); overflow: hidden auto;
 }
-.float[data-size="expanded"] .float-menu { right: 14px; }
-.float[data-size="minimal"] .float-menu { top: 48px; left: 8px; right: 8px; width: auto; }
-/* The pill grows first, then the menu shows in it. */
-.float[data-size="minimal"] .float-menu[data-open] { transition-delay: .2s, .2s, 0s, 0s, 0s, 0s; }
+.float-menu[data-above] { transform-origin: bottom right; }
+/* A browser preview: a layer of the page at the button (placed by `float-menu.ts`), never past the page's edges. */
+.float-menu[data-layer] { position: fixed; z-index: 10; max-height: calc(100vh - 16px); overflow: hidden auto; }
+/* The app: the window is the menu's size, with the system's material and shadow behind it, so the page draws no shadow.
+   It fades in once the window stands at the button, and out before the window goes. */
+.float-menu[data-window] {
+  position: absolute; inset: 0 auto auto 0; border-radius: 16px; outline: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px var(--float-line), inset 0 1px 0 var(--float-glint);
+  opacity: 0; transform: scale(.97); transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--easing);
+}
+.float-menu[data-window][data-open] { opacity: 1; transform: none; }
+/* A browser preview with `stage`: the panel at its size in a larger page, where it sits on the screen. */
+:root[data-stage] body { background: color-mix(in srgb, var(--text) 18%, #7d8a96); }
+:root[data-stage] .float { inset: 24px 24px auto auto; width: var(--stage-width); height: var(--stage-height); }
 .float-menu-row { display: grid; gap: 4px; padding-block: 4px 5px; border-bottom: 1px solid var(--float-line); }
 .float-menu-row[hidden] { display: none; }
 .float-menu-head { display: flex; align-items: center; gap: 7px; min-height: 22px; font-size: 12.5px; font-weight: 650; }
 .float-menu-head > svg { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 .float-menu-head > output { margin-inline-start: auto; color: var(--secondary); font-weight: 450; font-variant-numeric: tabular-nums; }
 .float-menu-head > .switch { margin-inline-start: auto; }
-.float-menu-hint { margin: 0 0 0 23px; color: var(--secondary); font-size: 11.5px; line-height: 1.35; }
+/* Live correction: the icon, the words and the switch on one line, and the note in the column of the words, so it always
+   starts where they do. Its cost stands out in the amber of things to watch. */
+.float-menu-switch-row { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; column-gap: 7px; row-gap: 2px; }
+.float-menu-switch-row > svg { width: 16px; height: 16px; color: var(--secondary); }
+.float-menu-label { display: flex; align-items: center; min-height: 22px; font-size: 12.5px; font-weight: 650; }
+.float-menu-hint { grid-column: 2 / -1; margin: 0; color: var(--secondary); font-size: 11.5px; line-height: 1.35; }
+.float-menu-cost { color: var(--pending-color); font-weight: 600; }
 .float-menu .segments { display: grid; width: 100%; box-sizing: border-box; }
 .float-menu .segments button { min-height: 26px; padding: 0 4px; gap: 4px; font-size: 11.5px; font-weight: 600; }
 .float-menu .segments svg { width: 13px; height: 13px; }
@@ -343,7 +362,7 @@ button { font: inherit; color: inherit; }
 .float-a[data-step="medium"] { font-size: 14px; }
 .float-a[data-step="large"] { font-size: 18px; }
 .float-menu-foot { display: flex; gap: 6px; padding-top: 8px; }
-.float-menu-foot:empty { display: none; }
+.float-menu-foot[hidden] { display: none; }
 .float-menu-button {
   flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 8px;
   background: var(--glass-strong); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color var(--motion-fast) ease;

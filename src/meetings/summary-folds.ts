@@ -132,7 +132,7 @@ export function toggleFold(view: EditorView, key: string): void {
 export function foldButton(words: FoldWords, label: string, folded: boolean, onPress: () => void): HTMLElement {
   const button = h("button", {
     type: "button", class: "summary-fold", contenteditable: "false", "aria-expanded": String(!folded),
-    "aria-label": folded ? words.open(label) : words.close(label),
+    "aria-label": folded ? words.open(label) : words.close(label), title: folded ? words.open(label) : words.close(label),
   }, icon("chevron-down"));
   // The editor would take the press as a place for the caret.
   button.addEventListener("mousedown", event => event.preventDefault());

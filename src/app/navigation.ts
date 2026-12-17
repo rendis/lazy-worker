@@ -4,7 +4,7 @@ import { clearMeetingFavorites, meetingGeneration, meetingShortcuts, meetingTask
 import { meetingTitle } from "../bridge/meeting-title";
 import type { Message } from "../i18n/messages";
 import { drawIcons, h, icon, setText } from "../ui/dom";
-import { fadeThrough, hideNow, setHidden, spotlight } from "../ui/motion";
+import { fadeThrough, hideNow, setHidden } from "../ui/motion";
 import { mountWindow } from "../ui/windows";
 import { findPlaces } from "./places";
 
@@ -14,10 +14,10 @@ type Host = {
   openView(view: string): void;
   /** Opens a view by the name of its section in the page, a tool or not. */
   openPlace(view: string): void;
-  /** What the guide says each tool can do, which the search also finds by its words. */
   /** Draws what a view only draws when it shows (the devices), so the search finds their places. */
   prepare(): Promise<void>;
-  guide(): { view: string; glyph: string; name: string; about: string; location: string }[];
+  /** The articles of Help, which the search also finds by their words. Each opens itself. */
+  guide(): { glyph: string; name: string; about: string; location: string; open(): void }[];
   meetings: {
     open(id: string, line?: number, tab?: "summary" | "notes" | "transcript"): void;
     showLibrary(): void;
@@ -178,7 +178,9 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
     for (const entry of document.querySelectorAll<HTMLButtonElement>('.sidebar [data-view]')) {
       if (entry.closest("[hidden], [inert]") || entry.disabled || (remote && entry.hasAttribute("data-local-only"))) continue;
       const key = entry.querySelector<HTMLElement>("[data-text]")?.dataset.text as Message | undefined;
-      if (!key || !normalize(t(key)).includes(term)) continue;
+      // Words that find a view by what people call it, besides its name: Awake is also "actividad" or "reposo".
+      const words = key === "awake" ? ` ${t("awakeSearchWords")}` : "";
+      if (!key || !normalize(`${t(key)}${words}`).includes(term)) continue;
       const glyph = entry.querySelector<HTMLElement>("[data-lucide]")?.dataset.lucide ?? "arrow-right";
       pages.push({ glyph, name: t(key), open: () => entry.click() });
     }
@@ -186,7 +188,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
       pages.push({ glyph: "list-checks", name: t("libTasks"), location: t("meetings"), open: openTasks });
     }
     if (term) {
-      // Everything a view has, by the words it shows, then what the guide says each tool can do.
+      // Everything a view has, by the words it shows, then the articles of Help.
       const known = new Set(pages.map(page => normalize(page.name)));
       for (const place of findPlaces(term, openPlace)) {
         if (!place.location.includes("›") && known.has(normalize(place.name))) continue;
@@ -194,14 +196,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
       }
       for (const entry of guide()) {
         if (!normalize(`${entry.name} ${entry.about}`).includes(term)) continue;
-        pages.push({ glyph: entry.glyph, name: entry.name, location: entry.location, open: () => {
-          openPlace(entry.view);
-          // The guide names what a tool can do, not a row: its view opens and its title is lit.
-          window.setTimeout(() => {
-            const title = document.querySelector<HTMLElement>(`[data-module-view="${entry.view}"] .module-heading h1`);
-            if (title) spotlight(title);
-          }, 420);
-        } });
+        pages.push({ glyph: entry.glyph, name: entry.name, location: entry.location, open: entry.open });
       }
     }
     if (remote || !query) return show(pages);

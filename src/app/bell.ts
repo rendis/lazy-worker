@@ -46,6 +46,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   document.getElementById("bell-clear")!.replaceWith(clear);
   const ask = confirmInline({
     question: h("span", { "data-text": "notificationsClearConfirm" }, messages.en.notificationsClearConfirm),
+    detail: h("span", { "data-text": "notificationsClearDetail" }, messages.en.notificationsClearDetail),
     yes: h("span", { "data-text": "notificationsClearYes" }, messages.en.notificationsClearYes), yesIcon: "list-x",
     onNo: () => showConfirm(false),
     onYes: () => {

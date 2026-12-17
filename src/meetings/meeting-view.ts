@@ -31,6 +31,8 @@ type Host = {
   headline?(words: { title: string; source: string } | null): void;
   /** Opens the table of the jobs, where the model of this device is downloaded. */
   openJobs?(from: HTMLElement): void;
+  /** The summary or the live text is set to the model of this device, which is not downloaded yet. */
+  localMissing?(): boolean;
 };
 
 const NOTES_DELAY = 1200;
@@ -363,7 +365,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
       applied: next => model.voicesEvent({ kind: "voices", meeting: id, voices: next }),
     } : null);
     drawTranscript(model.turns, {
-      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks, model.marked), onMark: markLine, proposals: model.proposals,
+      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks, model.marked), onMark: markLine, proposals: model.proposals, pending: model.peopleData.pending,
       onVoice: (turn, head) => nameVoice(turn.speaker, head),
       pictures: {
         list: model.pictures, url: picture => desktop.meetingPictureUrl(model.meeting ?? "", picture.id), caption: picture => pictureCaption(t, picture),
@@ -406,10 +408,12 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     refresh.disabled = working || model.queued || !model.meeting;
     refresh.dataset.busy = String(working || model.queued);
     progress.draw(model, working);
-    const correcting = formatWords({ working: model.working.format, code: model.formatCode }, t);
+    // The wait for the model of this device is said here, in a line of the page, and never over the text in a toast.
+    const waitingModel = host.localMissing?.() === true && !model.working.format;
+    const correcting = formatWords({ working: model.working.format, code: model.formatCode }, t) || (waitingModel ? t("liveLocalWait") : "");
     if (correcting !== "") setText(formatText, correcting);
     formatBox.set(correcting !== "");
-    setHidden(formatOpen, !host.openJobs || model.working.format || model.formatCode !== "meetingsLocalMissing");
+    setHidden(formatOpen, !host.openJobs || model.working.format || (model.formatCode !== "meetingsLocalMissing" && !waitingModel));
     formatLine.dataset.state = model.formatCode && !model.working.format ? "failed" : "working";
     setText(age, model.queued && !working ? t("liveQueued") : working ? t("liveUpdating") : model.upToDate ? t("liveUpToDate") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
     // A narrow pane cuts the words with an ellipsis; the whole text is the tip.

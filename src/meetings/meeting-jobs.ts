@@ -159,7 +159,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
       return {
         // One model needs no name: the row already says whose it is. The size it frees is part of the question.
         glyph: "trash-2", label: here.length > 1 ? fill(t("jobsDelete"), { model: model.name }) : t("meetingsModelDelete"), danger: true,
-        question: `${fill(t("jobsDeleteAsk"), { size: size(model.disk) })} ${t(consequence)}`,
+        question: t("jobsDeleteAsk"), detail: `${fill(t("jobsDeleteFrees"), { size: size(model.disk) })} ${t(consequence)}`,
         run: () => desktop.deleteMeetingModel(kind).then(() => host.refresh()),
       };
     });

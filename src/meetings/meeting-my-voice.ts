@@ -61,9 +61,10 @@ export function mountMyVoice(host: Host) {
 
   // The question sits under the row, so the row keeps its place and its words.
   const question = h("span");
+  const detail = h("span");
   const yesWord = h("span");
   const ask = confirmInline({
-    question, yes: yesWord, class: "meetings-confirm",
+    question, detail, yes: yesWord, class: "meetings-confirm",
     onYes: () => {
       confirm.set(false);
       desktop.deleteMyMeetingVoice().then(() => load()).catch((error: unknown) => host.fail(error));
@@ -97,6 +98,7 @@ export function mountMyVoice(host: Host) {
 
   const words = () => {
     setText(question, t("meetingsMyVoiceDeleteAsk"));
+    setText(detail, t("meetingsMyVoiceDeleteDetail"));
     setText(yesWord, t("meetingsMyVoiceDelete"));
     setText(noteText, t(enrolled ? "meetingsMyVoiceDone" : "meetingsMyVoiceNote"));
     setText(record.querySelector("span")!, t(enrolled ? "meetingsMyVoiceAgain" : "meetingsMyVoiceRecord"));

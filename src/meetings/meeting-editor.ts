@@ -449,6 +449,18 @@ type Agreements = { next: number; items: JSONContent[]; texts: Set<string> };
 /** A sentence as it compares with another: the same words, whatever the case, spacing or final stop. */
 const sameText = (text: string): string => text.trim().replace(/\s+/g, " ").replace(/[.;:]+$/, "").toLowerCase();
 
+/**
+ * Whether an item already shows in the box of a daily (so the section of a person leaves it out): the same words, or the same
+ * lines of the transcript (a blocker only: the other kinds say other things from the same lines). An item that has replies or an outcome stays where it is, because those are drawn under it.
+ * Defensive until the summary says it itself.
+ */
+function boxMemory(boxed: readonly { text: string; sources: number[] }[]): (item: LiveReport) => boolean {
+  const texts = new Set(boxed.map(one => sameText(one.text)));
+  const lines = new Set(boxed.filter(one => one.sources.length > 0).map(one => [...one.sources].sort((a, b) => a - b).join(",")));
+  return item => !item.contributions?.length && !item.outcome
+    && (texts.has(sameText(item.text)) || (item.kind === "blocker" && item.sources.length > 0 && lines.has([...item.sources].sort((a, b) => a - b).join(","))));
+}
+
 /** The replies to a point, and what came of it, as the blocks under its sentence. */
 function repliesOf(item: LivePoint | LiveReport, mentions: Mentions, agreements?: Agreements, by?: string | null): JSONContent[] {
   const blocks: JSONContent[] = [];
@@ -517,12 +529,20 @@ export function fromSummary(summary: LiveSummary | null, titles: Titles, names: 
       const agreements: Agreements = { next: 1, items: [], texts: new Set() };
       // The people first, so their agreements join Acuerdos in the order of the meeting; the box goes before them.
       const persons: JSONContent[] = [];
+      const inBox = boxMemory([...points.filter(point => point.kind !== "point"), ...(summary!.team ?? [])]);
       for (const person of people) {
+        // An item the box already shows (`boxed`, or the same words or lines: see `boxMemory`) leaves its text out of the person; what
+        // came of it still goes to Acuerdos, so it is built all the same.
         const own = PERSON_ROWS.map(kind => [kind, person.items.filter(item => item.kind === kind)] as const).filter(([, of]) => of.length > 0)
-          .map(([kind, of]) => row(kind, of.map(item => listItem(item, mentions, true, agreements, person.person))));
-        persons.push({ type: "personBlock", attrs: { person: person.person }, content: own });
+          .map(([kind, of]) => row(kind, of.flatMap(item => {
+            const built = listItem(item, mentions, true, agreements, person.person);
+            return item.boxed === true || inBox(item) ? [] : [built];
+          }))).filter(one => (one.content?.[0]?.content ?? []).length > 0)
+        // A person whose every item is in the box has nothing left to say there.
+        if (own.length > 0) persons.push({ type: "personBlock", attrs: { person: person.person }, content: own });
       }
-      const team = (summary!.team ?? []).map(point => listItem(point, mentions, true, agreements, null));
+      // The points of the box keep what came of them under them: listing it again in Acuerdos, just above, would say it twice.
+      const team = (summary!.team ?? []).map(point => listItem(point, mentions, true, undefined, null));
       const box: Record<Exclude<(typeof BOX_ROWS)[number], "team">, PointKind> = { decisions: "decision", blockers: "blocker", questions: "question" };
       const rows = BOX_ROWS.map(kind => [kind, kind === "team" ? team : [
         // An agreement that also came as a point of its own is listed once: as what came of its point, with its people.

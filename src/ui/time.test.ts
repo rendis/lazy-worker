@@ -11,6 +11,7 @@ import {
   formatLimit,
   formatMeetingLength,
   formatModified,
+  formatLogMoment,
   formatMoment,
   formatRecent,
   formatSession,
@@ -81,6 +82,8 @@ test("calendar helpers distinguish today, yesterday, and older dates determinist
 
   assert.ok(!formatMoment(todayEpoch, "en-GB", now).includes("/"));
   assert.ok(formatMoment(yesterdayEpoch, "en-GB", now).includes("/"));
+  assert.equal(formatLogMoment(todayEpoch, "en-GB", now), "09:15:00");
+  assert.ok(formatLogMoment(yesterdayEpoch, "en-GB", now).includes("/"));
   assert.ok(!formatClock(todayEpoch, "en-GB", now).includes("/"));
   assert.ok(formatClock(yesterdayEpoch, "en-GB", now).includes("/"));
   assert.ok(formatModified(lastYearEpoch, "en-GB", now).includes("2025"));

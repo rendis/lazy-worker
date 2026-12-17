@@ -19,6 +19,10 @@ const providerOffHints: Partial<Record<Message, Message>> = {
   providerNeedsCode: "providerOnlyCode", providerNoClaudeCode: "routeNoClaude", providerNoCodex: "routeNoCodex",
   openNeedsKey: "routeNoKey",
 };
+/** The short word for why a provider cannot answer an app. A desktop app that needs a provider's command-line tool names its own: Claude Code or Codex Code. */
+function reasonHint(app: ProxyApp, reason: Message): Message {
+  return reason === "providerNeedsCode" ? (app.id.startsWith("codex") ? "providerOnlyCodexCode" : "providerOnlyCode") : providerOffHints[reason] ?? reason;
+}
 const deviceIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
 
 function withClass(node: HTMLElement, name: string): HTMLElement {
@@ -305,11 +309,11 @@ export function createRouteList(ctx: ProxyContext, app: ProxyApp) {
         row.update({
           title: server.name,
           hint: online === false ? t("routeOfflineShort") : !control ? t("routeNeedsControlShort")
-            : reason ? t(providerOffHints[reason] ?? reason) : powered ? "" : offHint,
+            : reason ? t(reasonHint(current, reason)) : powered ? "" : offHint,
           checked,
           disabled: off || !usable || !powered,
           tip: off ? undefined : online === false ? t("deviceOfflineTip") : !control ? needsControl
-            : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason) : powered ? undefined : offThere("providerOffOn"),
+            : reason ? t(reasonHint(current, reason)) : powered ? undefined : offThere("providerOffOn"),
           warning: checked && (!usable || !powered),
           note: s.remoteNotes.get(pending),
         });
@@ -461,10 +465,10 @@ export function createRouteList(ctx: ProxyContext, app: ProxyApp) {
         const via = item.device === undefined ? "" : t("routeViaHub").replace("{device}", () => item.device!).replace("{hub}", () => hub.name);
         entry.rows.get(keyOf(item))!.row.update({
           title: item.title,
-          hint: reason ? t(providerOffHints[reason] ?? reason) : !on ? offHub("routeOffThere") : via,
+          hint: reason ? t(reasonHint(current, reason)) : !on ? offHub("routeOffThere") : via,
           checked,
           disabled: off || !usable,
-          tip: off ? undefined : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason)
+          tip: off ? undefined : reason ? t(reasonHint(current, reason))
             : !on ? offHub("providerOffOn") : undefined,
           warning: checked && !usable,
         });
@@ -544,10 +548,10 @@ export function createRouteList(ctx: ProxyContext, app: ProxyApp) {
           // A server that is off is used by nobody. Its power button shows until it is on.
           row.update({
             title: entry.name,
-            hint: why ? t(providerOffHints[why] ?? why) : entry.on ? "" : t("routeOffTurnOn"),
+            hint: why ? t(reasonHint(current, why)) : entry.on ? "" : t("routeOffTurnOn"),
             checked,
             disabled: off || why !== undefined || !entry.on,
-            tip: off ? undefined : why ? t(why === "providerNeedsCode" ? "providerOnlyCode" : why)
+            tip: off ? undefined : why ? t(reasonHint(current, why))
               : entry.on ? undefined : t("providerOff"),
             warning: checked && (why !== undefined || !entry.on),
           });

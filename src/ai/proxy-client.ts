@@ -9,7 +9,7 @@ import { only, setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
 import { actionButton, confirmInline, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, textField, textLink, tip } from "../ui/ui";
 import { card, enter, glide, leave, places } from "../ui/cards";
-import { collapse, disclosure, h, icon, setCollapse } from "../ui/dom";
+import { collapse, disclosure, h, icon, setCollapse, setText } from "../ui/dom";
 import type { ProxyContext } from "./proxy-context";
 import { appIcon, element, routeFromKey, routeKey } from "./proxy-model";
 import { connectionSummary, groupApps, providerKey, providerName, summaryState, wayOf, type ProviderGroup } from "./proxy-groups";
@@ -293,9 +293,10 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   const wayWords = t(way === "app" ? "wayApp" : way === "code" ? "wayCode" : "clientKindTerminal");
   // A collapsed card opens each way from a pill: its icon says what a press does, and a terminal tool copies its line beside it.
   // The four icons share one place and cross-fade by `data-shape` (play, check, install, reopen); a green dot grows in when it is open.
+  const pillWord = h("span", {}, wayWords);
   const pillButton = h("button", { type: "button", class: "proxy-pill", "data-action": "open", "data-app": app.id },
     h("span", { class: "proxy-pill-glyph" }, icon("play"), icon("circle-check"), icon("book-open"), icon("rotate-ccw")),
-    h("i", { class: "proxy-pill-dot", "aria-hidden": "true" }), h("span", {}, wayWords));
+    h("i", { class: "proxy-pill-dot", "aria-hidden": "true" }), pillWord);
   // An open app disables its pill with `aria-disabled`, so its tip still shows on hover.
   const pillTip = tip({ class: "proxy-pill-tip" }, pillButton);
   const pillCopy = lineCopy();
@@ -377,6 +378,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       // The pill: install when missing, the row's own question after a lost port, else open (a running app only says so).
       const lost = lostOf(ctx, current)?.reopen === true;
       const running = !missing && !lost && blocked(ctx, current) === undefined && runningApp(ctx, current);
+      setText(pillWord, missing ? t("installHow") : wayWords);
       pillButton.dataset.action = missing ? "install" : lost ? "expand" : "open";
       pill.toggleAttribute("data-on", running);
       pill.toggleAttribute("data-missing", missing);

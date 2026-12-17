@@ -2,8 +2,9 @@ import { type RemoteDevice, type RemoteTool, type SavedAction, desktop } from ".
 import { type FileShare } from "../bridge/files";
 import { tools } from "../app/modules";
 import { h, icon, fill, setAttribute } from "../ui/dom";
-import { only, fadeText } from "../ui/motion";
-import { copyButton, whileOpening } from "../ui/ui";
+import { only, fadeText, setHidden } from "../ui/motion";
+import { mountPopover } from "../ui/menus";
+import { copyButton, emptyState, whileOpening } from "../ui/ui";
 import { isLinkError, isRefusal } from "../bridge/remote";
 import { formatClock } from "../ui/time";
 import type { DevicesContext } from "./device-context";
@@ -15,7 +16,7 @@ export type RemoteApi = {
 };
 
 export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
-  const { list, host, toolRow, appRow, smoothRow, autoCloseRow, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
+  const { list, host, bindTip, toolRow, appRow, smoothRow, autoCloseRow, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
 
 
   function remoteBody(device: RemoteDevice, quickMail: HTMLElement) {
@@ -33,7 +34,17 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const toolsBody = tabBody(toolRows);
     const smooth = smoothRow();
     const autoClose = autoCloseRow();
-    const appsBody = tabBody(smooth.root, autoClose.root, appHost);
+    // Both settings are this device's own and apply to the applications of every device, so they sit behind one gear
+    // at the end of the search line instead of above the list.
+    const gear = iconButton(t("appSettings"), "sliders-horizontal");
+    bindTip(gear, "appSettings");
+    const settingsPanel = h("div", { class: "app-settings-panel", role: "dialog", id: `app-settings-${device.id}` },
+      h("p", { class: "setting-note app-settings-all" }, t("appSettingsAll")), smooth.root, autoClose.root);
+    const gearBox = h("div", { class: "app-settings-box" }, gear.root, settingsPanel);
+    setAttribute(gear.button, "aria-controls", settingsPanel.id);
+    const settings = mountPopover(gear.button, settingsPanel);
+
+    const appsBody = tabBody(appHost);
     const actionsBody = tabBody(actionHost);
 
     const shellNote = h("span", { class: "setting-note" });
@@ -81,13 +92,18 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const share = shareTab(device);
     const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
       { id: "tools", title: "tools", icon: "layout-grid", panel: toolsPanel },
-      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody, h("div", { class: "tab-head" }, appSearch.root)) },
+      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody, h("div", { class: "tab-head" }, appSearch.root, gearBox)) },
       { id: "actions", title: "sectionActions", icon: "square-terminal", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
       { id: "connect", title: "tabConnect", icon: "plug-zap", panel: tabColumn(connectBody) },
       { id: "share", title: "tabShare", icon: "share-2", panel: share.panel },
     ], true, () => {});
 
-    const offline = h("p", { class: "setting-note device-offline" }, t("deviceOfflineNote"));
+    // An offline device says so and offers the check here, not only in the menu.
+    const check = ctx.labelButton(t("deviceCheckNow"), "refresh-cw");
+    check.button.addEventListener("click", () => {
+      void whileOpening([{ ...check, opening: t("deviceChecking") }], () => ctx.checkReach(latest.id));
+    });
+    const offline = emptyState({ icon: "plug-zap", title: t("deviceOffline"), text: t("deviceOfflineNote"), action: check.root, class: "device-offline" });
     const root = h("div", { class: "device-body", "data-remote": "" }, tabs.root, offline);
 
     return {
@@ -102,12 +118,15 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
           ? (isLinkError(found.error) ? t("remoteLost") : fill(t(found.error as "localOnly"), { name: current.name }))
           : "";
         toolsBody.say(toolsError || (known.length === 0 ? t("toolsNone") : ""), toolsError !== "");
-        tabs.summary("tools", toolsError ? "" : fill(t("tabToolsSummary"), { on: known.filter(tool => tool.running).length, total: known.length }));
+        const toolsOn = known.filter(tool => tool.running).length;
+        tabs.summary("tools", toolsError ? "" : fill(t("tabToolsSummary"), { on: toolsOn, total: known.length }), false,
+          toolsError ? "" : fill(t("tabToolsTip"), { on: toolsOn, total: known.length }));
 
         latest = current;
         const shareState = share.update(current);
         // The tab shows a dot while the connections wait ready there, and three dots while they open.
-        tabs.summary("share", shareState.ready ? t("hubShareReady") : shareState.shared && current.online === true ? "…" : "", shareState.ready);
+        const shareOpening = !shareState.ready && shareState.shared && current.online === true;
+        tabs.summary("share", shareState.ready ? t("hubShareReady") : shareOpening ? "…" : "", shareState.ready, shareState.ready ? t("tabShareReadyTip") : shareOpening ? t("tabSharePendingTip") : "");
         const state = appsOf(current.id);
         const listed = state.apps ?? [];
         const denied = state.permitted === false;
@@ -127,10 +146,13 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         appsBody.say(message);
         // The lines only show for a device that lets this one use its applications, and while its list shows.
         const showMirrorSettings = use && !denied && state.apps !== undefined;
+        setHidden(gearBox, !showMirrorSettings);
+        if (!showMirrorSettings) settings.close();
         smooth.update({ shown: showMirrorSettings, name: current.name, remote: state.smooth });
         autoClose.update({ shown: showMirrorSettings });
         // Off says so inside the tab, so the tab name keeps its room.
-        tabs.summary("apps", !denied && state.apps ? String(listed.filter(app => app.open).length) : "");
+        const appsOpen = listed.filter(app => app.open).length;
+        tabs.summary("apps", !denied && state.apps ? String(appsOpen) : "", false, !denied && state.apps ? fill(t("tabAppsTip"), { n: appsOpen }) : "");
 
         const actionState = actionsOf(current.id);
         const actionsDenied = actionState.permitted === false;
@@ -147,13 +169,14 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
           actionsMessage = listedActions.length === 0 ? t("remoteActionsNone") : matching.length === 0 ? t("actionsNoMatch") : "";
         }
         actionsBody.say(actionsMessage);
-        tabs.summary("actions", actionsDenied || !actionState.actions ? "" : String(listedActions.length));
+        tabs.summary("actions", actionsDenied || !actionState.actions ? "" : String(listedActions.length), false,
+          actionsDenied || !actionState.actions ? "" : fill(t("tabActionsTip"), { n: listedActions.length }));
 
         const until = !on ? t("off") : grant.until === "untilOff" ? t("deviceShellOnUntilOff")
           : fill(t("deviceShellOn"), { time: formatClock(grant.until, host.language()) });
         const { sharing, screenText, screenReady, filesText, filesReady } = connectState(current);
         // The tab shows a dot while a way in is on, and nothing while all are off.
-        tabs.summary("connect", on || sharing ? t("tabOn") : "", on || sharing !== undefined);
+        tabs.summary("connect", on || sharing ? t("tabOn") : "", on || sharing !== undefined, on || sharing ? t("somethingOn") : "");
         fadeText(shellNote, on ? until : t("connectOff"));
         terminal.disable(on ? undefined : t("connectOff"), t("openTerminalTip"));
         copy.disable(on ? undefined : t("connectOff"), t("copyShellCommand"));

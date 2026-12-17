@@ -145,7 +145,7 @@ export class LiveModel {
   get peopleData(): PeopleData {
     const tentative = new Set<string>();
     for (const segment of this.segments.values()) if (segment.tentative && segment.speaker && segment.speaker !== "you") tentative.add(segment.speaker);
-    return { names: this.names, proposals: this.proposals, merged: this.voices.merged, tentative };
+    return { names: this.names, proposals: this.proposals, merged: this.voices.merged, tentative, pending: new Set(this.voices.known.filter(id => id in this.voices.names)) };
   }
   /** The state of the transcription (`loading`, `behind`, ...) that the view says in words. */
   transcription: TranscriptState | null = null;
@@ -513,6 +513,8 @@ export type TranscriptOptions = {
   last?: number;
   /** The names that wait for a yes: the voice shows with a dashed outline and a mark. */
   proposals?: ReadonlyMap<string, LiveProposal>;
+  /** The voices that a known voice of an earlier meeting named: their name shows as one that waits for a yes. */
+  pending?: ReadonlySet<string>;
   /** A voice was pressed. Without it the names are not buttons (the floating window, a window that only reads). */
   onVoice?: (turn: Turn, head: HTMLElement) => void;
   /** Yes or no to a name that waits: the head of a suggested voice shows the two answers beside it (the floating window, whose names are not buttons). */
@@ -790,6 +792,7 @@ export function transcriptDrawer(container: HTMLElement) {
           image.alt = options.translate("pictureAlt");
           const button = element.querySelector("button")!;
           button.setAttribute("aria-label", options.translate("pictureOpen"));
+          button.title = options.translate("pictureOpen");
           (button as HTMLButtonElement).onclick = () => shown.open(picture);
           element.dataset.picture = String(picture.id);
           element.style.setProperty("--picture-ratio", picture.width > 0 && picture.height > 0 ? `${picture.width} / ${picture.height}` : "16 / 9");
@@ -800,7 +803,8 @@ export function transcriptDrawer(container: HTMLElement) {
         element.style.setProperty("--speaker", speakerColor(turn.speaker));
         const name = element.querySelector<HTMLElement>(".turn-name")!;
         const proposed = pendingName(turn.speaker, options.names, options.proposals);
-        const state = turn.speaker === null ? null : chipState({ voice: turn.speaker, named: options.names.has(turn.speaker), proposed: proposed !== undefined, tentative: turn.segments.some(segment => segment.tentative) });
+        const waiting = turn.speaker !== null && (options.pending?.has(turn.speaker) ?? false) && options.names.has(turn.speaker);
+        const state = turn.speaker === null ? null : chipState({ voice: turn.speaker, named: options.names.has(turn.speaker) && !waiting, proposed: proposed !== undefined || waiting, tentative: turn.segments.some(segment => segment.tentative) });
         const label = proposed ?? (state === "progress" && options.identifying ? options.identifying : speakerName(turn.speaker, options.translate, options.names));
         if (name.textContent !== label) name.textContent = label;
         const pendingMark = element.querySelector<HTMLElement>(".turn-pending")!;
@@ -813,7 +817,7 @@ export function transcriptDrawer(container: HTMLElement) {
         const stamp = element.querySelector<HTMLElement>(".turn-time")!;
         if (stamp.textContent !== time) stamp.textContent = time;
         head.toggleAttribute("data-unnamed", unnamed(turn.speaker, options.names) && proposed === undefined);
-        head.toggleAttribute("data-proposed", proposed !== undefined);
+        head.toggleAttribute("data-proposed", proposed !== undefined || waiting);
         // The same three states as the chips of the summary: confirmed, suggested, and a voice that is still being identified.
         if (state === null) head.removeAttribute("data-state");
         else head.dataset.state = state;

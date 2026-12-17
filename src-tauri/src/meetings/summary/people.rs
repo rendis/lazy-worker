@@ -26,6 +26,10 @@ const WORD_NAMES: &[&str] = &[
     "frank", "miles", "dawn", "summer", "ray", "drew", "chase", "art", "sky", "ivy", "iris", "holly", "max", "luz", "paz", "rosa",
     "pilar", "cruz", "dolores", "amparo", "soledad", "consuelo", "rocío", "mercedes", "socorro", "victoria", "sol", "flor",
 ];
+/// The shortest name that a misheard spelling is matched to (`Roster::misheard_at`): a shorter one is too close to common words.
+const MISHEARD_MIN: usize = 4;
+/// Consonants that speech recognition swaps for each other in a name (Spanish b/v sound alike).
+const CONFUSED: &[(char, char)] = &[('b', 'p'), ('b', 'v'), ('d', 't'), ('g', 'k'), ('c', 'k'), ('v', 'f'), ('s', 'z')];
 /// What a model may write for the owner of the device.
 const YOU: &[&str] = &["You", "Tú"];
 /// The owner of a task as a whole word: these mean the owner of the device.
@@ -223,6 +227,34 @@ impl Roster {
         out
     }
 
+    /// A capitalized word in the middle of a sentence that is a speech-recognition variant of the one-word name of exactly one
+    /// person of the meeting: the same letters but one, and that one swaps a consonant for the one it is confused with
+    /// ("Bili" for "Pili"). The name must be a person of this meeting, at least four letters and no common word, and the word
+    /// no name of the meeting itself; with two candidates it stays text. Nothing else is rewritten.
+    fn misheard_at(&self, chars: &[char], at: usize, named: &[(Vec<char>, String)]) -> Option<(usize, String)> {
+        let first = chars[at];
+        if !first.is_uppercase() {
+            return None;
+        }
+        let length = chars[at..].iter().take_while(|c| c.is_alphabetic()).count();
+        let word = &chars[at..at + length];
+        if length < MISHEARD_MIN || chars.get(at + length).is_some_and(|c| c.is_alphanumeric()) {
+            return None;
+        }
+        let lowered: Vec<char> = word.iter().map(|c| lower(*c)).collect();
+        let names = |pattern: &Vec<char>| pattern.iter().map(|c| lower(*c)).collect::<Vec<char>>();
+        if named.iter().any(|(pattern, _)| names(pattern) == lowered) {
+            return None;
+        }
+        let mut found = named.iter().filter(|(pattern, _)| {
+            let name = names(pattern);
+            let one_word = !pattern.contains(&' ') && name.len() == length && !WORD_NAMES.contains(&name.iter().collect::<String>().as_str());
+            one_word && name.iter().zip(&lowered).filter(|(a, b)| a != b).count() == 1 && name.iter().zip(&lowered).all(|(a, b)| a == b || CONFUSED.iter().any(|(x, y)| (a, b) == (x, y) || (a, b) == (y, x)))
+        });
+        let (_, token) = found.next()?;
+        found.next().is_none().then(|| (length, token.clone()))
+    }
+
     /// The longest label that starts at `at`, as its length and its token.
     fn match_at(&self, chars: &[char], at: usize, named: &[(Vec<char>, String)]) -> Option<(usize, String)> {
         let ends_word = |length: usize| chars.get(at + length).is_none_or(|c| !c.is_alphanumeric());
@@ -241,6 +273,11 @@ impl Roster {
             }
             if same_label(chars, at, pattern) && ends_word(pattern.len()) {
                 offer(pattern.len(), token.clone());
+            }
+        }
+        if !opening {
+            if let Some((length, token)) = self.misheard_at(chars, at, named) {
+                offer(length, token);
             }
         }
         for word in GENERIC {

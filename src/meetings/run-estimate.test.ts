@@ -16,6 +16,12 @@ test("a plan counts one use for each ticked step, times what the model costs", (
   assert.deepEqual(runSpend("plan", undefined, 40_000, { summary: true, classify: false }), { kind: "uses", uses: 1 });
 });
 
+test("a plan never says dollars, even when its model also lists token prices", () => {
+  const priced = { id: "m", name: "M", efforts: [], cost: { multiplier: 1, input: 2, output: 10 } };
+  assert.deepEqual(runSpend("plan", priced, 40_000, all), { kind: "uses", uses: 2 });
+  assert.deepEqual(runSpend("plan", { ...priced, cost: { multiplier: null, input: 2, output: 10 } }, 40_000, all), { kind: "uses", uses: 2 });
+});
+
 test("a key with prices says dollars, from only the ticked steps", () => {
   const model = { id: "m", name: "M", efforts: [], cost: { multiplier: null, input: 2, output: 10 } };
   const summary = runSpend("provider", model, 40_000, { summary: true, classify: false });

@@ -844,6 +844,75 @@ fn the_people_of_a_topic_the_updates_by_person_and_the_absent_come_from_the_line
 }
 
 #[test]
+fn a_task_for_the_person_just_addressed_is_theirs_when_it_cites_their_adjacent_line() {
+    let lines = [segment(1, "v1", "ya mandé el correo al proveedor"), segment(2, "v2", "insístele de nuevo con la consulta"), segment(3, "v2", "y avísame")];
+    let roster = Roster::of(&Voices { names: [("v1".to_owned(), "Rita".to_owned()), ("v2".to_owned(), "Omar".to_owned())].into(), ..Voices::default() }, None, &lines);
+    let known = lines.iter().map(|line| line.id).collect();
+    let output = r#"{"tasks":[
+        {"text":"Insistir en la consulta", "owner":"Rita", "due":null, "sources":[1, 2]},
+        {"text":"Insistir otra vez", "owner":"Rita", "due":null, "sources":[2]}
+    ]}"#;
+    let mut summary = prompt::parse(output, &known, false, 0).unwrap();
+    summary.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    let owners: Vec<_> = summary.tasks.iter().map(|task| task.owner.as_deref()).collect();
+    assert_eq!(owners, [Some("Rita"), None], "the addressee owns it with their own line cited; without it nothing supports the owner");
+}
+
+#[test]
+fn a_misheard_spelling_of_a_person_becomes_their_name_only_when_it_is_a_clear_variant() {
+    let lines = [segment(1, "v1", "hola"), segment(2, "v2", "hola"), segment(3, "v3", "hola")];
+    let names = [("v1", "Pili"), ("v2", "Mark"), ("v3", "Ana Gómez")].map(|(voice, name)| (voice.to_owned(), name.to_owned()));
+    let roster = Roster::of(&Voices { names: names.into(), ..Voices::default() }, None, &lines);
+    // A consonant the recognizer confuses, capitalized, in the middle of a sentence.
+    assert_eq!(roster.tokenize("Mandó el correo con Bili y Pili."), "Mandó el correo con @{v1} y @{v1}.");
+    assert_eq!(roster.resolve(&roster.tokenize("Habló con Bili."), Language::Es), "Habló con Pili.");
+    // Not rewritten: lowercase, a sentence start, another vowel, another length, a common-word name's variant, a name of the meeting.
+    assert_eq!(roster.tokenize("Habló con bili."), "Habló con bili.");
+    assert_eq!(roster.tokenize("Bili habló con Pala y Pilis y Mari y Ana."), "Bili habló con Pala y Pilis y Mari y Ana.".replace("Ana", "@{v3}").replace("y @{v3}", "y Ana"));
+    assert_eq!(roster.tokenize("Habló con Park."), "Habló con Park.", "Mark is a common word: its variants stay text");
+}
+
+#[test]
+fn a_blocker_that_the_box_lists_is_marked_on_the_persons_item_and_other_items_stay() {
+    let lines = [segment(1, "v1", "el pos no llega a la api"), segment(2, "v1", "hoy sigo con los logs"), segment(3, "v2", "yo espero el correo")];
+    let roster = Roster::of(&Voices { names: [("v1".to_owned(), "Rita".to_owned()), ("v2".to_owned(), "Omar".to_owned())].into(), ..Voices::default() }, None, &lines);
+    let known = lines.iter().map(|line| line.id).collect();
+    let output = r#"{"overview":"x","topics":[{"title":"t","points":[
+        {"text":"El POS no llega a la API","kind":"blocker","sources":[1]},
+        {"text":"Seguir con los logs","kind":"point","sources":[2]}]}],
+      "team":[{"text":"Falta el correo","kind":"blocker","sources":[3]}],
+      "people":[
+        {"speaker":"Rita","items":[{"kind":"blocker","text":"El POS no llega a la API.","sources":[1]},{"kind":"next","text":"Sigue con los logs.","sources":[2]},{"kind":"blocker","text":"Otra cosa suya","sources":[2]}]},
+        {"speaker":"Omar","items":[{"kind":"blocker","text":"Falta el correo","sources":[3]},{"kind":"waiting","text":"El correo","sources":[3]}]}]}"#;
+    let mut summary = prompt::parse(output, &known, false, 0).unwrap();
+    summary.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    let boxed: Vec<Vec<bool>> = summary.by_person.iter().map(|person| person.items.iter().map(|item| item.boxed).collect()).collect();
+    // A blocker is boxed by a shared line or the same words; a next item that shares a line with a point stays; a blocker that
+    // shares only the line of a point of another kind (line 2 is a "point", not a blocker) stays.
+    assert_eq!(boxed, [vec![true, false, false], vec![true, false]]);
+    let stored = summary.to_value();
+    assert_eq!(stored["byPerson"][0]["items"][0]["boxed"], true);
+    assert!(stored["byPerson"][0]["items"][1].get("boxed").is_none(), "an item that is not boxed writes nothing: beta 48 and 49 read the same record");
+    // A record of before has no field and reads as not boxed.
+    let old: prompt::ReportItem = serde_json::from_value(json!({"kind": "done", "text": "x", "sources": [1]})).unwrap();
+    assert!(!old.boxed);
+    let mut again = summary.clone();
+    again.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    assert_eq!(again, summary);
+}
+
+#[test]
+fn the_prompt_asks_for_the_agreements_and_accounts_of_every_speaker_and_short_blockers() {
+    let lines = ["[1] You: hola".to_owned()];
+    for daily in [true, false] {
+        let system = prompt::summary(&prompt::Style { language: SummaryLanguage::Es, instructions: None, daily }, &lines, &[]).system;
+        for rule in ["Agreements and commitments count wherever they are said", "no moderator", "at most twelve words", "never \"done\" or \"next\"", "same spelling", "is addressed to that person", "reports in their own update"] {
+            assert!(system.contains(rule), "{rule}");
+        }
+    }
+}
+
+#[test]
 fn a_daily_asks_for_every_persons_updates_and_any_other_meeting_only_for_a_round_of_updates() {
     let lines = ["[1] You: hola".to_owned()];
     let daily = prompt::summary(&prompt::Style { language: SummaryLanguage::Es, instructions: None, daily: true }, &lines, &[]);

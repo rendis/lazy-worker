@@ -1,13 +1,13 @@
 import { desktop } from "../bridge/desktop";
 import type { FilesMode, FilesScope, PrivacyCheck, PrivacyTouch } from "../bridge/files";
+import type { FilesConfig } from "./device-sensitive";
 import type { Language, Message } from "../i18n/messages";
 import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
 import { fadeText, only } from "../ui/motion";
-import { formatClock, isToday } from "../ui/time";
 import { mountWindow } from "../ui/windows";
-import { actionButton, iconButton, infoTip, notice, segments, settingRow, textField } from "../ui/ui";
+import { actionButton, iconButton, infoTip, notice, segments } from "../ui/ui";
 
-// The window that asks which files another device may use on this one, and for how long.
+// The window that asks which files another device may use on this one. How long comes from the Files row that opened it.
 // Only the person at this device sees it. The device name comes from the other device, and the folder names from the
 // system, so they are only ever set as text.
 
@@ -23,24 +23,10 @@ type Host = {
   home(): string | null;
 };
 
-type Choice = "hour" | "two" | "custom" | "off";
-
-/** The shortest and the longest time that can be granted, in minutes. The app checks them again. */
-const MIN_MINUTES = 1;
-const MAX_MINUTES = 24 * 60;
 /** The most folders that can be shared. The app checks it again. */
 const MAX_FOLDERS = 16;
 /** The folder that is offered first. The app creates it when it is chosen and does not exist yet. */
 const SUGGESTED = "~/Lazy Worker";
-/** How often the time that the sharing ends at is worked out again while the window is open. */
-const clockTick = 15000;
-const presets: Record<"hour" | "two", number> = { hour: 60, two: 120 };
-const choices: { id: Choice; label: Message; icon: string }[] = [
-  { id: "hour", label: "shellOneHour", icon: "timer" },
-  { id: "two", label: "shellTwoHours", icon: "hourglass" },
-  { id: "custom", label: "shellCustom", icon: "pencil" },
-  { id: "off", label: "shellUntilOff", icon: "infinity" },
-];
 const scopes: { id: FilesScope; label: Message; icon: string }[] = [
   { id: "folders", label: "filesScopeFolders", icon: "folder" },
   { id: "home", label: "filesScopeHome", icon: "house" },
@@ -106,14 +92,17 @@ export function mountFilesGrantWindow(host: Host) {
   const body = document.getElementById("files-grant-body") as HTMLFormElement;
   const close = document.getElementById("files-grant-close") as HTMLButtonElement;
 
-  let device: { id: string; name: string } | undefined;
+  let device: { id?: string; name: string } | undefined;
   let scope: FilesScope = "folders";
   let mode: FilesMode = "read";
-  let duration: Choice = "hour";
+  /** How long the grant lasts, in minutes, or `null` for no limit. The Files row chose it. */
+  let minutes: number | null = 60;
+  /** Where the choice goes: a grant now, or back to the pairing window, which grants it once the device has paired. */
+  let deliver: ((config: FilesConfig) => void) | undefined;
+  let chooseOnly = false;
   let folders: string[] = [SUGGESTED];
   let saving = false;
   let picking = false;
-  let ticker: number | undefined;
   /** `form` asks, `wait` is macOS asking its questions, and `result` says which places can be read. */
   let step: "form" | "wait" | "result" = "form";
   let checks: PrivacyCheck[] = [];
@@ -163,31 +152,10 @@ export function mountFilesGrantWindow(host: Host) {
   const allows = h("p", { class: "shell-warning files-allows" });
   const allowsBox = collapse(allows);
 
-  // Duration, as the window of the shell asks it.
-  const durationChoice = choice(choices, "shellDuration", id => {
-    duration = id;
-    if (id !== "custom") fields(id === "off" ? undefined : presets[id]);
-    render();
-    if (id === "custom") hoursField.focus();
-  });
-  const durationRow = h("div", { class: "shell-duration-row" },
-    h("span", { class: "setting-label" }, icon("timer"), bind(h("span"), "shellDuration")), durationChoice.group);
-  const digits = (text: string, length: number): string => text.replace(/\D/g, "").slice(0, length);
-  const hoursField = textField({ class: "shell-field", attributes: { inputmode: "numeric", maxlength: "2" } }) as HTMLInputElement;
-  const minutesField = textField({ class: "shell-field", attributes: { inputmode: "numeric", maxlength: "2" } }) as HTMLInputElement;
-  bind(hoursField, "shellHoursLabel", "aria-label");
-  bind(minutesField, "shellMinutesLabel", "aria-label");
-  const endNote = h("span", { class: "setting-note shell-end" });
-  const timeRow = settingRow({
-    icon: "clock", class: "shell-time-row", label: bind(h("span"), "shellTime"), note: endNote,
-    control: h("div", { class: "device-end shell-time-fields" },
-      hoursField, bind(h("span", { class: "shell-unit" }), "shellHoursUnit"),
-      minutesField, bind(h("span", { class: "shell-unit" }), "shellMinutesUnit")),
-  });
   const logNote = bind(h("p", { class: "setting-note shell-log-note" }), "filesLogNote");
   const ahead = bind(h("p", { class: "setting-note shell-log-note" }), "filesPrivacyAhead");
   const allow = actionButton({ type: "submit", tone: "primary", icon: "folder-key", label: bind(h("span"), "filesAllow") });
-  const formStep = h("div", { class: "files-step" }, scopeRow, foldersBox.root, homeBox.root, wideBox.root, modeRow, allowsBox.root, durationRow, timeRow, logNote, ahead,
+  const formStep = h("div", { class: "files-step" }, scopeRow, foldersBox.root, homeBox.root, wideBox.root, modeRow, allowsBox.root, logNote, ahead,
     h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), allow));
 
   // After the grant is saved, macOS asks about the protected folders. The person is at this device, so the questions come now.
@@ -202,21 +170,6 @@ export function mountFilesGrantWindow(host: Host) {
   const privacyStep = h("div", { class: "files-step", hidden: true }, progressBox.root, privacyList, privacySummary, fdaBox.root,
     h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), done));
   body.append(formStep, privacyStep);
-
-  /** Puts a number of minutes in the two fields, or empties them. */
-  function fields(minutes: number | undefined): void {
-    hoursField.value = minutes === undefined ? "" : String(Math.floor(minutes / 60));
-    minutesField.value = minutes === undefined ? "" : String(minutes % 60);
-  }
-
-  /** The minutes that the fields say, `null` for no end, and `undefined` for a time that cannot be granted. */
-  function chosen(): number | null | undefined {
-    if (duration === "off") return null;
-    if (hoursField.value === "" && minutesField.value === "") return undefined;
-    const total = Number(hoursField.value || "0") * 60 + Number(minutesField.value || "0");
-    return Number.isInteger(total) && total >= MIN_MINUTES && total <= MAX_MINUTES && Number(minutesField.value || "0") < 60
-      ? total : undefined;
-  }
 
   function renderFolders(): void {
     const rows = folders.map(folder => {
@@ -244,7 +197,6 @@ export function mountFilesGrantWindow(host: Host) {
     if (!device) return;
     scopeChoice.select(scope);
     modeChoice.select(mode);
-    durationChoice.select(duration);
     foldersBox.set(scope === "folders");
     wideBox.set(scope !== "folders");
     renderFolders();
@@ -267,17 +219,7 @@ export function mountFilesGrantWindow(host: Host) {
     homeBox.set(scope === "home" && home !== null);
     allowsBox.set(scope === "folders");
     fadeText(allows, fill(t(mode === "readWrite" ? "filesNoteFoldersWrite" : "filesNoteFoldersRead"), { name: device.name }));
-    const custom = duration === "custom";
-    for (const field of [hoursField, minutesField]) if (field.disabled !== !custom) field.disabled = !custom;
-    const minutes = chosen();
-    if (minutes === null) setText(endNote, t("shellEndsNever"));
-    else if (minutes === undefined) setText(endNote, t("shellTimeInvalid"));
-    else {
-      const end = Math.floor(Date.now() / 1000) + minutes * 60;
-      setText(endNote, fill(t(isToday(end) ? "shellEndsToday" : "shellEndsLater"), { time: formatClock(end, host.language()) }));
-    }
-    endNote.toggleAttribute("data-warning", minutes === undefined);
-    const ready = minutes !== undefined && !saving && !out;
+    const ready = !saving && !out;
     if (allow.disabled !== !ready) allow.disabled = !ready;
     setText(title, step === "form" ? fill(t("filesGrantTitle"), { name: device.name }) : t("filesPrivacyTitle"));
     renderPrivacy();
@@ -310,32 +252,46 @@ export function mountFilesGrantWindow(host: Host) {
   }
 
   const dialog = mountWindow(shell, close, { onClose: () => {
-    window.clearInterval(ticker);
-    ticker = undefined;
+    const chose = deliver;
+    deliver = undefined;
+    if (chose && !finished) onCancel?.();
+    onCancel = undefined;
     device = undefined;
     saving = false;
     session += 1;
   } });
 
-  function open(next: { id: string; name: string }, from: HTMLElement): void {
+  /** Set once the person shared, so closing the window after it is no cancel. */
+  let finished = false;
+  let onCancel: (() => void) | undefined;
+
+  /**
+   * Opens the window for `next`, starting from `initial` or the safe choice. With `next.id` the window grants for
+   * `options.minutes` and then calls `onDone`; without it (a device that is still pairing) it only hands the choice to
+   * `onDone`. `onCancel` runs when it closes without a choice.
+   */
+  function open(next: { id?: string; name: string }, from: HTMLElement, options: {
+    minutes: number | null; initial?: FilesConfig; onDone: (config: FilesConfig) => void; onCancel?: () => void;
+  }): void {
     device = next;
     saving = false;
+    finished = false;
     session += 1;
     step = "form";
     checks = [];
-    scope = "folders";
-    mode = "read";
-    duration = "hour";
-    folders = [SUGGESTED];
-    fields(presets.hour);
+    scope = options.initial?.scope ?? "folders";
+    mode = options.initial?.mode ?? "read";
+    folders = options.initial?.scope === "folders" ? [...options.initial.folders] : [SUGGESTED];
+    minutes = options.minutes;
+    deliver = options.onDone;
+    onCancel = options.onCancel;
+    chooseOnly = next.id === undefined;
     delete list.dataset.signature;
     delete privacyList.dataset.signature;
     render();
     // The window always opens at its top, whatever the last one showed.
     body.scrollTop = 0;
     dialog.open(from);
-    window.clearInterval(ticker);
-    ticker = window.setInterval(render, clockTick);
     host.refreshIcons();
     allow.focus({ preventScroll: true });
   }
@@ -351,23 +307,21 @@ export function mountFilesGrantWindow(host: Host) {
       render();
     });
   });
-  for (const [field, length] of [[hoursField, 2], [minutesField, 2]] as const) {
-    // A number that is there is replaced by what the person types.
-    field.addEventListener("focus", () => field.select());
-    field.addEventListener("input", () => {
-      const next = digits(field.value, length);
-      if (next !== field.value) field.value = next;
-      render();
-    });
-  }
   body.addEventListener("submit", event => {
     event.preventDefault();
-    const minutes = chosen();
-    if (!device || saving || minutes === undefined || step !== "form") return;
+    if (!device || saving || step !== "form") return;
+    const config: FilesConfig = { scope, folders: scope === "folders" ? [...folders] : [], mode };
+    if (chooseOnly || !device.id) {
+      finished = true;
+      deliver?.(config);
+      dialog.close(false);
+      return;
+    }
     saving = true;
     render();
     const mine = ++session;
     const chosenScope = scope;
+    const send = deliver;
     // Saving the grant also reads the protected places, which holds the answer while macOS asks its questions.
     const slow = window.setTimeout(() => {
       if (mine !== session) return;
@@ -376,8 +330,10 @@ export function mountFilesGrantWindow(host: Host) {
       render();
       body.scrollTop = 0;
     }, PROGRESS_DELAY);
-    void desktop.grantFiles(device.id, chosenScope, chosenScope === "folders" ? folders : [], mode, minutes).then(granted => {
+    void desktop.grantFiles(device.id, chosenScope, config.folders, mode, minutes).then(granted => {
       window.clearTimeout(slow);
+      finished = true;
+      send?.(config);
       host.changed();
       if (mine !== session) return;
       saving = false;

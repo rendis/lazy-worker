@@ -1,12 +1,13 @@
 import type { AccessLevel, CapabilityId, CapabilityModule, DeclaredCapability } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
-import { fill, h, labels, setAttribute, setText } from "../ui/dom";
-import { setHidden } from "../ui/motion";
-import { segments, settingRow, switchControl } from "../ui/ui";
+import { collapse, fill, h, setAttribute, setText } from "../ui/dom";
+import { fadeText, setHidden } from "../ui/motion";
+import { confirmInline, segments, settingRow, switchControl } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 
-// The levels of a device that controls this one, and the window that chooses the capabilities of a Custom level.
-// Only the person at this device sees them. The name comes from the other device, so it is only ever set as text.
+// The levels of a device that controls this one, and the one window where the person here changes what it may do:
+// its level, the capabilities of a Custom level, and its sensitive permissions. Every change applies at once.
+// Only the person at this device sees it. The name comes from the other device, so it is only ever set as text.
 
 type Host = {
   translate(key: Message): string;
@@ -21,6 +22,7 @@ export const levels: { kind: LevelKind; icon: string; label: Message; hint: Mess
   { kind: "custom", icon: "sliders-horizontal", label: "levelCustom", hint: "levelCustomHint" },
   { kind: "paired", icon: "link", label: "levelPaired", hint: "levelPairedHint" },
 ];
+export const levelOf = (kind: LevelKind) => levels.find(item => item.kind === kind)!;
 
 /** The words and icon of each capability. A capability that the app adds needs its line here and in `messages.ts`. */
 const capabilityText: Record<CapabilityId, { icon: string; label: Message }> = {
@@ -41,8 +43,8 @@ const moduleNames: Record<CapabilityModule, Message> = {
 };
 
 /**
- * The word of a level in a choice. Custom says how many capabilities its list grants, also while another level is on:
- * `custom` is the list it brings back.
+ * The word of a level. Custom says how many capabilities its list grants, also while another level is on: `custom` is
+ * the list it brings back.
  */
 export function levelWord(t: (key: Message) => string, level: AccessLevel | undefined, kind: LevelKind, total: number,
   custom?: readonly CapabilityId[]): string {
@@ -50,33 +52,24 @@ export function levelWord(t: (key: Message) => string, level: AccessLevel | unde
     const list = level?.kind === "custom" ? level.capabilities : custom;
     if (list) return fill(t("levelCustomCount"), { n: list.length, m: total });
   }
-  return t(levels.find(item => item.kind === kind)!.label);
+  return t(levelOf(kind).label);
 }
 
 /**
- * A choice of the three levels as one `.segments` group with an icon beside each word. Every level applies at once
- * through `pick`. Custom brings back its last list and opens its window each time, so the person can change the list.
+ * A choice of the three levels as one `.segments` group with an icon beside each word, and its one-line hint. Every
+ * level applies at once through `pick`.
  */
 export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind, from: HTMLButtonElement) => void) {
   const parts = levels.map(item => {
     const word = h("span");
     // The room of the longest word this option can show, so the width stays when its count changes.
     const room = h("span", { class: "level-room", "aria-hidden": "true" });
-    // Custom also has a short word, its count alone, for a row without room for the words (`data-compact="level"` and `"all"`).
-    const short = h("span");
-    const shortRoom = h("span", { class: "level-room", "aria-hidden": "true" });
-    return { ...item, word, room, short, shortRoom };
+    return { ...item, word, room };
   });
-  // Each option is a button of the group with its own tip, which says what the level allows.
+  const hint = h("p", { class: "setting-note level-hint" });
   const group = segments({
-    name: "level", class: "level-choice", icons: true,
-    choices: parts.map(item => ({
-      value: item.kind, icon: item.icon, tip: true,
-      label: [
-        h("span", { class: "level-word" }, item.word, item.room),
-        ...(item.kind === "custom" ? [h("span", { class: "level-short" }, item.short, item.shortRoom)] : []),
-      ],
-    })),
+    name: "level", class: "level-choice", icons: true, fit: true,
+    choices: parts.map(item => ({ value: item.kind, icon: item.icon, label: [h("span", { class: "level-word" }, item.word, item.room)] })),
   });
   const buttons = parts.map((item, index) => {
     const button = group.querySelectorAll("button")[index];
@@ -85,54 +78,97 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
   });
   return {
     group,
+    hint,
     buttons,
-    /** Shows `level` as chosen, and Custom with the count of `custom`. Each word and tip is set again, so a change of language reaches them. */
+    /** Shows `level` as chosen, and Custom with the count of `custom`. Each word is set again, so a change of language reaches them. */
     show(level: AccessLevel, total: number, custom?: readonly CapabilityId[]): void {
       group.setAttribute("aria-label", t("levelLabel"));
       for (const item of buttons) {
         const word = levelWord(t, level, item.kind, total, custom);
         setText(item.word, word);
         setText(item.room, item.kind === "custom" ? fill(t("levelCustomCount"), { n: total, m: total }) : word);
-        if (item.kind === "custom") {
-          const list = level.kind === "custom" ? level.capabilities : custom;
-          setText(item.short, fill(t("levelCustomShort"), { n: list?.length ?? 0, m: total }));
-          setText(item.shortRoom, fill(t("levelCustomShort"), { n: total, m: total }));
-        }
-
-        const tip = `${word}. ${t(item.hint)}`;
-        setAttribute(item.button, "aria-label", tip);
-        setAttribute(item.button, "data-tip", tip);
+        setAttribute(item.button, "aria-label", `${word}. ${t(item.hint)}`);
         setAttribute(item.button, "aria-pressed", String(item.kind === level.kind));
       }
+      fadeText(hint, t(levelOf(level.kind).hint));
     },
   };
 }
 
+/** What the window shows: whose permissions, its level (none for the capability list alone), and what is offered. */
+export type PermissionsTarget = {
+  /** The device id, or `pairing` for the device that pairs. */
+  key: string;
+  name: string;
+  registry: DeclaredCapability[];
+  /** The level now. Without it the window lists the capabilities of a Custom level only. */
+  level?: AccessLevel;
+  /** The list that Custom brings back. */
+  custom: CapabilityId[];
+};
+
 /**
- * The window that lists the capabilities by module, one switch and one plain line each. Each switch applies at once,
- * so the window has no Save: closing it keeps what is on.
+ * The permissions window: the level at the top with its hint, the capabilities of Custom with a switch each, and the
+ * sensitive permissions below, which the caller gives (`sensitive`). Each change applies at once, so the window has no
+ * Save: closing it keeps what is on.
  */
 export function mountCapabilityWindow(host: Host) {
   const t = host.translate;
-  const { bind, retranslate } = labels(t);
   const shell = document.getElementById("capability-window")!;
   const title = document.getElementById("capability-title")!;
   const body = document.getElementById("capability-body") as HTMLFormElement;
   const close = document.getElementById("capability-close") as HTMLButtonElement;
 
-  let name = "";
-  let registry: DeclaredCapability[] = [];
+  let target: PermissionsTarget | undefined;
   let chosen = new Set<CapabilityId>();
-  let change: ((capabilities: CapabilityId[]) => Promise<void> | void) | undefined;
+  let level: AccessLevel = { kind: "paired" };
+  let change: ((level: AccessLevel) => Promise<void> | void) | undefined;
+  let ask: ((level: AccessLevel) => { question: string; detail: string } | undefined) | undefined;
   /** The changes go out one after the other, so the last switch the person moved is the one that stays. */
   let queue: Promise<void> = Promise.resolve();
+  let pending = 0;
+  /** A level that waits for the answer of the question, and the list as it was before. */
+  let waiting: AccessLevel | undefined;
+  let builtFor = "";
 
-  const intro = bind(h("p", { class: "setting-note capability-intro" }), "capabilitiesIntro");
+  const choice = levelChoice(t, kind => {
+    const next: AccessLevel = kind === "custom" ? { kind, capabilities: ordered() } : { kind };
+    if (kind === level.kind && kind !== "custom") return;
+    propose(next);
+  });
+  const levelBox = h("div", { class: "permissions-level" }, choice.group, choice.hint);
+  // A level without the mailbox deletes what waits for that device, so the window asks first when something does.
+  const question = h("span");
+  const questionDetail = h("span");
+  const yesWords = h("span");
+  const confirm = confirmInline({
+    question, detail: questionDetail, yes: yesWords, yesIcon: "power", tone: "warning", hidden: true,
+    onYes: () => {
+      const next = waiting;
+      waiting = undefined;
+      setHidden(confirm.root, true);
+      if (next) commit(next);
+    },
+    onNo: () => {
+      waiting = undefined;
+      setHidden(confirm.root, true);
+      render();
+    },
+  });
   const list = h("div", { class: "capability-list" });
-  const none = bind(h("p", { class: "setting-note capability-none", "data-warning": "" }), "capabilitiesNone");
-  body.append(intro, list, none);
+  const none = h("p", { class: "setting-note capability-none", "data-warning": "" });
+  const listBox = collapse(list, none);
+  const extra = h("div", { class: "permissions-extra" });
+  body.append(levelBox, confirm.root, listBox.root, extra);
+
+  /** The chosen capabilities in the order of the registry, so the list reads the same everywhere. */
+  function ordered(): CapabilityId[] {
+    return (target?.registry ?? []).map(({ id }) => id).filter(id => chosen.has(id));
+  }
 
   function build(): void {
+    if (!target) return;
+    const registry = target.registry;
     const modules = [...new Set(registry.map(item => item.module))];
     list.replaceChildren(...modules.map(module => {
       const rows = registry.filter(item => item.module === module).map(({ id }) => {
@@ -147,12 +183,7 @@ export function mountCapabilityWindow(host: Host) {
           // Using an application needs its list, so the two switches move together where one needs the other.
           if (id === "useApplications" && input.checked) chosen.add("applications");
           if (id === "applications" && !input.checked) chosen.delete("useApplications");
-          for (const other of list.querySelectorAll<HTMLInputElement>("input[data-capability]")) {
-            const on = chosen.has(other.dataset.capability as CapabilityId);
-            if (other.checked !== on) other.checked = on;
-          }
-          render();
-          apply();
+          propose({ kind: "custom", capabilities: ordered() });
         });
         // A capability that this window has no words for, from a newer app there, shows its id.
         const label = h("span", { class: "setting-label" }, h("span", {}, text ? t(text.label) : id));
@@ -166,47 +197,107 @@ export function mountCapabilityWindow(host: Host) {
     host.refreshIcons();
   }
 
-  /** Sends the list as it is now, in the order of the registry, so the list reads the same everywhere. */
-  function apply(): void {
+  /** Applies a level, or asks first when it would end something that waits. */
+  function propose(next: AccessLevel): void {
+    const asked = ask?.(next);
+    if (asked) {
+      waiting = next;
+      setText(question, asked.question);
+      setText(questionDetail, asked.detail);
+      setText(yesWords, t("mailboxTurnOff"));
+      setHidden(confirm.root, false);
+      confirm.no.focus({ preventScroll: true });
+      return;
+    }
+    commit(next);
+  }
+
+  function commit(next: AccessLevel): void {
+    level = next;
+    if (next.kind === "custom") chosen = new Set(next.capabilities);
+    render();
     const send = change;
     if (!send) return;
-    const capabilities = registry.map(({ id }) => id).filter(id => chosen.has(id));
-    queue = queue.then(() => send(capabilities)).catch(() => undefined);
+    pending += 1;
+    queue = queue.then(() => send(next)).catch(() => undefined).finally(() => { pending -= 1; });
   }
 
   function render(): void {
-    setText(title, fill(t("capabilitiesTitle"), { name }));
+    if (!target) return;
+    setText(title, fill(t("capabilitiesTitle"), { name: target.name }));
+    const listOnly = target.level === undefined;
+    const custom = listOnly || level.kind === "custom";
+    if (!listOnly) choice.show(level, target.registry.length, level.kind === "custom" ? level.capabilities : target.custom);
+    for (const input of list.querySelectorAll<HTMLInputElement>("input[data-capability]")) {
+      const on = chosen.has(input.dataset.capability as CapabilityId);
+      if (input.checked !== on) input.checked = on;
+    }
+    listBox.set(custom);
+    setText(none, t("capabilitiesNone"));
     setHidden(none, chosen.size > 0);
   }
 
   const dialog = mountWindow(shell, close, { onClose: () => {
     change = undefined;
+    ask = undefined;
+    target = undefined;
+    waiting = undefined;
+    builtFor = "";
   } });
   body.addEventListener("submit", event => event.preventDefault());
 
   return {
-    /** Opens the window for the device `device` with `current` on. `onChange` gets each new list in the order of the registry. */
-    open(device: string, capabilities: DeclaredCapability[], current: CapabilityId[], from: HTMLElement,
-      onChange: (capabilities: CapabilityId[]) => Promise<void> | void): void {
-      name = device;
-      registry = capabilities;
-      chosen = new Set(current);
-      change = onChange;
+    /**
+     * Opens the window for `next`. `onChange` gets each new level, a Custom level with its list in the order of the
+     * registry. `question` says what to ask before a level applies, or nothing. `sensitive` goes below the list, and
+     * `focus` is lit once the window is open.
+     */
+    open(next: PermissionsTarget, from: HTMLElement, options: {
+      onChange: (level: AccessLevel) => Promise<void> | void;
+      question?: (level: AccessLevel) => { question: string; detail: string } | undefined;
+      sensitive?: HTMLElement;
+      focus?: () => void;
+    }): void {
+      target = next;
+      level = next.level ?? { kind: "custom", capabilities: next.custom };
+      chosen = new Set(level.kind === "custom" ? level.capabilities : next.custom);
+      change = options.onChange;
+      ask = options.question;
+      waiting = undefined;
+      shell.toggleAttribute("data-list-only", next.level === undefined);
+      levelBox.toggleAttribute("data-absent", next.level === undefined);
+      extra.replaceChildren(...(options.sensitive ? [options.sensitive] : []));
+      setHidden(confirm.root, true);
       build();
+      builtFor = next.key;
       render();
-      dialog.open(from, list.querySelector<HTMLInputElement>("input") ?? close);
+      body.scrollTop = 0;
+      const first = next.level === undefined ? list.querySelector<HTMLInputElement>("input") : choice.buttons.find(item => item.kind === level.kind)?.button;
+      dialog.open(from, first ?? close);
+      if (options.focus) window.setTimeout(options.focus, 260);
     },
+    /** Shows what the app holds now for the device whose window is open, unless a change of the person is still on its way. */
+    update(next: PermissionsTarget): void {
+      if (!target || target.key !== next.key || pending > 0 || waiting) return;
+      target = next;
+      if (next.level) level = next.level;
+      chosen = new Set(level.kind === "custom" ? level.capabilities : next.custom);
+      if (builtFor !== next.key) build();
+      render();
+    },
+    /** The key of the device whose window is open. */
+    openFor: (): string | undefined => dialog.isOpen() ? target?.key : undefined,
     isOpen: () => dialog.isOpen(),
     closeAll(): void {
       dialog.close(false);
     },
     retranslate(): void {
-      retranslate();
       if (dialog.isOpen()) build();
       render();
     },
   };
 }
+export type CapabilityWindow = ReturnType<typeof mountCapabilityWindow>;
 
 /** The level with Screen too, granting nothing else more: Full already has it, Custom takes it, Paired only becomes the
  *  mailbox with it. It is `Level::with` of the app. */

@@ -205,7 +205,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
             report("done", "Habilitó el control de salida en una tienda con red inestable y sin DHCP: antenas por USB con IP fija y repetidores.", [1], ["@{v1}"]),
             report("done", "Resolvió la baja potencia con el PoE de las propias antenas.", [2], ["@{v1}"]),
             // A blocker that two others answered, and the agreement that came of it (listed in Acuerdos).
-            { ...report("blocker", "El POS no alcanza la API.", [2, 3], ["@{v1}", "@{you}"]),
+            { ...report("blocker", "El POS no alcanza la API.", [2, 3], ["@{v1}", "@{you}"]), boxed: true as const,
               contributions: [
                 { speaker: "@{you}", kind: "informs", text: "Las lecturas llegan a los servicios, pero ningún evento de esa tienda llegó a la base de datos.", sources: [3] },
                 { speaker: "@{v2}", kind: "recommends", text: "Probar la API desde la red de la tienda con el POS de la demo.", sources: [6] },

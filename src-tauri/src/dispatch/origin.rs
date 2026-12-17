@@ -125,6 +125,9 @@ pub(super) enum Route {
     /// The floating window of a recording: this device's own, with the rights of the person here, but only for the
     /// few requests that its controls need.
     Floating,
+    /// The ⋯ menu of the floating panel (or of its preview), in its own window: it reads what it shows and hands each
+    /// choice to its panel, nothing else.
+    FloatingMenu,
     /// The global quick launcher: this device's own, limited to the launcher and execution actions it exposes.
     Launcher,
     Preview,
@@ -146,6 +149,9 @@ impl Route {
         }
         if label == meetings::floating::PREVIEW {
             return Ok(Self::Preview);
+        }
+        if label == meetings::floating::menu::LABEL || label == meetings::floating::menu::PREVIEW {
+            return Ok(Self::FloatingMenu);
         }
         match label.strip_prefix("remote-") {
             Some(id) if is_device_id(id) && controls(id) => Ok(Self::Device(id.to_owned())),
@@ -186,6 +192,9 @@ pub(super) fn floating_may(request: &Request) -> bool {
             | Request::RegenerateMeetingSummary { .. }
             | Request::ListMeetingModels { .. }
             | Request::SetMeetingWindow { .. }
+            | Request::OpenFloatingMenu { .. }
+            | Request::UpdateFloatingMenu { .. }
+            | Request::CloseFloatingMenu { .. }
             | Request::EditFloatingNotes { .. }
             | Request::SetFloatingOpacity { .. }
             | Request::SaveFloatingNotes { .. }
@@ -196,6 +205,26 @@ pub(super) fn floating_may(request: &Request) -> bool {
             | Request::OpenMeetingAudioSettings
             | Request::OpenMeetingPrivacySettings { .. }
     ) || matches!(request, Request::UpdateMeeting { change, .. } if change.is_live())
+}
+
+/// What the menu window of the floating panel may ask: what it shows, its own place, a choice for its panel, and to close.
+pub(super) fn floating_menu_may(request: &Request) -> bool {
+    matches!(request, Request::GetFloatingMenu | Request::FitFloatingMenu { .. } | Request::FloatingMenuAction { .. } | Request::CloseFloatingMenu { .. })
+}
+
+impl Request {
+    /// A request of the ⋯ menu of the floating panel: only the panel and its menu window send one.
+    pub(super) fn is_floating_menu(&self) -> bool {
+        matches!(
+            self,
+            Request::OpenFloatingMenu { .. }
+                | Request::UpdateFloatingMenu { .. }
+                | Request::CloseFloatingMenu { .. }
+                | Request::GetFloatingMenu
+                | Request::FitFloatingMenu { .. }
+                | Request::FloatingMenuAction { .. }
+        )
+    }
 }
 
 /// The meeting that a write of the floating window touches: it must be the one the window shows (`floating::shows`).
@@ -247,18 +276,21 @@ pub(super) fn launcher_may(request: &Request) -> bool {
 
 pub(super) fn plan(route: &Route, request: &Request) -> Plan {
     match route {
-        Route::Local | Route::Device(_) if matches!(request,
+        Route::Local | Route::Device(_) if request.is_floating_menu() || matches!(request,
             Request::EditFloatingNotes { .. } | Request::SetFloatingOpacity { .. } | Request::SaveFloatingNotes { .. }
         ) => Plan::Refuse,
         Route::Local => Plan::Here,
         Route::Floating if floating_may(request) => Plan::Here,
         Route::Floating => Plan::Refuse,
+        Route::FloatingMenu if floating_menu_may(request) => Plan::Here,
+        Route::FloatingMenu => Plan::Refuse,
         Route::Launcher if launcher_may(request) => Plan::Here,
         Route::Launcher => Plan::Refuse,
         Route::Preview => match request {
             Request::WindowReady => Plan::Here,
             Request::SetMeetingWindow { .. } | Request::HideMeetingWindow
-            | Request::EditFloatingNotes { .. } | Request::SetFloatingOpacity { .. } => Plan::Preview,
+            | Request::EditFloatingNotes { .. } | Request::SetFloatingOpacity { .. }
+            | Request::OpenFloatingMenu { .. } | Request::UpdateFloatingMenu { .. } | Request::CloseFloatingMenu { .. } => Plan::Preview,
             _ => Plan::Refuse,
         },
         Route::Device(_) if request.is_controller_side() || matches!(request, Request::MaximizeAfterSetup | Request::PreviewMeetingWindow | Request::AssignMeetingSpeaker { .. }) => Plan::Refuse,

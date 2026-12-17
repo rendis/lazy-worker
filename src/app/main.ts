@@ -2,7 +2,8 @@ import "../ui/style.css";
 import "../ui/tips";
 import { renderIcons } from "./icons";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
-import { guidePlaces, mountGuide, type GuideStep } from "./guide";
+import { mountGuide, type GuideStep } from "./guide";
+import { mountHelp } from "../help/help";
 import { mountPermissionNotice } from "./permission-notice";
 import { mountQuickTips } from "./quick-tips";
 import { createRouter } from "./routes";
@@ -155,7 +156,7 @@ const permissionAccessibility = element<HTMLButtonElement>("permission-notice-ac
 const permissionDismiss = element<HTMLButtonElement>("permission-notice-dismiss");
 const permissionWarnings = document.querySelectorAll<HTMLButtonElement>("[data-permission-warning]");
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
-type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
+type FeedbackTarget = ToolId | "tools" | "settings" | "devices" | "help";
 type FeedbackLine = { message: Message; tool?: ToolId };
 type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut";
 type PreferenceChange = {
@@ -268,7 +269,7 @@ const onboarding = mountOnboarding({
   meetings: { settings: () => preferences.meetings },
   accessibility: () => accessibility,
   openAccessibility: () => { void openAccessibility("settings"); },
-  onClose: () => {
+  onClose: exit => {
     markVersionSeen();
     if (preferences.quickStart.meetings && canChangeTool("meetings", true)) {
       updateWorker("tools", async () => {
@@ -277,9 +278,11 @@ const onboarding = mountOnboarding({
       }, { fallback: "workerUnavailable" });
     }
     activeView().querySelector("h1")?.focus({ preventScroll: true });
-    // A new installation sees what the toolbox has once the setup is done. The tour can be skipped, and always ends by
-    // saying where the guide is.
-    guide?.tour();
+    // A new installation sees what the toolbox has once the setup is done: the tour, which can be skipped and always ends
+    // by saying where the guide is, or Help, or the guide at the tool the person chose.
+    if (exit.to === "help") help.open();
+    else if (exit.to === "guide") guide?.open(exit.tool);
+    else guide?.tour();
     // The update notice waits for the setup guide to close.
     updates.render();
   },
@@ -291,9 +294,11 @@ const { openPlace, openRoute, followGuide } = createRouter({
   openMailbox: (party, name, online) => mailbox.open(party, name, online),
   showDevicesAccess: () => devices.showAccess(),
   showDevice: id => devices.showDevice(id),
+  showPermissions: (peer, focus) => devices.showPermissions(peer, focus),
   showMeetingsDownloads: () => meetings.showDownloads(),
   showMeetingsSummaries: () => meetings.showSummaries(),
   selectSettings: tab => settings.select(tab),
+  openHelp: id => help.open(id),
 });
 if (!remote) {
   // "Abrir" in the floating window brings the panel to the Reuniones view, where the meeting runs.
@@ -307,7 +312,8 @@ if (!remote) {
     openRoute(route);
   }).catch(() => {});
 }
-const guide = remote ? undefined : mountGuide({ translate, refreshIcons: renderIcons, follow: followGuide });
+const help = mountHelp({ translate, refreshIcons: renderIcons, openView: () => openView("help"), follow: followGuide });
+const guide = remote ? undefined : mountGuide({ translate, refreshIcons: renderIcons, follow: followGuide, read: id => help.open(id) });
 const bell = remote ? undefined : mountBell({ translate, language: preferredLanguage, refreshIcons: renderIcons, navigate: openRoute });
 if (bell) {
   void desktop.onNotificationOpen(route => {
@@ -390,7 +396,7 @@ const meetings = mountMeetings({
 
 const navigation = mountNavigation({
   translate, openView, openPlace, meetings, remote: !!remote,
-  guide: () => remote ? [] : guidePlaces(translate),
+  guide: () => help.places(),
   prepare: async () => { if (!remote && activeView().dataset.moduleView !== "devices") await devices.refresh(); },
 });
 const devices = mountDevices({
@@ -409,6 +415,7 @@ const devices = mountDevices({
   openMailbox(party, name, online, trigger) {
     mailbox.open(party, name, online, trigger);
   },
+  openRoute: route => openRoute(route),
 });
 /** The mailbox window. Only the panel has one: a window that controls a device has no mailbox. */
 const mailbox = mountMailbox({ translate, language: preferredLanguage, refreshIcons: renderIcons, onChange: () => void devices.readMailboxes() });
@@ -427,7 +434,7 @@ function renderFeedback(): void {
   const explicit = feedback[target];
   const applying = workerAction?.running && workerAction.target === target;
   const message = applying ? undefined
-    : explicit ?? (target !== "tools" && target !== "settings" && target !== "devices" ? toolError(target) : undefined);
+    : explicit ?? (target !== "tools" && target !== "settings" && target !== "devices" && target !== "help" ? toolError(target) : undefined);
   const toolActionFailure = !applying && target === "tools" && !explicit && toolFailures.length > 0;
   const lines: FeedbackLine[] = toolActionFailure ? [...toolFailures] : message ? [{ message }] : [];
   if (accessibilityRequestIssue === target) lines.push({ message: "accessibilityRequestFailed" });
@@ -639,6 +646,7 @@ function applyLanguage(language: Language): void {
     changelog.render();
     bell?.render();
     guide?.retranslate();
+    help.retranslate();
     meetings.retranslate();
     navigation.retranslate();
     renderStatus();

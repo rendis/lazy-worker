@@ -177,11 +177,10 @@
 /* The actions of the device sit in the header of its pane, at the end. */
 .device-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; }
 /* A question in the header takes a line of its own under the name, and its words wrap. */
-.pane-head > .confirm-inline { flex: 1 0 100%; margin: 0 0 4px; }
 
 .device-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .section-summary { margin-inline-start: auto; color: var(--secondary); font-size: 13.5px; font-weight: 620; white-space: nowrap; }
-.device-offline { padding: 12px 2px; }
+.device-offline { padding: 48px 2px 12px; }
 .pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
 
 /* The tabs of a device are plain text over a hairline, with a line under the selected one: no capsule in a pane. The
@@ -231,7 +230,8 @@
    Remove. The name takes the room left. Without room for its least width, the row shows whole words or icons, never cut
    words: the chips show icons first, then the level too, where Custom keeps its count. Each button keeps its words in
    its tip. `fit` in `src/devices.ts` picks the stage from widths measured on a copy of the row (`.row-probe`). */
-.controller-row .device-row-text { flex: 1 1 0; min-width: 0; }
+/* The name keeps one width in every row and the marks take the room left, so the levels of the rows line up. */
+.controller-row .device-row-text { flex: 0 1 210px; min-width: 0; }
 /* With remote access off, a paired Mac cannot connect: a warning says so above the rows, and the rows dim and take no
    input (`inert`), so no control reads as active. */
 .controller-row { transition: opacity var(--motion-fast) ease; }
@@ -239,17 +239,25 @@
 .controllers-paused { margin-block: 8px 6px; }
 .controllers-paused > span { flex: 1; min-width: 0; }
 .controllers-paused > .access-action { flex: none; }
-.controller-row[data-compact="all"] .chip-label, .permission-chip[data-long] .chip-label,
-.controller-row:is([data-compact="level"], [data-compact="all"]) .level-word { display: none; }
-.controller-row[data-compact="all"] .permission-chip { padding-inline: 8px; }
+.controller-row:is([data-compact="marks"], [data-compact="level"]) .mark-name,
+.controller-row[data-compact="all"] .mark-words,
+.controller-row:is([data-compact="level"], [data-compact="all"]) .level-button .level-word { display: none; }
+.controller-row[data-compact="all"] .sensitive-mark { padding-inline: 7px; }
 .level-short { display: none; font-variant-numeric: tabular-nums; }
-.level-short > * { grid-area: 1 / 1; }
-.controller-row:is([data-compact="level"], [data-compact="all"]) .level-short { display: grid; }
-.controller-row:is([data-compact="level"], [data-compact="all"]) .level-choice button { padding-inline: 9px; }
+.controller-row:is([data-compact="level"], [data-compact="all"]) .level-short { display: inline; }
+.controller-row:is([data-compact="level"], [data-compact="all"]) .level-button { padding-inline: 9px; }
 .row-probe { position: absolute; top: 0; left: 0; width: max-content; visibility: hidden; pointer-events: none; }
 /* The last buttons of the row open their tips inward, so the scroll area does not cut them. */
 .controller-row > .tip[data-tip]::after { right: 0; }
-.controller-row .level-choice { flex: none; }
+/* The level of a device is one button that names it; it opens the permissions window. Its icon follows the level. */
+.level-button { flex: none; gap: 7px; }
+.level-button > .lucide:last-child { width: 14px; height: 14px; color: var(--secondary); }
+.level-icons { display: inline-flex; }
+.level-icons > .lucide { width: 16px; height: 16px; }
+.controller-row[data-level="full"] .level-icons > :not(.lucide-shield-check),
+.controller-row[data-level="custom"] .level-icons > :not(.lucide-sliders-horizontal),
+.controller-row[data-level="paired"] .level-icons > :not(.lucide-link) { display: none; }
+.level-button .level-word { display: inline; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* A tip opens toward the room: the first option to the right, the middle one centered, so the scroll area never cuts it. */
 .level-choice > button:first-child.tip[data-tip]::after { right: auto; left: -4px; }
 .level-choice > button:nth-child(2).tip[data-tip]::after { right: auto; left: 50%; transform: translateX(-50%); }
@@ -259,6 +267,10 @@
 .level-word > * { grid-area: 1 / 1; }
 .level-room { visibility: hidden; }
 .controller-row .device-row-text > .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In the list of controllers the name and its line take up to two lines, so a long name shows more of itself at a narrow width; the tip keeps the whole name. */
+.controller-row .name-tip > strong, .controller-row .device-row-text > .setting-note {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.25;
+}
 .action-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description[hidden] { display: none; }
 .device-row > .lucide:last-child:not(.device-kind) { flex: none; width: 16px; height: 16px; color: var(--secondary); }
@@ -274,38 +286,40 @@
 .app-icon img { display: block; width: 100%; height: 100%; }
 .app-icon .lucide { width: 20px; height: 20px; color: var(--secondary); }
 
-/* Flex, not a grid of auto columns: WebKit of macOS 12 keeps the width of a column after its label hides, until a hover
-   lays it out again. */
-.permission-chips { display: flex; flex: none; gap: 6px; }
-.permission-chips > .tip { display: flex; flex: none; min-width: 0; }
+/* One amber mark for each sensitive permission that is on, with its end. Flex, not a grid of auto columns: WebKit of
+   macOS 12 keeps the width of a column after its label hides, until a hover lays it out again. */
+.sensitive-marks { display: flex; flex: 1 0 auto; align-items: center; }
+.sensitive-marks > .sensitive-slide[data-open] + .sensitive-slide[data-open] { margin-inline-start: 6px; }
+.sensitive-marks .tip { display: flex; }
+.sensitive-mark {
+  min-height: 26px;
+  gap: 5px;
+  padding: 3px 8px;
+  border-color: var(--pending-border);
+  border-radius: 7px;
+  background: var(--pending-wash);
+  color: var(--pending-color);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.sensitive-mark .lucide { width: 14px; height: 14px; color: var(--pending-color); }
+.sensitive-mark:hover:enabled { border-color: var(--pending-color); }
 /* A tip is as tall as its hint, and a hidden tip still counts for the scroll area. From the third controller on, tips open upward, so
    they stay inside the panel instead of making it scroll or being cut at its bottom edge. */
 .device-rows > .collapse:nth-child(n+3) > div > .controller-row .tip[data-tip]::after { top: auto; bottom: calc(100% + 8px); }
-.permission-chip {
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-  font-family: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--secondary);
-  font-size: 13px;
-  font-weight: 640;
-  white-space: nowrap;
-  min-width: 0;
-  min-height: 29px;
+/* A piece that enters beside others: it grows from no width while it fades in and slides from the end, and leaves the
+   same way back. The marks of a row and the duration of a sensitive permission use it. */
+.sensitive-slide {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transform: translateX(8px);
+  transition: grid-template-columns 200ms var(--selection-easing), opacity 200ms ease, transform 200ms var(--selection-easing);
 }
-.chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chip-suffix { flex: none; font-variant-numeric: tabular-nums; }
-.chip-suffix:empty { display: none; }
-.permission-chip:disabled { opacity: .55; cursor: default; }
-.permission-chip:hover:enabled:not([data-on]) { border-color: var(--secondary); color: var(--text); }
-.permission-chip[data-on] { border-color: transparent; background: var(--choice); color: var(--choice-ink); }
-.permission-chip .lucide { flex: none; width: 14px; height: 14px; }
+.sensitive-slide[data-open] { grid-template-columns: 1fr; opacity: 1; transform: none; }
+.sensitive-slide > * { display: flex; min-width: 0; overflow: hidden; }
+.sensitive-slide[data-open] > * { overflow: visible; }
+@media (prefers-reduced-motion: reduce) { .sensitive-slide { transition: none; } }
 
 .icon-button.outlined { border: 1px solid var(--line); }
 
@@ -339,7 +353,7 @@
 
 /* The log of remote access names a device in the second column, so it needs more room than a proxy address.
    It scrolls inside its tab, so the tab does not grow with the log. */
-.device-log-list .proxy-log-entry { grid-template-columns: 8em 13em minmax(0, 1fr) auto; }
+.device-log-list .proxy-log-entry { grid-template-columns: 10em 13em minmax(0, 1fr) auto; }
 
 /* Remote access: the state in words, and the one button that fixes it. */
 .access-text { display: grid; gap: 2px; min-width: 0; }
@@ -412,23 +426,74 @@
 .pair-form .setting-row > .field:not(.pair-field) { grid-column: 2; width: 100%; }
 .pair-window .collapse .setting-note, .pair-hint { padding: 8px 2px; }
 .pair-hint { margin: 0; }
-.pair-permission-hint { margin: 0 0 6px; padding: 0 2px 0 32px; }
 /* A permission is one block: its label, its choice and the words under it. The hairline closes the whole block, never
    the label alone, so it never runs between a label and what belongs to it. */
 .pair-permission > .setting-row { border-bottom: 0; min-height: 44px; }
 .pair-permission { padding-bottom: 6px; border-bottom: 1px solid var(--hairline); }
 /* The level of a pairing takes the full width of its window. Each option is as wide as its words (`data-fit`), so
    every option keeps one line, and the room left is shared between them. */
-.pair-level .level-choice { display: grid; margin: 0 0 8px; }
-.pair-level .level-choice button { padding-inline: 8px; }
+.pair-level .level-choice, .permissions-level .level-choice { display: grid; margin: 0; }
+.pair-level .level-choice button, .permissions-level .level-choice button { padding-inline: 8px; }
+.level-hint { margin: 0; padding: 6px 2px 2px; }
+.pair-level .level-hint { padding-bottom: 6px; }
+.pair-window .sensitive-group { padding-block: 10px 4px; }
 
-/* The capability window: the modules as headings, each capability as one line with its switch. */
+/* The permissions window: the level with its hint, the capabilities of Custom (a heading for each module, a switch for
+   each capability), and the sensitive permissions, always below. */
 .capability-window { width: min(600px, 100%); }
-.capability-intro { margin: 0 0 4px; padding: 0 2px; }
+.capability-window .action-body { display: grid; gap: 10px; align-content: start; }
+.permissions-level { display: grid; }
+.permissions-level[data-absent], .sensitive-folders[data-absent] { display: none; }
 .capability-module .device-subhead { padding-inline-start: 2px; min-height: 38px; }
 .capability-row { cursor: pointer; }
 .capability-row .setting-label { white-space: normal; }
 .capability-none { margin: 8px 0 0; padding: 0 2px; }
+
+/* The sensitive permissions, Files and Terminal: an amber heading and one tinted box, a row each with its switch. */
+.sensitive-group { display: grid; gap: 8px; justify-items: start; }
+.sensitive-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--pending-badge);
+  color: var(--pending-color);
+  font-size: 12px;
+  font-weight: 640;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.sensitive-heading .lucide { width: 14px; height: 14px; }
+.sensitive-box { justify-self: stretch; border: 1px solid var(--pending-border); border-radius: 12px; background: var(--pending-panel); padding-inline: 14px; }
+.sensitive-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 58px;
+  padding-block: 9px;
+}
+.sensitive-row + .sensitive-row { border-top: 1px solid var(--hairline); }
+.sensitive-row > .lucide { width: 18px; height: 18px; color: var(--secondary); }
+.sensitive-text { display: grid; gap: 2px; min-width: 0; cursor: pointer; }
+.sensitive-line { overflow-wrap: anywhere; transition: color var(--selection-duration) ease; }
+.sensitive-line[data-warning] { color: var(--pending-color); }
+.sensitive-line .text-link { margin-inline-start: .3em; }
+.sensitive-duration {
+  min-height: 28px;
+  gap: 6px;
+  padding: 3px 9px;
+  border-color: var(--pending-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pending-color);
+  font-size: 13px;
+  font-weight: 560;
+}
+.sensitive-duration .lucide { width: 14px; height: 14px; color: var(--pending-color); }
+.sensitive-duration:hover:enabled { border-color: var(--pending-color); }
+.sensitive-row .sensitive-slide[data-open] > * { padding-inline-end: 2px; }
 
 .log-count { margin-inline-start: .4em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .found-row { width: 100%; border-inline: 0; border-top: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
@@ -592,22 +657,12 @@ select.field { padding-inline: 4px 2px; }
 /* An action whose last run failed, and that was asked to be flagged, keeps its failure on its row until a run works. */
 .device-row[data-failed] .setting-note:not(.action-description) { color: var(--pending-color); }
 
-/* The window that asks before another device may run any command. The warning is plain text: it says its few facts once. */
+/* The window of Files: where, and whether it may change files. Its warnings are plain text: they say their few facts once. */
 .shell-window { width: min(600px, 100%); }
 .shell-warning { margin: 0; padding: 2px 2px 8px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .shell-duration-row { display: grid; gap: 8px; padding: 10px 2px 12px; border-bottom: 1px solid var(--hairline); }
 .shell-duration-row > .setting-label { display: flex; align-items: center; gap: 12px; }
 .shell-duration-row > .setting-label .lucide { width: 18px; height: 18px; color: var(--secondary); }
-.shell-duration { display: grid; width: 100%; }
-.shell-duration button { padding-inline: 8px; }
-.shell-time-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
-.shell-time-text { display: grid; gap: 2px; min-width: 0; }
-.shell-end { min-height: 1.4em; font-variant-numeric: tabular-nums; }
-.shell-end[data-warning] { color: var(--pending-color); }
-.shell-time-fields { gap: 6px; }
-.shell-field { width: 3.4em; min-width: 0; padding-inline: 4px; text-align: center; font-variant-numeric: tabular-nums; }
-.shell-field:disabled { opacity: .55; }
-.shell-unit { margin-inline-end: 6px; color: var(--secondary); font-size: 13px; }
 .shell-log-note { margin: 0; padding: 8px 2px; }
 
 /* A change to the keys file during a shell stays on top of Who can control it until it is dismissed. */
@@ -616,10 +671,9 @@ select.field { padding-inline: 4px 2px; }
 
 
 /* A change of state moves over a short time: colors fade, and texts and swapped content fade through `src/motion.ts`. */
-.permission-chip { transition: background-color var(--selection-duration) ease, border-color var(--selection-duration) ease, color var(--selection-duration) ease; }
 .device-state, .device-row .status { transition: color var(--selection-duration) ease; }
 .device-state::before, .device-row .status::before { transition: background-color var(--selection-duration) ease, opacity var(--selection-duration) ease, box-shadow var(--selection-duration) ease; }
-.device-row .setting-note, .access-note, .access-icon .lucide, .run-icon .lucide, .shell-end { transition: color var(--selection-duration) ease; }
+.device-row .setting-note, .access-note, .access-icon .lucide, .run-icon .lucide { transition: color var(--selection-duration) ease; }
 .pin-button, .pin-button .lucide { transition: color var(--selection-duration) ease, fill var(--selection-duration) ease; }
 
 /* Each tab fills the available height. Only the body scrolls below its header. */
@@ -783,7 +837,15 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 /* What this Mac shares with a device: the choice sits at the end of its row, and the servers open under it. */
 .share-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .share-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.share-none { margin: 6px 2px; }
+.share-lead { margin: 2px 2px 8px; }
+.share-row { cursor: pointer; transition: opacity var(--motion-fast) ease; }
+/* What is off on this Mac cannot be lent: the row rests dimmed, and only its way to turn it on stays at full strength. */
+.share-row[data-off] { cursor: default; }
+.share-row[data-off] > .action-icon, .share-row[data-off] > .device-row-text { opacity: .55; }
+.share-off { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+.share-off[hidden] { display: none; }
+.share-status[hidden] { display: none; }
+.share-row .device-state { min-inline-size: 0; }
 .app-shell-help { display: inline-flex; align-items: center; gap: 8px; }
 /* The route of the desktop app of an AI client: a quiet line under its name. A copy that was already open says so in the
    same tone, because Lazy Worker cannot tell which connection it was opened with. */
@@ -831,3 +893,8 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 /* The card carries only an amber dot beside its state when the device runs an older Lazy Worker. */
 .device-older { box-sizing: content-box; width: 7px; height: 7px; flex: none; margin: -4px; padding: 4px; border-radius: 50%; background: var(--pending-color); background-clip: content-box; }
 @media (prefers-reduced-motion: reduce) { .device-version-update[aria-busy="true"] svg { animation: none; } }
+
+/* The gear at the end of the search line of Applications, and the panel of this device's settings under it. */
+.app-settings-box { position: relative; flex: none; }
+.app-settings-panel { top: calc(100% + 6px); right: 0; display: grid; gap: 4px; width: min(540px, 80vw); padding: 12px 14px; }
+.app-settings-all { margin: 0 0 4px; }

@@ -244,6 +244,11 @@ pub struct ReportItem {
     pub contributions: Vec<Contribution>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
+    /// The program set it: the box of the daily already lists this item (a blocker that a topic point or an item of `team`
+    /// also holds, found by the lines they share or by the same words), so the view shows it there and not again under the
+    /// person. Absent when false; a reader of before ignores it and shows the item, as it did.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub boxed: bool,
 }
 
 /// The updates of one person of the meeting. `person` is a token (`@{v3}`, `@{you}`) while the meeting keeps its voices, and
@@ -329,6 +334,7 @@ impl Summary {
             }
             self.ground_points(&lookup, roster);
             self.ground_people(&lookup, roster);
+            self.mark_boxed();
             self.ground_absent(&lookup, roster);
         }
         for task in &mut self.tasks {
@@ -390,6 +396,24 @@ impl Summary {
             }
         }
         self.by_person = kept;
+    }
+
+    /// Marks the blockers of a person that the box of the daily lists already: a topic point of kind blocker, or an item of
+    /// `team`, that cites a line the item cites, or says the same words. The text is compared as tokens, so a name
+    /// that changes cannot split two copies. Items of other kinds are the person's own and stay.
+    fn mark_boxed(&mut self) {
+        let listed: Vec<&Point> = self.team.iter().chain(self.topics.iter().flat_map(|topic| &topic.points).filter(|point| point.kind == Kind::Blocker)).collect();
+        let key = |text: &str| -> String { text.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ';', ':']).to_lowercase() };
+        let boxed: Vec<bool> = self
+            .by_person
+            .iter()
+            .flat_map(|person| &person.items)
+            .map(|item| item.kind == Report::Blocker && listed.iter().any(|point| point.sources.iter().any(|id| item.sources.contains(id)) || key(&point.text) == key(&item.text)))
+            .collect();
+        let mut boxed = boxed.into_iter();
+        for item in self.by_person.iter_mut().flat_map(|person| &mut person.items) {
+            item.boxed = boxed.next().unwrap_or(false);
+        }
     }
 
     /// Checks who raised each point, the replies to it and what came of it, against the lines they cite. A point of the team
@@ -619,11 +643,11 @@ const SHAPE: &str = r#"Answer with one JSON object and nothing else. It has thes
 "title" is a short title made from the content, under 70 characters.
 "overview" is two or three sentences with what matters most of the whole meeting. It is an empty string when the meeting is trivial (a greeting, a test, a few lines).
 "topics" is an array of two to six topics, fewer for a short meeting, in the order of the meeting. A topic groups what was said about one subject. It has "title" (a short noun phrase) and "points".
-"points" is an array of objects, each with "text" (one or two sentences that make sense on their own), "kind", "author", "contributions", "outcome" and "sources". "kind" is "point" (a fact or an argument), "decision" (something the people agreed or settled, or an agreement that a person reports from outside the meeting, such as "she told me we do all of it now" or "they agreed to send me the details by mail"), "question" (something that stayed open, including a tentative plan such as "let's see if we meet to close it") or "blocker" (something that blocks the work or puts it at risk). A request from one person to another ("can you send me the file?") is never a decision: it is a task of the person asked. Put every decision, question and blocker inside the topic it belongs to. Leave out a topic that has no points.
+"points" is an array of objects, each with "text" (one or two sentences that make sense on their own), "kind", "author", "contributions", "outcome" and "sources". "kind" is "point" (a fact or an argument), "decision" (something the people agreed or settled, or an agreement or commitment that a person reports in their own update, such as "she told me we do all of it now", "they agreed to send me the details by mail" or "we will instrument everything now": it counts even though nobody decided it live), "question" (something that stayed open, including a tentative plan such as "let's see if we meet to close it") or "blocker" (something that blocks the work or puts it at risk). A request from one person to another ("can you send me the file?") is never a decision: it is a task of the person asked. Put every decision, question and blocker inside the topic it belongs to. Leave out a topic that has no points.
 "author" is the label of the speaker who raised the point, or null when nobody raised it as their own.
 "contributions" holds the replies of other people to a point: attach a recommendation, an offer of help, a proposal, an objection or a piece of information to the point it answers instead of writing it as a point of its own. Each has "speaker" (the label of the person who replied, never the author), "kind" ("recommends", "helps", "proposes", "objects" or "informs"), "text" (one short sentence) and "sources" (lines that person speaks). At most three per point: merge similar replies. It is an empty array when nobody replied.
 "outcome" is null, or an object for what came of a point when the people discussed it: its "kind" is "agreed" (they settled what to do) or "open" (it stayed undecided), "text" is one short sentence, "owner" is who does it only when a line says it ("I'll take it", "Ana, can you see to it?"), else null, and "sources". A decision that settles a point is its outcome, not a separate point. It is null when nothing was discussed about it.
-"tasks" is an array of objects, each with "text", "owner", "due" and "sources". Write "text" as a clear action in your own words. "owner" is who has to do it when the lines say it: the person who says they will do it, or the person a request or an order is addressed to (by name, or as "you" right after that person spoke). Cite the line that asks or commits and the line that names the owner. "due" is the day or time the lines give for it. Both are null when no line says them. A tentative plan ("maybe", "let's see if") is no task with a date: it is a "question" point.
+"tasks" is an array of objects, each with "text", "owner", "due" and "sources". Write "text" as a clear action in your own words. "owner" is who has to do it when the lines say it: the person who says they will do it, or the person a request or an order is addressed to (by name, or as "you" right after that person spoke). A request that names no one but answers the person who spoke the line just before it ("push him again about it", said right after that person talked) is addressed to that person: they own the task. Cite the line that asks or commits and the line that names the owner or that the owner speaks (for an owner who is only the addressee, their adjacent line). "due" is the day or time the lines give for it. Both are null when no line says them. A tentative plan ("maybe", "let's see if") is no task with a date: it is a "question" point.
 "absent" is an array of the people that the lines say are missing from this meeting, each with "name" (exactly as the lines name them), "reason" (a short phrase that can follow the name after a comma, such as "on vacation", or null when no line says why) and "sources". It is empty when no line says that someone is missing. Never list a person who speaks in the transcript.
 "people" is an array of what each speaker said about their own work, each with "speaker" (the label of the transcript) and "items". "items" is an array of that person's own points, each with "kind", "text" (a short sentence about that person's work that starts with a conjugated verb whose subject is that person: past tense for "done", such as "Closed the login bug" (Spanish "Cerró el bug del login"), present for the others, such as "Finishes the migration" (Spanish "Termina la migración"); never their name, an infinitive or an impersonal form such as the Spanish "Se cerró"), "contributions", "outcome" and "sources". Here "kind" is one of "done" (what they did, or already started: "I already started the tests" is done), "next" (what they will do next), "blocker" (what stops them), "waiting" (what they wait for from someone else) or "asks" (what they asked another person to do; that request is also a task of the person asked), never a kind of "points" such as "point" (an item reads {"kind": "done", "text": "...", "contributions": [], "outcome": null, "sources": [...]}). "contributions" and "outcome" are as for "points": the replies of the others to this item go here, never in their own entry.
 "team" is an array of the problems of the work or the business that nobody raised as their own, each with "text", "kind", "contributions", "outcome" and "sources" (as for "points"). It is filled only when "people" is; otherwise it is an empty array.
@@ -631,7 +655,10 @@ const SHAPE: &str = r#"Answer with one JSON object and nothing else. It has thes
 
 /// When "people" is filled: in any meeting only for a round of personal updates; in a daily, for every speaker.
 const PEOPLE_ANY: &str = "Fill \"people\" only when the meeting is a round of personal updates, where each person says what they did, what they do next and what blocks them (a daily or stand-up). Then give an entry to every speaker who says anything about the work, whoever leads the meeting included. Otherwise \"people\" is an empty array.";
-const PEOPLE_DAILY: &str = "This meeting is a daily (a stand-up): fill \"people\" with one entry for every speaker who says anything about the work, in the order they first spoke, with at most four items each. Treat every speaker the same: whoever leads or moderates the meeting is no exception, and what they did, do next and ask of others are their own items. A blocker, decision or open question still goes in its topic too.";
+const PEOPLE_DAILY: &str = "This meeting is a daily (a stand-up): fill \"people\" with one entry for every speaker who says anything about the work, in the order they first spoke, with at most six items each. Treat every speaker the same: whoever leads or moderates the meeting is no exception, and what they did, do next and ask of others are their own items. A blocker, decision or open question still goes in its topic too.";
+
+/// What the updates by person (and the agreements and blockers around them) must hold, whoever speaks. Each rule has its why.
+const UPDATES: &str = "For the updates by person, the agreements and the blockers:\n- Every speaker counts the same, with no moderator: whatever a person says that informs about the work (what they did, took somewhere, delivered, demoed, visited, tested or found out) is an item of theirs, even when it is no task and no problem. Leaving out a speaker's account loses it for the people who were not there.\n- Agreements and commitments count wherever they are said, also when a person reports them inside their own update (\"we will do all of it now\", \"she and I will send him the details by mail\"): write each as a point of kind \"decision\" with an outcome of kind \"agreed\", its \"owner\" when a line says who does it, and the line that says it. Do not keep them only in the person's item.\n- A blocker is short and concrete, at most twelve words, and says what is stuck (\"The POS does not reach the API\"). Who will do what about it goes in its \"outcome\" or in a task, never in the blocker's text.\n- A tentative plan (\"let's see if we meet to close it\", \"a ver si nos juntamos\") is never \"done\" or \"next\": it is a point of kind \"question\" with an outcome of kind \"open\".\n- A blocker that is in a topic or in \"team\" is also the item of the person it blocks, in the same short words: the program shows it once.";
 
 /// `SHAPE` as a JSON schema, for the services that document structured outputs (OpenAI, OpenRouter, Gemini, Anthropic). Every
 /// key is required and an absent value is `null`, which the strict modes ask for. A schema cannot prove that a cited line
@@ -711,7 +738,7 @@ const DATA: &str = "The transcript and any earlier summary come between <<< and 
 const HONEST: &str = "Only write what the transcript says. Do not invent names, dates, numbers or decisions. A part with nothing to say is left empty. Keep each point to one or two sentences.";
 
 /// The transcript comes from speech recognition: a name or a term heard right in one line may be misheard in another.
-const HEARD: &str = "The transcript comes from speech recognition and may mishear words. Write the correct form when the context leaves no doubt: a garbled name or term that the transcript writes correctly elsewhere (a person called \"Mila\" in one line and \"Bila\" in the next is Mila), or a common term of the subject that was misheard as another word (\"Jason\" for JSON while they talk about an API). Otherwise keep the words as heard, and never guess a name that the transcript does not write.";
+const HEARD: &str = "The transcript comes from speech recognition and may mishear words. Write the correct form when the context leaves no doubt: a garbled name or term that the transcript writes correctly elsewhere (a person called \"Mila\" in one line and \"Bila\" in the next is Mila; so is a name that sounds like a name the transcript writes, as \"Bili\" for \"Pili\"). Once you know the right form, write that same spelling for the person or term everywhere in the answer (overview, points, items, tasks, replies), never both, or a common term of the subject that was misheard as another word (\"Jason\" for JSON while they talk about an API). Otherwise keep the words as heard, and never guess a name that the transcript does not write.";
 
 /// How people are named in the text. The program turns these labels into the people's current names afterwards.
 const PEOPLE: &str = "Refer to a person exactly by the label the transcript gives the speaker (for example \"Person 2\", \"You\", or a name when the transcript shows one). Never invent a name and never use a label that is not in the transcript. A person who does not speak is named as the lines name them.";
@@ -773,7 +800,7 @@ impl Style {
 /// What the app adds around the instructions, whatever they say.
 fn fixed(style: &Style) -> String {
     format!(
-        "{DATA}\n\nEach transcript line is \"[id] speaker: words\". Every point and task cites the ids of the lines it comes from in \"sources\". Cite only ids that appear in the transcript. Use the number between the brackets at the start of the supporting line. Omit claims without supporting lines.\n\n{PEOPLE}\n\nWrite the summary in {}.\n\nThe output shape below always applies, whatever the guidance above says about sections.\n\n{SHAPE}\n\n{}\n\n{HONEST}\n\n{HEARD}",
+        "{DATA}\n\nEach transcript line is \"[id] speaker: words\". Every point and task cites the ids of the lines it comes from in \"sources\". Cite only ids that appear in the transcript. Use the number between the brackets at the start of the supporting line. Omit claims without supporting lines.\n\n{PEOPLE}\n\nWrite the summary in {}.\n\nThe output shape below always applies, whatever the guidance above says about sections.\n\n{SHAPE}\n\n{}\n\n{UPDATES}\n\n{HONEST}\n\n{HEARD}",
         language_name(style.language),
         if style.daily { PEOPLE_DAILY } else { PEOPLE_ANY },
     )
@@ -972,7 +999,7 @@ fn people(value: &Value, known: &HashSet<u64>, dropped: &mut u32) -> Vec<PersonR
                     let kind = Report::read(item.get("kind").and_then(Value::as_str))?;
                     let sources = cited(item, known, dropped);
                     let (contributions, outcome) = (contributions(item, known, dropped), outcome(item, known, dropped));
-                    Some(ReportItem { kind, text: clean(entry_text(item)?, MAX_TEXT)?, unsourced: sources.is_empty(), sources, people: Vec::new(), contributions, outcome })
+                    Some(ReportItem { kind, text: clean(entry_text(item)?, MAX_TEXT)?, unsourced: sources.is_empty(), sources, people: Vec::new(), contributions, outcome, boxed: false })
                 })
                 .collect();
             (!items.is_empty()).then_some(PersonReport { person, items })

@@ -69,8 +69,9 @@ export function voicePicker(host: Host, meeting: string, id: string, label: stri
   let pending: { from: HTMLElement; target: string; choice: Choice } | undefined;
   let saved: MeetingVoice[] = [];
   let busy = false;
+  const voiceDetail = h("span");
   const question = confirmInline({
-    question: "", yes: t("voiceJoin"), yesIcon: "users",
+    question: "", detail: voiceDetail, yes: t("voiceJoin"), yesIcon: "users",
     onNo: () => {
       const from = pending?.from;
       clear();
@@ -120,6 +121,7 @@ export function voicePicker(host: Host, meeting: string, id: string, label: stri
     if (target) {
       pending = { from, target, choice };
       setText(question.question, fill(t(self ? "voiceSelfAsk" : "voiceJoinAsk"), { from: label, to: choice.name }));
+      setText(voiceDetail, fill(t(self ? "voiceSelfDetail" : "voiceJoinDetail"), { from: label, to: choice.name }));
       ask.set(true);
       question.no.focus();
     } else if (matches.length) {

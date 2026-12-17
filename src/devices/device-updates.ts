@@ -2,7 +2,7 @@ import { desktop, type RemoteDevice } from "../bridge/desktop";
 import { isLinkError } from "../bridge/remote";
 import { messages, type Message } from "../i18n/messages";
 import { collapse, fill, h, setAttribute, setText } from "../ui/dom";
-import { fadeText, setHidden } from "../ui/motion";
+import { enterNode, fadeText, moveTiming, setHidden, still, swap } from "../ui/motion";
 import { actionButton, confirmInline, notice, statusLabel } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
 import { compareVersions } from "./versions";
@@ -52,9 +52,10 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
   });
   const ask = notice({ text: askText, icon: "refresh-cw", action: askButton, class: "device-updates-ask" });
   const question = h("span");
+  const questionDetail = h("span");
   const yesWords = h("span");
   const confirm = confirmInline({
-    question, yes: yesWords, yesIcon: "refresh-cw", tone: "primary", hidden: true,
+    question, detail: questionDetail, yes: yesWords, yesIcon: "refresh-cw", tone: "primary", hidden: true,
     onYes: () => {
       ctx.confirming = undefined;
       start();
@@ -65,8 +66,32 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
     },
   });
   const list = h("div", { class: "device-updates-list", role: "list" });
-  const box = collapse(h("div", { class: "device-updates" }, ask, confirm.root, list));
+  const content = h("div", { class: "device-updates" }, ask, confirm.root, list);
+  const frame = h("div", { class: "device-updates-frame" }, content);
+  const box = collapse(frame);
   groupHost.before(box.root);
+
+  // Whatever changes the height of the banner (a question for the words, a row, a reason) glides there: the frame
+  // animates from the height it shows now (also in the middle of an earlier glide, so a change that is interrupted
+  // reverses smoothly) to the new height of the content, which keeps its own size.
+  let lastHeight: number | undefined;
+  let glide: Animation | undefined;
+  /** Until when the banner opens: its own opening already reveals the content, so the frame does not glide too. */
+  let opening = 0;
+  new ResizeObserver(() => {
+    const next = content.getBoundingClientRect().height;
+    const previous = lastHeight;
+    lastHeight = next;
+    if (previous === undefined || !box.root.hasAttribute("data-open") || performance.now() < opening || still(frame)) return;
+    const from = glide?.playState === "running" ? frame.getBoundingClientRect().height : previous;
+    glide?.cancel();
+    glide = undefined;
+    if (Math.abs(from - next) < 0.5) return;
+    glide = frame.animate(
+      [{ height: `${from}px`, overflow: "hidden" }, { height: `${next}px`, overflow: "hidden" }],
+      moveTiming,
+    );
+  }).observe(content);
 
   const rows = new Map<string, { root: HTMLElement; update(device: RemoteDevice, run: Run): void }>();
 
@@ -192,9 +217,9 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
         setAttribute(state, "aria-busy", String(busy(run)));
         if (failed) setText(why, run.reason ?? "");
         setHidden(why, !failed);
-        setHidden(state, failed);
         setText(retryWords, t("updateAllTryAgain"));
-        setHidden(retry, !failed);
+        if (failed) swap([retry], [state]);
+        else swap([state], [retry]);
       },
     };
   }
@@ -207,38 +232,57 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
     const listing = runs.size > 0;
     const confirming = ctx.confirming === "update-all" && behindNow.length > 0 && !listing;
     if (ctx.confirming === "update-all" && !confirming) ctx.confirming = undefined;
+    if ((listing || behindNow.length > 0) && !box.root.hasAttribute("data-open")) opening = performance.now() + 400;
     box.set(listing || behindNow.length > 0);
 
-    setText(askText, behindNow.length === 1
-      ? fill(t("updateAllOne"), { name: behindNow[0].name })
-      : fill(t("updateAllMany"), { count: behindNow.length }));
+    // While the banner closes it keeps its last words.
+    if (behindNow.length > 0) {
+      fadeText(askText, behindNow.length === 1
+        ? fill(t("updateAllOne"), { name: behindNow[0].name })
+        : fill(t("updateAllMany"), { count: behindNow.length }));
+    }
     setText(askWords, t("updateAll"));
     setText(question, t("updateAllConfirm"));
+    setText(questionDetail, t("updateAllDetail"));
     setText(yesWords, t("updateAll"));
-    setHidden(ask, listing || confirming || behindNow.length === 0);
-    setHidden(confirm.root, !confirming);
+    // The question and the offer trade places as one: the one that goes fades out, and then the other fades in.
+    if (confirming) swap([confirm.root], [ask]);
+    else if (listing || behindNow.length === 0) swap([], [ask, confirm.root]);
+    else swap([ask], [confirm.root]);
 
     // The rows keep their place and change in place, so each state crossfades.
     const shown = devices.filter(device => runs.has(device.id));
-    for (const [id, entry] of rows) {
-      if (!runs.has(id)) {
-        entry.root.remove();
-        rows.delete(id);
-      }
-    }
+    // Rows that go leave with the banner, once it has closed, so they do not vanish while it still shows them.
+    if (runs.size === 0) dropRowsSoon();
     for (const device of shown) {
       let entry = rows.get(device.id);
+      const fresh = !entry;
       if (!entry) {
         entry = row();
         rows.set(device.id, entry);
       }
-      list.append(entry.root);
       entry.update(device, runs.get(device.id)!);
+      if (fresh || entry.root.parentElement !== list) {
+        list.append(entry.root);
+        const added = entry.root;
+        window.requestAnimationFrame(() => enterNode(added));
+      }
     }
     // Once every device is done, the list empties itself the next time nothing is left to update.
     if (listing && ![...runs.values()].some(busy) && behindNow.length === 0 && [...runs.values()].every(run => run.phase !== "failed")) {
       clearSoon();
     }
+  }
+
+  let dropping: number | undefined;
+  function dropRowsSoon(): void {
+    if (dropping !== undefined || rows.size === 0) return;
+    dropping = window.setTimeout(() => {
+      dropping = undefined;
+      if (runs.size > 0) return;
+      for (const entry of rows.values()) entry.root.remove();
+      rows.clear();
+    }, 500);
   }
 
   let clearing: number | undefined;

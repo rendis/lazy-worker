@@ -555,7 +555,7 @@ export function mountMeetings(host: Host) {
   // costs first, in place, and only the answer changes the setting.
   const liveFormat = subRow("meetingsLiveFormat", "meetingsLiveFormatNote");
   const liveFormatAsk = confirmInline({
-    question: bind(h("span"), "meetingsLiveFormatAsk"), yes: bind(h("span"), "meetingsLiveFormatTurnOn"), tone: "primary", yesIcon: "type",
+    question: bind(h("span"), "meetingsLiveFormatAsk"), detail: bind(h("span"), "meetingsLiveFormatDetail"), yes: bind(h("span"), "meetingsLiveFormatTurnOn"), tone: "primary", yesIcon: "type",
     onYes: () => {
       liveFormatBox.set(false);
       change(current => ({ ...current, liveFormat: true }));
@@ -589,7 +589,7 @@ export function mountMeetings(host: Host) {
 
   // How often the running summary updates by itself: off, a preset, or a duration of the person's own. "Actualizar resumen"
   // and the end of the meeting update it either way.
-  const cadence = subRow("meetingsLiveSummary");
+  const cadence = subRow("meetingsLiveSummary", "meetingsLiveSummaryNote");
   const presets = [30, 60, 120, 300, 600] as const;
   const every = (seconds: number) => (seconds < 60 ? `${seconds} s` : `${seconds / 60} min`);
   const group = segments({
@@ -659,7 +659,7 @@ export function mountMeetings(host: Host) {
     });
   }
 
-  const instructions = row("pencil", "meetingsInstructions", undefined);
+  const instructions = row("pencil", "meetingsInstructions", "meetingsInstructionsNote");
   const editInstructions: HTMLButtonElement = action("pencil", "meetingsInstructionsEdit", () => summaryInstructions.open(editInstructions));
   instructions.root.append(editInstructions);
   renders.push(() => {
@@ -821,7 +821,7 @@ export function mountMeetings(host: Host) {
 
     const touch = row("fingerprint", "meetingsTouchId", "meetingsTouchIdNote", undefined, "label");
     touch.root.append(toggle(touch.label, () => settings.requireTouchId, requireTouchId => change(current => ({ ...current, requireTouchId }))));
-    const relock = row("lock", "meetingsRelock", undefined);
+    const relock = row("lock", "meetingsRelock", "meetingsRelockNote");
     relock.root.classList.add("meetings-sub-row");
     relock.root.append(choice(relock.label, [["screenLock", "meetingsRelockScreenLock", "lock"], ["idle10", "meetingsRelockIdle", "clock"]] as const,
       () => settings.relock, value => change(current => ({ ...current, relock: value }))).root);
@@ -1006,6 +1006,7 @@ export function mountMeetings(host: Host) {
     recordingChanged: () => void api.refresh().catch(() => {}),
     fail: error => host.fail(error),
     openJobs: from => jobs.open(from, "summary"),
+    localMissing: () => localMissing(),
     previewRecording: async () => {
       const recording = (await desktop.getMeetingsState()).recording;
       if (!recording) return null;
@@ -1140,7 +1141,10 @@ export function mountMeetings(host: Host) {
     open: () => api.showSummaries(),
   });
   renders.push(meter.render);
-  library.root.querySelector(".lib-heading")!.append(h("div", { class: "meetings-heading-tools" }, controls, meter.root));
+  // Before the Record button, so the order of the keyboard is the order of the line.
+  library.root.querySelector(".lib-heading-actions")!.before(h("div", { class: "meetings-heading-tools" }, controls));
+  // The plan meter sits at the end of the line of the tabs, where there is room, so the title line stays one line.
+  library.root.querySelector(".lib-table-tools")!.append(meter.root);
   actions.prepend(statusSlot);
   actions.append(gearTip);
   track(() => gearIcon.setLabel(t("meetingsSettingsOpen")));
@@ -1345,8 +1349,6 @@ export function mountMeetings(host: Host) {
     try {
       await desktop.startMeetingRecording(source);
       pages.flushNotes();
-      // Recording does not wait for the local model, but the person hears now that the text and summary will.
-      if (localMissing()) host.fail("meetingsLocalNotReady");
     } catch (error) {
       if (error === "meetingSourceUnavailable") await prep.open(record);
       throw error;

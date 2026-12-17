@@ -47,7 +47,7 @@ export function mountDeviceLeaving(ctx: DevicesContext): LeavingApi {
       ctx.confirming = undefined;
       ctx.render();
       drop.button.focus();
-    }, { icon: "user-minus" });
+    }, { icon: "user-minus", detail: t("leavingDropDetail") });
     const confirm = dropAsk.root;
     undo.button.addEventListener("click", () => void undoLeaving(entry));
     drop.button.addEventListener("click", () => {

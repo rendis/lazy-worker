@@ -135,6 +135,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   document.getElementById("mailbox-clear")!.replaceWith(clear);
   const ask = confirmInline({
     question: h("span", { "data-text": "mailboxClearConfirm" }, messages.en.mailboxClearConfirm),
+    detail: h("span", { "data-text": "mailboxClearDetail" }, messages.en.mailboxClearDetail),
     yes: h("span", { "data-text": "mailboxClearYes" }, messages.en.mailboxClearYes), yesIcon: "list-x",
     onNo: () => showConfirm(false),
     onYes: () => {

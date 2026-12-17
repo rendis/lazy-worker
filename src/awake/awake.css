@@ -35,3 +35,6 @@
   .awake-group .run-for-modes label { padding-inline: 4px; }
 }
 .awake-card > .tool-pills { margin: 16px 0 4px; }
+
+/* When this tool turns off by itself: one line under the title of the session. */
+.awake-card .awake-ends { margin: -2px 0 6px; font-size: 13.5px; }

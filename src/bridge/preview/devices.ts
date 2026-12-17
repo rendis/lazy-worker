@@ -96,10 +96,20 @@ function sampleControllers(now: number): Controller[] {
   };
   // `?controllers=one` is one controller without Screen, so turning Screen Sharing on offers it by name.
   if (previewQuery.get("controllers") === "one") return [office];
+  // The first device has Control total with Files for good and Terminal until 18:00 (two hours on after 16:00). With
+  // `?shell-expired` its Terminal ends six seconds after the page opens, so its row, its window, and the bell show an end.
+  const evening = new Date();
+  evening.setHours(evening.getHours() < 16 ? 18 : evening.getHours() + 2, 0, 0, 0);
+  const shellEnd = previewQuery.has("shell-expired") ? now + 6 : Math.floor(evening.getTime() / 1000);
+  // The second has a Custom level with Files for an hour.
+  office.files = { scope: "folders", folders: ["~/Lazy Worker"], mode: "read", until: now + 3600 };
+  office.permissions.files = true;
   return [
     {
       id: "studio", name: "iMac del estudio", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
-      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
+      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: true, files: true, custom: ["tools", "awake", "passThrough", "providers", "hub"] },
+      shell: { until: shellEnd },
+      files: { scope: "folders", folders: ["~/Documents", "~/Downloads"], mode: "readWrite", until: "untilOff" },
     },
     office,
     {
@@ -223,6 +233,11 @@ function previewDeviceList(now: number): DevicesOverview {
         user: "studio", host: "imac-del-estudio.local", port: 22, added: now - 12 * 86400,
         tools: [{ id: "activity", running: true }, { id: "caffeinate", running: false }],
         apps: { pinned: [...previewPinned] }, ...previewHubShareOf("studio", true),
+        // With `?share-bridged`, the hub also bridges the Pass-through and a provider of another device it controls.
+        ...previewQuery.has("share-bridged") ? { shareBridged: [
+          { name: "via:00000000000000000000000000000b1d:passthrough", device: "Office iMac", title: null, icon: "globe" },
+          { name: "via:00000000000000000000000000000b1d:provider:p-office-kimi", device: "Office iMac", title: "Kimi", icon: "kimi" },
+        ] } : {},
       },
       {
         id: "old", name: "MacBook Air de la oficina con un nombre muy largo para probar el ajuste", kind: "laptop",

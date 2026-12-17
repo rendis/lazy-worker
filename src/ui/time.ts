@@ -66,6 +66,17 @@ export function formatMoment(epochSeconds: number, locale: string, now = new Dat
     : moment.toLocaleString(locale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+/**
+ * The moment of a log entry, with seconds and zero-padded on every day: the time alone for today (`04:06:30`) and the
+ * date before it for another day (`16/12, 23:06:10`). `now` exists for tests.
+ */
+export function formatLogMoment(epochSeconds: number, locale: string, now = new Date()): string {
+  const moment = new Date(epochSeconds * 1000);
+  return isToday(epochSeconds, now)
+    ? moment.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+    : moment.toLocaleString(locale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
 /** True when the moment falls on the same calendar day as `now`. `now` exists for tests. */
 export function isToday(epochSeconds: number, now = new Date()): boolean {
   const moment = new Date(epochSeconds * 1000);

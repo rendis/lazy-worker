@@ -172,7 +172,7 @@ export function mountProviders(host: ProvidersHost) {
   // Delete is the one secondary action of a saved key, so it sits in the More menu and asks in its row.
   const keyMore = moreMenu({
     label: t("providerKeyMore"), class: "outlined", fail: error => host.fail(errorKey(error, "providerKeyFailed")),
-    choices: () => [{ glyph: "trash-2", label: t("providerKeyDelete"), danger: true, question: t("providerKeyDeleteConfirm"), run: forgetKey }],
+    choices: () => [{ glyph: "trash-2", label: t("providerKeyDelete"), danger: true, question: t("providerKeyDeleteConfirm"), detail: t("providerKeyDeleteDetail"), run: forgetKey }],
   });
   const test = actionButton({ icon: "plug-zap", label: word("span", "providerTest"), class: "provider-test" });
   const testState = h("p", { class: "setting-note provider-test-state", role: "status" });
@@ -582,7 +582,7 @@ export function mountProviders(host: ProvidersHost) {
         const error = current.error ? errorKey(current.error, "providerStartFailed") : undefined;
         // The card says who may use it. A problem or the clients that use it now come first.
         note.textContent = error ? t(error) : reason ? t(reason) : current.on && current.sessions
-          ? t("providerSessions").replace("{count}", String(current.sessions)) : host.sharedNote(current.id);
+          ? t("providerSessions").replace("{count}", String(current.sessions)) : current.on ? host.sharedNote(current.id) : t("notShared");
         note.toggleAttribute("data-warning", Boolean(error || reason));
         quickInput.checked = current.quickStart;
         quickInput.disabled = Boolean(locked);
@@ -789,7 +789,7 @@ export function mountProviders(host: ProvidersHost) {
   function blank(entry: ProviderTemplate): ProviderServer {
     const taken = new Set(servers.map(server => server.name));
     let label = entry.id === "other" ? "" : entry.name;
-    for (let count = 2; label && taken.has(label); count++) label = `${entry.name} ${count}`;
+    for (let count = 2; label && taken.has(label); count++) label = `${entry.name} (${count})`;
     return {
       id: "", template: entry.id, name: label, icon: entry.icon, anthropicUrl: entry.anthropicUrl, responsesUrl: entry.responsesUrl,
       models: { ...entry.models, codexReview: null, codexSubagent: null }, port: 0, quickStart: false, keyHeader: entry.keyHeader,

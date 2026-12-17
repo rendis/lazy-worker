@@ -1,5 +1,6 @@
 import { type ProxyNetwork, type AccessLevel, desktop, type CapabilityId } from "../bridge/desktop";
-import { levelChoice, levels } from "./device-capabilities";
+import { levelChoice } from "./device-capabilities";
+import { type DurationKind, type FilesConfig, type SensitiveId, type SensitiveRow, minutesFor, sensitiveGroup, sensitiveIds, sensitiveRow } from "./device-sensitive";
 import { type Message } from "../i18n/messages";
 import { h, setText, note, icon, type Child, setAttribute, fill } from "../ui/dom";
 import { hideNow, only, fadeText } from "../ui/motion";
@@ -26,7 +27,8 @@ export type PairingApi = {
 };
 
 export function mountAllowControl(ctx: DevicesContext): PairingApi {
-  const { addButton, allowButton, host, t, capabilityWindow, registry, bind, codeFilter, seconds, settleIcons, deviceList, setTip, select } = ctx;
+  const { addButton, allowButton, host, t, capabilityWindow, fileGrants, registry, bind, codeFilter, seconds, settleIcons, deviceList, setTip, select } = ctx;
+  const store = ctx.sensitive;
 
   const addTip = addButton.parentElement!;
   const allowTip = allowButton.parentElement!;
@@ -52,7 +54,6 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const grant: { level: AccessLevel | undefined } = { level: undefined };
   const pairingLevel = (): AccessLevel => grant.level ?? ctx.overview?.thisDevice.pairingLevel ?? { kind: "paired" };
 
-  const levelHint = h("p", { class: "setting-note pair-permission-hint", id: "pair-permission-level" });
   /** Sends a change of the choices to the open window. The code and its time stay. */
   function applyGrant(): void {
     void desktop.setPairingPermissions({ level: pairingLevel() }).catch(error => host.fail(error));
@@ -79,19 +80,94 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
       applyGrant();
     };
     if (current.kind !== "custom") choose(list);
-    capabilityWindow.open(t("pairNewDevice"), registry(), list, from, choose);
+    // The window lists the capabilities only: the level and the sensitive permissions stay here, beside the code.
+    capabilityWindow.open({ key: "pairing", name: t("pairNewDevice"), registry: registry(), custom: list }, from, {
+      onChange: level => { if (level.kind === "custom") choose(level.capabilities); },
+    });
   });
-  // In the pairing window each option is as wide as its words, so the long Custom keeps one line.
-  pairLevel.group.setAttribute("data-fit", "");
-  pairLevel.group.setAttribute("aria-describedby", levelHint.id);
+  pairLevel.hint.id = "pair-permission-level";
+  pairLevel.group.setAttribute("aria-describedby", pairLevel.hint.id);
   const levelRow = h("div", { class: "pair-permission pair-level" },
     // The choice takes its own line under its label, so its three words keep their room in the narrow window.
     settingRowOf({ icon: "shield", label: bind(h("span"), "levelLabel") }),
-    pairLevel.group, levelHint);
+    pairLevel.group, pairLevel.hint);
+
+  // Files and Terminal, as in the permissions window. The device does not exist here yet, so the choice waits and is
+  // given at this device right after the pairing worked. They start off the first time, then as the last pairing left them.
+  let sensitive: Partial<Record<SensitiveId, DurationKind>> = {};
+  let pairFiles: FilesConfig | undefined;
+  function resetSensitive(): void {
+    pairFiles = store.lastFiles();
+    sensitive = store.pairing();
+    if (!pairFiles) delete sensitive.files;
+  }
+  resetSensitive();
+  function setSensitive(id: SensitiveId, kind: DurationKind | undefined): void {
+    if (kind) sensitive[id] = kind; else delete sensitive[id];
+    store.setPairing(sensitive);
+    renderPairLevel();
+  }
+  /** Chooses where Files reaches, for the device that pairs. Nothing is granted until it paired. */
+  function chooseFiles(from: HTMLElement, kind: DurationKind): void {
+    fileGrants.open({ name: t("pairNewDevice") }, from, {
+      minutes: minutesFor(kind) ?? null, initial: pairFiles,
+      onDone: config => {
+        pairFiles = config;
+        store.setLastFiles(config);
+        setSensitive("files", kind);
+      },
+      onCancel: renderPairLevel,
+    });
+  }
+  const pairRows = Object.fromEntries(sensitiveIds.map(id => [id, sensitiveRow(host, id, {
+    onSwitch: (on, input) => {
+      if (!on) return setSensitive(id, undefined);
+      const kind = store.lastKind(id);
+      if (id === "files" && !pairFiles) return chooseFiles(input, kind);
+      setSensitive(id, kind);
+    },
+    onDuration: kind => {
+      store.setLastKind(id, kind);
+      setSensitive(id, kind);
+    },
+    onFolders: id === "files" ? from => chooseFiles(from, sensitive.files ?? store.lastKind("files")) : undefined,
+  })])) as Record<SensitiveId, SensitiveRow>;
+  const pairSensitive = sensitiveGroup(t, sensitiveIds.map(id => pairRows[id]));
+
   function renderPairLevel(): void {
     const level = pairingLevel();
     pairLevel.show(level, registry().length, pairCustom ?? offeredCustom());
-    setText(levelHint, t(levels.find(item => item.kind === level.kind)!.hint));
+    pairSensitive.retranslate();
+    for (const id of sensitiveIds) {
+      const kind = sensitive[id];
+      pairRows[id].set({ on: kind !== undefined, kind, files: id === "files" ? pairFiles : undefined });
+    }
+  }
+
+  /** Gives the device that just paired what the person chose for it here, at this device, as the permissions window would. */
+  let appliedFor: string | undefined;
+  async function applySensitive(peer: string): Promise<void> {
+    if (appliedFor === peer) return;
+    appliedFor = peer;
+    const chosen = { ...sensitive };
+    const files = pairFiles;
+    for (const id of sensitiveIds) {
+      const kind = chosen[id];
+      if (!kind) continue;
+      const minutes = minutesFor(kind) ?? minutesFor("today")!;
+      try {
+        if (id === "shell") {
+          const granted = await desktop.grantShell(peer, minutes);
+          if (granted) store.granted(peer, id, granted.until, kind, false);
+        } else if (files) {
+          const granted = await desktop.grantFiles(peer, files.scope, files.folders, files.mode, minutes);
+          store.granted(peer, id, granted.until, kind, false);
+        }
+      } catch (error) {
+        host.fail(error);
+      }
+    }
+    await ctx.refresh();
   }
 
   const openLabel = h("span");
@@ -108,7 +184,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const choices = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
     levelRow,
-    bind(h("p", { class: "setting-note pair-hint" }), "pairShellNever"));
+    pairSensitive.root);
 
   const codeText = h("output", { class: "pair-code" });
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
@@ -138,6 +214,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   /** Puts the choices back at the safe default, for the next window. */
   function resetGrant(): void {
     Object.assign(grant, { level: undefined });
+    resetSensitive();
   }
 
   const pairOverlay = mountWindow(pairWindow, pairClose, { onClose: () => {
@@ -178,6 +255,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
         const added = (ctx.overview?.thisDevice.controllers ?? []).filter(({ id }) => !baseline.has(id));
         outcomeName = added.length ? added[added.length - 1].name : undefined;
         stage = "done";
+        if (added.length) void applySensitive(added[added.length - 1].id);
       }
     }
     only([setupStage, openStage, doneStage], [stageNode()]);

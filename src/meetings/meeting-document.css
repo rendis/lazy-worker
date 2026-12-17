@@ -115,7 +115,7 @@
 .doc-token-add { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
 /* The x of a word floats over its corner, so it never moves the words around it. */
 /* The x of a word has a tip, so its wrapper floats over the corner and the button sits in it. */
-.doc-token > .tip { position: absolute; top: -7px; right: -5px; z-index: 1; }
+.doc-token > .tip:not(.speaker-avatar) { position: absolute; top: -7px; right: -5px; z-index: 1; }
 .doc-token-x {
   position: static; display: grid; place-items: center; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%;
   background: var(--panel); box-shadow: 0 0 0 1px var(--line); color: var(--secondary); opacity: 0; transition: opacity var(--motion-fast) ease;
@@ -191,9 +191,21 @@
 .summary-row + .summary-row { margin-top: 6px; }
 .summary-row-label { padding-top: 4px; user-select: none; }
 .summary-row-label .point-kind { margin: 0; }
+/* The box: each kind is a block with its heading over its items, no wide label column. Blockers first, then agreements; a
+   block with nothing in it is not there. */
+.summary-box-rows { display: flex; flex-direction: column; gap: 10px; }
+.summary-box .summary-row { display: block; margin: 0; }
+.summary-box .summary-row[data-row="blockers"] { order: -1; }
+.summary-box .summary-row:is([data-row="team"], [data-row="questions"]) { order: 1; }
+.summary-box .summary-row-label { padding: 0 0 1px; }
+.summary-box .summary-row-label .point-kind { padding: 0; background: none; font-size: 13px; }
+.summary-box .summary-row-label .point-kind .lucide { width: 14px; height: 14px; }
+.summary-box .summary-row-word { font-size: 13px; }
 .summary-row-body ul { margin: 0; }
 .summary-row-word { color: var(--secondary); font-size: 13.5px; font-weight: 650; }
-.summary-row-word:is([data-row="blocker"], [data-row="waiting"]) { color: color-mix(in srgb, var(--danger, #c0392b) 78%, var(--text)); }
+/* Red is for what blocks; a wait is amber. */
+.summary-row-word[data-row="blocker"] { color: color-mix(in srgb, var(--danger, #c0392b) 78%, var(--text)); }
+.summary-row-word[data-row="waiting"] { color: var(--pending-color); }
 .summary-row-word[data-row="asks"] { color: color-mix(in srgb, var(--choice) 80%, var(--text)); }
 .summary-person { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .summary-person:last-of-type { border-bottom: 0; }
@@ -229,23 +241,24 @@
 .doc-tasks { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .doc-task {
   display: grid;
-  grid-template-columns: 17px minmax(0, 1fr) minmax(96px, max-content) minmax(54px, 14%) 23px;
+  /* Fixed columns: the circle of the source, the owner and the date line up row under row. */
+  grid-template-columns: 17px minmax(0, 1fr) 19px 104px 64px 23px;
   align-items: center;
   gap: 0 9px;
   min-height: 36px;
 }
-.doc-task-words { display: flex; align-items: center; min-width: 0; }
-.doc-task-words .doc-task-text { flex: 0 1 auto; min-width: 0; width: 100%; }
+.doc-task-source { display: grid; place-items: center; min-width: 0; }
+.doc-task-source .doc-cite-box { margin: 0; }
 .doc-task input:not([type="checkbox"]) { min-width: 0; padding: 4px 3px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; font-size: 15px; text-overflow: ellipsis; }
 .doc-task input:enabled:hover { border-color: var(--hairline); }
 .doc-task input:focus-visible { border-color: var(--choice); }
-.doc-task input.doc-task-by { font-size: 13px; color: var(--secondary); text-align: end; }
+.doc-task input.doc-task-by { width: 100%; font-size: 13px; color: var(--secondary); text-align: start; }
 .doc-task[data-done="true"] .doc-task-text { text-decoration: line-through; color: var(--secondary); }
 .doc-task-check { width: 17px; height: 17px; margin: 0; accent-color: var(--choice); }
 .doc-task-remove { opacity: 0; transition: opacity var(--motion-fast) ease; }
 .doc-task:is(:hover, :focus-within) .doc-task-remove { opacity: 1; }
 /* The owner and the date show when they have something to say: an empty one waits for the pointer or the keyboard on its row. */
-.doc-task-owner-box { position: relative; display: inline-flex; min-width: 0; max-width: 170px; justify-content: flex-end; }
+.doc-task-owner-box { position: relative; display: flex; min-width: 0; justify-content: flex-start; }
 .doc-task-owner { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 28px; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: 13px; }
 .doc-task-owner:enabled:hover { border-color: var(--hairline); }
 .doc-task-owner:focus-visible { outline: none; border-color: var(--choice); }
@@ -502,9 +515,13 @@
 /* The replies to a point and what came of it: nested, quieter lines under the point ("↳ Gonzalo recomienda: …"), then
    "→ Quedó: …" with who does it, or "Por definir". */
 .doc-editor .ProseMirror li > ul:not([data-folded]) { margin-block: 2px 4px; }
-.doc-editor .ProseMirror li > ul > li:has(> p[data-contrib]) { list-style: none; }
-.doc-editor .ProseMirror li > ul > li > p { color: var(--secondary); font-size: .94em; }
-.summary-contrib-avatar { display: inline-flex; vertical-align: -3px; margin-inline-end: 5px; }
+/* A reply sits under the left edge of its point's text (no bullet, no extra indent): its avatar hangs in the margin of the
+   text, centered on the first line, so a long reply wraps under its own words. */
+.doc-editor .ProseMirror li > ul:has(> li > p[data-contrib]) { padding-inline-start: 0; }
+.doc-editor .ProseMirror li > ul > li:has(> p[data-contrib]) { margin: 2px 0; padding-inline-start: 0; list-style: none; }
+.doc-editor .ProseMirror li > ul > li > p { color: var(--secondary); font-size: .92em; line-height: 1.55; }
+.doc-editor .ProseMirror li > ul > li > p[data-contrib] { padding-inline-start: 25px; text-indent: -25px; }
+.summary-contrib-avatar { display: inline-grid; place-items: center; width: 19px; height: 19px; margin-inline-end: 6px; text-indent: 0; vertical-align: -5px; }
 .summary-contrib-avatar .speaker-avatar { min-width: 18px; height: 18px; font-size: 9.5px; box-shadow: none; }
 .summary-contrib-verb { margin-inline: 3px 0; color: var(--secondary); user-select: none; }
 .doc-editor .ProseMirror p[data-note="outcome"], .doc-editor .ProseMirror p[data-note="outcome-ref"] { margin-top: 2px; }
@@ -532,3 +549,28 @@
   position: static; display: inline-flex; gap: 4px; width: auto; height: 24px; margin: 2px 0; padding: 0 6px 0 2px; opacity: 1; translate: none;
   color: var(--secondary); font-size: var(--text-s);
 }
+
+/* The header in three short lines: the date with its lock and the tasks, the people, and the folder, type and tags. */
+.doc-props { gap: 2px; margin-top: 10px; }
+.doc-prop-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; min-width: 0; }
+.doc-prop[data-compact] .doc-prop-label { width: auto; margin-inline-end: 8px; }
+.doc-prop[data-compact] { align-items: center; min-width: 0; }
+.doc-prop[data-compact] > .doc-prop-value { flex: 0 1 auto; }
+.doc-prop[data-property="docParticipants"] { align-items: flex-start; }
+.doc-prop-line > .doc-prop { flex: 0 1 auto; }
+.doc-prop-organize > .doc-prop[data-property="docTags"] { flex: 1 1 160px; }
+.doc-privacy { display: inline-grid; place-items: center; margin-inline-start: 10px; color: var(--secondary); }
+.doc-privacy .lucide { width: 14px; height: 14px; }
+.doc-tasks-jump { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; color: var(--secondary); font-size: 14px; }
+.doc-tasks-jump .lucide { width: 15px; height: 15px; }
+.doc-tasks-jump:hover { color: var(--text); }
+/* A name that waits for a yes: the dashed outline and the "?" of the chips. */
+.doc-token[data-state="suggested"] .doc-person-initial { background: transparent; outline: 1.4px dashed var(--choice); outline-offset: -1.4px; }
+.doc-token-mark { color: var(--choice); font-weight: 800; font-size: .86em; }
+/* Tags and their suggestions in one aligned row that wraps whole chips, never a ragged second line under the label. */
+.doc-prop-organize .doc-tokens-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; line-height: normal; }
+.doc-prop-organize .doc-tokens { display: contents; }
+.doc-prop-organize .doc-token { margin-inline-end: 0; }
+/* The tags keep their chips together: when they do not fit beside the folder and type, the whole group moves to its own line. */
+.doc-prop-organize > .doc-prop[data-property="docTags"] { flex: 0 0 auto; max-width: 100%; }
+.doc-prop-organize .doc-tags-row { flex-wrap: wrap; align-items: center; gap: 4px 8px; }

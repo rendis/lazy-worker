@@ -7,7 +7,7 @@ import { openKey } from "./device-context";
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type NavApi = {
   persist: () => void;
-  deviceTabs: (key: string, label: string, specs: readonly TabSpec[], summaries: boolean, onSelect: (id: string) => void) => { root: HTMLDivElement; selected: () => string; select: (id: string, focus?: boolean) => void; summary: (id: string, text: string, dot?: boolean | "pending") => void; };
+  deviceTabs: (key: string, label: string, specs: readonly TabSpec[], summaries: boolean, onSelect: (id: string) => void) => { root: HTMLDivElement; selected: () => string; select: (id: string, focus?: boolean) => void; summary: (id: string, text: string, dot?: boolean | "pending", tip?: string) => void; };
   showsTab: (key: string, id: string, first: string) => boolean;
   setOpen: (key: string, open: boolean) => void;
   isOpen: (key: string) => boolean;

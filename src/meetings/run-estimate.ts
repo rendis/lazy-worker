@@ -31,13 +31,11 @@ export function runSpend(engine: "local" | "plan" | "provider", model: MeetingMo
   if (calls === 0) return { kind: "none" };
   if (engine === "local") return { kind: "free" };
   const cost = model?.cost;
+  // A plan bills its own usage (a multiplier of uses, or nothing), never dollars, whatever token prices the list also carries.
+  if (engine === "plan") return cost?.multiplier === 0 ? { kind: "included" } : { kind: "uses", uses: calls * (cost?.multiplier ?? 1) };
   if (cost && (cost.input !== null || cost.output !== null)) {
     const { input, output } = runTokens(chars, redo);
     return { kind: "dollars", dollars: (input * (cost.input ?? 0) + output * (cost.output ?? 0)) / 1_000_000 };
-  }
-  if (engine === "plan") {
-    if (cost?.multiplier === 0) return { kind: "included" };
-    return { kind: "uses", uses: calls * (cost?.multiplier ?? 1) };
   }
   return { kind: "calls", calls };
 }
