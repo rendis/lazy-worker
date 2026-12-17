@@ -1,11 +1,19 @@
 //! A reorganization on the real local engine: Gemma 4 E4B (compact, Q4_0) through steps B to D on a realistic library of 40
-//! meetings. It skips, with a line on standard error, when the file is not in `~/.cache/lazy-worker-poc/models` or when this
+//! meetings, and the whole run (classification first) on a library of one meeting with no type, tags or folder. It skips, with a line on standard error, when the file is not in `~/.cache/lazy-worker-poc/models` or when this
 //! system has no adapter. Run it with `npm run test:models`, or alone with
 //! `cargo test --manifest-path src-tauri/Cargo.toml organize::real_tests -- --ignored --nocapture`.
 
 use super::{organizer, reorganize::{self, Proposal}, series_key, tags::Origin, Organization};
 use crate::{
-    meetings::{engine::local::Local, export::Language, model::Folder, models::ModelStore, vault::Meta},
+    meetings::{
+        engine::local::Local,
+        export::Language,
+        model::Folder,
+        models::ModelStore,
+        settings::SummaryLanguage,
+        summary::{people::Roster, prompt::Summary},
+        vault::{Meta, Segment},
+    },
     platform,
 };
 use std::{collections::BTreeMap, fmt::Write, path::PathBuf, time::Instant};
@@ -175,15 +183,17 @@ fn the_local_model_reorganizes_a_realistic_library_and_a_second_run_changes_noth
     let mut report = String::new();
     let mut count = 0;
     let mut run = |label: &str, extra: &str, folders: &[Folder], metas: &[(String, Meta)], org: &Organization, report: &mut String| -> Result<Proposal, crate::platform::Code> {
-        let lines = |ids: &[String]| {
+        let lines = |ids: &[String], metas: &[(String, Meta)], org: &Organization| {
             Ok(metas.iter().filter(|(id, _)| ids.contains(id)).map(|(id, meta)| (meta.started_at, id.clone(), reorganize::line(id, meta, folders, org, language, overviews.get(id).map(String::as_str)))).collect())
         };
+        // This library has no summaries: its meetings with no type stay so, and steps B to D are what it measures.
+        let typing = organizer::Typing { read: &|_| None, summary_language: SummaryLanguage::Es, similar: &|_, _| None };
         let started = Instant::now();
         let mut new_id = || {
             count += 1;
             format!("new{count:02}")
         };
-        let proposal = organizer::plan(&engine, criteria, extra, language, organizer::Library { folders, metas, org }, &lines, &mut new_id)?;
+        let proposal = organizer::plan(&engine, criteria, extra, language, organizer::Library { folders, metas, org }, &lines, &typing, &mut new_id)?;
         let text = format!("== {label} ({:.0} s) ==\n{}", started.elapsed().as_secs_f32(), tree(&proposal, metas));
         eprintln!("{text}");
         report.push_str(&text);
@@ -227,4 +237,89 @@ fn the_local_model_reorganizes_a_realistic_library_and_a_second_run_changes_noth
         let inside = calls.iter().filter(|(id, meta)| clients.moves.get(id).cloned().unwrap_or_else(|| meta.folder.clone()).as_deref() == Some(folder.id.as_str())).count();
         assert!(inside * 2 > calls.len(), "most calls of {name} are in its folder: {inside} of {}", calls.len());
     }
+}
+
+/// The library of the owner's first real meeting: one Teams call with a generic window name, no type, no tags, no folder.
+fn single() -> (Vec<(String, Meta)>, Summary, Vec<Segment>) {
+    let meta = Meta { title: "Reunión de Teams".into(), window_title: Some("Reunión de Teams".into()), title_auto: true, started_at: 1_765_872_000, seconds: 1500, ..Meta::default() };
+    let line = |id: u64, speaker: &str, text: &str| Segment { id, start_ms: id * 20_000, end_ms: id * 20_000 + 15_000, speaker: Some(speaker.into()), text: text.into(), tentative: false, model: None };
+    let segments = vec![
+        line(1, "v1", "Buenos días, empezamos la daily del equipo RFID. Cada uno cuenta qué hizo ayer, qué hará hoy y si tiene bloqueos."),
+        line(2, "you", "Ayer terminé la integración del POS con el servicio de inventario RFID; hoy sigo con las pruebas de UAT."),
+        line(3, "v2", "Yo revisé las antenas de la tienda piloto: dos lectores pierden etiquetas en la zona de cajas, hoy los recalibro."),
+        line(4, "v3", "En los logs de los microservicios vi timeouts del servicio de lecturas RFID cuando hay muchas etiquetas a la vez."),
+        line(5, "v1", "Bloqueo: UAT no puede avanzar hasta que el POS reciba bien las lecturas de las antenas."),
+        line(6, "v3", "Hoy agrego trazas en los logs de los microservicios para ver dónde se pierden las lecturas RFID."),
+        line(7, "you", "Coordino con el cliente la fecha de UAT del POS cuando esté arreglado lo de las antenas."),
+    ];
+    let summary: Summary = serde_json::from_value(serde_json::json!({
+        "version": 2,
+        "overview": "Daily standup del equipo de RFID para retail: avances de la integración del POS con el inventario RFID, la calibración de antenas en la tienda piloto, timeouts en los logs de los microservicios y el bloqueo de las pruebas de UAT.",
+        "topics": [
+            {"title": "Integración POS y UAT", "points": [
+                {"text": "@{you} terminó la integración del POS con el inventario RFID y sigue con las pruebas de UAT.", "kind": "point", "sources": [2]},
+                {"text": "UAT queda bloqueado hasta que el POS reciba bien las lecturas.", "kind": "blocker", "sources": [5, 7]}]},
+            {"title": "Antenas RFID", "points": [
+                {"text": "Dos lectores de la zona de cajas pierden etiquetas; @{v2} los recalibra hoy.", "kind": "point", "sources": [3, 5]}]},
+            {"title": "Logs de microservicios", "points": [
+                {"text": "Timeouts del servicio de lecturas RFID con muchas etiquetas; @{v3} agrega trazas.", "kind": "point", "sources": [4, 6]}]}],
+        "tasks": [{"text": "Recalibrar los lectores de la zona de cajas", "owner": "@{v2}", "due": "hoy", "sources": [3]}]
+    })).unwrap();
+    (vec![("m00".to_owned(), meta)], summary, segments)
+}
+
+#[test]
+#[ignore = "runs the real models, alone: npm run test:models"]
+fn the_local_model_gives_a_single_meeting_a_type_tags_and_a_folder() {
+    let Some(cached) = cached_model() else {
+        eprintln!("skipped: {MODEL} is not in ~/.cache/lazy-worker-poc/models");
+        return;
+    };
+    let dir = crate::test_support::fresh_path("lw-real-reorganize-single");
+    std::fs::create_dir_all(dir.join("engine")).unwrap();
+    if std::fs::hard_link(&cached, dir.join("engine").join(MODEL)).is_err() {
+        eprintln!("skipped: the cached model cannot be linked into the test folder here");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let engine = Local::new(platform::system().language_model, ModelStore::new_for(dir.clone(), Some(16 << 30)));
+    let (metas, summary, segments) = single();
+    let org = Organization::default();
+    let mut report = String::new();
+    for language in [Language::Es, Language::En] {
+        let lines = |ids: &[String], metas: &[(String, Meta)], org: &Organization| {
+            Ok(metas.iter().filter(|(id, _)| ids.contains(id)).map(|(id, meta)| (meta.started_at, id.clone(), reorganize::line(id, meta, &[], org, language, summary.overview.as_deref()))).collect())
+        };
+        let read = |_: &str| Some(organizer::Reading { summary: summary.clone(), segments: segments.clone(), roster: Roster::default() });
+        let typing = organizer::Typing { read: &read, summary_language: SummaryLanguage::AsSpoken, similar: &|_, _| None };
+        let mut count = 0;
+        let mut new_id = || {
+            count += 1;
+            format!("new{count:02}")
+        };
+        let started = Instant::now();
+        let proposal = match organizer::plan(&engine, reorganize::base_criteria(language), "", language, organizer::Library { folders: &[], metas: &metas, org: &org }, &lines, &typing, &mut new_id) {
+            Ok(proposal) => proposal,
+            Err(code) => {
+                eprintln!("skipped: the local engine cannot run here ({code})");
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+        };
+        let given = proposal.classified.get("m00").cloned().unwrap_or_default();
+        let text = format!("== one meeting, {language:?} ({:.0} s) ==\nclassified: {:?}\n{}", started.elapsed().as_secs_f32(), given, tree(&proposal, &metas));
+        eprintln!("{text}");
+        report.push_str(&text);
+        report.push('\n');
+        sound(&proposal, &metas);
+        assert!(!proposal.unchanged(), "a single meeting with nothing gets a proposal");
+        assert!(given.kind.is_some(), "the meeting gets a type: {given:?}");
+        assert!(!given.tags.is_empty(), "the meeting gets tags: {given:?}");
+        let folder = proposal.moves.get("m00").cloned().flatten().unwrap_or_else(|| panic!("the meeting gets a folder\n{text}"));
+        assert!(proposal.folders.iter().any(|known| known.id == folder), "its folder is in the tree");
+    }
+    if let Ok(path) = std::env::var("LW_REORGANIZE_SINGLE_REPORT") {
+        let _ = std::fs::write(path, &report);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

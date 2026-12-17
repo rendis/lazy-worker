@@ -60,6 +60,10 @@
 .org-field .setting-note { margin: 0; }
 .org-field-head, .org-field-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .org-field-foot .setting-note { flex: 1 1 240px; min-width: 0; }
+.org-base-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.org-base-first { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: var(--text-s); }
+.org-base .collapse > div { display: grid; gap: 6px; min-width: 0; }
+.org-change-title { font-weight: 600; }
 .org-base-state { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-s); color: var(--secondary); }
 .org-base-state .lucide { width: 14px; height: 14px; color: var(--choice); transition: opacity var(--motion-fast) ease; }
 .org-base-state[data-state="ours"] .lucide { opacity: 0; }
@@ -82,6 +86,8 @@
 .org-extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; }
 .org-extras .org-section { gap: 2px; max-height: 92px; overflow-y: auto; min-height: 0; }
 .org-extras .org-change { min-height: 28px; }
+/* The tip of a skip opens beside it: below, it would make its scrolling list scroll for nothing. */
+.org-extras .org-change .tip[data-tip]::after { top: 50%; right: calc(100% + 6px); translate: 0 -50%; }
 .org-columns { min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
 .org-pane { display: grid; gap: 6px; min-width: 0; padding: 10px; border-radius: var(--radius-m); background: var(--track); overflow-y: auto; min-height: 0; align-content: start; }
 .org-tree { display: grid; gap: 2px; min-width: 0; }

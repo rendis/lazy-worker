@@ -614,7 +614,7 @@ fn the_owner_of_a_task_stays_when_they_speak_a_cited_line_even_if_no_line_says_t
     let mut summary = prompt::parse(output, &known, false, 0).unwrap();
     summary.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
     let owners: Vec<_> = summary.tasks.iter().map(|task| task.owner.as_deref()).collect();
-    assert_eq!(owners, [Some("Tommy"), Some("Yo"), None, None], "Tommy speaks line 1 and the owner of the device line 2; Person 1 speaks neither; Pedro is nowhere");
+    assert_eq!(owners, [Some("Tommy"), Some("Tú"), None, None], "Tommy speaks line 1 and the owner of the device line 2; Person 1 speaks neither; Pedro is nowhere");
     let voices: Vec<_> = summary.tasks.iter().map(|task| task.owner_voice.as_deref()).collect();
     assert_eq!(voices, [Some("v2"), Some("you"), None, None], "the owner is a name for the last stable release and a voice for the chip");
 }

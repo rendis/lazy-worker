@@ -197,6 +197,24 @@ impl Vault {
         })
     }
 
+    /// How long the summary of each meeting asked is, in characters, for the quote of a reorganization that classifies them.
+    /// A meeting with no summary is left out.
+    pub fn summary_sizes(&self, ids: &[String]) -> Result<BTreeMap<String, usize>, Code> {
+        self.with(|unlocked| {
+            let mut found = BTreeMap::new();
+            for id in ids {
+                let Ok(meeting) = meeting_of(id) else { continue };
+                if !unlocked.index.contains_key(&meeting) {
+                    continue;
+                }
+                if let Some((_, _, data)) = unlocked.container.read(meeting, &[records::SUMMARY]).ok().and_then(|mut records| records.pop()) {
+                    found.insert(id.clone(), data.len());
+                }
+            }
+            Ok(found)
+        })
+    }
+
     pub fn folders(&self) -> Result<Vec<Folder>, Code> {
         self.with(|unlocked| Ok(unlocked.folders.clone()))
     }
@@ -380,8 +398,9 @@ impl Vault {
         })
     }
 
-    /// Writes a new arrangement of the library as one step, after checking all of it: the folders, the moves and the tags that
-    /// join. Nothing is written when anything is wrong, and when the disk fails midway the library goes back to how it was.
+    /// Writes a new arrangement of the library as one step, after checking all of it: the folders, the moves, the types and
+    /// tags of the meetings it classified (never over a type the person set or one given since; tags are only added), and the
+    /// tags that join. Nothing is written when anything is wrong, and when the disk fails midway the library goes back to how it was.
     /// The state before and after is kept for one `undo_reorganization`. A proposal that the person's own folder changes made stale is refused (`ORGANIZATION_CHANGED`).
     pub fn apply_reorganization(&self, proposal: &Proposal) -> Result<(), Code> {
         self.with(|unlocked| {
@@ -401,6 +420,14 @@ impl Vault {
                     return Err("badRequest");
                 }
                 moves.push((meeting, folder.clone()));
+            }
+            let mut classified: BTreeMap<u64, &organize::reorganize::Classified> = BTreeMap::new();
+            for (id, given) in &proposal.classified {
+                let meeting = known(id).ok_or(crate::meetings::NOT_FOUND)?;
+                if given.kind.as_deref().is_some_and(|kind| unlocked.organization.kind(kind).is_none()) {
+                    return Err("badRequest");
+                }
+                classified.insert(meeting, given);
             }
             let mut registry = unlocked.organization.clone();
             let mut merged_tags = Vec::new();
@@ -425,6 +452,33 @@ impl Vault {
             let mut next: BTreeMap<u64, Meta> = BTreeMap::new();
             for (meeting, meta) in &unlocked.index {
                 let mut changed = meta.clone();
+                if let Some(given) = classified.get(meeting) {
+                    if meta.kind.is_none() && !meta.kind_by_hand {
+                        changed.kind = given.kind.clone();
+                    }
+                    for tag in &given.tags {
+                        let fresh = registry.tag(tag).is_none();
+                        let Some(name) = registry.ensure_tag(tag, Origin::System) else { continue };
+                        if fresh {
+                            undo.created_tags.push(name.clone());
+                        }
+                        if !changed.tags.iter().any(|known| organize::normalize(known) == organize::normalize(&name)) {
+                            changed.tags.push(name);
+                        }
+                    }
+                    if let Some(title) = given.title.clone().filter(|title| meta.title_auto && *title != meta.title) {
+                        changed.suggested_title = Some(title);
+                    }
+                    // What waited as a suggestion and now stands is no longer a suggestion.
+                    if let Some(suggested) = changed.suggested.as_mut() {
+                        if suggested.kind.is_some() && suggested.kind == changed.kind {
+                            suggested.kind = None;
+                        }
+                        let tags = changed.tags.clone();
+                        suggested.tags.retain(|tag| !tags.iter().any(|known| organize::normalize(known) == organize::normalize(tag)));
+                    }
+                    changed.suggested = changed.suggested.filter(|suggested| !suggested.is_empty());
+                }
                 if let Some(folder) = moved.get(meeting) {
                     changed.folder = folder.clone();
                     // The person approved it, but did not place it: a later reorganization may still move it, and a
@@ -432,7 +486,7 @@ impl Vault {
                     changed.reorganized = true;
                 }
                 let mut tags: Vec<String> = Vec::new();
-                for tag in &meta.tags {
+                for tag in &changed.tags {
                     let canonical = registry.canonical(tag);
                     if !tags.iter().any(|known| organize::normalize(known) == organize::normalize(&canonical)) {
                         tags.push(canonical);
@@ -590,9 +644,19 @@ fn revert(unlocked: &mut Unlocked, undo: &Undo) -> Result<(), Code> {
     for (meeting, meta) in meetings {
         save_meta(unlocked, meeting, meta)?;
     }
+    // The tags that the reorganization made go when no meeting carries them now.
+    let unused: Vec<String> = undo
+        .created_tags
+        .iter()
+        .filter(|name| !unlocked.index.values().any(|meta| meta.tags.iter().any(|tag| organize::normalize(tag) == organize::normalize(name))))
+        .cloned()
+        .collect();
     // The registry: tags that the merges took come back, with the names they left as aliases; a series goes back when nobody
     // changed what the reorganization taught it.
     let organization = &mut unlocked.organization;
+    for name in &unused {
+        organization.remove_tag(name);
+    }
     for gone in &undo.merged_tags {
         if organization.tags.iter().any(|tag| organize::normalize(&tag.name) == organize::normalize(&gone.name)) {
             continue;

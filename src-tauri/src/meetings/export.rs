@@ -170,14 +170,15 @@ fn properties(meeting: &Meeting, folder: Option<&str>, w: &Words) -> String {
 fn summary(meeting: &Meeting, language: Language, people: &People) -> String {
     let w = words(language);
     let mut out = String::new();
-    if meeting.transcribing || !meeting.losses.is_empty() {
-        use crate::meetings::capture::losses::Reason;
+    // The same rule as the note of the document: a real loss only, never a short gap such as the end of a call.
+    if meeting.transcribing || crate::meetings::capture::losses::worth_note(&meeting.losses, meeting.item.seconds) {
+        use crate::meetings::capture::losses::{gaps, Reason};
         let warning = match language {
             Language::En => "Partial transcript. The summary may omit information.",
             Language::Es => "Transcripción parcial. El resumen puede omitir información.",
         };
         out.push_str(&format!("> **{warning}**\n"));
-        for loss in &meeting.losses {
+        for loss in gaps(&meeting.losses) {
             let cause = match (language, loss.reason) {
                 (Language::En, Reason::Capture) => "Audio interrupted",
                 (Language::Es, Reason::Capture) => "Audio interrumpido",
@@ -356,6 +357,7 @@ mod tests {
             improve_failed: false,
             losses: Vec::new(),
             losses_seen: false,
+            loss_note: false,
             formatted: Vec::new(),
             segments: vec![Segment { id: 1, start_ms: 65_000, end_ms: 70_000, speaker: Some("v2".into()), text: "Yes,\nthe 15th".into(), tentative: false, model: None }],
             summary: Some(json!({"decisions": [{"text": "Launch on the 15th", "sources": [1]}], "tasks": [], "questions": [], "keyPoints": []})),
@@ -374,12 +376,26 @@ mod tests {
     fn a_partial_summary_keeps_its_warning_even_without_a_transcript() {
         use crate::meetings::capture::losses::{Loss, Reason};
         let mut doc = meeting(None);
-        doc.losses.push(Loss { start_ms: 65_010, end_ms: 66_340, reason: Reason::Queue });
+        doc.losses.push(Loss { start_ms: 65_010, end_ms: 106_340, reason: Reason::Queue });
         let en = markdown(&doc, None, Language::En, false, None);
         let es = summary_markdown(&doc, Language::Es, None);
         assert!(en.contains("Partial transcript") && en.contains("Processing overloaded"));
         assert!(es.contains("Transcripción parcial") && es.contains("Sobrecarga de procesamiento"));
-        assert!(es.contains("01:05.010–01:06.340"));
+        assert!(es.contains("01:05.010–01:46.340"));
+    }
+
+    #[test]
+    fn a_short_gap_says_nothing_as_in_the_document() {
+        use crate::meetings::capture::losses::{Loss, Reason};
+        let mut doc = meeting(None);
+        // Half a second at the end of a 45 min call.
+        doc.losses.push(Loss { start_ms: 2_699_500, end_ms: 2_700_000, reason: Reason::Capture });
+        let en = markdown(&doc, None, Language::En, false, None);
+        assert!(!en.contains("Partial transcript") && !en.contains("Audio interrupted"), "{en}");
+        // A failure whose extent is unknown is told, like in the document.
+        doc.losses.push(Loss { start_ms: 10_000, end_ms: 10_000, reason: Reason::Model });
+        let en = markdown(&doc, None, Language::En, false, None);
+        assert!(en.contains("Partial transcript") && !en.contains("00:10.000–00:10.000"), "{en}");
     }
 
     #[test]
@@ -436,7 +452,7 @@ mod tests {
         let es = summary_markdown(&m, Language::Es, None);
         assert!(es.contains("## Lo importante\n\nTommy y Laura cierran el plan con Persona 7.\n\n## Precios (01:05–02:05)\n\n"), "{es}");
         assert!(es.contains("- Los precios suben.\n- **Decisión:** Tommy aprueba la subida.\n- **Pregunta:** ¿Quién avisa a clientes?\n- **Bloqueo:** Falta el contrato.\n"), "{es}");
-        assert!(es.contains("## Tareas\n\n- [ ] Yo envía el plan a Laura (Yo, viernes)\n"), "{es}");
+        assert!(es.contains("## Tareas\n\n- [ ] Tú envía el plan a Laura (Tú, viernes)\n"), "{es}");
         assert!(!es.contains("legacy only") && !es.contains("@{"), "version 2 does not print the sections that fill version 1");
         let en = summary_markdown(&m, Language::En, Some("Reynaldo"));
         assert!(en.contains("- **Decision:** Tommy approves") || en.contains("**Decision:** Tommy aprueba"), "{en}");

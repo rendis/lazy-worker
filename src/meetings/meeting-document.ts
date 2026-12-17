@@ -13,7 +13,7 @@ import { failureKey } from "./summary-words";
 import { openModelsFor } from "./meetings-engine";
 import { createBridge } from "./meeting-bridge";
 import { clock, LiveModel, markedIds, meetingTitle, originalToggle, progressOf, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
-import { gapsOf, worthNote } from "./meeting-losses";
+import { gapsOf } from "./meeting-losses";
 import { meetingParticipants } from "./meeting-participants";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
@@ -517,7 +517,7 @@ export function mountMeetingDocument(host: Host) {
       for (const name of [...saved.map(voice => voice.name), ...host.owners()]) if (name.trim()) names.set(name.trim().toLowerCase(), name.trim());
       return [...names.values()].sort((a, b) => a.localeCompare(b));
     },
-    // The person at the device is stored by the name they gave in "Tu voz", else "Yo" / "Me", as the exports say it.
+    // The person at the device is stored by the name they gave in "Tu voz", else "Tú" / "You", as the chip and the exports say it.
     stored: voice => voice === "you" ? host.settings().ownerName?.trim() || t("docOwnerSelf") : chips.name(voice),
   });
   const tasksSection = h("section", { class: "doc-section doc-section-tasks" },
@@ -974,7 +974,7 @@ export function mountMeetingDocument(host: Host) {
 
   function drawLoss(): void {
     const losses = gapsOf(meeting?.losses ?? []);
-    const show = !!meeting && !meeting.lossesSeen && worthNote(meeting.losses ?? [], meeting.seconds);
+    const show = !!meeting && !meeting.lossesSeen && !!meeting.lossNote;
     const dismiss = iconButton({ icon: "x", label: t("dismissNotice") });
     dismiss.button.addEventListener("click", () => {
       if (!meeting) return;

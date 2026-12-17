@@ -1,7 +1,10 @@
 //! "Reorganizar": the app arranges the whole library into folders by a policy, the person adjusts the proposal and approves it
-//! as one step (`Vault::apply_reorganization`), and one step takes it back. It never changes a title.
+//! as one step (`Vault::apply_reorganization`), and one step takes it back. It never changes a title (it may propose one).
 //!
 //! The work is split so that it scales and repeats:
+//! - **Types first (calls, one per meeting, only when needed):** a meeting with no type gets the classification of the end of a
+//!   meeting (`classify`): type, tags and a title that waits as a suggestion, never over what the person set. At most
+//!   `MAX_CLASSIFY`, newest first; the proposal shows them (`Proposal::classified`) and applying and Undo take them with the folders.
 //! - **A (code):** the library becomes aggregates whose size does not grow with it: the folders with what they hold, the
 //!   recurring series, the types and the top tags, each sorted, so one library always gives one prompt (`Aggregates`).
 //! - **B (one call):** the engine answers the folder tree as rules: each folder lists the series, types and tags that land in it
@@ -28,6 +31,7 @@ pub const MAX_CRITERIA: usize = 2000;
 pub const BASE_EN: &str = "Keep what is already well organized, and change only what does not fit.
 - A recurring meeting (the same call, week after week) gets its own folder, named after the call.
 - The sprint rituals (dailies, retrospectives, refinements, plannings and reviews) go together in one folder, with a folder inside it for each ritual that has several meetings.
+- A meeting with no folder goes to the folder of its type, which is made even for a single meeting (not for the type Other).
 - Each client or project with at least two meetings gets its own folder, named after it.
 - One-to-ones go together, and interviews go together.
 - A meeting that fits no folder stays where it is.
@@ -36,6 +40,7 @@ pub const BASE_EN: &str = "Keep what is already well organized, and change only 
 pub const BASE_ES: &str = "Mantener lo que ya está bien organizado y cambiar solo lo que no encaja.
 - Una reunión recurrente (la misma llamada, semana tras semana) tiene su propia carpeta, con el nombre de la llamada.
 - Los rituales del sprint (dailies, retrospectivas, refinamientos, planificaciones y reviews) van juntos en una carpeta, con una carpeta dentro para cada ritual que tenga varias reuniones.
+- Una reunión sin carpeta va a la carpeta de su tipo, que se crea aunque tenga una sola reunión (no para el tipo Otro).
 - Cada cliente o proyecto con al menos dos reuniones tiene su propia carpeta, con su nombre.
 - Las reuniones 1:1 van juntas, y las entrevistas también.
 - Una reunión que no encaja en ninguna carpeta se queda donde está.
@@ -106,14 +111,27 @@ pub struct Merge {
     pub into: String,
 }
 
+/// What the classification of a reorganization gives a meeting that had no type.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Classified {
+    /// The type, a key of the list (`None` when none fits).
+    pub kind: Option<String>,
+    /// The tags it gets besides the ones it has.
+    pub tags: Vec<String>,
+    /// A title of the content, only while the title is the recorder's: it waits as a suggestion and is never applied.
+    pub title: Option<String>,
+}
+
 /// A new arrangement of the library. `folders` is the whole tree after it; `moves` holds only the meetings whose folder changes
-/// (`None` takes a meeting out of its folder).
+/// (`None` takes a meeting out of its folder); `classified` the meetings with no type that get one, with their new tags.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Proposal {
     pub folders: Vec<Folder>,
     pub moves: BTreeMap<String, Option<String>>,
     pub merges: Vec<Merge>,
+    pub classified: BTreeMap<String, Classified>,
     /// The folders as they were when the engine proposed, so applying can tell that the person changed them since.
     pub base: Vec<Folder>,
     /// Meetings that no rule placed and that did not fit the calls of step D: they stay as they are.
@@ -129,16 +147,20 @@ impl Proposal {
             && self.base.len() <= 500
             && self.moves.len() <= 5000
             && self.merges.len() <= 100
+            && self.classified.len() <= MAX_CLASSIFY
             && self.moves.iter().all(|(meeting, folder)| id(meeting) && folder.as_deref().is_none_or(id))
-            && self.merges.iter().all(|merge| line(&merge.from) && line(&merge.into));
+            && self.merges.iter().all(|merge| line(&merge.from) && line(&merge.into))
+            && self.classified.iter().all(|(meeting, given)| {
+                id(meeting) && given.kind.as_deref().is_none_or(id) && given.tags.len() <= 20 && given.tags.iter().all(|tag| line(tag)) && given.title.as_deref().is_none_or(|title| !title.trim().is_empty() && title.chars().count() <= 120 && !title.chars().any(char::is_control))
+            });
         if ok { Ok(()) } else { Err("badRequest") }
     }
 
-    /// The library would stay as it is: no meeting moves, no tag merges, and the folders are the ones it saw (same names and
-    /// parents, none made, none gone). The window then says "Already organized".
+    /// The library would stay as it is: no meeting moves or gets a type, no tag merges, and the folders are the ones it saw
+    /// (same names and parents, none made, none gone). The window then says "Already organized".
     pub fn unchanged(&self) -> bool {
         let same = |a: &Folder, b: &Folder| a.id == b.id && a.name == b.name && a.parent == b.parent;
-        self.moves.is_empty() && self.merges.is_empty() && self.folders.len() == self.base.len() && self.folders.iter().all(|folder| self.base.iter().any(|seen| same(folder, seen)))
+        self.moves.is_empty() && self.merges.is_empty() && self.classified.is_empty() && self.folders.len() == self.base.len() && self.folders.iter().all(|folder| self.base.iter().any(|seen| same(folder, seen)))
     }
 }
 
@@ -154,7 +176,8 @@ pub struct Ours {
 #[serde(rename_all = "camelCase")]
 pub struct Estimate {
     pub meetings: u32,
-    /// The taxonomy call and, at most, the calls that place the meetings no rule places.
+    /// The calls that classify the meetings with no type, the taxonomy call and, at most, the calls that place the meetings no
+    /// rule places.
     pub calls: u32,
     pub quote: crate::meetings::engine::Quote,
     pub ours: Ours,
@@ -164,6 +187,11 @@ pub struct Estimate {
 const CHARS_PER_TOKEN: u64 = 3;
 /// The most calls of step D in one reorganization. The rest stays as it is (`Proposal::left_out`).
 pub const MAX_BATCHES: usize = 8;
+/// The most meetings with no type that one reorganization classifies (one call each). The rest waits for the next run and
+/// counts in `Proposal::left_out`.
+pub const MAX_CLASSIFY: usize = 20;
+/// Characters of a classification answer, for a quote.
+const CLASSIFY_ANSWER: u64 = 900;
 /// Room in one call for the rules, the folders and the answer: the lines of meetings take the rest of the engine's budget.
 const ROOM: usize = 12_000;
 /// What the aggregates list at most, so the taxonomy call has the same size for any library.
@@ -197,6 +225,13 @@ pub fn series_of(meta: &Meta) -> Option<String> {
 fn active(metas: &[(String, Meta)]) -> Vec<&(String, Meta)> {
     let mut list: Vec<&(String, Meta)> = metas.iter().filter(|(_, meta)| !meta.transcribing).collect();
     list.sort_by(|a, b| a.0.cmp(&b.0));
+    list
+}
+
+/// The meetings that a reorganization classifies first: no type, none chosen by the person, not being written; newest first.
+pub fn untyped(metas: &[(String, Meta)]) -> Vec<&(String, Meta)> {
+    let mut list: Vec<&(String, Meta)> = metas.iter().filter(|(_, meta)| !meta.transcribing && meta.kind.is_none() && !meta.kind_by_hand).collect();
+    list.sort_by(|a, b| b.1.started_at.cmp(&a.1.started_at).then_with(|| a.0.cmp(&b.0)));
     list
 }
 
@@ -384,7 +419,7 @@ So give a type to a folder only when every meeting of that type belongs there. W
 <invariants>
 - Keep the id of every existing folder that you keep. A new folder gets the id \"n1\", \"n2\", and so on.
 - At most two levels: \"parent\" is null or the id of a top-level folder of your answer.
-- A new folder must group at least two meetings.
+- A new folder for a type or a recurring series may hold a single meeting. Any other new folder (a topic, a client, a project) must group at least two meetings.
 - Keep the name of an existing folder unless <instructions_for_this_run> asks to rename it.
 - Copy series keys, type keys and tag names exactly from the lists. Never invent one.
 - Never change a title: you arrange folders only.
@@ -402,6 +437,10 @@ Answer with one JSON object and nothing else:
 <example>
 Library: folder f1 \"Clients\" holds type client×4; series \"daily sos\" has 5 meetings in no folder; type retro has 3 meetings in no folder. No instructions for this run.
 Answer: {{\"folders\":[{{\"id\":\"f1\",\"name\":\"Clients\",\"parent\":null,\"series\":[],\"types\":[\"client\"],\"tags\":[],\"takes_hand_placed\":false,\"from_instructions\":false}},{{\"id\":\"n1\",\"name\":\"Sprint rituals\",\"parent\":null,\"series\":[],\"types\":[],\"tags\":[],\"takes_hand_placed\":false,\"from_instructions\":false}},{{\"id\":\"n2\",\"name\":\"Daily SOS\",\"parent\":\"n1\",\"series\":[\"daily sos\"],\"types\":[],\"tags\":[],\"takes_hand_placed\":false,\"from_instructions\":false}},{{\"id\":\"n3\",\"name\":\"Retrospectives\",\"parent\":\"n1\",\"series\":[],\"types\":[\"retro\"],\"tags\":[],\"takes_hand_placed\":false,\"from_instructions\":false}}],\"merges\":[]}}
+</example>
+<example>
+Library: no folders; one meeting, of type daily, in no folder and no recurring series. No instructions for this run. A folder for its type is made even for one meeting.
+Answer: {{\"folders\":[{{\"id\":\"n1\",\"name\":\"Sprint rituals\",\"parent\":null,\"series\":[],\"types\":[],\"tags\":[],\"takes_hand_placed\":false,\"from_instructions\":false}},{{\"id\":\"n2\",\"name\":\"Dailies\",\"parent\":\"n1\",\"series\":[],\"types\":[\"daily\"],\"tags\":[],\"takes_hand_placed\":false,\"from_instructions\":false}}],\"merges\":[]}}
 </example>
 <example>
 Library: folder f1 \"Clients\" holds type client×4; folder f2 \"Daily SOS\" holds series \"daily sos\"×5. Both already meet the criteria. No instructions for this run.
@@ -548,19 +587,20 @@ pub fn batch_budget(engine_budget: usize) -> usize {
     engine_budget.saturating_sub(ROOM).max(4_000)
 }
 
-/// What a reorganization would use, about: the taxonomy call, then the calls of step D for `loose` lines (an upper bound: the
-/// meetings with no folder, which rules may or may not reach). Answers (input tokens, output tokens, calls).
-pub fn estimate_tokens(taxonomy: &Prompt, loose: &[(u64, String, String)], folders: usize, engine_budget: usize) -> (u64, u64, u32) {
+/// What a reorganization would use, about: one classification call for each size of `classify` (characters of its prompt),
+/// the taxonomy call, then the calls of step D for `loose` lines (an upper bound: the meetings with no folder, which rules may
+/// or may not reach). Answers (input tokens, output tokens, calls).
+pub fn estimate_tokens(taxonomy: &Prompt, loose: &[(u64, String, String)], folders: usize, engine_budget: usize, classify: &[usize]) -> (u64, u64, u32) {
     let text = |prompt: &Prompt| (prompt.system.len() + prompt.user_text().len()) as u64;
-    let mut input = text(taxonomy) / CHARS_PER_TOKEN;
-    let mut output = 200 + 60 * (folders as u64 + 8);
+    let mut input = text(taxonomy) / CHARS_PER_TOKEN + classify.iter().map(|size| *size as u64).sum::<u64>() / CHARS_PER_TOKEN;
+    let mut output = 200 + 60 * (folders as u64 + 8) + classify.len() as u64 * CLASSIFY_ANSWER / CHARS_PER_TOKEN;
     let (groups, _) = batches(loose.to_vec(), batch_budget(engine_budget));
     let room = (placement_system().len() + 120 * (folders + 8)) as u64;
     for group in &groups {
         input += (room + group.iter().map(|(_, line)| line.len() as u64 + 1).sum::<u64>()) / CHARS_PER_TOKEN;
         output += 40 + 25 * group.len() as u64;
     }
-    (input, output, 1 + groups.len() as u32)
+    (input, output, 1 + groups.len() as u32 + classify.len() as u32)
 }
 
 // ---- step B: the answer --------------------------------------------------------------------------------------------------
@@ -887,12 +927,14 @@ pub fn parse_placements(output: &str, batch: &[String], taxonomy: &Taxonomy) -> 
 // ---- settling ------------------------------------------------------------------------------------------------------------
 
 /// The proposal from the taxonomy and where each meeting goes (`targets`; a meeting not in it stays as it is). Existing folders
-/// that the taxonomy left out stay while someone is in them; a new folder that groups fewer than two meetings goes, and its
-/// meetings stay where they were.
+/// that the taxonomy left out stay while someone is in them; a new folder that holds no meeting goes, and so does one that
+/// groups fewer than two unless it is the folder of a type or a series (or holds one): its meetings stay where they were.
 pub fn settle(taxonomy: Taxonomy, mut targets: BTreeMap<String, Option<String>>, folders: &[Folder], metas: &[(String, Meta)], left_out: usize) -> Option<Proposal> {
     let current: BTreeMap<&str, Option<String>> = metas.iter().map(|(id, meta)| (id.as_str(), meta.folder.clone().filter(|folder| folders.iter().any(|known| known.id == *folder)))).collect();
     let existing: HashSet<&str> = folders.iter().map(|folder| folder.id.as_str()).collect();
-    let mut tree = taxonomy.folders;
+    let Taxonomy { folders: mut tree, rules, merges, .. } = taxonomy;
+    // A folder for a type (not "Other") or a recurring series stands with a single meeting.
+    let named = |id: &str| rules.get(id).is_some_and(|rule| !rule.series.is_empty() || rule.types.iter().any(|kind| kind != super::kinds::OTHER));
     for _ in 0..8 {
         let target = |id: &str| targets.get(id).cloned().unwrap_or_else(|| current.get(id).cloned().flatten());
         let held: HashMap<String, usize> = metas.iter().filter_map(|(id, _)| target(id)).fold(HashMap::new(), |mut held, folder| {
@@ -901,8 +943,14 @@ pub fn settle(taxonomy: Taxonomy, mut targets: BTreeMap<String, Option<String>>,
         });
         let subtree = |id: &str, tree: &[Folder]| held.get(id).copied().unwrap_or(0) + tree.iter().filter(|child| child.parent.as_deref() == Some(id)).map(|child| held.get(&child.id).copied().unwrap_or(0)).sum::<usize>();
         let mut changed = false;
-        // A new folder with fewer than two meetings goes; its meetings stay where they were.
-        let small: Vec<String> = tree.iter().filter(|folder| !existing.contains(folder.id.as_str()) && subtree(&folder.id, &tree) < 2).map(|folder| folder.id.clone()).collect();
+        // A new folder with no meeting goes, and one with a single meeting unless it (or a folder inside it) is a type's or a
+        // series'; its meetings stay where they were.
+        let single = |id: &str, tree: &[Folder]| named(id) || tree.iter().any(|child| child.parent.as_deref() == Some(id) && named(&child.id) && held.contains_key(&child.id));
+        let small: Vec<String> = tree
+            .iter()
+            .filter(|folder| !existing.contains(folder.id.as_str()) && { let count = subtree(&folder.id, &tree); count == 0 || (count < 2 && !single(&folder.id, &tree)) })
+            .map(|folder| folder.id.clone())
+            .collect();
         if !small.is_empty() {
             changed = true;
             tree.retain(|folder| !small.contains(&folder.id));
@@ -936,5 +984,5 @@ pub fn settle(taxonomy: Taxonomy, mut targets: BTreeMap<String, Option<String>>,
         .into_iter()
         .filter(|(id, folder)| current.get(id.as_str()).is_some_and(|before| before != folder) && folder.as_deref().is_none_or(|folder| ids.contains(folder)))
         .collect();
-    Some(Proposal { folders: tree, moves, merges: taxonomy.merges, base: folders.to_vec(), left_out: u32::try_from(left_out).unwrap_or(u32::MAX) })
+    Some(Proposal { folders: tree, moves, merges, classified: BTreeMap::new(), base: folders.to_vec(), left_out: u32::try_from(left_out).unwrap_or(u32::MAX) })
 }

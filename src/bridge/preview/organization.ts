@@ -139,8 +139,8 @@ export function organize(library: PreviewLibrary, op: MeetingOrganizeOp): { key?
 
 /** A sample of our base criteria (the app's own text lives in `organize::reorganize`). */
 const ours = {
-  en: "Keep what is already well organized, and change only what does not fit.\n- A recurring meeting (the same call, week after week) gets its own folder, named after the call.\n- The sprint rituals (dailies, retrospectives, refinements, plannings and reviews) go together in one folder, with a folder inside it for each ritual that has several meetings.\n- Each client or project with at least two meetings gets its own folder, named after it.\n- One-to-ones go together, and interviews go together.\n- A meeting that fits no folder stays where it is.\n- Folder names are short and say what is inside.",
-  es: "Mantener lo que ya está bien organizado y cambiar solo lo que no encaja.\n- Una reunión recurrente (la misma llamada, semana tras semana) tiene su propia carpeta, con el nombre de la llamada.\n- Los rituales del sprint (dailies, retrospectivas, refinamientos, planificaciones y reviews) van juntos en una carpeta, con una carpeta dentro para cada ritual que tenga varias reuniones.\n- Cada cliente o proyecto con al menos dos reuniones tiene su propia carpeta, con su nombre.\n- Las reuniones 1:1 van juntas, y las entrevistas también.\n- Una reunión que no encaja en ninguna carpeta se queda donde está.\n- Los nombres de las carpetas son cortos y dicen qué hay dentro.",
+  en: "Keep what is already well organized, and change only what does not fit.\n- A recurring meeting (the same call, week after week) gets its own folder, named after the call.\n- The sprint rituals (dailies, retrospectives, refinements, plannings and reviews) go together in one folder, with a folder inside it for each ritual that has several meetings.\n- A meeting with no folder goes to the folder of its type, which is made even for a single meeting (not for the type Other).\n- Each client or project with at least two meetings gets its own folder, named after it.\n- One-to-ones go together, and interviews go together.\n- A meeting that fits no folder stays where it is.\n- Folder names are short and say what is inside.",
+  es: "Mantener lo que ya está bien organizado y cambiar solo lo que no encaja.\n- Una reunión recurrente (la misma llamada, semana tras semana) tiene su propia carpeta, con el nombre de la llamada.\n- Los rituales del sprint (dailies, retrospectivas, refinamientos, planificaciones y reviews) van juntos en una carpeta, con una carpeta dentro para cada ritual que tenga varias reuniones.\n- Una reunión sin carpeta va a la carpeta de su tipo, que se crea aunque tenga una sola reunión (no para el tipo Otro).\n- Cada cliente o proyecto con al menos dos reuniones tiene su propia carpeta, con su nombre.\n- Las reuniones 1:1 van juntas, y las entrevistas también.\n- Una reunión que no encaja en ninguna carpeta se queda donde está.\n- Los nombres de las carpetas son cortos y dicen qué hay dentro.",
 };
 
 /** `?reorganize=organized` shows a library that is already organized: the proposal changes nothing. */
@@ -152,10 +152,21 @@ export function reorganize(library: PreviewLibrary, step: MeetingReorganizeStep)
   switch (step.step) {
     case "estimate": {
       const loose = library.meetings.filter(meeting => !meeting.folder).length;
-      return { meetings: library.meetings.length, calls: loose > 0 ? 2 : 1, quote: { engine: "copilot", model: "claude-sonnet-5.5", input: 3_100 + loose * 90, output: 900 + loose * 25, credits: 1.4 }, ours };
+      const untyped = library.meetings.filter(meeting => !meeting.kind).length;
+      return { meetings: library.meetings.length, calls: (loose > 0 ? 2 : 1) + untyped, quote: { engine: "copilot", model: "claude-sonnet-5.5", input: 3_100 + loose * 90, output: 900 + loose * 25, credits: 1.4 }, ours };
     }
     case "propose": {
-      if (organized) return { folders: library.folders.map(folder => ({ ...folder })), moves: {}, merges: [], base: library.folders.map(folder => ({ ...folder })), leftOut: 0 };
+      if (organized) return { folders: library.folders.map(folder => ({ ...folder })), moves: {}, merges: [], classified: {}, base: library.folders.map(folder => ({ ...folder })), leftOut: 0 };
+      // One meeting with nothing (`?meetings=single`): it gets a type, tags and the folder of its type.
+      if (library.meetings.length === 1 && library.folders.length === 0) {
+        const [only] = library.meetings;
+        return {
+          folders: [{ id: "n-rituals", name: "Rituales sprint", parent: null }, { id: "n-dailies", name: "Dailies", parent: "n-rituals" }],
+          moves: { [only.id]: "n-dailies" }, merges: [],
+          classified: { [only.id]: { kind: "daily", tags: ["rfid", "pos", "uat"], title: "Daily del equipo RFID" } },
+          base: [], leftOut: 0,
+        };
+      }
       const find = (title: string) => library.meetings.find(meeting => meeting.title.startsWith(title))?.id;
       const folders: MeetingFolder[] = [
         ...library.folders.map(folder => ({ ...folder })),
@@ -167,7 +178,7 @@ export function reorganize(library: PreviewLibrary, step: MeetingReorganizeStep)
         const id = find(title);
         if (id) moves[id] = folder;
       }
-      return { folders, moves, merges: [{ from: "q1", into: "producto" }], base: library.folders.map(folder => ({ ...folder })), leftOut: 0 };
+      return { folders, moves, merges: [{ from: "q1", into: "producto" }], classified: {}, base: library.folders.map(folder => ({ ...folder })), leftOut: 0 };
     }
     case "apply": {
       undo = {
@@ -180,6 +191,13 @@ export function reorganize(library: PreviewLibrary, step: MeetingReorganizeStep)
         if (meeting) meeting.folder = folder;
       }
       for (const merge of step.proposal.merges) for (const meeting of library.meetings) meeting.tags = [...new Set(meeting.tags.map(tag => (tag === merge.from ? merge.into : tag)))];
+      for (const [id, given] of Object.entries(step.proposal.classified)) {
+        const meeting = library.meetings.find(known => known.id === id);
+        if (!meeting) continue;
+        if (!meeting.kind && given.kind) meeting.kind = given.kind;
+        meeting.tags = [...new Set([...meeting.tags, ...given.tags])];
+        if (given.title && meeting.titleAuto) meeting.suggestedTitle = given.title;
+      }
       return null;
     }
     case "undo": {

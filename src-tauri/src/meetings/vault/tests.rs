@@ -1456,7 +1456,7 @@ mod organization {
         let (folders, meetings) = snapshot(&f);
         assert_eq!(folders, ["new1"]);
         assert!(meetings.iter().all(|(_, folder, _, tags)| folder.as_deref() == Some("new1") && tags == &["presupuesto".to_string()]));
-        assert_eq!(f.vault.read(&b).unwrap().item.kind, None, "a reorganization never gives a type");
+        assert_eq!(f.vault.read(&b).unwrap().item.kind, None, "a reorganization gives a type only to the meetings it classified");
         assert!(f.vault.read(&a).unwrap().item.title == "a", "a title never changes");
         // What the reorganization placed is not the person's placement, and what the person placed stays theirs.
         let flags = |f: &Fixture| f.vault.metas().unwrap().into_iter().map(|(id, meta)| (id, (meta.placed_by_hand, meta.reorganized))).collect::<std::collections::BTreeMap<_, _>>();
@@ -1468,6 +1468,38 @@ mod organization {
         assert!(flags(&f).values().all(|(_, reorganized)| !reorganized), "undo takes the mark back");
         assert!(f.vault.undo_reorganization().is_err());
         assert!(f.vault.organization().unwrap().tag("presu").is_some(), "the registry is back too");
+    }
+
+    #[test]
+    fn a_reorganization_gives_the_types_and_tags_it_classified_never_over_the_persons_and_undo_takes_them_back() {
+        use crate::meetings::organize::reorganize::Classified;
+        let f = Fixture::new("org-classified");
+        let open = f.open();
+        let a = f.vault.create_meeting(Meta { title: "a".into(), title_auto: true, started_at: 100, ..Meta::default() }).unwrap();
+        let b = open.meeting("b");
+        f.vault.update(&a, &Change { tags: Some(vec!["presupuesto".into()]), ..Change::default() }).unwrap();
+        let mut proposal = Proposal { base: f.vault.folders().unwrap(), folders: vec![Folder { id: "new1".into(), name: "Dailies".into(), parent: None, ..Default::default() }], ..Proposal::default() };
+        proposal.moves.insert(a.clone(), Some("new1".into()));
+        proposal.classified.insert(a.clone(), Classified { kind: Some("daily".into()), tags: vec!["rfid".into(), "presupuesto".into()], title: Some("Daily RFID".into()) });
+        proposal.classified.insert(b.clone(), Classified { kind: Some("daily".into()), tags: vec!["pos".into()], title: None });
+        // The person gives b a type after the proposal: theirs stands.
+        f.vault.update(&b, &Change { kind: Some("client".into()), ..Change::default() }).unwrap();
+        let mut wrong = proposal.clone();
+        wrong.classified.get_mut(&a).unwrap().kind = Some("no-such-type".into());
+        assert!(f.vault.apply_reorganization(&wrong).is_err(), "a type that is not in the list");
+        f.vault.apply_reorganization(&proposal).unwrap();
+        let read = |id: &str| f.vault.read(id).unwrap().item;
+        assert_eq!((read(&a).kind.as_deref(), read(&a).tags, read(&a).folder.as_deref()), (Some("daily"), vec!["presupuesto".to_string(), "rfid".into()], Some("new1")));
+        assert_eq!(read(&a).title, "a", "the title stays");
+        assert_eq!(read(&a).suggested_title.as_deref(), Some("Daily RFID"), "a title of the content waits as a suggestion");
+        assert_eq!((read(&b).kind.as_deref(), read(&b).tags), (Some("client"), vec!["pos".to_string()]), "the person's type stands; tags are only added");
+        assert!(f.vault.organization().unwrap().tag("rfid").is_some());
+        f.vault.undo_reorganization().unwrap();
+        assert_eq!((read(&a).kind, read(&a).tags, read(&a).folder), (None, vec!["presupuesto".to_string()], None));
+        assert_eq!((read(&b).kind.as_deref(), read(&b).tags), (Some("client"), Vec::<String>::new()));
+        let org = f.vault.organization().unwrap();
+        assert!(org.tag("rfid").is_none() && org.tag("pos").is_none(), "the tags it made go with it");
+        assert!(org.tag("presupuesto").is_some(), "a tag that was there stays");
     }
 
     #[test]

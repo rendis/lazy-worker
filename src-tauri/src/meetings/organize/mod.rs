@@ -124,6 +124,10 @@ pub struct Undo {
     pub meetings: BTreeMap<String, Before>,
     pub applied: BTreeMap<String, Before>,
     pub series: BTreeMap<String, Learned>,
+    /// The tags that the classification of the reorganization added to the registry: Undo takes them out when no meeting
+    /// carries them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub created_tags: Vec<String>,
 }
 
 /// How the library is organized. One record in the library of the vault (`records::ORGANIZATION`); the newest wins.

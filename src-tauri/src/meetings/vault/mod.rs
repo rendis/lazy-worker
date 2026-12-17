@@ -1165,7 +1165,7 @@ impl Vault {
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok((Meeting { item: meta.item(id_of(meeting)), transcribing: meta.transcribing, improving: meta.improving, improve_failed: meta.improve_failed, summary_only: meta.summary_only, losses: meta.losses.clone(), losses_seen: meta.losses_seen, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view(), usage }, stand))
+            Ok((Meeting { item: meta.item(id_of(meeting)), transcribing: meta.transcribing, improving: meta.improving, improve_failed: meta.improve_failed, summary_only: meta.summary_only, loss_note: crate::meetings::capture::losses::worth_note(&meta.losses, meta.seconds), losses: meta.losses.clone(), losses_seen: meta.losses_seen, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view(), usage }, stand))
         })
     }
 

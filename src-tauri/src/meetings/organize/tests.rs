@@ -528,12 +528,19 @@ fn instructions_for_this_run_change_only_the_folders_they_cover() {
 
 #[test]
 fn settling_drops_small_new_folders_keeps_held_ones_and_joins_twins() {
-    // A new folder with one meeting goes; a left-out folder that still holds someone stays; an empty one goes.
-    let answer = r#"{"folders":[{"id":"n1","name":"Retros","parent":null,"series":[],"types":["retro"],"tags":[]},{"id":"dailies","name":"Dailies","parent":null,"series":["daily sos"],"types":[],"tags":[]}],"merges":[]}"#;
+    // A new topic folder with one meeting goes; a left-out folder that still holds someone stays; an empty one goes.
+    let answer = r#"{"folders":[{"id":"n1","name":"Presupuesto","parent":null,"series":[],"types":[],"tags":["presupuesto"]},{"id":"dailies","name":"Dailies","parent":null,"series":["daily sos"],"types":[],"tags":[]}],"merges":[]}"#;
     let proposal = propose(answer, &[]);
     let ids: Vec<&str> = proposal.folders.iter().map(|folder| folder.id.as_str()).collect();
     assert!(!ids.contains(&"new1") && ids.contains(&"acme") && !ids.contains(&"empty"), "{ids:?}");
     assert!(proposal.moves.is_empty(), "{:?}", proposal.moves);
+    // The folder of a type stands with its single meeting, and so does the group that holds it; an empty one goes.
+    let typed = r#"{"folders":[{"id":"n1","name":"Rituales","parent":null,"series":[],"types":[],"tags":[]},{"id":"n2","name":"Retros","parent":"n1","series":[],"types":["retro"],"tags":[]},{"id":"n3","name":"Plannings","parent":"n1","series":[],"types":["planning"],"tags":[]},{"id":"n4","name":"Otros","parent":null,"series":[],"types":["other"],"tags":[]},{"id":"dailies","name":"Dailies","parent":null,"series":["daily sos"],"types":[],"tags":[]}],"merges":[]}"#;
+    let proposal = propose(typed, &[]);
+    let names: Vec<&str> = proposal.folders.iter().map(|folder| folder.name.as_str()).collect();
+    assert!(names.contains(&"Rituales") && names.contains(&"Retros") && !names.contains(&"Plannings") && !names.contains(&"Otros"), "{names:?}");
+    let retros = proposal.folders.iter().find(|folder| folder.name == "Retros").unwrap();
+    assert_eq!(proposal.moves.get("r1"), Some(&Some(retros.id.clone())));
     // Twin names under one parent become one folder, and a third level is lifted.
     let twins = r#"{"folders":[{"id":"n1","name":"Rituales","parent":null,"series":[],"types":[],"tags":[]},{"id":"n2","name":"rituales","parent":null,"series":["daily sos"],"types":[],"tags":[]},{"id":"n3","name":"Daily","parent":"n2","series":[],"types":["daily"],"tags":[]},{"id":"n4","name":"Más","parent":"n3","series":[],"types":[],"tags":[]}],"merges":[]}"#;
     let tax = taxonomy(twins, false).unwrap();
@@ -576,10 +583,14 @@ fn a_library_larger_than_one_call_is_placed_in_batches_newest_first() {
     let (folders, metas, org) = library();
     let prompt = reorganize::taxonomy_prompt("", "", &reorganize::aggregate(&folders, &metas, &org, Language::En), Language::En);
     let loose: Vec<(u64, String, String)> = (0..400).map(|n| (n, format!("m{n}"), "y".repeat(200))).collect();
-    let (input, output, calls) = reorganize::estimate_tokens(&prompt, &loose, folders.len(), 30_000);
-    let (small_in, _, one) = reorganize::estimate_tokens(&prompt, &[], folders.len(), 30_000);
+    let (input, output, calls) = reorganize::estimate_tokens(&prompt, &loose, folders.len(), 30_000, &[]);
+    let (small_in, small_out, one) = reorganize::estimate_tokens(&prompt, &[], folders.len(), 30_000, &[]);
     assert_eq!(one, 1);
     assert!(calls > 2 && input > small_in && output > 0);
+    // Each meeting with no type adds its classification call.
+    let (typed_in, typed_out, typed) = reorganize::estimate_tokens(&prompt, &[], folders.len(), 30_000, &[3_000, 3_000]);
+    assert_eq!(typed, 3);
+    assert!(typed_in >= small_in + 2_000 && typed_out > small_out);
 }
 
 #[test]
@@ -590,4 +601,97 @@ fn what_the_webview_sends_back_is_bounded() {
     assert!(proposal.validate().is_err());
     assert!(Op::AddKind { name: "  ".into(), language: Language::En }.validate().is_err());
     assert!(Op::RenameTag { from: "a".into(), to: "b".into() }.validate().is_ok());
+}
+
+// ---- a reorganization that classifies first ------------------------------------------------------------------------------
+
+/// An engine that answers what it was given, in order, and keeps what it was asked.
+struct Canned {
+    answers: std::sync::Mutex<Vec<String>>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl Canned {
+    fn new(answers: &[&str]) -> Self {
+        Self { answers: std::sync::Mutex::new(answers.iter().map(|answer| answer.to_string()).collect()), asked: Default::default() }
+    }
+}
+
+impl crate::meetings::engine::Writer for Canned {
+    fn counted(&self, prompt: &crate::meetings::engine::Prompt) -> Result<(String, crate::meetings::engine::Tokens), crate::platform::Code> {
+        self.asked.lock().unwrap().push(prompt.user_text());
+        let mut answers = self.answers.lock().unwrap();
+        if answers.is_empty() {
+            return Err("noMoreAnswers");
+        }
+        Ok((answers.remove(0), Default::default()))
+    }
+
+    fn budget(&self) -> usize {
+        30_000
+    }
+}
+
+fn reading() -> organizer::Reading {
+    let line = |id: u64, text: &str| crate::meetings::vault::Segment { id, start_ms: id * 1000, end_ms: id * 1000 + 900, speaker: Some("v1".into()), text: text.into(), tentative: false, model: None };
+    let summary: crate::meetings::summary::prompt::Summary = serde_json::from_value(serde_json::json!({
+        "version": 2, "overview": "Daily del equipo RFID: POS, antenas y UAT.",
+        "topics": [{"title": "RFID", "points": [{"text": "Las antenas pierden lecturas RFID.", "kind": "point", "sources": [1, 2]}]}], "tasks": []
+    })).unwrap();
+    organizer::Reading { summary, segments: vec![line(1, "antenas RFID"), line(2, "lecturas RFID del POS")], roster: Default::default() }
+}
+
+const CLASSIFIED: &str = r#"{"type":"daily","newType":null,"tags":[],"newTags":[{"name":"rfid","lines":[1,2]}],"title":"Daily RFID"}"#;
+const ONE_FOLDER: &str = r#"{"folders":[{"id":"n1","name":"Rituales sprint","parent":null,"series":[],"types":[],"tags":[],"takes_hand_placed":false,"from_instructions":false},{"id":"n2","name":"Dailies","parent":"n1","series":[],"types":["daily"],"tags":[],"takes_hand_placed":false,"from_instructions":false}],"merges":[]}"#;
+
+fn plan_one(meta: Meta, answers: &[&str]) -> (reorganize::Proposal, Vec<String>) {
+    let metas = vec![("m1".to_string(), meta)];
+    let org = Organization::default();
+    let engine = Canned::new(answers);
+    let lines = |_: &[String], _: &[(String, Meta)], _: &Organization| Ok(Vec::new());
+    let read = |_: &str| Some(reading());
+    let typing = organizer::Typing { read: &read, summary_language: crate::meetings::settings::SummaryLanguage::Es, similar: &no_meaning };
+    let mut count = 0;
+    let proposal = organizer::plan(&engine, reorganize::base_criteria(Language::Es), "", Language::Es, organizer::Library { folders: &[], metas: &metas, org: &org }, &lines, &typing, &mut || {
+        count += 1;
+        format!("new{count}")
+    })
+    .unwrap();
+    let asked = engine.asked.lock().unwrap().clone();
+    (proposal, asked)
+}
+
+#[test]
+fn a_library_of_one_meeting_with_nothing_gets_a_type_tags_and_a_folder() {
+    let (proposal, asked) = plan_one(meta("Reunión de Teams", Some("Reunión de Teams"), None), &[CLASSIFIED, ONE_FOLDER]);
+    assert_eq!(asked.len(), 2, "one classification, then the folder rules");
+    assert!(asked[0].contains("TYPES") && asked[1].contains("daily | Daily | 1 meetings"), "the taxonomy sees the type it got: {}", asked[1]);
+    let given = &proposal.classified["m1"];
+    assert_eq!(given.kind.as_deref(), Some("daily"));
+    assert_eq!(given.tags, ["rfid"]);
+    assert_eq!(given.title.as_deref(), Some("Daily RFID"), "a title of the content, as a suggestion");
+    let dailies = proposal.folders.iter().find(|folder| folder.name == "Dailies").expect("the folder of its type, for one meeting");
+    assert_eq!(proposal.moves["m1"].as_deref(), Some(dailies.id.as_str()));
+    assert!(proposal.folders.iter().any(|folder| folder.name == "Rituales sprint" && dailies.parent.as_deref() == Some(folder.id.as_str())));
+    assert!(!proposal.unchanged() && proposal.validate().is_ok());
+}
+
+#[test]
+fn a_reorganization_never_types_a_meeting_the_person_typed_and_asks_nothing_when_all_have_a_type() {
+    let mut typed = meta("Reunión de Teams", Some("Reunión de Teams"), Some("client"));
+    typed.kind_by_hand = true;
+    let answer = ONE_FOLDER.replace(r#""types":["daily"]"#, r#""types":["client"]"#);
+    let (proposal, asked) = plan_one(typed, &[&answer]);
+    assert_eq!(asked.len(), 1, "only the folder rules");
+    assert!(proposal.classified.is_empty());
+    // A type chosen by hand and then taken away is still the person's: no type is given over it.
+    let mut cleared = meta("Reunión de Teams", Some("Reunión de Teams"), None);
+    cleared.kind_by_hand = true;
+    let (proposal, asked) = plan_one(cleared, &[ONE_FOLDER]);
+    assert_eq!(asked.len(), 1);
+    assert!(proposal.classified.is_empty());
+    // An answer that cannot be read twice leaves the meeting with no type, and the run goes on.
+    let (proposal, asked) = plan_one(meta("Reunión de Teams", Some("Reunión de Teams"), None), &["nope", "nope", ONE_FOLDER]);
+    assert_eq!(asked.len(), 3);
+    assert!(proposal.classified.is_empty());
 }

@@ -70,7 +70,7 @@ function previewModelStop(kind: MeetingModelKind, keep: boolean): void {
   model.running = undefined;
   model.moved = keep && now.status !== "ready" ? now.done : 0;
 }
-/** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting. */
+/** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting, `?meetings=single` with one meeting that has no type, tags or folder. */
 let previewMeetings: PreviewLibrary | undefined;
 /** The voices that the sample device knows from earlier meetings. */
 const previewKnownVoices = sampleKnownVoices;
@@ -90,6 +90,11 @@ const previewLibrary = (): PreviewLibrary => {
   if (!previewMeetings) {
     previewMeetings = new PreviewLibrary();
     if (previewQuery.get("meetings") === "empty") previewMeetings.meetings = [];
+    if (previewQuery.get("meetings") === "single") {
+      const [first] = previewMeetings.meetings;
+      previewMeetings.meetings = [Object.assign(first, { title: "Reunión de Teams", titleAuto: true, kind: null, tags: [], folder: null, suggested: null, suggestedTitle: null, organized: null, app: "teams" })];
+      previewMeetings.folders = [];
+    }
   }
   return previewMeetings;
 };
@@ -267,7 +272,7 @@ export async function stopMeetingRecording(): Promise<void> {
   }
   meeting.summary = active.partial ? null : sampleSummary(seconds);
   if (meeting.summary) meeting.summary.live = false;
-  if (active.partial) meeting.losses = [{ startMs: 0, endMs: Math.max(100, resume || seconds * 1000), reason: "model" }];
+  if (active.partial) Object.assign(meeting, { losses: [{ startMs: 0, endMs: Math.max(100, resume || seconds * 1000), reason: "model" }], lossNote: true });
   // `?improving` plays the end-of-meeting pass for a few seconds (`=hold` keeps it on, `=fail` ends with the live text).
   const improve = previewQuery.get("improving");
   if (improve !== null && !active.interrupted && !active.partial) {

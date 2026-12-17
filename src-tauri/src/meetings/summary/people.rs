@@ -165,7 +165,7 @@ impl Roster {
     /// What the text of a summary says for a token, for the exports and the search.
     fn spoken(&self, voice: &str, language: Language) -> String {
         if voice == "you" {
-            return self.me.clone().unwrap_or_else(|| match language { Language::Es => "Yo", Language::En => "Me" }.to_owned());
+            return self.me.clone().unwrap_or_else(|| match language { Language::Es => "Tú", Language::En => "You" }.to_owned());
         }
         self.name(voice).unwrap_or_else(|| match Self::number(&self.canon(voice)) {
             Some(number) => format!("{} {number}", match language { Language::Es => "Persona", Language::En => "Person" }),
@@ -280,7 +280,7 @@ impl Roster {
     }
 
     /// Turns the tokens of a text into names: confirmed, else proposed, else "Persona n" / "Person n". The owner of the
-    /// device is the name that the person gave for it, else "Yo" / "Me".
+    /// device is the name that the person gave for it, else "Tú" / "You", as the document shows it.
     pub fn resolve(&self, text: &str, language: Language) -> String {
         replace_tokens(text, |voice| self.spoken(voice, language))
     }
@@ -446,9 +446,9 @@ mod tests {
     fn tokens_resolve_to_names_for_the_exports_and_back_to_labels_for_the_engine() {
         let roster = roster();
         let text = "@{v3} acordó con @{v1}; @{v2} dijo que @{you} envía. @{v9} {x} @{";
-        assert_eq!(roster.resolve(text, Language::Es), "Tommy acordó con Persona 1; Laura dijo que Yo envía. Persona 9 {x} @{");
+        assert_eq!(roster.resolve(text, Language::Es), "Tommy acordó con Persona 1; Laura dijo que Tú envía. Persona 9 {x} @{");
         assert_eq!(roster.clone().with_me(Some("Reynaldo")).resolve("@{you}", Language::En), "Reynaldo");
-        assert_eq!(roster.resolve("@{you} / @{v1}", Language::En), "Me / Person 1");
+        assert_eq!(roster.resolve("@{you} / @{v1}", Language::En), "You / Person 1");
         assert_eq!(roster.labelize("@{v3} y @{you} y @{v1}"), "Tommy y You y Person 1");
         assert_eq!(roster.voices_in("@{v3} y @{you}"), ["v3", "you"]);
         let node = serde_json::json!({"type": "mention", "attrs": {"voice": "v3"}});
