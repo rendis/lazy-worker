@@ -14,8 +14,8 @@ import type { People } from "./speaker-chips";
  * The owner is a person: a press on it opens a list of the people of the meeting first, then the people the person knows
  * (the voices they saved and the names already used as owners in other meetings), and a name can be typed. A person of the
  * meeting shows as a chip with the name that voice has now; a task stores that name too (`owner`), which the last stable
- * release shows, and the voice beside it (`ownerVoice`). The owner and the date show only when they have something to say:
- * an empty one waits for the pointer or the keyboard on its row.
+ * release shows, and the voice beside it (`ownerVoice`). A task without an owner shows a dashed Assign; an empty date shows
+ * only when the pointer or the keyboard is on its row.
  */
 type Host = {
   translate(key: Message): string;

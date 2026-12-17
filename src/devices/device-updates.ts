@@ -17,7 +17,15 @@ type Phase = "updating" | "restarting" | "updated" | "failed" | "offline";
 type Run = { phase: Phase; version?: string; reason?: string };
 
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
-export type UpdatesApi = { renderUpdates: () => void };
+export type UpdatesApi = {
+  renderUpdates: () => void;
+  versionOf: (device: RemoteDevice) => DeviceVersion;
+  updateDevice: (device: RemoteDevice) => void;
+  /** How far the update of one device is, from Update all or from its own header. Nothing when none runs or ran. */
+  runOf: (id: string) => { phase: Exclude<Phase, "offline">; reason?: string } | undefined;
+};
+/** The Lazy Worker version the Devices view shows for a device: `seen` says it is the last one it reported, and `older` that it is behind this device. */
+export type DeviceVersion = { version?: string; seen: boolean; older: boolean };
 
 /**
  * Update all: when a paired device that answers runs an older Lazy Worker than this one, or has an update waiting, the
@@ -67,6 +75,19 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
     const entry = live.get(device.id);
     if (device.online !== true || device.refusal || !entry?.version || !localVersion) return false;
     return compareVersions(entry.version, localVersion) < 0 || !!entry.update?.version;
+  }
+
+  /** The version of a device: the one it reports while it answers, or the last one it reported. Older only while it answers. */
+  function versionOf(device: RemoteDevice): DeviceVersion {
+    const answers = device.online === true && !device.refusal;
+    const version = (answers ? live.get(device.id)?.version : undefined) ?? device.lastVersion ?? undefined;
+    const older = answers && !!version && !!localVersion && compareVersions(version, localVersion) < 0;
+    return { version, seen: !answers, older };
+  }
+
+  function runOf(id: string): ReturnType<UpdatesApi["runOf"]> {
+    const run = runs.get(id);
+    return run && run.phase !== "offline" ? { phase: run.phase, reason: run.reason } : undefined;
   }
 
   function busy(run: Run | undefined): boolean {
@@ -232,5 +253,5 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
     }, 20_000);
   }
 
-  return { renderUpdates };
+  return { renderUpdates, versionOf, updateDevice: device => { if (!busy(runs.get(device.id))) void update(device); }, runOf };
 }

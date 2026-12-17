@@ -70,3 +70,59 @@ test("a layout 1 summary keeps its people for the last published release, and fo
   assert.equal(old.decisions.map(textOf).join(""), "Laura approves.");
   assert.deepEqual(disassemble(saved, titles).blocks[1], blocks[1]);
 });
+
+// The release before this one (v1.0.0-beta.47) reads layout 2 with its editor: StarterKit with headings, the source and the
+// mention, and the redesign's attributes. It turns our bold paragraphs that say a level back into headings and keeps every
+// other block as it is. An attribute it does not know is dropped as it loads; a node it does not know would throw.
+const Mention = Node.create({ name: "mention", group: "inline", inline: true, atom: true, addAttributes: () => ({ voice: { default: "" } }) });
+const publishedSchema = getSchema([StarterKit.configure({ heading: { levels: [2, 3] }, blockquote: false, codeBlock: false, code: false, horizontalRule: false, orderedList: false, strike: false, underline: false, link: { openOnClick: false } }), Source, Mention]);
+function publishedDisassemble(saved: string): JSONContent[] {
+  const doc = JSON.parse(saved) as JSONContent & { version?: number };
+  assert.equal(doc.version, 2);
+  return (doc.content ?? []).filter(node => node.type !== "heading").map((node): JSONContent => {
+    if (node.type !== "paragraph" || !node.attrs?.heading) return node;
+    return { type: "heading", attrs: { level: node.attrs.heading }, content: node.content };
+  });
+}
+
+const dailyTitles: Titles = { ...titles, absent: "Absent", byPerson: "By person", rows: { decisions: "Agreements", blockers: "Blockers", done: "Did", waiting: "Waiting on" } };
+const row = (kind: string, ...items: JSONContent[]): JSONContent => ({ type: "summaryRow", attrs: { row: kind }, content: [{ type: "bulletList", content: items }] });
+const shared = (text: string, people: string[]): JSONContent => ({ type: "listItem", attrs: { kind: "point", people }, content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+const daily: JSONContent[] = [
+  { type: "heading", attrs: { level: 2, startMs: null, endMs: null }, content: [{ type: "text", text: "Overview" }] },
+  { type: "paragraph", attrs: { note: "overview" }, content: [{ type: "text", text: "The GPS cannot reach the map." }] },
+  { type: "summaryBox", content: [row("decisions", item({ type: "text", text: "Check every brake." })), row("blockers", shared("The GPS fails.", ["@{v3}", "@{you}"]))] },
+  { type: "heading", attrs: { level: 2, startMs: null, endMs: null }, content: [{ type: "text", text: "By person" }] },
+  { type: "personBlock", attrs: { person: "@{v3}" }, content: [row("done", item({ type: "text", text: "Fixed the locks with " }, person("you"))), row("waiting", item({ type: "text", text: "The keys." }))] },
+  { type: "personBlock", attrs: { person: "Hugo" }, content: [row("done", item({ type: "text", text: "Took the spare bike." }))] },
+  { type: "paragraph", attrs: { note: "absent" }, content: [{ type: "text", text: "Bruno, at a course" }] },
+];
+
+test("the last published release reads every word of a daily, and nothing it does not know", () => {
+  const saved = assemble(2, daily, dailyTitles, name);
+  const blocks = publishedDisassemble(saved);
+  publishedSchema.nodeFromJSON({ type: "doc", content: blocks }).check();
+  const seen = blocks.map(textOf).join(" | ");
+  for (const word of ["The GPS cannot reach", "Agreements", "Check every brake.", "Blockers", "The GPS fails.", "By person", "Laura", "Did", "Fixed the locks with", "Waiting on", "The keys.", "Hugo", "Took the spare bike.", "Absent: Bruno, at a course"]) {
+    assert.ok(seen.includes(word), `${word} in ${seen}`);
+  }
+  // And the release before the redesign finds the same words under its sections.
+  const old = oldDisassemble(saved);
+  for (const section of SECTIONS) oldSchema.nodeFromJSON({ type: "doc", content: old[section].length > 0 ? old[section] : [{ type: "paragraph" }] }).check();
+  assert.ok(SECTIONS.flatMap(section => old[section]).map(textOf).join(" ").includes("Took the spare bike."));
+});
+
+test("a daily comes back with its box, its people, its shared points and its missing person", () => {
+  const back = disassemble(assemble(2, daily, dailyTitles, name), dailyTitles);
+  assert.equal(back.layout, 2);
+  assert.deepEqual(back.blocks, daily);
+});
+
+test("a daily that an older release saved over keeps every word as plain blocks", () => {
+  // What that release writes back: its own headings, our rows as bold paragraphs without their attributes.
+  const saved = assemble(2, daily, dailyTitles, name);
+  const stripped = JSON.parse(saved, (key, value) => (key === "attrs" && value && typeof value === "object" && !("level" in value) && !("ids" in value) && !("href" in value) && !("heading" in value) ? undefined : value)) as JSONContent;
+  const back = disassemble(JSON.stringify(stripped), dailyTitles);
+  const seen = back.blocks.map(textOf).join(" | ");
+  for (const word of ["Agreements", "Check every brake.", "Fixed the locks with", "Absent: Bruno"]) assert.ok(seen.includes(word), `${word} in ${seen}`);
+});

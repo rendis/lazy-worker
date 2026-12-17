@@ -5,8 +5,10 @@
  * node that holds a voice of the meeting and shows its live name as a chip; and the marks that the redesign adds to the
  * nodes that exist (the time range of a topic, the kind of a point).
  *
- * There are two layouts, and the vault keeps each as one Tiptap document. Layout 2 (summary version 2) is the overview
- * under "Lo importante", then each topic as a third-level heading with its points as a list. Layout 1 (before the redesign)
+ * There are two layouts, and the vault keeps each as one Tiptap document. Layout 2 (summary version 2) is the overview, each
+ * person's updates (`personBlock` of `summaryRow`), the box of agreements, blockers and open questions (`summaryBox` of
+ * `summaryRow`), and each topic as a third-level heading with its points as a list. The page shows its parts apart
+ * (`summary-page.ts`), each one in an editor of its own. Layout 1 (before the redesign)
  * is a heading and the blocks of a section, three times in a fixed order, because the last stable release reads that: a
  * section that is empty is left out of the editor and written again when the document is saved. A document of layout 2
  * says so (`version`), and the text of a meeting is only ever set as text nodes here.
@@ -17,16 +19,15 @@
  */
 import { Editor, Extension, mergeAttributes, Node, type JSONContent } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView, type ViewMutationRecord } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
-import { drawIcons, h } from "../ui/dom";
-import type { LiveItem, LivePoint, LiveSummary, PointKind } from "../bridge/meeting-types";
-import { splitSpeakers, tokenOf } from "./speaker-tokens";
-import { heading, SECTIONS, type Layout, type Titles } from "./summary-doc";
-import { isVersionTwo } from "./summary-version";
+import { drawIcons, h, icon } from "../ui/dom";
+import type { ContributionKind, PointKind } from "../bridge/meeting-types";
+import { tokenOf } from "./speaker-tokens";
+import type { RowKind } from "./summary-doc";
+import { foldButton, summaryFolds, toggleFold, type FoldWords } from "./summary-folds";
 
-export { assemble, disassemble, SECTIONS, type Layout, type Section, type Titles } from "./summary-doc";
-
+export { assemble, disassemble, SECTIONS, type Layout, type RowKind, type Section, type Titles } from "./summary-doc";
 
 /** What the editor asks of the page that holds it. */
 export type EditorHooks = {
@@ -40,6 +41,28 @@ export type EditorHooks = {
   range?(startMs: number, endMs: number): string;
   /** The small mark of a point that is no plain one: a decision, a question, a blocker. */
   kind?(kind: Exclude<PointKind, "point">): HTMLElement;
+  /** A person inside a sentence, as plain words (the short name). Without it a person is a chip. */
+  word?(voice: string): HTMLElement;
+  /** The people who spoke in a topic, beside its title. */
+  people?(people: string[]): HTMLElement;
+  /** Who a blocker stops, after it ("Esteban y Tú"). */
+  shared?(people: string[]): HTMLElement;
+  /** The label of a row of the summary, at its left. */
+  row?(kind: RowKind): HTMLElement;
+  /** The mark at the start of each item of a row: what it is, in the box and in the card of a person. */
+  item?(kind: RowKind): HTMLElement | null;
+  /** The mark before the line of a person who was missing. */
+  absent?(): HTMLElement;
+  /** The words of the chevrons that fold the parts of the summary. Without them nothing folds. */
+  folds?: FoldWords;
+  /** The avatar of a person who replied to a point, at the start of their line. */
+  avatar?(voice: string): HTMLElement;
+  /** How a person replied ("recomienda:"), after their name. */
+  verb?(kind: ContributionKind): HTMLElement;
+  /** The mark before what came of a point: "→ Quedó:" when agreed, "Por definir" when open. */
+  outcome?(kind: "agreed" | "open"): HTMLElement;
+  /** Who sees to an item of the box (a chip), or, for what was agreed, the control that makes it a task when nobody does yet. */
+  owner?(owner: string | null, text: string, sources: number[]): HTMLElement | null;
 };
 
 /** The marker after a sentence of the summary. Its ids are lines of the transcript. It draws a small circle with their number. */
@@ -102,23 +125,116 @@ const mentionNode = (hooks: EditorHooks) => Node.create({
   renderText: ({ node }) => hooks.name?.(node.attrs.voice as string) ?? tokenOf(node.attrs.voice as string),
   addNodeView() {
     return ({ node }) => ({
-      dom: hooks.chip?.(node.attrs.voice as string) ?? h("span", {}, tokenOf(node.attrs.voice as string)),
+      dom: hooks.word?.(node.attrs.voice as string) ?? hooks.chip?.(node.attrs.voice as string) ?? h("span", {}, tokenOf(node.attrs.voice as string)),
       stopEvent: () => true,
       ignoreMutation: () => true,
     });
   },
 });
 
-/** What the redesign adds to nodes of the StarterKit: the time range of a topic, the section of layout 1, the kind of a point. */
+/**
+ * What the redesign adds to nodes of the StarterKit: the time range and the people of a topic, the section of layout 1, the
+ * kind of a point and the people who share it, and the part a paragraph plays (the overview, a person who was missing).
+ */
 const redesign = Extension.create({
   name: "redesign",
   addGlobalAttributes() {
     const attribute = <T>(fallback: T) => ({ default: fallback, rendered: false, keepOnSplit: false });
     return [
-      { types: ["heading"], attributes: { startMs: attribute<number | null>(null), endMs: attribute<number | null>(null), section: attribute<string | null>(null) } },
-      { types: ["listItem"], attributes: { kind: attribute<PointKind>("point") } },
+      { types: ["heading"], attributes: { startMs: attribute<number | null>(null), endMs: attribute<number | null>(null), section: attribute<string | null>(null), people: attribute<string[] | null>(null) } },
+      { types: ["listItem"], attributes: { kind: attribute<PointKind>("point"), people: attribute<string[] | null>(null) } },
+      // The replies to a point, a list inside its item.
+      { types: ["bulletList"], attributes: { replies: { default: false, keepOnSplit: false, rendered: false } } },
+      // The part shows in the page (`data-note`), so the line of a missing person reads quieter.
+      // A reply says how (`contrib`), and what came of a point says whether it was agreed (`outcome`) and who does it (`owner`).
+      { types: ["paragraph"], attributes: {
+        note: { default: null, keepOnSplit: false, parseHTML: (element: HTMLElement) => element.getAttribute("data-note"), renderHTML: (attributes: Record<string, unknown>) => (attributes.note ? { "data-note": String(attributes.note) } : {}) },
+        contrib: { default: null, keepOnSplit: false, parseHTML: (element: HTMLElement) => element.getAttribute("data-contrib"), renderHTML: (attributes: Record<string, unknown>) => (attributes.contrib ? { "data-contrib": String(attributes.contrib) } : {}) },
+        outcome: { default: null, keepOnSplit: false, parseHTML: (element: HTMLElement) => element.getAttribute("data-outcome"), renderHTML: (attributes: Record<string, unknown>) => (attributes.outcome ? { "data-outcome": String(attributes.outcome) } : {}) },
+        owner: attribute<string | null>(null),
+      } },
     ];
   },
+});
+
+/** A node view leaves to the editor only what changes inside its content; its label and name belong to the page. */
+const ownChange = (content: HTMLElement) => (mutation: ViewMutationRecord): boolean => mutation.type !== "selection" && !content.contains(mutation.target);
+
+/**
+ * The head of a part that folds itself (the box): `head` with the chevron before it, and the rows in a body that
+ * the editor owns. The chevron reads the fold from the decorations (`summary-folds.ts`) each time they change.
+ */
+function foldingView(hooks: EditorHooks, view: EditorView, key: () => string, label: () => string, head: HTMLElement, dom: HTMLElement, body: HTMLElement, folded: boolean) {
+  const chevron = () => (hooks.folds ? foldButton(hooks.folds, label(), folded, () => toggleFold(view, key())) : null);
+  const slot = h("span", { class: "summary-fold-slot", contenteditable: "false" }, chevron() ?? "");
+  head.prepend(slot);
+  body.classList.add("summary-fold-body");
+  dom.append(head, body);
+  return (decorations: readonly Decoration[]): void => {
+    const now = decorations.some(decoration => (decoration.spec as { folded?: boolean }).folded === true);
+    if (now === folded) return;
+    folded = now;
+    slot.replaceChildren(chevron() ?? "");
+  };
+}
+
+const foldedBy = (decorations: readonly Decoration[]) => decorations.some(decoration => (decoration.spec as { folded?: boolean }).folded === true);
+
+/** The box of the summary: its rows of agreements, blockers and open questions, under a head that folds them. */
+const boxNode = (hooks: EditorHooks) => Node.create({
+  name: "summaryBox",
+  group: "block",
+  content: "summaryRow+",
+  defining: true,
+  parseHTML: () => [{ tag: "div[data-summary-box]", contentElement: ".summary-box-rows" }],
+  renderHTML: ({ HTMLAttributes }) => ["div", mergeAttributes({ "data-summary-box": "", class: "summary-box" }, HTMLAttributes), ["div", { class: "summary-box-rows" }, 0]],
+  addNodeView() {
+    return ({ view, decorations }) => {
+      const dom = h("div", { class: "summary-box", "data-summary-box": "" });
+      const rows = h("div", { class: "summary-box-rows" });
+      const words = hooks.folds?.box ?? "";
+      const head = h("div", { class: "summary-box-head", contenteditable: "false" }, h("h2", { class: "summary-box-title" }, icon("list-checks"), words));
+      const sync = foldingView(hooks, view, () => "box", () => words, head, dom, rows, foldedBy(decorations));
+      return {
+        dom, contentDOM: rows, ignoreMutation: ownChange(rows),
+        update: (next, nextDecorations) => {
+          if (next.type.name !== "summaryBox") return false;
+          sync(nextDecorations);
+          return true;
+        },
+      };
+    };
+  },
+});
+
+/** A row of the summary: its label at the left and its list. The label is the program's, never text that the person edits. */
+const rowNode = (hooks: EditorHooks) => Node.create({
+  name: "summaryRow",
+  content: "bulletList",
+  defining: true,
+  addAttributes: () => ({ row: { default: "done", parseHTML: (element: HTMLElement) => element.getAttribute("data-row"), renderHTML: (attributes: { row: string }) => ({ "data-row": attributes.row }) } }),
+  parseHTML: () => [{ tag: "div[data-row]", contentElement: ".summary-row-body" }],
+  renderHTML: ({ HTMLAttributes }) => ["div", mergeAttributes({ class: "summary-row" }, HTMLAttributes), ["div", { class: "summary-row-body" }, 0]],
+  addNodeView() {
+    return ({ node }) => {
+      const body = h("div", { class: "summary-row-body" });
+      const label = hooks.row?.(node.attrs.row as RowKind) ?? h("span", {}, String(node.attrs.row));
+      queueMicrotask(drawIcons);
+      // The label is drawn by the page (its icon, a rename): the editor reads only the changes inside the list.
+      return { dom: h("div", { class: "summary-row", "data-row": String(node.attrs.row) }, h("div", { class: "summary-row-label", contenteditable: "false" }, label), body), contentDOM: body, ignoreMutation: ownChange(body) };
+    };
+  },
+});
+
+/** What the summary says of a person, in their card, which shows the name. `person` is a token (`@{v3}`), or a name once the voices went. */
+const personNode = Node.create({
+  name: "personBlock",
+  group: "block",
+  content: "summaryRow+",
+  defining: true,
+  addAttributes: () => ({ person: { default: "", parseHTML: (element: HTMLElement) => element.getAttribute("data-person") ?? "", renderHTML: (attributes: { person: string }) => ({ "data-person": attributes.person }) } }),
+  parseHTML: () => [{ tag: "div[data-person]" }],
+  renderHTML: ({ HTMLAttributes }) => ["div", mergeAttributes({ class: "summary-person" }, HTMLAttributes), 0],
 });
 
 /** The decorations of the redesign: the time range at the end of a topic's title, and the mark at the start of a point of a kind. */
@@ -130,7 +246,7 @@ const marks = (hooks: EditorHooks) => Extension.create({
       props: {
         decorations: state => {
           const widgets: Decoration[] = [];
-          state.doc.descendants((node, pos) => {
+          state.doc.descendants((node, pos, parent) => {
             if (node.type.name === "heading" && typeof node.attrs.startMs === "number" && typeof node.attrs.endMs === "number" && hooks.range) {
               const words = hooks.range(node.attrs.startMs as number, node.attrs.endMs as number);
               widgets.push(Decoration.widget(pos + node.nodeSize - 1, () => h("span", { class: "topic-range", contenteditable: "false" }, words), { key: `range:${words}`, side: 1, ignoreSelection: true }));
@@ -141,6 +257,65 @@ const marks = (hooks: EditorHooks) => Extension.create({
                 queueMicrotask(drawIcons);
                 return mark;
               }, { key: `kind:${kind}`, side: -1, ignoreSelection: true }));
+            }
+            if (node.type.name === "heading" && Array.isArray(node.attrs.people) && node.attrs.people.length > 0 && hooks.people) {
+              const people = node.attrs.people as string[];
+              widgets.push(Decoration.widget(pos + node.nodeSize - 1, () => hooks.people!(people), { key: `people:${people.join(",")}`, side: 2, ignoreSelection: true }));
+            }
+            // An item of a row says what it is, and a blocker who it stops after its text.
+            if (node.type.name === "listItem" && node.firstChild) {
+              const at = state.doc.resolve(pos);
+              const row = at.depth >= 2 && at.node().type.name === "bulletList" && at.node(-1).type.name === "summaryRow" ? at.node(-1) : null;
+              if (row && hooks.item) {
+                const kind = row.attrs.row as RowKind;
+                widgets.push(Decoration.widget(pos + 2, () => {
+                  const mark = hooks.item!(kind) ?? h("span", { hidden: true });
+                  queueMicrotask(drawIcons);
+                  return mark;
+                }, { key: `item:${kind}`, side: -2, ignoreSelection: true }));
+              }
+              if (row && Array.isArray(node.attrs.people) && node.attrs.people.length > 0 && hooks.shared) {
+                const people = node.attrs.people as string[];
+                widgets.push(Decoration.widget(pos + node.firstChild.nodeSize, () => hooks.shared!(people), { key: `shared:${people.join(",")}`, side: 1, ignoreSelection: true }));
+              }
+            }
+            // A reply: the avatar before the name, and how the person replied after it.
+            if (node.type.name === "paragraph" && node.attrs.contrib && node.firstChild?.type.name === "mention") {
+              const voice = String(node.firstChild.attrs.voice);
+              const kind = node.attrs.contrib as ContributionKind;
+              if (hooks.avatar) widgets.push(Decoration.widget(pos + 1, () => hooks.avatar!(voice), { key: `avatar:${voice}`, side: -1, ignoreSelection: true }));
+              if (hooks.verb) widgets.push(Decoration.widget(pos + 1 + node.firstChild.nodeSize, () => hooks.verb!(kind), { key: `verb:${kind}`, side: 1, ignoreSelection: true }));
+            }
+            // What came of a point: its mark before, and who does it after.
+            if (node.type.name === "paragraph" && node.attrs.note === "outcome") {
+              const kind = node.attrs.outcome === "open" ? "open" : "agreed";
+              // A question that stayed open says so once, on its point: the line under it adds what is missing.
+              const said = kind === "open" && parent?.type.name === "listItem" && parent.attrs.kind === "question";
+              if (hooks.outcome && node.attrs.outcome !== "listed" && !said) widgets.push(Decoration.widget(pos + 1, () => {
+                const mark = hooks.outcome!(kind);
+                queueMicrotask(drawIcons);
+                return mark;
+              }, { key: `outcome:${kind}`, side: -1, ignoreSelection: true }));
+              const owner = (node.attrs.owner as string | null) ?? null;
+              const sources: number[] = [];
+              node.descendants(inner => {
+                if (inner.type.name === "source") sources.push(...(inner.attrs.ids as number[]));
+              });
+              if (hooks.owner && (kind === "agreed" || owner)) {
+                const text = node.textContent;
+                widgets.push(Decoration.widget(pos + node.nodeSize - 1, () => {
+                  const control = hooks.owner!(owner, text, sources) ?? h("span", { hidden: true });
+                  queueMicrotask(drawIcons);
+                  return control;
+                }, { key: `owner:${owner ?? ""}:${text}`, side: 2, ignoreSelection: true, stopEvent: () => true }));
+              }
+            }
+            if (node.type.name === "paragraph" && node.attrs.note === "absent" && hooks.absent) {
+              widgets.push(Decoration.widget(pos + 1, () => {
+                const mark = hooks.absent!();
+                queueMicrotask(drawIcons);
+                return mark;
+              }, { key: "absent", side: -1, ignoreSelection: true }));
             }
           });
           return DecorationSet.create(state.doc, widgets);
@@ -170,7 +345,8 @@ export function summaryEditor(host: HTMLElement, blocks: JSONContent[], editable
         heading: { levels: [2, 3] }, blockquote: false, codeBlock: false, code: false, horizontalRule: false, orderedList: false, strike: false, underline: false,
         link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow", target: null } },
       }),
-      redesign, sourceNode(hooks), mentionNode(hooks), marks(hooks),
+      redesign, sourceNode(hooks), mentionNode(hooks), boxNode(hooks), rowNode(hooks), personNode, marks(hooks),
+      ...(hooks.folds ? [summaryFolds(hooks.folds)] : []),
     ],
     content: { type: "doc", content: blocks.length > 0 ? blocks : [{ type: "paragraph" }] },
     editorProps: { attributes: { class: "doc-prose", "aria-label": label, role: "textbox", "aria-multiline": "true", spellcheck: "true" } },
@@ -180,51 +356,9 @@ export function summaryEditor(host: HTMLElement, blocks: JSONContent[], editable
       if (transaction.docChanged) onEdit();
     },
   });
-  return { editor, blocks: () => (editor.getJSON().content ?? []) as JSONContent[], destroy: () => editor.destroy() };
-}
-
-// --- Content ----------------------------------------------------------------------------------------------------------
-
-/** What a text becomes in the editor: its words, and a mention for each person in it. */
-export type Mentions = { legacy: boolean; names?: ReadonlyMap<string, string> };
-
-/** The inline nodes of a text: text nodes and mentions. An empty text has none. */
-export function inlineOf(text: string, mentions: Mentions): JSONContent[] {
-  return splitSpeakers(text, { legacy: mentions.legacy, names: mentions.names }).map((part): JSONContent => (part.kind === "text" ? { type: "text", text: part.text } : { type: "mention", attrs: { voice: part.voice } }));
-}
-
-const sourceOf = (item: { sources: number[]; unsourced: boolean }): JSONContent[] =>
-  item.sources.length > 0 || item.unsourced ? [{ type: "source", attrs: { ids: item.sources, unsourced: item.sources.length === 0 } }] : [];
-
-/** One sentence of the model's summary as a list item: its text, then the circle of its sources. */
-function listItem(item: LiveItem | LivePoint, mentions: Mentions): JSONContent {
-  const kind = "kind" in item ? item.kind : "point";
-  return { type: "listItem", attrs: { kind }, content: [{ type: "paragraph", content: [...inlineOf(item.text, mentions), ...sourceOf(item)] }] };
-}
-
-
-/**
- * The blocks of the summary that the model wrote, and the layout they are in. Parts with nothing in them are not there:
- * no heading over an empty list. `names` are the names of the voices, for the old text that has names in place of tokens.
- */
-export function fromSummary(summary: LiveSummary | null, titles: Titles, names: ReadonlyMap<string, string>): { layout: Layout; blocks: JSONContent[] } {
-  if (isVersionTwo(summary)) {
-    const mentions: Mentions = { legacy: false };
-    const blocks: JSONContent[] = [];
-    if (summary!.overview) blocks.push(heading(2, titles.overview), { type: "paragraph", content: inlineOf(summary!.overview, mentions) });
-    for (const topic of summary!.topics ?? []) {
-      if (topic.points.length === 0) continue;
-      blocks.push(
-        heading(3, topic.title.trim() || titles.topic, { startMs: topic.startMs, endMs: topic.endMs }),
-        { type: "bulletList", content: topic.points.map(point => listItem(point, mentions)) },
-      );
-    }
-    return { layout: 2, blocks };
-  }
-  const mentions: Mentions = { legacy: true, names };
-  const blocks = SECTIONS.flatMap((section): JSONContent[] => {
-    const items = summary?.[section] ?? [];
-    return items.length > 0 ? [heading(2, titles.sections[section], { section }), { type: "bulletList", content: items.map(item => listItem(item, mentions)) }] : [];
-  });
-  return { layout: 1, blocks };
+  return {
+    editor,
+    blocks: () => (editor.getJSON().content ?? []) as JSONContent[],
+    destroy: () => editor.destroy(),
+  };
 }

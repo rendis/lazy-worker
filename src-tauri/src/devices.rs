@@ -182,6 +182,8 @@ pub struct Remote {
     /// Why a device that is there does not let this Mac in: `denied` (it removed this Mac) or
     /// `remoteOff` (its remote access is off). Nothing otherwise.
     pub refusal: Option<&'static str>,
+    /// The Lazy Worker version the device last reported, kept for when it does not answer.
+    pub last_version: Option<String>,
     pub tools: Vec<()>,
     pub apps: RemoteApps,
     /// What this Mac keeps back from the device, as its hub. It shares the rest of what is on.
@@ -215,6 +217,7 @@ impl Remote {
             added: device.added,
             online,
             refusal: None,
+            last_version: None,
             tools: Vec::new(),
             apps: RemoteApps {
                 pinned: device.pinned.clone(),

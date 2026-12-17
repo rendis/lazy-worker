@@ -773,7 +773,14 @@ impl Service {
     pub fn forward_within(&self, id: &str, request: &Value, timeout: Duration) -> Result<Value, &'static str> {
         let running = self.running()?;
         let device = self.device(id).ok_or("notPermitted")?;
-        running.clients.call_within(&device, request, timeout)
+        let answer = running.clients.call_within(&device, request, timeout)?;
+        // A session says which version the device runs: it is kept to show when the device does not answer.
+        if request.get("command").and_then(Value::as_str) == Some("getSession") {
+            if let (Ok(store), Some(version)) = (&running.controlled, answer.get("version").and_then(Value::as_str)) {
+                let _ = store.note_version(id, version);
+            }
+        }
+        Ok(answer)
     }
 
     /// Where the icon of an application of a device is kept. It asks the device for the icon when
@@ -1799,6 +1806,7 @@ impl Service {
                     checked
                 };
                 let mut remote = Remote::new(device, online);
+                remote.last_version = store.seen_version(&device.id);
                 // A check logs in anew, so its refusal is newer than a session that worked before it: that session
                 // is over, and its link goes, so the next request logs in again.
                 remote.refusal = match store.refusal(&device.id) {

@@ -166,6 +166,43 @@
 .point-kind[data-kind="decision"] { --kind: var(--accent); }
 .point-kind[data-kind="question"] { --kind: var(--dot-pending); }
 .point-kind[data-kind="blocker"] { --kind: var(--danger, #c0392b); }
+/* Under the overview of a summary by topic: how many agreements, blockers, open questions and tasks, the zeros left out. */
+.summary-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; user-select: none; }
+.summary-count { margin: 0; padding: 1px 9px 1px 7px; font-size: 12.5px; }
+.point-kind[data-kind="tasks"] { --kind: var(--secondary); }
+/* A person the lines say was missing: one quiet line with its mark. */
+.summary-absent { display: inline-flex; align-items: baseline; gap: 5px; margin-inline-end: 5px; color: var(--secondary); user-select: none; }
+.summary-absent .lucide { width: 14px; height: 14px; align-self: center; }
+.doc-editor .ProseMirror > p[data-note="absent"] { margin-top: 8px; color: var(--secondary); font-size: 14.5px; }
+/* Who spoke in a topic: overlapping round marks at the right of its title, most lines first. */
+.speaker-avatars { display: inline-flex; flex: none; align-items: center; margin-inline-start: auto; padding-inline-start: 4px; user-select: none; }
+.speaker-avatars > .speaker-avatar + .speaker-avatar { margin-inline-start: -5px; }
+.speaker-avatar {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 999px; box-shadow: 0 0 0 1.5px var(--panel);
+  background: color-mix(in srgb, var(--speaker, var(--speaker-none)) 30%, var(--panel)); color: color-mix(in srgb, var(--speaker, var(--speaker-none)) 55%, var(--text));
+  font-size: 10.5px; font-weight: 720; letter-spacing: 0; line-height: 1;
+}
+/* A person inside a sentence is a plain word: who did what reads in the text, and the people show beside the topic. */
+.speaker-word { font-weight: inherit; }
+/* A daily: the box of agreements, blockers and open questions, then each person with labeled rows. */
+.summary-box { margin: 14px 0 4px; padding: 10px 14px 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-m); }
+.summary-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px; align-items: start; }
+.summary-row + .summary-row { margin-top: 6px; }
+.summary-row-label { padding-top: 4px; user-select: none; }
+.summary-row-label .point-kind { margin: 0; }
+.summary-row-body ul { margin: 0; }
+.summary-row-word { color: var(--secondary); font-size: 13.5px; font-weight: 650; }
+.summary-row-word:is([data-row="blocker"], [data-row="waiting"]) { color: color-mix(in srgb, var(--danger, #c0392b) 78%, var(--text)); }
+.summary-row-word[data-row="asks"] { color: color-mix(in srgb, var(--choice) 80%, var(--text)); }
+.summary-person { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.summary-person:last-of-type { border-bottom: 0; }
+.summary-person-name { margin-bottom: 4px; user-select: none; }
+.summary-person-head { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 16.5px; font-weight: 680; letter-spacing: -.01em; }
+.summary-person-head .speaker-avatar { min-width: 22px; height: 22px; }
+.summary-person-rows { padding-inline-start: 30px; }
+.summary-person .summary-row { grid-template-columns: 72px minmax(0, 1fr); }
+.summary-shared { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: 8px; color: var(--secondary); font-size: 13.5px; font-weight: 600; white-space: nowrap; user-select: none; vertical-align: -3px; }
+.summary-shared .speaker-avatars { margin: 0; padding: 0; }
 /* The source of a sentence: a small circle with the number of lines it comes from. Its card shows them on hover and focus. */
 .doc-cite-box { display: inline; margin-inline-start: 5px; white-space: normal; user-select: none; }
 .doc-cite-box .hover-card { display: inline-flex; vertical-align: 1px; }
@@ -215,9 +252,10 @@
 .doc-task-owner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-task-owner-add { white-space: nowrap; }
 .doc-task-owner .speaker-chip { font-size: 13px; }
-.doc-task :is(.doc-task-owner, .doc-task-due)[data-empty] { opacity: 0; transition: opacity var(--motion-fast) ease; }
-.doc-task:is(:hover, :focus-within) :is(.doc-task-owner, .doc-task-due)[data-empty] { opacity: 1; }
-.doc-task-owner-box:has([aria-expanded="true"]) .doc-task-owner[data-empty] { opacity: 1; }
+/* A task without an owner always says so, as a dashed call to assign one; an empty date waits for the pointer. */
+.doc-task-owner[data-empty] { border-style: dashed; border-color: color-mix(in srgb, var(--secondary) 45%, transparent); }
+.doc-task .doc-task-due[data-empty] { opacity: 0; transition: opacity var(--motion-fast) ease; }
+.doc-task:is(:hover, :focus-within) .doc-task-due[data-empty] { opacity: 1; }
 .doc-owner-panel { top: calc(100% + 4px); right: 0; z-index: 6; display: grid; gap: 4px; width: 280px; max-height: 320px; padding: 8px; overflow-y: auto; }
 .doc-owner-panel { max-height: var(--owner-room, 320px); }
 .doc-owner-panel.popover[data-open] { max-height: var(--owner-room, 320px); }

@@ -5,7 +5,7 @@ import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, 
 import { collapse, disclosure, fill, h, icon, labels, setAttribute, setText, tipped } from "../ui/dom";
 import { actionButton, confirmInline, hoverCard, iconButton, notice, suggestionBar, tip } from "../ui/ui";
 import {
-  assemble, disassemble, fromSummary, SECTIONS, summaryEditor, type Layout, type SummaryEditor, type Titles,
+  assemble, disassemble, fromSummary, SECTIONS, summaryEditor, type Counts, type Layout, type RowKind, type SummaryEditor, type Titles,
 } from "./meeting-editor";
 import { createPeople } from "./speaker-chips";
 import { mountDocumentOrganize } from "./meeting-organize";
@@ -20,7 +20,7 @@ import { mountTasks } from "./meeting-tasks";
 import { moreMenu, mountPopover, type MenuChoice } from "../ui/menus";
 import type { Language, Message } from "../i18n/messages";
 import { formatMeetingDate, formatMeetingLength } from "../ui/time";
-import { durations, easing, hideNow, setHidden, still, swap } from "../ui/motion";
+import { durations, easing, fadeThrough, hideNow, setHidden, still, swap } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 import { afterReveal, conceal } from "./meeting-navigation";
 import { isMeetingFavorite, onMeetingFavoritesChanged, toggleMeetingFavorite } from "../bridge/meeting-favorites";
@@ -66,6 +66,21 @@ const SAVE_DELAY = 1200;
 const KIND_GLYPH = { decision: "circle-check", question: "circle-help", blocker: "triangle-alert" } as const;
 const KIND_WORDS = { decision: "kindDecision", question: "kindQuestion", blocker: "kindBlocker" } as const satisfies Record<string, Message>;
 const SECTION_TITLES: Record<(typeof SECTIONS)[number], Message> = { decisions: "docAgreements", questions: "docOpenItems", keyPoints: "docKeyPoints" };
+/** The rows of a daily: the box of the meeting (its label is a mark of that kind) and a person's updates (a word). */
+const ROW_WORDS: Record<RowKind, Message> = {
+  decisions: "docAgreements", blockers: "docRowBlockers", questions: "docOpenItems",
+  done: "docReportDone", next: "docReportNext", blocker: "kindBlocker", waiting: "docReportWaiting", asks: "docReportAsks",
+};
+const BOX_KIND: Partial<Record<RowKind, keyof typeof KIND_GLYPH>> = { decisions: "decision", blockers: "blocker", questions: "question" };
+/** The counts under the overview: the mark of their kind, and the words for one and for many. */
+const COUNT_WORDS: [keyof Counts, string, Message, Message][] = [
+  ["decision", "circle-check", "docCountAgreementOne", "docCountAgreementMany"],
+  ["blocker", "triangle-alert", "docCountBlockerOne", "docCountBlockerMany"],
+  ["question", "circle-help", "docCountQuestionOne", "docCountQuestionMany"],
+  ["tasks", "list-checks", "docCountTaskOne", "docCountTaskMany"],
+];
+/** The key of the type of a daily (`organize::kinds::DAILY`): its summary reads by person when it has updates by person. */
+const DAILY = "daily";
 /** How many cited lines a source circle shows, and how long the summary is polled while it is written again. */
 const QUOTE_LINES = 3;
 /** The transcript panel: its width is the person's own choice at this viewer, kept in the browser's storage. */
@@ -95,6 +110,8 @@ export function mountMeetingDocument(host: Host) {
   let editor: SummaryEditor | null = null;
   /** The layout of the summary document that is open: 2 after the redesign, 1 for the three sections of before. */
   let summaryLayout: Layout = 2;
+  /** The summary on screen was made from the model's for a daily: a change of type shows it again by person, or by topic. */
+  let summaryDaily = false;
   let pending: MeetingChange = {};
   let docDirty = false;
   let timer = 0;
@@ -116,7 +133,8 @@ export function mountMeetingDocument(host: Host) {
   /** The headings of the summary, in the language of the moment. */
   function titles(): Titles {
     return {
-      overview: t("docOverview"), topic: t("docTopic"),
+      overview: t("docOverview"), topic: t("docTopic"), absent: t("docAbsent"), byPerson: t("docByPerson"),
+      rows: Object.fromEntries(Object.entries(ROW_WORDS).map(([row, key]) => [row, t(key)])),
       sections: { decisions: t(SECTION_TITLES.decisions), questions: t(SECTION_TITLES.questions), keyPoints: t(SECTION_TITLES.keyPoints) },
     };
   }
@@ -372,6 +390,7 @@ export function mountMeetingDocument(host: Host) {
       meeting.kind = key;
       if (meeting.suggested?.kind) meeting.suggested = { ...meeting.suggested, kind: null };
       organize.show();
+      relayout();
       queue({ kind: key });
       void flush();
     },
@@ -509,6 +528,7 @@ export function mountMeetingDocument(host: Host) {
       if (meeting) meeting.tasks = next;
       queue({ tasks: next });
       showTasksSection();
+      editor?.redraw();
     },
     participants: voiceIds,
     directory: async () => {
@@ -1074,7 +1094,8 @@ export function mountMeetingDocument(host: Host) {
     summaryBox.replaceChildren();
     // The edited summary when the person edited it, the model's summary otherwise.
     const names = new Map(Object.entries(meeting.voices.names));
-    const built = meeting.summaryDoc ? disassemble(meeting.summaryDoc, titles()) : fromSummary(meeting.summary, titles(), names);
+    summaryDaily = meeting.kind === DAILY;
+    const built = meeting.summaryDoc ? disassemble(meeting.summaryDoc, titles()) : fromSummary(meeting.summary, titles(), names, summaryDaily);
     summaryLayout = built.layout;
     const has = built.blocks.length > 0;
     setHidden(summarySection, !has);
@@ -1088,8 +1109,50 @@ export function mountMeetingDocument(host: Host) {
       name: voice => chips.name(voice),
       range: (start, end) => `${clock(start / 1000)}–${clock(end / 1000)}`,
       kind: kind => h("span", { class: "point-kind", "data-kind": kind, contenteditable: "false" }, icon(KIND_GLYPH[kind]), h("span", {}, t(KIND_WORDS[kind]))),
+      // People inside a sentence are plain words with the short name; who spoke shows beside a topic and after a shared point.
+      word: voice => chips.word(voice),
+      people: people => {
+        const stack = chips.avatars(people);
+        stack.setAttribute("aria-label", `${t("docTopicPeople")}: ${people.map(chips.full).join(", ")}`);
+        return stack;
+      },
+      shared: people => h("span", { class: "summary-shared", contenteditable: "false" }, chips.avatars(people), h("span", {}, chips.joined(people, t("docAnd")))),
+      row: kind => {
+        const box = BOX_KIND[kind];
+        return box
+          ? h("span", { class: "point-kind", "data-kind": box }, icon(KIND_GLYPH[box]), h("span", {}, t(ROW_WORDS[kind])))
+          : h("span", { class: "summary-row-word", "data-row": kind }, t(ROW_WORDS[kind]));
+      },
+      person: person => h("span", { class: "summary-person-head" }, chips.avatar(person), chips.whole(person)),
+      counts: counts => {
+        const shown = COUNT_WORDS.filter(([key]) => counts[key] > 0);
+        if (shown.length === 0) return null;
+        return h("span", { class: "summary-counts", contenteditable: "false" }, ...shown.map(([key, glyph, one, many]) =>
+          h("span", { class: "point-kind summary-count", "data-kind": key }, icon(glyph), h("span", {}, counts[key] === 1 ? t(one) : fill(t(many), { count: counts[key] })))));
+      },
+      tasks: () => tasksList.count,
+      absent: () => h("span", { class: "summary-absent", contenteditable: "false" }, icon("user-minus"), h("span", {}, `${t("docAbsent")}:`)),
     });
     host.refreshIcons();
+  }
+
+  /**
+   * The type changed: a summary that the model wrote, and the person never edited, shows again in the layout of the new type
+   * (a daily by person when it has updates by person). An edited summary keeps the layout it was written in.
+   */
+  function relayout(): void {
+    if (!meeting) return;
+    const daily = meeting.kind === DAILY;
+    if (meeting.summaryDoc || docDirty || summaryDaily === daily) return;
+    // Without updates by person a daily reads by topic too: nothing to show again.
+    if ((meeting.summary?.byPerson ?? []).length === 0) {
+      summaryDaily = daily;
+      return;
+    }
+    fadeThrough(summaryBox, () => {
+      mountEditors();
+      editor?.redraw();
+    });
   }
 
   function showStatus(): void {
@@ -1209,6 +1272,7 @@ export function mountMeetingDocument(host: Host) {
     drawPeople();
     mountEditors();
     tasksList.set(next.tasks);
+    editor?.redraw();
     showTasksSection();
     drawSegments();
     showStatus();

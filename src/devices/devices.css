@@ -821,3 +821,13 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .device-updates-end > [hidden] { display: none; }
 .device-updates-state[aria-busy="true"]::before { animation: device-updates-pulse 1.2s ease-in-out infinite; }
 @keyframes device-updates-pulse { 50% { opacity: .35; } }
+/* The Lazy Worker version after the state in a device's pane: muted, amber with its Update link while it is older than this device's. */
+.device-version { align-items: center; gap: 7px; color: var(--secondary); font-size: 13px; font-weight: 470; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.device-version[data-warning] { color: var(--pending-color); font-weight: 560; }
+.device-version[hidden], .device-older[hidden] { display: none; }
+.device-version-update { font-size: 13px; gap: 5px; display: inline-flex; align-items: center; white-space: nowrap; }
+.device-version-update .lucide, .device-version-update svg { width: 13px; height: 13px; }
+.device-version-update[aria-busy="true"] svg { animation: spin 1s linear infinite; }
+/* The card carries only an amber dot beside its state when the device runs an older Lazy Worker. */
+.device-older { box-sizing: content-box; width: 7px; height: 7px; flex: none; margin: -4px; padding: 4px; border-radius: 50%; background: var(--pending-color); background-clip: content-box; }
+@media (prefers-reduced-motion: reduce) { .device-version-update[aria-busy="true"] svg { animation: none; } }

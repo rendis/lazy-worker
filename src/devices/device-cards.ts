@@ -3,7 +3,7 @@ import { mailboxBlocked } from "./mailbox";
 import { h, icon, fill, setText, setAttribute } from "../ui/dom";
 import { reducedMotion, fadeText, only, setHidden } from "../ui/motion";
 import { moreMenu } from "../ui/menus";
-import { textLink, tip, whileOpening } from "../ui/ui";
+import { setTip as markTip, textLink, tip, whileOpening } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
 import { type Item, type Row } from "./device-context";
 
@@ -59,6 +59,17 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
     const state = h("span", { class: "device-state" });
     const paneState = h("span", { class: "device-state" });
     const why = h("span", { class: "device-why", hidden: true });
+    // Its Lazy Worker version: in the pane after the state, amber with Update while it is older than this device's. The
+    // card only carries an amber dot, whose tip says which version it is.
+    const versionText = h("span", { "aria-hidden": "true" });
+    const versionName = h("span", { class: "visually-hidden" });
+    const paneVersion = tip({ class: "device-version", attributes: { hidden: true } }, h("span", { "aria-hidden": "true" }, "·"), versionText, versionName);
+    const updateWords = h("span");
+    const updateLink = textLink({ label: [icon("refresh-cw"), updateWords], class: "device-version-update", attributes: { hidden: true } });
+    updateLink.addEventListener("click", () => {
+      if (latestRemote) ctx.updateDevice(latestRemote);
+    });
+    const olderDot = tip({ class: "device-older", attributes: { hidden: true, role: "img" } });
     // Open launches a separate window. Selecting the row stays here and opens the device details.
     const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
@@ -100,6 +111,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
     refreshButton.button.addEventListener("click", () => {
       if (remote) void refreshDevice(remote);
     });
+    olderDot.addEventListener("click", () => head.querySelector<HTMLElement>(".device-toggle")?.click());
     const nameTip = oneLine(name);
     // The tip lies above the card's toggle, so a click on the name goes on to it.
     nameTip.addEventListener("click", () => head.querySelector<HTMLElement>(".device-toggle")?.click());
@@ -107,8 +119,8 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
     const sub = h("span", { class: "device-sub" });
     const paneSub = h("span", { class: "device-sub" });
     if (!item.self) {
-      sub.append(state);
-      paneSub.append(paneState);
+      sub.append(state, olderDot);
+      paneSub.append(paneState, paneVersion, updateLink);
     }
     const cardEnd = h("span", { class: "device-card-end" }, !item.self && unread);
     const head = h("div", { class: "device-head" },
@@ -193,6 +205,33 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
             : t(device.online === true ? "deviceOnline" : "deviceOffline");
         paint(state, usable && !checking, refusal !== undefined && !checking, word);
         paint(paneState, usable && !checking, refusal !== undefined && !checking, word);
+        // The version shows in the pane only while the device is not refusing this one; the card keeps just the dot.
+        const known = ctx.versionOf(device);
+        const shownVersion = checking || known.version === undefined ? undefined : known.version;
+        if (shownVersion !== undefined) {
+          setText(versionText, known.seen ? fill(t("deviceVersionLastSeen"), { version: shownVersion }) : shownVersion);
+          setText(versionName, `${t("deviceVersionTip")} ${shownVersion}`);
+          paneVersion.dataset.tip = t("deviceVersionTip");
+        }
+        paneVersion.toggleAttribute("data-warning", known.older);
+        paneVersion.toggleAttribute("data-seen", known.seen);
+        setHidden(paneVersion, shownVersion === undefined);
+        const run = ctx.runOf(device.id);
+        const working = run?.phase === "updating" || run?.phase === "restarting";
+        const failed = run?.phase === "failed";
+        setHidden(updateLink, !(known.older || working || failed));
+        setText(updateWords, run?.phase === "updating" ? t("updateAllUpdating") : run?.phase === "restarting" ? t("updateAllRestarting")
+          : failed ? t("updateAllTryAgain") : t("deviceUpdate"));
+        updateLink.disabled = working;
+        setAttribute(updateLink, "aria-busy", String(working));
+        // A failed update says why in the tip of its link.
+        if (failed && run.reason) updateLink.dataset.tip = run.reason; else delete updateLink.dataset.tip;
+        markTip(updateLink, failed && !!run.reason);
+        if (known.older && known.version) {
+          olderDot.dataset.tip = fill(t("deviceVersionOlderTip"), { version: known.version });
+          setAttribute(olderDot, "aria-label", olderDot.dataset.tip);
+        }
+        setHidden(olderDot, !known.older);
         // The cause and what to do show in a line of the card, not in a tip.
         setText(why, refusal === "denied" ? t("deviceDeniedLine") : refusal === "remoteOff" ? t("deviceRemoteOffLine") : "");
         setHidden(why, refusal === undefined);
