@@ -96,6 +96,34 @@ pub(super) async fn run(
         Request::SetSeenVersion { version } => {
             update(app, controller, |p| p.seen_version = version)
         }
+        Request::GetLauncherSnapshot => crate::launcher::snapshot(app, controller),
+        Request::GetLauncherStatus => crate::launcher::status(app, controller),
+        Request::RefreshLauncher => {
+            crate::launcher::refresh(app, true);
+            Ok(Value::Null)
+        }
+        Request::OpenLauncher => {
+            crate::launcher::open(app);
+            Ok(Value::Null)
+        }
+        Request::HideLauncher { restore_focus } => {
+            crate::launcher::hide(app, restore_focus);
+            Ok(Value::Null)
+        }
+        Request::ResizeLauncher { height } => {
+            crate::launcher::resize(app, height)?;
+            Ok(Value::Null)
+        }
+        Request::OpenInApp { route } => {
+            crate::launcher::open_in_app(app, &route)?;
+            Ok(Value::Null)
+        }
+        Request::SetLauncherShortcut { shortcut } => {
+            let normalized = shortcut.normalized()?;
+            crate::launcher::apply_shortcut(app, &normalized)?;
+            update(app, controller, |p| p.launcher_shortcut = normalized.clone())?;
+            json(normalized)
+        }
         Request::SetLoginLaunch { enabled } => {
             #[cfg(target_os = "macos")]
             return json(crate::login_launch::set_login_launch(app.clone(), enabled)?);

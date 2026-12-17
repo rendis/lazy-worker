@@ -202,6 +202,15 @@ export function mountTasks(host: Host) {
       directory = undefined;
       draw();
     },
+    /** An agreement that nobody does yet becomes a task: it is added with its words and sources, and its owner opens to choose. */
+    assign(text: string, sources: readonly number[]): void {
+      tasks.push({ ...empty(), text, sources: [...sources], unsourced: sources.length === 0 });
+      publish();
+      draw();
+      const row = list.lastElementChild;
+      row?.scrollIntoView({ block: "center", behavior: "smooth" });
+      row?.querySelector<HTMLButtonElement>(".doc-task-owner")?.click();
+    },
     /** Whether there is something to show: a task, or a way to add one. */
     get count(): number {
       return tasks.length;

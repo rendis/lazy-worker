@@ -223,6 +223,29 @@ async function run() {
       if (check.expectVisible) {
         await p.locator(check.expectVisible).first().waitFor({ state: "visible", timeout: 5000 });
       }
+      if (check.label === "onboarding") {
+        // Walk from welcome -> startup -> launcher step and verify the shortcut field, presets, clear button, and stable toggle.
+        await p.locator("#onboarding-next").click();
+        await p.waitForTimeout(350);
+        await p.locator("#onboarding-next").click();
+        await p.locator("#onboarding-launcher-shortcut").waitFor({ state: "visible", timeout: 5000 });
+        const presets = await p.locator('#onboarding [data-step="launcher"] .shortcut-preset').count();
+        assert(presets === 4, `expected 4 shortcut presets in onboarding, got ${presets}`);
+        await p.locator("#onboarding-launcher-shortcut").click();
+        const recording = await p.locator('#onboarding [data-step="launcher"] [data-launcher-field]').getAttribute("data-recording");
+        assert(recording === "true", `expected shortcut field to enter recording mode (got ${recording})`);
+        await p.keyboard.press("Escape");
+        // Clearing unassigns the shortcut without error and switches the field to the Set shortcut placeholder.
+        await p.locator('#onboarding [data-step="launcher"] [data-launcher-clear]').click();
+        await p.waitForTimeout(150);
+        const placeholderVisible = await p.locator('#onboarding [data-step="launcher"] .shortcut-placeholder').isVisible();
+        assert(placeholderVisible, "expected Set shortcut placeholder after clearing");
+        // Toggling off keeps the suggested presets in place (dimmed, never disappearing).
+        await p.locator('#onboarding [data-step="launcher"] input[type="checkbox"]').click({ force: true });
+        await p.waitForTimeout(150);
+        const presetsAfterOff = await p.locator('#onboarding [data-step="launcher"] .shortcut-preset').count();
+        assert(presetsAfterOff === 4, `expected 4 presets to stay visible when toggled off, got ${presetsAfterOff}`);
+      }
       await checkNoHorizontalOverflow(p, check.label);
       await ctx.close();
     }
@@ -236,6 +259,30 @@ async function run() {
     await floatPage.waitForFunction(() => (document.body.textContent ?? "").trim().length > 20, { timeout: 15000 });
     await floatCtx.close();
     console.log("  ok  floating window preview renders cleanly");
+
+    // 6. Global quick launcher preview: search, verb promotion, inline actions, and Tab switching.
+    const launchCtx = await browser.newContext({ viewport: { width: 760, height: 560 } });
+    const launchPage = await launchCtx.newPage();
+    attachErrorGuards(launchPage);
+    await launchPage.goto(`${base}/launcher.html?preview`);
+    await launchPage.locator(".ln-input").waitFor({ state: "visible", timeout: 10000 });
+    const initialRows = await launchPage.locator(".ln-row").count();
+    assert(initialRows > 0, "launcher preview rendered zero initial rows");
+    await launchPage.locator(".ln-input").fill("Teams");
+    await launchPage.waitForTimeout(100);
+    const teamsRows = await launchPage.locator(".ln-row").count();
+    assert(teamsRows === 2, `expected 2 Teams rows across devices, got ${teamsRows}`);
+    const teamsActions = await launchPage.locator(".ln-row").first().locator(".ln-act").count();
+    assert(teamsActions === 3, `expected 3 inline actions on running Teams row, got ${teamsActions}`);
+    await launchPage.keyboard.press("Tab");
+    const secondActive = await launchPage.locator(".ln-row").first().locator(".ln-act").nth(1).getAttribute("data-active");
+    assert(secondActive === "true", `Tab did not advance active inline action pill (got ${secondActive})`);
+    await launchPage.locator(".ln-input").fill("open");
+    await launchPage.waitForTimeout(100);
+    const openRows = await launchPage.locator(".ln-row").count();
+    assert(openRows >= 4, `expected openable apps when typing 'open', got ${openRows}`);
+    await launchCtx.close();
+    console.log("  ok  quick launcher preview filters, promotes verbs, and cycles inline actions");
 
     assert(errors.length === 0, `WebKit console/page errors:\n${errors.join("\n")}`);
     console.log("test-ui: ok");

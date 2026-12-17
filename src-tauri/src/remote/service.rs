@@ -161,13 +161,19 @@ impl Handler for Dispatcher {
     }
 }
 
-/// What the window of an application says until its first picture, in the language of the app.
+/// What the window of an application says until its first picture, in the language of the app, plus its idle auto-close setting.
 pub fn waiting_words(app: &AppHandle) -> crate::platform::MirrorWords {
-    let spanish = app
+    let (spanish, close_after) = app
         .try_state::<crate::Controller>()
-        .and_then(|controller| controller.lock().ok().map(|tools| tools.activity.preferences().language))
-        .is_some_and(crate::preferences::speaks_spanish);
-    if spanish { crate::platform::MirrorWords::SPANISH } else { crate::platform::MirrorWords::ENGLISH }
+        .and_then(|controller| {
+            controller.lock().ok().map(|tools| {
+                let prefs = tools.activity.preferences();
+                (crate::preferences::speaks_spanish(prefs.language), prefs.mirror_auto_close.minutes())
+            })
+        })
+        .unwrap_or((false, 0));
+    let base = if spanish { crate::platform::MirrorWords::SPANISH } else { crate::platform::MirrorWords::ENGLISH };
+    base.with_close_after(close_after)
 }
 
 /// Serves a provider server of this Mac to the device `peer`, with the key of this Mac, while its
@@ -535,10 +541,16 @@ impl Service {
         if let Ok(running) = &service.0 {
             let system = app.state::<crate::platform::System>();
             system.app_mirror.keep_log(config_dir.join("remote").join("mirror.log"));
-            let wanted = app
+            let (wanted, close_after) = app
                 .try_state::<crate::Controller>()
-                .and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().smooth_mirror))
-                .unwrap_or(false);
+                .and_then(|tools| {
+                    tools.lock().ok().map(|tools| {
+                        let prefs = tools.activity.preferences();
+                        (prefs.smooth_mirror, prefs.mirror_auto_close.minutes())
+                    })
+                })
+                .unwrap_or((false, 0));
+            running.mirrors.set_close_after(close_after);
             let _ = running.smooth.set(Smooth::new(system.link_priority.clone(), running.mirrors.clone(), running.served.clone(), wanted));
             if let Some(streams) = &running.device_streams {
                 let _ = running.hub.set(super::hub::Hub::start(SshOpener(streams.clone()), HubApp(app.clone()), super::hub::LIMITS));
@@ -781,6 +793,19 @@ impl Service {
             }
         }
         Ok(answer)
+    }
+
+    /// Where an already-cached icon sits on disk, without making a network request.
+    pub fn cached_icon_local(&self, id: &str, bundle_id: &str, version: &str) -> Option<String> {
+        DeviceId::parse(id).ok()?;
+        if !apps::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
+            return None;
+        }
+        let running = self.running().ok()?;
+        let icons = running.icons.as_ref().ok()?;
+        icons
+            .cached(id, bundle_id, version)
+            .and_then(|path| path.to_str().map(str::to_owned))
     }
 
     /// Where the icon of an application of a device is kept. It asks the device for the icon when
@@ -1595,11 +1620,11 @@ impl Service {
         }
         let _opening = running.mirrors.opening(id, bundle_id)?;
         // The name is read before the stream opens, so the device never waits for the request line meanwhile.
-        let title = format!("{} - {}", self.application_name(&device, bundle_id), device.name);
+        let title = format!("{} · {}", self.application_name(&device, bundle_id), device.name);
         let streams = running.device_streams.clone().ok_or("remoteUnavailable")?;
         let stream = streams.open_service(id, &super::stream::Service::UseApplication)?;
         let mirror::Connected { live, splice } = mirror::connect(stream, id, bundle_id, &title, waiting, &*viewer)?;
-        running.mirrors.insert(live.clone());
+        running.mirrors.insert(live.clone(), waiting.close_after_minutes);
         running.mirrors_changed();
         let entry = |request: &str, outcome: &str| Entry::new(Some(id), Some(&device.name), request, outcome).with_detail(bundle_id);
         let _ = running.log.append(&entry("appMirrorStart", "ok"));
@@ -1720,6 +1745,13 @@ impl Service {
         running.mirrors.end(id, bundle_id);
         running.mirrors_changed();
         Ok(())
+    }
+
+    /// Pushes an updated idle auto-close preference to every currently open mirror window on this device.
+    pub fn set_mirror_auto_close(&self, minutes: u32) {
+        if let Ok(running) = self.running() {
+            running.mirrors.set_close_after(minutes);
+        }
     }
 
     /// Ends the screen listener of a device, or of every device.

@@ -33,12 +33,26 @@ export type LivePoint = {
   text: string; kind: PointKind; sources: number[]; unsourced: boolean;
   /** Who speaks the lines it cites, as tokens (`@{v3}`) or, once the meeting kept only its summary, names; most lines first. Two or more: a point people share. */
   people?: string[];
+  /** Who raised it (a token), when a person did; none on a point of the team. */
+  author?: string | null;
+  /** The replies of the others to it, each grounded in lines its person speaks. */
+  contributions?: LiveContribution[];
+  /** What came of it: agreed (an agreement of the meeting) or still open. */
+  outcome?: LiveOutcome | null;
 };
+/** How a person answered a point someone else raised (`meetings::summary::prompt::Contributes`). */
+export type ContributionKind = "recommends" | "helps" | "proposes" | "objects" | "informs";
+export type LiveContribution = { speaker: string; kind: ContributionKind; text: string; sources: number[] };
+/** What came of a point. `owner` is who does it, only when a cited line says so (a token, or a name). */
+export type LiveOutcome = { kind: "agreed" | "open"; text: string; owner?: string | null; sources: number[] };
 /** A subject of the meeting, in the order of the meeting. The program computes `startMs` / `endMs` and `people` from the lines the points cite. */
 export type LiveTopic = { title: string; startMs: number | null; endMs: number | null; points: LivePoint[]; people?: string[] };
 /** What a person said of their own work in a daily (`meetings::summary::prompt::Report`). */
 export type ReportKind = "done" | "next" | "blocker" | "waiting" | "asks";
-export type LiveReport = { kind: ReportKind; text: string; sources: number[]; unsourced: boolean; people?: string[] };
+export type LiveReport = {
+  kind: ReportKind; text: string; sources: number[]; unsourced: boolean; people?: string[];
+  contributions?: LiveContribution[]; outcome?: LiveOutcome | null;
+};
 /** The updates of one person: `person` is a token while the meeting keeps its voices, else the name. */
 export type LivePerson = { person: string; items: LiveReport[] };
 /** Someone the lines say is missing, as they name them, and why when they say it. */
@@ -70,6 +84,8 @@ export type LiveSummary = {
   absent?: LiveAbsent[];
   /** What each person said of their own work, when the meeting is a round of updates. A daily with these reads by person. */
   byPerson?: LivePerson[];
+  /** In a daily, the problems of the work that nobody raised as their own (points with no author). */
+  team?: LivePoint[];
   droppedSources: number;
   updatedAt: number;
 };

@@ -171,6 +171,11 @@ async function main() {
     return "ClassifyTests passed";
   });
 
+  await check("Swift shared synthetic-input mark across helpers", () => {
+    runCmd("sh", [join(root, "scripts", "test-posted.sh")], { cwd: root });
+    return "PostedTests passed";
+  });
+
   const bundle = findLocalBundle();
   if (bundle) {
     await check("packaged app signature, entitlements, and dynamic libraries", () => {

@@ -10,6 +10,7 @@ mod clipboard;
 mod devices;
 mod dispatch;
 mod inbox;
+mod launcher;
 mod lid;
 mod links;
 mod meetings;
@@ -204,6 +205,21 @@ impl Tools {
         let current = self.statuses();
         self.start_quick(&preferences, &current);
         self.record_used(&current);
+        self.statuses()
+    }
+
+    fn stop_selected(&mut self) -> Statuses {
+        let preferences = self.activity.preferences();
+        let current = self.statuses();
+        if preferences.quick_start.activity && current.activity.mode != "off" {
+            self.activity.set_active(false);
+        }
+        if preferences.quick_start.caffeinate && current.caffeinate.mode != "off" {
+            self.caffeinate.set_active(false, &preferences.caffeinate);
+        }
+        if preferences.quick_start.proxy && current.proxy.mode != "off" {
+            self.proxy.set_active(false, &preferences.proxy);
+        }
         self.statuses()
     }
 
@@ -558,6 +574,7 @@ fn main() {
                 }));
             }
             app.manage(controller);
+            app.manage(launcher::Launcher::new());
             // The panel is made hidden and shows once its page has painted.
             if let Some(panel) = app.get_webview_window("main") {
                 // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame.
@@ -585,6 +602,7 @@ fn main() {
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));
+                launcher::set_host(app.handle(), Arc::new(remote::launcher_host::AppHost(app.handle().clone())));
                 // The desktop apps of AI clients that another device opens here open by their saved routes.
                 app.manage(apps::Routes(Box::new(remote::app_route::Routes(app.handle().clone()))));
                 // The marked applications of devices open, each once, when its device first answers in this run.
@@ -658,6 +676,12 @@ fn main() {
                 presentation::refresh(app.handle());
                 updates::start(app.handle());
                 notifications::install(app.handle());
+                let launcher_shortcut = app
+                    .state::<Controller>()
+                    .lock()
+                    .map(|tools| tools.activity.preferences().launcher_shortcut)
+                    .unwrap_or_default();
+                launcher::install(app.handle(), &launcher_shortcut);
                 app.handle().clone()
             };
             let mut seconds = 0u64;
@@ -712,6 +736,7 @@ fn main() {
     };
     app.run(|app, event| match event {
         RunEvent::Exit => {
+            launcher::stop(app);
             #[cfg(target_os = "macos")]
             presentation::stop(app);
             #[cfg(unix)]

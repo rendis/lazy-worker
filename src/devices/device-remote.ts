@@ -15,7 +15,7 @@ export type RemoteApi = {
 };
 
 export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
-  const { list, host, toolRow, appRow, smoothRow, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
+  const { list, host, toolRow, appRow, smoothRow, autoCloseRow, actionSignature, actionRow, searchField, tabBody, iconButton, t, explorer, shareTab, deviceTabs, tabColumn, live, appsOf, shownApps, actionsOf, filterActions, seconds } = ctx;
 
 
   function remoteBody(device: RemoteDevice, quickMail: HTMLElement) {
@@ -32,7 +32,8 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const actionSearch = searchField("searchActions", () => ctx.render());
     const toolsBody = tabBody(toolRows);
     const smooth = smoothRow();
-    const appsBody = tabBody(smooth.root, appHost);
+    const autoClose = autoCloseRow();
+    const appsBody = tabBody(smooth.root, autoClose.root, appHost);
     const actionsBody = tabBody(actionHost);
 
     const shellNote = h("span", { class: "setting-note" });
@@ -124,8 +125,10 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         if (!message && listed.length === 0) message = t("appsNone");
         if (!message && shown.length === 0) message = t("appsEmpty");
         appsBody.say(message);
-        // The line only shows for a device that lets this one use its applications, and while its list shows.
-        smooth.update({ shown: use && !denied && state.apps !== undefined, name: current.name, remote: state.smooth });
+        // The lines only show for a device that lets this one use its applications, and while its list shows.
+        const showMirrorSettings = use && !denied && state.apps !== undefined;
+        smooth.update({ shown: showMirrorSettings, name: current.name, remote: state.smooth });
+        autoClose.update({ shown: showMirrorSettings });
         // Off says so inside the tab, so the tab name keeps its room.
         tabs.summary("apps", !denied && state.apps ? String(listed.filter(app => app.open).length) : "");
 

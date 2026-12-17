@@ -4,7 +4,12 @@ import type { Language, Message } from "../i18n/messages";
 import { collapse, h, icon, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
 import { actionButton, notice, settingRow } from "../ui/ui";
+import { listen } from "@tauri-apps/api/event";
+import { isTauri } from "@tauri-apps/api/core";
+import type { SummaryEvent } from "../bridge/meeting-types";
 import { mountLiveOrganize } from "./meeting-live-organize";
+import { later, stepOf } from "./summary-steps";
+import { mountSteps } from "./summary-steps-view";
 import type { mountLiveView } from "./meeting-view";
 
 type Live = ReturnType<typeof mountLiveView>;
@@ -45,6 +50,25 @@ export function mountMeetingPages(host: MeetingPagesHost) {
     return settingRow({ icon: glyph, label: bind(h("span"), title), control: value, class: "meetings-row" });
   }
   const organize = mountLiveOrganize({ translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: host.fail });
+  // The steps of the summary and classification of the meeting that just ended, from its events, until Listo.
+  const finishSteps = mountSteps(t);
+  const finishProgress = collapse(h("div", { class: "live-progress meeting-finish-steps" }, finishSteps.root));
+  let finishDone = 0;
+  function finishStep(step: ReturnType<typeof stepOf>, of: { part: number | null; of: number | null } | null = null): void {
+    const next = later(finishSteps.step, step);
+    if (next === null || next === finishSteps.step && !of) return;
+    finishSteps.set(next, of);
+    finishProgress.set(true);
+    if (next !== "done") return;
+    window.clearTimeout(finishDone);
+    finishDone = window.setTimeout(() => finishProgress.set(false), 1600);
+  }
+  function onFinishEvent(event: SummaryEvent): void {
+    if (!finished || event.meeting !== finished.id) return;
+    if (event.kind === "state" && event.state === "failed" && (event.pass === "final" || event.pass === "classify")) return finishProgress.set(false);
+    finishStep(stepOf(event, true), event.kind === "stage" ? event : null);
+  }
+  if (isTauri()) void listen<SummaryEvent>("meeting-summary", payload => onFinishEvent(payload.payload));
   const finishPanel = h("div", { class: "meeting-paper-scroll" },
     h("div", { class: "meeting-paper meeting-finish" }, icon("check"), finishHeading,
       bind(h("p", { class: "meeting-page-intro" }), "meetingFinishIntro"),
@@ -52,7 +76,7 @@ export function mountMeetingPages(host: MeetingPagesHost) {
         finishCheck("notebook-pen", "meetingFinishNotes", "notes"),
         finishCheck("audio-lines", "meetingPrepLocalTranscription", "transcript"),
         finishCheck("users", "meetingFinishVoiceReview", "voices"),
-        finishCheck("file-text", "liveSummary", "summary"), organize.card),
+        finishCheck("file-text", "liveSummary", "summary"), finishProgress.root, organize.card),
       h("div", { class: "meeting-paper-actions" }, finishNotes, finishRecover, h("span", { class: "meeting-paper-spacer" }), finishOpen)));
   let finished: NonNullable<MeetingsState["recording"]> | undefined;
   let finishPoll = 0;
@@ -243,6 +267,13 @@ export function mountMeetingPages(host: MeetingPagesHost) {
 
   function showFinish(item: NonNullable<MeetingsState["recording"]>): void {
     finished = item;
+    finishSteps.set(null);
+    finishProgress.set(false);
+    // The sample device has no events: it plays the steps of the pass.
+    if (!isTauri()) {
+      const play = [["sent", 600], ["thinking", 1600], ["writing", 4200], ["classifying", 6000], ["done", 8000]] as const;
+      for (const [step, at] of play) window.setTimeout(() => { if (finished === item) finishStep(step); }, at);
+    }
     organize.follow(item.id).catch(() => {});
     finishWatchUntil = Date.now() + 120_000;
     host.selectTab("finish");
@@ -274,7 +305,10 @@ export function mountMeetingPages(host: MeetingPagesHost) {
   }
 
   return {
-    retranslateOrganize: organize.retranslate,
+    retranslateOrganize: () => {
+      organize.retranslate();
+      finishSteps.retranslate();
+    },
     finishPanel,
     notesPanel,
     recoveryPanel,

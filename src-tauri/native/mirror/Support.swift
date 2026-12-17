@@ -2,7 +2,6 @@
 
 import AppKit
 import ApplicationServices
-import notify
 
 /// Exit codes the app reads: 0 clean end, 1 error, 3 this system cannot mirror, 4 a permission is missing.
 enum Exit {
@@ -10,8 +9,6 @@ enum Exit {
     static let unsupported: Int32 = 3
     static let permission: Int32 = 4
 }
-
-func nowNs() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
 
 /// One diagnostic line on standard error. Standard output carries frames and nothing else.
 /// Written with `write(2)` and its errors ignored: once the app that reads the lines is gone, a write fails with EPIPE
@@ -24,31 +21,6 @@ func note(_ text: String) {
             let n = Darwin.write(2, raw.baseAddress! + done, raw.count - done)
             if n > 0 { done += n } else if n < 0, errno == EINTR { continue } else { return }
         }
-    }
-}
-
-/// When any mirror helper of this user last posted input, shared by all of them through the system's notification
-/// center (one 64-bit state per name, `notify_set_state`). Posted events reset the system's idle counters like real
-/// ones, so without it the input one mirror applies would look like the person here to every other mirror.
-enum Posted {
-    private static let token: Int32? = {
-        var token: Int32 = 0
-        return notify_register_check("lazy-worker.app-mirror.posted.\(getuid())", &token) == NOTIFY_STATUS_OK ? token : nil
-    }()
-
-    /// Called right before each event this program posts.
-    static func mark() {
-        guard let token else { return }
-        notify_set_state(token, nowNs())
-    }
-
-    /// Seconds since any mirror posted input; infinity when none did or the state cannot be read.
-    static func age() -> Double {
-        guard let token else { return .infinity }
-        var state: UInt64 = 0
-        guard notify_get_state(token, &state) == NOTIFY_STATUS_OK, state != 0 else { return .infinity }
-        let now = nowNs()
-        return state >= now ? 0 : Double(now - state) / 1e9
     }
 }
 

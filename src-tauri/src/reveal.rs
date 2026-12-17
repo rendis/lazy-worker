@@ -86,6 +86,10 @@ fn reveal(app: &AppHandle, label: &str, creation: Option<u64>) {
         crate::meetings::floating::present(app);
         return;
     }
+    if label == crate::launcher::LABEL {
+        crate::launcher::ready(app);
+        return;
+    }
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.show();
         let _ = window.set_focus();

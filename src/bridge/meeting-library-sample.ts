@@ -204,7 +204,13 @@ export function sampleMeetings(now: number): MeetingDocument[] {
           { person: "@{v1}", items: [
             report("done", "Habilitó el control de salida en una tienda con red inestable y sin DHCP: antenas por USB con IP fija y repetidores.", [1], ["@{v1}"]),
             report("done", "Resolvió la baja potencia con el PoE de las propias antenas.", [2], ["@{v1}"]),
-            report("blocker", "El POS no alcanza la API.", [2, 3], ["@{v1}", "@{you}"]),
+            // A blocker that two others answered, and the agreement that came of it (listed in Acuerdos).
+            { ...report("blocker", "El POS no alcanza la API.", [2, 3], ["@{v1}", "@{you}"]),
+              contributions: [
+                { speaker: "@{you}", kind: "informs", text: "Las lecturas llegan a los servicios, pero ningún evento de esa tienda llegó a la base de datos.", sources: [3] },
+                { speaker: "@{v2}", kind: "recommends", text: "Probar la API desde la red de la tienda con el POS de la demo.", sources: [6] },
+              ],
+              outcome: { kind: "agreed", text: "Instrumentar ya todos los microservicios para ver dónde se corta.", owner: "@{you}", sources: [7] } },
           ] },
           { person: "@{you}", items: [
             report("done", "La conexión RFID por base de datos funciona en la VM; empezó las pruebas UAT.", [4], ["@{you}"]),
@@ -218,6 +224,23 @@ export function sampleMeetings(now: number): MeetingDocument[] {
             report("done", "Llevó la antena y el POS a la demo en Hotel Marina Las Condes.", [6], ["@{v2}"]),
             report("asks", "Un APK que apunte a UAT: el dispositivo del Demo Day apunta a producción.", [6], ["@{v2}"]),
           ] },
+        ],
+        // Problems of the work that nobody raised as their own: one that three people answered and nobody owns yet, and a debate
+        // that stayed open.
+        team: [
+          { ...point("blocker", "Las tiendas no tienen DHCP: cada antena se configura a mano con IP fija.", [1], ["@{v1}"]), author: null,
+            contributions: [
+              { speaker: "@{v1}", kind: "informs", text: "Hoy usó antenas por USB con IP fija y repetidores.", sources: [1] },
+              { speaker: "@{you}", kind: "proposes", text: "Dejar escrita la configuración para la próxima tienda.", sources: [4] },
+              { speaker: "@{v3}", kind: "helps", text: "Puede sumar los pasos de la app al mismo documento.", sources: [5] },
+            ],
+            outcome: { kind: "agreed", text: "Preparar una guía de configuración de antenas para las tiendas.", owner: null, sources: [1, 4] } },
+          { ...point("question", "Si el sprint se cierra hoy con Pili.", [9], ["@{you}"]), author: null,
+            contributions: [
+              { speaker: "@{v3}", kind: "objects", text: "Faltan los cambios de la app para cerrarlo.", sources: [5] },
+              { speaker: "@{you}", kind: "proposes", text: "Reunirse con Pili igual y cerrar lo que esté listo.", sources: [9] },
+            ],
+            outcome: { kind: "open", text: "Se decide mañana en la daily.", sources: [9] } },
         ],
         tasks: [item("Compartir en la demo el APK que apunta a UAT", [6], { owner: "Ricardo", ownerVoice: "v3" })],
       }),

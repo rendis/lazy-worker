@@ -49,6 +49,7 @@ const STORAGE_USES = {
   "meetings/meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
   "meetings/meeting-view.ts": 2, // whether the name hint was seen ("1")
   "meetings/meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
+  "meetings/summary-folds.ts": 2, // which kinds of parts of a summary are folded ("overview", "box"…), never its text
   "home/home.ts": 2, // whether a meeting was ever recorded, for the first steps (a flag, "recorded")
 };
 const STORAGE_API = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.(open|match))\b/g;

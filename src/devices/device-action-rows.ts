@@ -124,7 +124,7 @@ export function mountActionRows(ctx: DevicesContext): ActionRowsApi {
         ],
       });
       const controls = h("div", { class: "device-end" }, schedule.root, run.root, more && more.root);
-      const root = h("div", { class: "device-row" },
+      const root = h("div", { class: "device-row", "data-action-id": action.id },
         h("span", { class: "action-icon" }, icon("square-terminal")),
         h("div", { class: "device-row-text" }, oneLine(name), description, summary), controls);
       schedule.button.addEventListener("click", () => windows.openSchedule(target(), latest, schedule.button));

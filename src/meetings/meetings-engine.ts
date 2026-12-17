@@ -6,10 +6,11 @@ import { anyIcon } from "../ui/cards";
 import { fill, h, icon, setText } from "../ui/dom";
 import type { Language, Message } from "../i18n/messages";
 import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
-import { actionButton, chip as chipOf, copyButton, iconButton, segments, settingRow, textField } from "../ui/ui";
+import { actionButton, chip as chipOf, copyButton, iconButton, notice, segments, settingRow, textField, tip } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { setHidden } from "../ui/motion";
-import { costText, costWeight, effortFor, effortMark, tokenPrices, usageText } from "./meeting-plans";
+import { runSpend, runTokens } from "./run-estimate";
+import { costText, costWeight, effortFor, effortMark, effortWord, planName as planWords, tokenPrices, usageText } from "./meeting-plans";
 
 /**
  * The window that adds an AI engine (mockups 13 to 15): the catalog of Proxy with the plans that sign in inside the app,
@@ -50,6 +51,27 @@ export type EnginePickerHost = {
 };
 
 type View = "add" | "form" | "plan" | "models";
+/** What a run of the summary does again: the summary (with its title proposal) and the classification. */
+export type RunRedo = { summary: boolean; title: boolean; classify: boolean };
+/**
+ * "Procesar de nuevo" and "Regenerar": the model view of the summary for one run only. Nothing is saved: `run` gets the
+ * profile and what to do again, and the settings stay as they are.
+ */
+export type RunOptions = {
+  title: string;
+  /** The name of the meeting, under the title. */
+  meeting: string;
+  /** The person edited the summary: doing it again replaces their edits. */
+  edited: boolean;
+  /** The characters of the transcript, for the estimate of what goes to the model. */
+  chars: number;
+  /** What starts checked; a row that is absent is not offered. */
+  redo: RunRedo;
+  /** Which rows can be changed (Regenerate always writes the summary). */
+  fixed?: Partial<RunRedo>;
+  action: string;
+  run(profile: MeetingProfile, redo: RunRedo): void;
+};
 /** What the model view holds: the job that shows, the engine, model and effort chosen for each job, and the list of each engine once read. */
 type Models = {
   role: MeetingRole;
@@ -58,6 +80,8 @@ type Models = {
   /** The dearest first; the list of the service comes the cheapest first. */
   dearFirst: boolean;
   apply?: () => void;
+  /** One run of the summary: the view chooses for it and saves nothing. */
+  run?: RunOptions & { redo: RunRedo };
 };
 type Checked = { ok: boolean; models: string[]; error: Message | null; seconds: number };
 
@@ -156,7 +180,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     heading(t("meetingsEngineAdd"));
     const planChip = (plan: MeetingPlan) => {
       return chipOf({
-        icon: anyIcon(planGlyph[plan]), label: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0],
+        icon: anyIcon(planGlyph[plan]), label: planWords(plan, t),
         trailing: "log-in", class: "meetings-plan-chip", onClick: () => startSignIn(plan),
       });
     };
@@ -223,7 +247,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   // --- The model and effort of a plan --------------------------------------------------------------------------------
 
-  const planName = (plan: MeetingPlan) => t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
+  const planName = (plan: MeetingPlan) => planWords(plan, t);
   const roles = ["format", "summary"] as const;
   const roleIcon: Record<MeetingRole, string> = { format: "type", summary: "sparkles" };
   const keyOf = (engine: MeetingEngine) => (engine.kind === "local" ? "local" : engine.kind === "plan" ? `plan:${engine.plan}` : `provider:${engine.server}`);
@@ -292,6 +316,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function saveModels(): void {
     const current = models;
     if (!current) return;
+    if (current.run) {
+      const { run } = current;
+      const chosen = current.chosen.summary;
+      if (!ready(chosen) || !Object.values(run.redo).some(Boolean)) return;
+      dialog.close();
+      run.run(chosen, { ...run.redo });
+      return;
+    }
     const next = { summary: host.profile("summary"), format: host.profile("format") };
     for (const job of roles) {
       const chosen = current.chosen[job];
@@ -317,8 +349,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const current = models;
     if (!current) return show("add");
     view = "models";
-    heading(t("meetingsModelChange"), "sliders-horizontal");
-    const role = current.role;
+    const run = current.run;
+    heading(run ? run.title : t("meetingsModelChange"), run ? "refresh-cw" : "sliders-horizontal");
+    const role = run ? "summary" : current.role;
     const chosen = current.chosen[role];
     const engine = chosen.engine;
 
@@ -349,7 +382,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     });
     const usage = h("span", { class: "setting-note" });
     const whoRow = settingRow({ icon: "cpu", label: h("span", {}, t("meetingsEngineRow")), note: usage, class: "meetings-form-row meetings-models-select meetings-models-who", control: h("span", { class: "group-by-control" }, who, icon("chevron-down")) });
-    const parts: HTMLElement[] = [jobs, whoRow];
+    const parts: HTMLElement[] = run ? [...runHead(run, current), h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("runWho")), h("span", { class: "meetings-run-once" }, t("runOnce"))), whoRow] : [jobs, whoRow];
     current.apply = () => {
       const now = current.chosen[current.role].engine;
       setText(usage, now.kind === "plan" ? usageText(host.state()?.plans[now.plan].usage, t, host.language()) : "");
@@ -376,7 +409,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "data-models-focus": `model:${model.id}`, "data-prices": byTokens ? "" : undefined },
         h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
         h("span", { class: "meetings-model-name" }, model.name),
-        model.id === suggested ? h("span", { class: "meetings-model-mark" }, t("meetingsModelSuggested")) : undefined,
+        model.id === suggested ? suggestedMark(model, suggestedEffort(role, engine)) : undefined,
         cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined,
         prices ? h("span", { class: "meetings-model-price", "aria-label": costText(model, t, host.language()) }, h("span", {}, prices.input), h("span", {}, prices.output)) : undefined);
       row.addEventListener("click", () => {
@@ -440,17 +473,104 @@ export function mountEnginePicker(host: EnginePickerHost) {
       });
     });
     parts.push(settingRow({ icon: "brain", label: h("span", {}, t("meetingsEffort")), note: list && !takes.length ? t("meetingsEffortNone") : undefined, class: "meetings-form-row meetings-models-effort-row", control: group }));
-    const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), onClick: saveModels });
-    parts.push(h("div", { class: "meetings-form-actions meetings-models-foot" }, use));
+    if (run) parts.push(...runFoot(run, current, list?.find(entry => entry.id === picked)));
+    else {
+      const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), onClick: saveModels });
+      parts.push(h("div", { class: "meetings-form-actions meetings-models-foot" }, use));
+    }
     body.replaceChildren(...parts);
-    // The chosen model shows without a scroll of the person.
-    body.querySelector<HTMLElement>('.meetings-model[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    wholeRows(box);
     applyModels();
     host.refreshIcons();
   }
 
   function applyModels(): void {
     models?.apply?.();
+  }
+
+  /** "Sugerido" on the suggested model, with the bars of its suggested effort when the model takes one; the tip says both. */
+  function suggestedMark(model: MeetingModel, effort: MeetingEffort): HTMLElement {
+    const takes = model.efforts.includes(effort);
+    const words = takes ? fill(t("meetingsSuggestedTip"), { model: model.name, effort: effortWord(effort, t).toLocaleLowerCase(host.language()) }) : model.name;
+    return tip({ text: words, class: "meetings-model-mark-tip" },
+      h("span", { class: "meetings-model-mark", "aria-label": `${t("meetingsModelSuggested")}: ${words}` }, takes ? effortMark(effort) : undefined, h("span", {}, t("meetingsModelSuggested"))));
+  }
+
+  /** The top of a run: the meeting, and what is done again, each a row that the person checks. */
+  function runHead(run: NonNullable<Models["run"]>, current: Models): HTMLElement[] {
+    const rows = ([["summary", "sparkles", "runRedoSummary"], ["classify", "shapes", "runRedoClassify"], ["title", "text-cursor-input", "runRedoTitle"]] as const).map(([key, glyph, words]) => {
+      const input = h("input", { type: "checkbox", "data-models-focus": `redo:${key}` });
+      input.checked = run.redo[key];
+      input.disabled = run.fixed?.[key] !== undefined;
+      input.addEventListener("change", () => {
+        run.redo[key] = input.checked;
+        // The title is proposed by the summary and by the classification: with neither there is none to propose.
+        if (!run.redo.summary && !run.redo.classify) run.redo.title = false;
+        if (key === "title" && input.checked && !run.redo.summary && !run.redo.classify) run.redo.summary = true;
+        if (current === models) redraw(`redo:${key}`);
+      });
+      return h("label", { class: "meetings-run-option", "data-checked": String(input.checked) }, input, icon(glyph), h("span", {}, t(words)));
+    });
+    return [
+      h("p", { class: "meetings-run-meeting" }, run.meeting),
+      h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("runRedo"))),
+      h("div", { class: "meetings-run-options", role: "group", "aria-label": t("runRedo") }, ...rows),
+      ...(run.edited && run.redo.summary ? [notice({ text: t("runEdited"), tone: "pending", class: "meetings-run-edited" })] : []),
+    ];
+  }
+
+  /**
+   * The list of models shows whole rows only: its height drops to the last row that fits, and the chosen model shows in
+   * the middle without a scroll of the person, inside the list only, so the window keeps its top. Rows snap (`meetings.css`).
+   */
+  function wholeRows(box: HTMLElement): void {
+    const rows = [...box.querySelectorAll<HTMLElement>(".meetings-model")];
+    if (rows.length < 2) return;
+    box.style.removeProperty("height");
+    const style = getComputedStyle(box);
+    const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const frame = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    const gap = parseFloat(style.rowGap) || 0;
+    // Offsets, not boxes: the window may still be scaling in.
+    const step = rows[1].offsetTop - rows[0].offsetTop;
+    if (step <= 0) return;
+    const fit = Math.max(2, Math.min(rows.length, Math.floor((box.clientHeight - pad + gap) / step)));
+    box.style.height = `${fit * step - gap + pad + frame}px`;
+    const chosen = rows.findIndex(row => row.getAttribute("aria-selected") === "true");
+    box.scrollTop = chosen < 0 ? 0 : Math.max(0, Math.min(chosen - Math.floor((fit - 1) / 2), rows.length - fit)) * step;
+  }
+
+  /** The end of a run: the warning of an edited summary, the note that nothing is saved, the estimate, and the action. */
+  function runFoot(run: NonNullable<Models["run"]>, current: Models, model: MeetingModel | undefined): HTMLElement[] {
+    const engine = current.chosen.summary.engine;
+    const language = host.language();
+    const spend = runSpend(engine.kind, model, run.chars, run.redo);
+    const count = (n: number) => n.toLocaleString(language, { maximumFractionDigits: 1 });
+    const words = spend.kind === "free" ? t("runFree") : spend.kind === "included" ? t("runIncluded")
+      : spend.kind === "uses" ? (spend.uses === 1 ? t("runUse") : fill(t("runUses"), { count: count(spend.uses) }))
+      : spend.kind === "dollars" ? fill(t("runDollars"), { amount: spend.dollars.toLocaleString(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: spend.dollars < 0.01 ? 3 : 2 }) })
+      : spend.kind === "calls" ? (spend.calls === 1 ? t("runCall") : fill(t("runCalls"), { count: count(spend.calls) })) : "";
+    const { input, output } = runTokens(run.chars, run.redo);
+    const detail = engine.kind === "local" ? t("runLocalTip") : fill(t("runTokensTip"), { input: count(input), output: count(output) });
+    const estimate = tip({ text: detail, class: "setting-note meetings-run-estimate", attributes: { tabindex: "0", "aria-label": `${words}. ${detail}` } }, h("span", {}, words));
+    const cancel = iconButton({ icon: "x", label: t("cancel"), class: "meetings-run-cancel", onClick: () => dialog.close() });
+    const go = actionButton({ tone: "primary", icon: "refresh-cw", label: h("span", {}, run.action), onClick: saveModels });
+    go.disabled = !ready(current.chosen.summary) || (!run.redo.summary && !run.redo.classify);
+    return [h("div", { class: "meetings-run-foot" }, estimate, cancel.root, go)];
+  }
+
+  /** Opens the model view for one run of the summary of a meeting: the saved profile chosen first, nothing saved. */
+  function openRun(from: HTMLElement, options: RunOptions): void {
+    openWith(from, undefined, () => {
+      const current: Models = {
+        role: "summary", chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false,
+        run: { ...options, redo: { ...options.redo } },
+      };
+      models = current;
+      host.refreshUsage();
+      load(current, current.chosen.summary.engine);
+      showModels();
+    });
   }
 
   // --- The form of a provider ----------------------------------------------------------------------------------------
@@ -750,6 +870,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
       openWith(from, undefined, () => openModels(role, plan));
       afterUse = after;
     },
+    /** "Procesar de nuevo" / "Regenerar": the model and effort for one run, and what is done again. Nothing is saved. */
+    openRun,
     /** The model of a server that Proxy lists: its form asks for the model, and the job gets the engine when it is saved. */
     openServer(from: HTMLElement, forRole: MeetingRole, server: ProviderServerState): void {
       openWith(from, forRole, () => openExisting(server));
@@ -786,5 +908,12 @@ let mounted: EnginePicker | undefined;
 export function openModelsFor(from: HTMLElement, after?: () => void, role: MeetingRole = "summary"): boolean {
   if (!mounted) return false;
   mounted.openModels(from, undefined, role, after);
+  return true;
+}
+
+/** Opens the window of one run of the summary (`RunOptions`). Answers false when the page has no picker. */
+export function openRunFor(from: HTMLElement, options: RunOptions): boolean {
+  if (!mounted) return false;
+  mounted.openRun(from, options);
   return true;
 }

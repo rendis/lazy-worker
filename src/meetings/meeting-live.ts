@@ -14,6 +14,8 @@ import { durations, easing, fadeText, inTiming, only, outTiming, reducedMotion, 
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 import { actionButton } from "../ui/ui";
 import { failureKey } from "./summary-words";
+import { later, stepOfStage } from "./summary-steps";
+import { mountSteps } from "./summary-steps-view";
 import type { People, PeopleData } from "./speaker-chips";
 import { isVersionTwo } from "./summary-version";
 import { chipState } from "./speaker-tokens";
@@ -1135,17 +1137,6 @@ export function followEnd(scroll: HTMLElement, content: HTMLElement, button: HTM
 
 // --- Progress of "Actualizar resumen" ----------------------------------------------------------------------------------
 
-/** How far a stage is inside one call to the engine, as a share of that call. A stage is said when the work reaches it. */
-const STAGE_SHARE: Record<SummaryStage["stage"], number> = { sending: 0.1, waiting: 0.45, checking: 0.85, part: 0.1, merging: 0.1 };
-
-/** The share of the whole pass that is done, from the stage that the work last said. */
-export function progressOf(stage: SummaryStage): number {
-  const share = STAGE_SHARE[stage.stage];
-  if (stage.part === null || stage.of === null) return share;
-  // A long meeting: one call for each part, and one to join them.
-  return Math.min(1, (stage.part - 1 + share) / (stage.of + 1));
-}
-
 const STAGE_WORDS: Record<SummaryStage["stage"], Message> = {
   sending: "liveStageSending", waiting: "liveStageWaiting", checking: "liveStageChecking", part: "liveStagePart", merging: "liveStageMerging",
 };
@@ -1158,18 +1149,18 @@ export function stageWords(stage: SummaryStage, translate: (key: Message) => str
 }
 
 /**
- * The progress of the summary: a bar with the stage in words while a pass works, and the failure with a retry when it
- * did not. It opens and closes as a `.collapse` and keeps its last words while it closes. Both live views use it.
+ * The progress of the summary: its steps while a pass works (`summary-steps-view.ts`, a bar that shimmers between them,
+ * never a share nobody measured), and the failure with a retry when it did not. It opens and closes as a `.collapse` and
+ * keeps its last state while it closes. Both live views use it.
  */
 export function progressDrawer(translate: (key: Message) => string, retry: () => void) {
   const words = h("span", { class: "live-progress-words", role: "status" });
-  const fillBar = h("span", { class: "live-progress-fill" });
-  const bar = h("span", { class: "live-progress-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, fillBar);
+  const steps = mountSteps(translate, false);
   const again = actionButton({ icon: "rotate-ccw", label: translate("liveRetry"), class: "live-progress-retry" });
   again.addEventListener("click", retry);
-  const box = collapse(h("div", { class: "live-progress" }, words, bar, again));
+  const box = collapse(h("div", { class: "live-progress" }, words, steps.root, again));
   let last = "";
-  let lastValue = 5;
+  let wasActive = false;
   return {
     root: box.root,
     draw(model: LiveModel, active: boolean): void {
@@ -1178,21 +1169,17 @@ export function progressDrawer(translate: (key: Message) => string, retry: () =>
       const stage = active ? model.stage : null;
       box.set(active || queued || failed);
       box.root.dataset.failed = String(failed);
-      only([again, bar], failed ? [again] : [bar]);
+      only([again, steps.root, words], failed ? [again, words] : queued ? [words] : [steps.root]);
       // The words stay while the box closes, so it does not empty before it is gone.
       if (failed) last = translate(failureKey(model.summaryCode));
       else if (queued) last = translate("liveQueued");
-      else if (stage) last = stageWords(stage, translate);
-      else if (active) last = translate("liveStageSending");
-      // Each stage crossfades into the next, so the words never jump.
       fadeText(words, last);
-      // The bar keeps its last place while the box closes.
-      const value = stage ? Math.round(progressOf(stage) * 100) : failed ? 0 : active || queued ? 5 : lastValue;
-      lastValue = value;
-      bar.setAttribute("aria-valuenow", String(value));
-      bar.setAttribute("aria-label", last);
-      words.title = last;
-      fillBar.style.setProperty("--progress", `${value}%`);
+      // A new pass starts at Enviado; inside a pass the steps only move forward.
+      if (active) {
+        const next = stage ? stepOfStage(stage.stage) : "sent";
+        steps.set(wasActive ? later(steps.step, next) : next, stage);
+      } else if (wasActive && !failed && !queued) steps.set("done");
+      wasActive = active;
     },
   };
 }

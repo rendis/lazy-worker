@@ -73,6 +73,12 @@ const can: Record<string, Can[]> = {
     { icon: "shield", title: "guideDevicesCanControl", text: "guideDevicesCanControlText" },
     { icon: "refresh-cw", title: "guideDevicesCanUpdate", text: "guideDevicesCanUpdateText" },
   ],
+  launcher: [
+    { icon: "search", title: "guideLauncherCanEverywhere", text: "guideLauncherCanEverywhereText" },
+    { icon: "app-window", title: "guideLauncherCanRemote", text: "guideLauncherCanRemoteText" },
+    { icon: "sparkles", title: "guideLauncherCanVerbs", text: "guideLauncherCanVerbsText" },
+    { icon: "zap", title: "guideLauncherCanActions", text: "guideLauncherCanActionsText" },
+  ],
 };
 
 /** The first steps of each tool, in the order a person takes them. A button is named by its exact label. */
@@ -98,24 +104,37 @@ const steps: Record<string, GuideStep[]> = {
     { text: "guideDevicesConnect", view: "devices", spot: "#add-device" },
     { text: "guideDevicesUpdate", view: "settings", press: "#settings-tab-about", spot: "#auto-update-row" },
   ],
+  launcher: [
+    { text: "guideLauncherTry", view: "settings", route: "launcher" },
+    { text: "guideLauncherShortcut", view: "settings", press: "#settings-tab-general", spot: "#launcher-shortcut-setting" },
+  ],
 };
 
 /** What each tool can do, for the search: the words of the guide and the view they lead to. */
 export function guidePlaces(translate: (message: Message) => string) {
   return entries().flatMap(entry => entry.can.map(item => ({
-    view: tools.find(tool => tool.id === entry.id)?.view ?? entry.id, glyph: item.icon,
+    view: entry.id === "launcher" ? "settings" : tools.find(tool => tool.id === entry.id)?.view ?? entry.id, glyph: item.icon,
     name: translate(item.title), about: translate(item.text), location: translate(entry.title),
   })));
 }
 
-/** What the guide shows: every tool of the registry, then Devices, which is not a tool. */
+/** What the guide shows: every tool of the registry, then Devices, then Quick launcher. */
 function entries(): Entry[] {
   const fromTools: Entry[] = tools.map(tool => ({
     id: tool.id, title: tool.title, icon: tool.icon, line: tool.description, clip: tool.help.clip,
     can: can[tool.id] ?? [], steps: steps[tool.id] ?? [],
   }));
-  return [...fromTools, { id: "devices", title: "devices", icon: "monitor-smartphone", line: "guideDevicesLine",
-    clip: { video: devicesClip, poster: devicesPoster, label: "devicesClip" }, can: can.devices, steps: steps.devices }];
+  return [
+    ...fromTools,
+    {
+      id: "devices", title: "devices", icon: "monitor-smartphone", line: "guideDevicesLine",
+      clip: { video: devicesClip, poster: devicesPoster, label: "devicesClip" }, can: can.devices, steps: steps.devices,
+    },
+    {
+      id: "launcher", title: "launcherTitle", icon: "search", line: "guideLauncherLine",
+      can: can.launcher, steps: steps.launcher,
+    },
+  ];
 }
 
 /**

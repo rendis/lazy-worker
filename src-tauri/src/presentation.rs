@@ -23,6 +23,7 @@ pub struct Presentation {
     want: Want,
     tray_hidden: bool,
     floating_hidden: bool,
+    launcher_hidden: bool,
     /// The panel is out of reach of the system's screen capture.
     main_protected: bool,
 }
@@ -191,6 +192,11 @@ impl Presentation {
         if want_floating != self.floating_hidden {
             floating::cover(app, want_floating);
             self.floating_hidden = want_floating;
+        }
+        let want_launcher = self.covering();
+        if want_launcher != self.launcher_hidden {
+            crate::launcher::cover(app, want_launcher);
+            self.launcher_hidden = want_launcher;
         }
         Ok(())
     }

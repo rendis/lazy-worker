@@ -190,7 +190,7 @@ pub fn open_in_terminal(name: &str, command: &str) -> Result<(), &'static str> {
     platform::launch(name, command)
 }
 
-#[derive(Serialize, Default)]
+#[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Installs {
     pub claude_code: bool,

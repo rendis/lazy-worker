@@ -121,6 +121,12 @@ export const meetingsBridge = {
     if (native) return call("stopMeetingRecording");
     return preview.meetings.stopMeetingRecording();
   },
+  async showMeetingWindow(): Promise<void> {
+    if (native) return call("showMeetingWindow");
+  },
+  async openMeetingInApp(id: string): Promise<void> {
+    if (native) return call("openMeetingInApp", { id });
+  },
   /** Starts a model download, or goes on with a paused one from where its file ends. */
   async downloadMeetingModel(model: MeetingModelKind): Promise<void> {
     if (native) return call("downloadMeetingModel", { model });
@@ -198,10 +204,13 @@ export const meetingsBridge = {
     if (native) return call("regenerateMeetingSummary", { id, ...options });
     return preview.meetings.regenerateMeetingSummary(id);
   },
-  /** "Procesar de nuevo": the final summary of a past meeting again with the saved profiles, and what the app does after it (Local-only). */
-  async processMeetingAgain(id: string): Promise<void> {
-    if (native) return call("processMeetingAgain", { id });
-    return preview.meetings.processMeetingAgain(id);
+  /**
+   * "Procesar de nuevo": what the app does after a meeting ends, again (Local-only): the final summary with its title proposal
+   * (`summary`, `title`) and the classification. `engine`, `model` and `effort` are for this run only; the settings stay.
+   */
+  async processMeetingAgain(id: string, options: { engine?: MeetingEngine; model?: string; effort?: "low" | "medium" | "high"; summary?: boolean; classify?: boolean; title?: boolean } = {}): Promise<void> {
+    if (native) return call("processMeetingAgain", { id, ...options });
+    return preview.meetings.processMeetingAgain(id, options.summary !== false);
   },
   /** Makes the recovery phrase of the vault (24 words, shown once) and unlocks the vault first if the person has to. */
   async createMeetingRecoveryPhrase(): Promise<string> {

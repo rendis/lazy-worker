@@ -17,18 +17,25 @@ pub const MIRROR_FAILED: Code = "appMirrorFailed";
 /// The application runs commands as the person there (a terminal), which the device allows only with its shell grant.
 pub const MIRROR_NEEDS_SHELL: Code = "appMirrorNeedsShell";
 
-/// The words of the window that shows an application, in the language of the app.
+/// The words and viewer options of the window that shows an application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MirrorWords {
     /// What the window says until its first picture.
     pub waiting: &'static str,
     /// The language of its menu: `en` or `es`.
     pub language: &'static str,
+    /// Minutes of idleness before the mirror closes itself, or `0` to stay open until closed.
+    pub close_after_minutes: u32,
 }
 
 impl MirrorWords {
-    pub const ENGLISH: Self = Self { waiting: "Opening…", language: "en" };
-    pub const SPANISH: Self = Self { waiting: "Abriendo…", language: "es" };
+    pub const ENGLISH: Self = Self { waiting: "Opening…", language: "en", close_after_minutes: 0 };
+    pub const SPANISH: Self = Self { waiting: "Abriendo…", language: "es", close_after_minutes: 0 };
+
+    pub const fn with_close_after(mut self, minutes: u32) -> Self {
+        self.close_after_minutes = minutes;
+        self
+    }
 }
 
 /// What this device needs before it can share an application. Reading it never asks the person for anything.

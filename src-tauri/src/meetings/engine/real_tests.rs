@@ -220,3 +220,86 @@ fn the_local_model_writes_the_new_summary_of_three_spanish_meetings() {
     }
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// A daily that a person recorded, read from a local file that never enters the repository (`LW_SUMMARY_TRANSCRIPT`, lines
+/// `speaker | m:ss | text`, "Tú" for the owner of the device), summarized as a known daily on the compact local model. The
+/// summary, with names in place of tokens, goes to `LW_SUMMARY_REPORT` for a person to grade. It asserts only what code
+/// guarantees: cited ids exist and every person of an update speaks.
+#[test]
+#[ignore = "runs the real models, alone: npm run test:models"]
+fn the_local_model_summarizes_a_recorded_daily_from_a_local_file() {
+    use crate::meetings::{engine::local::Local, summary::{self, people::Roster}, vault::VoicesView};
+    let Some(path) = std::env::var_os("LW_SUMMARY_TRANSCRIPT") else {
+        eprintln!("skipped: LW_SUMMARY_TRANSCRIPT names no transcript");
+        return;
+    };
+    // The compact model by default, as a device with 16 GB gets it; LW_SUMMARY_FULL=1 runs the full one.
+    let (name, memory) = if std::env::var_os("LW_SUMMARY_FULL").is_some() { ("gemma-4-E4B-it-Q8_0.gguf", None) } else { ("gemma-4-E4B-it-Q4_0.gguf", Some(16 << 30)) };
+    let Some(cached) = cached_model(name) else {
+        eprintln!("skipped: {name} is not in ~/.cache/lazy-worker-poc/models");
+        return;
+    };
+    let text = std::fs::read_to_string(path).expect("the transcript reads");
+    let mut names: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut segments: Vec<Segment> = Vec::new();
+    for raw in text.lines() {
+        let mut parts = raw.splitn(3, " | ");
+        let (Some(who), Some(at), Some(words)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let voice = if who.trim() == "Tú" {
+            "you".to_owned()
+        } else {
+            let known = names.iter().find(|(_, known)| known.as_str() == who.trim()).map(|(voice, _)| voice.clone());
+            known.unwrap_or_else(|| {
+                let voice = format!("v{}", names.len() + 1);
+                names.insert(voice.clone(), who.trim().to_owned());
+                voice
+            })
+        };
+        let seconds = at.split(':').fold(0u64, |total, part| total * 60 + part.trim().parse::<u64>().unwrap_or(0));
+        let id = segments.len() as u64 + 1;
+        segments.push(Segment { id, start_ms: seconds * 1000, end_ms: seconds * 1000 + 5000, speaker: Some(voice), text: words.trim().to_owned(), tentative: false, model: None });
+    }
+    let folder = crate::test_support::fresh_path("lw-real-daily");
+    std::fs::create_dir_all(folder.join("engine")).unwrap();
+    if std::fs::hard_link(&cached, folder.join("engine").join(name)).is_err() {
+        eprintln!("skipped: the cached model cannot be linked into the test folder here");
+        let _ = std::fs::remove_dir_all(&folder);
+        return;
+    }
+    let engine = Local::new(platform::system().language_model, ModelStore::new_for(folder.clone(), memory));
+    let roster = Roster::of_view(&VoicesView { names, ..Default::default() }, None, &segments);
+    let style = prompt::Style { language: SummaryLanguage::Es, daily: true, ..Default::default() };
+    let started = Instant::now();
+    let recording = Recording { inner: &engine, answers: std::sync::Mutex::new(Vec::new()) };
+    let summary = summary::final_summary(&recording, &style, &segments, &roster, &[], &|_, _| {}).expect("a summary");
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut stored = summary.to_value();
+    roster.settle_names(&mut stored);
+    let answers = recording.answers.lock().unwrap().join("\n---\n");
+    let report = format!("local {name}, {:.0} s\n{}\n\n=== raw answers ===\n{answers}", started.elapsed().as_secs_f32(), serde_json::to_string_pretty(&stored).unwrap_or_default());
+    match std::env::var_os("LW_SUMMARY_REPORT") {
+        Some(out) => std::fs::write(out, &report).expect("the report writes"),
+        None => eprintln!("{report}"),
+    }
+    let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
+    assert!(summary.topics.iter().flat_map(|topic| &topic.points).flat_map(|point| &point.sources).chain(summary.tasks.iter().flat_map(|task| &task.sources)).all(|id| known.contains(id)));
+    assert!(summary.by_person.iter().all(|person| roster.voices_in(&person.person).iter().all(|voice| roster.speaks(voice))));
+}
+
+/// An engine that keeps each raw answer, so a person can see what the model wrote before the checks.
+struct Recording<'a> {
+    inner: &'a dyn crate::meetings::engine::Writer,
+    answers: std::sync::Mutex<Vec<String>>,
+}
+
+impl crate::meetings::engine::Writer for Recording<'_> {
+    fn counted(&self, prompt: &crate::meetings::engine::Prompt) -> Result<(String, crate::meetings::engine::Tokens), crate::platform::Code> {
+        let answer = self.inner.counted(prompt)?;
+        self.answers.lock().unwrap().push(answer.0.clone());
+        Ok(answer)
+    }
+
+    fn budget(&self) -> usize {
+        self.inner.budget()
+    }
+}

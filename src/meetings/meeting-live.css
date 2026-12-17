@@ -148,3 +148,29 @@
 }
 .turn-line[data-model]:hover::after { opacity: 1; visibility: visible; transition-delay: .5s, .5s; }
 .turn-line[data-model-changed]::before { content: ""; display: inline-block; width: 1px; height: 1em; margin: 0 .5em 0 .1em; background: var(--line); vertical-align: -.15em; }
+
+/* The steps of a pass (`summary-steps-view.ts`): a line of steps over a bar that shimmers while the model works. */
+.summary-steps { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; justify-self: stretch; width: 100%; min-width: 0; }
+.summary-steps-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; padding: 0; list-style: none; font-size: var(--text-s); }
+.summary-step { display: inline-flex; align-items: center; gap: 5px; color: var(--tertiary, var(--secondary)); transition: color var(--motion-fade-in) ease; }
+.summary-step[hidden] { display: none; }
+.summary-step + .summary-step::before { content: ""; width: 12px; height: 1px; margin-inline-end: 1px; background: var(--line); }
+.summary-step-mark { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: 50%; transition: background-color var(--motion-fade-in) ease, border-color var(--motion-fade-in) ease; }
+.summary-step-mark .lucide { width: 9px; height: 9px; stroke-width: 3; opacity: 0; transition: opacity var(--motion-fade-in) ease; }
+.summary-step[data-state="done"] { color: var(--secondary); }
+.summary-step[data-state="done"] .summary-step-mark { border-color: var(--choice); background: var(--choice); color: var(--on-choice, #fff); }
+.summary-step[data-state="done"] .summary-step-mark .lucide { opacity: 1; }
+.summary-step[data-state="now"] { color: var(--text); font-weight: 600; }
+.summary-step[data-state="now"] .summary-step-mark { border-color: var(--choice); animation: summary-step-now 1.6s ease-in-out infinite; }
+@keyframes summary-step-now { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--choice) 22%, transparent); } }
+.summary-steps-part { color: var(--secondary); font-size: var(--text-s); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.summary-steps-part:empty { display: none; }
+.summary-steps-bar { grid-column: 1 / -1; }
+.summary-steps-bar .live-progress-fill { width: 100%; }
+.summary-steps-bar[data-indeterminate] .live-progress-fill { width: 38%; animation: summary-steps-shimmer 1.5s var(--motion-ease, ease-in-out) infinite; }
+@keyframes summary-steps-shimmer { from { transform: translateX(-105%); } to { transform: translateX(270%); } }
+.summary-steps-status { position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .summary-step[data-state="now"] .summary-step-mark { animation: none; }
+  .summary-steps-bar[data-indeterminate] .live-progress-fill { width: 100%; opacity: .45; animation: none; }
+}

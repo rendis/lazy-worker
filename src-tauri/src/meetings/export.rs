@@ -5,7 +5,7 @@
 //! blocks), the model's summary otherwise. The pending items are the structured ones, as a task list.
 
 use crate::meetings::{
-    summary::{prompt::{Kind, Report}, Roster, Summary},
+    summary::{prompt::{Contributes, Contribution, Kind, Outcome, Report, Settled}, Roster, Summary},
     vault::Meeting,
 };
 use chrono::{Local, TimeZone};
@@ -44,20 +44,28 @@ struct Words {
     reports: [&'static str; 5],
     /// One and many of: agreements, blockers, open questions, tasks.
     counts: [(&'static str, &'static str); 4],
+    /// The points of a daily that nobody raised as their own, what came of a point when agreed, and how a person replied
+    /// (recommends, helps, proposes, objects, informs: `Contributes::ALL`).
+    team: &'static str,
+    agreed: &'static str,
+    replies: [&'static str; 5],
 }
 
-// The words of the document (`src/i18n/messages.ts`: docAgreements, kindDecision, docAbsent, docByPerson, report…, count…).
+// The words of the document (`src/i18n/messages.ts`: docAgreements, kindDecision, docAbsent, docByPerson, report…, count…,
+// docRowTeam, docOutcomeAgreed, docContrib…).
 const EN: Words = Words {
     date: "Date", people: "People", folder: "Folder", tags: "Tags", decisions: "Agreements", tasks: "Tasks", overview: "Overview", decision: "Agreement", question: "Open question",
     blocker: "Blocker", questions: "Open questions", key_points: "Key points", notes: "Notes", transcript: "Transcript", you: "You", minutes: "min", absent: "Absent",
     by_person: "By person", blockers: "Blockers", and: "and", reports: ["Did", "Next", "Blocker", "Waiting on", "Asks"],
     counts: [("agreement", "agreements"), ("blocker", "blockers"), ("open question", "open questions"), ("task", "tasks")],
+    team: "Shared", agreed: "Agreed", replies: ["recommends", "helps", "proposes", "objects", "informs"],
 };
 const ES: Words = Words {
     date: "Fecha", people: "Personas", folder: "Carpeta", tags: "Etiquetas", decisions: "Acuerdos", tasks: "Tareas", overview: "Lo importante", decision: "Acuerdo", question: "Por definir",
     blocker: "Bloqueo", questions: "Por definir", key_points: "Puntos clave", notes: "Notas", transcript: "Transcripción", you: "Tú", minutes: "min", absent: "Ausente",
     by_person: "Por persona", blockers: "Bloqueos", and: "y", reports: ["Hizo", "Sigue", "Bloqueo", "Espera", "Pide"],
     counts: [("acuerdo", "acuerdos"), ("bloqueo", "bloqueos"), ("por definir", "por definir"), ("tarea", "tareas")],
+    team: "De todos", agreed: "Quedó", replies: ["recomienda", "ayuda", "propone", "objeta", "informa"],
 };
 
 fn words(language: Language) -> &'static Words {
@@ -260,6 +268,40 @@ fn summary(meeting: &Meeting, language: Language, people: &People) -> String {
     out
 }
 
+/// The replies to a point and what came of it, as the document shows them: a nested list under the point ("Gonzalo
+/// recomienda: …"), then "→ Quedó: …" with who does it, or "→ Por definir: …".
+fn replies(contributions: &[Contribution], outcome: Option<&Outcome>, w: &Words, people: &People, out: &mut String) {
+    for reply in contributions.iter().filter(|reply| !reply.text.trim().is_empty()) {
+        let how = w.replies[Contributes::ALL.iter().position(|kind| *kind == reply.kind).unwrap_or(4)];
+        out.push_str(&format!("  - {} {how}: {}\n", people.person(&reply.speaker), people.short(&reply.text)));
+    }
+    if let Some(outcome) = outcome.filter(|outcome| !outcome.text.trim().is_empty()) {
+        let (word, owner) = match outcome.kind {
+            Settled::Agreed => (w.agreed, outcome.owner.as_deref().map(|owner| format!(" ({})", people.person(owner))).unwrap_or_default()),
+            Settled::Open => (w.question, String::new()),
+        };
+        out.push_str(&format!("  - → **{word}:** {}{owner}\n", people.short(&outcome.text)));
+    }
+}
+
+/// The agreements that came of the points of a daily, listed once in Acuerdos with everyone who brought them there.
+fn agreements(summary: &Summary) -> Vec<(&Outcome, Vec<String>)> {
+    fn with<'a>(author: Option<&String>, contributions: &[Contribution], outcome: &'a Option<Outcome>) -> Option<(&'a Outcome, Vec<String>)> {
+        let outcome = outcome.as_ref().filter(|outcome| outcome.kind == Settled::Agreed && !outcome.text.trim().is_empty())?;
+        let mut who: Vec<String> = Vec::new();
+        for person in author.into_iter().chain(contributions.iter().map(|reply| &reply.speaker)).chain(outcome.owner.as_ref()) {
+            if person.starts_with("@{") && !who.contains(person) {
+                who.push(person.clone());
+            }
+        }
+        Some((outcome, who))
+    }
+    let persons = summary.by_person.iter().flat_map(|person| person.items.iter().filter_map(move |item| with(Some(&person.person), &item.contributions, &item.outcome)));
+    let team = summary.team.iter().filter_map(|point| with(point.author.as_ref(), &point.contributions, &point.outcome));
+    let topics = summary.topics.iter().flat_map(|topic| &topic.points).filter_map(|point| with(point.author.as_ref(), &point.contributions, &point.outcome));
+    persons.chain(team).chain(topics).collect()
+}
+
 /// The summary that the model wrote, as the document shows it. Version 2 is the overview, then the topics with the people
 /// who spoke in each and their points (agreements, open questions and blockers named in words), or, for a daily with updates
 /// by person, the agreements, blockers and open questions together and then each person's updates. Version 1 is its
@@ -280,14 +322,30 @@ fn model_summary(summary: &Summary, daily: bool, tasks: usize, w: &Words, people
             }
         };
         if daily {
+            if !summary.team.is_empty() {
+                out.push_str(&format!("### {}\n\n", w.team));
+                for point in &summary.team {
+                    out.push_str(&format!("- {}\n", people.short(&point.text)));
+                    replies(&point.contributions, point.outcome.as_ref(), w, people, out);
+                }
+                out.push('\n');
+            }
+            let agreed = agreements(summary);
             for (kind, title) in [(Kind::Decision, w.decisions), (Kind::Blocker, w.blockers), (Kind::Question, w.questions)] {
-                let of_kind: Vec<_> = points.iter().filter(|point| point.kind == kind).collect();
-                if of_kind.is_empty() {
+                let outcomes: &[(&Outcome, Vec<String>)] = if kind == Kind::Decision { &agreed } else { &[] };
+                // An agreement that also came as a point of its own is listed once, as what came of its point.
+                let same = |a: &str, b: &str| a.trim().trim_end_matches(['.', ';', ':']).eq_ignore_ascii_case(b.trim().trim_end_matches(['.', ';', ':']));
+                let of_kind: Vec<_> = points.iter().filter(|point| point.kind == kind && !outcomes.iter().any(|(outcome, _)| same(&outcome.text, &point.text))).collect();
+                if of_kind.is_empty() && outcomes.is_empty() {
                     continue;
                 }
                 out.push_str(&format!("### {title}\n\n"));
                 for point in of_kind {
                     out.push_str(&format!("- {}{}\n", people.short(&point.text), shared(&point.people)));
+                }
+                for (outcome, who) in outcomes {
+                    let owner = outcome.owner.as_deref().map(|owner| format!(" → {}", people.person(owner))).unwrap_or_default();
+                    out.push_str(&format!("- {}{owner}{}\n", people.short(&outcome.text), shared(who)));
                 }
                 out.push('\n');
             }
@@ -298,6 +356,7 @@ fn model_summary(summary: &Summary, daily: bool, tasks: usize, w: &Words, people
                     let label = w.reports[Report::ALL.iter().position(|known| *known == kind).unwrap_or(0)];
                     for item in person.items.iter().filter(|item| item.kind == kind) {
                         out.push_str(&format!("- **{label}:** {}{}\n", people.short(&item.text), shared(&item.people)));
+                        replies(&item.contributions, item.outcome.as_ref(), w, people, out);
                     }
                 }
                 out.push('\n');
@@ -332,6 +391,7 @@ fn model_summary(summary: &Summary, daily: bool, tasks: usize, w: &Words, people
                     Some(kind) => format!("- **{kind}:** {text}\n"),
                     None => format!("- {text}\n"),
                 });
+                replies(&point.contributions, point.outcome.as_ref(), w, people, out);
             }
             out.push('\n');
         }
@@ -559,6 +619,34 @@ mod tests {
         // A daily with no updates by person reads by topic.
         m.summary.as_mut().unwrap()["byPerson"] = json!([]);
         assert!(summary_markdown(&m, Language::En, None).contains("## Salida (00:40–06:10) · Gonzalo, You"));
+    }
+
+    #[test]
+    fn replies_and_outcomes_export_as_a_nested_list_and_agreements_are_listed_once_with_who_brought_them() {
+        let mut m = meeting(None);
+        m.item.kind = Some("daily".into());
+        m.voices.names.insert("v2".into(), "Gonzalo".into());
+        m.voices.names.insert("v3".into(), "Jorge".into());
+        m.summary = Some(json!({"version": 2, "overview": "Daily.",
+            "topics": [{"title": "Salida", "points": [{"text": "El POS no llega a la API.", "kind": "blocker", "sources": [1]},
+                {"text": "Instrumentar los servicios", "kind": "decision", "sources": [1]}]}],
+            "byPerson": [{"person": "@{v2}", "items": [{"kind": "blocker", "text": "El POS.", "sources": [1],
+                "contributions": [{"speaker": "@{you}", "kind": "informs", "text": "No llega nada.", "sources": [1]},
+                                  {"speaker": "@{v3}", "kind": "recommends", "text": "Probar desde la tienda.", "sources": [1]}],
+                "outcome": {"kind": "agreed", "text": "Instrumentar los servicios.", "owner": "@{you}", "sources": [1]}}]}],
+            "team": [{"text": "No hay DHCP.", "kind": "blocker", "sources": [1],
+                "contributions": [{"speaker": "@{v3}", "kind": "objects", "text": "No alcanza el tiempo.", "sources": [1]}],
+                "outcome": {"kind": "open", "text": "Se decide mañana.", "sources": [1]}}],
+            "tasks": []}));
+        let daily = summary_markdown(&m, Language::Es, None);
+        assert!(daily.contains("### De todos\n\n- No hay DHCP.\n  - Jorge objeta: No alcanza el tiempo.\n  - → **Por definir:** Se decide mañana.\n\n### Acuerdos\n\n- Instrumentar los servicios. → Tú (Gonzalo, Tú y Jorge)\n"), "{daily}");
+        assert_eq!(daily.matches("Instrumentar los servicios").count(), 2, "{daily}");
+        assert!(daily.contains("- **Bloqueo:** El POS.\n  - Tú informa: No llega nada.\n  - Jorge recomienda: Probar desde la tienda.\n  - → **Quedó:** Instrumentar los servicios. (Tú)\n"), "{daily}");
+        // By topic the same replies nest under their point.
+        m.item.kind = None;
+        m.summary.as_mut().unwrap()["topics"][0]["points"][0]["contributions"] = json!([{"speaker": "@{v3}", "kind": "helps", "text": "Lo mira hoy.", "sources": [1]}]);
+        let topics = summary_markdown(&m, Language::En, None);
+        assert!(topics.contains("- **Blocker:** El POS no llega a la API.\n  - Jorge helps: Lo mira hoy.\n"), "{topics}");
     }
 
     #[test]

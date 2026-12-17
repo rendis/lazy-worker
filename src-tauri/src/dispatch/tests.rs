@@ -357,6 +357,60 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
 }
 
 #[test]
+fn the_launcher_window_runs_only_its_allowed_actions_and_never_accepts_remote_origins() {
+    let launcher = Route::of_window(crate::launcher::LABEL, |_| false);
+    assert_eq!(launcher, Ok(Route::Launcher));
+    let route = Route::Launcher;
+    for value in [
+        json!({"command": "windowReady"}),
+        json!({"command": "getViewer"}),
+        json!({"command": "getLauncherSnapshot"}),
+        json!({"command": "refreshLauncher"}),
+        json!({"command": "hideLauncher", "args": {"restoreFocus": true}}),
+        json!({"command": "resizeLauncher", "args": {"height": 320.0}}),
+        json!({"command": "openInApp", "args": {"route": "proxy"}}),
+        json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}),
+        json!({"command": "startSelectedTools"}),
+        json!({"command": "stopSelectedTools"}),
+        json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}),
+        json!({"command": "useApplication", "args": {"id": DEVICE, "bundleId": "com.microsoft.teams2"}}),
+        json!({"command": "openScreen", "args": {"id": DEVICE}}),
+        json!({"command": "openShell", "args": {"id": DEVICE}}),
+        json!({"command": "runAction", "args": {"id": "a1"}}),
+    ] {
+        assert_eq!(plan(&route, &request(value.clone())), Plan::Here, "{value}");
+    }
+    // Destructive or pairing/admin requests are refused from the launcher window.
+    for value in [
+        json!({"command": "cutAllAccess"}),
+        json!({"command": "deleteProviderServer", "args": {"id": "p1"}}),
+        json!({"command": "deleteAction", "args": {"id": "a1"}}),
+        json!({"command": "deleteMeeting", "args": {"id": "m1"}}),
+        json!({"command": "saveProxyApps", "args": {"apps": []}}),
+        json!({"command": "setLauncherShortcut", "args": {"shortcut": {"enabled": true, "alt": true, "cmd": false, "ctrl": false, "shift": false, "key": "space"}}}),
+    ] {
+        assert_eq!(plan(&route, &request(value.clone())), Plan::Refuse, "{value}");
+    }
+    // Every launcher management request is LocalOnly and blocked from remote device windows.
+    let preferences = Preferences::default();
+    let full = Origin::Remote(Permissions { granted: Level::Full.granted(), ..Permissions::default() });
+    for value in [
+        json!({"command": "getLauncherSnapshot"}),
+        json!({"command": "getLauncherStatus"}),
+        json!({"command": "refreshLauncher"}),
+        json!({"command": "openLauncher"}),
+        json!({"command": "hideLauncher", "args": {}}),
+        json!({"command": "resizeLauncher", "args": {"height": 300.0}}),
+        json!({"command": "openInApp", "args": {"route": "proxy"}}),
+        json!({"command": "setLauncherShortcut", "args": {"shortcut": {"enabled": true, "alt": true, "cmd": false, "ctrl": false, "shift": false, "key": "space"}}}),
+    ] {
+        let req = request(value.clone());
+        assert_eq!(authorize(full, &req, &preferences), Err("localOnly"), "{value}");
+        assert_eq!(plan(&Route::Device(DEVICE.into()), &req), Plan::Refuse, "{value}");
+    }
+}
+
+#[test]
 fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local() {
     let preferences = Preferences::default();
     const MEETINGS: Origin = granting(&[Capability::Meetings]);
@@ -1368,6 +1422,12 @@ fn quick_start_of_applications_and_smoothness_are_the_choice_of_the_person_at_th
     assert_eq!(allowed(full, &set, &preferences), Err("localOnly"));
     assert_eq!(allowed(Origin::Local, &set, &preferences), Ok(()));
     assert!(serde_json::from_value::<Request>(json!({"command": "setSmoothMirror", "args": {"on": "yes"}})).is_err());
+
+    let auto_close = request(json!({"command": "setMirrorAutoClose", "args": {"mode": "after30m"}}));
+    assert!(!auto_close.is_read() && !auto_close.may_be_called_remotely() && !auto_close.runs_on_viewer());
+    assert_eq!(allowed(full, &auto_close, &preferences), Err("localOnly"));
+    assert_eq!(allowed(Origin::Local, &auto_close, &preferences), Ok(()));
+    assert!(serde_json::from_value::<Request>(json!({"command": "setMirrorAutoClose", "args": {"mode": "5m"}})).is_err());
 }
 
 #[test]

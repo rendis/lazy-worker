@@ -55,7 +55,7 @@ const localOnly = new Set([
   "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "saveMeetingFolders", "copyMeeting", "exportMeeting",
   "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker", "assignMeetingSpeaker", "rejectMeetingName",
   // Using an application of another device in a window here, and every choice about it, belong to the person at this device.
-  "requestAppMirrorAccess", "useApplication", "getAppMirrors", "endAppMirror", "getAppMirrorQuickStart", "setAppMirrorQuickStart", "setSmoothMirror",
+  "requestAppMirrorAccess", "useApplication", "getAppMirrors", "endAppMirror", "getAppMirrorQuickStart", "setAppMirrorQuickStart", "setSmoothMirror", "setMirrorAutoClose",
   "getMyMeetingVoice", "listMyMeetingVoiceInputs", "openMyMeetingVoice", "askMeetingMicrophone", "finishMyMeetingVoice", "closeMyMeetingVoice", "watchMyMeetingVoice", "cancelMyMeetingVoice", "deleteMyMeetingVoice", "getMeetingGlossary", "saveMeetingGlossary",
 ]);
 /**

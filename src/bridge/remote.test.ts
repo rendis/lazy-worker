@@ -14,6 +14,7 @@ test("local-only requests and safety-sensitive toggles refuse as localOnly", () 
   assert.equal(refusal("grantShell", undefined, perms({ capabilities: ["tools", "awake", "actions"] })), "localOnly");
   assert.equal(refusal("startMeetingRecording", undefined, perms({ capabilities: ["meetings"] })), "localOnly");
   assert.equal(refusal("useApplication", undefined, perms({ capabilities: ["useApplications"] })), "localOnly");
+  assert.equal(refusal("setMirrorAutoClose", { mode: "after30m" }, perms({ capabilities: ["useApplications"] })), "localOnly");
 
   // Meetings detection and Quick start arming stay local-only; disabling Quick start is allowed with tools.
   assert.equal(refusal("setToolActive", { tool: "meetings", active: true }, perms({ capabilities: ["tools", "awake"] })), "localOnly");

@@ -141,14 +141,17 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var lastShown = true
     var presence: DispatchSourceTimer?
     var level = arg("quality") ?? "sharp"
+    /// Minutes of idleness before the mirror closes itself, or `0` to stay open until closed.
+    var closeAfter: Int
 
     /// The words come from the app, in its language (`--waiting`). Alone, the system language decides.
     let spanish: Bool
 
-    init(wire: Wire, title: String?, waiting words: String?, spanish: Bool) {
+    init(wire: Wire, title: String?, waiting words: String?, spanish: Bool, closeAfter: Int = 0) {
         self.wire = wire
         self.title = title
         self.spanish = spanish
+        self.closeAfter = max(0, closeAfter)
         waiting.stringValue = words.flatMap { $0.isEmpty ? nil : $0 } ?? (spanish ? "Abriendo…" : "Opening…")
     }
 
@@ -160,7 +163,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         panel.center()
         panel.title = title ?? "Mirror"
-        // The Dock and the application switcher show the same words as the title bar ("<App> - <device>").
+        // The Dock and the application switcher show the same words as the title bar ("<App> · <device>").
         if let title, !title.isEmpty { showAs(title) }
         // The app's icon, marked as remote, before its name in the title bar.
         let accessory = NSTitlebarAccessoryViewController()
@@ -212,12 +215,20 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         wire.onFrame { [weak self] kind, body in
             guard let self else { return }
+            // Local control frame from the app on this device: update before `hello` without triggering `greeted`.
+            if kind == .closeAfter {
+                guard body.count >= 2 else { return dropped("closeAfter") }
+                let minutes = min(Int(readBE(body, 0, UInt16.self)), 24 * 60)
+                self.closeAfter = minutes
+                if self.greeted { self.view.send?(["t": "closeAfter", "minutes": minutes]) }
+                return
+            }
             if !self.greeted {
                 // What this version reads beyond the first ones: the other device sends a `badge` frame only when
                 // asked, because an older viewer ends on a frame it does not know. It is said at the first frame,
                 // because the other device drops what arrives before it is ready.
                 self.greeted = true
-                self.view.send?(["t": "hello", "badge": true, "state": true, "reason": true])
+                self.view.send?(["t": "hello", "badge": true, "state": true, "reason": true, "closeAfter": self.closeAfter])
             }
             switch kind {
             case .format: self.setFormat(body)
@@ -245,8 +256,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let text = label.trimmingCharacters(in: .whitespacesAndNewlines)
                 DispatchQueue.main.async { NSApp.dockTile.badgeLabel = text.isEmpty ? nil : String(text.prefix(8)) }
             case .state: self.setInUse(body.first == 1)
-            case .reason: self.setEnded(body.first)
-            case .pulse, .input: break
+            case .reason: self.setEnded(body)
+            case .pulse, .input, .closeAfter: break
             }
         }
         wire.start()
@@ -260,7 +271,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Lazy Worker's icon: the app's own, beside whose program this one sits, else a `badge.png` of this bundle.
     static let ownIcon: NSImage? = {
-        let beside = Bundle.main.executableURL?.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/icon.icns")
+        let beside = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/icon.icns")
         if let beside, let icon = NSImage(contentsOf: beside) { return icon }
         return Bundle.main.url(forResource: "badge", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
     }()
@@ -299,7 +310,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let name = String((about["name"] as? String ?? "").prefix(80)), device = String((about["device"] as? String ?? "").prefix(80))
             // A title given on the command line is the app's own choice and stays.
             self.deviceName = device
-            if self.title == nil, !name.isEmpty { showAs(device.isEmpty ? name : "\(name) - \(device)") }
+            if self.title == nil, !name.isEmpty { showAs(device.isEmpty ? name : "\(name) · \(device)") }
             self.showInUseText()
             if self.title == nil {
                 if !name.isEmpty { self.panel?.title = name }
@@ -411,12 +422,14 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// The other device ended the mirror and said why: the words stay on the window for a moment before it closes
     /// (the program waits a few seconds when it is ended after this).
-    func setEnded(_ code: UInt8?) {
+    func setEnded(_ body: Data) {
+        guard let reason = body.first.flatMap(Reason.init(rawValue:)) else { return }
+        let minutes = body.count >= 3 ? Int(readBE(body, 1, UInt16.self)) : (reason == .hidden ? 10 : 30)
+        let span = minutes == 60 ? "1 h" : "\(minutes) min"
         let text: String
-        switch code.flatMap(Reason.init(rawValue:)) {
-        case .idle: text = spanish ? "Se cerró tras 30 min sin uso" : "Closed after 30 min without use"
-        case .hidden: text = spanish ? "Se cerró tras 10 min fuera de vista" : "Closed after 10 min out of sight"
-        case nil: return
+        switch reason {
+        case .idle: text = spanish ? "Se cerró tras \(span) sin uso" : "Closed after \(span) without use"
+        case .hidden: text = spanish ? "Se cerró tras \(span) fuera de vista" : "Closed after \(span) out of sight"
         }
         onCleanup { sleep(4) }
         DispatchQueue.main.async {

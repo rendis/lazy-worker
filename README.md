@@ -46,7 +46,7 @@ Working across Macs shouldn't require cloud relays, scattered API keys, or half 
 - **macOS** puts long builds to sleep or marks you away while you read.
 - **Meeting tools** join calls as bots and upload your audio to third-party clouds.
 
-Lazy Worker brings all four into **one calm, native macOS workspace** — sharing one encrypted SSH layer, one Keychain boundary, one global search (`⌘K`), and one Home view.
+Lazy Worker brings all four into **one calm, native macOS workspace** — sharing one encrypted SSH layer, one Keychain boundary, an in-app workspace search (`⌘K`), a global Quick launcher (`⌥Space`) that runs apps and actions from anywhere, and one Home view.
 
 <br>
 
@@ -211,7 +211,7 @@ Every pillar lives inside the same calm macOS desktop shell:
 <table>
   <tr>
     <td width="33%" valign="top"><strong>Menu bar &amp; Quick start</strong><br>Run selected tools together at launch or with one click. Close the panel and tools keep running in the menu bar.</td>
-    <td width="33%" valign="top"><strong>Global search (⌘K)</strong><br>Jump to any setting, tab, device control, meeting, or task — Lazy Worker opens the exact spot and highlights it.</td>
+    <td width="33%" valign="top"><strong>Quick launcher (⌥Space) &amp; Search (⌘K)</strong><br>Press ⌥Space anywhere to launch AI apps, mirror or open remote apps across Macs, toggle tools, and run actions without opening the panel — or press ⌘K inside the app to jump to any control.</td>
     <td width="33%" valign="top"><strong>Hidden while sharing</strong><br>Hide the menu bar icon and panel automatically during screen sharing; Meetings windows also shield themselves from capture.</td>
   </tr>
   <tr>

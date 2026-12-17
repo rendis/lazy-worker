@@ -66,7 +66,9 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
         Plan::Here if matches!(parsed, Request::WindowReady) => {
             // Queued on the main thread before the window shows, so the title bar is in place on its first frame.
             #[cfg(target_os = "macos")]
-            crate::panel::send_window_buttons(&window, None);
+            if window.label() != crate::launcher::LABEL {
+                crate::panel::send_window_buttons(&window, None);
+            }
             crate::reveal::ready(app, window.label());
             #[cfg(unix)]
             if window.label() == "main" {
@@ -248,6 +250,14 @@ async fn run(
             | Request::SetTheme { .. }
             | Request::SetUpdateChannel { .. }
             | Request::SetAutoUpdate { .. }
+            | Request::GetLauncherSnapshot
+            | Request::GetLauncherStatus
+            | Request::RefreshLauncher
+            | Request::OpenLauncher
+            | Request::HideLauncher { .. }
+            | Request::ResizeLauncher { .. }
+            | Request::OpenInApp { .. }
+            | Request::SetLauncherShortcut { .. }
             | Request::WindowReady
         ) => settings::run(request, origin, app, controller).await,
         request @ (
@@ -278,6 +288,8 @@ async fn run(
             | Request::SetSchedule { .. }
             | Request::SetStartToolsOnLaunch { .. }
             | Request::SetToolActive { .. }
+            | Request::StartSelectedTools
+            | Request::StopSelectedTools
         ) => tools::run(request, origin, app, controller).await,
         request @ (
             Request::DetectProxyApps
@@ -353,6 +365,7 @@ async fn run(
             | Request::SetAppMirrorQuickStart { .. }
             | Request::GetSmoothMirror
             | Request::SetSmoothMirror { .. }
+            | Request::SetMirrorAutoClose { .. }
             | Request::OpenScreenSharingSettings
             | Request::OpenSharingSettings
             | Request::OpenShell { .. }

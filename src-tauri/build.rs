@@ -8,6 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/main.swift");
     println!("cargo:rerun-if-changed=native/AppIcon.swift");
     println!("cargo:rerun-if-changed=native/IdleGate.swift");
+    println!("cargo:rerun-if-changed=native/Posted.swift");
     println!("cargo:rerun-if-changed=native/Presentation.swift");
     println!("cargo:rerun-if-changed=native/capture/main.swift");
     println!("cargo:rerun-if-changed=native/capture/Screen.swift");
@@ -58,6 +59,7 @@ fn main() {
                 "native/main.swift",
                 "native/AppIcon.swift",
                 "native/IdleGate.swift",
+                "native/Posted.swift",
                 "native/Presentation.swift",
                 "-o",
             ])
@@ -105,6 +107,7 @@ fn main() {
                 "-import-objc-header",
                 "native/mirror/VirtualDisplay.h",
                 "native/mirror/main.swift",
+                "native/Posted.swift",
                 "native/mirror/Support.swift",
                 "native/mirror/Wire.swift",
                 "native/mirror/VirtualScreen.swift",

@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "launcher",
+  "description": "Allow the global quick launcher panel to call dispatch (its local-only allowlist), listen for live updates, and drag from its chrome",
+  "windows": ["launcher"],
+  "platforms": ["macOS"],
+  "permissions": [
+    "allow-dispatch",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging"
+  ]
+}

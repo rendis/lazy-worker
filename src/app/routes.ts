@@ -8,6 +8,7 @@ export type RouterHost = {
   openView(id: ToolId): void;
   openMailbox(party: MailboxParty, name: string, online: boolean | null): void;
   showDevicesAccess(): void;
+  showDevice(id: string): void;
   showMeetingsDownloads(): void;
   showMeetingsSummaries(): void;
   selectSettings(tab: "general" | "notifications" | "privacy" | "about"): void;
@@ -21,8 +22,143 @@ export function createRouter(host: RouterHost) {
     else document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${view}"]`)?.click();
   }
 
-  /** Opens a place of the panel that a notification names. Only the views of this panel are known. */
+  /** Waits for view transitions / async device lists, scrolls the match into view, and spotlights it. */
+  function revealAndSpotlight(find: () => HTMLElement | null, delay = 360, attempts = 8): void {
+    const check = (left: number): void => {
+      const target = find();
+      if (target && !target.closest("[hidden]")) {
+        target.scrollIntoView({ block: "center", behavior: "smooth" });
+        spotlight(target);
+        return;
+      }
+      if (left > 1) window.setTimeout(() => check(left - 1), 160);
+    };
+    window.setTimeout(() => check(attempts), delay);
+  }
+
+  /** Opens a place of the panel that a notification or Quick launcher names. Only known routes pass. */
   function openRoute(route: string): void {
+    // Deep-link routes from Quick launcher ("Open in app"): navigate to exact view + tab and spotlight the item.
+    const toolMatch = /^tool:([a-z-]+)$/.exec(route);
+    if (toolMatch && !host.remote) {
+      const id = toolMatch[1];
+      if (id === "quick-start") {
+        document.querySelector<HTMLButtonElement>('.sidebar [data-view="tools"]')?.click();
+        revealAndSpotlight(() =>
+          document.querySelector<HTMLElement>('[data-module-view="tools"] .home-tools')
+          ?? document.querySelector<HTMLElement>('[data-module-view="tools"]'));
+        return;
+      }
+      if (id === "caffeinate" || id === "activity") {
+        host.openView(id);
+        revealAndSpotlight(() => document.querySelector<HTMLElement>(`[data-tool-card="${id}"]`));
+        return;
+      }
+      if (id === "proxy") {
+        host.openView("proxy");
+        window.setTimeout(() => {
+          document.querySelector<HTMLButtonElement>('[data-module-view="proxy"] [data-tab="server"]')?.click();
+          revealAndSpotlight(() =>
+            document.getElementById("proxy-passthrough-card")
+            ?? document.querySelector<HTMLElement>("#proxy-server-cards .tool-row"), 180);
+        }, 280);
+        return;
+      }
+      if (id === "meetings") {
+        host.openView("meetings");
+        revealAndSpotlight(() =>
+          document.querySelector<HTMLElement>('[data-module-view="meetings"] .tool-pills')
+          ?? document.querySelector<HTMLElement>('[data-module-view="meetings"] .view-header'));
+        return;
+      }
+    }
+
+    const aiMatch = /^ai:([A-Za-z0-9._-]+)$/.exec(route);
+    if (aiMatch && !host.remote) {
+      const appId = aiMatch[1];
+      host.openView("proxy");
+      window.setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('[data-module-view="proxy"] [data-tab="client"]')?.click();
+        window.setTimeout(() => {
+          const escaped = CSS.escape(appId);
+          const rowHit = document.querySelector<HTMLElement>(`#proxy-apps .tool-row [data-app="${escaped}"]`);
+          const card = rowHit?.closest<HTMLElement>(".proxy-provider-card");
+          if (card && !card.hasAttribute("data-open")) {
+            card.querySelector<HTMLButtonElement>(".proxy-provider-chevron")?.click();
+          }
+          revealAndSpotlight(() => {
+            const hit = document.querySelector<HTMLElement>(`#proxy-apps .tool-row [data-app="${escaped}"]`);
+            return hit?.closest<HTMLElement>(".tool-row") ?? card ?? null;
+          }, 220);
+        }, 120);
+      }, 280);
+      return;
+    }
+
+    const providerMatch = /^provider:([A-Za-z0-9._-]+)$/.exec(route);
+    if (providerMatch && !host.remote) {
+      const providerId = providerMatch[1];
+      host.openView("proxy");
+      window.setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('[data-module-view="proxy"] [data-tab="providers"]')?.click();
+        revealAndSpotlight(() => {
+          const hit = document.querySelector<HTMLElement>(`#proxy-provider-rows [data-provider="${CSS.escape(providerId)}"]`);
+          return hit?.closest<HTMLElement>(".tool-row, .proxy-card, .card") ?? hit;
+        }, 180);
+      }, 280);
+      return;
+    }
+
+    const localActionMatch = /^action:local:([A-Za-z0-9._-]+)$/.exec(route);
+    if (localActionMatch && !host.remote) {
+      const actionId = localActionMatch[1];
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+      host.showDevice("this");
+      window.setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('.device-pane[data-open] [data-tab="actions"]')?.click();
+        revealAndSpotlight(() =>
+          document.querySelector<HTMLElement>(`.device-pane[data-open] [data-action-id="${CSS.escape(actionId)}"]`), 180);
+      }, 280);
+      return;
+    }
+
+    const remoteAppMatch = /^remote-app:([^:]+):([^:]+)$/.exec(route);
+    if (remoteAppMatch && !host.remote) {
+      const [, deviceId, bundleId] = remoteAppMatch;
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+      host.showDevice(deviceId);
+      window.setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('.device-pane[data-open] [data-tab="apps"]')?.click();
+        revealAndSpotlight(() =>
+          document.querySelector<HTMLElement>(`.device-pane[data-open] [data-bundle-id="${CSS.escape(bundleId)}"]`), 200, 12);
+      }, 280);
+      return;
+    }
+
+    const remoteActionMatch = /^remote-action:([^:]+):([^:]+)$/.exec(route);
+    if (remoteActionMatch && !host.remote) {
+      const [, deviceId, actionId] = remoteActionMatch;
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+      host.showDevice(deviceId);
+      window.setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('.device-pane[data-open] [data-tab="actions"]')?.click();
+        revealAndSpotlight(() =>
+          document.querySelector<HTMLElement>(`.device-pane[data-open] [data-action-id="${CSS.escape(actionId)}"]`), 200, 12);
+      }, 280);
+      return;
+    }
+
+    const deviceMatch = /^device:([A-Za-z0-9._-]+)$/.exec(route);
+    if (deviceMatch && !host.remote) {
+      const deviceId = deviceMatch[1];
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+      host.showDevice(deviceId);
+      revealAndSpotlight(() =>
+        document.querySelector<HTMLElement>(".device-pane[data-open] .device-head")
+        ?? document.querySelector<HTMLElement>(".device-pane[data-open]"));
+      return;
+    }
+
     // `mailbox:device:<id>` or `mailbox:peer:<id>` opens that conversation in Devices.
     const box = /^mailbox:(device|peer):([0-9a-f]{32})$/.exec(route);
     if (box && !host.remote) {
@@ -36,6 +172,11 @@ export function createRouter(host: RouterHost) {
         const online = box[1] === "device" ? (named as { online: boolean | null }).online === true : null;
         host.openMailbox(box[1] === "device" ? { device: id } : { peer: id }, named.name, online);
       }).catch(() => {});
+      return;
+    }
+    // `launcher` opens the global floating quick launcher directly.
+    if (route === "launcher" && !host.remote) {
+      void desktop.openLauncher().catch(() => {});
       return;
     }
     // `devices:access` opens this device on Access, where remote access is turned on or protected.

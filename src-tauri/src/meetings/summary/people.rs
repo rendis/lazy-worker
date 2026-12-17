@@ -266,12 +266,43 @@ impl Roster {
         best
     }
 
-    /// The owner of a task, as a token when the whole text is the owner of the device or a label.
+    /// The owner of a task (or the person of an entry), as a token when the whole text is the owner of the device, a label,
+    /// or a part of one name that no other person of the meeting shares ("Jorge" for "Jorge Luis Matta").
     pub fn tokenize_owner(&self, owner: &str) -> String {
         if YOU_OWNER.contains(&owner.trim().to_lowercase().as_str()) {
             return "@{you}".to_owned();
         }
-        self.tokenize(owner)
+        let text = self.tokenize(owner);
+        if !self.voices_in(&text).is_empty() {
+            return text;
+        }
+        self.voice_by_part(owner).map_or(text, |voice| format!("@{{{voice}}}"))
+    }
+
+    /// The one voice whose name holds every word of `text`: a model often writes a person by the first name, or by the
+    /// first name and a surname. Two voices that both match, or none, give nothing.
+    fn voice_by_part(&self, text: &str) -> Option<String> {
+        let wanted = name_words(text);
+        if wanted.is_empty() {
+            return None;
+        }
+        let voices: BTreeSet<String> = self.names.keys().chain(self.proposals.keys()).chain(self.present.iter()).map(|voice| self.canon(voice)).collect();
+        let mut found = voices.into_iter().filter(|voice| self.name(voice).is_some_and(|name| {
+            let have = name_words(&name);
+            wanted.iter().all(|word| have.contains(word))
+        }));
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
+    }
+
+    /// Whether `text` names the person of `voice`: by the whole label, or by the short name a sentence uses (`short`: the
+    /// first name when no other person shares it). The owner of the device only by the name they gave, never by "you".
+    pub fn named_in(&self, voice: &str, text: &str) -> bool {
+        let canon = self.canon(voice);
+        if canon == "you" {
+            return self.me.as_deref().is_some_and(|me| has_phrase(text, me));
+        }
+        has_phrase(text, &self.label(Some(&canon))) || (self.name(&canon).is_some() && has_phrase(text, &self.short(&canon, Language::En)))
     }
 
     /// Turns the tokens of a text into the labels that the engine reads (an earlier summary sent back as data).
@@ -405,6 +436,17 @@ impl Roster {
     }
 }
 
+/// The lowercase words of a name or a text, without punctuation.
+fn name_words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
+}
+
+/// Whether the words of `phrase` come one after the other in `text`, as whole words.
+fn has_phrase(text: &str, phrase: &str) -> bool {
+    let (text, phrase) = (name_words(text), name_words(phrase));
+    !phrase.is_empty() && text.windows(phrase.len()).any(|part| part == phrase.as_slice())
+}
+
 /// The voice of a mention node, or of a name linked to its voice.
 fn mention_voice(node: &Value) -> Option<&str> {
     match node.get("type").and_then(Value::as_str) {
@@ -504,6 +546,22 @@ mod tests {
     fn the_owner_of_a_task_is_a_token_when_it_is_the_person_or_a_label() {
         let roster = roster();
         assert_eq!((roster.tokenize_owner("Yo"), roster.tokenize_owner("you"), roster.tokenize_owner("Tommy"), roster.tokenize_owner("Pedro")), ("@{you}".to_owned(), "@{you}".to_owned(), "@{v3}".to_owned(), "Pedro".to_owned()));
+    }
+
+    #[test]
+    fn a_part_of_one_name_finds_its_voice_and_a_shared_part_finds_none() {
+        let names = BTreeMap::from([("v1".to_owned(), "Jorge Luis Matta".to_owned()), ("v2".to_owned(), "Ricardo José Moreno".to_owned()), ("v3".to_owned(), "Ricardo Gómez".to_owned())]);
+        let mut roster = Roster::new(names, BTreeMap::new());
+        roster.present = ["v1", "v2", "v3", "you"].into_iter().map(str::to_owned).collect();
+        assert_eq!(roster.tokenize_owner("Jorge"), "@{v1}");
+        assert_eq!(roster.tokenize_owner("Jorge Matta"), "@{v1}");
+        assert_eq!(roster.tokenize_owner("Ricardo Moreno"), "@{v2}");
+        assert_eq!(roster.tokenize_owner("Ricardo"), "Ricardo", "two people are called Ricardo");
+        assert_eq!(roster.tokenize_owner("Pili"), "Pili");
+        assert!(roster.named_in("v1", "Dale, Jorge, sigue tú") && roster.named_in("v1", "Jorge Luis Matta habla"));
+        assert!(!roster.named_in("v2", "Ricardo, ¿me la compartes?"), "the first name of v2 is shared, so it does not name v2");
+        assert!(roster.named_in("v2", "Ricardo José Moreno, ¿me la compartes?"));
+        assert!(!roster.named_in("you", "you do it") && roster.clone().with_me(Some("Reynaldo")).named_in("you", "Reynaldo lo hace"));
     }
 
     #[test]

@@ -86,6 +86,188 @@ label.settings-title { cursor: pointer; }
 /* Independent groups return to reading order on narrow pages. A closed fold takes no space. */
 #settings-panel-general { row-gap: var(--workspace-section-gap); }
 .settings-column > #notification-permission .notification-permission { margin: 12px 0; }
+.settings-shortcut-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+/* Recessed Raycast/macOS-style shortcut recorder field: keycaps + inline clear button. */
+.shortcut-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 152px;
+  height: 32px;
+  padding: 0 5px 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, opacity var(--motion-fast) ease;
+}
+.shortcut-field:hover:not([data-disabled="true"]) {
+  background: var(--glass-strong);
+}
+.shortcut-field[data-recording="true"] {
+  border-color: var(--accent);
+  background: var(--glass-strong);
+  box-shadow: 0 0 0 2px var(--attention);
+}
+.shortcut-field[data-disabled="true"] {
+  opacity: .46;
+}
+.shortcut-recorder {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 540;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.shortcut-recorder:focus-visible {
+  outline: none;
+}
+.shortcut-recorder:disabled {
+  cursor: default;
+}
+.shortcut-placeholder {
+  color: var(--secondary);
+  font-weight: 500;
+  transition: color var(--motion-fast) ease;
+}
+.shortcut-field:hover:not([data-disabled="true"]) .shortcut-placeholder {
+  color: var(--text);
+}
+.shortcut-listening {
+  color: var(--text);
+  font-weight: 520;
+}
+.shortcut-ellipsis {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-strong);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1;
+}
+.shortcut-clear {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.shortcut-clear[hidden] { display: none; }
+.shortcut-clear .lucide { width: 13px; height: 13px; }
+.shortcut-clear:hover:not(:disabled) {
+  background: var(--glass-strong);
+  color: var(--text);
+}
+.shortcut-clear:disabled { cursor: default; }
+.shortcut-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  transition: opacity var(--motion-fast) ease;
+}
+.shortcut-presets[data-disabled="true"] {
+  opacity: .46;
+}
+.shortcut-presets-label {
+  font-size: 12px;
+  color: var(--secondary);
+  margin-inline-end: 2px;
+}
+.onboarding-shortcut-presets {
+  margin-top: 10px;
+  padding-inline-start: 28px;
+}
+.shortcut-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: var(--glass);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 530;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.shortcut-preset:hover:not(:disabled) {
+  background: var(--glass-strong);
+  border-color: var(--line);
+}
+.shortcut-preset:disabled { cursor: default; }
+.shortcut-preset[aria-pressed="true"] {
+  background: var(--glass-strong);
+  border-color: var(--line);
+  color: var(--text);
+}
+.shortcut-preset[data-conflict="true"] {
+  color: var(--secondary);
+}
+.shortcut-preset-tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  opacity: .8;
+}
+.shortcut-status {
+  min-height: 18px;
+  margin: 7px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--secondary);
+  transition: opacity var(--motion-fast) ease;
+}
+.shortcut-status[data-disabled="true"] {
+  opacity: .46;
+}
+.onboarding-shortcut-status {
+  padding-inline-start: 28px;
+}
+.shortcut-status[data-tone="warning"] {
+  color: var(--pending-color);
+  font-weight: 520;
+}
+.shortcut-status[data-tone="ok"] {
+  color: var(--online);
+  font-weight: 540;
+}
 @container settings-column (width < 650px) {
   .settings-column .settings-row:has(> .segments) { flex-wrap: wrap; row-gap: var(--space-s); }
   .settings-column .settings-row:has(> .segments) .settings-text { flex-basis: 100%; }

@@ -225,6 +225,30 @@ pub struct LastUsed {
     pub meetings: Option<u64>,
 }
 
+/// When a mirrored application window closes by itself after going unused.
+/// Default is `Never`: the window stays open until closed, the remote app quits, or the link drops.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MirrorAutoClose {
+    #[default]
+    Never,
+    After10m,
+    After30m,
+    After1h,
+}
+
+impl MirrorAutoClose {
+    /// Minutes before closing an unused mirror window, or `0` when auto-close is off (`Never`).
+    pub const fn minutes(self) -> u32 {
+        match self {
+            Self::Never => 0,
+            Self::After10m => 10,
+            Self::After30m => 30,
+            Self::After1h => 60,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -245,6 +269,8 @@ pub struct Preferences {
     /// Pause the side links of the system (AirDrop, Handoff) while an application is used from another device,
     /// so the picture stays smooth. Only the person at this device sets it.
     pub smooth_mirror: bool,
+    /// When a mirrored application window opened on this device closes by itself after going unused.
+    pub mirror_auto_close: MirrorAutoClose,
     pub proxy: ProxySettings,
     /// The settings of Meetings. Only the person at this device changes them.
     pub meetings: crate::meetings::Settings,
@@ -266,6 +292,8 @@ pub struct Preferences {
     pub providers: Vec<crate::providers::ProviderServer>,
     /// Where the app tells the person about something new.
     pub notifications: NotificationSettings,
+    /// Global keyboard shortcut that opens the floating quick launcher.
+    pub launcher_shortcut: crate::platform::Shortcut,
 }
 
 impl Default for Preferences {
@@ -283,6 +311,7 @@ impl Default for Preferences {
             caffeinate: CaffeinateSettings::default(),
             hide_while_sharing: true,
             smooth_mirror: false,
+            mirror_auto_close: MirrorAutoClose::Never,
             proxy: ProxySettings::default(),
             meetings: crate::meetings::Settings::default(),
             lid_awake: crate::lid::LidMode::default(),
@@ -294,6 +323,7 @@ impl Default for Preferences {
             #[cfg(unix)]
             providers: Vec::new(),
             notifications: NotificationSettings::default(),
+            launcher_shortcut: crate::platform::Shortcut::default(),
         }
     }
 }
@@ -532,6 +562,27 @@ mod tests {
         let saved = serde_json::to_string(&off).unwrap();
         assert!(saved.contains(r#""autoUpdate":false"#));
         assert!(!serde_json::from_str::<Preferences>(&saved).unwrap().auto_update);
+    }
+
+    #[test]
+    fn mirror_auto_close_defaults_to_never_and_round_trips_each_preset() {
+        assert_eq!(Preferences::default().mirror_auto_close, MirrorAutoClose::Never);
+        assert_eq!(MirrorAutoClose::Never.minutes(), 0);
+        let previous: Preferences = serde_json::from_str(r#"{"language":"es"}"#).unwrap();
+        assert_eq!(previous.mirror_auto_close, MirrorAutoClose::Never);
+
+        for (raw, expected, minutes) in [
+            ("never", MirrorAutoClose::Never, 0),
+            ("after10m", MirrorAutoClose::After10m, 10),
+            ("after30m", MirrorAutoClose::After30m, 30),
+            ("after1h", MirrorAutoClose::After1h, 60),
+        ] {
+            let parsed: Preferences = serde_json::from_str(&format!(r#"{{"mirrorAutoClose":"{raw}"}}"#)).unwrap();
+            assert_eq!(parsed.mirror_auto_close, expected);
+            assert_eq!(parsed.mirror_auto_close.minutes(), minutes);
+            let saved = serde_json::to_string(&parsed).unwrap();
+            assert_eq!(serde_json::from_str::<Preferences>(&saved).unwrap().mirror_auto_close, expected);
+        }
     }
 
     #[test]

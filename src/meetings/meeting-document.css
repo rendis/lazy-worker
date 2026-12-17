@@ -6,7 +6,8 @@
 .doc-view[hidden] { display: none; }
 .doc-top {
   position: fixed;
-  inset: 0 47px auto var(--titlebar-content-start);
+  /* Ends before the settings of Meetings (`.module-header`, right 84px, 28px wide) with the header's own gap. */
+  inset: 0 122px auto var(--titlebar-content-start);
   z-index: 6;
   pointer-events: none;
   transition: left var(--sidebar-motion);
@@ -106,7 +107,7 @@
 .doc-tokens-box > .tip, .doc-tokens-box > .doc-token-input { vertical-align: middle; }
 .doc-token { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 12px; min-width: 0; min-height: 27px; }
 .doc-token-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-person-initial { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 650; background: var(--choice-wash); color: var(--choice); }
+.doc-person-initial { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; line-height: 1; font-weight: 650; background: var(--choice-wash); color: var(--choice); }
 .doc-person-initial[data-tone="1"] { --initial-color: #b78730; }
 .doc-person-initial[data-tone="2"] { --initial-color: #8459b3; }
 .doc-person-initial[data-tone="3"] { --initial-color: #338e66; }
@@ -408,10 +409,6 @@
 /* The summary header, "Regenerar resumen", and its small form: it unfolds under the header (a `.collapse`). */
 
 /* Regenerate: an icon button with a small menu beside it, the split of one action and its other way. */
-.doc-regen-split { display: inline-flex; align-items: center; gap: 0; }
-.doc-regen-split .doc-regenerate-more .icon-button { width: 20px; padding: 0; }
-.doc-regen-split .doc-regenerate-more .lucide { width: 13px; height: 13px; }
-.doc-regen-ask { margin-block: 10px 0; }
 /* While the summary is written again, the old one dims under a soft shimmer, and the bar says where the work is. */
 .doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks) { position: relative; opacity: .42; pointer-events: none; user-select: none; transition: opacity var(--motion-fade-in) ease; }
 .doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks)::after {
@@ -425,7 +422,6 @@
 }
 .doc-status { flex-wrap: wrap; }
 .doc-progress { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-m); background: var(--glass); }
-.doc-progress .live-progress-words { color: var(--text); font-size: var(--text-s); font-weight: 600; }
 .doc-progress .live-progress-bar { justify-self: stretch; height: 5px; }
 
 /* The thumbnails of the shared screens under an item of the summary, and in the quote. */
@@ -472,8 +468,67 @@
 /* Usage: one closed line under the properties; each row is a job with its model and what the calls used. */
 .doc-usage { margin-top: 4px; }
 .doc-usage-trigger { min-height: 28px; color: var(--secondary); font-size: 14px; }
-.doc-usage-list { display: grid; gap: 8px; padding: 4px 0 6px 22px; }
-.doc-usage-row { display: grid; grid-template-columns: clamp(105px, 17vw, 145px) minmax(0, 1fr); column-gap: 10px; font-size: var(--text-s); }
-.doc-usage-job { color: var(--text); font-weight: 600; }
-.doc-usage-model { color: var(--secondary); overflow-wrap: anywhere; }
+/* The same two columns as the properties above: the job under their words (after the 16px icon and its 10px gap), the
+   engine and figures under their values. */
+.doc-usage-list { display: grid; gap: 8px; padding: 4px 0 6px; }
+.doc-usage-row { display: grid; grid-template-columns: clamp(105px, 17vw, 145px) minmax(0, 1fr); row-gap: 1px; font-size: var(--text-s); line-height: 1.45; }
+.doc-usage-job { grid-row: span 2; padding-inline-start: 26px; color: var(--secondary); }
+.doc-usage-model { color: var(--text); overflow-wrap: anywhere; }
 .doc-usage-figures { grid-column: 2; color: var(--secondary); font-variant-numeric: tabular-nums; }
+
+/* Folds of the summary (`summary-folds.ts`): a chevron in the margin before a heading, a person or the box. It shows on
+   hover and focus, and stays while its part is folded; the part closes with motion and its nodes leave the flow. */
+.doc-editor .ProseMirror :is(h2, h3), .summary-person-name { position: relative; }
+.summary-fold {
+  position: absolute; top: 50%; left: -26px; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: var(--radius-s, 6px); background: none; color: var(--secondary); cursor: pointer; opacity: 0;
+  translate: 0 -50%; transition: opacity var(--motion-fade-in) ease, background-color var(--motion-fade-in) ease;
+}
+.summary-fold .lucide { width: 15px; height: 15px; transition: rotate var(--motion-fast, 160ms) ease; }
+.summary-fold[aria-expanded="false"] .lucide { rotate: -90deg; }
+.summary-fold:hover { background: var(--hover, color-mix(in srgb, var(--text) 7%, transparent)); color: var(--text); }
+.summary-fold:focus-visible, .summary-fold[aria-expanded="false"],
+.doc-editor .ProseMirror :is(h2, h3):hover > .summary-fold, .summary-person:hover > .summary-person-name .summary-fold,
+.summary-box:hover .summary-box-head .summary-fold { opacity: 1; }
+.summary-box-head { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; color: var(--secondary); font-size: 13px; font-weight: 650; user-select: none; }
+.summary-box-head .summary-fold { position: static; translate: none; margin-inline-start: -6px; }
+.summary-box[data-shut] .summary-box-head { margin-bottom: 0; }
+.doc-editor .ProseMirror > [data-folded],
+.doc-editor .ProseMirror > :is(.summary-box, .summary-person)[data-shut] > .summary-fold-body { display: none; }
+.summary-person[data-shut] .summary-person-name { margin-bottom: 0; }
+@media (prefers-reduced-motion: reduce) { .summary-fold, .summary-fold .lucide { transition: none; } }
+.doc-editor .ProseMirror ul[data-folded] { display: none; }
+
+/* The replies to a point and what came of it: nested, quieter lines under the point ("↳ Gonzalo recomienda: …"), then
+   "→ Quedó: …" with who does it, or "Por definir". */
+.doc-editor .ProseMirror li > ul:not([data-folded]) { margin-block: 2px 4px; }
+.doc-editor .ProseMirror li > ul > li:has(> p[data-contrib]) { list-style: none; }
+.doc-editor .ProseMirror li > ul > li > p { color: var(--secondary); font-size: .94em; }
+.summary-contrib-avatar { display: inline-flex; vertical-align: -3px; margin-inline-end: 5px; }
+.summary-contrib-avatar .speaker-avatar { min-width: 18px; height: 18px; font-size: 9.5px; box-shadow: none; }
+.summary-contrib-verb { margin-inline: 3px 0; color: var(--secondary); user-select: none; }
+.doc-editor .ProseMirror p[data-note="outcome"], .doc-editor .ProseMirror p[data-note="outcome-ref"] { margin-top: 2px; }
+.summary-outcome-mark { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 5px; color: var(--secondary); font-weight: 600; user-select: none; }
+.summary-outcome-mark .lucide { width: 14px; height: 14px; }
+.summary-outcome-open { margin-inline-end: 6px; }
+.summary-outcome-owner { display: inline-flex; vertical-align: middle; margin-inline-start: 6px; }
+.summary-outcome-assign {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px dashed var(--line-strong, var(--line)); border-radius: 999px;
+  background: none; color: var(--secondary); font: inherit; font-size: var(--text-s); cursor: pointer;
+  transition: border-color var(--motion-fade-in) ease, color var(--motion-fade-in) ease;
+}
+.summary-outcome-assign .lucide { width: 13px; height: 13px; }
+.summary-outcome-assign:is(:hover, :focus-visible) { border-color: var(--choice); color: var(--choice); }
+.summary-outcome-link {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0; border: 0; background: none; color: var(--secondary);
+  font: inherit; text-align: start; cursor: pointer;
+}
+.summary-outcome-link .lucide { flex: none; width: 14px; height: 14px; }
+.summary-outcome-link .summary-outcome-mark { margin: 0; }
+.summary-outcome-text { overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.summary-outcome-link:is(:hover, :focus-visible) .summary-outcome-text { text-decoration: underline; text-underline-offset: 3px; }
+/* "3 aportes": the toggle of the replies sits in the flow under its point, not in the margin. */
+.summary-fold.summary-replies-toggle {
+  position: static; display: inline-flex; gap: 4px; width: auto; height: 24px; margin: 2px 0; padding: 0 6px 0 2px; opacity: 1; translate: none;
+  color: var(--secondary); font-size: var(--text-s);
+}

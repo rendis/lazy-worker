@@ -185,6 +185,8 @@ impl Request {
             | Self::SetUpdateChannel { .. }
             // Only the person at this device decides whether it restarts by itself to update.
             | Self::SetAutoUpdate { .. }
+            // Only the person at this device chooses whether unused remote app windows close automatically here.
+            | Self::SetMirrorAutoClose { .. }
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
             | Self::CheckDevice { .. }
@@ -320,7 +322,17 @@ impl Request {
             | Self::NameMeetingSpeaker { .. }
             | Self::RejectMeetingName { .. }
             | Self::MaximizeAfterSetup
-            | Self::RequestActivityAccessibility => Access::LocalOnly,
+            | Self::RequestActivityAccessibility
+            | Self::GetLauncherSnapshot
+            | Self::GetLauncherStatus
+            | Self::RefreshLauncher
+            | Self::OpenLauncher
+            | Self::HideLauncher { .. }
+            | Self::ResizeLauncher { .. }
+            | Self::OpenInApp { .. }
+            | Self::SetLauncherShortcut { .. }
+            | Self::StartSelectedTools
+            | Self::StopSelectedTools => Access::LocalOnly,
             Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
             | Self::MailboxPollSecrets
@@ -396,6 +408,7 @@ impl Request {
             | Self::RestartToUpdate
             | Self::SetUpdateChannel { .. }
             | Self::SetAutoUpdate { .. }
+            | Self::SetMirrorAutoClose { .. }
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetActivityRun { .. }
@@ -586,8 +599,18 @@ impl Request {
             | Self::GetMeeting { .. }
             | Self::SearchMeetings { .. }
             | Self::MaximizeAfterSetup
+            | Self::RefreshLauncher
+            | Self::OpenLauncher
+            | Self::HideLauncher { .. }
+            | Self::ResizeLauncher { .. }
+            | Self::OpenInApp { .. }
+            | Self::SetLauncherShortcut { .. }
+            | Self::StartSelectedTools
+            | Self::StopSelectedTools
             | Self::WindowReady => false,
-            Self::MailboxPoll
+            Self::GetLauncherSnapshot
+            | Self::GetLauncherStatus
+            | Self::MailboxPoll
             | Self::MailboxPollSecrets
             | Self::MailboxRead { .. }
             | Self::MailboxList { .. }
@@ -644,6 +667,7 @@ impl Request {
             | Self::RestartToUpdate
             | Self::SetUpdateChannel { .. }
             | Self::SetAutoUpdate { .. }
+            | Self::SetMirrorAutoClose { .. }
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetActivityRun { .. }
@@ -869,7 +893,17 @@ impl Request {
             | Self::SaveMeetingGlossary { .. }
             | Self::AssignMeetingSpeaker { .. }
             | Self::NameMeetingSpeaker { .. }
-            | Self::RejectMeetingName { .. } => false,
+            | Self::RejectMeetingName { .. }
+            | Self::GetLauncherSnapshot
+            | Self::GetLauncherStatus
+            | Self::RefreshLauncher
+            | Self::OpenLauncher
+            | Self::HideLauncher { .. }
+            | Self::ResizeLauncher { .. }
+            | Self::OpenInApp { .. }
+            | Self::SetLauncherShortcut { .. }
+            | Self::StartSelectedTools
+            | Self::StopSelectedTools => false,
         }
     }
 
@@ -932,6 +966,16 @@ impl Request {
                 | Self::MailboxReveal { .. }
                 | Self::MailboxOpen { .. }
                 | Self::MailboxSetFolder { .. }
+                | Self::GetLauncherSnapshot
+                | Self::GetLauncherStatus
+                | Self::RefreshLauncher
+                | Self::OpenLauncher
+                | Self::HideLauncher { .. }
+                | Self::ResizeLauncher { .. }
+                | Self::OpenInApp { .. }
+                | Self::SetLauncherShortcut { .. }
+                | Self::StartSelectedTools
+                | Self::StopSelectedTools
         )
     }
 

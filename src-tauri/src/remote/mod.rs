@@ -21,6 +21,7 @@ pub mod hub_channels;
 pub mod icons;
 pub mod identity;
 pub mod known_hosts;
+pub mod launcher_host;
 pub mod leaving;
 pub mod log;
 pub mod mailbox;

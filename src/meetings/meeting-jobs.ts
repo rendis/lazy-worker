@@ -15,7 +15,7 @@ import { mountWindow } from "../ui/windows";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { needs, progressOf, setSlot } from "./meeting-readiness";
 import { planGlyph } from "./meetings-engine";
-import { isLow, usageText } from "./meeting-plans";
+import { isLow, planName, usageText } from "./meeting-plans";
 
 /** A job of Meetings: one row of the table, whatever does it. A new job is one more row. */
 export type Job = "speech" | "voices" | "summary" | "slides" | "search";
@@ -253,7 +253,6 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   });
   /** A model of a service by its name, never its id. */
   const named = (id: string | undefined | null) => (id ? modelName(id) : "");
-  const planName = (plan: MeetingPlan) => t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
   /** The plan that writes the summaries has less left than the limit of the person. */
   const lowPlan = () => {
     const engine = settings().summary.engine;
@@ -273,7 +272,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
         // A plan says its model, its effort and how much of it is left: what the person pays with.
         const effort = settings().summary.effort;
         const word = effort ? fill(t("meetingsEffortWord"), { effort: t(effort === "low" ? "meetingsEffortLow" : effort === "medium" ? "meetingsEffortMedium" : "meetingsEffortHigh").toLowerCase() }) : "";
-        return [planName(engine.plan), named(engine.model ?? host.state()?.suggested.summary[engine.plan]), word, usageText(host.state()?.plans[engine.plan].usage, t, host.language())].filter(Boolean).join(" · ");
+        return [planName(engine.plan, t), named(engine.model ?? host.state()?.suggested.summary[engine.plan]), word, usageText(host.state()?.plans[engine.plan].usage, t, host.language())].filter(Boolean).join(" · ");
       }
       return [host.servers().find(server => server.id === engine.server)?.name, named(engine.model)].filter(Boolean).join(" · ");
     },
@@ -494,7 +493,7 @@ function mountPicker(host: Host) {
       if (!mine) continue;
       const on = engine.kind === "plan" && engine.plan === plan;
       options.push({
-        id: plan, group: "jobsGroupAccount", glyph: planGlyph[plan], name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0],
+        id: plan, group: "jobsGroupAccount", glyph: planGlyph[plan], name: planName(plan, t),
         note: mine.signedIn ? [t("meetingsPlanConnected"), on ? modelName((engine.model ?? state.suggested.summary[plan]) || "") : "", usageText(mine.usage, t, host.language())].filter(Boolean).join(" · ") : t("jobsPlanNote"),
         end: mine.signedIn ? t("meetingsModelChange") : t("meetingsPlanSignIn"), endIcon: mine.signedIn ? "box" : "log-in",
         tags: plan === "chatgpt" ? [{ text: t("setupTagRecommended"), tone: "good" }] : [], chosen: on && mine.signedIn,

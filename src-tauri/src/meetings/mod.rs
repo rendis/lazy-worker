@@ -354,6 +354,45 @@ impl Meetings {
     }
 }
 
+/// The profile of one run that the person chose (Regenerate, Process again): the saved Resumen profile where a field is left
+/// out. It is used for that run only and never saved. A model that differs from the saved one must be in the list that its
+/// engine gives now, with an effort that the model takes: the webview names it, so it is checked here.
+fn run_profile(
+    controller: &Controller, engine: Option<settings::Engine>, model: Option<String>, effort: Option<settings::Effort>,
+) -> Result<(Arc<summary::Summaries>, settings::Profile), &'static str> {
+    let (summaries, engines, saved) = {
+        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        (tools.meetings.summaries(), tools.meetings.engines(), tools.activity.preferences().meetings.summary)
+    };
+    let profile = saved.clone().chosen(engine, model, effort);
+    profile.engine.validate()?;
+    if profile != saved {
+        if let Some(model) = run_model(&profile.engine) {
+            let listed = engines.list_models(&profile.engine)?;
+            check_listed(&listed, model, profile.effort)?;
+        }
+    }
+    Ok((summaries, profile))
+}
+
+/// The model that a profile names, where its engine lists models (a plan or a provider server).
+fn run_model(engine: &settings::Engine) -> Option<&str> {
+    match engine {
+        settings::Engine::Local => None,
+        settings::Engine::Plan { model, .. } => model.as_deref(),
+        settings::Engine::Provider { model, .. } => Some(model),
+    }
+}
+
+/// A chosen model is one that its engine lists, and its effort one that the model takes.
+fn check_listed(listed: &[engine::effort::ModelChoice], model: &str, effort: Option<settings::Effort>) -> Result<(), &'static str> {
+    let found = listed.iter().find(|entry| entry.id == model).ok_or("badRequest")?;
+    match effort {
+        Some(effort) if !found.efforts.contains(&effort) => Err("badRequest"),
+        _ => Ok(()),
+    }
+}
+
 fn json<T: Serialize>(value: T) -> Result<Value, &'static str> {
     serde_json::to_value(value).map_err(|_| "workerUnavailable")
 }
@@ -480,21 +519,17 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         RegenerateMeetingSummary { id: meeting, engine, model, effort } => {
             id(&meeting)?;
-            let (summaries, saved) = {
-                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
-                (tools.meetings.summaries(), tools.activity.preferences().meetings.summary)
-            };
-            let profile = saved.chosen(engine, model, effort);
-            profile.engine.validate()?;
+            let (summaries, profile) = run_profile(controller, engine, model, effort)?;
             readable(controller)?;
             summaries.regenerate(&meeting, profile)?;
             Ok(Value::Null)
         }
-        ProcessMeetingAgain { id: meeting } => {
+        ProcessMeetingAgain { id: meeting, engine, model, effort, summary, classify, title } => {
             id(&meeting)?;
-            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            let (summaries, profile) = run_profile(controller, engine, model, effort)?;
             readable(controller)?;
-            summaries.process_again(&meeting)?;
+            let redo = summary::Redo { summary: summary.unwrap_or(true), classify: classify.unwrap_or(true), title: title.unwrap_or(true) };
+            summaries.process_again_with(&meeting, profile, redo)?;
             Ok(Value::Null)
         }
         GetMeetingOrganization => json(readable(controller)?.organization_view()?),
@@ -894,6 +929,24 @@ mod tests {
         assert_eq!(voice_device(None), Err(voice::NO_INPUT));
         assert_eq!(voice_device(Some(String::new())), Err("badRequest"));
         assert_eq!(voice_device(Some("usb".into())), Ok("usb".to_owned()));
+    }
+
+    #[test]
+    fn a_model_for_one_run_must_be_listed_with_an_effort_it_takes() {
+        use settings::{Effort, Engine, Plan};
+        let listed = vec![
+            engine::effort::ModelChoice { id: "fast".into(), name: "Fast".into(), efforts: Vec::new(), cost: None },
+            engine::effort::ModelChoice { id: "deep".into(), name: "Deep".into(), efforts: vec![Effort::Low, Effort::Medium], cost: None },
+        ];
+        assert_eq!(check_listed(&listed, "deep", Some(Effort::Medium)), Ok(()));
+        assert_eq!(check_listed(&listed, "deep", None), Ok(()));
+        assert_eq!(check_listed(&listed, "deep", Some(Effort::High)), Err("badRequest"));
+        assert_eq!(check_listed(&listed, "fast", Some(Effort::Low)), Err("badRequest"));
+        assert_eq!(check_listed(&listed, "made-up", None), Err("badRequest"));
+        assert_eq!(run_model(&Engine::Local), None);
+        assert_eq!(run_model(&Engine::Plan { plan: Plan::Copilot, model: None }), None);
+        assert_eq!(run_model(&Engine::Plan { plan: Plan::Copilot, model: Some("deep".into()) }), Some("deep"));
+        assert_eq!(run_model(&Engine::Provider { server: "s".into(), model: "m".into() }), Some("m"));
     }
 
     #[test]

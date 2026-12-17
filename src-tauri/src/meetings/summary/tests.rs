@@ -620,6 +620,100 @@ fn the_owner_of_a_task_stays_when_they_speak_a_cited_line_even_if_no_line_says_t
 }
 
 #[test]
+fn a_task_asked_of_a_person_by_first_name_is_theirs_and_people_outside_the_meeting_own_one_only_when_named() {
+    let lines = [
+        segment(1, "v1", "Marco, tú tienes el instalador de pruebas, ¿me lo compartes?"),
+        segment(2, "v2", "sí, te lo paso"),
+        segment(3, "v2", "quedaron en que Sara y Lucía me mandan un correo con los cambios"),
+        segment(4, "v1", "insístele al proveedor"),
+    ];
+    let voices = Voices { names: [("v1".to_owned(), "Jorge Luis Matta".to_owned()), ("v2".to_owned(), "Marco Antonio Ruiz".to_owned())].into(), ..Voices::default() };
+    let roster = Roster::of(&voices, None, &lines);
+    let known = lines.iter().map(|line| line.id).collect();
+    let output = r#"{"overview": "x", "topics": [], "tasks":[
+        {"text":"Compartir el instalador", "owner":"Marco Antonio Ruiz", "due":null, "sources":[1]},
+        {"text":"Compartir el instalador", "owner":"Marco", "due":null, "sources":[1]},
+        {"text":"Mandar el correo", "owner":"Sara y Lucía", "due":null, "sources":[3]},
+        {"text":"Mandar el correo", "owner":"Sara y Pedro", "due":null, "sources":[3]},
+        {"text":"Insistir al proveedor", "owner":"Jorge", "due":null, "sources":[1]},
+        {"text":"Insistir al proveedor", "owner":"Marco", "due":null, "sources":[4]}
+    ]}"#;
+    let mut summary = prompt::parse(output, &known, false, 0).unwrap();
+    summary.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    let owners: Vec<_> = summary.tasks.iter().map(|task| (task.owner.as_deref(), task.owner_voice.as_deref())).collect();
+    assert_eq!(owners, [
+        (Some("Marco Antonio Ruiz"), Some("v2")),
+        (Some("Marco Antonio Ruiz"), Some("v2")),
+        (Some("Sara y Lucía"), None),
+        (None, None),
+        (Some("Jorge Luis Matta"), Some("v1")),
+        (None, None),
+    ], "named by the first name in the line that asks; each outside name in a cited line; a speaker of a cited line; Marco is neither in line 4");
+}
+
+#[test]
+fn a_point_keeps_its_author_the_replies_spoken_by_others_and_an_outcome_with_an_owner_only_when_said() {
+    let lines = [
+        segment(1, "you", "estoy bloqueado, el servicio no responde"),
+        segment(2, "v1", "te recomiendo reiniciar el proxy"),
+        segment(3, "v2", "yo te ayudo después del daily"),
+        segment(4, "you", "vale, lo reinicio yo hoy"),
+        segment(5, "v1", "la red de la tienda se cae a cada rato"),
+        segment(6, "v2", "eso hay que verlo con el proveedor"),
+    ];
+    let voices = Voices { names: [("v1".to_owned(), "Gonzalo Garrido".to_owned()), ("v2".to_owned(), "Jorge Luis Matta".to_owned())].into(), ..Voices::default() };
+    let roster = Roster::of(&voices, Some("Reynaldo"), &lines);
+    let known = lines.iter().map(|line| line.id).collect();
+    let output = r#"{"overview": "x", "tasks": [],
+      "topics": [{"title": "Servicio", "points": [
+        {"text": "El servicio no responde.", "kind": "blocker", "author": "You", "sources": [1],
+         "contributions": [
+            {"speaker": "Gonzalo", "kind": "recommends", "text": "Reiniciar el proxy.", "sources": [2]},
+            {"speaker": "Jorge", "kind": "helps", "text": "Ayuda después del daily.", "sources": [3]},
+            {"speaker": "Jorge", "kind": "informs", "text": "Algo que dijo Gonzalo.", "sources": [2]},
+            {"speaker": "You", "kind": "informs", "text": "El autor no se responde.", "sources": [4]},
+            {"speaker": "Gonzalo", "kind": "dances", "text": "x", "sources": [2]}],
+         "outcome": {"kind": "agreed", "text": "Reiniciar el proxy hoy.", "owner": "You", "sources": [4]}},
+        {"text": "Algo.", "kind": "point", "author": "Jorge", "sources": [1], "contributions": [],
+         "outcome": {"kind": "open", "text": "Quién lo ve.", "owner": "Pedro", "sources": [1]}}]}],
+      "people": [{"speaker": "You", "items": [{"kind": "blocker", "text": "Está bloqueado con el servicio.", "sources": [1],
+         "contributions": [{"speaker": "Gonzalo", "kind": "recommends", "text": "Reiniciar el proxy.", "sources": [2]}],
+         "outcome": {"kind": "agreed", "text": "Reiniciar el proxy hoy.", "owner": null, "sources": [4]}}]}],
+      "team": [{"text": "La red de la tienda se cae.", "kind": "blocker", "author": "Gonzalo", "sources": [5],
+         "contributions": [{"speaker": "Jorge", "kind": "proposes", "text": "Verlo con el proveedor.", "sources": [6]}], "outcome": null}]}"#;
+    let mut summary = prompt::parse(output, &known, false, 0).unwrap();
+    summary.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    let first = &summary.topics[0].points[0];
+    assert_eq!(first.author.as_deref(), Some("@{you}"));
+    let replies: Vec<_> = first.contributions.iter().map(|reply| (reply.speaker.as_str(), reply.kind)).collect();
+    assert_eq!(replies, [("@{v1}", prompt::Contributes::Recommends), ("@{v2}", prompt::Contributes::Helps)], "each spoken by its person, never the author, a known kind");
+    let outcome = first.outcome.as_ref().unwrap();
+    assert_eq!((outcome.kind, outcome.owner.as_deref()), (prompt::Settled::Agreed, Some("@{you}")), "the owner speaks the line of the outcome");
+    let second = &summary.topics[0].points[1];
+    assert_eq!(second.author, None, "Jorge speaks no line it cites");
+    assert_eq!(second.outcome.as_ref().map(|outcome| outcome.owner.clone()), Some(None), "no line names Pedro");
+    assert_eq!(summary.by_person[0].items[0].contributions.len(), 1);
+    assert_eq!(summary.team.len(), 1);
+    assert_eq!((summary.team[0].author.as_deref(), summary.team[0].contributions[0].speaker.as_str()), (None, "@{v2}"), "a team item has no author");
+    // The last stable release reads agreements and open questions from the outcomes, each once.
+    assert_eq!(summary.decisions.iter().map(|item| item.text.as_str()).collect::<Vec<_>>(), ["Reiniciar el proxy hoy."]);
+    assert_eq!(summary.questions.iter().map(|item| item.text.as_str()).collect::<Vec<_>>(), ["Quién lo ve."]);
+    // The engine reads labels back; the record adds keys that an older reader skips; settling twice changes nothing.
+    let sent = summary.as_model_json(&roster);
+    assert!(sent.contains(r#""speaker":"Gonzalo Garrido""#) && sent.contains(r#""team""#) && !sent.contains("@{"), "{sent}");
+    let stored = summary.to_value();
+    assert_eq!(stored["topics"][0]["points"][0]["contributions"][1]["kind"], "helps");
+    assert_eq!(stored["topics"][0]["points"][0]["outcome"]["kind"], "agreed");
+    assert!(stored["topics"][0]["points"][1].get("author").is_none() && stored["team"][0].get("author").is_none());
+    let mut again = summary.clone();
+    again.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    assert_eq!(again, summary);
+    let mut settled = stored.clone();
+    roster.settle_names(&mut settled);
+    assert_eq!(settled["topics"][0]["points"][0]["contributions"][0]["speaker"], "Gonzalo Garrido");
+}
+
+#[test]
 fn an_answer_of_version_two_is_read_with_its_topics_kinds_and_checked_sources() {
     let known: HashSet<u64> = [1, 2, 3].into();
     let output = r#"```json

@@ -19,13 +19,15 @@
  */
 import { Editor, Extension, mergeAttributes, Node, type JSONContent } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { Decoration, DecorationSet, type ViewMutationRecord } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView, type ViewMutationRecord } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import { drawIcons, h } from "../ui/dom";
-import type { LiveItem, LivePoint, LiveReport, LiveSummary, PointKind } from "../bridge/meeting-types";
+import { spotlight } from "../ui/motion";
+import type { ContributionKind, LiveItem, LivePoint, LiveReport, LiveSummary, PointKind } from "../bridge/meeting-types";
 import { splitSpeakers, tokenOf } from "./speaker-tokens";
 import { BOX_ROWS, heading, PERSON_ROWS, SECTIONS, type Layout, type RowKind, type Titles } from "./summary-doc";
 import { isVersionTwo } from "./summary-version";
+import { foldButton, summaryFolds, toggleFold, type FoldWords } from "./summary-folds";
 
 export { assemble, disassemble, SECTIONS, type Layout, type RowKind, type Section, type Titles } from "./summary-doc";
 
@@ -61,6 +63,18 @@ export type EditorHooks = {
   tasks?(): number;
   /** The mark before the line of a person who was missing. */
   absent?(): HTMLElement;
+  /** The words of the chevrons that fold the parts of the summary. Without them nothing folds. */
+  folds?: FoldWords;
+  /** The avatar of a person who replied to a point, at the start of their line. */
+  avatar?(voice: string): HTMLElement;
+  /** How a person replied ("recomienda:"), after their name. */
+  verb?(kind: ContributionKind): HTMLElement;
+  /** The mark before what came of a point: "→ Quedó:" when agreed, "Por definir" when open. */
+  outcome?(kind: "agreed" | "open"): HTMLElement;
+  /** Who does what was agreed (a chip), or the control that makes it a task when nobody does yet. */
+  owner?(owner: string | null, text: string, sources: number[]): HTMLElement | null;
+  /** A line under a point of a daily whose agreement is listed in Acuerdos: its words, and a press that goes there. */
+  agreed?(text: string, go: () => void): HTMLElement;
 };
 
 /** The marker after a sentence of the summary. Its ids are lines of the transcript. It draws a small circle with their number. */
@@ -140,9 +154,19 @@ const redesign = Extension.create({
     const attribute = <T>(fallback: T) => ({ default: fallback, rendered: false, keepOnSplit: false });
     return [
       { types: ["heading"], attributes: { startMs: attribute<number | null>(null), endMs: attribute<number | null>(null), section: attribute<string | null>(null), people: attribute<string[] | null>(null) } },
-      { types: ["listItem"], attributes: { kind: attribute<PointKind>("point"), people: attribute<string[] | null>(null) } },
+      // `anchor` names an agreement of the box of a daily that a line under its point (`ref`) goes to.
+      { types: ["listItem"], attributes: { kind: attribute<PointKind>("point"), people: attribute<string[] | null>(null), anchor: attribute<string | null>(null) } },
+      // The replies to a point, a list inside its item.
+      { types: ["bulletList"], attributes: { replies: { default: false, keepOnSplit: false, rendered: false } } },
       // The part shows in the page (`data-note`), so the line of a missing person reads quieter.
-      { types: ["paragraph"], attributes: { note: { default: null, keepOnSplit: false, parseHTML: (element: HTMLElement) => element.getAttribute("data-note"), renderHTML: (attributes: Record<string, unknown>) => (attributes.note ? { "data-note": String(attributes.note) } : {}) } } },
+      // A reply says how (`contrib`), and what came of a point says whether it was agreed (`outcome`), who does it (`owner`) or
+      // which agreement of the box it is (`ref`).
+      { types: ["paragraph"], attributes: {
+        note: { default: null, keepOnSplit: false, parseHTML: (element: HTMLElement) => element.getAttribute("data-note"), renderHTML: (attributes: Record<string, unknown>) => (attributes.note ? { "data-note": String(attributes.note) } : {}) },
+        contrib: { default: null, keepOnSplit: false, parseHTML: (element: HTMLElement) => element.getAttribute("data-contrib"), renderHTML: (attributes: Record<string, unknown>) => (attributes.contrib ? { "data-contrib": String(attributes.contrib) } : {}) },
+        outcome: { default: null, keepOnSplit: false, parseHTML: (element: HTMLElement) => element.getAttribute("data-outcome"), renderHTML: (attributes: Record<string, unknown>) => (attributes.outcome ? { "data-outcome": String(attributes.outcome) } : {}) },
+        owner: attribute<string | null>(null), ref: attribute<string | null>(null),
+      } },
     ];
   },
 });
@@ -150,14 +174,51 @@ const redesign = Extension.create({
 /** A node view leaves to the editor only what changes inside its content; its label and name belong to the page. */
 const ownChange = (content: HTMLElement) => (mutation: ViewMutationRecord): boolean => mutation.type !== "selection" && !content.contains(mutation.target);
 
-/** The box of a daily: its rows of agreements, blockers and open questions. */
-const boxNode = Node.create({
+/**
+ * The head of a part that folds itself (the box, a person): `head` with the chevron before it, and the rows in a body that
+ * the editor owns. The chevron reads the fold from the decorations (`summary-folds.ts`) each time they change.
+ */
+function foldingView(hooks: EditorHooks, view: EditorView, key: () => string, label: () => string, head: HTMLElement, dom: HTMLElement, body: HTMLElement, folded: boolean) {
+  const chevron = () => (hooks.folds ? foldButton(hooks.folds, label(), folded, () => toggleFold(view, key())) : null);
+  const slot = h("span", { class: "summary-fold-slot", contenteditable: "false" }, chevron() ?? "");
+  head.prepend(slot);
+  body.classList.add("summary-fold-body");
+  dom.append(head, body);
+  return (decorations: readonly Decoration[]): void => {
+    const now = decorations.some(decoration => (decoration.spec as { folded?: boolean }).folded === true);
+    if (now === folded) return;
+    folded = now;
+    slot.replaceChildren(chevron() ?? "");
+  };
+}
+
+const foldedBy = (decorations: readonly Decoration[]) => decorations.some(decoration => (decoration.spec as { folded?: boolean }).folded === true);
+
+/** The box of a daily: its rows of agreements, blockers and open questions, under a head that folds them. */
+const boxNode = (hooks: EditorHooks) => Node.create({
   name: "summaryBox",
   group: "block",
   content: "summaryRow+",
   defining: true,
-  parseHTML: () => [{ tag: "div[data-summary-box]" }],
-  renderHTML: ({ HTMLAttributes }) => ["div", mergeAttributes({ "data-summary-box": "", class: "summary-box" }, HTMLAttributes), 0],
+  parseHTML: () => [{ tag: "div[data-summary-box]", contentElement: ".summary-box-rows" }],
+  renderHTML: ({ HTMLAttributes }) => ["div", mergeAttributes({ "data-summary-box": "", class: "summary-box" }, HTMLAttributes), ["div", { class: "summary-box-rows" }, 0]],
+  addNodeView() {
+    return ({ view, decorations }) => {
+      const dom = h("div", { class: "summary-box", "data-summary-box": "" });
+      const rows = h("div", { class: "summary-box-rows" });
+      const words = hooks.folds?.box ?? "";
+      const head = h("div", { class: "summary-box-head", contenteditable: "false" }, h("span", { class: "summary-box-title" }, words));
+      const sync = foldingView(hooks, view, () => "box", () => words, head, dom, rows, foldedBy(decorations));
+      return {
+        dom, contentDOM: rows, ignoreMutation: ownChange(rows),
+        update: (next, nextDecorations) => {
+          if (next.type.name !== "summaryBox") return false;
+          sync(nextDecorations);
+          return true;
+        },
+      };
+    };
+  },
 });
 
 /** A row of a daily: its label at the left and its list. The label is the program's, never text that the person edits. */
@@ -189,10 +250,21 @@ const personNode = (hooks: EditorHooks) => Node.create({
   parseHTML: () => [{ tag: "div[data-person]", contentElement: ".summary-person-rows" }],
   renderHTML: ({ HTMLAttributes }) => ["div", mergeAttributes({ class: "summary-person" }, HTMLAttributes), ["div", { class: "summary-person-rows" }, 0]],
   addNodeView() {
-    return ({ node }) => {
+    return ({ node, view, decorations }) => {
+      const person = String(node.attrs.person);
       const rows = h("div", { class: "summary-person-rows" });
-      const name = hooks.person?.(node.attrs.person as string) ?? h("span", {}, String(node.attrs.person));
-      return { dom: h("div", { class: "summary-person" }, h("div", { class: "summary-person-name", contenteditable: "false" }, name), rows), contentDOM: rows, ignoreMutation: ownChange(rows) };
+      const name = hooks.person?.(person) ?? h("span", {}, person);
+      const head = h("div", { class: "summary-person-name", contenteditable: "false" }, name);
+      const dom = h("div", { class: "summary-person" });
+      const sync = foldingView(hooks, view, () => `person:${person}`, () => name.textContent?.trim() || person, head, dom, rows, foldedBy(decorations));
+      return {
+        dom, contentDOM: rows, ignoreMutation: ownChange(rows),
+        update: (next, nextDecorations) => {
+          if (next.type.name !== "personBlock" || String(next.attrs.person) !== person) return false;
+          sync(nextDecorations);
+          return true;
+        },
+      };
     };
   },
 });
@@ -227,6 +299,60 @@ const marks = (hooks: EditorHooks) => Extension.create({
               && state.doc.resolve(pos).depth >= 2 && state.doc.resolve(pos).node(-1).type.name === "summaryRow" && node.firstChild) {
               const people = node.attrs.people as string[];
               widgets.push(Decoration.widget(pos + 1 + node.firstChild.nodeSize, () => hooks.shared!(people), { key: `shared:${people.join(",")}`, side: 1, ignoreSelection: true }));
+            }
+            // A reply: the avatar before the name, and how the person replied after it.
+            if (node.type.name === "paragraph" && node.attrs.contrib && node.firstChild?.type.name === "mention") {
+              const voice = String(node.firstChild.attrs.voice);
+              const kind = node.attrs.contrib as ContributionKind;
+              if (hooks.avatar) widgets.push(Decoration.widget(pos + 1, () => hooks.avatar!(voice), { key: `avatar:${voice}`, side: -1, ignoreSelection: true }));
+              if (hooks.verb) widgets.push(Decoration.widget(pos + 1 + node.firstChild.nodeSize, () => hooks.verb!(kind), { key: `verb:${kind}`, side: 1, ignoreSelection: true }));
+            }
+            // What came of a point: its mark before, and who does it after.
+            if (node.type.name === "paragraph" && node.attrs.note === "outcome") {
+              const kind = node.attrs.outcome === "open" ? "open" : "agreed";
+              if (hooks.outcome && node.attrs.outcome !== "listed") widgets.push(Decoration.widget(pos + 1, () => {
+                const mark = hooks.outcome!(kind);
+                queueMicrotask(drawIcons);
+                return mark;
+              }, { key: `outcome:${kind}`, side: -1, ignoreSelection: true }));
+              const owner = (node.attrs.owner as string | null) ?? null;
+              const sources: number[] = [];
+              node.descendants(inner => {
+                if (inner.type.name === "source") sources.push(...(inner.attrs.ids as number[]));
+              });
+              if (hooks.owner && kind === "agreed") {
+                const text = node.textContent;
+                widgets.push(Decoration.widget(pos + node.nodeSize - 1, () => {
+                  const control = hooks.owner!(owner, text, sources) ?? h("span", { hidden: true });
+                  queueMicrotask(drawIcons);
+                  return control;
+                }, { key: `owner:${owner ?? ""}:${text}`, side: 2, ignoreSelection: true, stopEvent: () => true }));
+              }
+            }
+            // A line that stands for an agreement of the box: the words of the agreement, never typed twice.
+            if (node.type.name === "paragraph" && node.attrs.note === "outcome-ref" && node.attrs.ref && hooks.agreed) {
+              const ref = String(node.attrs.ref);
+              let text = "";
+              let at = -1;
+              state.doc.descendants((inner, innerPos) => {
+                if (at >= 0) return false;
+                if (inner.type.name === "listItem" && inner.attrs.anchor === ref) {
+                  text = inner.firstChild?.textContent ?? "";
+                  at = innerPos;
+                  return false;
+                }
+                return true;
+              });
+              widgets.push(Decoration.node(pos, pos + node.nodeSize, { contenteditable: "false" }));
+              widgets.push(Decoration.widget(pos + 1, view => {
+                const line = hooks.agreed!(text, () => {
+                  const target = at >= 0 ? (view.nodeDOM(at) as HTMLElement | null) : null;
+                  target?.scrollIntoView({ block: "center", behavior: "smooth" });
+                  if (target) spotlight(target);
+                });
+                queueMicrotask(drawIcons);
+                return line;
+              }, { key: `agreed:${ref}:${text}`, side: -1, ignoreSelection: true, stopEvent: () => true }));
             }
             if (node.type.name === "paragraph" && node.attrs.note === "absent" && hooks.absent) {
               widgets.push(Decoration.widget(pos + 1, () => {
@@ -282,7 +408,8 @@ export function summaryEditor(host: HTMLElement, blocks: JSONContent[], editable
         heading: { levels: [2, 3] }, blockquote: false, codeBlock: false, code: false, horizontalRule: false, orderedList: false, strike: false, underline: false,
         link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow", target: null } },
       }),
-      redesign, sourceNode(hooks), mentionNode(hooks), boxNode, rowNode(hooks), personNode(hooks), marks(hooks),
+      redesign, sourceNode(hooks), mentionNode(hooks), boxNode(hooks), rowNode(hooks), personNode(hooks), marks(hooks),
+      ...(hooks.folds ? [summaryFolds(hooks.folds)] : []),
     ],
     content: { type: "doc", content: blocks.length > 0 ? blocks : [{ type: "paragraph" }] },
     editorProps: { attributes: { class: "doc-prose", "aria-label": label, role: "textbox", "aria-multiline": "true", spellcheck: "true" } },
@@ -313,12 +440,55 @@ export function inlineOf(text: string, mentions: Mentions): JSONContent[] {
 const sourceOf = (item: { sources: number[]; unsourced: boolean }): JSONContent[] =>
   item.sources.length > 0 || item.unsourced ? [{ type: "source", attrs: { ids: item.sources, unsourced: item.sources.length === 0 } }] : [];
 
-/** One sentence of the model's summary as a list item: its text, then the circle of its sources. */
-function listItem(item: LiveItem | LivePoint | LiveReport, mentions: Mentions, inRow = false): JSONContent {
+/**
+ * Where the agreements of a daily go: an agreed outcome is listed once, in Acuerdos, and the point it came from keeps a
+ * line that goes there (`anchor` / `ref`). Without it (a summary by topic) the outcome is a line under its point.
+ */
+type Agreements = { next: number; items: JSONContent[]; texts: Set<string> };
+
+/** A sentence as it compares with another: the same words, whatever the case, spacing or final stop. */
+const sameText = (text: string): string => text.trim().replace(/\s+/g, " ").replace(/[.;:]+$/, "").toLowerCase();
+
+/** The replies to a point, and what came of it, as the blocks under its sentence. */
+function repliesOf(item: LivePoint | LiveReport, mentions: Mentions, agreements?: Agreements, by?: string | null): JSONContent[] {
+  const blocks: JSONContent[] = [];
+  const replies = (item.contributions ?? []).filter(reply => reply.text.trim());
+  if (replies.length > 0) {
+    blocks.push({
+      type: "bulletList", attrs: { replies: true },
+      content: replies.map(reply => ({
+        type: "listItem", attrs: { kind: "point" },
+        content: [{ type: "paragraph", attrs: { contrib: reply.kind }, content: [...inlineOf(reply.speaker, mentions), { type: "text", text: " " }, ...inlineOf(reply.text, mentions), ...sourceOf({ sources: reply.sources, unsourced: reply.sources.length === 0 })] }],
+      })),
+    });
+  }
+  const outcome = item.outcome;
+  if (!outcome?.text.trim()) return blocks;
+  const sources = sourceOf({ sources: outcome.sources, unsourced: outcome.sources.length === 0 });
+  if (outcome.kind === "agreed" && agreements) {
+    const ref = `a${agreements.next++}`;
+    agreements.texts.add(sameText(outcome.text));
+    // Everyone who brought it there, the author first.
+    const people = [...new Set([by, ...replies.map(reply => reply.speaker), outcome.owner].filter((voice): voice is string => !!voice && /^@\{/.test(voice)))];
+    agreements.items.push({
+      type: "listItem", attrs: { kind: "point", anchor: ref, ...(people.length > 1 ? { people } : {}) },
+      // In Acuerdos it is an agreement like the others: no "Quedó:" before it, its owner (or Asignar) after it.
+      content: [{ type: "paragraph", attrs: { note: "outcome", outcome: "listed", owner: outcome.owner ?? null }, content: [...inlineOf(outcome.text, mentions), ...sources] }],
+    });
+    blocks.push({ type: "paragraph", attrs: { note: "outcome-ref", ref } });
+    return blocks;
+  }
+  blocks.push({ type: "paragraph", attrs: { note: "outcome", outcome: outcome.kind, owner: outcome.owner ?? null }, content: [...inlineOf(outcome.text, mentions), ...sources] });
+  return blocks;
+}
+
+/** One sentence of the model's summary as a list item: its text, then the circle of its sources, then its replies. */
+function listItem(item: LiveItem | LivePoint | LiveReport, mentions: Mentions, inRow = false, agreements?: Agreements, by?: string | null): JSONContent {
   // A row of a daily says what its points are, so they carry no mark of their own.
   const kind = "kind" in item && !inRow ? item.kind : "point";
   const people = "people" in item && item.people && item.people.length > 1 ? { people: item.people } : {};
-  return { type: "listItem", attrs: { kind, ...people }, content: [{ type: "paragraph", content: [...inlineOf(item.text, mentions), ...sourceOf(item)] }] };
+  const more = "contributions" in item || "outcome" in item ? repliesOf(item as LivePoint | LiveReport, mentions, agreements, by ?? ("author" in item ? item.author : null)) : [];
+  return { type: "listItem", attrs: { kind, ...people }, content: [{ type: "paragraph", content: [...inlineOf(item.text, mentions), ...sourceOf(item)] }, ...more] };
 }
 
 const list = (items: JSONContent[]): JSONContent => ({ type: "bulletList", content: items });
@@ -344,16 +514,23 @@ export function fromSummary(summary: LiveSummary | null, titles: Titles, names: 
     const people = (summary!.byPerson ?? []).filter(person => person.items.length > 0);
     if (daily && people.length > 0) {
       const points = (summary!.topics ?? []).flatMap(topic => topic.points);
-      const box: Record<(typeof BOX_ROWS)[number], PointKind> = { decisions: "decision", blockers: "blocker", questions: "question" };
-      const rows = BOX_ROWS.map(kind => [kind, points.filter(point => point.kind === box[kind])] as const).filter(([, of]) => of.length > 0)
-        .map(([kind, of]) => row(kind, of.map(point => listItem(point, mentions, true))));
-      if (rows.length > 0) blocks.push({ type: "summaryBox", content: rows });
-      blocks.push(heading(2, titles.byPerson ?? ""));
+      const agreements: Agreements = { next: 1, items: [], texts: new Set() };
+      // The people first, so their agreements join Acuerdos in the order of the meeting; the box goes before them.
+      const persons: JSONContent[] = [];
       for (const person of people) {
         const own = PERSON_ROWS.map(kind => [kind, person.items.filter(item => item.kind === kind)] as const).filter(([, of]) => of.length > 0)
-          .map(([kind, of]) => row(kind, of.map(item => listItem(item, mentions, true))));
-        blocks.push({ type: "personBlock", attrs: { person: person.person }, content: own });
+          .map(([kind, of]) => row(kind, of.map(item => listItem(item, mentions, true, agreements, person.person))));
+        persons.push({ type: "personBlock", attrs: { person: person.person }, content: own });
       }
+      const team = (summary!.team ?? []).map(point => listItem(point, mentions, true, agreements, null));
+      const box: Record<Exclude<(typeof BOX_ROWS)[number], "team">, PointKind> = { decisions: "decision", blockers: "blocker", questions: "question" };
+      const rows = BOX_ROWS.map(kind => [kind, kind === "team" ? team : [
+        // An agreement that also came as a point of its own is listed once: as what came of its point, with its people.
+        ...points.filter(point => point.kind === box[kind] && !(kind === "decisions" && agreements.texts.has(sameText(point.text)))).map(point => listItem(point, mentions, true, agreements)),
+        ...(kind === "decisions" ? agreements.items : []),
+      ]] as const).filter(([, of]) => of.length > 0).map(([kind, of]) => row(kind, [...of]));
+      if (rows.length > 0) blocks.push({ type: "summaryBox", content: rows });
+      blocks.push(heading(2, titles.byPerson ?? ""), ...persons);
       blocks.push(...absent);
       return { layout: 2, blocks };
     }
