@@ -1,6 +1,6 @@
 [package]
 name = "lazy-worker"
-version = "1.0.0-beta.48"
+version = "1.0.0-beta.49"
 edition = "2021"
 description = "Private, local-first macOS workspace for peer-to-peer Mac control, AI routing, power tools, and local meeting notes"
 license = "MIT"
