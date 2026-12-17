@@ -25,6 +25,7 @@ mod reveal;
 mod run_for;
 mod keychain_gate;
 mod spawn;
+mod update_note;
 #[cfg(test)]
 mod test_support;
 

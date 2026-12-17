@@ -4,7 +4,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -26,6 +26,17 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 // A failed check, such as one made while offline, is repeated sooner.
 const RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
+/// How long nobody must have used this device before it restarts by itself to update.
+const IDLE_NEEDED: Duration = Duration::from_secs(5 * 60);
+/// After waiting this long only because someone uses this device, it updates anyway, with a notice. Our rule: a day.
+const USE_CAP: Duration = Duration::from_secs(24 * 60 * 60);
+/// The notice before an automatic restart: the devices that control this one show it in their banner.
+const NOTICE: Duration = Duration::from_secs(60);
+/// How often the automatic update looks again at what it waits for.
+const AUTO_TURN: Duration = Duration::from_secs(15);
+/// A device that moved a chunk of a file here this recently has a transfer running.
+const CHUNK_RECENT: u64 = 30;
+
 #[derive(Default)]
 struct Updates {
     available: Option<Update>,
@@ -34,6 +45,8 @@ struct Updates {
     installing: bool,
     /// Seconds since the Unix epoch of the last check that got an answer.
     checked: Option<u64>,
+    /// When the automatic update restarts the app: set at the start of its one-minute notice.
+    restart_at: Option<Instant>,
 }
 
 /// How far an update is, sent to the panel as `update-progress` while it installs: the bytes so far and in all while it
@@ -55,6 +68,7 @@ pub struct UpdateStatus {
 
 pub fn start(app: &AppHandle) {
     app.manage(Mutex::new(Updates::default()));
+    app.manage(crate::update_note::UpdateNote::default());
     let configured = app.config().plugins.0.get("updater").is_some_and(|config| {
         config["endpoints"]
             .as_array()
@@ -67,14 +81,177 @@ pub fn start(app: &AppHandle) {
         return;
     }
 
-    let app = app.clone();
+    let checks = app.clone();
     thread::spawn(move || loop {
-        let checked = async_runtime::block_on(check(&app)).is_ok();
+        let checked = async_runtime::block_on(check(&checks)).is_ok();
         if !checked {
             eprintln!("Could not check for an update");
         }
         thread::sleep(if checked { CHECK_INTERVAL } else { RETRY_INTERVAL });
     });
+    let app = app.clone();
+    thread::spawn(move || {
+        let mut auto = Auto { last: Instant::now(), waited_for_use: Duration::ZERO, retry_at: None };
+        loop {
+            thread::sleep(AUTO_TURN);
+            auto_turn(&app, &mut auto, Instant::now());
+        }
+    });
+}
+
+/// What can keep an automatic update waiting. Each one ends by itself, and the update goes on once all have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Blockers {
+    /// A meeting records, or its end-of-meeting pass still holds its audio. Never interrupted, however long it takes.
+    pub meeting: bool,
+    /// A file moves between this device and another one, either way.
+    pub transfer: bool,
+    /// A shell is open on this device, or from this device on another one.
+    pub shell: bool,
+}
+
+/// What the automatic update does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// A blocker holds it. Waiting for it never counts toward the cap.
+    WaitBusy,
+    /// Someone uses this device.
+    WaitInUse,
+    /// Give the one-minute notice, then restart. `forced` when it waited a day only for the person here.
+    Restart { forced: bool },
+}
+
+/// The rule of the automatic update, apart from the clock and the system: a blocker always waits; then the device must
+/// have been idle `IDLE_NEEDED`; after `USE_CAP` of waiting only for the person here, it updates anyway.
+pub fn decide(blockers: Blockers, idle: Duration, waited_for_use: Duration) -> Step {
+    if blockers.meeting || blockers.transfer || blockers.shell {
+        Step::WaitBusy
+    } else if idle >= IDLE_NEEDED {
+        Step::Restart { forced: false }
+    } else if waited_for_use >= USE_CAP {
+        Step::Restart { forced: true }
+    } else {
+        Step::WaitInUse
+    }
+}
+
+/// The memory of the automatic update between its turns.
+struct Auto {
+    last: Instant,
+    /// The time it waited only because someone used this device, for the cap. It starts again with each update.
+    waited_for_use: Duration,
+    /// After a failed install, the automatic update waits until then: the next hour, as the next check.
+    retry_at: Option<Instant>,
+}
+
+/// What keeps an automatic update waiting now, from the tools that know it.
+pub fn blockers(app: &AppHandle) -> Blockers {
+    let meeting = app
+        .try_state::<crate::Controller>()
+        .and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.in_progress()))
+        .unwrap_or(false);
+    let (shell, uploads) = app
+        .try_state::<crate::remote::service::Service>()
+        .map_or((false, false), |service| service.busy());
+    let transfer = uploads
+        || app.try_state::<crate::remote::transfers::Transfers>().is_some_and(|transfers| transfers.busy())
+        || crate::remote::server::chunk_within(crate::remote::now(), CHUNK_RECENT);
+    Blockers { meeting, transfer, shell }
+}
+
+/// How long nobody used this device. A locked screen means nobody is at it.
+fn idle(app: &AppHandle) -> Duration {
+    let activity = app.state::<crate::platform::System>().session_activity.clone();
+    if activity.screen_locked() {
+        Duration::MAX
+    } else {
+        Duration::from_secs(activity.idle_seconds())
+    }
+}
+
+fn auto_enabled(app: &AppHandle) -> bool {
+    app.try_state::<crate::Controller>()
+        .and_then(|controller| controller.lock().ok().map(|tools| tools.activity.preferences().auto_update))
+        .unwrap_or(false)
+}
+
+/// Sets or drops the notice of a restart, and tells the panel when it changed.
+fn set_notice(app: &AppHandle, at: Option<Instant>) {
+    let changed = app.state::<Mutex<Updates>>().lock().is_ok_and(|mut state| {
+        let changed = state.restart_at.is_some() != at.is_some();
+        state.restart_at = at;
+        changed
+    });
+    if let Some(note) = app.try_state::<crate::update_note::UpdateNote>() {
+        note.set_restart(at);
+    }
+    if changed {
+        let _ = app.emit_to("main", "available-update-changed", ());
+    }
+}
+
+/// One turn of the automatic update: with the setting on and an update found, it waits for what `decide` says, gives
+/// a one-minute notice, looks once more, and restarts the app (never the device) through `restart_to_update`. A failed
+/// install keeps the bell entry and tries again an hour later.
+fn auto_turn(app: &AppHandle, auto: &mut Auto, now: Instant) {
+    let elapsed = now.saturating_duration_since(auto.last);
+    auto.last = now;
+    let (found, installing, notice) = app
+        .state::<Mutex<Updates>>()
+        .lock()
+        .map_or((false, true, None), |state| (state.available.is_some(), state.installing, state.restart_at));
+    if !found {
+        auto.waited_for_use = Duration::ZERO;
+        auto.retry_at = None;
+    }
+    if !found || installing || !auto_enabled(app) || auto.retry_at.is_some_and(|at| now < at) {
+        set_notice(app, None);
+        return;
+    }
+    match decide(blockers(app), idle(app), auto.waited_for_use) {
+        Step::WaitBusy => set_notice(app, None),
+        Step::WaitInUse => {
+            auto.waited_for_use += elapsed;
+            set_notice(app, None);
+        }
+        Step::Restart { forced } => match notice {
+            None => {
+                set_notice(app, Some(now + NOTICE));
+                // The person here is using the device, so the app says first that it restarts in a minute.
+                if forced {
+                    crate::inbox::record(
+                        app,
+                        crate::inbox::NewEntry {
+                            kind: crate::inbox::Kind::Info,
+                            key: "notifyAutoUpdate".into(),
+                            params: Default::default(),
+                            route: Some("settings".into()),
+                            live: false,
+                        },
+                        crate::inbox::Alert::Yes,
+                        crate::inbox::Repeat::Allow,
+                    );
+                }
+            }
+            Some(at) if now >= at => {
+                set_notice(app, None);
+                if async_runtime::block_on(restart_to_update(app.clone())).is_err() {
+                    eprintln!("Could not install the update by itself");
+                    auto.retry_at = Some(now + CHECK_INTERVAL);
+                }
+            }
+            Some(_) => {}
+        },
+    }
+}
+
+/// `restart_to_update` for a request. Another device never cuts a meeting short here: the device updates itself once
+/// the meeting is done.
+pub async fn restart_for(app: AppHandle, remote: bool) -> Result<(), &'static str> {
+    if remote && blockers(&app).meeting {
+        return Err("updateWaitsForMeeting");
+    }
+    restart_to_update(app).await
 }
 
 /// The channel that the person at this device chose.
@@ -146,6 +323,9 @@ async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     // The bell holds one entry for the newest version, and none once no update waits.
     if changed {
         crate::inbox::set_update(app, found.as_deref());
+        if let Some(note) = app.try_state::<crate::update_note::UpdateNote>() {
+            note.set_version(found);
+        }
     }
     Ok(())
 }
@@ -218,4 +398,38 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     crate::remember_running(&app);
     app.request_restart();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINUTE: Duration = Duration::from_secs(60);
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+
+    #[test]
+    fn an_idle_device_with_nothing_running_restarts_after_its_notice() {
+        assert_eq!(decide(Blockers::default(), 5 * MINUTE, Duration::ZERO), Step::Restart { forced: false });
+        assert_eq!(decide(Blockers::default(), Duration::MAX, Duration::ZERO), Step::Restart { forced: false });
+    }
+
+    #[test]
+    fn someone_at_the_device_holds_it_until_the_cap() {
+        let busy_hand = 5 * MINUTE - Duration::from_secs(1);
+        assert_eq!(decide(Blockers::default(), busy_hand, Duration::ZERO), Step::WaitInUse);
+        assert_eq!(decide(Blockers::default(), Duration::ZERO, 24 * HOUR - Duration::from_secs(1)), Step::WaitInUse);
+        assert_eq!(decide(Blockers::default(), Duration::ZERO, 24 * HOUR), Step::Restart { forced: true });
+    }
+
+    #[test]
+    fn a_meeting_a_transfer_or_a_shell_always_waits_even_past_the_cap() {
+        for blockers in [
+            Blockers { meeting: true, ..Blockers::default() },
+            Blockers { transfer: true, ..Blockers::default() },
+            Blockers { shell: true, ..Blockers::default() },
+        ] {
+            assert_eq!(decide(blockers, Duration::MAX, Duration::ZERO), Step::WaitBusy);
+            assert_eq!(decide(blockers, Duration::ZERO, 30 * 24 * HOUR), Step::WaitBusy);
+        }
+    }
 }

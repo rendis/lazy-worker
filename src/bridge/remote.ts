@@ -16,6 +16,11 @@ export type Session = {
   /** The full shell that the device granted this one, or `null` while it is off. Only that device can turn it on. */
   shell: ShellState;
   version: string;
+  /**
+   * The update that waits at the device: its version, and the seconds until the device restarts by itself to install it
+   * while that notice runs. An older device does not send it.
+   */
+  update?: { version: string | null; restartIn: number | null } | null;
   protocol: number;
 };
 /** The language and theme of the person at this window. They never come from the controlled device. */
@@ -42,7 +47,7 @@ const localOnly = new Set([
   "grantFiles", "revokeFiles", "pickFiles", "pickFolder", "pickSaveFile", "queueUpload", "queueDownload", "openRemoteFile",
   "getTransfers", "stopTransfer", "clearTransfers", "listCaffeinateProcesses",
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
-  "deleteProviderKey", "testProvider", "getProviderLog", "launchWithProvider",
+  "deleteProviderKey", "testProvider", "getProviderLog", "launchWithProvider", "setAutoUpdate",
   // Recording, the vault, the settings, and every change to a meeting belong to the person at the device.
   "getMeetingsState", "getMeetingSources", "createMeetingNotes", "retryMeetingTranscription", "startMeetingRecording", "stopMeetingRecording", "pauseMeetingRecording",
   "getMeetingLive", "setMeetingWindow", "showMeetingWindow", "hideMeetingWindow", "openMeetingInApp", "openMeetingAudioSettings",

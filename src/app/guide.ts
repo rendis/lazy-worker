@@ -71,6 +71,7 @@ const can: Record<string, Can[]> = {
     { icon: "app-window", title: "guideDevicesCanApps", text: "guideDevicesCanAppsText" },
     { icon: "play", title: "guideDevicesCanActions", text: "guideDevicesCanActionsText" },
     { icon: "shield", title: "guideDevicesCanControl", text: "guideDevicesCanControlText" },
+    { icon: "refresh-cw", title: "guideDevicesCanUpdate", text: "guideDevicesCanUpdateText" },
   ],
 };
 
@@ -95,6 +96,7 @@ const steps: Record<string, GuideStep[]> = {
   devices: [
     { text: "guideDevicesAllow", view: "devices", spot: "#allow-control" },
     { text: "guideDevicesConnect", view: "devices", spot: "#add-device" },
+    { text: "guideDevicesUpdate", view: "settings", press: "#settings-tab-about", spot: "#auto-update-row" },
   ],
 };
 

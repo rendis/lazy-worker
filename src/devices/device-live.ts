@@ -63,7 +63,7 @@ export function mountDeviceLive(ctx: DevicesContext): LiveApi {
     readingSessions.add(id);
     try {
       const session = await desktop.remoteSession(id);
-      live.set(id, { ...live.get(id), permissions: session.permissions, shell: session.shell });
+      live.set(id, { ...live.get(id), permissions: session.permissions, shell: session.shell, version: session.version, update: session.update });
     } catch {
       // The tools and the tabs say that the link failed. The last answer stays.
     } finally {

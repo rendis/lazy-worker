@@ -232,6 +232,11 @@ fn banner(entry: &Entry, spanish: bool) -> Option<(String, String)> {
         } else {
             (format!("Version {} is ready", param("version")), "Restart to update".into())
         }),
+        "notifyAutoUpdate" => Some(if spanish {
+            ("Lazy Worker se actualiza en 1 min".into(), "Se reinicia la app, no el dispositivo.".into())
+        } else {
+            ("Lazy Worker updates in 1 min".into(), "The app restarts, not the device.".into())
+        }),
         // The device name and the text came from another device. A banner shows them as plain text.
         "mailboxText" => Some((param("device").to_owned(), param("item").to_owned())),
         // A secret never shows what it holds: only who sent it.

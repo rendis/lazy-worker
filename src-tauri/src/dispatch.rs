@@ -247,6 +247,7 @@ async fn run(
             | Request::SetSeenVersion { .. }
             | Request::SetTheme { .. }
             | Request::SetUpdateChannel { .. }
+            | Request::SetAutoUpdate { .. }
             | Request::WindowReady
         ) => settings::run(request, origin, app, controller).await,
         request @ (

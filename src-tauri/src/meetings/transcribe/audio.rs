@@ -136,6 +136,11 @@ impl AudioStore {
         }
     }
 
+    /// Whether any meeting keeps audio now: it records, or its end-of-meeting pass has not finished. A restart would lose it.
+    pub fn holds_any(&self) -> bool {
+        !self.recordings.lock().unwrap().is_empty()
+    }
+
     /// Whether a meeting has audio now (for the tests of the lifecycle).
     #[cfg(test)]
     pub fn holds(&self, meeting: &str) -> bool {

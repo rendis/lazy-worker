@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   ActionDraft, ActionRun, ActionSchedule, AppMirror, AppMirrorPermission, AppMirrorStatus, DevicesOverview,
   DiscoveredDevice, OpenedPairing, PairingPermissions, RemoteAccess, RemoteApp, RemoteDevice, RemoteLogEntry,
-  SavedAction, ScreenSharing, ShellState, SmoothMirror, Statuses,
+  SavedAction, ScreenSharing, ShellState, SmoothMirror, Statuses, UpdateStatus,
 } from "../desktop-types";
 import * as preview from "../preview";
 import { native, previewQuery } from "../preview/base";
@@ -43,6 +43,16 @@ export const devicesBridge = {
   async remoteSession(id: string): Promise<Session> {
     if (native) return call("remoteCall", { id, request: { command: "getSession" } });
     return preview.devices.remoteSession(id);
+  },
+  /** Looks for an update at another device, as the banner of its window does. The device checks that this one has Tools. */
+  async remoteCheckForUpdate(id: string): Promise<UpdateStatus> {
+    if (native) return call("remoteCall", { id, request: { command: "checkForUpdate" } });
+    return preview.devices.remoteCheckForUpdate(id);
+  },
+  /** Installs the update that another device found and restarts its app. The answer may never come: the app restarts. */
+  async remoteRestartToUpdate(id: string): Promise<void> {
+    if (native) return call("remoteCall", { id, request: { command: "restartToUpdate" } });
+    return preview.devices.remoteRestartToUpdate(id);
   },
   /** Turns a tool of another device on or off. Control there covers its Pass-through too. */
   async remoteSetToolActive(id: string, tool: ToolId, active: boolean): Promise<Statuses> {

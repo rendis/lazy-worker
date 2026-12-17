@@ -1,0 +1,236 @@
+import { desktop, type RemoteDevice } from "../bridge/desktop";
+import { isLinkError } from "../bridge/remote";
+import { messages, type Message } from "../i18n/messages";
+import { collapse, fill, h, setAttribute, setText } from "../ui/dom";
+import { fadeText, setHidden } from "../ui/motion";
+import { actionButton, confirmInline, notice, statusLabel } from "../ui/ui";
+import type { DevicesContext } from "./device-context";
+import { compareVersions } from "./versions";
+
+/** How often a device that restarts to update is asked for its version, in milliseconds. */
+const backPoll = 3000;
+/** How long a device has to come back with a new version before its update counts as failed, in milliseconds. */
+const backWait = 5 * 60 * 1000;
+
+/** Where one device is in Update all. */
+type Phase = "updating" | "restarting" | "updated" | "failed" | "offline";
+type Run = { phase: Phase; version?: string; reason?: string };
+
+/** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
+export type UpdatesApi = { renderUpdates: () => void };
+
+/**
+ * Update all: when a paired device that answers runs an older Lazy Worker than this one, or has an update waiting, the
+ * list of devices offers to update them all at once. It asks first in place, because each app restarts. Each device then
+ * updates as the banner of its window would (`checkForUpdate`, then `restartToUpdate`), in parallel, and its row says
+ * how far it is, until it answers with its new version.
+ */
+export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
+  const { t, live, groupHost, kindIcon, oneLine } = ctx;
+  let localVersion: string | undefined;
+  void desktop.getVersion().then(version => {
+    localVersion = version;
+    renderUpdates();
+  }).catch(() => {});
+  const runs = new Map<string, Run>();
+
+  const askText = h("span");
+  const askWords = h("span");
+  const askButton = actionButton({ tone: "secondary", icon: "refresh-cw", label: askWords, attributes: { id: "update-all" } });
+  askButton.addEventListener("click", () => {
+    ctx.confirming = "update-all";
+    ctx.render();
+    confirm.no.focus();
+  });
+  const ask = notice({ text: askText, icon: "refresh-cw", action: askButton, class: "device-updates-ask" });
+  const question = h("span");
+  const yesWords = h("span");
+  const confirm = confirmInline({
+    question, yes: yesWords, yesIcon: "refresh-cw", tone: "primary", hidden: true,
+    onYes: () => {
+      ctx.confirming = undefined;
+      start();
+    },
+    onNo: () => {
+      ctx.confirming = undefined;
+      ctx.render();
+    },
+  });
+  const list = h("div", { class: "device-updates-list", role: "list" });
+  const box = collapse(h("div", { class: "device-updates" }, ask, confirm.root, list));
+  groupHost.before(box.root);
+
+  const rows = new Map<string, { root: HTMLElement; update(device: RemoteDevice, run: Run): void }>();
+
+  /** True when the device answers and runs an older version than this one, or has an update waiting. */
+  function behind(device: RemoteDevice): boolean {
+    const entry = live.get(device.id);
+    if (device.online !== true || device.refusal || !entry?.version || !localVersion) return false;
+    return compareVersions(entry.version, localVersion) < 0 || !!entry.update?.version;
+  }
+
+  function busy(run: Run | undefined): boolean {
+    return run?.phase === "updating" || run?.phase === "restarting";
+  }
+
+  /** Why a device did not update, in the words of the interface. */
+  function reason(error: unknown, name: string): string {
+    const code = typeof error === "string" && error in messages.en ? error as Message : "updateFailed";
+    return fill(t(code), { name });
+  }
+
+  function set(id: string, run: Run): void {
+    runs.set(id, run);
+    ctx.render();
+  }
+
+  /** Waits until the device answers with another version than `from`, after its app restarted. */
+  async function back(id: string, from: string | undefined): Promise<string | undefined> {
+    const until = Date.now() + backWait;
+    while (Date.now() < until) {
+      await new Promise(resolve => window.setTimeout(resolve, backPoll));
+      if (!ctx.overview?.devices.some(device => device.id === id)) return undefined;
+      try {
+        const session = await desktop.remoteSession(id);
+        live.set(id, { ...live.get(id), version: session.version, update: session.update });
+        if (session.version !== from) return session.version;
+      } catch {
+        // The app restarts there, so the device does not answer for a moment.
+      }
+    }
+    return undefined;
+  }
+
+  /** Updates one device as the banner of its window does, and follows it until it answers with its new version. */
+  async function update(device: RemoteDevice): Promise<void> {
+    const from = live.get(device.id)?.version;
+    set(device.id, { phase: "updating" });
+    try {
+      const status = await desktop.remoteCheckForUpdate(device.id);
+      if (status.version === null) {
+        set(device.id, { phase: "failed", reason: t("updateAllNoUpdate") });
+        return;
+      }
+      try {
+        await desktop.remoteRestartToUpdate(device.id);
+      } catch (error) {
+        // The answer may never come: the app there restarts, or the download outlasts the wait of the link.
+        if (!isLinkError(error)) throw error;
+      }
+      set(device.id, { phase: "restarting" });
+      const version = await back(device.id, from);
+      set(device.id, version ? { phase: "updated", version } : { phase: "failed", reason: t("updateAllNoReturn") });
+    } catch (error) {
+      set(device.id, { phase: "failed", reason: reason(error, device.name) });
+    }
+  }
+
+  /** Starts every device that is behind at once. A paired device that does not answer is listed as offline. */
+  function start(): void {
+    const devices = ctx.overview?.devices ?? [];
+    runs.clear();
+    for (const device of devices) {
+      if (device.online === false && !device.refusal) runs.set(device.id, { phase: "offline" });
+    }
+    for (const device of devices.filter(behind)) void update(device);
+    ctx.render();
+  }
+
+  function row() {
+    const glyph = h("span", { class: "device-updates-kind" });
+    const name = h("strong");
+    const why = h("span", { class: "setting-note device-updates-why", "data-warning": true });
+    const state = statusLabel({ class: "device-updates-state" });
+    const retryWords = h("span");
+    let latest: RemoteDevice | undefined;
+    const retry = actionButton({
+      tone: "secondary", icon: "rotate-ccw", label: retryWords, class: "device-updates-retry",
+      onClick: () => { if (latest) void update(latest); },
+    });
+    const root = h("div", { class: "device-updates-row", role: "listitem" },
+      glyph, h("span", { class: "device-updates-text" }, oneLine(name), why), h("span", { class: "device-updates-end" }, state, retry));
+    let kind: string | undefined;
+    return {
+      root,
+      update(device: RemoteDevice, run: Run): void {
+        latest = device;
+        if (kind !== device.kind) {
+          kind = device.kind;
+          glyph.replaceChildren(kindIcon(device.kind));
+          ctx.built = true;
+        }
+        setText(name, device.name);
+        // A device that failed says why under its name, and Try again takes the place of its state.
+        const failed = run.phase === "failed";
+        const words: Record<Exclude<Phase, "failed">, string> = {
+          updating: t("updateAllUpdating"), restarting: t("updateAllRestarting"),
+          updated: fill(t("updateAllUpdated"), { version: run.version ?? "" }), offline: t("deviceOffline"),
+        };
+        if (!failed) fadeText(state, words[run.phase as Exclude<Phase, "failed">]);
+        state.dataset.mode = run.phase === "offline" ? "off" : "manual";
+        setAttribute(state, "aria-busy", String(busy(run)));
+        if (failed) setText(why, run.reason ?? "");
+        setHidden(why, !failed);
+        setHidden(state, failed);
+        setText(retryWords, t("updateAllTryAgain"));
+        setHidden(retry, !failed);
+      },
+    };
+  }
+
+  function renderUpdates(): void {
+    const devices = ctx.overview?.devices ?? [];
+    // A device that is no longer paired leaves the list.
+    for (const id of [...runs.keys()]) if (!devices.some(device => device.id === id)) runs.delete(id);
+    const behindNow = devices.filter(device => behind(device) && !busy(runs.get(device.id)));
+    const listing = runs.size > 0;
+    const confirming = ctx.confirming === "update-all" && behindNow.length > 0 && !listing;
+    if (ctx.confirming === "update-all" && !confirming) ctx.confirming = undefined;
+    box.set(listing || behindNow.length > 0);
+
+    setText(askText, behindNow.length === 1
+      ? fill(t("updateAllOne"), { name: behindNow[0].name })
+      : fill(t("updateAllMany"), { count: behindNow.length }));
+    setText(askWords, t("updateAll"));
+    setText(question, t("updateAllConfirm"));
+    setText(yesWords, t("updateAll"));
+    setHidden(ask, listing || confirming || behindNow.length === 0);
+    setHidden(confirm.root, !confirming);
+
+    // The rows keep their place and change in place, so each state crossfades.
+    const shown = devices.filter(device => runs.has(device.id));
+    for (const [id, entry] of rows) {
+      if (!runs.has(id)) {
+        entry.root.remove();
+        rows.delete(id);
+      }
+    }
+    for (const device of shown) {
+      let entry = rows.get(device.id);
+      if (!entry) {
+        entry = row();
+        rows.set(device.id, entry);
+      }
+      list.append(entry.root);
+      entry.update(device, runs.get(device.id)!);
+    }
+    // Once every device is done, the list empties itself the next time nothing is left to update.
+    if (listing && ![...runs.values()].some(busy) && behindNow.length === 0 && [...runs.values()].every(run => run.phase !== "failed")) {
+      clearSoon();
+    }
+  }
+
+  let clearing: number | undefined;
+  /** A finished list stays a while, so the person reads it, then goes. */
+  function clearSoon(): void {
+    if (clearing !== undefined) return;
+    clearing = window.setTimeout(() => {
+      clearing = undefined;
+      if ([...runs.values()].some(run => busy(run) || run.phase === "failed")) return;
+      runs.clear();
+      ctx.render();
+    }, 20_000);
+  }
+
+  return { renderUpdates };
+}

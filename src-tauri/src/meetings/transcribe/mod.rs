@@ -362,6 +362,12 @@ impl Transcription {
         *self.audio.lock().unwrap() = Some(store);
     }
 
+    /// Whether a recording or an end-of-meeting pass still holds audio that a restart would lose.
+    pub fn holds_audio(&self) -> bool {
+        let store = self.audio.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        store.is_some_and(|store| store.holds_any())
+    }
+
     /// Deletes the audio that a meeting has, if any (the meeting is deleted, or keeps only its summary).
     pub fn forget_audio(&self, meeting: &str) {
         // Also from a writer that panicked (`Cleanup`): a poisoned lock still holds the store.

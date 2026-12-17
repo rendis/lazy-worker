@@ -191,6 +191,11 @@ impl Uploads {
         let _ = fs::remove_file(&upload.temp);
     }
 
+    /// Whether a device has an upload in progress here.
+    pub fn active(&self) -> bool {
+        !self.lock().is_empty()
+    }
+
     /// Ends every upload of a device and removes its partial files. Returns how many there were.
     pub fn cancel_peer(&self, peer: &str) -> usize {
         let taken: Vec<Arc<Mutex<Upload>>> = {

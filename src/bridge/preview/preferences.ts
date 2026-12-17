@@ -122,3 +122,7 @@ export async function saveSeenVersion(version: string | null): Promise<void> {
 export async function saveUpdateChannel(channel: UpdateChannel): Promise<void> {
   savePreview(current => ({ ...current, updateChannel: channel }));
 }
+
+export async function saveAutoUpdate(enabled: boolean): Promise<void> {
+  savePreview(current => ({ ...current, autoUpdate: enabled }));
+}

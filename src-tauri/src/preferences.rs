@@ -258,6 +258,9 @@ pub struct Preferences {
     pub seen_version: Option<String>,
     /// Which releases the updater installs. Only the person at this device chooses it.
     pub update_channel: UpdateChannel,
+    /// Whether this device installs an update by itself when nobody needs it (`updates::decide`). On unless the person
+    /// here turned it off. Only the person at this device chooses it.
+    pub auto_update: bool,
     /// The provider servers of this Mac. Their keys are in the Keychain, never here.
     #[cfg(unix)]
     pub providers: Vec<crate::providers::ProviderServer>,
@@ -287,6 +290,7 @@ impl Default for Preferences {
             last_used: LastUsed::default(),
             seen_version: None,
             update_channel: UpdateChannel::Stable,
+            auto_update: true,
             #[cfg(unix)]
             providers: Vec::new(),
             notifications: NotificationSettings::default(),
@@ -516,6 +520,18 @@ mod tests {
                 .unwrap()
                 .hide_while_sharing
         );
+    }
+
+    #[test]
+    fn automatic_updates_are_on_by_default_and_kept_once_turned_off() {
+        assert!(Preferences::default().auto_update);
+        // A file of an older version has no such field, and the device updates itself.
+        let previous: Preferences = serde_json::from_str(r#"{"language":"es"}"#).unwrap();
+        assert!(previous.auto_update);
+        let off: Preferences = serde_json::from_str(r#"{"autoUpdate":false}"#).unwrap();
+        let saved = serde_json::to_string(&off).unwrap();
+        assert!(saved.contains(r#""autoUpdate":false"#));
+        assert!(!serde_json::from_str::<Preferences>(&saved).unwrap().auto_update);
     }
 
     #[test]

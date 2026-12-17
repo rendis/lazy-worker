@@ -94,6 +94,7 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
     ]);
     ensureSelected();
     renderHeaderActions();
+    ctx.renderUpdates();
     if (shownLanguage !== host.language()) {
       shownLanguage = host.language();
       retranslate();

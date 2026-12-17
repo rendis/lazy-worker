@@ -896,6 +896,15 @@ fn only_the_person_here_chooses_betas_or_goes_back_to_stable() {
         }
         assert_eq!(allowed(Origin::Local, &change, &preferences), Ok(()));
     }
+    for enabled in [true, false] {
+        let change = request(json!({"command": "setAutoUpdate", "args": {"enabled": enabled}}));
+        assert!(!change.is_read());
+        assert!(!change.runs_on_viewer());
+        for origin in [NONE, CONTROL, ACTIONS, all] {
+            assert_eq!(allowed(origin, &change, &preferences), Err("localOnly"));
+        }
+        assert_eq!(allowed(Origin::Local, &change, &preferences), Ok(()));
+    }
 }
 
 #[test]
@@ -1086,6 +1095,10 @@ fn the_devices_view_may_call_only_a_few_requests_on_a_device() {
         json!({"command": "getStatuses"}),
         json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": false}}),
         json!({"command": "getSession"}),
+        // Update all updates each device as the banner of its window does. The device still checks Tools.
+        json!({"command": "getUpdateStatus"}),
+        json!({"command": "checkForUpdate"}),
+        json!({"command": "restartToUpdate"}),
     ].into_iter().chain(application_requests()) {
         assert!(request(value).may_be_called_remotely());
     }
@@ -1094,7 +1107,8 @@ fn the_devices_view_may_call_only_a_few_requests_on_a_device() {
         json!({"command": "saveProxyApps", "args": {"apps": []}}),
         json!({"command": "forgetDevice", "args": {"id": DEVICE}}),
         json!({"command": "remoteCall", "args": {"id": DEVICE, "request": {"command": "getStatuses"}}}),
-        json!({"command": "restartToUpdate"}),
+        json!({"command": "setAutoUpdate", "args": {"enabled": false}}),
+        json!({"command": "setUpdateChannel", "args": {"channel": "beta"}}),
     ] {
         assert!(!request(value).may_be_called_remotely());
     }

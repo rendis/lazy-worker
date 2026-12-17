@@ -80,8 +80,9 @@ pub(super) async fn run(
             Err("unsupported")
         }
         Request::RestartToUpdate => {
+            // Another device never cuts a meeting short here: the device updates itself once the meeting is done.
             #[cfg(target_os = "macos")]
-            return crate::updates::restart_to_update(app.clone()).await.map(|()| Value::Null);
+            return crate::updates::restart_for(app.clone(), matches!(origin, Origin::Remote(_))).await.map(|()| Value::Null);
             #[cfg(not(target_os = "macos"))]
             Err("unsupported")
         }
@@ -90,6 +91,8 @@ pub(super) async fn run(
         // The page looks for an update of the new channel at once, through `CheckForUpdate`: on Stable a beta then
         // finds the stable version to go back to.
         Request::SetUpdateChannel { channel } => update(app, controller, |p| p.update_channel = channel),
+        // The updater reads it on its next turn (`updates::auto_turn`), so turning it off also drops a pending restart.
+        Request::SetAutoUpdate { enabled } => update(app, controller, |p| p.auto_update = enabled),
         Request::SetSeenVersion { version } => {
             update(app, controller, |p| p.seen_version = version)
         }

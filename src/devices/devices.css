@@ -791,3 +791,33 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .app-route { display: flex; align-items: flex-start; gap: 6px; min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.35; }
 .app-route > .lucide { flex: none; width: 13px; height: 13px; margin-top: 1px; }
 .app-route > span:first-of-type { min-width: 0; }
+
+/* Update all: a notice under the heading of the devices this one controls, its question in place, then one line per
+   device that says how far its update is. */
+.device-updates { display: grid; gap: 6px; padding-block-end: 10px; }
+.device-updates > [hidden] { display: none; }
+.device-updates-list {
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-l);
+}
+.device-updates-list:empty { display: none; }
+.device-updates-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--radius-m);
+}
+.device-updates-kind { display: inline-flex; flex: none; color: var(--secondary); }
+.device-updates-kind .lucide { width: 16px; height: 16px; }
+.device-updates-text { display: grid; flex: 1 1 0; min-width: 0; gap: 1px; }
+.device-updates-text strong { overflow: hidden; font-size: var(--text-s); font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.device-updates-why { color: var(--pending-color); font-size: 12.5px; font-weight: 560; line-height: 1.35; }
+.device-updates-end { display: inline-flex; flex: none; align-items: center; }
+.device-updates-end > [hidden] { display: none; }
+.device-updates-state[aria-busy="true"]::before { animation: device-updates-pulse 1.2s ease-in-out infinite; }
+@keyframes device-updates-pulse { 50% { opacity: .35; } }

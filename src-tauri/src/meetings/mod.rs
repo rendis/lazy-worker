@@ -332,6 +332,11 @@ impl Meetings {
         self.transcription.switch(&recording.id, engine)
     }
 
+    /// Whether a restart would cut a meeting short: one records, or its end-of-meeting pass still holds its audio.
+    pub fn in_progress(&self) -> bool {
+        self.recorder.recording().is_some() || self.transcription.holds_audio()
+    }
+
     /// The recording that runs, with the title that its summary proposed.
     pub fn recording(&self) -> Option<Recording> {
         self.recorder.recording().map(|recording| Recording {

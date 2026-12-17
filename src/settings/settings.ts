@@ -9,7 +9,7 @@ import { fadeText, setHidden, swapPage } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 
 /** The settings of the page that this view saves. */
-type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel";
+type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel" | "autoUpdate";
 type SettingsSection = "notifications" | "privacy" | "about";
 
 /** What the frame gives Settings: the words, the settings, the permission, and the notice of the view. */
@@ -61,6 +61,7 @@ export function mountSettings(host: SettingsHost) {
   const settingsAccessibility = element<HTMLButtonElement>("settings-accessibility");
   const loginLaunch = element<HTMLInputElement>("login-launch");
   const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
+  const autoUpdate = element<HTMLInputElement>("auto-update");
   const hideWhileSharing = element<HTMLInputElement>("hide-while-sharing");
   const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
   const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
@@ -267,6 +268,9 @@ export function mountSettings(host: SettingsHost) {
   startToolsOnLaunch.addEventListener("change", () => {
     choose("startToolsOnLaunch", startToolsOnLaunch.checked);
   });
+  autoUpdate.addEventListener("change", () => {
+    choose("autoUpdate", autoUpdate.checked);
+  });
   hideWhileSharing.addEventListener("change", () => {
     if (hideWhileSharing.checked && desktop.macApp && host.accessibility() !== "granted") {
       hideWhileSharing.checked = false;
@@ -334,6 +338,8 @@ export function mountSettings(host: SettingsHost) {
       const loaded = host.loaded();
       startToolsOnLaunch.checked = preferences.startToolsOnLaunch;
       setDisabled(startToolsOnLaunch, !loaded);
+      autoUpdate.checked = preferences.autoUpdate;
+      setDisabled(autoUpdate, !loaded);
       for (const button of [...languageButtons, ...themeButtons, ...channelButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
       // With the sound off, its choices keep their place and turn off.
       const soundOff = !loaded || !preferences.notifications.sound;

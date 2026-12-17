@@ -5,7 +5,7 @@ import safariIcon from "../../assets/apps/safari.svg";
 import {
   type AccessLevel, type AppMirror, type AppMirrorPermission, type AppMirrorStatus, type SmoothMirror, type Controller, type DeclaredCapability, type DevicesOverview, type DiscoveredDevice, type HubShare, type KeysWarning,
   type OpenedPairing, type PairingPermissions, type PairingState, type RemoteAccess, type RemoteApp, type RemoteDevice,
-  type RemoteLogEntry, type ScreenSharing, type ShellState, type Status, type Statuses, levelAllows, offStatus,
+  type RemoteLogEntry, type ScreenSharing, type ShellState, type Status, type Statuses, type UpdateStatus, levelAllows, offStatus,
 } from "../desktop-types";
 import { PROTOCOL, type Session, refusal } from "../remote";
 import { type ToolId } from "../tools";
@@ -229,6 +229,13 @@ function previewDeviceList(now: number): DevicesOverview {
         user: "oficina", host: "192.168.1.40", port: 22, added: now - 90 * 86400,
         online: false, tools: [], apps: { pinned: [] }, ...previewHubShareOf("old", false),
       },
+      // `?update-all` adds a device that runs an older version, so Update all shows; `?update-all=fail` makes its first
+      // update fail, and Try again then works.
+      ...previewQuery.has("update-all") ? [{
+        id: "lab", name: "Mac mini del laboratorio", kind: "desktop" as const, online: true,
+        user: "lab", host: "mac-mini.local", port: 22, added: now - 3 * 86400, tools: [], apps: { pinned: [] },
+        ...previewHubShareOf("lab", true),
+      }] : [],
       // `?route-samples` adds a device that gave this Mac no Control, so its provider servers show without use.
       ...previewQuery.has("route-samples") ? [{
         id: "lab", name: "Mac mini del laboratorio", kind: "desktop" as const, online: true,
@@ -261,9 +268,34 @@ export async function getSession(): Promise<Session> {
     permissions: previewPermissions(),
     shell: previewShellOf(remoteId ?? ""),
     version: previewQuery.has("mismatch") ? "0.5.0" : previewVersion,
+    // `?update-soon` shows the device about to restart by itself to update, as its banner announces.
+    update: previewQuery.has("update-soon") ? { version: previewNextVersion, restartIn: 60 } : { version: null, restartIn: null },
     protocol: previewQuery.has("protocol") ? PROTOCOL + 1 : PROTOCOL,
   };
 }
+
+/** The version a sample device updates to. */
+const previewNextVersion = previewVersion.replace(/(\d+)$/, digits => String(Number(digits) + 1));
+/** The older version of the `?update-all` device until it updates, and how many updates of it were asked. */
+let previewLabVersion = "1.0.0-beta.44";
+let previewLabTries = 0;
+
+export async function remoteCheckForUpdate(id: string): Promise<UpdateStatus> {
+  await new Promise(resolve => setTimeout(resolve, 600));
+  if (id !== "lab") return { version: null, back: false, checked: Math.floor(Date.now() / 1000) };
+  return { version: previewVersion, back: false, checked: Math.floor(Date.now() / 1000) };
+}
+
+/** The sample device downloads for a few seconds, then its app restarts and answers with the new version. */
+export async function remoteRestartToUpdate(id: string): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  previewLabTries += 1;
+  if (id === "lab" && previewQuery.get("update-all") === "fail" && previewLabTries === 1) throw "updateWaitsForMeeting";
+  previewLabRestarting = true;
+  window.setTimeout(() => { previewLabVersion = previewVersion; previewLabRestarting = false; }, 4000);
+}
+/** While its app restarts, the sample device does not answer. */
+let previewLabRestarting = false;
 
 export async function remoteName(): Promise<string> {
   return previewDevices().devices.find(item => item.id === remoteId)?.name ?? "Device";
@@ -279,7 +311,9 @@ export async function remoteStatuses(id: string): Promise<Statuses> {
 }
 
 export async function remoteSession(id: string): Promise<Session> {
-  return { ...(await getSession()), shell: previewShellOf(id), device: { id, name: "", kind: "desktop" } };
+  const session = { ...(await getSession()), shell: previewShellOf(id), device: { id, name: "", kind: "desktop" as const } };
+  if (id === "lab" && previewLabRestarting) throw "appNotRunning";
+  return id === "lab" ? { ...session, version: previewLabVersion } : session;
 }
 
 export async function remoteSetToolActive(id: string, tool: ToolId, active: boolean): Promise<Statuses> {

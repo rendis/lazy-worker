@@ -59,6 +59,8 @@ pub enum Request {
     RestartToUpdate,
     /// Chooses which releases the updater installs. Only the person at this device chooses it.
     SetUpdateChannel { channel: crate::preferences::UpdateChannel },
+    /// Whether this device installs an update by itself when nobody needs it. Only the person at this device chooses it.
+    SetAutoUpdate { enabled: bool },
     SetLanguage { language: Language },
     SetTheme { theme: Theme },
     /// How long Activity runs. Process mode takes a PID: another device cannot list the programs here, as in Caffeinate.

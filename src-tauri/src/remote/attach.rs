@@ -29,12 +29,36 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout},
     sync::{
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicI32, AtomicUsize, Ordering},
         mpsc, Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
 };
+
+/// The shells that this app relays now, from a terminal here to a device it controls. A restart ends them.
+static RELAYS: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether this app relays a shell now.
+pub fn relaying() -> bool {
+    RELAYS.load(Ordering::Relaxed) > 0
+}
+
+/// Counts one relay until it drops.
+struct Relay;
+
+impl Relay {
+    fn start() -> Self {
+        RELAYS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        RELAYS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// The first word of the program mode.
 pub const WORD: &str = "shell";
@@ -180,6 +204,7 @@ impl Opened {
     /// Relays between the program of the terminal on `socket` and the helper, until either ends.
     /// The end of the socket ends ssh, and so the shell.
     pub fn serve(self, socket: crate::platform::Duplex) {
+        let _relay = Relay::start();
         let Self { child, input, output, _call } = self;
         let child = Arc::new(Mutex::new(child));
         let end = {
