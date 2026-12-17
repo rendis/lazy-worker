@@ -6,8 +6,10 @@ mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+mod global_shortcut;
 mod install;
 mod jobs;
+mod launcher_window;
 mod link_priority;
 pub mod local;
 mod login_item;
@@ -64,6 +66,8 @@ pub fn system() -> System {
         meeting_audio: meeting_audio::adapter(),
         meeting_screen: meeting_screen::adapter(),
         floating_window: meeting_window::adapter(),
+        launcher_window: launcher_window::adapter(),
+        global_shortcut: global_shortcut::adapter(),
         screen_cover: screen_cover::adapter(),
         transcriber: transcriber::adapter(),
         speakers: speakers::adapter(),

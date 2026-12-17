@@ -265,7 +265,9 @@ button { font: inherit; color: inherit; }
 .float-stage-line { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 4px; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .float-stage-line > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .float-stage-track { display: block; height: 3px; border-radius: 2px; background: var(--glass-strong); overflow: hidden; }
-.float-stage-fill { display: block; height: 100%; width: var(--progress, 0%); border-radius: 2px; background: var(--accent); transition: width .3s linear; }
+/* No share is measured while the model works: the fill sweeps across the track. */
+.float-stage-fill { display: block; width: 38%; height: 100%; border-radius: 2px; background: var(--accent); animation: float-sweep 1.5s ease-in-out infinite; }
+@keyframes float-sweep { from { transform: translateX(-105%); } to { transform: translateX(270%); } }
 .float-fail {
   display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; color: var(--warning);
   background: var(--warning-panel); box-shadow: inset 0 0 0 1px var(--warning-border);
@@ -284,7 +286,9 @@ button { font: inherit; color: inherit; }
 }
 .float-sum:active { transform: scale(.96); }
 .float-sum > * { position: relative; }
-.float-sum::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--progress, 0%); background: color-mix(in srgb, var(--accent) 24%, transparent); transition: width .3s linear; }
+.float-sum::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 0; background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.float-sum[data-state="working"]::before { width: 38%; animation: float-sweep 1.5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .float-stage-fill, .float-sum[data-state="working"]::before { width: 100%; opacity: .5; animation: none; } }
 .float-sum svg { width: 14px; height: 14px; }
 .float-sum > :is(svg, .float-ring) { display: none; }
 .float-sum[data-state="idle"] > svg:nth-child(1), .float-sum[data-state="queued"] > svg:nth-child(1), .float-sum[data-state="working"] > .float-ring,

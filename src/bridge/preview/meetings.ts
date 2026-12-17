@@ -30,7 +30,7 @@ let previewRecording: Sample | undefined;
 const elapsed = (recording: Sample) => (recording.pausedAt ?? Date.now()) - recording.startedAt;
 let nextMeeting = 32768;
 /** The plans of a sample device: a plan signs in four seconds after its code shows. */
-const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: false };
+const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: previewQuery.get("meetings") === "copilot" };
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 /**
  * The sample models: `?meetings=models-ready` has them all, and `?meetings=models-missing` has none of the transcription,
@@ -371,9 +371,9 @@ export async function regenerateMeetingSummary(id: string): Promise<void> {
   previewLibraryOpen().regenerate(id);
 }
 
-export async function processMeetingAgain(id: string): Promise<void> {
+export async function processMeetingAgain(id: string, summary = true): Promise<void> {
   previewGate("processMeetingAgain");
-  previewLibraryOpen().regenerate(id);
+  if (summary) previewLibraryOpen().regenerate(id);
 }
 
 export async function createMeetingRecoveryPhrase(): Promise<string> {

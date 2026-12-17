@@ -7,7 +7,7 @@ export default defineConfig({
   build: {
     target: ["safari15", "edge109"],
     assetsInlineLimit: 0,
-    // The panel, and the floating window of a recording (its own page, so it shows meeting content nowhere else).
-    rollupOptions: { input: { main: "index.html", floating: "floating.html" } },
+    // The panel, the floating window of a recording, and the global quick launcher.
+    rollupOptions: { input: { main: "index.html", floating: "floating.html", launcher: "launcher.html" } },
   },
 });

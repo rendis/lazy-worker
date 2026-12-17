@@ -21,6 +21,7 @@ const TRAY_ID: &str = "lazy-worker";
 const CONTROLLED: &str = "tray-controlled";
 const NOTIFICATIONS: &str = "tray-notifications";
 const OPEN: &str = "tray-open";
+const LAUNCHER: &str = "tray-launcher";
 const START_SELECTED: &str = "tray-start-selected";
 const ACTIVITY: &str = "tray-activity";
 const CAFFEINATE: &str = "tray-caffeinate";
@@ -184,6 +185,7 @@ impl MenuState {
                 (false, true) => "Open Panel (Update Available)",
                 _ => open,
             },
+            launcher: if self.spanish { "Buscador rápido" } else { "Quick Launcher" },
             start_selected,
             quit,
             activity: tool_label(self.activity, start_activity, stop_activity),
@@ -200,6 +202,7 @@ struct Labels {
     controlled: String,
     notifications: String,
     open: &'static str,
+    launcher: &'static str,
     start_selected: &'static str,
     quit: &'static str,
     activity: String,
@@ -218,6 +221,7 @@ struct Controls {
     /// A line that opens the bell, before "Open Panel" while some notifications are not read.
     notifications: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
+    launcher: MenuItem<tauri::Wry>,
     start_selected: MenuItem<tauri::Wry>,
     activity: MenuItem<tauri::Wry>,
     caffeinate: MenuItem<tauri::Wry>,
@@ -272,6 +276,7 @@ impl Controls {
             self.open.set_text(labels.open)?;
         }
         if rendered.spanish != state.spanish {
+            self.launcher.set_text(labels.launcher)?;
             self.start_selected.set_text(labels.start_selected)?;
             self.quit.set_text(labels.quit)?;
         }
@@ -310,6 +315,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         controlled_separator: PredefinedMenuItem::separator(app)?,
         notifications: item(NOTIFICATIONS, &labels.notifications, true)?,
         open: item(OPEN, labels.open, true)?,
+        launcher: item(LAUNCHER, labels.launcher, true)?,
         start_selected: item(
             START_SELECTED,
             labels.start_selected,
@@ -334,6 +340,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
     }
     menu.append_items(&[
         &controls.open,
+        &controls.launcher,
         &PredefinedMenuItem::separator(app)?,
         &controls.start_selected,
         &controls.activity,
@@ -399,6 +406,10 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             if let Err(error) = panel::show(app) {
                 eprintln!("Could not open the panel: {error}");
             }
+            return;
+        }
+        LAUNCHER => {
+            crate::launcher::open(app);
             return;
         }
         QUIT => {

@@ -157,7 +157,7 @@ const permissionWarnings = document.querySelectorAll<HTMLButtonElement>("[data-p
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
-type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate";
+type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut";
 type PreferenceChange = {
   key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
@@ -290,6 +290,7 @@ const { openPlace, openRoute, followGuide } = createRouter({
   openView: id => openView(id),
   openMailbox: (party, name, online) => mailbox.open(party, name, online),
   showDevicesAccess: () => devices.showAccess(),
+  showDevice: id => devices.showDevice(id),
   showMeetingsDownloads: () => meetings.showDownloads(),
   showMeetingsSummaries: () => meetings.showSummaries(),
   selectSettings: tab => settings.select(tab),
@@ -299,6 +300,11 @@ if (!remote) {
   void desktop.onMeetingOpen(id => {
     openView("meetings");
     meetings.open(id);
+  }).catch(() => {});
+  void desktop.onLauncherOpenRoute(route => {
+    const setup = document.getElementById("onboarding");
+    if (setup && !setup.hidden) return;
+    openRoute(route);
   }).catch(() => {});
 }
 const guide = remote ? undefined : mountGuide({ translate, refreshIcons: renderIcons, follow: followGuide });
@@ -801,6 +807,7 @@ async function save(next: Preferences): Promise<void> {
     choice("updateChannel", desktop.saveUpdateChannel),
     choice("autoUpdate", desktop.saveAutoUpdate),
     choice("notifications", desktop.saveNotifications),
+    choice("launcherShortcut", async value => { await desktop.saveLauncherShortcut(value); }),
     proxyPart("role", desktop.saveProxyRole),
     proxyPart("port", desktop.saveProxyPort),
     proxyPart("remotePower", desktop.saveRemotePower),
@@ -820,9 +827,13 @@ function updatePreference(target: FeedbackTarget, change: PreferenceChange): voi
   queue = queue.then(async () => {
     try {
       await save(change.apply(savedPreferences));
+      if (change.key === "launcherShortcut") settings.shortcutSaved();
     } catch (error) {
-      if (!pendingPreferences.some(pending => pending !== change && pending.key === change.key)) {
-        feedback[target] = errorMessage(error, "saveFailed");
+      const message = errorMessage(error, "saveFailed");
+      if (change.key === "launcherShortcut") {
+        settings.shortcutFailed(message);
+      } else if (!pendingPreferences.some(pending => pending !== change && pending.key === change.key)) {
+        feedback[target] = message;
         delete dismissedFeedback[target];
       }
     } finally {

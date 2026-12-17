@@ -238,6 +238,102 @@ export type AppNotification = {
   /** True while it states something still true, such as an update that waits. It goes when that ends, not when seen. */
   live?: boolean;
 };
+export type LauncherShortcut = {
+  enabled: boolean;
+  alt: boolean;
+  cmd: boolean;
+  ctrl: boolean;
+  shift: boolean;
+  key: string;
+};
+export const defaultLauncherShortcut: LauncherShortcut = {
+  enabled: true,
+  alt: true,
+  cmd: false,
+  ctrl: false,
+  shift: false,
+  key: "space",
+};
+export type ShortcutConflict = "system" | "inUse" | "unavailable";
+export type LauncherPresetStatus = {
+  shortcut: LauncherShortcut;
+  conflict?: ShortcutConflict;
+};
+export type LauncherShortcutStatus = {
+  shortcut: LauncherShortcut;
+  registered: boolean;
+  conflict?: ShortcutConflict;
+  presets: LauncherPresetStatus[];
+};
+export type LauncherAction = { id: string; name: string; description?: string };
+export type LauncherProvider = { id: string; name: string; template: string; icon: string; on: boolean; hasKey: boolean };
+export type LauncherCachedApp = {
+  bundleId: string;
+  name: string;
+  version: string;
+  open: boolean;
+  badge?: string;
+  terminal?: boolean;
+  routeThrough?: string;
+  routed?: boolean;
+  iconPath?: string;
+};
+export type LauncherDevice = {
+  id: string;
+  name: string;
+  kind: DeviceKind;
+  online: boolean | null;
+  refusal?: string;
+  pinnedApps: string[];
+  loading: boolean;
+  capabilities: string[];
+  shellActive: boolean;
+  apps: LauncherCachedApp[];
+  actions: LauncherAction[];
+  passThroughOn?: boolean;
+  remotePower: boolean;
+  providers: LauncherProvider[];
+};
+export type LauncherProxyApp = {
+  id: string;
+  name: string;
+  icon: string;
+  custom: boolean;
+  quickStart: boolean;
+  route: ClientRoute;
+};
+export type LauncherRecording = {
+  id: string;
+  paused: boolean;
+  seconds: number;
+  title?: string;
+  app?: string;
+};
+export type LauncherSnapshot = {
+  look: "glass" | "blur" | "plain" | null;
+  refreshing: boolean;
+  statuses: Statuses;
+  quickStart: {
+    activity: boolean;
+    caffeinate: boolean;
+    proxy: boolean;
+    canStartSelected: boolean;
+    canStopSelected: boolean;
+  };
+  meetings: {
+    supported: boolean;
+    recording?: LauncherRecording;
+    floatingHidden: boolean;
+    vaultUnlocked: boolean;
+  };
+  proxyApps: LauncherProxyApp[];
+  proxyInstalls: ProxyInstalls;
+  providers: LauncherProvider[];
+  localActions: LauncherAction[];
+  devices: LauncherDevice[];
+  mirrors: { deviceId: string; bundleId: string }[];
+};
+export type MirrorAutoClose = "never" | "after10m" | "after30m" | "after1h";
 export type Preferences = {
   language: Language | "system";
   theme: Theme;
@@ -248,6 +344,8 @@ export type Preferences = {
   startToolsOnLaunch: boolean;
   caffeinate: CaffeinateSettings;
   hideWhileSharing: boolean;
+  /** When a mirrored application window opened on this device closes by itself after going unused. */
+  mirrorAutoClose: MirrorAutoClose;
   proxy: ProxySettings;
   meetings: MeetingsSettings;
   /** What the Mac does with its lid closed while Caffeinate is on. */
@@ -268,6 +366,8 @@ export type Preferences = {
   providers: ProviderServer[];
   /** Where the app tells the person about something new. */
   notifications: NotificationSettings;
+  /** Global keyboard shortcut that opens the floating quick launcher. */
+  launcherShortcut: LauncherShortcut;
 };
 export type Status = {
   mode: "off" | "manual" | "scheduled";
@@ -745,6 +845,8 @@ export type DevicesOverview = {
 
 // The sample workspace is already set up unless the preview is testing a fresh profile.
 const preparedPreview = !new URLSearchParams(location.search).has("first-use");
+/** `?meetings=copilot`: the sample writes its summaries with a Copilot plan (Claude Sonnet 5.5, medium effort). */
+const previewCopilot = new URLSearchParams(location.search).get("meetings") === "copilot";
 
 export const defaults: Preferences = {
   language: "system",
@@ -754,6 +856,7 @@ export const defaults: Preferences = {
   quickStart: { activity: false, caffeinate: false, proxy: false, meetings: false },
   startToolsOnLaunch: true,
   hideWhileSharing: true,
+  mirrorAutoClose: "never",
   lidAwake: "sleep",
   activityAwake: "charger",
   pinned: [],
@@ -763,6 +866,7 @@ export const defaults: Preferences = {
   autoUpdate: true,
   providers: [],
   notifications: { mode: "system", sound: true, soundName: "pop" },
+  launcherShortcut: { ...defaultLauncherShortcut },
   caffeinate: {
     mode: "untilStopped",
     flags: { i: false, d: false, m: false, s: true, u: false },
@@ -781,7 +885,7 @@ export const defaults: Preferences = {
     spokenPair: ["es", "en"],
     ownerName: null,
     format: { engine: { kind: "local" }, effort: null },
-    summary: { engine: { kind: "local" }, effort: null },
+    summary: previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "local" }, effort: null },
     fallbackLocal: false,
     liveFormat: false,
     autoOrganize: true,

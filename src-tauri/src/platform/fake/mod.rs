@@ -7,8 +7,10 @@ mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+mod global_shortcut;
 mod install;
 mod jobs;
+mod launcher_window;
 mod link_priority;
 mod login_item;
 mod web_page;
@@ -38,8 +40,10 @@ pub use clipboard::Clipboard;
 pub use device_info::DeviceInfo;
 pub use discovery::Discovery;
 pub use documents::{Document, Documents};
+pub use global_shortcut::FakeGlobalShortcut;
 pub use install::Install;
 pub use jobs::Jobs;
+pub use launcher_window::LauncherWindow;
 pub use link_priority::LinkPriority;
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
@@ -93,6 +97,8 @@ pub fn system() -> System {
         meeting_audio: Arc::new(MeetingAudio::default()),
         meeting_screen: Arc::new(MeetingScreen::default()),
         floating_window: Arc::new(FloatingWindow::default()),
+        launcher_window: Arc::new(LauncherWindow::default()),
+        global_shortcut: Arc::new(FakeGlobalShortcut::default()),
         screen_cover: Arc::new(ScreenCover::default()),
         transcriber: Arc::new(Transcriber::default()),
         speakers: Arc::new(Speakers::default()),

@@ -8,6 +8,7 @@ import { modelName } from "../ui/model-picker";
 import { mountWindow } from "../ui/windows";
 import { meetingTitle } from "./meeting-live";
 import { kindName } from "./meeting-organize";
+import { engineLabel } from "./meeting-plans";
 
 /**
  * "Reorganizar": the app proposes a tree of folders for the whole library by a policy, the base criteria (ours by default,
@@ -170,7 +171,7 @@ export function mountReorganize(host: Host) {
   const costWords = (): string => {
     if (!estimate) return "";
     const { quote, calls } = estimate;
-    const plan = quote.engine === "copilot" ? t("meetingsEngineCopilot").split(" · ")[0] : quote.engine === "chatgpt" ? t("meetingsEngineChatgpt").split(" · ")[0] : quote.engine;
+    const plan = engineLabel(quote.engine, t);
     const engine = quote.engine === "local" ? t("meetingsEngineLocal") : quote.model ? `${plan} · ${modelName(quote.model)}` : plan;
     const tokens = (quote.input + quote.output).toLocaleString(host.language());
     const cost = quote.credits === null ? fill(t("orgReorgCost"), { tokens, engine }) : fill(t("orgReorgCostCredits"), { tokens, engine, credits: quote.credits.toLocaleString(host.language(), { maximumFractionDigits: 2 }) });

@@ -1,23 +1,28 @@
 import "./meeting-document.css";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingPicture, type MeetingsSettings } from "../bridge/desktop";
+import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingPicture, type MeetingProfile, type MeetingsSettings } from "../bridge/desktop";
+import type { ContributionKind } from "../bridge/meeting-types";
 import { collapse, disclosure, fill, h, icon, labels, setAttribute, setText, tipped } from "../ui/dom";
-import { actionButton, confirmInline, hoverCard, iconButton, notice, suggestionBar, tip } from "../ui/ui";
+import { actionButton, hoverCard, iconButton, notice, suggestionBar, tip } from "../ui/ui";
 import {
   assemble, disassemble, fromSummary, SECTIONS, summaryEditor, type Counts, type Layout, type RowKind, type SummaryEditor, type Titles,
 } from "./meeting-editor";
 import { createPeople } from "./speaker-chips";
 import { mountDocumentOrganize } from "./meeting-organize";
 import { failureKey } from "./summary-words";
-import { openModelsFor } from "./meetings-engine";
+import { openRunFor, type RunRedo } from "./meetings-engine";
 import { createBridge } from "./meeting-bridge";
-import { clock, LiveModel, markedIds, meetingTitle, originalToggle, progressOf, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
+import { clock, LiveModel, markedIds, meetingTitle, originalToggle, speakerName, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
 import { gapsOf } from "./meeting-losses";
 import { meetingParticipants } from "./meeting-participants";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
 import { moreMenu, mountPopover, type MenuChoice } from "../ui/menus";
+import { modelName } from "../ui/model-picker";
+import { engineLabel } from "./meeting-plans";
+import { later, stepOfStage } from "./summary-steps";
+import { mountSteps } from "./summary-steps-view";
 import type { Language, Message } from "../i18n/messages";
 import { formatMeetingDate, formatMeetingLength } from "../ui/time";
 import { durations, easing, fadeThrough, hideNow, setHidden, still, swap } from "../ui/motion";
@@ -68,8 +73,12 @@ const KIND_WORDS = { decision: "kindDecision", question: "kindQuestion", blocker
 const SECTION_TITLES: Record<(typeof SECTIONS)[number], Message> = { decisions: "docAgreements", questions: "docOpenItems", keyPoints: "docKeyPoints" };
 /** The rows of a daily: the box of the meeting (its label is a mark of that kind) and a person's updates (a word). */
 const ROW_WORDS: Record<RowKind, Message> = {
-  decisions: "docAgreements", blockers: "docRowBlockers", questions: "docOpenItems",
+  team: "docRowTeam", decisions: "docAgreements", blockers: "docRowBlockers", questions: "docOpenItems",
   done: "docReportDone", next: "docReportNext", blocker: "kindBlocker", waiting: "docReportWaiting", asks: "docReportAsks",
+};
+/** How a person replied to a point, after their name ("recomienda:"). */
+const CONTRIB_WORDS: Record<ContributionKind, Message> = {
+  recommends: "docContribRecommends", helps: "docContribHelps", proposes: "docContribProposes", objects: "docContribObjects", informs: "docContribInforms",
 };
 const BOX_KIND: Partial<Record<RowKind, keyof typeof KIND_GLYPH>> = { decisions: "decision", blockers: "blocker", questions: "question" };
 /** The counts under the overview: the mark of their kind, and the words for one and for many. */
@@ -273,7 +282,8 @@ export function mountMeetingDocument(host: Host) {
   const dateValue = h("span", { class: "doc-prop-value" });
 
   /** A list of words that the person edits in place: each one with an x to take it away and a plus to add one. */
-  function tokens(prefix: string, addKey: Message, changed: (items: string[]) => void) {
+  /** `fixed` is a first token that cannot be removed (the owner among the people), left out when the list names it already. */
+  function tokens(prefix: string, addKey: Message, changed: (items: string[]) => void, fixed?: () => string | undefined) {
     let items: string[] = [];
     const list = h("span", { class: "doc-tokens" });
     const add = h("button", { type: "button", class: "doc-token-add", "aria-label": t(addKey) }, icon("plus"));
@@ -309,7 +319,12 @@ export function mountMeetingDocument(host: Host) {
     });
     input.addEventListener("blur", commit);
     function draw(): void {
-      list.replaceChildren(...items.map((word, index) => {
+      const first = fixed?.();
+      const lead = first && !items.some(word => word.toLocaleLowerCase() === first.toLocaleLowerCase()) ? [first] : [];
+      list.replaceChildren(...lead.map(word => h("span", { class: "doc-token", title: word },
+        h("span", { class: "doc-person-initial", "aria-hidden": "true", "data-tone": "0" }, Array.from(word.trim())[0]?.toLocaleUpperCase(host.language()) ?? ""),
+        h("span", { class: "doc-token-text" }, word))), ...items.map((word, at) => {
+        const index = at + lead.length;
         const remove = h("button", { type: "button", class: "doc-token-x", "aria-label": `${t("docRemoveToken")}: ${word}` }, icon("x"));
         remove.addEventListener("click", () => {
           items = items.filter(other => other !== word);
@@ -329,10 +344,11 @@ export function mountMeetingDocument(host: Host) {
     return { root, set(next: string[]) { input.value = ""; items = [...next]; draw(); }, retranslate() { add.setAttribute("aria-label", t(addKey)); addTip.dataset.tip = t(addKey); input.setAttribute("aria-label", t(addKey)); } };
   }
 
+  // The person who recorded is among the people when their voice is in the transcript, as the counter counts them.
   const people = tokens("", "docAddPerson", items => {
     if (meeting) meeting.people = items;
     queue({ people: items });
-  });
+  }, () => meeting?.segments.some(line => line.speaker === "you") ? host.settings().ownerName?.trim() || t("docOwnerSelf") : undefined);
   const tags = tokens("#", "docAddTag", items => {
     if (meeting) meeting.tags = items;
     queue({ tags: items });
@@ -435,7 +451,7 @@ export function mountMeetingDocument(host: Host) {
     if (lines.length === 0) return;
     const jobs = { format: "docUsageFormat", summary: "docUsageSummary", classify: "docUsageClassify" } as const;
     usageList.replaceChildren(...lines.map(line => {
-      const engine = line.engine === "local" ? t("meetingsEngineLocal") : line.engine;
+      const engine = engineLabel(line.engine, t);
       const bound = line.measured < line.calls;
       const parts = [
         (line.calls === 1 ? t("docUsageCallsOne") : fill(t("docUsageCalls"), { calls: String(line.calls) }))
@@ -445,7 +461,7 @@ export function mountMeetingDocument(host: Host) {
       ];
       const row = h("div", { class: "doc-usage-row" },
         h("span", { class: "doc-usage-job" }, t(jobs[line.job])),
-        h("span", { class: "doc-usage-model" }, line.model ? `${engine} · ${line.model}` : engine),
+        h("span", { class: "doc-usage-model" }, line.model ? `${engine} · ${modelName(line.model)}` : engine),
         h("span", { class: "doc-usage-figures" }, parts.join(" · ")));
       if (bound) row.title = t("docUsageLower");
       return row;
@@ -459,44 +475,49 @@ export function mountMeetingDocument(host: Host) {
   // voice, in the same popover as the transcript.
   const chips = createPeople({ translate: t, open: editable ? (voice, from) => nameVoice(voice, from) : undefined });
 
-  // Regenerate writes the summary again with the profile that Settings keep, at once. Its small menu has the other way: the
-  // picker of models. A summary that the person edited asks first, in place.
-  const regenButton = iconButton({ icon: "refresh-cw", label: t("docRegenerate"), class: "doc-regenerate", onClick: () => askRegenerate() });
-  const regenMore = moreMenu({
-    label: t("docRegenMore"), icon: "chevron-down", class: "doc-regenerate-more", fail: failed, refreshIcons: () => host.refreshIcons(),
-    choices: () => [{ glyph: "sliders-horizontal", label: t("docRegenOther"), run: regenerateWithAnother }],
-  });
-  const regenSplit = h("span", { class: "doc-regen-split" }, regenButton.root, regenMore.root);
+  // Regenerate and Process again open one window: the model and effort for this run only (the saved ones first), what is done
+  // again, the warning of an edited summary, and what it sends. Nothing of the settings changes.
+  const regenButton = iconButton({ icon: "refresh-cw", label: t("docRegenerate"), class: "doc-regenerate", onClick: () => askRun(regenButton.button, false) });
+  const regenSplit = regenButton.root;
   hideNow(regenSplit, true);
-  track(() => {
-    regenButton.setLabel(t("docRegenerate"));
-    regenMore.setLabel(t("docRegenMore"));
-  });
-  const regenAsk = confirmInline({ question: bind(h("span"), "docRegenAsk"), yes: bind(h("span"), "docRegenRun"), yesIcon: "refresh-cw", class: "doc-regen-ask" });
-  const { yes: askYes, no: askNo } = regenAsk;
-  const askBox = collapse(regenAsk.root);
-  askNo.addEventListener("click", () => {
-    askBox.set(false);
-    regenButton.button.focus({ preventScroll: true });
-  });
-  askYes.addEventListener("click", () => {
-    askBox.set(false);
-    regenerate().catch((error: unknown) => failed(error));
-  });
+  track(() => regenButton.setLabel(t("docRegenerate")));
 
   // The progress of the pass, from the stages that the work says (`meeting-summary` events), in the bar of the live view. The
   // summary under it dims and shimmers while it is written again, and the new one opens in when it arrives.
-  const progressWords = h("span", { class: "live-progress-words", role: "status" });
-  const progressFill = h("span", { class: "live-progress-fill" });
-  const progressBar = h("span", { class: "live-progress-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, progressFill);
-  const progress = collapse(h("div", { class: "live-progress doc-progress" }, progressWords, progressBar));
+  // The steps that the engine says (`summary-steps.ts`): no engine streams its tokens, so the bar shimmers between them.
+  const steps = mountSteps(t);
+  track(() => steps.retranslate());
+  const progress = collapse(h("div", { class: "live-progress doc-progress" }, steps.root));
+  /** Whether the pass that runs classifies after its summary (Procesar de nuevo), and whether it is classifying now. */
+  let passClassifies = false;
+  let classifying = false;
+  /** "Listo" stays a moment before the steps close. */
+  let lingerUntil = 0;
   function drawProgress(stage?: SummaryStage): void {
-    const value = stage ? Math.round(progressOf(stage) * 100) : 5;
-    const words = stage ? stageWords(stage, t) : t("liveStageSending");
-    setText(progressWords, words);
-    progressBar.setAttribute("aria-valuenow", String(value));
-    progressBar.setAttribute("aria-label", words);
-    progressFill.style.setProperty("--progress", `${value}%`);
+    if (!stage) {
+      steps.classify(passClassifies);
+      steps.set("sent");
+      return;
+    }
+    steps.set(later(steps.step, stepOfStage(stage.stage)), stage);
+  }
+  function finishSteps(): void {
+    classifying = false;
+    passClassifies = false;
+    steps.set("done");
+    lingerUntil = Date.now() + 1400;
+    window.setTimeout(showStatus, 1450);
+    showStatus();
+  }
+  /** The summary of the pass is in: the classification follows when the pass asked for it, else it is over. */
+  function summaryIn(): void {
+    if (!passClassifies) return finishSteps();
+    if (steps.step === "done") return;
+    classifying = true;
+    steps.set("classifying");
+    showStatus();
+    // The sample device has no events: it plays the classification.
+    if (!isTauri()) window.setTimeout(finishSteps, 2200);
   }
   let failedPass = false;
   /** Why the last pass failed, as the code of the engine (it has words in `failureKey`). */
@@ -516,7 +537,7 @@ export function mountMeetingDocument(host: Host) {
     else summarize().catch((error: unknown) => failed(error));
   });
   retrySummary.addEventListener("click", () => regenerate().catch((error: unknown) => failed(error)));
-  otherModel.addEventListener("click", () => regenerateWithAnother());
+  otherModel.addEventListener("click", () => askRun(otherModel, false));
 
   // The summary is one editor: the overview, then each topic with its points. A summary from before the redesign is its sections.
   const summaryBox = h("div", { class: "doc-editor" });
@@ -547,7 +568,7 @@ export function mountMeetingDocument(host: Host) {
     tasksSection.toggleAttribute("data-empty", tasksList.count === 0);
     setHidden(tasksSection, tasksList.count === 0 && !editable);
   }
-  const ordered = [askBox.root, progress.root, status, summarySection, tasksSection];
+  const ordered = [progress.root, status, summarySection, tasksSection];
 
   const notes = h("textarea", { class: "doc-notes", rows: "3", spellcheck: "true", "aria-labelledby": "doc-notes-title" });
   notes.addEventListener("input", () => {
@@ -1047,8 +1068,8 @@ export function mountMeetingDocument(host: Host) {
         },
       },
       ...(!editable || meeting.summaryOnly || meeting.segments.length === 0 || poll !== 0 ? [] : [{
-        glyph: "refresh-cw", label: t("docProcessAgain"), question: t("docProcessAgainAsk"),
-        run: processAgain,
+        glyph: "refresh-cw", label: t("docProcessAgain"),
+        run: async () => askRun(more.button, true),
       }]),
       ...(meeting.summaryOnly ? [] : [{
         glyph: "scissors", label: t("docKeepSummary"), question: t("docKeepAsk"), danger: true, rule: true,
@@ -1132,6 +1153,26 @@ export function mountMeetingDocument(host: Host) {
       },
       tasks: () => tasksList.count,
       absent: () => h("span", { class: "summary-absent", contenteditable: "false" }, icon("user-minus"), h("span", {}, `${t("docAbsent")}:`)),
+      folds: { open: section => fill(t("docFoldOpen"), { section }), close: section => fill(t("docFoldClose"), { section }), box: t("docFoldBox"), replies: count => fill(t("docContribCount"), { count }) },
+      avatar: voice => h("span", { class: "summary-contrib-avatar", contenteditable: "false" }, chips.avatar(`@{${voice}}`)),
+      verb: kind => h("span", { class: "summary-contrib-verb", contenteditable: "false" }, `${t(CONTRIB_WORDS[kind])}:`),
+      outcome: kind => kind === "agreed"
+        ? h("span", { class: "summary-outcome-mark", contenteditable: "false" }, icon("corner-down-right"), h("span", {}, t("docOutcomeAgreed")))
+        : h("span", { class: "point-kind summary-outcome-open", "data-kind": "question", contenteditable: "false" }, icon(KIND_GLYPH.question), h("span", {}, t("kindQuestion"))),
+      owner: (owner, text, sources) => {
+        const voice = owner ? /^@\{([a-z0-9]{1,14})\}$/.exec(owner)?.[1] : undefined;
+        if (voice) return h("span", { class: "summary-outcome-owner", contenteditable: "false" }, chips.chip(voice));
+        if (owner) return h("span", { class: "summary-outcome-owner", contenteditable: "false" }, owner);
+        if (!editable) return null;
+        const assign = h("button", { type: "button", class: "summary-outcome-assign" }, icon("user-round-plus"), h("span", {}, t("docOwnerAdd")));
+        assign.addEventListener("click", () => tasksList.assign(text.trim(), sources));
+        return tip({ text: t("docOutcomeAssignTip"), class: "summary-outcome-owner", attributes: { contenteditable: "false" } }, assign);
+      },
+      agreed: (text, go) => {
+        const link = h("button", { type: "button", class: "summary-outcome-link", "aria-label": `${t("docOutcomeGo")}: ${text}` }, icon("corner-down-right"), h("span", { class: "summary-outcome-mark" }, t("docOutcomeAgreed")), h("span", { class: "summary-outcome-text" }, text), icon("arrow-up-right"));
+        link.addEventListener("click", go);
+        return link;
+      },
     });
     host.refreshIcons();
   }
@@ -1165,7 +1206,7 @@ export function mountMeetingDocument(host: Host) {
     setHidden(status, line === undefined);
     if (line) setText(statusText, t(line));
     setText(makeWords, t(unchosen() ? "docChooseSummaries" : "docMakeSummary"));
-    progress.set(writing);
+    progress.set(writing || classifying || Date.now() < lingerUntil);
     summaryPanel.toggleAttribute("data-writing", writing);
     // While a pass writes, nobody types into what it replaces: the keyboard cannot reach the summary or the tasks either.
     editor?.editor.setEditable(editable && !writing, false);
@@ -1175,36 +1216,55 @@ export function mountMeetingDocument(host: Host) {
     setHidden(makeSummary, writing || !editable || meeting.segments.length === 0 || line === undefined || failure);
     setHidden(retrySummary, !(failure && !noRegen));
     setHidden(otherModel, !(failure && !noRegen));
-    if (writing || noRegen) askBox.set(false);
     setHidden(regenSplit, writing || noRegen);
   }
 
-  /** "Regenerar": the summary again with the profile that Settings keep. A summary that the person edited asks first, in place. */
-  function askRegenerate(): void {
+  /**
+   * The window of one run: "Procesar de nuevo" (`classify`: the summary, its title proposal and the classification, each
+   * checkable) or "Regenerar" (the summary). The model and effort apply to this run only.
+   */
+  function askRun(from: HTMLElement, classify: boolean): void {
     if (!meeting) return;
-    tabs.select("summary");
-    if (meeting.edited || meeting.summaryDoc) {
-      askBox.set(true);
-      askNo.focus({ preventScroll: true });
-      return;
-    }
-    regenerate().catch((error: unknown) => failed(error));
+    const chars = meeting.segments.reduce((sum, line) => sum + line.text.length, 0);
+    const opened = openRunFor(from, {
+      title: t(classify ? "docProcessAgain" : "docRegenerate"), meeting: title.value || meetingTitle(meeting, t),
+      edited: !!(meeting.edited || meeting.summaryDoc), chars,
+      redo: { summary: true, title: true, classify },
+      fixed: classify ? undefined : { summary: true, classify: false },
+      action: t(classify ? "docProcessAgain" : "docRegenerate"),
+      run: (profile, redo) => {
+        tabs.select("summary");
+        runAgain(profile, redo).catch((error: unknown) => failed(error));
+      },
+    });
+    if (!opened) failed("meetingsEngineFailed");
   }
 
-  /** "Regenerar con otro modelo": the picker of models, the same as Settings. What it saves is the profile of the summaries, then the summary is written again. */
-  function regenerateWithAnother(): void {
-    if (!openModelsFor(regenMore.button, askRegenerate)) failed("meetingsEngineFailed");
-  }
+  /** The options of a run for the bridge: the engine, model and effort that the person chose. */
+  const runProfile = (profile: MeetingProfile) => ({
+    engine: profile.engine, model: profile.engine.kind === "local" ? undefined : profile.engine.model || undefined, effort: profile.effort ?? undefined,
+  });
 
   /** Writes the summary again with the saved profile, and watches it as `summarize` does. The edits go. */
-  async function regenerate(): Promise<void> {
+  async function regenerate(profile?: MeetingProfile): Promise<void> {
     if (!meeting) return;
     const id = meeting.id;
     const reset = !!(meeting.summaryDoc || meeting.edited);
     const epoch = saveEpoch;
     if (!await canLeave() || epoch !== saveEpoch) return;
-    askBox.set(false);
-    await startPass(epoch, reset ? id : undefined, () => summarize(() => desktop.regenerateMeetingSummary(id), true));
+    await startPass(epoch, reset ? id : undefined, () => summarize(() => desktop.regenerateMeetingSummary(id, profile ? runProfile(profile) : {}), true));
+  }
+
+  /** What the window of a run chose. Without the summary only the classification runs, and the summary stays as it is. */
+  async function runAgain(profile: MeetingProfile, redo: RunRedo): Promise<void> {
+    if (!meeting) return;
+    if (redo.summary) return processAgain(profile, redo);
+    if (!isTauri()) organize.simulate();
+    // Only the classification: its step shows until its events say it is over.
+    passClassifies = true;
+    steps.classify(true);
+    summaryIn();
+    await desktop.processMeetingAgain(meeting.id, { ...runProfile(profile), summary: false, classify: redo.classify, title: redo.title });
   }
 
   /** Locks the summary at once, resets it when asked, and starts the pass: nobody types into it while the calls run. */
@@ -1222,15 +1282,16 @@ export function mountMeetingDocument(host: Host) {
   }
 
   /** "Procesar de nuevo": the summary, the title and what the app does after them, with the same progress. */
-  async function processAgain(): Promise<void> {
+  async function processAgain(profile: MeetingProfile, redo: RunRedo): Promise<void> {
     if (!meeting) return;
     const id = meeting.id;
-    const reset = !!(meeting.summaryDoc || meeting.edited);
+    const reset = redo.summary && !!(meeting.summaryDoc || meeting.edited);
     const epoch = saveEpoch;
     if (!await canLeave() || epoch !== saveEpoch) return;
     await startPass(epoch, reset ? id : undefined, async () => {
       if (!isTauri()) organize.simulate();
-      await summarize(() => desktop.processMeetingAgain(id), true);
+      passClassifies = redo.classify;
+      await summarize(() => desktop.processMeetingAgain(id, { ...runProfile(profile), summary: true, classify: redo.classify, title: redo.title }), true);
     });
   }
 
@@ -1238,9 +1299,19 @@ export function mountMeetingDocument(host: Host) {
   function onSummaryEvent(event: SummaryEvent): void {
     if (!meeting || event.meeting !== meeting.id) return;
     organize.event(event);
+    // The classification of a pass that asked for it, which goes on after the poll of its summary.
+    if (passClassifies && (event.kind === "classified" || (event.kind === "state" && event.pass === "classify"))) {
+      if (event.kind === "state" && event.state === "working") {
+        classifying = true;
+        steps.set("classifying");
+        showStatus();
+      } else if (event.kind === "classified" || event.state === "done" || event.state === "failed") finishSteps();
+      return;
+    }
     if (poll === 0) return;
     if (event.kind === "stage") drawProgress({ stage: event.stage, part: event.part, of: event.of });
     else if (event.kind === "state" && event.state === "failed") {
+      passClassifies = false;
       failedPass = true;
       failedCode = event.code;
       window.clearInterval(poll);
@@ -1309,7 +1380,11 @@ export function mountMeetingDocument(host: Host) {
     const before = meeting.summary?.updatedAt ?? 0;
     failedPass = false;
     failedCode = null;
+    classifying = false;
+    lingerUntil = 0;
     drawProgress();
+    // The sample device has no events: it plays the steps of the call.
+    if (!isTauri()) for (const [stage, at] of [["waiting", 1200], ["checking", 3400]] as const) window.setTimeout(() => { if (poll !== 0) drawProgress({ stage, part: null, of: null }); }, at);
     starting = true;
     showStatus();
     try {
@@ -1336,7 +1411,10 @@ export function mountMeetingDocument(host: Host) {
         if (done || polls >= POLL_LIMIT) {
           stop();
           await reload();
-          if (done) opensIn();
+          if (done) {
+            opensIn();
+            summaryIn();
+          }
         }
       } catch (error) {
         if (epoch !== saveEpoch) return;
@@ -1369,7 +1447,6 @@ export function mountMeetingDocument(host: Host) {
       setPanel(false);
       failedPass = false;
       failedCode = null;
-      askBox.set(false);
       const next = await desktop.getMeeting(id);
       if (!current()) return;
       setHidden(root, false);

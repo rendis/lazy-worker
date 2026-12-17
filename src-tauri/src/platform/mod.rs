@@ -20,8 +20,10 @@ mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+mod global_shortcut;
 mod install;
 mod jobs;
+mod launcher_window;
 mod link_priority;
 mod login_item;
 pub mod web_page;
@@ -105,8 +107,13 @@ pub use clipboard::Clipboard;
 pub use device_info::{DeviceInfo, DeviceKind};
 pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
 pub use documents::{BackupExclusion, Documents};
+pub use global_shortcut::{
+    GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
+    SHORTCUT_UNAVAILABLE,
+};
 pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
+pub use launcher_window::LauncherWindow;
 pub use link_priority::{LinkPriority, LINK_PRIORITY_CANCELED, LINK_PRIORITY_FAILED};
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
@@ -218,6 +225,8 @@ pub struct System {
     pub meeting_audio: Arc<dyn MeetingAudio>,
     pub meeting_screen: Arc<dyn MeetingScreen>,
     pub floating_window: Arc<dyn FloatingWindow>,
+    pub launcher_window: Arc<dyn LauncherWindow>,
+    pub global_shortcut: Arc<dyn GlobalShortcut>,
     pub screen_cover: Arc<dyn ScreenCover>,
     pub transcriber: Arc<dyn Transcriber>,
     pub speakers: Arc<dyn Speakers>,

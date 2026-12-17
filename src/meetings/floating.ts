@@ -15,11 +15,14 @@ import { createPeople } from "./speaker-chips";
 import { indicatorOf, summaryButtonOf, type Indicator, type SummaryButton } from "./float-state";
 import { SPEECH_MODELS, engineOf, pendingChoice, speechModelName, type SpeechChoice, type SpeechEngine } from "./speech-model";
 import { failureKey, formatWords } from "./summary-words";
+import { stepOfStage, type Step } from "./summary-steps";
 import {
-  ago, clock, followEnd, LiveModel, markedIds, originalToggle, progressOf, screenWords, stageWords, summaryDrawer, transcriptDrawer, type FloatingSize, type TranscriptState, type Turn, type WindowState,
+  ago, clock, followEnd, LiveModel, markedIds, originalToggle, screenWords, stageWords, summaryDrawer, transcriptDrawer, type FloatingSize, type TranscriptState, type Turn, type WindowState,
 } from "./meeting-live";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { durations, fadeText, only, reducedMotion, setHidden } from "../ui/motion";
+
+const STEP_WORDS: Record<Step, Message> = { sent: "stepSent", thinking: "stepThinking", writing: "stepWriting", classifying: "stepClassifying", done: "stepDone" };
 
 /**
  * The floating panel shows the live transcript, and the summary once it is wide enough. The bar is the same in its three
@@ -173,7 +176,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   // --- The summary: its button, in the strip of the standard size and in the column of the expanded one ---------------
 
-  type SummaryControl = { root: HTMLButtonElement; draw(state: SummaryButton, percent: number): void };
+  type SummaryControl = { root: HTMLButtonElement; draw(state: SummaryButton): void };
   function summaryControl(): SummaryControl {
     const word = h("span", { class: "float-sum-word" });
     const button = h("button", { type: "button", class: "float-sum", "data-state": "idle" },
@@ -191,14 +194,13 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     });
     return {
       root: button,
-      draw(state, percent) {
+      draw(state) {
         const words: Record<SummaryButton, string> = {
-          idle: t("floatSummarize"), queued: t("floatQueued"), working: fill(t("floatSummarizingPercent"), { percent }),
+          idle: t("floatSummarize"), queued: t("floatQueued"), working: t("floatSummarizing"),
           current: t("floatUpToDate"), failed: t("liveRetry"),
         };
         button.dataset.state = state;
         button.setAttribute("aria-disabled", String(state === "working" || state === "queued"));
-        button.style.setProperty("--progress", state === "working" ? `${percent}%` : "0%");
         fadeText(word, words[state]);
       },
     };
@@ -481,8 +483,9 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     indicator.inert = kind === null;
     indicator.toggleAttribute("data-press", kind === "failed");
     const button = summaryButtonOf({ summarizing: working, queued: model.queued && !working, failed: summaryFailed, current: model.upToDate });
-    const percent = model.stage ? Math.round(progressOf(model.stage) * 100) : 5;
-    for (const control of [stripButton, columnButton]) control.draw(button, percent);
+    // No engine streams its tokens: the step is said, and the bars shimmer (`floating.css`) instead of a share.
+    const step = model.stage ? t(STEP_WORDS[stepOfStage(model.stage.stage)]) : t("stepSent");
+    for (const control of [stripButton, columnButton]) control.draw(button);
     const since = model.summaryAt === null ? t("floatSummaryNone") : fill(t("floatSummaryAge"), { age: ago((Date.now() - model.summaryAt) / 1000) });
     const why = summaryFailed ? t(failureKey(model.summaryCode)) : "";
     const stage = working ? (model.stage ? stageWords(model.stage, t) : t("liveStageSending")) : "";
@@ -492,8 +495,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     stripText.dataset.failed = String(summaryFailed);
     if (working) {
       setText(stageText, stage);
-      setText(stagePercent, `${percent} %`);
-      stageFill.style.setProperty("--progress", `${percent}%`);
+      setText(stagePercent, step);
     }
     stageBox.set(working);
     if (summaryFailed) setText(failText, why);

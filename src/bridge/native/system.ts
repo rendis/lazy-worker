@@ -4,8 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Language } from "../../i18n/messages";
 import type {
-  ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LidMode, LidStatus,
-  NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
+  ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LauncherShortcut, LauncherShortcutStatus, LauncherSnapshot, LidMode, LidStatus,
+  MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
   Theme, UpdateChannel, UpdateProgress, UpdateStatus,
 } from "../desktop-types";
 import * as preview from "../preview";
@@ -95,6 +95,66 @@ export const systemBridge = {
   async saveAutoUpdate(enabled: boolean): Promise<void> {
     if (native) return call("setAutoUpdate", { enabled });
     return preview.preferences.saveAutoUpdate(enabled);
+  },
+  async saveMirrorAutoClose(mode: MirrorAutoClose): Promise<void> {
+    if (native) return call("setMirrorAutoClose", { mode });
+    return preview.preferences.saveMirrorAutoClose(mode);
+  },
+  async saveLauncherShortcut(shortcut: LauncherShortcut): Promise<LauncherShortcut> {
+    if (native) return call("setLauncherShortcut", { shortcut });
+    return preview.preferences.saveLauncherShortcut(shortcut);
+  },
+  async getLauncherStatus(): Promise<LauncherShortcutStatus> {
+    if (native) return call("getLauncherStatus");
+    const prefs = await preview.preferences.getPreferences();
+    const s = prefs.launcherShortcut;
+    const conflict = previewQuery.has("shortcut-conflict") && s.alt && !s.cmd && !s.ctrl && !s.shift && s.key === "space"
+      ? "system"
+      : undefined;
+    return {
+      shortcut: s,
+      registered: s.enabled && s.key.trim().length > 0 && !conflict,
+      conflict,
+      presets: [
+        { shortcut: { enabled: true, alt: true, cmd: false, ctrl: false, shift: false, key: "space" }, conflict },
+        { shortcut: { enabled: true, alt: false, cmd: true, ctrl: false, shift: true, key: "space" } },
+        { shortcut: { enabled: true, alt: false, cmd: false, ctrl: true, shift: false, key: "space" }, conflict: "system" },
+        { shortcut: { enabled: true, alt: true, cmd: false, ctrl: false, shift: false, key: "k" } },
+      ],
+    };
+  },
+  async onLauncherHotkeyFired(onFire: () => void): Promise<void> {
+    if (native) await listen("launcher-hotkey-fired", onFire);
+  },
+  async openLauncher(): Promise<void> {
+    if (native) return call("openLauncher");
+  },
+  async hideLauncher(restoreFocus = true): Promise<void> {
+    if (native) return call("hideLauncher", { restoreFocus });
+  },
+  async resizeLauncher(height: number): Promise<void> {
+    if (native) return call("resizeLauncher", { height });
+  },
+  async openInApp(route: string): Promise<void> {
+    if (native) return call("openInApp", { route });
+  },
+  async getLauncherSnapshot(): Promise<LauncherSnapshot> {
+    if (native) return call("getLauncherSnapshot");
+    throw "unsupported";
+  },
+  async refreshLauncher(): Promise<void> {
+    if (native) return call("refreshLauncher");
+  },
+  async startSelectedTools(): Promise<Statuses> {
+    if (native) return call("startSelectedTools");
+    return preview.awake.getStatuses();
+  },
+  async stopSelectedTools(): Promise<Statuses> {
+    if (native) return call("stopSelectedTools");
+    return preview.awake.getStatuses();
+  },
+  async onLauncherOpenRoute(open: (route: string) => void): Promise<void> {
+    if (native) await listen<{ route: string }>("launcher-open-route", event => open(event.payload.route));
   },
   /** Plays a notification sound. A browser preview has none. */
   async playNotificationSound(soundName: SoundName): Promise<void> {

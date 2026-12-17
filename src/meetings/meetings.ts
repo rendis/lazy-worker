@@ -11,7 +11,7 @@ const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "j
 import { mountEnginePicker, planGlyph, rememberedModels } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
 import { mountMeetingPages } from "./meetings-pages";
-import { costText, effortMark, isLow, mountPlanMeter, usageText, type MeterJob } from "./meeting-plans";
+import { costText, effortMark, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { mountStatus, needs, setSlot } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
@@ -474,7 +474,7 @@ export function mountMeetings(host: Host) {
     const render = () => {
       const saved = settings[role];
       const engineName = (engine: MeetingEngine) => engine.kind === "local" ? t("meetingsEngineLocal")
-        : engine.kind === "plan" ? t(engine.plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0]
+        : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name ?? engine.server;
       choose.disabled = !enabled;
 
@@ -1095,12 +1095,14 @@ export function mountMeetings(host: Host) {
     attributes: { "aria-controls": settingsPanel.id },
   });
   const { button: gear, root: gearTip } = gearIcon;
+  // The one control of the header that a document keeps (`layout.css`).
+  gearTip.classList.add("meetings-gear-tip");
   // The status of Meetings sits before Grabar: what it prepares, or what waits, and the one place of the downloads.
   const status = mountStatus({
     translate: t, settings: () => settings, state: () => state, engineProblem,
     summariesBy: () => {
       const engine = settings.summary.engine;
-      return engine.kind === "local" ? undefined : engine.kind === "plan" ? t(engine.plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0]
+      return engine.kind === "local" ? undefined : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name;
     },
     // The status says what waits, so it opens on it: the summaries when they are what is missing.
@@ -1129,7 +1131,7 @@ export function mountMeetings(host: Host) {
       }
       return used.map(plan => {
         const usage = state!.plans[plan].usage;
-        return { plan, name: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0], usage, low: isLow(usage, settings.planLimit) };
+        return { plan, name: planName(plan, t), usage, low: isLow(usage, settings.planLimit) };
       });
     },
     jobs: () => [formatTask.said(), summaryTask.said()],

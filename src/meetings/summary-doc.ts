@@ -15,7 +15,7 @@ export type Layout = 1 | 2;
 export const heading = (level: 2 | 3, text: string, attrs: Record<string, unknown> = {}): JSONContent => ({ type: "heading", attrs: { level, ...attrs }, content: [{ type: "text", text }] });
 
 /** The rows of a daily: the box of the whole meeting (agreements, blockers, open questions) and a person's updates. */
-export const BOX_ROWS = ["decisions", "blockers", "questions"] as const;
+export const BOX_ROWS = ["team", "decisions", "blockers", "questions"] as const;
 export const PERSON_ROWS = ["done", "next", "blocker", "waiting", "asks"] as const;
 export type RowKind = (typeof BOX_ROWS)[number] | (typeof PERSON_ROWS)[number];
 

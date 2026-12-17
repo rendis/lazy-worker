@@ -122,7 +122,7 @@ mod tests {
         let rig = rig();
         let smooth = rig.smooth(true);
         let live = idle_live("d", "com.apple.TextEdit");
-        rig.mirrors.insert(live.clone());
+        rig.mirrors.insert(live.clone(), 0);
         smooth.recompute();
         assert_eq!(rig.live(), 1);
         // A mirror here and one served at once still make one hold.

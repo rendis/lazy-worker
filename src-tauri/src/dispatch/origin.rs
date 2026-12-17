@@ -125,6 +125,8 @@ pub(super) enum Route {
     /// The floating window of a recording: this device's own, with the rights of the person here, but only for the
     /// few requests that its controls need.
     Floating,
+    /// The global quick launcher: this device's own, limited to the launcher and execution actions it exposes.
+    Launcher,
     Preview,
     Device(String),
 }
@@ -138,6 +140,9 @@ impl Route {
         }
         if label == meetings::floating::LABEL {
             return Ok(Self::Floating);
+        }
+        if label == crate::launcher::LABEL {
+            return Ok(Self::Launcher);
         }
         if label == meetings::floating::PREVIEW {
             return Ok(Self::Preview);
@@ -205,6 +210,41 @@ pub(super) fn floating_meeting(request: &Request) -> Option<&str> {
     }
 }
 
+/// What the global launcher window may ask: read its snapshot, manage its own window, and run direct actions.
+pub(super) fn launcher_may(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::WindowReady
+            | Request::GetViewer
+            | Request::GetLauncherSnapshot
+            | Request::RefreshLauncher
+            | Request::HideLauncher { .. }
+            | Request::ResizeLauncher { .. }
+            | Request::OpenInApp { .. }
+            | Request::SetToolActive { .. }
+            | Request::StartSelectedTools
+            | Request::StopSelectedTools
+            | Request::LaunchProxyApp { .. }
+            | Request::LaunchWithProvider { .. }
+            | Request::CopyProxyCommand { .. }
+            | Request::SetProviderActive { .. }
+            | Request::UseApplication { .. }
+            | Request::EndAppMirror { .. }
+            | Request::OpenScreen { .. }
+            | Request::OpenShell { .. }
+            | Request::OpenRemoteWindow { .. }
+            | Request::CheckDevice { .. }
+            | Request::GetCachedIcon { .. }
+            | Request::RunAction { .. }
+            | Request::RemoteCall { .. }
+            | Request::StopMeetingRecording
+            | Request::PauseMeetingRecording { .. }
+            | Request::ShowMeetingWindow
+            | Request::OpenMeetingInApp { .. }
+            | Request::SearchMeetings { .. }
+    )
+}
+
 pub(super) fn plan(route: &Route, request: &Request) -> Plan {
     match route {
         Route::Local | Route::Device(_) if matches!(request,
@@ -213,6 +253,8 @@ pub(super) fn plan(route: &Route, request: &Request) -> Plan {
         Route::Local => Plan::Here,
         Route::Floating if floating_may(request) => Plan::Here,
         Route::Floating => Plan::Refuse,
+        Route::Launcher if launcher_may(request) => Plan::Here,
+        Route::Launcher => Plan::Refuse,
         Route::Preview => match request {
             Request::WindowReady => Plan::Here,
             Request::SetMeetingWindow { .. } | Request::HideMeetingWindow

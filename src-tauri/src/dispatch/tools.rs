@@ -74,6 +74,8 @@ pub(super) async fn run(
             }
             json(statuses)
         }
+        Request::StartSelectedTools => json(locked("workerUnavailable")?.start_selected()),
+        Request::StopSelectedTools => json(locked("workerUnavailable")?.stop_selected()),
         Request::SetLidMode { mode } => {
             if cfg!(feature = "local-preview") { return Err("unsupported"); }
             set_lid_mode(origin, controller, mode).await

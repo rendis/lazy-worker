@@ -1,7 +1,8 @@
-import { desktop, type AppMirror, type AppMirrorStatus, type RemoteDevice, type RemoteApp, type SmoothMirror } from "../bridge/desktop";
+import { desktop, type AppMirror, type AppMirrorStatus, type MirrorAutoClose, type RemoteDevice, type RemoteApp, type SmoothMirror } from "../bridge/desktop";
+import type { Message } from "../i18n/messages";
 import { h, icon, setAttribute, collapse, fill, note } from "../ui/dom";
 import { fadeText, setHidden, spotlight } from "../ui/motion";
-import { actionButton, countBadge, tip as tipOf, iconButton as iconButtonOf, infoTip, setOpening, setTone, settingRow as settingRowOf, switchControl, textLink, withReason } from "../ui/ui";
+import { actionButton, countBadge, tip as tipOf, iconButton as iconButtonOf, infoTip, segments, setOpening, setTone, settingRow as settingRowOf, switchControl, textLink, withReason } from "../ui/ui";
 import { moreMenu } from "../ui/menus";
 import { askPermission } from "../ui/permission";
 import { isLinkError } from "../bridge/remote";
@@ -50,6 +51,8 @@ export type AppsApi = {
   shownApps: (device: RemoteDevice, listed: readonly RemoteApp[], query: string, shellOn: boolean) => AppItem[];
   /** The line "Prioritize smoothness", for the tab of a device (with the other device's answer) and for this device. */
   smoothRow: () => { root: HTMLElement; update(options: { shown: boolean; name?: string; remote?: SmoothMirror }): void };
+  /** The line "Close unused app windows", for the Applications tab of a controlled device. */
+  autoCloseRow: () => { root: HTMLElement; update(options: { shown: boolean }): void };
   /** What this device has of what it needs to share an application, once it has answered. */
   localMirror: () => AppMirrorStatus | undefined;
   /** Explains first, then asks macOS for the first permission this device lacks. */
@@ -134,6 +137,9 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
   let quick: AppMirror[] = [];
   let smooth: SmoothMirror | undefined;
   let changingSmooth = false;
+  let autoClose: MirrorAutoClose = "never";
+  let autoCloseLoaded = false;
+  let changingAutoClose = false;
   let localStatus: AppMirrorStatus | undefined;
 
   /** Whether the device let this one use its applications in a window here, from the session that was read last. */
@@ -162,8 +168,9 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     ctx.render();
   }
 
-  /** Reads what this device has for sharing and whether it prioritizes smoothness. A failed read keeps the last answer. */
+  /** Reads what this device has for sharing and its local mirror settings. A failed read keeps the last answer. */
   async function readLocalMirror(): Promise<void> {
+    if (desktop.remote) return;
     try {
       localStatus = await desktop.getAppMirrorStatus();
     } catch {
@@ -174,14 +181,23 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     } catch {
       // The switch stays off until it is known.
     }
+    try {
+      const saved = (await desktop.getPreferences()).mirrorAutoClose ?? "never";
+      if (!changingAutoClose) autoClose = saved;
+      autoCloseLoaded = true;
+    } catch {
+      // Keeps its last known value until read.
+    }
     ctx.render();
   }
-  void readMirrors();
-  void readQuick();
-  void readLocalMirror();
-  void desktop.onAppMirrorsChanged(() => void readMirrors());
-  // The person allows a permission in System Settings, then comes back: the row says what is still missing.
-  window.addEventListener("focus", () => void readLocalMirror());
+  if (!desktop.remote) {
+    void readMirrors();
+    void readQuick();
+    void readLocalMirror();
+    void desktop.onAppMirrorsChanged(() => void readMirrors());
+    // The person allows a permission in System Settings, then comes back: the row says what is still missing.
+    window.addEventListener("focus", () => void readLocalMirror());
+  }
 
   /** Explains first, then asks macOS for the first permission this device lacks. */
   async function requestMirrorAccess(trigger: HTMLElement): Promise<void> {
@@ -254,6 +270,64 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     }
     changingSmooth = false;
     await readLocalMirror();
+  }
+
+  const autoCloseChoices: readonly { id: MirrorAutoClose; label: Message }[] = [
+    { id: "never", label: "mirrorAutoCloseNever" },
+    { id: "after10m", label: "mirrorAutoClose10m" },
+    { id: "after30m", label: "mirrorAutoClose30m" },
+    { id: "after1h", label: "mirrorAutoClose1h" },
+  ];
+
+  /** The line "Close unused app windows": chooses when idle or minimized remote app windows close on this device. */
+  function autoCloseRow() {
+    const info = infoTip();
+    const label = h("span", { class: "setting-label" }, bind(h("span"), "mirrorAutoClose"), " ", info);
+    const group = segments({
+      name: "mirror-auto-close", fit: true, class: "mirror-auto-close",
+      choices: autoCloseChoices.map(({ id, label: key }) => ({ value: id, label: bind(h("span"), key) })),
+    });
+    const buttons = autoCloseChoices.map(({ id }, index) => {
+      const button = group.querySelectorAll<HTMLButtonElement>("button")[index];
+      button.addEventListener("click", () => { void changeAutoClose(id); });
+      return { id, button };
+    });
+    const row = settingRowOf({
+      icon: "clock", label, plain: true, class: "device-access mirror-auto-close-row",
+      note: bind(h("span", { class: "setting-note" }), "mirrorAutoCloseNote"),
+      control: group,
+    });
+    const box = collapse(row);
+    return {
+      root: box.root,
+      update(options: { shown: boolean }): void {
+        box.set(options.shown);
+        setTip(info, t("mirrorAutoCloseHelp"));
+        setAttribute(info, "aria-label", t("mirrorAutoCloseHelp"));
+        setAttribute(group, "aria-label", t("mirrorAutoClose"));
+        const off = !autoCloseLoaded || changingAutoClose;
+        for (const { id, button } of buttons) {
+          button.setAttribute("aria-pressed", String(autoClose === id));
+          if (button.disabled !== off) button.disabled = off;
+        }
+      },
+    };
+  }
+
+  async function changeAutoClose(mode: MirrorAutoClose): Promise<void> {
+    if (changingAutoClose || mode === autoClose) return;
+    const previous = autoClose;
+    autoClose = mode;
+    changingAutoClose = true;
+    ctx.render();
+    try {
+      await desktop.saveMirrorAutoClose(mode);
+    } catch (error) {
+      autoClose = previous;
+      host.fail(error);
+    }
+    changingAutoClose = false;
+    ctx.render();
   }
 
   /** What a failed try says, in plain words and by name. A device that lacks a permission is asked which one. */
@@ -604,7 +678,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       const waiting = countBadge("", { class: "app-waiting" });
       const tipped = tipOf({ text: "", class: "app-waiting-tip" }, waiting);
       setHidden(tipped, true);
-      const root = h("div", { class: "device-row app-row", "data-use": app.use || undefined },
+      const root = h("div", { class: "device-row app-row", "data-use": app.use || undefined, "data-bundle-id": app.bundleId },
         appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), route.root, controls.failure.root, controls.help), tipped, ...controls.nodes);
       return {
         root,
@@ -666,6 +740,6 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
 
   return {
     watchApps, appOpenButton, readApps, appRow, appsOf, shownApps,
-    smoothRow, localMirror: () => localStatus, requestMirrorAccess,
+    smoothRow, autoCloseRow, localMirror: () => localStatus, requestMirrorAccess,
   };
 }

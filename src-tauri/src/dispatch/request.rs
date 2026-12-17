@@ -61,6 +61,8 @@ pub enum Request {
     SetUpdateChannel { channel: crate::preferences::UpdateChannel },
     /// Whether this device installs an update by itself when nobody needs it. Only the person at this device chooses it.
     SetAutoUpdate { enabled: bool },
+    /// When a mirrored application window opened on this device closes by itself after going unused.
+    SetMirrorAutoClose { mode: crate::preferences::MirrorAutoClose },
     SetLanguage { language: Language },
     SetTheme { theme: Theme },
     /// How long Activity runs. Process mode takes a PID: another device cannot list the programs here, as in Caffeinate.
@@ -436,9 +438,20 @@ pub enum Request {
     /// "Regenerar resumen": the final summary of a finished meeting again, with the saved Resumen profile where a field is
     /// left out. The summary that the person edited stays.
     RegenerateMeetingSummary { id: String, engine: Option<meetings::settings::Engine>, model: Option<String>, effort: Option<meetings::settings::Effort> },
-    /// "Procesar de nuevo": runs everything that the app does after a meeting ends once more with the saved profiles: the final summary now,
-    /// and later the type, tags, folder and title. A meeting that still records is refused.
-    ProcessMeetingAgain { id: String },
+    /// "Procesar de nuevo": runs everything that the app does after a meeting ends once more: the final summary now, and later
+    /// the type, tags, folder and title. `engine`, `model` and `effort` choose the profile of this run only (the saved Resumen
+    /// profile where a field is left out); the settings never change. `summary`, `classify` and `title` false leave the summary,
+    /// the type, tags and folder, or the title proposal as they are (all true when left out). A meeting that still records is
+    /// refused, and so is a run with neither the summary nor the classification.
+    ProcessMeetingAgain {
+        id: String,
+        engine: Option<meetings::settings::Engine>,
+        model: Option<String>,
+        effort: Option<meetings::settings::Effort>,
+        summary: Option<bool>,
+        classify: Option<bool>,
+        title: Option<bool>,
+    },
     /// Starts the sign-in of a plan (a device code, or GitHub's), and answers the code that the person types.
     StartMeetingPlanSignIn { plan: meetings::settings::Plan },
     CancelMeetingPlanSignIn,
@@ -501,6 +514,28 @@ pub enum Request {
     NameMeetingSpeaker { meeting: String, voice: String, name: String },
     /// "No" to the name that the meeting window showed for a voice: that name is not proposed again for it.
     RejectMeetingName { meeting: String, voice: String },
+
+    // Global quick launcher (`src-tauri/src/launcher.rs`). Local-only: only the person at this device uses it.
+    /// Live snapshot of local tools, AI apps, providers, actions, devices, and cached remote apps/actions.
+    GetLauncherSnapshot,
+    /// Current registration and OS conflict status for the launcher shortcut and recommended presets.
+    GetLauncherStatus,
+    /// Triggers a non-blocking refresh of online paired devices and installed AI clients.
+    RefreshLauncher,
+    /// Opens the global launcher window.
+    OpenLauncher,
+    /// Hides the global launcher window, optionally returning keyboard focus to the previous app.
+    HideLauncher { #[serde(default)] restore_focus: bool },
+    /// Resizes the launcher window height to fit its rendered list while keeping its top edge fixed.
+    ResizeLauncher { height: f64 },
+    /// Brings the main Lazy Worker panel forward and navigates to `route`.
+    OpenInApp { route: String },
+    /// Changes the global shortcut that opens the launcher.
+    SetLauncherShortcut { shortcut: crate::platform::Shortcut },
+    /// Starts all tools marked for Quick start.
+    StartSelectedTools,
+    /// Stops all tools marked for Quick start that are currently running.
+    StopSelectedTools,
 }
 
 /// The other side of a mailbox conversation: a device that this one controls, or a device that controls this one.

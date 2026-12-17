@@ -188,12 +188,12 @@ func runHost(bundle: String, path: String?, size: (Int, Int)) {
     _ = session
 }
 
-func runView(title: String?, waiting: String?, spanish: Bool) {
+func runView(title: String?, waiting: String?, spanish: Bool, closeAfter: Int) {
     // The mirror forwards input as it comes: the system must not put its timers together while it is in the background.
     let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "mirror")
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
-    let viewer = Viewer(wire: Wire(), title: title, waiting: waiting, spanish: spanish)
+    let viewer = Viewer(wire: Wire(), title: title, waiting: waiting, spanish: spanish, closeAfter: closeAfter)
     app.delegate = viewer
     app.run()
     _ = awake
@@ -201,7 +201,7 @@ func runView(title: String?, waiting: String?, spanish: Bool) {
 
 func usage() -> Never {
     fail("""
-    usage: mirror status | mirror badges | mirror request screenRecording|accessibility | mirror host --bundle <bundle id> [--path <absolute path>] [--size WxH] | mirror view [--title <text>] [--waiting <text>] [--language en|es]
+    usage: mirror status | mirror badges | mirror request screenRecording|accessibility | mirror host --bundle <bundle id> [--path <absolute path>] [--size WxH] | mirror view [--title <text>] [--waiting <text>] [--language en|es] [--close-after <minutes>]
     """, code: 2)
 }
 
@@ -233,7 +233,8 @@ case "host":
 case "view":
     // The app says its language; alone, the system's first language decides.
     let spanish = arg("language").map { $0 == "es" } ?? (Locale.preferredLanguages.first?.hasPrefix("es") ?? false)
-    runView(title: arg("title"), waiting: arg("waiting"), spanish: spanish)
+    let closeAfter = min(max(arg("close-after").flatMap(Int.init) ?? 0, 0), 24 * 60)
+    runView(title: arg("title"), waiting: arg("waiting"), spanish: spanish, closeAfter: closeAfter)
 default:
     usage()
 }

@@ -1,7 +1,7 @@
 // The settings that a browser preview keeps in local storage.
 import {
-  type CaffeinateSettings, type ClientRoute, type NotificationSettings, type Preferences, type ProxyApp, type ProxySettings, type RunFor,
-  type Theme, type UpdateChannel, builtInClient, builtInClients, defaults, noClientModels,
+  type CaffeinateSettings, type ClientRoute, type LauncherShortcut, type MirrorAutoClose, type NotificationSettings, type Preferences, type ProxyApp, type ProxySettings, type RunFor,
+  type Theme, type UpdateChannel, builtInClient, builtInClients, defaultLauncherShortcut, defaults, noClientModels,
 } from "../desktop-types";
 import { type Viewer } from "../remote";
 import { type ToolId } from "../tools";
@@ -40,6 +40,7 @@ export function loadPreviewPreferences(): Preferences {
     quickStart: { ...defaults.quickStart, ...saved.quickStart },
     lastUsed: { ...defaults.lastUsed, ...saved.lastUsed },
     notifications: { ...defaults.notifications, ...saved.notifications },
+    launcherShortcut: { ...defaultLauncherShortcut, ...saved.launcherShortcut },
     meetings: { ...defaults.meetings, ...saved.meetings },
     proxy: {
       ...defaults.proxy,
@@ -125,4 +126,14 @@ export async function saveUpdateChannel(channel: UpdateChannel): Promise<void> {
 
 export async function saveAutoUpdate(enabled: boolean): Promise<void> {
   savePreview(current => ({ ...current, autoUpdate: enabled }));
+}
+
+export async function saveMirrorAutoClose(mode: MirrorAutoClose): Promise<void> {
+  savePreview(current => ({ ...current, mirrorAutoClose: mode }));
+}
+
+export async function saveLauncherShortcut(shortcut: LauncherShortcut): Promise<LauncherShortcut> {
+  const normalized = { ...shortcut, key: shortcut.key.trim().toLowerCase() };
+  savePreview(current => ({ ...current, launcherShortcut: normalized }));
+  return normalized;
 }

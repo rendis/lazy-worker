@@ -53,6 +53,11 @@ const STATUS_WAIT: Duration = Duration::from_secs(20);
 const ANSWER_WAIT: Duration = Duration::from_secs(50);
 /// The frame that asks the viewer to bring its window forward: kind 7, no payload (`native/mirror/Wire.swift`).
 const FRONT: [u8; 5] = [7, 0, 0, 0, 0];
+/// The frame that tells a live viewer its new auto-close limit in minutes: kind 13, 2-byte BE u16 (`native/mirror/Wire.swift`).
+fn close_after_frame(minutes: u32) -> [u8; 7] {
+    let clamped = u16::try_from(minutes).unwrap_or(u16::MAX).to_be_bytes();
+    [13, 0, 0, 0, 2, clamped[0], clamped[1]]
+}
 
 /// What a refusal of the link or the stream can say. Another word becomes `streamFailed`.
 const REFUSALS: [Code; 9] = [
@@ -472,6 +477,12 @@ impl Live {
         self.input.lock().is_ok_and(|mut writer| write_all(&mut **writer, &FRONT))
     }
 
+    /// Tells the live viewer the updated idle auto-close minutes (`0` = never).
+    pub fn set_close_after(&self, minutes: u32) -> bool {
+        let frame = close_after_frame(minutes);
+        self.input.lock().is_ok_and(|mut writer| write_all(&mut **writer, &frame))
+    }
+
     /// Ends the window, the stream and the program of the other device behind it.
     pub fn end(&self) {
         self.ends.end();
@@ -516,6 +527,7 @@ pub fn connect(stream: DeviceStream, device: &str, bundle: &str, title: &str, wo
 pub struct Mirrors {
     live: Mutex<HashMap<(String, String), Arc<Live>>>,
     opening: Mutex<HashSet<(String, String)>>,
+    close_after: std::sync::atomic::AtomicU32,
 }
 
 /// The right to open one mirror, which nobody else has for the same device and application until it drops.
@@ -546,9 +558,15 @@ impl Mirrors {
         Ok(Opening { mirrors: self, key })
     }
 
-    pub fn insert(&self, live: Arc<Live>) {
-        if let Ok(mut map) = self.live.lock() {
-            map.insert((live.device.clone(), live.bundle.clone()), live);
+    /// Inserts `live` and pushes the current `close_after` if it changed while `live` was connecting.
+    pub fn insert(&self, live: Arc<Live>, opened_minutes: u32) {
+        let latest = {
+            let Ok(mut map) = self.live.lock() else { return };
+            map.insert((live.device.clone(), live.bundle.clone()), live.clone());
+            self.close_after.load(std::sync::atomic::Ordering::SeqCst)
+        };
+        if latest != opened_minutes {
+            let _ = live.set_close_after(latest);
         }
     }
 
@@ -573,6 +591,15 @@ impl Mirrors {
         let mut list: Vec<_> = self.live.lock().map(|map| map.keys().cloned().collect()).unwrap_or_default();
         list.sort();
         list
+    }
+
+    /// Records `minutes` (`0` = never) and updates every live mirror viewer on this device.
+    pub fn set_close_after(&self, minutes: u32) {
+        self.close_after.store(minutes, std::sync::atomic::Ordering::SeqCst);
+        let active: Vec<Arc<Live>> = self.live.lock().map(|map| map.values().cloned().collect()).unwrap_or_default();
+        for live in active {
+            let _ = live.set_close_after(minutes);
+        }
     }
 
     /// Ends one mirror, and gives it back if it was there.
@@ -700,6 +727,53 @@ mod tests {
         assert_eq!(read_line(&mut Cursor::new(b"no end".to_vec()), 8), None);
         assert_eq!(read_line(&mut Cursor::new(b"123456789\n".to_vec()), 8), None);
         assert_eq!(read_line(&mut Cursor::new(b"12345678\n".to_vec()), 8), Some(b"12345678".to_vec()));
+    }
+
+    #[test]
+    fn close_after_frame_encodes_kind_and_big_endian_minutes() {
+        assert_eq!(close_after_frame(0), [13, 0, 0, 0, 2, 0, 0]);
+        assert_eq!(close_after_frame(10), [13, 0, 0, 0, 2, 0, 10]);
+        assert_eq!(close_after_frame(60), [13, 0, 0, 0, 2, 0, 60]);
+    }
+
+    #[test]
+    fn mirrors_push_close_after_to_live_and_in_flight_viewers() {
+        struct Recording(Arc<Mutex<Vec<u8>>>);
+        impl Write for Recording {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        struct Nothing;
+        impl MirrorProcess for Nothing {
+            fn end(&mut self) {}
+            fn wait(&mut self) -> Result<(), Code> {
+                Ok(())
+            }
+        }
+        let make_live = |device: &str, bundle: &str| {
+            let written = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let input: Input = Arc::new(Mutex::new(Box::new(Recording(written.clone()))));
+            let live = Arc::new(Live { device: device.into(), bundle: bundle.into(), input, ends: Ends::new(Box::new(|| {}), Box::new(Nothing)) });
+            (live, written)
+        };
+
+        let mirrors = Mirrors::default();
+        let (first, first_bytes) = make_live("d1", BUNDLE);
+        mirrors.insert(first, 0);
+        assert!(first_bytes.lock().unwrap().is_empty(), "matching initial value sends no extra frame");
+
+        mirrors.set_close_after(30);
+        assert_eq!(*first_bytes.lock().unwrap(), close_after_frame(30));
+
+        // A mirror that opened with stale 0 while `set_close_after(30)` ran gets synced on insert.
+        let (in_flight, in_flight_bytes) = make_live("d2", BUNDLE);
+        mirrors.insert(in_flight, 0);
+        assert_eq!(*in_flight_bytes.lock().unwrap(), close_after_frame(30));
     }
 
     #[test]
@@ -1029,7 +1103,7 @@ mod tests {
         };
         // The fake device knows only one bundle, so two opened applications are two streams of the same one.
         let first = live("a", BUNDLE).unwrap();
-        mirrors.insert(first.clone());
+        mirrors.insert(first.clone(), 0);
         assert!(Arc::ptr_eq(&mirrors.get("a", BUNDLE).unwrap(), &first));
         assert_eq!(mirrors.list(), vec![("a".to_owned(), BUNDLE.to_owned())]);
         let opening = mirrors.opening("a", BUNDLE).unwrap();
@@ -1038,7 +1112,7 @@ mod tests {
         drop(opening);
         assert!(mirrors.opening("a", BUNDLE).is_ok());
         assert!(mirrors.remove(&first) && !mirrors.remove(&first));
-        mirrors.insert(first.clone());
+        mirrors.insert(first.clone(), 0);
         mirrors.end_all(Some("b"));
         assert_eq!(mirrors.list().len(), 1);
         mirrors.end_all(Some("a"));

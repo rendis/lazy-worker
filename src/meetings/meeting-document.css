@@ -1,42 +1,10 @@
 /* A past meeting as a document (`src/meeting-document.ts`, mockup 02): one column of text that grows with the window, with the
    transcript in a panel beside it. No boxes inside boxes: the structure comes from whitespace, hairlines and type. */
 
-/* The document and transcript scroll independently. Their actions share the native title bar. */
+/* The document and transcript scroll independently. The way back is a button over the title. */
 .doc-view { display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; }
 .doc-view[hidden] { display: none; }
-.doc-top {
-  position: fixed;
-  inset: 0 47px auto var(--titlebar-content-start);
-  z-index: 6;
-  pointer-events: none;
-  transition: left var(--sidebar-motion);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: none;
-  height: var(--titlebar-height);
-  padding: 0 0 0 20px;
-  gap: var(--space-m);
-}
-.doc-back { pointer-events: auto; }
-.doc-crumb { display: flex; align-items: center; gap: 9px; }
-.doc-crumb { min-width: 0; }
-.doc-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  padding: 4px 3px 4px 0;
-  border: 0;
-  border-radius: var(--radius-s);
-  background: transparent;
-  color: var(--secondary);
-  font-size: 14px;
-}
-.doc-back:hover { color: var(--text); }
-.doc-back .lucide { width: 15px; height: 15px; }
-.doc-crumb-divider { color: var(--secondary); }
-.doc-crumb-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.doc-back { align-self: flex-start; margin-bottom: 14px; }
 .doc-favorite[aria-pressed="true"] { color: var(--favorite, #b87914); }
 .doc-favorite[aria-pressed="true"] .lucide { fill: currentColor; }
 .doc-folder-box { position: relative; display: inline-flex; min-width: 0; }
@@ -56,7 +24,8 @@
 .doc {
   flex: 1 1 0;
   min-width: 0;
-  overflow: hidden auto;
+  /* Reserve the scrollbar track across all tabs so switching between long and short tabs never shifts the page sideways. */
+  overflow: hidden scroll;
   padding-block-end: var(--scroll-end);
   scroll-padding-top: 52px;
   transition: opacity var(--motion-move) ease;
@@ -88,6 +57,29 @@
 .doc-title-tools { display: flex; align-items: center; gap: 2px; flex: none; padding-top: clamp(3px, .4vw, 6px); }
 /* Beside the tabs: the voices and the transcript beside the document, quiet text buttons. */
 .doc-tab-end { display: flex; align-items: center; gap: 2px; flex: none; }
+.doc-tab-slot {
+  display: inline-grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  margin-inline-start: -2px;
+  transition:
+    grid-template-columns var(--selection-duration) var(--selection-easing),
+    opacity var(--motion-fade-out) ease,
+    margin-inline-start var(--selection-duration) var(--selection-easing);
+}
+.doc-tab-slot[data-open] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+  margin-inline-start: 0;
+  transition:
+    grid-template-columns var(--selection-duration) var(--selection-easing),
+    opacity var(--motion-fade-in) ease,
+    margin-inline-start var(--selection-duration) var(--selection-easing);
+}
+.doc-tab-slot > span { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; }
+.doc-tab-slot[data-open] > span { overflow: visible; }
 .doc-split.access-action.outline { flex: none; padding-inline: 7px; border-color: transparent; color: var(--secondary); gap: 6px; }
 .doc-split.access-action.outline:is(:hover, [aria-pressed="true"]) { background: var(--glass); color: var(--text); }
 .doc-title::placeholder { color: var(--secondary); }
@@ -106,7 +98,7 @@
 .doc-tokens-box > .tip, .doc-tokens-box > .doc-token-input { vertical-align: middle; }
 .doc-token { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 12px; min-width: 0; min-height: 27px; }
 .doc-token-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-person-initial { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 650; background: var(--choice-wash); color: var(--choice); }
+.doc-person-initial { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; line-height: 1; font-weight: 650; background: var(--choice-wash); color: var(--choice); }
 .doc-person-initial[data-tone="1"] { --initial-color: #b78730; }
 .doc-person-initial[data-tone="2"] { --initial-color: #8459b3; }
 .doc-person-initial[data-tone="3"] { --initial-color: #338e66; }
@@ -114,7 +106,7 @@
 .doc-token-add { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
 /* The x of a word floats over its corner, so it never moves the words around it. */
 /* The x of a word has a tip, so its wrapper floats over the corner and the button sits in it. */
-.doc-token > .tip { position: absolute; top: -7px; right: -5px; z-index: 1; }
+.doc-token > .tip:not(.speaker-avatar) { position: absolute; top: -7px; right: -5px; z-index: 1; }
 .doc-token-x {
   position: static; display: grid; place-items: center; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%;
   background: var(--panel); box-shadow: 0 0 0 1px var(--line); color: var(--secondary); opacity: 0; transition: opacity var(--motion-fast) ease;
@@ -166,10 +158,6 @@
 .point-kind[data-kind="decision"] { --kind: var(--accent); }
 .point-kind[data-kind="question"] { --kind: var(--dot-pending); }
 .point-kind[data-kind="blocker"] { --kind: var(--danger, #c0392b); }
-/* Under the overview of a summary by topic: how many agreements, blockers, open questions and tasks, the zeros left out. */
-.summary-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; user-select: none; }
-.summary-count { margin: 0; padding: 1px 9px 1px 7px; font-size: 12.5px; }
-.point-kind[data-kind="tasks"] { --kind: var(--secondary); }
 /* A person the lines say was missing: one quiet line with its mark. */
 .summary-absent { display: inline-flex; align-items: baseline; gap: 5px; margin-inline-end: 5px; color: var(--secondary); user-select: none; }
 .summary-absent .lucide { width: 14px; height: 14px; align-self: center; }
@@ -184,24 +172,7 @@
 }
 /* A person inside a sentence is a plain word: who did what reads in the text, and the people show beside the topic. */
 .speaker-word { font-weight: inherit; }
-/* A daily: the box of agreements, blockers and open questions, then each person with labeled rows. */
-.summary-box { margin: 14px 0 4px; padding: 10px 14px 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-m); }
-.summary-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px; align-items: start; }
-.summary-row + .summary-row { margin-top: 6px; }
-.summary-row-label { padding-top: 4px; user-select: none; }
-.summary-row-label .point-kind { margin: 0; }
-.summary-row-body ul { margin: 0; }
-.summary-row-word { color: var(--secondary); font-size: 13.5px; font-weight: 650; }
-.summary-row-word:is([data-row="blocker"], [data-row="waiting"]) { color: color-mix(in srgb, var(--danger, #c0392b) 78%, var(--text)); }
-.summary-row-word[data-row="asks"] { color: color-mix(in srgb, var(--choice) 80%, var(--text)); }
-.summary-person { padding: 12px 0; border-bottom: 1px solid var(--line); }
-.summary-person:last-of-type { border-bottom: 0; }
-.summary-person-name { margin-bottom: 4px; user-select: none; }
-.summary-person-head { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 16.5px; font-weight: 680; letter-spacing: -.01em; }
-.summary-person-head .speaker-avatar { min-width: 22px; height: 22px; }
-.summary-person-rows { padding-inline-start: 30px; }
-.summary-person .summary-row { grid-template-columns: 72px minmax(0, 1fr); }
-.summary-shared { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: 8px; color: var(--secondary); font-size: 13.5px; font-weight: 600; white-space: nowrap; user-select: none; vertical-align: -3px; }
+.summary-shared { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: 8px; color: var(--secondary); font-size: 13.5px; font-weight: 600; white-space: nowrap; user-select: none; vertical-align: middle; }
 .summary-shared .speaker-avatars { margin: 0; padding: 0; }
 /* The source of a sentence: a small circle with the number of lines it comes from. Its card shows them on hover and focus. */
 .doc-cite-box { display: inline; margin-inline-start: 5px; white-space: normal; user-select: none; }
@@ -221,41 +192,7 @@
 .doc-cite-by time { color: var(--secondary); font-variant-numeric: tabular-nums; }
 .doc-cite-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--secondary); font-size: var(--text-xs, 12px); }
 .doc-cite-hint .lucide { width: 12px; height: 12px; }
-.doc-section-heading { display: flex; align-items: center; gap: 6px; }
-.doc-section-heading h2 { margin: 0; }
 
-/* The pending items. */
-.doc-tasks { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.doc-task {
-  display: grid;
-  grid-template-columns: 17px minmax(0, 1fr) minmax(96px, max-content) minmax(54px, 14%) 23px;
-  align-items: center;
-  gap: 0 9px;
-  min-height: 36px;
-}
-.doc-task-words { display: flex; align-items: center; min-width: 0; }
-.doc-task-words .doc-task-text { flex: 0 1 auto; min-width: 0; width: 100%; }
-.doc-task input:not([type="checkbox"]) { min-width: 0; padding: 4px 3px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; font-size: 15px; text-overflow: ellipsis; }
-.doc-task input:enabled:hover { border-color: var(--hairline); }
-.doc-task input:focus-visible { border-color: var(--choice); }
-.doc-task input.doc-task-by { font-size: 13px; color: var(--secondary); text-align: end; }
-.doc-task[data-done="true"] .doc-task-text { text-decoration: line-through; color: var(--secondary); }
-.doc-task-check { width: 17px; height: 17px; margin: 0; accent-color: var(--choice); }
-.doc-task-remove { opacity: 0; transition: opacity var(--motion-fast) ease; }
-.doc-task:is(:hover, :focus-within) .doc-task-remove { opacity: 1; }
-/* The owner and the date show when they have something to say: an empty one waits for the pointer or the keyboard on its row. */
-.doc-task-owner-box { position: relative; display: inline-flex; min-width: 0; max-width: 170px; justify-content: flex-end; }
-.doc-task-owner { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 28px; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: 13px; }
-.doc-task-owner:enabled:hover { border-color: var(--hairline); }
-.doc-task-owner:focus-visible { outline: none; border-color: var(--choice); }
-.doc-task-owner .lucide { width: 14px; height: 14px; }
-.doc-task-owner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-task-owner-add { white-space: nowrap; }
-.doc-task-owner .speaker-chip { font-size: 13px; }
-/* A task without an owner always says so, as a dashed call to assign one; an empty date waits for the pointer. */
-.doc-task-owner[data-empty] { border-style: dashed; border-color: color-mix(in srgb, var(--secondary) 45%, transparent); }
-.doc-task .doc-task-due[data-empty] { opacity: 0; transition: opacity var(--motion-fast) ease; }
-.doc-task:is(:hover, :focus-within) .doc-task-due[data-empty] { opacity: 1; }
 .doc-owner-panel { top: calc(100% + 4px); right: 0; z-index: 6; display: grid; gap: 4px; width: 280px; max-height: 320px; padding: 8px; overflow-y: auto; }
 .doc-owner-panel { max-height: var(--owner-room, 320px); }
 .doc-owner-panel.popover[data-open] { max-height: var(--owner-room, 320px); }
@@ -265,7 +202,7 @@
 .doc-owner-results { display: grid; gap: 1px; }
 .doc-owner-heading { padding: 8px 6px 2px; color: var(--secondary); font-size: var(--text-xs, 12px); font-weight: 650; }
 .doc-owner-results .menu-item { justify-content: flex-start; }
-.doc-task .doc-task-remove .lucide, .doc-add-task .lucide { width: 15px; height: 15px; }
+.doc-add-task .lucide { width: 15px; height: 15px; }
 
 .doc-notes { display: block; width: 100%; min-height: 230px; padding: 4px 0; border: 0; border-bottom: 1px solid transparent; background: transparent; font-size: 16px; line-height: 1.65; resize: vertical; overflow: auto; }
 .doc-notes:focus-visible { outline: none; border-bottom-color: var(--choice); }
@@ -395,7 +332,7 @@
 .doc-tab-transcript .doc-transcript-head { justify-content: end; padding: 0; }
 .doc-tab-transcript .doc-transcript-head > h2, .doc-tab-transcript .doc-transcript-tools > :is(:has(.doc-expand), :has(.doc-close-transcript)) { display: none; }
 .doc-tab-transcript .doc-transcript-scroll { overflow: visible; padding: 14px 0 0; }
-.doc-tab-transcript .doc-transcript-head:not(:has(.live-original[data-shown="true"])) { display: none; }
+.doc-tab-transcript .doc-transcript-head:not(:has(.format-switch[data-shown="true"])) { display: none; }
 .doc-tab-transcript .turn { position: relative; padding: 14px 0 14px 62px; gap: 3px; }
 .doc-tab-transcript .turn-head, .doc-tab-transcript .turn-text { padding: 0; }
 .doc-tab-transcript .turn-head .turn-dot { display: none; }
@@ -408,24 +345,19 @@
 /* The summary header, "Regenerar resumen", and its small form: it unfolds under the header (a `.collapse`). */
 
 /* Regenerate: an icon button with a small menu beside it, the split of one action and its other way. */
-.doc-regen-split { display: inline-flex; align-items: center; gap: 0; }
-.doc-regen-split .doc-regenerate-more .icon-button { width: 20px; padding: 0; }
-.doc-regen-split .doc-regenerate-more .lucide { width: 13px; height: 13px; }
-.doc-regen-ask { margin-block: 10px 0; }
 /* While the summary is written again, the old one dims under a soft shimmer, and the bar says where the work is. */
-.doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks) { position: relative; opacity: .42; pointer-events: none; user-select: none; transition: opacity var(--motion-fade-in) ease; }
-.doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks)::after {
+.doc-tab-summary[data-writing] > .doc-section-summary { position: relative; opacity: .42; pointer-events: none; user-select: none; transition: opacity var(--motion-fade-in) ease; }
+.doc-tab-summary[data-writing] > .doc-section-summary::after {
   content: ""; position: absolute; inset: -6px -10px; border-radius: var(--radius-m); pointer-events: none;
   background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--choice) 11%, transparent) 50%, transparent 80%) 0 0 / 220% 100%;
   animation: doc-shimmer 1.9s ease-in-out infinite;
 }
 @keyframes doc-shimmer { from { background-position: 130% 0; } to { background-position: -90% 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .doc-tab-summary[data-writing] > :is(.doc-section-summary, .doc-section-tasks)::after { animation: none; }
+  .doc-tab-summary[data-writing] > .doc-section-summary::after { animation: none; }
 }
 .doc-status { flex-wrap: wrap; }
 .doc-progress { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-m); background: var(--glass); }
-.doc-progress .live-progress-words { color: var(--text); font-size: var(--text-s); font-weight: 600; }
 .doc-progress .live-progress-bar { justify-self: stretch; height: 5px; }
 
 /* The thumbnails of the shared screens under an item of the summary, and in the quote. */
@@ -456,7 +388,6 @@
 }
 @container meeting-acta (max-width: 390px) {
   .doc-tab-bar .meeting-participants-count { display: none; }
-  .doc-task { grid-template-columns: 17px minmax(0, 1fr) minmax(80px, max-content) minmax(48px, 13%) 22px; gap: 0 5px; }
   .doc-tab-transcript .turn { padding-inline-start: 52px; }
 }
 /* Narrower than the tabs and the buttons side by side: the buttons take a line of their own, under the tabs, at the end. */
@@ -464,16 +395,150 @@
   .doc-tab-bar { flex-wrap: wrap; row-gap: 0; }
   .doc-tab-end { margin-inline-start: auto; padding-bottom: 4px; }
 }
-@media (max-width: 650px) {
-  .doc-top { gap: 5px; }
-}
 
 
 /* Usage: one closed line under the properties; each row is a job with its model and what the calls used. */
 .doc-usage { margin-top: 4px; }
 .doc-usage-trigger { min-height: 28px; color: var(--secondary); font-size: 14px; }
-.doc-usage-list { display: grid; gap: 8px; padding: 4px 0 6px 22px; }
-.doc-usage-row { display: grid; grid-template-columns: clamp(105px, 17vw, 145px) minmax(0, 1fr); column-gap: 10px; font-size: var(--text-s); }
-.doc-usage-job { color: var(--text); font-weight: 600; }
-.doc-usage-model { color: var(--secondary); overflow-wrap: anywhere; }
+/* The same two columns as the properties above: the job under their words (after the 16px icon and its 10px gap), the
+   engine and figures under their values. */
+.doc-usage-list { display: grid; gap: 8px; padding: 4px 0 6px; }
+.doc-usage-row { display: grid; grid-template-columns: clamp(105px, 17vw, 145px) minmax(0, 1fr); row-gap: 1px; font-size: var(--text-s); line-height: 1.45; }
+.doc-usage-job { grid-row: span 2; padding-inline-start: 26px; color: var(--secondary); }
+.doc-usage-model { color: var(--text); overflow-wrap: anywhere; }
 .doc-usage-figures { grid-column: 2; color: var(--secondary); font-variant-numeric: tabular-nums; }
+
+/* Folds of the summary (`summary-folds.ts`): a chevron in the margin before a heading, a person or the box. It shows on
+   hover and focus, and stays while its part is folded; the part closes with motion and its nodes leave the flow. */
+.doc-editor .ProseMirror :is(h2, h3), .summary-box-head { position: relative; }
+.summary-fold {
+  position: absolute; top: 50%; left: -26px; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: var(--radius-s, 6px); background: none; color: var(--secondary); cursor: pointer; opacity: 0;
+  translate: 0 -50%; transition: opacity var(--motion-fade-in) ease, background-color var(--motion-fade-in) ease;
+}
+.summary-fold .lucide { width: 15px; height: 15px; transition: rotate var(--motion-fast, 160ms) ease; }
+.summary-fold[aria-expanded="false"] .lucide { rotate: -90deg; }
+.summary-fold:hover { background: var(--hover, color-mix(in srgb, var(--text) 7%, transparent)); color: var(--text); }
+.summary-fold:focus-visible, .summary-fold[aria-expanded="false"],
+.doc-editor .ProseMirror :is(h2, h3):hover > .summary-fold,
+.summary-box:hover .summary-box-head .summary-fold { opacity: 1; }
+.doc-editor .ProseMirror > [data-folded],
+.doc-editor .ProseMirror > .summary-box[data-shut] > .summary-fold-body { display: none; }
+@media (prefers-reduced-motion: reduce) { .summary-fold, .summary-fold .lucide { transition: none; } }
+.doc-editor .ProseMirror ul[data-folded] { display: none; }
+
+/* The replies to a point and what came of it: nested, quieter lines under the point ("↳ Esteban recomienda: …"), then
+   "→ Quedó: …" with who does it, or "Por definir". */
+.doc-editor .ProseMirror li > ul:not([data-folded]) { margin-block: 2px 4px; }
+/* A reply sits under the left edge of its point's text (no bullet, no extra indent): its avatar hangs in the margin of the
+   text, centered on the first line, so a long reply wraps under its own words. */
+.doc-editor .ProseMirror li > ul:has(> li > p[data-contrib]) { padding-inline-start: 0; }
+.doc-editor .ProseMirror li > ul > li:has(> p[data-contrib]) { margin: 2px 0; padding-inline-start: 0; list-style: none; }
+.doc-editor .ProseMirror li > ul > li > p { color: var(--secondary); font-size: .92em; line-height: 1.55; }
+.doc-editor .ProseMirror li > ul > li > p[data-contrib] { padding-inline-start: 25px; text-indent: -25px; }
+.summary-contrib-avatar { display: inline-grid; place-items: center; width: 19px; height: 19px; margin-inline-end: 6px; text-indent: 0; vertical-align: -1px; }
+.summary-contrib-avatar .speaker-avatar { min-width: 18px; height: 18px; font-size: 9.5px; box-shadow: none; }
+.summary-contrib-verb { margin-inline: 3px 0; color: var(--secondary); user-select: none; }
+.doc-editor .ProseMirror li > p + p[data-note="outcome"], .doc-editor .ProseMirror li > ul + p[data-note="outcome"] { margin-top: 2px; }
+.summary-outcome-mark { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 5px; color: var(--secondary); font-weight: 600; user-select: none; }
+.summary-outcome-mark .lucide { width: 14px; height: 14px; }
+.summary-outcome-open { margin-inline-end: 6px; }
+.summary-outcome-owner { display: inline-flex; vertical-align: middle; margin-inline-start: 6px; align-items: center; gap: 4px; color: var(--secondary); font-size: 13.5px; font-weight: 500; white-space: nowrap; user-select: none; }
+.summary-outcome-owner > .lucide { width: 13px; height: 13px; }
+.summary-outcome-assign {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px dashed var(--line-strong, var(--line)); border-radius: 999px;
+  background: none; color: var(--secondary); font: inherit; font-size: var(--text-s); cursor: pointer;
+  transition: border-color var(--motion-fade-in) ease, color var(--motion-fade-in) ease;
+}
+.summary-outcome-assign .lucide { width: 13px; height: 13px; }
+.summary-outcome-assign:is(:hover, :focus-visible) { border-color: var(--choice); color: var(--choice); }
+/* "3 aportes": the toggle of the replies sits in the flow under its point, not in the margin. */
+.summary-fold.summary-replies-toggle {
+  position: static; display: inline-flex; gap: 4px; width: auto; height: 24px; margin: 2px 0; padding: 0 6px 0 2px; opacity: 1; translate: none;
+  color: var(--secondary); font-size: var(--text-s);
+}
+
+/* The header in three short lines: the date with its lock and the tasks, the people, and the folder, type and tags. */
+.doc-props { gap: 2px; margin-top: 10px; }
+.doc-prop-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; min-width: 0; }
+.doc-prop[data-compact] .doc-prop-label { width: auto; margin-inline-end: 8px; }
+.doc-prop[data-compact] { align-items: center; min-width: 0; }
+.doc-prop[data-compact] > .doc-prop-value { flex: 0 1 auto; }
+.doc-prop[data-property="docParticipants"] { align-items: flex-start; }
+.doc-prop-line > .doc-prop { flex: 0 1 auto; }
+.doc-prop-organize > .doc-prop[data-property="docTags"] { flex: 1 1 160px; }
+.doc-privacy { display: inline-grid; place-items: center; margin-inline-start: 10px; color: var(--secondary); }
+.doc-privacy .lucide { width: 14px; height: 14px; }
+/* The page opens on one short line; "Details" folds the people, the folder, the type, the tags and the usage. */
+.doc-meta-line { flex-wrap: nowrap; gap: 0 12px; }
+.doc-meta-line > .doc-prop { flex: 0 0 auto; }
+.doc-meta-note { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 14px; }
+.doc-meta-note:not(:empty)::before { content: "·"; margin-inline-end: 12px; }
+.doc-details-trigger { flex: none; margin-inline-start: auto; min-height: 28px; color: var(--secondary); font-size: 14px; }
+.doc-details-trigger:hover { color: var(--text); }
+.doc-details { display: flex; flex-direction: column; gap: 2px; padding-top: 2px; }
+.doc-usage-slot:empty { display: none; }
+/* A name that waits for a yes: the dashed outline and the "?" of the chips. */
+.doc-token[data-state="suggested"] .doc-person-initial { background: transparent; outline: 1.4px dashed var(--choice); outline-offset: -1.4px; }
+.doc-token-mark { color: var(--choice); font-weight: 800; font-size: .86em; }
+/* Tags and their suggestions in one aligned row that wraps whole chips, never a ragged second line under the label. */
+.doc-prop-organize .doc-tokens-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; line-height: normal; }
+.doc-prop-organize .doc-tokens { display: contents; }
+.doc-prop-organize .doc-token { margin-inline-end: 0; }
+/* The tags keep their chips together: when they do not fit beside the folder and type, the whole group moves to its own line. */
+.doc-prop-organize > .doc-prop[data-property="docTags"] { flex: 0 0 auto; max-width: 100%; }
+.doc-prop-organize .doc-tags-row { flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+
+/* "Guardarlo como prueba": the trial summary beside the current one, until the person chooses. */
+.doc-tab-summary[data-trial] > .doc-section-summary {
+  display: none;
+}
+
+.doc-trial {
+  container-type: inline-size;
+}
+
+.doc-trial-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.doc-trial-note {
+  flex: 1;
+  margin: 0;
+}
+
+.doc-trial-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.doc-trial-column {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.doc-trial-column[data-trial] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.doc-trial-head {
+  margin: 0 0 8px;
+}
+
+@container (width < 620px) {
+  .doc-trial-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* How many pictures the meeting has, or why it has none, over the transcript. */
+.doc-pictures { padding-bottom: 12px; }
+.doc-pictures-why { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: var(--text-s); }
+.doc-pictures-why > .lucide { flex: none; width: 15px; height: 15px; }

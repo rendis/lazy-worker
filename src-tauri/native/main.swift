@@ -64,7 +64,9 @@ func movePointerIfIdle() {
           !pointerButtonIsDown(),
           CGEvent(source: nil)?.location == cursor else { return }
 
+    Posted.mark()
     move.post(tap: .cghidEventTap)
+    Posted.mark()
     restore.post(tap: .cghidEventTap)
     gate.recordMovement(at: now)
 }

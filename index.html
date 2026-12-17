@@ -406,6 +406,21 @@
                   </div>
                   <span data-ui="switch" id="wide-page"></span>
                 </div>
+                <div class="settings-row" id="launcher-shortcut-setting" data-local-only>
+                  <div class="settings-text">
+                    <label class="settings-title" for="launcher-enabled"><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></label>
+                    <p class="settings-switch-description" id="launcher-shortcut-description" data-text="launcherDescription">Open a global search bar from anywhere to run apps, remote apps, tools, and actions.</p>
+                    <div class="shortcut-presets" data-launcher-presets></div>
+                    <p class="shortcut-status" data-launcher-status role="status" aria-live="polite"></p>
+                  </div>
+                  <div class="settings-shortcut-controls">
+                    <div class="shortcut-field" data-launcher-field>
+                      <button type="button" class="shortcut-recorder" id="launcher-shortcut-button" data-launcher-shortcut aria-describedby="launcher-shortcut-description"></button>
+                      <button type="button" class="shortcut-clear" data-launcher-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                    </div>
+                    <span data-ui="switch" id="launcher-enabled" aria-describedby="launcher-shortcut-description" disabled></span>
+                  </div>
+                </div>
               </div>
               <div class="settings-column">
                 <h2 data-text="meetings" data-local-only>Meetings</h2>
@@ -614,6 +629,22 @@
                 <span data-ui="switch" data-mirror="start-tools-on-launch"></span>
               </div>
             </div>
+            <div class="onboarding-step" data-step="launcher" hidden>
+              <h1 tabindex="-1" data-text="onboardingLauncher">Quick launcher</h1>
+              <p class="onboarding-lead" data-text="onboardingLauncherLead">Run AI apps, remote apps on your paired Macs, tools, and actions from anywhere — even while the panel is closed.</p>
+              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="search" data-ui-words="launcherTitle" data-ui-note="onboardingLauncherToggleNote">
+                <span data-ui="switch" data-mirror="launcher-enabled"></span>
+              </div>
+              <div data-ui="settingRow" data-ui-icon="keyboard" data-ui-words="launcherShortcutLabel" data-ui-note="onboardingLauncherShortcutNote">
+                <div class="shortcut-field" data-launcher-field>
+                  <button type="button" class="shortcut-recorder" id="onboarding-launcher-shortcut" data-launcher-shortcut></button>
+                  <button type="button" class="shortcut-clear" data-launcher-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                </div>
+              </div>
+              <div class="shortcut-presets onboarding-shortcut-presets" data-launcher-presets></div>
+              <p class="shortcut-status onboarding-shortcut-status" data-launcher-status role="status" aria-live="polite"></p>
+              <p class="setting-note onboarding-later" data-text="onboardingLauncherHint">Type a name like Teams or Claude, or an action like open, quit, or copy. You can change the shortcut anytime in Settings.</p>
+            </div>
             <div class="onboarding-step" data-step="privacy" hidden>
               <h1 tabindex="-1" data-text="onboardingPrivacy">Hidden while you share</h1>
               <p class="onboarding-lead" data-text="onboardingPrivacyLead">Lazy Worker can hide its icon and its panel when you share your screen. It needs the Accessibility permission. Activity needs it too.</p>
@@ -687,6 +718,7 @@
               <h1 tabindex="-1" data-text="onboardingReady">You are set</h1>
               <p class="onboarding-lead" data-text="onboardingReadyLead">Lazy Worker stays in your menu bar. Select the wind-up key there to open this panel.</p>
               <div data-ui="settingRow" data-ui-icon="layout-grid" data-ui-words="onboardingReadyTools"></div>
+              <div data-ui="settingRow" data-ui-icon="search" data-ui-words="onboardingReadyLauncher"></div>
               <div data-ui="settingRow" data-ui-icon="circle-help" data-ui-words="onboardingReadyHelp"></div>
               <div data-ui="settingRow" data-ui-icon="settings" data-ui-words="onboardingReadySettings"></div>
               <div data-ui="settingRow" data-ui-icon="audio-lines" data-ui-words="onboardingMeetings" id="onboarding-meetings" hidden>

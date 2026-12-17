@@ -236,6 +236,7 @@ extension HostSession {
         guard message["t"] as? String == "hello" else { return }
         if message["state"] as? Bool == true { readsState = true }
         if message["reason"] as? Bool == true { readsReason = true }
+        if let minutes = message["closeAfter"] { setCloseAfter(minutes) }
         guard message["badge"] as? Bool == true else { return }
         scanQueue.async {
             self.readsBadge = true
@@ -281,6 +282,7 @@ extension HostSession {
         case "window": if !paused { control(message) }
         case "resume": frames.async { self.resume() }
         case "present": touchPresent()
+        case "closeAfter": setCloseAfter(message["minutes"])
         case "hello": greet(message)
         case "shown":
             let on = message["on"] as? Bool ?? true

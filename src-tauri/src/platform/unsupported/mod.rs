@@ -39,6 +39,8 @@ pub fn system() -> System {
         meeting_audio: meeting_audio(),
         meeting_screen: Arc::new(Unsupported),
         floating_window: Arc::new(Unsupported),
+        launcher_window: Arc::new(Unsupported),
+        global_shortcut: Arc::new(Unsupported),
         screen_cover: Arc::new(Unsupported),
         transcriber: transcriber(),
         speakers: Arc::new(Unsupported),
@@ -398,6 +400,37 @@ impl FloatingWindow for Unsupported {
     }
 
     fn restore(&self, _: Native) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl LauncherWindow for Unsupported {
+    fn dress(&self, _: Native) -> Result<Look, Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn show(&self, _: Native, _: f64, _: f64) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn resize(&self, _: Native, _: f64) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn hide(&self, _: Native, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn restore(&self, _: Native) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl GlobalShortcut for Unsupported {
+    fn check_conflict(&self, _: &Shortcut) -> Option<ShortcutConflict> {
+        None
+    }
+    fn register(&self, _: &Shortcut, _: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn ShortcutRegistration>, Code> {
         Err(UNSUPPORTED)
     }
 }

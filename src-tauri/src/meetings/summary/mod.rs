@@ -234,6 +234,21 @@ impl Default for Live {
     }
 }
 
+/// What a run after the meeting does again: the final summary, the classification (type, tags, folder), and the title that
+/// either proposes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Redo {
+    pub summary: bool,
+    pub classify: bool,
+    pub title: bool,
+}
+
+impl Redo {
+    pub const ALL: Redo = Redo { summary: true, classify: true, title: true };
+    /// "Regenerar resumen": the summary and its title proposal, never the classification.
+    pub const SUMMARY: Redo = Redo { summary: true, classify: false, title: true };
+}
+
 pub struct Summaries {
     engines: Arc<Engines>,
     vault: Arc<Vault>,
@@ -511,7 +526,7 @@ impl Summaries {
             self.state(meeting, "running", "queued", None);
             return Ok(());
         }
-        self.finalize_again(meeting, None, false)
+        self.finalize_again(meeting, None, Redo::SUMMARY)
     }
 
     /// "Regenerar resumen": the final summary of a finished meeting, written again over the whole transcript with a profile
@@ -521,16 +536,27 @@ impl Summaries {
         if self.recording(meeting) {
             return Err(STILL_RECORDING);
         }
-        self.finalize_again(meeting, Some(profile), false)
+        self.finalize_again(meeting, Some(profile), Redo::SUMMARY)
     }
 
-    /// "Procesar de nuevo": everything the app does after a meeting ends, once more, with the saved profiles: the final summary,
-    /// the title it proposes, and the classification (type, tags, folder, title of the series).
-    pub fn process_again(self: &Arc<Self>, meeting: &str) -> Result<(), Code> {
+    /// "Procesar de nuevo": everything the app does after a meeting ends, once more, with the profile that the person chose for
+    /// this run (the saved one unless they changed it, never saved): the final summary, the title it proposes, and the
+    /// classification (type, tags, folder, title of the series). `redo` leaves out what the person unticked; it must keep the
+    /// summary or the classification.
+    pub fn process_again_with(self: &Arc<Self>, meeting: &str, profile: Profile, redo: Redo) -> Result<(), Code> {
+        if !redo.summary && !redo.classify {
+            return Err("badRequest");
+        }
         if self.recording(meeting) {
             return Err(STILL_RECORDING);
         }
-        self.finalize_again(meeting, None, true)
+        self.finalize_again(meeting, Some(profile), redo)
+    }
+
+    /// `process_again_with` the saved profile, as of the call, everything redone.
+    #[cfg(test)]
+    pub fn process_again(self: &Arc<Self>, meeting: &str) -> Result<(), Code> {
+        self.process_again_with(meeting, self.settings().summary, Redo::ALL)
     }
 
     /// Whether the worker of a meeting still owns its summary: the meeting records, or its final summary is being written. Once
@@ -539,7 +565,7 @@ impl Summaries {
         self.tracks.lock().unwrap().get(meeting).is_some_and(|track| !track.state.lock().unwrap().finalized)
     }
 
-    fn finalize_again(self: &Arc<Self>, meeting: &str, profile: Option<Profile>, classify: bool) -> Result<(), Code> {
+    fn finalize_again(self: &Arc<Self>, meeting: &str, profile: Option<Profile>, redo: Redo) -> Result<(), Code> {
         let (read, since) = self.vault.read_standing(meeting)?;
         if read.summary_only || read.segments.is_empty() {
             return Err(NO_TRANSCRIPT);
@@ -552,7 +578,12 @@ impl Summaries {
             .name("meeting-summary-final".into())
             .spawn(move || {
                 let _guard = this.vault.recording();
-                match this.finalize(&meeting, read.segments, since, profile.as_ref(), classify, None) {
+                let done = if redo.summary {
+                    this.finalize(&meeting, read.segments, since, profile.as_ref(), redo, None)
+                } else {
+                    this.classify_kept(&meeting, read.summary, read.segments, profile.as_ref(), redo.title)
+                };
+                match done {
                     // The final summary that a stopped process left undone is written now: `resume` does not pay for it again.
                     Ok(()) => {
                         let _ = this.vault.edit_meta(&meeting, |meta| meta.final_pending = false);
@@ -688,7 +719,7 @@ impl Summaries {
             if incomplete {
                 self.state(meeting, "final", "failed", Some("meetingIncomplete"));
             } else if !read.summary_only && !read.segments.is_empty() {
-                match self.finalize(meeting, read.segments, since, None, true, Some(track)) {
+                match self.finalize(meeting, read.segments, since, None, Redo::ALL, Some(track)) {
                     Ok(_) => track.state.lock().unwrap().final_ok = true,
                     Err(_) if self.gone(meeting, since, Some(track)) => {}
                     Err(code) => self.failed(meeting, "final", code, Some(track)),
@@ -720,7 +751,7 @@ impl Summaries {
         }
         if let Ok((read, since)) = self.vault.read_standing(meeting) {
             if !read.edited && !read.summary_only && !read.segments.is_empty() {
-                match self.finalize(meeting, read.segments, since, None, classify, Some(track)) {
+                match self.finalize(meeting, read.segments, since, None, Redo { classify, ..Redo::ALL }, Some(track)) {
                     Ok(_) => {}
                     Err(_) if self.gone(meeting, since, Some(track)) => {}
                     Err(code) => self.failed(meeting, "final", code, Some(track)),
@@ -904,7 +935,7 @@ impl Summaries {
     /// The final summary of the whole transcript, and the title that comes from it. `since` is where the transcript stood
     /// when `segments` were read: nothing is sent or written once the meeting let it go, and the summary follows the lines of
     /// an end pass that landed meanwhile (`Vault::put_summary`).
-    fn finalize(&self, meeting: &str, mut segments: Vec<Segment>, since: Stand, profile: Option<&Profile>, classify: bool, track: Option<&Track>) -> Result<(), Code> {
+    fn finalize(&self, meeting: &str, mut segments: Vec<Segment>, since: Stand, profile: Option<&Profile>, redo: Redo, track: Option<&Track>) -> Result<(), Code> {
         segments.sort_by_key(|segment| (segment.start_ms, segment.id));
         let names = self.roster(meeting, &segments);
         let (marks, marked_lines, daily) = self.vault.read(meeting).map(|read| (read.marks, read.marked, is_daily(read.item.kind.as_deref()))).unwrap_or_default();
@@ -920,23 +951,34 @@ impl Summaries {
         })?;
         let written = self.vault.put_summary(meeting, since, &summary.to_value())?;
         let summary = serde_json::from_value::<Summary>(written).unwrap_or(summary);
-        if let Some(title) = summary.title.as_deref() {
+        if let Some(title) = summary.title.as_deref().filter(|_| redo.title) {
             let _ = self.vault.suggest_title(meeting, title);
         }
         self.emit(Event::Summary { meeting: meeting.to_owned(), summary: summary.clone() });
         self.state(meeting, "final", "done", None);
-        if classify && !gone() {
-            self.classify(meeting, &summary, &segments, &names);
+        if redo.classify && !gone() {
+            self.classify(meeting, &summary, &segments, &names, profile, redo.title);
         }
         Ok(())
     }
 
-    /// The call after the final summary: type, tags, folder and the title of the series (`Organizer::classify`). It never fails
-    /// the summary: a failure is told as `classify` failed, and "Procesar de nuevo" tries again.
-    fn classify(&self, meeting: &str, summary: &Summary, segments: &[Segment], names: &Roster) {
+    /// "Procesar de nuevo" with the summary unticked: only the classification, from the summary that the meeting keeps.
+    fn classify_kept(&self, meeting: &str, kept: Option<serde_json::Value>, mut segments: Vec<Segment>, profile: Option<&Profile>, title: bool) -> Result<(), Code> {
+        let summary = kept.and_then(|value| serde_json::from_value::<Summary>(value).ok()).ok_or(NO_TRANSCRIPT)?;
+        segments.sort_by_key(|segment| (segment.start_ms, segment.id));
+        let names = self.roster(meeting, &segments);
+        self.classify(meeting, &summary, &segments, &names, profile, title);
+        Ok(())
+    }
+
+    /// The call after the final summary: type, tags, folder and the title of the series (`Organizer::classify`), with the
+    /// profile of the summary that ran. It never fails the summary: a failure is told as `classify` failed, and "Procesar de
+    /// nuevo" tries again.
+    fn classify(&self, meeting: &str, summary: &Summary, segments: &[Segment], names: &Roster, profile: Option<&Profile>, title: bool) {
         self.state(meeting, "classify", "working", None);
         let stage = self.stage(meeting, "classify");
-        match self.organizer.classify(meeting, summary, segments, names, &|stage_name| stage(stage_name, None)) {
+        let reading = crate::meetings::organize::organizer::Reading { summary: summary.clone(), segments: segments.to_vec(), roster: names.clone() };
+        match self.organizer.classify(meeting, reading, profile, title, &|stage_name| stage(stage_name, None)) {
             Ok(outcome) => {
                 self.emit(Event::Classified { meeting: meeting.to_owned(), auto: outcome.auto, organized: outcome.organized, suggested: outcome.suggested });
                 self.state(meeting, "classify", "done", None);

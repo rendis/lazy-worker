@@ -116,10 +116,14 @@ main > [data-module-view="meetings"][data-view-wide] {
 [data-module-view="meetings"] .module-heading .help-panel { right: 0; left: auto; }
 [data-module-view="meetings"] .module-actions { gap: 10px; }
 [data-module-view="meetings"] .module-actions .session-timer:empty { display: none; }
-[data-module-view="meetings"] > :is(.module-header, .doc-top) {
+[data-module-view="meetings"] > :is(.module-header, .doc-top),
+[data-module-view="meetings"] > .module-header > *,
+[data-module-view="meetings"] > .module-header > .module-actions > * {
   transition: opacity var(--motion-fade-in) ease, visibility 0s, left var(--sidebar-motion);
 }
-[data-module-view="meetings"][data-document] > .module-header,
+/* Inside a document only the settings of Meetings stay in the header, beside the guide and the bell. */
+[data-module-view="meetings"][data-document] > .module-header > :not(.module-actions),
+[data-module-view="meetings"][data-document] > .module-header > .module-actions > :not(.meetings-gear-tip),
 [data-module-view="meetings"]:not([data-document]) > .doc-top {
   visibility: hidden;
   opacity: 0;

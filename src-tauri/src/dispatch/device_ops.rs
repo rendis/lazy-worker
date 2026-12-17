@@ -167,7 +167,8 @@ pub(super) async fn run(
         | Request::GetAppMirrorQuickStart
         | Request::SetAppMirrorQuickStart { .. }
         | Request::GetSmoothMirror
-        | Request::SetSmoothMirror { .. }) => {
+        | Request::SetSmoothMirror { .. }
+        | Request::SetMirrorAutoClose { .. }) => {
             #[cfg(unix)]
             return match request {
                 Request::UseApplication { id, bundle_id } => tauri::async_runtime::spawn_blocking({
@@ -221,6 +222,16 @@ pub(super) async fn run(
                     let handle = app.clone();
                     let _ = tauri::async_runtime::spawn_blocking(move || handle.state::<crate::remote::service::Service>().set_smooth_wanted(on)).await;
                     json(smooth_view(app, on))
+                }
+                Request::SetMirrorAutoClose { mode } => {
+                    let answer = update(app, controller, |preferences| preferences.mirror_auto_close = mode)?;
+                    let handle = app.clone();
+                    let minutes = mode.minutes();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        handle.state::<crate::remote::service::Service>().set_mirror_auto_close(minutes);
+                    })
+                    .await;
+                    Ok(answer)
                 }
                 _ => json(
                     app.state::<crate::remote::service::Service>()

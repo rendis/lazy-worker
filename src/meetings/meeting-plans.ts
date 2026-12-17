@@ -12,6 +12,21 @@ import { formatHourMinute, formatShortDay } from "../ui/time";
 
 type Translate = (key: Message) => string;
 
+/** The name of a plan as the app shows it ("ChatGPT", "Copilot"), without "· your plan". */
+export function planName(plan: MeetingPlan, t: Translate): string {
+  return t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
+}
+
+/** The engine of a usage line or a quote (`local`, `chatgpt`, `copilot`, or the name of a provider server) in words. */
+export function engineLabel(engine: string, t: Translate): string {
+  if (engine === "local") return t("meetingsEngineLocal");
+  return engine === "chatgpt" || engine === "copilot" ? planName(engine, t) : engine;
+}
+
+/** The words of an effort level ("Medium", "Medio"). */
+export const effortWord = (effort: MeetingEffort, t: Translate): string =>
+  t(effort === "low" ? "meetingsEffortLow" : effort === "medium" ? "meetingsEffortMedium" : "meetingsEffortHigh");
+
 /** The mark of an effort, wherever an effort shows: three bars, as many lit as the effort is high. */
 export function effortMark(effort: MeetingEffort): HTMLElement {
   return h("span", { class: "meetings-effort-mark", "data-level": effort, "aria-hidden": "true" }, h("span"), h("span"), h("span"));

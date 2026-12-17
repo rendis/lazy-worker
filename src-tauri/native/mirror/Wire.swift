@@ -3,7 +3,7 @@
 
 import Foundation
 
-enum Kind: UInt8 { case format = 1, frame = 2, geometry = 3, info = 4, pulse = 5, moved = 6, front = 7, level = 8, badge = 9, input = 10, state = 11, reason = 12 }
+enum Kind: UInt8 { case format = 1, frame = 2, geometry = 3, info = 4, pulse = 5, moved = 6, front = 7, level = 8, badge = 9, input = 10, state = 11, reason = 12, closeAfter = 13 }
 
 /// Why the host ended a mirror by itself (the payload of a `reason` frame, one byte).
 enum Reason: UInt8 { case idle = 1, hidden = 2 }

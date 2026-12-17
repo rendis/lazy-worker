@@ -49,13 +49,15 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     var lastBadge = ""
     /// The viewer said that it reads `badge` frames. An older one ends on a frame it does not know.
     var readsBadge = false
-    /// The four flags below are set on one queue and read on others, so they are read and written under `flagLock`.
+    /// The flags below are set on one queue and read on others, so they are read and written under `flagLock`.
     private let flagLock = NSLock()
-    private var flags = (readsState: false, readsReason: false, paused: false, movedLocally: false)
-    private func flag<T>(_ read: (inout (readsState: Bool, readsReason: Bool, paused: Bool, movedLocally: Bool)) -> T) -> T {
+    private var flags = (readsState: false, readsReason: false, paused: false, movedLocally: false, closeAfterMinutes: 0)
+    private func flag<T>(_ read: (inout (readsState: Bool, readsReason: Bool, paused: Bool, movedLocally: Bool, closeAfterMinutes: Int)) -> T) -> T {
         flagLock.lock(); defer { flagLock.unlock() }
         return read(&flags)
     }
+    /// Minutes of idleness before the mirror ends by itself (`0` = never, the default).
+    var closeAfterMinutes: Int { get { flag { $0.closeAfterMinutes } } set { flag { $0.closeAfterMinutes = newValue } } }
     /// The viewer said that it reads `state` frames ("in use there"). One that does not is resumed by its own input.
     var readsState: Bool { get { flag { $0.readsState } } set { flag { $0.readsState = newValue } } }
     /// The viewer said that it reads `reason` frames (why the host ended the mirror).
@@ -342,12 +344,15 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         wire.send(.badge, Data((label.isEmpty && !readsState ? " " : label).utf8))
     }
 
-    /// Ends the mirror. A viewer that reads `reason` frames is told why first (`code`, see `Reason`), and the frame
-    /// is written before the program ends, waiting one second at most for a viewer that no longer reads.
-    func finish(_ why: String, reason code: Reason? = nil) -> Never {
+    /// Ends the mirror. A viewer that reads `reason` frames is told why first (`code`, see `Reason`, with the
+    /// configured minutes in bytes 1..2 for viewers that read them), and the frame is written before the program
+    /// ends, waiting one second at most for a viewer that no longer reads.
+    func finish(_ why: String, reason code: Reason? = nil, minutes: Int? = nil) -> Never {
         note(why)
         if let code, readsReason {
-            wire.send(.reason, Data([code.rawValue]))
+            var payload = Data([code.rawValue])
+            if let minutes, minutes > 0 { payload.append(be(UInt16(min(minutes, Int(UInt16.max))))) }
+            wire.send(.reason, payload)
             wire.flush(within: 1)
         }
         cleanUp()
@@ -512,10 +517,6 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     static let pinWritesPerMinute = 12
     /// Input here that is newer than the last input from the viewer by this much was not caused by it.
     static let localMargin = 0.15
-    /// No input from a viewer that someone looks at for this long ends the mirror.
-    static let idleEndNs: UInt64 = 30 * 60 * 1_000_000_000
-    /// A viewer window that cannot be seen (minimized or covered) for this long ends the mirror.
-    static let hiddenEndNs: UInt64 = 10 * 60 * 1_000_000_000
 
     func touchRemote() { heldLock.lock(); lastRemoteNs = nowNs(); heldLock.unlock() }
     func touchPresent() { heldLock.lock(); lastPresentNs = nowNs(); heldLock.unlock() }
@@ -537,13 +538,14 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         inputQueue.async { self.letGo() }
     }
 
-    /// Whether the person here used the pointer or the keyboard in the last `seconds`: input that no mirror posted.
-    /// The system's idle counters count posted events too, so input newer than the last that any mirror helper of
-    /// this user posted (`Posted`, shared by all of them) or that this viewer sent is what counts. Reading the
-    /// counters needs no permission. Input that another program posts (Screen Sharing, automation) still counts.
+    /// Whether the person here used the pointer or the keyboard in the last `seconds`: input that no Lazy Worker
+    /// helper posted. The system's idle counters count posted events too, so input newer than the last that any
+    /// mirror or Keep Active helper of this user posted (`Posted`, shared by all of them) or that this viewer sent
+    /// is what counts. Reading the counters needs no permission. Input that another program posts (Screen Sharing,
+    /// automation) still counts.
     func localInput(within seconds: Double, types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .rightMouseDown, .keyDown, .flagsChanged, .scrollWheel]) -> Bool {
         let idle = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
-        return idle < seconds && idle < min(remoteAge(), Posted.age()) - Self.localMargin
+        return Posted.isLocalInput(idle: idle, within: seconds, remoteAge: remoteAge(), postedAge: Posted.age(), margin: Self.localMargin)
     }
 
     /// Input at this device that no mirror sent. Not for a window in place, which the person here is expected to use.
@@ -573,15 +575,37 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         note(now.full ? "the person here put the window in full screen" : "the person here moved or resized the window")
     }
 
-    /// A mirror nobody uses ends and puts the window back: the viewer sent no input and nobody looked at it for
-    /// 30 minutes, or its window could not be seen for 10.
+    /// Updates the idle auto-close timeout from the viewer (`0` = never). Changing to a positive limit starts the
+    /// countdown from now on `frames` (where `watchIdle` runs) so an already-idle or hidden window never closes
+    /// immediately from a stale timestamp.
+    func setCloseAfter(_ raw: Any?) {
+        guard let value = number(raw, within: 24 * 60) else { return }
+        let minutes = max(0, Int(value.rounded()))
+        frames.async {
+            let previous = self.closeAfterMinutes
+            if minutes > 0, minutes != previous {
+                self.touchRemote()
+                if !self.shown { self.hiddenSinceNs = nowNs() }
+            }
+            self.closeAfterMinutes = minutes
+        }
+    }
+
+    /// A mirror closes and puts the window back only when the viewer configured an idle timeout (`closeAfterMinutes > 0`)
+    /// and nobody used or looked at it for that long (whether open or minimized/covered).
     /// Only for a viewer that negotiated `reason` or `state`: an older one would see the end as a lost connection.
     func watchIdle() {
-        guard live, readsReason || readsState else { return }
+        let minutes = closeAfterMinutes
+        guard live, readsReason || readsState, minutes > 0 else { return }
+        heldLock.lock()
+        let last = max(lastRemoteNs, lastPresentNs)
         let now = nowNs()
-        if !shown, hiddenSinceNs != 0, now &- hiddenSinceNs > Self.hiddenEndNs { finish("the viewer has been out of sight for 10 minutes", reason: .hidden) }
-        heldLock.lock(); let last = max(lastRemoteNs, lastPresentNs); heldLock.unlock()
-        if now &- last > Self.idleEndNs { finish("nobody has used the mirror for 30 minutes", reason: .idle) }
+        heldLock.unlock()
+        switch Posted.idleClose(minutes: minutes, shown: shown, hiddenSinceNs: hiddenSinceNs, lastActiveNs: last, now: now) {
+        case .hidden: finish("the viewer has been out of sight for \(minutes) minutes", reason: .hidden, minutes: minutes)
+        case .idle: finish("nobody has used the mirror for \(minutes) minutes", reason: .idle, minutes: minutes)
+        case nil: break
+        }
     }
 
     /// The viewer asks to take the window back: it is placed on its display again and the picture goes on.

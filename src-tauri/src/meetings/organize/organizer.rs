@@ -16,7 +16,7 @@ use crate::{
         engine::{Engines, Prompt, Writer},
         export::Language,
         model::Folder,
-        settings::{Role, Settings, SummaryLanguage},
+        settings::{Profile, Role, Settings, SummaryLanguage},
         summary::{people::Roster, prompt::Summary},
         vault::{organize::{Created, Outcome}, Meta, Segment, Vault},
     },
@@ -84,17 +84,21 @@ impl Organizer {
 
     /// The call after the final summary: type, tags and title from the summary, then the folder by code. Counts under the job
     /// `classify`. With `auto-organize` on the result is applied at once; off, it waits as suggestions in the meeting.
-    pub fn classify(&self, meeting: &str, summary: &Summary, segments: &[Segment], roster: &Roster, progress: Progress) -> Result<Outcome, Code> {
+    /// `reading` is what the call reads of the meeting; `title` false keeps the name it has ("Procesar de nuevo" unticked).
+    pub fn classify(&self, meeting: &str, reading: Reading, profile: Option<&Profile>, title: bool, progress: Progress) -> Result<Outcome, Code> {
         let settings = self.settings();
         let language = self.language();
         let (meta, org, _, others) = self.vault.organization_state(meeting)?;
         let similar = self.similar();
         let asking = Asking { language, summary_language: settings.summary_language, similar: &similar };
-        let reading = Reading { summary: summary.clone(), segments: segments.to_vec(), roster: roster.clone() };
         progress("sending");
-        let (result, spent) = self.engines.run_job(Role::Summary, JOB, None, |engine: &dyn Writer| ask(engine, &meta, &org, &others, &reading, asking, progress)?.ok_or(FAILED));
+        let (result, spent) = self.engines.run_job(Role::Summary, JOB, profile, |engine: &dyn Writer| ask(engine, &meta, &org, &others, &reading, asking, progress)?.ok_or(FAILED));
         let _ = self.vault.add_usage(meeting, spent);
-        let (verdict, created) = result?;
+        let (mut verdict, created) = result?;
+        // An unticked title in "Procesar de nuevo": the meeting keeps the name it has.
+        if !title {
+            verdict.title = None;
+        }
         self.vault.apply_classification(meeting, language, settings.auto_organize, &verdict, created, now())
     }
 
