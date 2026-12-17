@@ -78,7 +78,8 @@ export function mountMeetingPages(host: MeetingPagesHost) {
     setText(finishText.notes, canRecover ? t("meetingNotesUnsaved") : !doc || notesPending ? pending
       : notesSaved ? t("meetingFinishNotesSaved") : t("meetingFinishNoNotes"));
     setHidden(finishRecover, !canRecover);
-    const partial = item.partial || !!doc?.losses?.length;
+    // The app's rule decides once the document is read (`lossNote`): a tiny gap or the end of the call is no loss.
+    const partial = doc ? !!doc.lossNote : item.partial;
     const hasText = !!doc?.segments.length;
     finishText.transcript.dataset.ready = String(!partial && !!doc && !doc.transcribing && hasText);
     // The end-of-meeting pass reads the meeting again: said while it runs, and said when the live text had to stay.

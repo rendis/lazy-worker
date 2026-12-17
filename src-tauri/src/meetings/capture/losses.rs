@@ -20,6 +20,37 @@ pub struct Loss {
     pub reason: Reason,
 }
 
+/// The note about missing audio or text shows only for a loss the person would notice: more than this much in all, or more
+/// than this share of the meeting (our rule). The document (`Meeting::loss_note`) and the export follow the same rule.
+pub const NOTE_MS: u64 = 30_000;
+pub const NOTE_SHARE: f64 = 0.05;
+
+/// The spans that are a gap of the meeting, in order: they have a length. A span of zero length marks nothing: only a model
+/// or storage failure leaves one, and its extent is unknown.
+pub fn gaps(losses: &[Loss]) -> Vec<Loss> {
+    let mut spans: Vec<Loss> = losses.iter().copied().filter(|loss| loss.end_ms > loss.start_ms).collect();
+    spans.sort_by_key(|loss| loss.start_ms);
+    spans
+}
+
+/// The time that the spans cover, each moment once.
+pub fn lost_ms(losses: &[Loss]) -> u64 {
+    let (mut total, mut end) = (0, 0);
+    for loss in gaps(losses) {
+        total += loss.end_ms.saturating_sub(loss.start_ms.max(end));
+        end = end.max(loss.end_ms);
+    }
+    total
+}
+
+/// Whether the note about missing audio or text shows: enough is lost, or something failed whose extent is unknown. A
+/// short gap, such as the last half second of a call, never shows it.
+pub fn worth_note(losses: &[Loss], seconds: u64) -> bool {
+    let lost = lost_ms(losses);
+    let unknown = losses.iter().any(|loss| loss.end_ms <= loss.start_ms && loss.reason != Reason::Capture);
+    unknown || lost > NOTE_MS || lost as f64 > NOTE_SHARE * seconds as f64 * 1000.0
+}
+
 /// A long overload must not grow an unbounded second queue. After the first 256 ranges, widen
 /// the last affected range of each cause instead. Ranges indicate *possibly* incomplete text.
 #[derive(Default)]
@@ -59,5 +90,26 @@ impl Losses {
         let mut spans = self.0.lock().unwrap().clone();
         spans.sort_by_key(|span| span.start_ms);
         spans
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loss(start_ms: u64, end_ms: u64, reason: Reason) -> Loss {
+        Loss { start_ms, end_ms, reason }
+    }
+
+    #[test]
+    fn the_note_shows_only_for_a_loss_the_person_would_notice() {
+        assert!(gaps(&[loss(5, 5, Reason::Capture)]).is_empty());
+        assert_eq!(lost_ms(&[loss(0, 10_000, Reason::Capture), loss(5_000, 12_000, Reason::Queue), loss(40_000, 41_000, Reason::Capture)]), 13_000);
+        assert!(!worth_note(&[loss(0, 0, Reason::Capture)], 3600));
+        assert!(!worth_note(&[loss(0, 20_000, Reason::Capture)], 3600));
+        assert!(!worth_note(&[loss(3_599_500, 3_600_000, Reason::Capture)], 3600), "half a second at the end of a call");
+        assert!(worth_note(&[loss(0, 31_000, Reason::Capture)], 3600));
+        assert!(worth_note(&[loss(0, 20_000, Reason::Capture)], 200), "more than 5 % of a short meeting");
+        assert!(worth_note(&[loss(0, 0, Reason::Model)], 3600), "a failure whose extent is unknown");
     }
 }

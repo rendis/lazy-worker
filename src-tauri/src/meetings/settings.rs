@@ -268,7 +268,7 @@ pub struct Settings {
     /// The two languages of `SpokenLanguage::Pair`.
     #[serde(deserialize_with = "pair_or_default")]
     pub spoken_pair: [String; 2],
-    /// How the person's own name reads in an export ("Tu voz"). `None` writes "Yo" / "Me". On disk it sits at the root of
+    /// How the person's own name reads in an export ("Tu voz"). `None` writes "Tú" / "You". On disk it sits at the root of
     /// the preferences (`preferences::save`), so a version that does not know it still reads the rest.
     pub owner_name: Option<String>,
     // Inteligencia

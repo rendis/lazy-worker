@@ -401,17 +401,19 @@ export type MeetingOrganizeOp =
   | { op: "accept"; id: string; part: MeetingPart }
   | { op: "dismiss"; id: string }
   | { op: "undo"; id: string };
-/** A reorganization: the folders as they would be, where each meeting goes (`null` takes it out of every folder), tag merges, and types. */
+/** A reorganization: the folders as they would be, where each meeting goes (`null` takes it out of every folder), tag merges, and the type and tags that meetings with no type get. */
 export type MeetingProposal = {
   folders: MeetingFolder[];
   moves: Record<string, string | null>;
   merges: { from: string; into: string }[];
+  /** Meetings that had no type, by id: the type (a key of the list) and the tags they get; `title` waits as a suggestion. */
+  classified: Record<string, { kind: string | null; tags: string[]; title: string | null }>;
   /** The folders as they were when it was proposed: applying it is refused when the person changed them since. */
   base: MeetingFolder[];
   /** Meetings that no rule placed and that did not fit the calls that place them one by one: they stay as they are. */
   leftOut: number;
 };
-/** What a reorganization would use: `calls` counts the call of the folder rules and, at most, the calls that place the meetings no rule places. `ours` is our base criteria in both languages. */
+/** What a reorganization would use: `calls` counts the calls that give a type to meetings with none, the call of the folder rules and, at most, the calls that place the meetings no rule places. `ours` is our base criteria in both languages. */
 export type MeetingEstimate = { meetings: number; calls: number; quote: { engine: string; model: string; input: number; output: number; credits: number | null }; ours: { en: string; es: string } };
 /** `criteria` is the base criteria as the window shows them (`null` is ours); `extra` the instructions for this run, maybe empty. */
 export type MeetingReorganizeStep =
@@ -466,6 +468,8 @@ export type MeetingDocument = MeetingItem & {
   improveFailed?: boolean;
   losses?: MeetingLoss[];
   lossesSeen?: boolean;
+  /** The losses are worth the note: more than 30 s or 5 % of the meeting, or a failure of unknown extent (the app's rule). */
+  lossNote?: boolean;
   segments: LiveSegment[];
   summary: LiveSummary | null;
   summaryDoc: string | null;

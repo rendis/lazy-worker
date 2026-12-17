@@ -300,6 +300,9 @@ pub struct Meeting {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub losses: Vec<crate::meetings::capture::losses::Loss>,
     pub losses_seen: bool,
+    /// The losses are worth the note (`losses::worth_note`): the webview shows it by this, and the export says it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub loss_note: bool,
     pub segments: Vec<Segment>,
     /// The formatted text of phrases, by segment id, in the order of the ids. A view shows it in place of the real text
     /// and keeps the real text for the sources of the summary.

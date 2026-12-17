@@ -748,7 +748,7 @@ pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str,
     Ok(Value::Bool(true))
 }
 
-/// The name that the person gave for their own voice, for the exports ("Yo" / "Me" when there is none).
+/// The name that the person gave for their own voice, for the exports ("Tú" / "You" when there is none).
 fn owner_name(controller: &Controller) -> Option<String> {
     controller.lock().ok()?.activity.preferences().meetings.owner_name
 }
