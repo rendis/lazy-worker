@@ -377,7 +377,20 @@ pub struct Store {
     searched: Arc<Mutex<HashMap<String, Instant>>>,
     /// One lock per device, so two routes of one device never race on its master connection.
     routes: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// The Lazy Worker version each device last reported, kept in a file of its own next to the list:
+    /// a release that reads `devices.json` rejects a field it does not know, so the version never goes in it.
+    seen: Arc<Mutex<HashMap<String, String>>>,
     probe: Arc<dyn Probe>,
+}
+
+/// The file of last seen versions, beside the list of devices.
+fn seen_file(devices: &std::path::Path) -> PathBuf {
+    devices.with_file_name("devices-seen.json")
+}
+
+/// True for a version as a release writes it (`1.0.0-beta.47`): short, and plain characters only.
+pub fn is_version(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 64 && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
 }
 
 /// What the last check of a device found, and whether another check is running.
@@ -420,11 +433,18 @@ impl Store {
             }
         };
         Ok(Self {
-            path,
             data: Arc::new(Mutex::new(data)),
             reach: Arc::default(),
             searched: Arc::default(),
             routes: Arc::default(),
+            // A cache: a file that is missing or unreadable only means no version is known yet.
+            seen: Arc::new(Mutex::new(
+                read_small(&seen_file(&path)).ok().flatten()
+                    .and_then(|text| serde_json::from_str::<HashMap<String, String>>(&text).ok())
+                    .map(|map| map.into_iter().filter(|(_, version)| is_version(version)).collect())
+                    .unwrap_or_default(),
+            )),
+            path,
             probe,
         })
     }
@@ -519,6 +539,29 @@ impl Store {
         })
     }
 
+    /// The version of Lazy Worker that the device last reported, if it ever did.
+    pub fn seen_version(&self, id: &str) -> Option<String> {
+        self.seen.lock().unwrap_or_else(|error| error.into_inner()).get(id).cloned()
+    }
+
+    /// Keeps the version that a paired device reported. Nothing is written when it did not change.
+    pub fn note_version(&self, id: &str, version: &str) -> Result<(), &'static str> {
+        if !is_version(version) {
+            return Err("badRequest");
+        }
+        self.get(id).ok_or("notPaired")?;
+        let mut seen = self.seen.lock().unwrap_or_else(|error| error.into_inner());
+        if seen.get(id).is_some_and(|known| known == version) {
+            return Ok(());
+        }
+        let mut next = seen.clone();
+        next.insert(id.to_owned(), version.to_owned());
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|_| "remoteIo")?;
+        write_atomic(&seen_file(&self.path), &bytes)?;
+        *seen = next;
+        Ok(())
+    }
+
     /// True when the last check of the device found that it answers. It starts no check.
     pub fn known_online(&self, id: &str) -> bool {
         self.reach
@@ -537,6 +580,11 @@ impl Store {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(id);
+        let mut seen = self.seen.lock().unwrap_or_else(|error| error.into_inner());
+        if seen.remove(id).is_some() {
+            let bytes = serde_json::to_vec_pretty(&*seen).map_err(|_| "remoteIo")?;
+            write_atomic(&seen_file(&self.path), &bytes)?;
+        }
         Ok(removed)
     }
 
@@ -1046,6 +1094,27 @@ mod tests {
         fake.answers("studio.local", Ok(()));
         assert!(store.check_now(&here));
         assert_eq!(store.refusal(ID_A), None);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_last_seen_version_lives_beside_the_list_and_never_in_it() {
+        let (base, path, fake, store) = with_fake("ctl-seen");
+        store.insert(device(ID_A, "Here")).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert_eq!(store.seen_version(ID_A), None);
+        store.note_version(ID_A, "1.0.0-beta.46").unwrap();
+        assert_eq!(store.seen_version(ID_A), Some("1.0.0-beta.46".into()));
+        // The file that older releases read is untouched.
+        assert_eq!(fs::read(&path).unwrap(), before);
+        // Bad text and unknown devices are refused.
+        assert_eq!(store.note_version(ID_A, "1.0 0"), Err("badRequest"));
+        assert_eq!(store.note_version(ID_B, "1.0.0"), Err("notPaired"));
+        // It survives a restart and goes when the device is removed.
+        let again = Store::open(path.clone(), fake.clone()).unwrap();
+        assert_eq!(again.seen_version(ID_A), Some("1.0.0-beta.46".into()));
+        again.remove(ID_A).unwrap();
+        assert_eq!(Store::open(path, fake).unwrap().seen_version(ID_A), None);
         fs::remove_dir_all(base).unwrap();
     }
 

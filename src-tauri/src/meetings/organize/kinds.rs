@@ -32,6 +32,9 @@ impl KindDef {
 /// The groups that hold the folders of related types: key, English name, Spanish name.
 pub const GROUPS: &[(&str, &str, &str)] = &[("rituals", "Sprint rituals", "Rituales sprint")];
 
+/// The key of the daily: its summary is shown by person (`summary::prompt::Summary::by_person`).
+pub const DAILY: &str = "daily";
+
 /// The key of the type that fits nothing else.
 pub const OTHER: &str = "other";
 
@@ -42,7 +45,7 @@ fn base_kind(key: &str, en: &str, es: &str, group: Option<&str>) -> KindDef {
 /// The base list, in the order the views show it.
 pub fn base() -> Vec<KindDef> {
     vec![
-        base_kind("daily", "Daily", "Daily", Some("rituals")),
+        base_kind(DAILY, "Daily", "Daily", Some("rituals")),
         base_kind("retro", "Retrospective", "Retrospectiva", Some("rituals")),
         base_kind("refinement", "Refinement", "Refinamiento", Some("rituals")),
         base_kind("planning", "Planning", "Planificación", Some("rituals")),

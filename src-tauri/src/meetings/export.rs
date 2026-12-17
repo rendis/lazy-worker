@@ -5,7 +5,7 @@
 //! blocks), the model's summary otherwise. The pending items are the structured ones, as a task list.
 
 use crate::meetings::{
-    summary::{prompt::Kind, Roster, Summary},
+    summary::{prompt::{Kind, Report}, Roster, Summary},
     vault::Meeting,
 };
 use chrono::{Local, TimeZone};
@@ -36,10 +36,29 @@ struct Words {
     transcript: &'static str,
     you: &'static str,
     minutes: &'static str,
+    absent: &'static str,
+    by_person: &'static str,
+    blockers: &'static str,
+    and: &'static str,
+    /// done, next, blocker, waiting, asks (`Report::ALL`).
+    reports: [&'static str; 5],
+    /// One and many of: agreements, blockers, open questions, tasks.
+    counts: [(&'static str, &'static str); 4],
 }
 
-const EN: Words = Words { date: "Date", people: "People", folder: "Folder", tags: "Tags", decisions: "Decisions", tasks: "Tasks", overview: "Overview", decision: "Decision", question: "Open question", blocker: "Blocker", questions: "Open questions", key_points: "Key points", notes: "Notes", transcript: "Transcript", you: "You", minutes: "min" };
-const ES: Words = Words { date: "Fecha", people: "Personas", folder: "Carpeta", tags: "Etiquetas", decisions: "Decisiones", tasks: "Tareas", overview: "Lo importante", decision: "Decisión", question: "Pregunta", blocker: "Bloqueo", questions: "Preguntas abiertas", key_points: "Puntos clave", notes: "Notas", transcript: "Transcripción", you: "Tú", minutes: "min" };
+// The words of the document (`src/i18n/messages.ts`: docAgreements, kindDecision, docAbsent, docByPerson, report…, count…).
+const EN: Words = Words {
+    date: "Date", people: "People", folder: "Folder", tags: "Tags", decisions: "Agreements", tasks: "Tasks", overview: "Overview", decision: "Agreement", question: "Open question",
+    blocker: "Blocker", questions: "Open questions", key_points: "Key points", notes: "Notes", transcript: "Transcript", you: "You", minutes: "min", absent: "Absent",
+    by_person: "By person", blockers: "Blockers", and: "and", reports: ["Did", "Next", "Blocker", "Waiting on", "Asks"],
+    counts: [("agreement", "agreements"), ("blocker", "blockers"), ("open question", "open questions"), ("task", "tasks")],
+};
+const ES: Words = Words {
+    date: "Fecha", people: "Personas", folder: "Carpeta", tags: "Etiquetas", decisions: "Acuerdos", tasks: "Tareas", overview: "Lo importante", decision: "Acuerdo", question: "Por definir",
+    blocker: "Bloqueo", questions: "Por definir", key_points: "Puntos clave", notes: "Notas", transcript: "Transcripción", you: "Tú", minutes: "min", absent: "Ausente",
+    by_person: "Por persona", blockers: "Bloqueos", and: "y", reports: ["Hizo", "Sigue", "Bloqueo", "Espera", "Pide"],
+    counts: [("acuerdo", "acuerdos"), ("bloqueo", "bloqueos"), ("por definir", "por definir"), ("tarea", "tareas")],
+};
 
 fn words(language: Language) -> &'static Words {
     match language {
@@ -61,6 +80,26 @@ impl People {
 
     fn resolve(&self, text: &str) -> String {
         self.roster.resolve(text, self.language)
+    }
+
+    /// A text of the summary: its people by their short names, as the document shows them inside a sentence.
+    fn short(&self, text: &str) -> String {
+        one_line(&self.roster.resolve_short(text, self.language))
+    }
+
+    /// A person of a list (`@{v3}`, or the name a meeting that kept only its summary holds), by the short name.
+    fn person(&self, person: &str) -> String {
+        if person.starts_with("@{") { self.short(person) } else { one_line(person) }
+    }
+
+    /// "Gonzalo and You", "Ana, Luis and You".
+    fn joined(&self, people: &[String], w: &Words) -> String {
+        let names: Vec<String> = people.iter().map(|person| self.person(person)).collect();
+        match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} {} {last}", rest.join(", "), w.and),
+            Some((last, _)) => last.clone(),
+            None => String::new(),
+        }
     }
 }
 
@@ -202,7 +241,8 @@ fn summary(meeting: &Meeting, language: Language, people: &People) -> String {
             blocks(&doc, 0, &mut out, people);
         }
     } else if let Some(summary) = meeting.summary.as_ref().and_then(|summary| serde_json::from_value::<Summary>(summary.clone()).ok()) {
-        model_summary(&summary, w, people, &mut out);
+        let daily = meeting.item.kind.as_deref() == Some(crate::meetings::organize::kinds::DAILY) && !summary.by_person.is_empty();
+        model_summary(&summary, daily, meeting.item.tasks.len(), w, people, &mut out);
     }
     if !meeting.item.tasks.is_empty() {
         out.push_str(&format!("## {}\n\n", w.tasks));
@@ -220,18 +260,66 @@ fn summary(meeting: &Meeting, language: Language, people: &People) -> String {
     out
 }
 
-/// The summary that the model wrote: version 2 as the overview and the topics with their points (decisions, questions and
-/// blockers named in words), or version 1 as its sections. The tasks come apart, from the structured ones.
-fn model_summary(summary: &Summary, w: &Words, people: &People, out: &mut String) {
+/// The summary that the model wrote, as the document shows it. Version 2 is the overview, then the topics with the people
+/// who spoke in each and their points (agreements, open questions and blockers named in words), or, for a daily with updates
+/// by person, the agreements, blockers and open questions together and then each person's updates. Version 1 is its
+/// sections. The tasks come apart, from the structured ones (`tasks` counts them for the line of counts).
+fn model_summary(summary: &Summary, daily: bool, tasks: usize, w: &Words, people: &People, out: &mut String) {
     let time = |ms: u64| format!("{:02}:{:02}", ms / 60_000, ms / 1000 % 60);
+    let shared = |list: &[String]| if list.len() > 1 { format!(" ({})", people.joined(list, w)) } else { String::new() };
     if summary.is_v2() {
         if let Some(overview) = &summary.overview {
-            out.push_str(&format!("## {}\n\n{}\n\n", w.overview, one_line(&people.resolve(overview))));
+            out.push_str(&format!("## {}\n\n{}\n\n", w.overview, people.short(overview)));
         }
+        let points: Vec<&crate::meetings::summary::prompt::Point> = summary.topics.iter().flat_map(|topic| &topic.points).collect();
+        let count = |kind: Kind| points.iter().filter(|point| point.kind == kind).count();
+        let absent = |out: &mut String| {
+            for absent in &summary.absent {
+                let reason = absent.reason.as_deref().map(|reason| format!(", {}", one_line(reason))).unwrap_or_default();
+                out.push_str(&format!("*{}: {}{reason}*\n\n", w.absent, one_line(&absent.name)));
+            }
+        };
+        if daily {
+            for (kind, title) in [(Kind::Decision, w.decisions), (Kind::Blocker, w.blockers), (Kind::Question, w.questions)] {
+                let of_kind: Vec<_> = points.iter().filter(|point| point.kind == kind).collect();
+                if of_kind.is_empty() {
+                    continue;
+                }
+                out.push_str(&format!("### {title}\n\n"));
+                for point in of_kind {
+                    out.push_str(&format!("- {}{}\n", people.short(&point.text), shared(&point.people)));
+                }
+                out.push('\n');
+            }
+            out.push_str(&format!("## {}\n\n", w.by_person));
+            for person in &summary.by_person {
+                out.push_str(&format!("### {}\n\n", people.person(&person.person)));
+                for kind in Report::ALL {
+                    let label = w.reports[Report::ALL.iter().position(|known| *known == kind).unwrap_or(0)];
+                    for item in person.items.iter().filter(|item| item.kind == kind) {
+                        out.push_str(&format!("- **{label}:** {}{}\n", people.short(&item.text), shared(&item.people)));
+                    }
+                }
+                out.push('\n');
+            }
+            absent(out);
+            return;
+        }
+        let counted: Vec<String> = [count(Kind::Decision), count(Kind::Blocker), count(Kind::Question), tasks]
+            .into_iter()
+            .zip(w.counts)
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, (one, many))| format!("{count} {}", if count == 1 { one } else { many }))
+            .collect();
+        if !counted.is_empty() {
+            out.push_str(&format!("{}\n\n", counted.join(" · ")));
+        }
+        absent(out);
         for topic in &summary.topics {
             let title = one_line(&people.resolve(&topic.title));
             let range = topic.start_ms.zip(topic.end_ms).map(|(start, end)| format!(" ({}–{})", time(start), time(end))).unwrap_or_default();
-            out.push_str(&format!("## {}{range}\n\n", if title.is_empty() { "…" } else { &title }));
+            let who = if topic.people.is_empty() { String::new() } else { format!(" · {}", topic.people.iter().map(|person| people.person(person)).collect::<Vec<_>>().join(", ")) };
+            out.push_str(&format!("## {}{range}{who}\n\n", if title.is_empty() { "…" } else { &title }));
             for point in &topic.points {
                 let kind = match point.kind {
                     Kind::Point => None,
@@ -239,7 +327,7 @@ fn model_summary(summary: &Summary, w: &Words, people: &People, out: &mut String
                     Kind::Question => Some(w.question),
                     Kind::Blocker => Some(w.blocker),
                 };
-                let text = one_line(&people.resolve(&point.text));
+                let text = people.short(&point.text);
                 out.push_str(&match kind {
                     Some(kind) => format!("- **{kind}:** {text}\n"),
                     None => format!("- {text}\n"),
@@ -274,7 +362,10 @@ fn blocks(node: &Value, depth: usize, out: &mut String, people: &People) {
         // A heading of layout 2 is kept as a paragraph that says its level.
         Some("paragraph") if node.pointer("/attrs/heading").and_then(Value::as_u64).is_some() => {
             let level = node.pointer("/attrs/heading").and_then(Value::as_u64).unwrap_or(3).clamp(1, 6) as usize;
-            out.push_str(&format!("{} {}\n\n", "#".repeat(level.max(2)), inline(children, people).trim_matches('*')));
+            // The people who spoke in a topic, as the document shows them beside its title.
+            let who = listed(node, "/attrs/people").iter().map(|person| people.person(person)).collect::<Vec<_>>().join(", ");
+            let who = if who.is_empty() { who } else { format!(" · {who}") };
+            out.push_str(&format!("{} {}{who}\n\n", "#".repeat(level.max(2)), inline(children, people).trim_matches('*')));
         }
         Some("paragraph") => {
             let text = inline(children, people);
@@ -286,6 +377,9 @@ fn blocks(node: &Value, depth: usize, out: &mut String, people: &People) {
             for (number, item) in children.iter().enumerate() {
                 let marker = if kind == "bulletList" { "-".to_owned() } else { format!("{}.", number + 1) };
                 let parts = item.get("content").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                // A point that several people share names them after its text, as the document does.
+                let sharing = listed(item, "/attrs/people");
+                let shared = if sharing.len() > 1 { format!(" ({})", people.joined(&sharing, words(people.language))) } else { String::new() };
                 let mut first = true;
                 for part in parts {
                     if matches!(part.get("type").and_then(Value::as_str), Some("bulletList" | "orderedList")) {
@@ -293,7 +387,8 @@ fn blocks(node: &Value, depth: usize, out: &mut String, people: &People) {
                     } else {
                         let text = inline(part.get("content").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default(), people);
                         let lead = if first { format!("{}{marker} ", "  ".repeat(depth)) } else { "  ".repeat(depth + 1) };
-                        out.push_str(&format!("{lead}{text}\n"));
+                        let after = if first { shared.as_str() } else { "" };
+                        out.push_str(&format!("{lead}{text}{after}\n"));
                         first = false;
                     }
                 }
@@ -312,16 +407,21 @@ fn blocks(node: &Value, depth: usize, out: &mut String, people: &People) {
     }
 }
 
+/// The strings of a list attribute of a block (the people of a topic or of a shared point).
+fn listed(node: &Value, pointer: &str) -> Vec<String> {
+    node.pointer(pointer).and_then(Value::as_array).map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+}
+
 fn inline(nodes: &[Value], people: &People) -> String {
     let mut out = String::new();
     for node in nodes {
         match node.get("type").and_then(Value::as_str) {
             // A person that the text names: its name, as of now (a mention node, or a name linked to its voice).
-            Some("text" | "mention") if people.roster.mention(node, people.language).is_some() => {
-                out.push_str(&people.roster.mention(node, people.language).unwrap_or_default());
+            Some("text" | "mention") if people.roster.mention_short(node, people.language).is_some() => {
+                out.push_str(&people.roster.mention_short(node, people.language).unwrap_or_default());
             }
             Some("text") => {
-                let mut text = people.resolve(node.get("text").and_then(Value::as_str).unwrap_or_default());
+                let mut text = people.roster.resolve_short(node.get("text").and_then(Value::as_str).unwrap_or_default(), people.language);
                 for mark in node.get("marks").and_then(Value::as_array).into_iter().flatten() {
                     text = match mark.get("type").and_then(Value::as_str) {
                         Some("bold") => format!("**{text}**"),
@@ -403,7 +503,7 @@ mod tests {
         let text = markdown(&meeting(None), Some("Launch"), Language::En, true, None);
         assert!(text.starts_with("# Plan Q1\n\n- Date: "), "{text}");
         assert!(text.contains("- People: Laura\n- Folder: Launch\n- Tags: #q1\n"));
-        assert!(text.contains("## Decisions\n\n- Launch on the 15th\n"));
+        assert!(text.contains("## Agreements\n\n- Launch on the 15th\n"));
         assert!(text.contains("## Tasks\n\n- [x] Review prices (Pedro)\n"));
         assert!(text.contains("## Notes\n\nCheck margins"));
         assert!(text.contains("**Person 2** (01:05): Yes, the 15th"));
@@ -437,6 +537,31 @@ mod tests {
     }
 
     #[test]
+    fn a_daily_exports_by_person_and_any_other_meeting_by_topic_with_its_people() {
+        let mut m = meeting(None);
+        m.voices.names.insert("v2".into(), "Gonzalo Pérez".into());
+        m.voices.names.insert("v3".into(), "Ricardo".into());
+        m.summary = Some(json!({"version": 2, "overview": "@{v2} avanzó.",
+            "topics": [{"title": "Salida", "startMs": 40_000, "endMs": 370_000, "people": ["@{v2}", "@{you}"], "points": [
+                {"text": "El POS no llega a la API.", "kind": "blocker", "sources": [1], "people": ["@{v2}", "@{you}"]},
+                {"text": "Instrumentar los servicios.", "kind": "decision", "sources": [1]}]}],
+            "absent": [{"name": "David", "reason": "en una entrevista", "sources": [1]}],
+            "byPerson": [{"person": "@{v2}", "items": [{"kind": "done", "text": "Habilitó la salida.", "sources": [1]}, {"kind": "blocker", "text": "El POS.", "sources": [1]}]},
+                         {"person": "Ricardo", "items": [{"kind": "waiting", "text": "El correo de @{v2}.", "sources": [1]}]}],
+            "tasks": []}));
+        let topics = summary_markdown(&m, Language::Es, None);
+        assert!(topics.contains("## Lo importante\n\nGonzalo avanzó.\n\n1 acuerdo · 1 bloqueo · 1 tarea\n\n*Ausente: David, en una entrevista*\n\n## Salida (00:40–06:10) · Gonzalo, Tú\n\n- **Bloqueo:** El POS"), "{topics}");
+        assert!(!topics.contains("Por persona"), "{topics}");
+        m.item.kind = Some("daily".into());
+        let daily = summary_markdown(&m, Language::Es, None);
+        assert!(daily.contains("### Acuerdos\n\n- Instrumentar los servicios.\n\n### Bloqueos\n\n- El POS no llega a la API. (Gonzalo y Tú)\n\n## Por persona\n\n### Gonzalo\n\n- **Hizo:** Habilitó la salida.\n- **Bloqueo:** El POS.\n\n### Ricardo\n\n- **Espera:** El correo de Gonzalo.\n\n*Ausente: David, en una entrevista*\n"), "{daily}");
+        assert!(!daily.contains("## Salida"), "{daily}");
+        // A daily with no updates by person reads by topic.
+        m.summary.as_mut().unwrap()["byPerson"] = json!([]);
+        assert!(summary_markdown(&m, Language::En, None).contains("## Salida (00:40–06:10) · Gonzalo, You"));
+    }
+
+    #[test]
     fn a_summary_of_version_two_exports_its_overview_topics_and_tasks_with_the_names_of_its_people() {
         let mut m = meeting(None);
         m.voices.names.insert("v2".into(), "Tommy".into());
@@ -450,12 +575,12 @@ mod tests {
             "tasks": [], "decisions": [{"text": "legacy only"}]}));
         m.item.tasks = vec![Task { text: "@{you} envía el plan a @{v3}".into(), owner: Some("@{you}".into()), due: Some("viernes".into()), ..Task::default() }];
         let es = summary_markdown(&m, Language::Es, None);
-        assert!(es.contains("## Lo importante\n\nTommy y Laura cierran el plan con Persona 7.\n\n## Precios (01:05–02:05)\n\n"), "{es}");
-        assert!(es.contains("- Los precios suben.\n- **Decisión:** Tommy aprueba la subida.\n- **Pregunta:** ¿Quién avisa a clientes?\n- **Bloqueo:** Falta el contrato.\n"), "{es}");
+        assert!(es.contains("## Lo importante\n\nTommy y Laura cierran el plan con Persona 7.\n\n1 acuerdo · 1 bloqueo · 1 por definir · 1 tarea\n\n## Precios (01:05–02:05)\n\n"), "{es}");
+        assert!(es.contains("- Los precios suben.\n- **Acuerdo:** Tommy aprueba la subida.\n- **Por definir:** ¿Quién avisa a clientes?\n- **Bloqueo:** Falta el contrato.\n"), "{es}");
         assert!(es.contains("## Tareas\n\n- [ ] Tú envía el plan a Laura (Tú, viernes)\n"), "{es}");
         assert!(!es.contains("legacy only") && !es.contains("@{"), "version 2 does not print the sections that fill version 1");
         let en = summary_markdown(&m, Language::En, Some("Reynaldo"));
-        assert!(en.contains("- **Decision:** Tommy approves") || en.contains("**Decision:** Tommy aprueba"), "{en}");
+        assert!(en.contains("- **Agreement:** Tommy aprueba"), "{en}");
         assert!(en.contains("- [ ] Reynaldo envía el plan a Laura (Reynaldo, viernes)"), "{en}");
         assert!(en.contains("## Overview"), "{en}");
         // A person named in the text of the edited summary, by token or by mention node, also reads as a name.

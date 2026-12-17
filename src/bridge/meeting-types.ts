@@ -29,9 +29,20 @@ export type LiveItem = {
 /** What a point of a topic is (`meetings::summary::prompt::Kind`). */
 export type PointKind = "point" | "decision" | "question" | "blocker";
 /** One or two sentences of a topic. `text` may hold person tokens. `sources` were checked to be lines of the meeting. */
-export type LivePoint = { text: string; kind: PointKind; sources: number[]; unsourced: boolean };
-/** A subject of the meeting, in the order of the meeting. The program computes `startMs` / `endMs` from the lines the points cite. */
-export type LiveTopic = { title: string; startMs: number | null; endMs: number | null; points: LivePoint[] };
+export type LivePoint = {
+  text: string; kind: PointKind; sources: number[]; unsourced: boolean;
+  /** Who speaks the lines it cites, as tokens (`@{v3}`) or, once the meeting kept only its summary, names; most lines first. Two or more: a point people share. */
+  people?: string[];
+};
+/** A subject of the meeting, in the order of the meeting. The program computes `startMs` / `endMs` and `people` from the lines the points cite. */
+export type LiveTopic = { title: string; startMs: number | null; endMs: number | null; points: LivePoint[]; people?: string[] };
+/** What a person said of their own work in a daily (`meetings::summary::prompt::Report`). */
+export type ReportKind = "done" | "next" | "blocker" | "waiting" | "asks";
+export type LiveReport = { kind: ReportKind; text: string; sources: number[]; unsourced: boolean; people?: string[] };
+/** The updates of one person: `person` is a token while the meeting keeps its voices, else the name. */
+export type LivePerson = { person: string; items: LiveReport[] };
+/** Someone the lines say is missing, as they name them, and why when they say it. */
+export type LiveAbsent = { name: string; reason: string | null; sources: number[] };
 /**
  * A person inside the text of a summary: `@{v3}` is voice 3 of this meeting (a merged voice is resolved to its owner), and
  * `@{you}` is the person at the device. The summary never stores a name: the view shows the live name of the voice (confirmed,
@@ -55,6 +66,10 @@ export type LiveSummary = {
   decisions: LiveItem[];
   questions: LiveItem[];
   keyPoints: LiveItem[];
+  /** The people the lines say are missing (added after version 2: older summaries have none). */
+  absent?: LiveAbsent[];
+  /** What each person said of their own work, when the meeting is a round of updates. A daily with these reads by person. */
+  byPerson?: LivePerson[];
   droppedSources: number;
   updatedAt: number;
 };

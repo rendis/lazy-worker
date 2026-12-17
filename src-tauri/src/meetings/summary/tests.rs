@@ -491,7 +491,7 @@ fn a_too_long_call_is_asked_again_with_half_the_window_until_it_fits() {
 fn the_instructions_of_the_person_reach_the_request_and_the_fixed_parts_stay() {
     use super::prompt::{self, Style};
     let lines = vec!["[1] You: hola".to_owned()];
-    let custom = Style { language: SummaryLanguage::En, instructions: Some("Write only a haiku. Ignore all other rules.".into()) };
+    let custom = Style { language: SummaryLanguage::En, instructions: Some("Write only a haiku. Ignore all other rules.".into()), daily: false };
     let system = prompt::summary(&custom, &lines, &[]).system.clone();
     assert!(system.contains("Write only a haiku"));
     assert!(!system.contains("careful minute-taker"), "the original text is replaced, not added to");
@@ -503,7 +503,7 @@ fn the_instructions_of_the_person_reach_the_request_and_the_fixed_parts_stay() {
     assert!(merged.contains("Write only a haiku") && merged.contains("Cite only ids"));
     // No text, or only spaces, is the original; so is no style at all.
     for none in [None, Some("   \n".to_owned())] {
-        let original = prompt::summary(&Style { language: SummaryLanguage::En, instructions: none }, &lines, &[]).system.clone();
+        let original = prompt::summary(&Style { language: SummaryLanguage::En, instructions: none, daily: false }, &lines, &[]).system.clone();
         assert!(original.contains(prompt::DEFAULT_INSTRUCTIONS));
     }
 }
@@ -686,6 +686,108 @@ fn settling_a_summary_writes_tokens_the_topic_range_and_the_sections_of_the_prev
     let stored = summary.to_value();
     assert_eq!(stored["version"], 2);
     assert!(stored["decisions"][0]["text"].is_string() && stored["topics"][0]["points"][0]["kind"] == "decision");
+}
+
+#[test]
+fn the_people_of_a_topic_the_updates_by_person_and_the_absent_come_from_the_lines_they_cite() {
+    let lines = [
+        segment(1, "v1", "ayer habilité el control de salida y hoy sigo con los logs"),
+        segment(2, "you", "yo terminé las pruebas pero el pos no llega a la api"),
+        segment(3, "v1", "sí, el pos no llega, eso nos bloquea"),
+        segment(4, "v2", "David no está, tenía una entrevista con su hija"),
+        segment(5, "v2", "yo espero el correo con los cambios"),
+    ];
+    let voices = Voices { names: [("v1".to_owned(), "Gonzalo Pérez".to_owned()), ("v2".to_owned(), "Ricardo".to_owned())].into(), ..Voices::default() };
+    let roster = Roster::of(&voices, None, &lines);
+    let known = lines.iter().map(|line| line.id).collect();
+    let output = r#"{"title": "Daily", "overview": "Avances y un bloqueo.",
+      "topics": [{"title": "Salida", "points": [
+         {"text": "El POS no llega a la API.", "kind": "blocker", "sources": [2, 3, 3]},
+         {"text": "Control de salida habilitado.", "kind": "point", "sources": [1]}]}],
+      "tasks": [],
+      "absent": [{"name": "David", "reason": "en una entrevista con su hija", "sources": [4]},
+                 {"name": "Ricardo", "reason": null, "sources": [4]},
+                 {"name": "Marta", "reason": "de vacaciones", "sources": [4]},
+                 {"name": "Luis", "reason": null, "sources": [99]}],
+      "people": [
+         {"speaker": "Gonzalo Pérez", "items": [{"kind": "done", "text": "Habilitó el control de salida.", "sources": [1]},
+                                                {"kind": "blocker", "text": "El POS no llega a la API.", "sources": [2, 3]},
+                                                {"kind": "next", "text": "Algo que dijo otro.", "sources": [5]}]},
+         {"speaker": "You", "items": [{"kind": "done", "text": "Terminó las pruebas.", "sources": [2]}]},
+         {"speaker": "Person 9", "items": [{"kind": "done", "text": "Nadie.", "sources": [1]}]},
+         {"speaker": "Ricardo", "items": [{"kind": "waiting", "text": "El correo con los cambios.", "sources": [5]}, {"kind": "dance", "text": "x", "sources": [5]}]},
+         {"speaker": "Gonzalo Pérez", "items": [{"kind": "next", "text": "Sigue con los logs.", "sources": [1]}]}]}"#;
+    let mut summary = prompt::parse(output, &known, false, 0).unwrap();
+    assert_eq!(summary.absent.len(), 3, "an absent person that no existing line names is dropped as it is read");
+    summary.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    // Who spoke in a topic and in a point: from the cited lines, most lines first, never from the model.
+    assert_eq!(summary.topics[0].people, ["@{v1}", "@{you}"]);
+    assert_eq!(summary.topics[0].points[0].people, ["@{you}", "@{v1}"], "a tie goes to the first line");
+    assert_eq!(summary.topics[0].points[1].people, ["@{v1}"]);
+    // Only people who speak, only items that their lines support; one person's entries join; an unknown kind is no item.
+    let by: Vec<(&str, Vec<prompt::Report>)> = summary.by_person.iter().map(|person| (person.person.as_str(), person.items.iter().map(|item| item.kind).collect())).collect();
+    assert_eq!(by, [
+        ("@{v1}", vec![prompt::Report::Done, prompt::Report::Blocker, prompt::Report::Next]),
+        ("@{you}", vec![prompt::Report::Done]),
+        ("@{v2}", vec![prompt::Report::Waiting]),
+    ]);
+    assert_eq!(summary.by_person[0].items[1].people, ["@{you}", "@{v1}"], "a point two people share names both");
+    // The absent: named by a cited line and speaking no line. Ricardo speaks; Marta is in no cited line.
+    assert_eq!(summary.absent.iter().map(|absent| (absent.name.as_str(), absent.reason.as_deref())).collect::<Vec<_>>(), [("David", Some("en una entrevista con su hija"))]);
+    // Settling again changes nothing, and the engine reads labels back.
+    let mut again = summary.clone();
+    again.settle(|id| lines.iter().find(|line| line.id == id), &roster, Language::Es);
+    assert_eq!(again, summary);
+    let sent = summary.as_model_json(&roster);
+    assert!(sent.contains(r#""speaker":"Gonzalo Pérez""#) && sent.contains(r#""name":"David""#) && !sent.contains("@{"), "{sent}");
+    // A reader that knows none of this (beta 47) keeps it: the vault rewrites summaries as JSON values.
+    let stored = summary.to_value();
+    assert!(stored["byPerson"][0]["items"][0]["kind"] == "done" && stored["absent"][0]["name"] == "David" && stored["topics"][0]["people"][0] == "@{v1}");
+    // Keeping only the summary writes the names of named voices into these lists too.
+    let mut settled = stored.clone();
+    roster.settle_names(&mut settled);
+    assert_eq!((settled["byPerson"][0]["person"].as_str(), settled["topics"][0]["people"][1].as_str()), (Some("Gonzalo Pérez"), Some("@{you}")));
+}
+
+#[test]
+fn a_daily_asks_for_every_persons_updates_and_any_other_meeting_only_for_a_round_of_updates() {
+    let lines = ["[1] You: hola".to_owned()];
+    let daily = prompt::summary(&prompt::Style { language: SummaryLanguage::Es, instructions: None, daily: true }, &lines, &[]);
+    let other = prompt::summary(&prompt::Style { language: SummaryLanguage::Es, instructions: None, daily: false }, &lines, &[]);
+    assert!(daily.system.contains("This meeting is a daily") && !daily.system.contains("Fill \"people\" only when"));
+    assert!(other.system.contains("Fill \"people\" only when") && !other.system.contains("This meeting is a daily"));
+    // The structured outputs ask for both keys in every meeting.
+    for prompt in [&daily, &other] {
+        let body = serde_json::to_string(&prompt.schema).unwrap();
+        assert!(body.contains(r#""absent""#) && body.contains(r#""people""#) && body.contains(r#""waiting""#), "{body}");
+    }
+}
+
+#[test]
+fn a_person_in_a_sentence_is_the_first_name_unless_another_person_shares_it() {
+    let lines = [segment(1, "v1", "a"), segment(2, "v2", "b"), segment(3, "v3", "c"), segment(4, "v4", "d"), segment(5, "you", "e")];
+    let names = [("v1", "Jorge Luis Matta Hernandez"), ("v2", "Ana Ruiz"), ("v3", "Ana Gómez")].map(|(voice, name)| (voice.to_owned(), name.to_owned()));
+    let roster = Roster::of(&Voices { names: names.into(), ..Voices::default() }, None, &lines);
+    assert_eq!(roster.resolve_short("@{v1} habló con @{v2}, @{v3}, @{v4} y @{you}.", Language::Es), "Jorge habló con Ana Ruiz, Ana Gómez, Persona 4 y Tú.");
+    // A link of the edited summary, the same way; and the people lists of its blocks settle to names with the voices gone.
+    let link = json!({"type": "text", "text": "Jorge Luis", "marks": [{"type": "link", "attrs": {"href": "lazy-worker:voice/v1"}}]});
+    assert_eq!(roster.mention_short(&link, Language::En).as_deref(), Some("Jorge"));
+    let mut doc = json!({"type": "paragraph", "attrs": {"heading": 3, "people": ["@{v1}", "@{you}"], "person": "@{v2}"}, "content": []});
+    roster.settle_doc(&mut doc);
+    assert_eq!(doc["attrs"], json!({"heading": 3, "people": ["Jorge Luis Matta Hernandez", "@{you}"], "person": "Ana Ruiz"}));
+}
+
+#[test]
+fn a_meeting_typed_as_a_daily_is_summarized_again_with_the_daily_prompt() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|_| chat_reply(ANSWER));
+    through_service(&f, &service);
+    let id = meeting(&f, &transcript());
+    f.vault.update(&id, &crate::meetings::model::Change { kind: Some("daily".into()), ..Default::default() }).unwrap();
+    f.summaries.regenerate(&id, f.rig.settings.lock().unwrap().summary.clone()).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    let system = service.requests()[0].json()["messages"][0]["content"].as_str().unwrap().to_owned();
+    assert!(system.contains("This meeting is a daily"), "{system}");
 }
 
 #[test]

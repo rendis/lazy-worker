@@ -325,8 +325,13 @@ impl Inbox {
         self.change(now(), |store| {
             let (gone, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut store.entries).into_iter().partition(&matches);
             store.entries = kept;
-            for entry in gone.iter().filter(|entry| entry.kind == Kind::Update) {
-                let fingerprint = entry.fingerprint();
+            for entry in &gone {
+                // An update is remembered by its version; a live state by its key, until that state ends.
+                let fingerprint = match entry.kind {
+                    Kind::Update => entry.fingerprint(),
+                    _ if entry.live => live_tombstone(&entry.key),
+                    _ => continue,
+                };
                 if !store.dismissed.contains(&fingerprint) {
                     store.dismissed.insert(0, fingerprint);
                 }
@@ -395,6 +400,17 @@ impl Inbox {
         self.change(at, |store| {
             let same = |entry: &Entry| entry.live && entry.kind == new.kind && entry.key == new.key;
             let present = store.entries.iter().any(same);
+            // A live state the person removed stays away while it lasts, and may come back once it ended and starts again.
+            let tombstone = live_tombstone(&new.key);
+            if !active {
+                let before = store.dismissed.len();
+                store.dismissed.retain(|mark| *mark != tombstone);
+                if before != store.dismissed.len() && !present {
+                    return true;
+                }
+            } else if !present && store.dismissed.contains(&tombstone) {
+                return false;
+            }
             if active && !present {
                 let entry = Entry {
                     id: new_id(at),
@@ -438,6 +454,11 @@ impl Inbox {
             store.entries.len() != before
         })
     }
+}
+
+/// How the list remembers a live state the person removed: by its key, so a new measure of it does not bring it back.
+fn live_tombstone(key: &str) -> String {
+    format!("live:{key}")
 }
 
 /// The param that names the version of an update entry.
@@ -802,6 +823,24 @@ mod tests {
         assert!(!newer("0.8.3", "0.9.0"));
         assert!(!newer("0.9.0-beta", "0.9.0"));
         assert!(newer("0.9.1", "0.9"));
+    }
+
+    #[test]
+    fn a_removed_live_state_stays_away_while_it_lasts_and_comes_back_after_it_ends() {
+        let inbox = Inbox::open(folder().join("notifications.json"));
+        let low = |left: &str| NewEntry { kind: Kind::Info, key: "meetingsPlanLowLive".into(), params: [("left".to_owned(), left.to_owned())].into(), route: Some("meetings:summaries".into()), live: true };
+        assert!(inbox.set_live(low("5%"), true).unwrap());
+        let id = inbox.list()[0].id.clone();
+        assert!(inbox.dismiss(&[id]).unwrap());
+        for left in ["5%", "0%", "0%"] {
+            assert!(!inbox.set_live(low(left), true).unwrap(), "the minute check does not bring it back");
+        }
+        assert!(inbox.list().is_empty());
+        inbox.set_live(low("0%"), false).unwrap();
+        assert!(inbox.set_live(low("4%"), true).unwrap(), "a new low after the plan recovered shows again");
+        // Clearing the whole list remembers it too.
+        assert!(inbox.clear().unwrap());
+        assert!(!inbox.set_live(low("3%"), true).unwrap());
     }
 
     #[test]

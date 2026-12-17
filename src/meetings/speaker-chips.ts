@@ -4,7 +4,7 @@ import { setTip } from "../ui/ui";
 import type { Message } from "../i18n/messages";
 import type { LiveProposal } from "./meeting-live";
 import { speakerColor, speakerName } from "./meeting-live";
-import { canonVoice, chipState, splitSpeakers, type ChipState, type SplitOptions } from "./speaker-tokens";
+import { canonVoice, chipState, splitSpeakers, voiceOfToken, type ChipState, type SplitOptions } from "./speaker-tokens";
 
 /**
  * The people of a meeting as chips, in every view that names them (the document, the live summary, the floating window,
@@ -40,6 +40,8 @@ export function createPeople(host: PeopleHost) {
   const t = host.translate;
   let data: PeopleData = { names: new Map(), proposals: new Map() };
   const chips = new Map<HTMLElement, string>();
+  /** The plain names and the avatars on the page, by the person they show (a token or a name), so a rename reaches them. */
+  const plain = new Map<HTMLElement, { person: string; draw: (element: HTMLElement, person: string) => void }>();
 
   const canon = (voice: string) => canonVoice(voice, data.merged);
   const proposal = (voice: string): string | undefined => {
@@ -63,6 +65,30 @@ export function createPeople(host: PeopleHost) {
     return pressable && canon(voice) !== "you" ? `${name} · ${t("voiceRename")}` : name;
   };
 
+  /** A person (a voice `v3`, a token `@{v3}`, or the name a meeting that kept only its summary holds) as a voice, when it is one. */
+  const voiceOf = (person: string): string | undefined => voiceOfToken(person) ?? (/^(v\d+|you)$/.test(person) ? person : undefined);
+  /** The whole name of a person of a list, for a tip or a heading. */
+  const full = (person: string): string => {
+    const voice = voiceOf(person);
+    return voice ? label(voice) : person.trim();
+  };
+
+  /**
+   * How a sentence names a person: the first word of the name, unless another person of the meeting has a name that starts
+   * with it; "Tú" and "Persona n" as they are. `person` is a voice, a token, or a plain name.
+   */
+  const short = (person: string): string => {
+    const voice = voiceOf(person);
+    const whole = full(person);
+    const own = voice ? canon(voice) : undefined;
+    if (own === "you" || (own && !data.names.has(own) && proposal(own) === undefined)) return whole;
+    const first = (name: string) => name.trim().split(/\s+/)[0] ?? "";
+    const mine = first(whole).toLowerCase();
+    const others = new Set<string>();
+    for (const other of [...data.names.keys(), ...data.proposals.keys()].map(canon)) if (other !== own && other !== "you") others.add(label(other));
+    const shared = [...others].some(other => first(other).toLowerCase() === mine && other.toLowerCase() !== whole.toLowerCase());
+    return shared ? whole : first(whole);
+  };
   function draw(chip: HTMLElement, voice: string): void {
     const own = canon(voice);
     const now = state(own);
@@ -94,8 +120,48 @@ export function createPeople(host: PeopleHost) {
     return element;
   }
 
+  /** Keeps `element` saying what `person` is called now: `paint` runs now and at each `update`. */
+  function keep(element: HTMLElement, person: string, paint: (element: HTMLElement, person: string) => void): HTMLElement {
+    plain.set(element, { person, draw: paint });
+    paint(element, person);
+    return element;
+  }
+
+  const paintAvatar = (element: HTMLElement, person: string): void => {
+    const voice = voiceOf(person);
+    element.style.setProperty("--speaker", voice ? speakerColor(canon(voice)) : "var(--speaker-none)");
+    const name = full(person);
+    setText(element, voice && canon(voice) === "you" ? name : (name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase());
+    element.dataset.tip = name;
+    element.setAttribute("aria-label", name);
+  };
+
+  /** A person as a small round mark of their color with the first letter ("Tú" whole), and the name as a tip. */
+  function avatar(person: string): HTMLElement {
+    const element = h("span", { class: "speaker-avatar", role: "img", contenteditable: "false" });
+    setTip(element, true);
+    return keep(element, person, paintAvatar);
+  }
+
   return {
-    chip, label, state, note, proposal, canon,
+    chip, label, state, note, proposal, canon, short, full, avatar,
+    /** A person inside a sentence, as plain words with the short name (`short`), kept current. */
+    word(person: string): HTMLElement {
+      return keep(h("span", { class: "speaker-word", contenteditable: "false" }), person, (element, who) => setText(element, short(who)));
+    },
+    /** A person's whole name as plain words, kept current (the heading of a person of a daily). */
+    whole(person: string): HTMLElement {
+      return keep(h("span", { class: "speaker-whole" }), person, (element, who) => setText(element, full(who)));
+    },
+    /** The people of a topic as overlapping avatars, most lines first. */
+    avatars(people: readonly string[]): HTMLElement {
+      return h("span", { class: "speaker-avatars", contenteditable: "false" }, ...people.map(avatar));
+    },
+    /** "Gonzalo y Tú", "Ana, Luis y Tú": the short names, the last two joined by `and`. */
+    joined(people: readonly string[], and: string): string {
+      const names = people.map(short);
+      return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${and} ${names[names.length - 1]}`;
+    },
     color: (voice: string) => speakerColor(canon(voice)),
     /** The words of the voice for a place that cannot hold a chip (a label, a tip). */
     name: label,
@@ -110,6 +176,10 @@ export function createPeople(host: PeopleHost) {
       for (const [element, voice] of chips) {
         if (!element.isConnected) chips.delete(element);
         else draw(element, voice);
+      }
+      for (const [element, { person, draw: paint }] of plain) {
+        if (!element.isConnected) plain.delete(element);
+        else paint(element, person);
       }
     },
     /** Draws every chip again with what is known (the language changed). */

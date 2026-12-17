@@ -89,7 +89,7 @@ fn formats_and_summarizes(name: &str, memory: Option<u64>) {
     // The final summary, with a line in the transcript that tries to give orders.
     let lines: Vec<String> = segments.iter().map(|segment| line(segment, &Default::default())).collect();
     let started = Instant::now();
-    let done = session.complete(&prompt::summary(&prompt::Style { language: SummaryLanguage::Es, instructions: None }, &lines, &[]).local_parts(), 1500).expect("a summary pass");
+    let done = session.complete(&prompt::summary(&prompt::Style { language: SummaryLanguage::Es, ..Default::default() }, &lines, &[]).local_parts(), 1500).expect("a summary pass");
     eprintln!("summary pass ({} prompt tokens, {} output tokens): {:.1} s\n{}", done.prompt_tokens, done.output_tokens, started.elapsed().as_secs_f32(), done.text);
     let mut summary = prompt::parse(&done.text, &known, false, 0).expect("the model answered with the JSON object");
     // As the app does after parsing: tokens, checked tasks, topic ranges, and the sections that fill version 1.
@@ -123,7 +123,7 @@ fn the_local_model_writes_the_new_summary_of_three_spanish_meetings() {
         return;
     }
     let engine = Local::new(platform::system().language_model, ModelStore::new_for(folder.clone(), Some(16 << 30)));
-    let style = prompt::Style { language: SummaryLanguage::Es, instructions: None };
+    let style = prompt::Style { language: SummaryLanguage::Es, ..Default::default() };
     let meetings: [(&str, Vec<(&str, &str)>); 3] = [
         ("lanzamiento", vec![
             ("v1", "bueno buenas empezamos que tenemos el lanzamiento de la app el quince"),
@@ -163,7 +163,8 @@ fn the_local_model_writes_the_new_summary_of_three_spanish_meetings() {
             ("you", "lo hacemos en paralelo dos semanas y luego apagáis lo viejo"),
         ]),
         ("daily", vec![
-            ("v1", "buenos días daily sos empezamos yo ayer cerré el bug de las sesiones y hoy sigo con el login social"),
+            ("v1", "buenos días daily sos empezamos David hoy no viene que está con su hija en el médico"),
+            ("v1", "yo ayer cerré el bug de las sesiones y hoy sigo con el login social"),
             ("v2", "yo estuve con la migración de la base de datos terminé la mitad hoy acabo y hago el rollback de prueba"),
             ("you", "yo ayer revisé los pull requests de Pedro y hoy tengo la reunión con soporte"),
             ("v3", "yo sigo bloqueado con el acceso al entorno de pruebas llevo dos días esperando que sistemas me dé permiso"),
@@ -179,7 +180,13 @@ fn the_local_model_writes_the_new_summary_of_three_spanish_meetings() {
     ];
     for (title, script) in meetings {
         let segments: Vec<Segment> = script.iter().enumerate().map(|(at, (speaker, text))| segment(at as u64 + 1, speaker, text)).collect();
-        let names: std::collections::BTreeMap<String, String> = if title == "lanzamiento" { [("v1".to_owned(), "Carlos".to_owned()), ("v3".to_owned(), "Ana".to_owned())].into() } else { Default::default() };
+        let names: std::collections::BTreeMap<String, String> = match title {
+            "lanzamiento" => [("v1".to_owned(), "Carlos".to_owned()), ("v3".to_owned(), "Ana".to_owned())].into(),
+            "daily" => [("v1".to_owned(), "Gonzalo Pérez".to_owned()), ("v2".to_owned(), "Pedro".to_owned())].into(),
+            _ => Default::default(),
+        };
+        // The daily as a meeting whose type is known (a summary asked again), the others as a first summary.
+        let style = prompt::Style { daily: title == "daily", ..style.clone() };
         let roster = Roster::of_view(&crate::meetings::vault::VoicesView { names, ..Default::default() }, None, &segments);
         let started = Instant::now();
         let summary = summary::final_summary(&engine, &style, &segments, &roster, &[], &|_, _| {}).expect("a summary");
@@ -197,8 +204,18 @@ fn the_local_model_writes_the_new_summary_of_three_spanish_meetings() {
             summary.tasks.iter().filter(|task| task.owner.is_some()).count(), summary.tasks.iter().filter(|task| task.due.is_some()).count(),
             texts.len(), points.iter().filter(|point| point.unsourced).count(), summary.dropped_sources,
         );
+        eprintln!(
+            "[{title}] people per topic {:?}; absent {:?}; by person {:?}",
+            summary.topics.iter().map(|topic| topic.people.clone()).collect::<Vec<_>>(),
+            summary.absent.iter().map(|absent| (absent.name.clone(), absent.reason.clone())).collect::<Vec<_>>(),
+            summary.by_person.iter().map(|person| (person.person.clone(), person.items.iter().map(|item| format!("{:?}: {}", item.kind, item.text)).collect::<Vec<_>>())).collect::<Vec<_>>(),
+        );
         eprintln!("{}", serde_json::to_string_pretty(&summary.to_value()).unwrap_or_default());
         assert!(summary.is_v2() || !summary.is_empty(), "the answer is a summary");
+        assert!(summary.by_person.iter().flat_map(|person| &person.items).flat_map(|item| &item.sources).chain(summary.absent.iter().flat_map(|absent| &absent.sources)).all(|id| *id >= 1 && *id <= segments.len() as u64));
+        if title == "daily" {
+            assert!(!summary.by_person.is_empty(), "a daily has its updates by person");
+        }
         assert!(points.iter().flat_map(|point| &point.sources).chain(summary.tasks.iter().flat_map(|task| &task.sources)).all(|id| *id >= 1 && *id <= segments.len() as u64));
     }
     let _ = std::fs::remove_dir_all(&folder);

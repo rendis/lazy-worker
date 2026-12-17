@@ -436,7 +436,7 @@ fn local_summary(folder: &Path, segments: &[Segment]) -> serde_json::Value {
     symlink(cached, folder.join(file)).unwrap();
     let store = ModelStore::new_for(folder.to_owned(), Some(16 << 30));
     let engine = Local::new(crate::platform::system().language_model, store);
-    let style = prompt::Style { language: SummaryLanguage::Es, instructions: None };
+    let style = prompt::Style { language: SummaryLanguage::Es, ..Default::default() };
     let summary = summary::final_summary(&engine, &style, segments, &Default::default(), &[], &|stage, part| {
         eprintln!("local summary: {stage} {part:?}");
     }).expect("a structured meeting summary");

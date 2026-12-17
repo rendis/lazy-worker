@@ -227,8 +227,10 @@ function previewDeviceList(now: number): DevicesOverview {
       {
         id: "old", name: "MacBook Air de la oficina con un nombre muy largo para probar el ajuste", kind: "laptop",
         user: "oficina", host: "192.168.1.40", port: 22, added: now - 90 * 86400,
-        online: false, tools: [], apps: { pinned: [] }, ...previewHubShareOf("old", false),
+        online: false, lastVersion: "1.0.0-beta.46", tools: [], apps: { pinned: [] }, ...previewHubShareOf("old", false),
       },
+      // The samples show a current device (studio), an offline one with its last seen version (old), and, with `?update-all`,
+      // an online one that runs an older version (lab).
       // `?update-all` adds a device that runs an older version, so Update all shows; `?update-all=fail` makes its first
       // update fail, and Try again then works.
       ...previewQuery.has("update-all") ? [{

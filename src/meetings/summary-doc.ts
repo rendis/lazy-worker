@@ -1,7 +1,8 @@
 /**
  * The summary document that the vault keeps, without the editor: how the blocks of the editor are saved and read back.
- * Layout 2 (summary version 2) is the overview and then each topic as a third-level heading with its points as a list.
- * Layout 1 (before the redesign) is a heading and the blocks of a section, three times in a fixed order.
+ * Layout 2 (summary version 2) is the overview and then each topic as a third-level heading with its points as a list; a
+ * daily is the overview, a box of agreements, blockers and open questions, and each person's updates. Layout 1 (before the
+ * redesign) is a heading and the blocks of a section, three times in a fixed order.
  */
 import type { JSONContent } from "@tiptap/core";
 import { splitSpeakers, tokenOf } from "./speaker-tokens";
@@ -13,8 +14,17 @@ export type Layout = 1 | 2;
 
 export const heading = (level: 2 | 3, text: string, attrs: Record<string, unknown> = {}): JSONContent => ({ type: "heading", attrs: { level, ...attrs }, content: [{ type: "text", text }] });
 
+/** The rows of a daily: the box of the whole meeting (agreements, blockers, open questions) and a person's updates. */
+export const BOX_ROWS = ["decisions", "blockers", "questions"] as const;
+export const PERSON_ROWS = ["done", "next", "blocker", "waiting", "asks"] as const;
+export type RowKind = (typeof BOX_ROWS)[number] | (typeof PERSON_ROWS)[number];
+
 /** The words that the headings of the summary say, in the language of the moment. */
-export type Titles = { overview: string; sections: Record<Section, string>; topic: string };
+export type Titles = {
+  overview: string; sections: Record<Section, string>; topic: string;
+  /** The word before a person who was missing, the heading of the updates by person, and the label of each row. */
+  absent?: string; byPerson?: string; rows?: Partial<Record<RowKind, string>>;
+};
 
 const isEmptyBlock = (block: JSONContent): boolean =>
   block.type === "bulletList" ? (block.content ?? []).every(item => (item.content ?? []).every(isEmptyBlock)) : block.type === "paragraph" && (block.content ?? []).length === 0;
@@ -40,17 +50,52 @@ function stored(node: JSONContent, name: (voice: string) => string): JSONContent
   return [{ ...node, ...(node.content ? { content: node.content.flatMap(inner => stored(inner, name)) } : {}) }];
 }
 
+const bold = (node: JSONContent): JSONContent => (node.type === "text" ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] } : node);
+const words = (text: string): JSONContent[] => (text ? [{ type: "text", text, marks: [{ type: "bold" }] }] : []);
+const personToken = /^@\{([a-z0-9]{1,14})\}$/;
+
+/**
+ * A block of layout 2 as the vault keeps it: only nodes and marks that the last published release knows, so it shows every
+ * word. A heading is a bold paragraph that says its level; the box and the people of a daily are bold paragraphs (a label,
+ * a person's name as a heading) each followed by its list; a missing person's line starts with its word. The attributes
+ * say what each one was, for `disassemble`; a reader that does not know them drops them.
+ */
+function flat(block: JSONContent, titles: Titles, name: (voice: string) => string): JSONContent[] {
+  const row = (node: JSONContent, extra: Record<string, unknown> = {}): JSONContent[] => {
+    const kind = node.attrs?.row as RowKind;
+    return [{ type: "paragraph", attrs: { row: kind, ...extra }, content: words(titles.rows?.[kind] ?? kind) }, ...(node.content ?? [])];
+  };
+  switch (block.type) {
+    case "heading":
+      return [{
+        type: "paragraph",
+        attrs: { heading: block.attrs?.level ?? 3, startMs: block.attrs?.startMs ?? null, endMs: block.attrs?.endMs ?? null, ...(block.attrs?.people ? { people: block.attrs.people } : {}) },
+        content: (block.content ?? []).map(bold),
+      }];
+    case "summaryBox":
+      return (block.content ?? []).flatMap(node => row(node, { box: true }));
+    case "personBlock": {
+      const person = String(block.attrs?.person ?? "");
+      const voice = personToken.exec(person)?.[1];
+      const named: JSONContent = voice
+        ? { type: "text", text: name(voice) || person, marks: [{ type: "link", attrs: { href: VOICE_LINK + voice } }, { type: "bold" }] }
+        : { type: "text", text: person || "?", marks: [{ type: "bold" }] };
+      return [{ type: "paragraph", attrs: { heading: 3, person }, content: [named] }, ...(block.content ?? []).flatMap(node => row(node))];
+    }
+    case "paragraph":
+      if (block.attrs?.note === "absent") return [{ type: "paragraph", attrs: { note: "absent" }, content: [...words(`${titles.absent ?? ""}: `), ...(block.content ?? [])] }];
+      return [block];
+    default:
+      return [block];
+  }
+}
+
 /** The document that the vault keeps, from the blocks of the editor as they are now. `name` is the name of a voice now. */
 export function assemble(layout: Layout, blocks: JSONContent[], titles: Titles, name: (voice: string) => string): string {
   const kept = blocks.flatMap(block => stored(block, name));
   if (layout === 2) {
     const lead = SECTIONS.map(section => heading(2, titles.sections[section], { compat: true }));
-    const body = kept.map((block): JSONContent => block.type !== "heading" ? block : {
-      type: "paragraph",
-      attrs: { heading: block.attrs?.level ?? 3, startMs: block.attrs?.startMs ?? null, endMs: block.attrs?.endMs ?? null },
-      content: (block.content ?? []).map(node => (node.type === "text" ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] } : node)),
-    });
-    return JSON.stringify({ type: "doc", version: 2, content: [...lead, ...body] });
+    return JSON.stringify({ type: "doc", version: 2, content: [...lead, ...kept.flatMap(block => flat(block, titles, name))] });
   }
   // Layout 1 keeps three sections in order, whatever the editor shows: the last stable release finds them by their place.
   const sections: Record<Section, JSONContent[]> = { decisions: [], questions: [], keyPoints: [] };
@@ -88,6 +133,59 @@ function convert(content: JSONContent[] | undefined, legacy: boolean): JSONConte
   });
 }
 
+const unbold = (nodes: JSONContent[] | undefined): JSONContent[] => (nodes ?? []).map((inner): JSONContent => {
+  const { marks, ...rest } = inner;
+  const left = (marks ?? []).filter(mark => mark.type !== "bold");
+  return left.length > 0 ? { ...rest, marks: left } : rest;
+});
+
+/**
+ * The blocks of layout 2 from the way the vault keeps them (`flat`): every heading of ours from its bold paragraph, the rows
+ * of a daily back in their box or under their person, and a missing person's line without its word. A row whose list went
+ * (an older release saved over it) stays a paragraph, and a person with no rows a heading, so no word is lost.
+ */
+function rebuild(content: JSONContent[]): JSONContent[] {
+  const blocks: JSONContent[] = [];
+  let open: JSONContent | null = null;
+  for (let at = 0; at < content.length; at += 1) {
+    const node = content[at];
+    const attrs = node.type === "paragraph" ? node.attrs ?? {} : {};
+    const list = content[at + 1]?.type === "bulletList" ? content[at + 1] : undefined;
+    if (attrs.row && list) {
+      at += 1;
+      const row: JSONContent = { type: "summaryRow", attrs: { row: attrs.row }, content: [list] };
+      if (attrs.box) {
+        if (open?.type !== "summaryBox") blocks.push(open = { type: "summaryBox", content: [] });
+        open.content!.push(row);
+      } else if (open?.type === "personBlock") {
+        open.content!.push(row);
+      } else {
+        blocks.push(open = { type: "summaryBox", content: [row] });
+      }
+      continue;
+    }
+    if (attrs.person !== undefined && attrs.person !== null) {
+      blocks.push(open = { type: "personBlock", attrs: { person: attrs.person }, content: [] });
+      continue;
+    }
+    open = null;
+    if (attrs.heading) {
+      const { heading: level, startMs, endMs, people } = attrs;
+      blocks.push({ type: "heading", attrs: { level, startMs: startMs ?? null, endMs: endMs ?? null, ...(people ? { people } : {}) }, content: unbold(node.content) });
+    } else if (attrs.note === "absent") {
+      const [lead, ...rest] = node.content ?? [];
+      const word = lead?.type === "text" && lead.marks?.some(mark => mark.type === "bold") && lead.text?.endsWith(": ");
+      blocks.push({ type: "paragraph", attrs: { note: "absent" }, content: word ? rest : node.content });
+    } else {
+      blocks.push(node);
+    }
+  }
+  // A person whose rows all went reads as a heading with the name.
+  return blocks.map(block => block.type === "personBlock" && (block.content ?? []).length === 0
+    ? { type: "heading", attrs: { level: 3, startMs: null, endMs: null }, content: [{ type: "text", text: String(block.attrs?.person ?? "") }] }
+    : block);
+}
+
 /**
  * The layout and the blocks of a saved document. A document of layout 1 has its sections by the order of its headings (a
  * damaged document gives none), and an empty section is left out. The tokens of people and the old labels become mentions.
@@ -96,20 +194,7 @@ export function disassemble(saved: string, titles: Titles): { layout: Layout; bl
   try {
     const doc = JSON.parse(saved) as JSONContent & { version?: number };
     const content = doc.content ?? [];
-    if (doc.version === 2) {
-      // The headings of the document are the three of the last published release. Every heading of ours is a bold paragraph.
-      const blocks = content.filter(node => node.type !== "heading").map((node): JSONContent => {
-        if (node.type !== "paragraph" || !node.attrs?.heading) return node;
-        const { heading: level, startMs, endMs } = node.attrs;
-        const plain = (node.content ?? []).map((inner): JSONContent => {
-          const { marks, ...rest } = inner;
-          const left = (marks ?? []).filter(mark => mark.type !== "bold");
-          return left.length > 0 ? { ...rest, marks: left } : rest;
-        });
-        return { type: "heading", attrs: { level, startMs, endMs }, content: plain };
-      });
-      return { layout: 2, blocks: convert(blocks, false) ?? [] };
-    }
+    if (doc.version === 2) return { layout: 2, blocks: convert(rebuild(content.filter(node => node.type !== "heading")), false) ?? [] };
     const sections: Record<Section, JSONContent[]> = { decisions: [], questions: [], keyPoints: [] };
     let at = -1;
     for (const node of content) {

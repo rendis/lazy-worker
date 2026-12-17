@@ -295,6 +295,36 @@ impl Roster {
         found
     }
 
+    /// Whether `voice` (or the voice it was merged into) speaks a line of the meeting.
+    pub fn speaks(&self, voice: &str) -> bool {
+        self.present.contains(&self.canon(voice))
+    }
+
+    /// The token of a voice as the summary stores it (`@{v3}`), the voice it was merged into for a merged one.
+    pub fn token_of(&self, voice: &str) -> String {
+        format!("@{{{}}}", self.canon(voice))
+    }
+
+    /// How the text of a summary names a person in a sentence: the first word of the name when no other person of the
+    /// meeting has a name that starts with it, the whole name otherwise; "Person n" and the owner as `resolve` writes them.
+    pub fn short(&self, voice: &str, language: Language) -> String {
+        let full = self.spoken(voice, language);
+        let canon = self.canon(voice);
+        if canon == "you" || self.name(&canon).is_none() {
+            return full;
+        }
+        let first = |name: &str| name.split_whitespace().next().unwrap_or_default().to_lowercase();
+        let mine = first(&full);
+        let others = self.names.keys().chain(self.proposals.keys()).chain(self.present.iter()).map(|other| self.canon(other)).filter(|other| *other != canon && other != "you");
+        let shared = others.filter_map(|other| self.name(&other)).any(|other| first(&other) == mine && other.to_lowercase() != full.to_lowercase());
+        if shared { full } else { full.split_whitespace().next().unwrap_or_default().to_owned() }
+    }
+
+    /// A text with its tokens as short names (`short`), as the summary shows a person inside a sentence.
+    pub fn resolve_short(&self, text: &str, language: Language) -> String {
+        replace_tokens(text, |voice| self.short(voice, language))
+    }
+
     /// The same voice, whatever it was merged into.
     pub fn same_voice(&self, a: &str, b: &str) -> bool {
         self.canon(a) == self.canon(b)
@@ -303,13 +333,12 @@ impl Roster {
     /// A person of the rich text of the person as a name: a mention node (`{"type": "mention", "attrs": {"voice": "v3"}}`), or
     /// the text of a name that a link mark ties to the voice (`lazy-worker:voice/v3`), the form that the vault keeps.
     pub fn mention(&self, node: &Value, language: Language) -> Option<String> {
-        let voice = match node.get("type").and_then(Value::as_str) {
-            Some("mention") => node.pointer("/attrs/voice").and_then(Value::as_str)?,
-            Some("text") => node.get("marks").and_then(Value::as_array)?.iter()
-                .find_map(|mark| mark.pointer("/attrs/href").and_then(Value::as_str)?.strip_prefix("lazy-worker:voice/"))?,
-            _ => return None,
-        };
-        Some(self.spoken(voice, language))
+        Some(self.spoken(mention_voice(node)?, language))
+    }
+
+    /// The same by the short name (`short`), as the document shows a person inside a sentence.
+    pub fn mention_short(&self, node: &Value, language: Language) -> Option<String> {
+        Some(self.short(mention_voice(node)?, language))
     }
 
     /// A name to write in place of a voice when the voices of the meeting go (`Vault::keep_only_summary`). The owner of the
@@ -364,9 +393,24 @@ impl Roster {
             }
             _ => {}
         }
+        // The people of a topic or a shared point, and the person of an entry of a daily, are tokens in attributes.
+        for key in ["people", "person"] {
+            if let Some(field) = node.get_mut("attrs").and_then(|attrs| attrs.get_mut(key)) {
+                self.settle_names(field);
+            }
+        }
         if let Some(Value::Array(children)) = node.get_mut("content") {
             children.iter_mut().for_each(|child| self.settle_doc(child));
         }
+    }
+}
+
+/// The voice of a mention node, or of a name linked to its voice.
+fn mention_voice(node: &Value) -> Option<&str> {
+    match node.get("type").and_then(Value::as_str) {
+        Some("mention") => node.pointer("/attrs/voice").and_then(Value::as_str),
+        Some("text") => node.get("marks").and_then(Value::as_array)?.iter().find_map(|mark| mark.pointer("/attrs/href").and_then(Value::as_str)?.strip_prefix("lazy-worker:voice/")),
+        _ => None,
     }
 }
 

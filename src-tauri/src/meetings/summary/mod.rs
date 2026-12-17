@@ -849,7 +849,7 @@ impl Summaries {
     /// `Ok(false)` when nothing came since the last summary and nothing was written.
     fn running(&self, meeting: &str, track: &Track, settings: &Settings) -> Result<bool, Code> {
         let since = self.vault.stand(meeting);
-        let (marks, marked_lines) = self.vault.read(meeting).map(|read| (read.marks, read.marked)).unwrap_or_default();
+        let (marks, marked_lines, daily) = self.vault.read(meeting).map(|read| (read.marks, read.marked, is_daily(read.item.kind.as_deref()))).unwrap_or_default();
         let voices = self.vault.voices(meeting).unwrap_or_default();
         let (before, new, known, marked, roster, generation) = {
             let state = track.state.lock().unwrap();
@@ -865,7 +865,7 @@ impl Summaries {
         }
         let lines: Vec<String> = new.iter().map(|(_, line)| line.clone()).collect();
         let progress = self.stage(meeting, "running");
-        let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
+        let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone(), daily };
         let gone = || self.gone(meeting, since, Some(track));
         let mut summary = self.metered(meeting, Role::Summary, None, &gone, |engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
@@ -907,10 +907,10 @@ impl Summaries {
     fn finalize(&self, meeting: &str, mut segments: Vec<Segment>, since: Stand, profile: Option<&Profile>, classify: bool, track: Option<&Track>) -> Result<(), Code> {
         segments.sort_by_key(|segment| (segment.start_ms, segment.id));
         let names = self.roster(meeting, &segments);
-        let (marks, marked_lines) = self.vault.read(meeting).map(|read| (read.marks, read.marked)).unwrap_or_default();
+        let (marks, marked_lines, daily) = self.vault.read(meeting).map(|read| (read.marks, read.marked, is_daily(read.item.kind.as_deref()))).unwrap_or_default();
         let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks, &marked_lines);
         let settings = self.settings();
-        let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
+        let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone(), daily };
         self.state(meeting, "final", "working", None);
         let progress = self.stage(meeting, "final");
         progress("sending", None);
@@ -1014,6 +1014,11 @@ pub(super) fn final_summary(
     let by_id: HashMap<_, _> = segments.iter().map(|line| (line.id, line)).collect();
     summary.settle(|id| by_id.get(&id).copied(), names, language_of(style.language));
     Ok(summary)
+}
+
+/// Whether a meeting of this type is summarized as a daily (`organize::kinds`, key `daily`).
+fn is_daily(kind: Option<&str>) -> bool {
+    kind == Some(super::organize::kinds::DAILY)
 }
 
 /// The language that the names of people that the program writes (an export, the sections of version 1) use.

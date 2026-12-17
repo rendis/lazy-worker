@@ -663,6 +663,8 @@ export type RemoteDevice = {
   online: boolean | null;
   /** Why a device that is there does not let this Mac in: it removed this Mac, or its remote access is off. */
   refusal?: "denied" | "remoteOff" | null;
+  /** The Lazy Worker version the device last reported, kept for when it does not answer. Nothing before its first session. */
+  lastVersion?: string | null;
   tools: RemoteTool[];
   /** The bundle identifiers of the apps the user chose to see first. The view reads the list itself. */
   apps: { pinned: string[] };

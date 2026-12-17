@@ -1,8 +1,10 @@
 /** A sample library for the browser preview of the Meetings section. The app never reads this. */
 import type { MeetingChange, MeetingDocument, MeetingFilter, MeetingFolder, MeetingItem, MeetingLibrary, MeetingSpeakerTarget, MeetingVoices, SearchAnswer, SearchHit } from "./desktop";
-import type { LiveItem, LiveSummary } from "./meeting-types";
+import type { LiveItem, LivePoint, LiveReport, LiveSummary, PointKind, ReportKind } from "./meeting-types";
 
 const item = (text: string, sources: number[], extra: Partial<LiveItem> = {}): LiveItem => ({ text, owner: null, due: null, sources, unsourced: false, ...extra });
+const point = (kind: PointKind, text: string, sources: number[], people: string[]): LivePoint => ({ text, kind, sources, unsourced: false, people });
+const report = (kind: ReportKind, text: string, sources: number[], people: string[]): LiveReport => ({ kind, text, sources, unsourced: false, people });
 
 const summary = (parts: Partial<LiveSummary>): LiveSummary => ({
   live: false, title: null, decisions: [], tasks: [], questions: [], keyPoints: [], droppedSources: 0, updatedAt: 0, ...parts,
@@ -121,12 +123,30 @@ export function sampleMeetings(now: number): MeetingDocument[] {
         ["v2", "Podemos automatizarlo; queda pendiente definir el formato."],
         ["you", "Les mando una propuesta con tres formatos posibles."],
       ]),
+      voices: { names: { v1: "Andrés Soto", v2: "Laura Méndez" }, known: [], merged: {}, proposals: {} },
+      // A summary by topic as this release writes it: who spoke in each topic and point comes from the lines they cite.
       summary: summary({
-        decisions: [item("Los reportes pasan a ser semanales", [1])],
-        questions: [item("¿Qué formato prefiere el cliente?", [2])],
-        tasks: [item("Mandar propuesta con tres formatos", [3], { owner: "Tú", due: "viernes" })],
+        version: 2,
+        overview: "Andes Logística pasa sus reportes a semanales y @{v2} los automatiza; falta que el cliente elija el formato. Marta, su responsable de sistemas, no pudo venir.",
+        absent: [{ name: "Marta", reason: "de vacaciones hasta el lunes", sources: [1] }],
+        topics: [
+          { title: "Entrega de reportes", startMs: 400, endMs: 26_000, people: ["@{v1}", "@{v2}"], points: [
+            point("decision", "Los reportes pasan de mensuales a semanales.", [1], ["@{v1}"]),
+            point("point", "@{v2} puede automatizar la entrega cada semana.", [2], ["@{v2}"]),
+          ] },
+          { title: "Formato", startMs: 20_400, endMs: 46_000, people: ["@{v2}", "@{you}"], points: [
+            point("question", "Queda por definir el formato que prefiere el cliente.", [2], ["@{v2}"]),
+            point("point", "Se le mandan tres formatos posibles para que elija.", [3], ["@{you}"]),
+          ] },
+        ],
+        decisions: [item("Los reportes pasan de mensuales a semanales.", [1])],
+        questions: [item("Queda por definir el formato que prefiere el cliente.", [2])],
+        tasks: [item("Mandar propuesta con tres formatos", [3], { owner: "Tú", ownerVoice: "you", due: "viernes" })],
       }),
-      tasks: [{ text: "Mandar propuesta con tres formatos", owner: "Tú", due: "viernes", done: false, sources: [3], unsourced: false }],
+      tasks: [
+        { text: "Mandar propuesta con tres formatos", owner: "Tú", ownerVoice: "you", due: "viernes", done: false, sources: [3], unsourced: false },
+        { text: "Confirmar con sistemas la entrega automática", owner: null, due: null, done: false, sources: [2], unsourced: false },
+      ],
     }),
     make(5, {
       title: "Entrevista de diseño", kind: "interview", favorite: true, startedAt: at(4, 12), seconds: 30 * 60, tags: ["equipo"], people: ["Sofía León"], app: "zoom", waiting: false,
@@ -147,10 +167,65 @@ export function sampleMeetings(now: number): MeetingDocument[] {
       summary: summary({ keyPoints: [item("El endpoint de pagos está cerrado", [1]), item("La migración de datos se revisa hoy", [2])] }),
     }),
     make(8, {
-      title: "Daily SOS · 16 dic", startedAt: at(0, 9, 30), seconds: 12 * 60, folder: "f-daily", kind: "daily", series: "daily sos", tags: ["sprint", "migración"], people: ["Carlos Vega", "Pedro Ruiz"], app: "teams",
+      title: "Daily SOS · 16 dic", startedAt: at(0, 9, 30), seconds: 12 * 60, folder: "f-daily", kind: "daily", series: "daily sos", tags: ["sprint", "migración"], app: "teams",
       organized: { at: Math.floor(Date.now() / 1000), kind: "daily", tags: ["migración"], folder: "f-daily", created: [] },
-      segments: lines([["v1", "La migración de datos falla con los pedidos antiguos."], ["v2", "Lo miro con Pedro después de la reunión."]]),
-      summary: summary({ keyPoints: [item("La migración falla con los pedidos antiguos", [1])] }),
+      people: ["Jorge Luis Matta Hernandez", "Gonzalo", "Ricardo"],
+      voices: { names: { v1: "Gonzalo", v2: "Jorge Luis Matta Hernandez", v3: "Ricardo" }, known: [], merged: {}, proposals: {} },
+      segments: lines([
+        ["v1", "Ayer habilité el control de salida en una tienda con red inestable y sin DHCP: antenas por USB con IP fija y repetidores."],
+        ["v1", "La baja potencia la resolví con el PoE de las propias antenas. Lo que no funciona es que el POS no alcanza la API."],
+        ["you", "Lo confirmo: las lecturas llegan a los servicios, pero ningún evento de esa tienda llegó a la base de datos ayer."],
+        ["you", "La conexión RFID por base de datos ya funciona en la VM y empecé las pruebas UAT. Sigo con los logs de los microservicios."],
+        ["v3", "La app ya revisa el stock en la web de Falabella antes de mostrar el QR. Espero el correo con los cambios para sacar la versión."],
+        ["v2", "Llevé la antena y el POS a la demo en Hotel Marina Las Condes. El dispositivo del Demo Day apunta a producción; necesito un APK que apunte a UAT."],
+        ["you", "Acordemos instrumentar ya todos los microservicios, junto con Pili. Y David hoy no está, tiene una entrevista con su hija."],
+        ["v1", "Sara y Pili le mandan a Ricardo el correo con el detalle de los cambios."],
+        ["you", "Falta ver si hoy nos reunimos con Pili para cerrar el sprint."],
+      ]),
+      // A daily as this release writes it: the box comes from the kinds of the points, then each person's updates.
+      summary: summary({
+        version: 2,
+        overview: "La prueba de control de salida en tienda avanzó: las lecturas RFID ya llegan a los servicios, pero el POS no alcanza la API. Se acordó instrumentar ya todos los microservicios y mandar a @{v3} el detalle de cambios para la nueva versión de la app.",
+        absent: [{ name: "David", reason: "en una entrevista con su hija", sources: [7] }],
+        topics: [
+          { title: "Control de salida en tienda", startMs: 400, endMs: 66_000, people: ["@{v1}", "@{you}"], points: [
+            point("point", "La red de la tienda es inestable y no tiene DHCP: las antenas van por USB con IP fija y repetidores.", [1], ["@{v1}"]),
+            point("blocker", "El POS no alcanza la API, aunque las lecturas RFID llegan a los servicios.", [2, 3], ["@{v1}", "@{you}"]),
+          ] },
+          { title: "Logs y pruebas UAT", startMs: 60_400, endMs: 126_000, people: ["@{you}"], points: [
+            point("decision", "Instrumentar ya todos los microservicios, junto con Pili.", [4, 7], ["@{you}"]),
+          ] },
+          { title: "App y QR", startMs: 80_400, endMs: 146_000, people: ["@{v3}", "@{v1}"], points: [
+            point("decision", "Sara y Pili mandan a @{v3} un correo con el detalle de los cambios.", [8], ["@{v1}"]),
+            point("question", "Si hoy se reúnen con Pili para cerrar el sprint.", [9], ["@{you}"]),
+          ] },
+        ],
+        byPerson: [
+          { person: "@{v1}", items: [
+            report("done", "Habilitó el control de salida en una tienda con red inestable y sin DHCP: antenas por USB con IP fija y repetidores.", [1], ["@{v1}"]),
+            report("done", "Resolvió la baja potencia con el PoE de las propias antenas.", [2], ["@{v1}"]),
+            report("blocker", "El POS no alcanza la API.", [2, 3], ["@{v1}", "@{you}"]),
+          ] },
+          { person: "@{you}", items: [
+            report("done", "La conexión RFID por base de datos funciona en la VM; empezó las pruebas UAT.", [4], ["@{you}"]),
+            report("next", "Instrumentar y mejorar los logs de los microservicios.", [4], ["@{you}"]),
+          ] },
+          { person: "@{v3}", items: [
+            report("done", "La app revisa el stock en la web de Falabella antes de mostrar el QR.", [5], ["@{v3}"]),
+            report("waiting", "El correo con los cambios para sacar la nueva versión.", [5], ["@{v3}"]),
+          ] },
+          { person: "@{v2}", items: [
+            report("done", "Llevó la antena y el POS a la demo en Hotel Marina Las Condes.", [6], ["@{v2}"]),
+            report("asks", "Un APK que apunte a UAT: el dispositivo del Demo Day apunta a producción.", [6], ["@{v2}"]),
+          ] },
+        ],
+        tasks: [item("Compartir en la demo el APK que apunta a UAT", [6], { owner: "Ricardo", ownerVoice: "v3" })],
+      }),
+      tasks: [
+        { text: "Validar en tienda el mismo proceso que intentaron hoy", owner: null, due: null, done: false, sources: [2, 3], unsourced: false },
+        { text: "Seguir con la limpieza de logs de los microservicios", owner: "Tú", ownerVoice: "you", due: null, done: false, sources: [4], unsourced: false },
+        { text: "Compartir en la demo el APK que apunta a UAT", owner: "Ricardo", ownerVoice: "v3", due: null, done: false, sources: [6], unsourced: false },
+      ],
     }),
   ];
 }
