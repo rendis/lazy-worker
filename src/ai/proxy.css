@@ -96,23 +96,24 @@
 .proxy-app-card .proxy-card-status-tip { margin-inline-start: 28px; min-height: 1.35em; }
 .route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
 .route-chip-tip { display: block; }
-/* Where it goes: a line of text with its dot and a chevron, not a box. */
+/* Where it goes: a small bordered choice with its dot and a chevron, so it reads as something to press. */
 .route-chip {
   display: flex;
   align-items: center;
   gap: 8px;
   max-width: 100%;
-  height: 26px;
-  padding: 0;
-  border: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-s);
   background: transparent;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
   font: inherit;
   font-size: var(--text-s);
   font-weight: 460;
   color: var(--secondary);
 }
-.route-chip:hover:enabled .route-chip-text, .route-chip[aria-expanded="true"] .route-chip-text { text-decoration: underline; text-underline-offset: 3px; }
+.route-chip:hover:enabled, .route-chip[aria-expanded="true"] { border-color: var(--secondary); background: color-mix(in srgb, var(--secondary) 12%, transparent); color: var(--text); }
 .route-chip:disabled { color: var(--secondary); }
 .route-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--secondary); transition: background-color var(--selection-duration) var(--selection-easing); }
 .route-chip-dot[data-state="ok"] { background: var(--online); }
@@ -275,6 +276,11 @@
 
 /* ---- The windows of this view share one width ---------------------------------------------------------------------- */
 .proxy-modal, .route-window, .provider-add-window { width: min(560px, 100%); }
+/* The search of the provider picker takes its own row above the list, so the group titles never run under it. */
+.provider-add-window { grid-template-rows: auto auto minmax(0, 1fr); }
+.provider-add-window .apps-search { display: flex; align-items: center; gap: 10px; padding: 0 2px; }
+.provider-add-window .apps-search > .lucide { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.provider-add-window .apps-search > .field { flex: 1; min-width: 0; }
 /* The action of a window stays in view while its content scrolls. */
 .proxy-modal-footer { position: sticky; bottom: 0; z-index: 2; margin-top: var(--space-s); padding-bottom: 2px; background: var(--panel); }
 .proxy-modal-body { padding-bottom: 0; }

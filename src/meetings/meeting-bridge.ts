@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FloatingSize, Level, LiveSegment, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
 import { SPEECH_MODELS, type SpeechEngine } from "./speech-model";
+import type { MenuAction, MenuBridge } from "./float-menu";
 import { sampleFormatted, sampleVoices, samplePartial, sampleSegments, sampleSummary } from "../bridge/meeting-sample";
 
 export type Handlers = {
@@ -47,8 +48,8 @@ export type Bridge = {
   saveNotes(id: string, base: string, notes: string): Promise<void>;
   /** The glass of the panel, in percent: the app keeps it for the next recording. */
   setOpacity(opacity: number): Promise<void>;
-  /** A size, or the menu of the pill opening (the pill grows for it) and closing. */
-  setWindow(change: { size?: FloatingSize; menu?: boolean }): Promise<WindowState>;
+  /** A size of the floating panel. */
+  setWindow(change: { size?: FloatingSize }): Promise<WindowState>;
   /** Corrects the text while the meeting runs, or only when it ends. */
   setLiveFormat(on: boolean): Promise<void>;
   /** Changes the speech model of the recording that runs; the audio goes on while the other one loads. */
@@ -63,9 +64,25 @@ export type Bridge = {
   drag(): Promise<void>;
   /** Starts resizing the window from its bottom right corner with the pointer. */
   resize(): Promise<void>;
+  /** The ⋯ menu in a window of its own, in the app. A browser preview has none and shows it in the page. */
+  menu?: MenuBridge;
 };
 
 const call = <T>(command: string, args?: object): Promise<T> => invoke<T>("dispatch", { request: { command, args } });
+
+/** The menu window of the panel (`floating/menu.rs`): it opens at the button, shows what the panel sends, and hands each choice back. */
+const menuBridge: MenuBridge = {
+  open: (anchor, state) => call("openFloatingMenu", { anchor, state }),
+  update: state => call("updateFloatingMenu", { state }),
+  close: () => call("closeFloatingMenu", { escape: false }),
+  async listen(handlers) {
+    const stops = await Promise.all([
+      listen<MenuAction>("meeting-menu-action", event => handlers.action(event.payload)),
+      listen<{ escape: boolean }>("meeting-menu-closed", event => handlers.closed(event.payload.escape)),
+    ]);
+    return () => stops.forEach(stop => stop());
+  },
+};
 
 function nativeBridge(): Bridge {
   return {
@@ -103,6 +120,7 @@ function nativeBridge(): Bridge {
     ready: () => call("windowReady"),
     drag: () => getCurrentWindow().startDragging(),
     resize: () => getCurrentWindow().startResizeDragging("SouthEast"),
+    menu: menuBridge,
   };
 }
 
@@ -134,7 +152,7 @@ function previewBridge(options: PreviewOptions): Bridge {
   // `?screen=denied|searching|off` plays the state of the screen watcher, `?summary=fail` a summary that fails, and `?warning=` a warning key.
   const query = new URLSearchParams(location.search);
   let sampleNotes: string | undefined;
-  let frame: WindowState = { look: "glass", size: "expanded", opacity: 100, menu: false, ...options.window };
+  let frame: WindowState = { look: "glass", size: "expanded", opacity: 100, ...options.window };
   let liveFormat = query.has("fix");
   const pass = query.get("pass");
   // `?speech=chunks`: provisional text over whole chunks, replaced by their final lines (see `meeting-sample.ts`).
@@ -325,8 +343,7 @@ function previewBridge(options: PreviewOptions): Bridge {
     async saveNotes(_id, _base, value) { sampleNotes = value; },
     async setOpacity(opacity) { frame = { ...frame, opacity }; },
     async setWindow(change) {
-      const { menu, ...shape } = change;
-      frame = { ...frame, ...shape, menu: menu ?? frame.menu };
+      frame = { ...frame, ...change };
       return frame;
     },
     async setLiveFormat(on) { liveFormat = on; },
@@ -373,5 +390,6 @@ export function createBridge(options: PreviewOptions = {}): Bridge {
     setWindow: change => call("setMeetingWindow", change),
     drag: () => getCurrentWindow().startDragging(),
     resize: () => getCurrentWindow().startResizeDragging("SouthEast"),
+    menu: menuBridge,
   };
 }

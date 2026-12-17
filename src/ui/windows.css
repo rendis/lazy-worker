@@ -160,7 +160,7 @@
 }
 .proxy-log-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--online); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome { color: var(--pending-color); }
-.proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--control-accent); }
+.proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--pending-color); }
 .brand-icon {
   display: block;
   flex: none;
@@ -313,7 +313,7 @@
 }
 .onboarding[hidden] { display: none; }
 .onboarding-footer [data-gone] { opacity: 0; pointer-events: none; }
-#onboarding-back, #onboarding-skip { transition: opacity var(--motion-fade-in) ease, background-color .16s ease, border-color .16s ease; }
+#onboarding-back, #onboarding-skip, #onboarding-next { transition: opacity var(--motion-fade-in) ease, background-color .16s ease, border-color .16s ease; }
 /* The guide has no pane of its own, so the window glass would show the windows behind it. Three layers of the tint
    make it read as one calm surface. */
 :root[data-glass] .onboarding { background: linear-gradient(var(--glass-tint), var(--glass-tint)), linear-gradient(var(--glass-tint), var(--glass-tint)); }
@@ -363,9 +363,44 @@
 .onboarding .setting-row > .switch { justify-self: end; }
 .onboarding[data-step="tools"] .setting-row { padding-block: 12px; }
 .onboarding[data-step="tools"] .run-for { padding-left: 32px; }
+/* The last step: one row for each tool, each leading to its tab of the guide, then Help and the tour. How far Meetings
+   is with what it needs sits in a small chip at the top. */
+.onboarding-step[data-step="ready"] { position: relative; }
+.onboarding-meetings-chip {
+  position: absolute;
+  top: 6px;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 55%;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.onboarding-meetings-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.onboarding-meetings-chip .lucide { flex: none; width: 13px; height: 13px; }
+.onboarding-meetings-chip:not([data-ready]) .lucide { animation: spin 1.2s linear infinite; }
+.onboarding-meetings-chip[data-ready] .lucide { color: var(--online); }
+.onboarding[data-step="ready"] .onboarding-lead { margin-bottom: 10px; }
+.onboarding-tools { margin: 0; padding: 0; list-style: none; }
+.onboarding-tool { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 7px 0; }
+.onboarding-tool + .onboarding-tool { border-top: 1px solid var(--hairline); }
+.onboarding-tool-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--choice-wash); color: var(--secondary); }
+.onboarding-tool-icon .lucide { width: 17px; height: 17px; }
+.onboarding-tool-words { display: grid; gap: 1px; min-width: 0; }
+.onboarding-tool-words strong { font-size: var(--text-m); font-weight: 650; }
+.onboarding-tool-words span { overflow: hidden; color: var(--secondary); font-size: var(--text-s); text-overflow: ellipsis; white-space: nowrap; }
+.onboarding-tool-see { display: inline-flex; align-items: center; gap: 4px; }
+.onboarding-tool-see .lucide { width: 14px; height: 14px; }
+.onboarding-ready-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 
-.changelog-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); }
-.changelog { min-height: 0; padding: 4px 6px 4px 2px; overflow: hidden auto; border-top: 1px solid var(--hairline); }
+.changelog-window { grid-template-rows: auto minmax(0, 1fr) auto; width: min(560px, 100%); }
+/* The list scrolls inside the window, and its end fades out so text never looks cut off. */
+.changelog { min-height: 0; padding: 4px 6px 22px 2px; overflow: hidden auto; border-top: 1px solid var(--hairline); -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 .changelog section { padding: 12px 0; border-bottom: 1px solid var(--hairline); }
 .changelog section:last-child { border-bottom: 0; }
 .changelog h3 { display: flex; align-items: baseline; gap: 10px; font-size: 15px; font-weight: 720; }

@@ -5,7 +5,7 @@ import { type Message, messages } from "../i18n/messages";
 import { h, icon, note, collapse, setAttribute, fill, setText } from "../ui/dom";
 import { fadeText, only, setHidden, enterNode, spotlight } from "../ui/motion";
 import { infoTip, actionButton, tip, settingRow as settingRowOf, notice } from "../ui/ui";
-import { formatCountdown, formatMoment } from "../ui/time";
+import { formatCountdown, formatLogMoment } from "../ui/time";
 import type { DevicesContext } from "./device-context";
 import { type WarningItem } from "./device-context";
 
@@ -55,7 +55,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       ctx.confirming = undefined;
       ctx.render();
       passwords.button.focus();
-    }, { icon: "power" });
+    }, { icon: "power", detail: bind(h("span"), "remoteAccessDisableDetail") });
     const passwordConfirm = passwordAsk.root;
     const accessText = h("div", { class: "access-text" }, accessLabel, accessNote, cutNote);
     const access = {
@@ -306,11 +306,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
           renderLog(logList, logCount, logBody);
         }
         if (ctx.confirming && ctx.confirming !== "cut" && ctx.confirming !== "passwords" && ctx.confirming !== "update-all" && !ctx.confirming.startsWith("drop:") &&
-          !(ctx.confirming.startsWith("action:") && ctx.localActions.some(({ id }) => `action:${id}` === ctx.confirming)) &&
-          !(ctx.confirming.startsWith("shell:") && data.controllers.some(({ id, shell }) => `shell:${id}` === ctx.confirming && shell !== null)) &&
-          !(ctx.confirming.startsWith("files:") && data.controllers.some(({ id, files }) => `files:${id}` === ctx.confirming && files !== null)) &&
-          !(ctx.confirming.startsWith("mailbox:") && data.controllers.some(({ id, permissions }) => `mailbox:${id}` === ctx.confirming && permissions.mailbox)) &&
-          !data.controllers.some(({ id }) => id === ctx.confirming)) ctx.confirming = undefined;
+          !(ctx.confirming.startsWith("action:") && ctx.localActions.some(({ id }) => `action:${id}` === ctx.confirming))) ctx.confirming = undefined;
         warningList.sync(data.warnings.map(warning => ({ ...warning, id: String(warning.id) })));
         if (data.controllers.length === 0 && ctx.confirming === "cut") ctx.confirming = undefined;
         controllerList.sync(data.controllers);
@@ -391,7 +387,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     const event = eventText(entry.request);
     const detail = detailText(entry);
     return h("li", { class: "proxy-log-entry", "data-outcome": entry.outcome === "ok" ? "ok" : "refused" },
-      h("time", {}, formatMoment(entry.time, host.language())),
+      h("time", {}, formatLogMoment(entry.time, host.language())),
       h("span", { class: "proxy-log-target" }, entry.name ?? "—"),
       h("span", { class: "proxy-log-target" }, event,
         entry.count && entry.count > 1

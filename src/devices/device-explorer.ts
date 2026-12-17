@@ -113,7 +113,8 @@ export function mountFilesExplorer(host: Host) {
   const toolbar = h("div", { class: "device-end files-tools" }, upload.root, toolMore.root);
   // A file of the same name is there already: the question is asked where the files were sent from.
   const replaceText = h("span");
-  const replaceAsk = confirmInline({ question: replaceText, yes: bind(h("span"), "filesReplaceAccept"), yesIcon: "upload", class: "files-confirm", hidden: true });
+  const replaceDetail = h("span");
+  const replaceAsk = confirmInline({ question: replaceText, detail: replaceDetail, yes: bind(h("span"), "filesReplaceAccept"), yesIcon: "upload", class: "files-confirm", hidden: true });
   const replaceConfirm = replaceAsk.root;
   const head = h("div", { class: "files-head" }, crumbs, toolbar, replaceConfirm);
 
@@ -368,6 +369,7 @@ export function mountFilesExplorer(host: Host) {
     if (replacing) {
       const names = replacing.map(file => file.split("/").pop() ?? file).filter(name => entries.some(entry => entry.kind === "file" && entry.name === name));
       setText(replaceText, names.length === 1 ? fill(t("filesReplaceOne"), { name: names[0] }) : fill(t("filesReplaceMany"), { count: names.length }));
+      setText(replaceDetail, names.length === 1 ? t("filesReplaceOneDetail") : "");
     }
     nameSort.setAttribute("aria-label", t("filesColName"));
     nameSort.dataset.direction = sortAscending ? "ascending" : "descending";

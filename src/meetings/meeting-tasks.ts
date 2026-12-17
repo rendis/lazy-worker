@@ -56,8 +56,8 @@ export function mountTasks(host: Host) {
 
   /** The words of the owner button: the chip of a person of the meeting, the name that was typed, or the call to add one. */
   function ownerFace(task: MeetingTask): HTMLElement[] {
-    if (task.ownerVoice) return [host.people.chip(task.ownerVoice, true)];
-    if (task.owner) return [h("span", { class: "doc-task-owner-name" }, task.owner)];
+    if (task.ownerVoice) return [host.people.chip(task.ownerVoice, true, true)];
+    if (task.owner) return [h("span", { class: "doc-task-owner-name", title: task.owner }, task.owner.trim().split(/\s+/)[0] ?? task.owner)];
     return [icon("user-round"), h("span", { class: "doc-task-owner-add" }, t("docOwnerAdd"))];
   }
 
@@ -146,7 +146,7 @@ export function mountTasks(host: Host) {
     const remove = removeControl.button;
     const source = host.source?.(task.sources, task.unsourced);
     const item = h("li", { class: "doc-task", "data-done": String(task.done) },
-      check, h("span", { class: "doc-task-words" }, text, source), picker.box, due, removeControl.root);
+      check, text, h("span", { class: "doc-task-source" }, source), picker.box, due, removeControl.root);
 
     check.addEventListener("change", () => {
       task.done = check.checked;

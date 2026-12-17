@@ -8,7 +8,7 @@ export type Tabs = {
   selected(): string;
   select(id: string, focus?: boolean): void;
   /** The small badge after the name of a tab. An empty text hides it. A dot shows before the text: `true` for a state that is on, `"pending"` for one that waits for the person. */
-  summary(id: string, text: string, dot?: boolean | "pending"): void;
+  summary(id: string, text: string, dot?: boolean | "pending", tip?: string): void;
   /** Sets the titles again with `translate`, for a bar built after its page translated its markup. */
   retranslate(): void;
   /** Turns every tab off, for a choice the person cannot change here. The selected panel still shows. */
@@ -173,9 +173,12 @@ function mountTabs(
     disable(off: boolean): void {
       for (const { button } of entries) if (button.disabled !== off) button.disabled = off;
     },
-    summary(id: string, text: string, dot: boolean | "pending" = false): void {
-      const summary = entries.find(item => item.id === id)?.summary;
-      if (!summary) return;
+    summary(id: string, text: string, dot: boolean | "pending" = false, tip = ""): void {
+      const entry = entries.find(item => item.id === id);
+      const summary = entry?.summary;
+      if (!entry || !summary) return;
+      // What the badge or dot counts, for a person who does not know it.
+      if (tip) entry.button.title = tip; else entry.button.removeAttribute("title");
       summary.toggleAttribute("data-dot", dot !== false);
       summary.toggleAttribute("data-pending", dot === "pending");
       fadeText(summary, text);

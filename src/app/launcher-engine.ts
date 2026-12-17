@@ -15,7 +15,8 @@ export type LauncherSection =
   | "actions"
   | "devices"
   | "providers"
-  | "meetings";
+  | "meetings"
+  | "help";
 
 export type LauncherItemUsage = {
   count: number;
@@ -119,15 +120,30 @@ function queryPreferenceBoost(
   return best;
 }
 
+/** The action Enter runs by default: the first one that is not destructive, so Turn off and Quit are never the default. */
+export function safeActionIndex(actions: readonly LauncherItemAction[]): number {
+  const index = actions.findIndex(action => action.tone !== "danger");
+  return index === -1 ? 0 : index;
+}
+
+/** Groups the matches by section, in the order each section first appears, so a heading shows once. */
+export function groupBySection(matches: readonly LauncherMatch[]): LauncherMatch[] {
+  const order: LauncherSection[] = [];
+  for (const match of matches) if (!order.includes(match.item.section)) order.push(match.item.section);
+  return order.flatMap(section => matches.filter(match => match.item.section === section));
+}
+
 function preferredActionIndex(
   item: LauncherItem,
   usage: LauncherUsage | undefined,
 ): number {
+  const safe = safeActionIndex(item.actions);
   const counts = usage?.items[item.id]?.actions;
-  if (!counts || item.actions.length <= 1) return 0;
-  let bestIdx = 0;
-  let bestCount = counts[item.actions[0].id] ?? 0;
-  for (let i = 1; i < item.actions.length; i++) {
+  if (!counts || item.actions.length <= 1) return safe;
+  let bestIdx = safe;
+  let bestCount = counts[item.actions[safe].id] ?? 0;
+  for (let i = 0; i < item.actions.length; i++) {
+    if (i === safe) continue;
     const act = item.actions[i];
     // Never auto-promote destructive actions (Quit/Turn off) or plain "Open in app" links above primary actions.
     if (act.tone === "danger" || act.exec.kind === "openInApp") continue;
@@ -236,6 +252,14 @@ export type MeetingHit = {
   subtitle: string;
 };
 
+/** An article of Help, found by its words: it opens in the panel. */
+export type HelpHit = {
+  id: string;
+  title: string;
+  subtitle: string;
+  keywords: string[];
+};
+
 export type LauncherWords = {
   useHere: string;
   closeMirror: string;
@@ -281,7 +305,13 @@ export type LauncherWords = {
   recordingPaused: string;
   thisDevice: string;
   providerServer: string;
+  /** What a provider is, shown beside its state: "AI provider". */
+  aiProvider: string;
   actionLocal: string;
+  /** The action of an article of Help: "Read". */
+  read: string;
+  /** Where an article lives: "Help". */
+  help: string;
 };
 
 export function normalize(text: string): string {
@@ -502,6 +532,7 @@ export function buildItems(
   snapshot: LauncherSnapshot,
   w: LauncherWords,
   meetings: readonly MeetingHit[] = [],
+  help: readonly HelpHit[] = [],
 ): LauncherItem[] {
   const items: LauncherItem[] = [];
   const mirrorSet = new Set(snapshot.mirrors.map(m => `${m.deviceId}:${m.bundleId}`));
@@ -703,13 +734,13 @@ export function buildItems(
     caffeinate: {
       name: w.keepAwake,
       glyph: "coffee",
-      keywords: ["caffeinate", "awake", "keep awake", "mantener despierto", "despierto", "sleep", "suspension"],
+      keywords: ["caffeinate", "awake", "keep awake", "stay active", "mantener despierto", "mantener activo", "despierto", "actividad", "sleep", "reposo", "suspension"],
       defaultFeatured: true,
     },
     activity: {
       name: w.appearActive,
       glyph: "mouse-pointer-2",
-      keywords: ["activity", "appear active", "parecer activo", "activo", "mouse", "raton", "cursor", "jiggler"],
+      keywords: ["activity", "appear active", "awake", "stay active", "parecer activo", "mantener activo", "activo", "actividad", "despierto", "mouse", "raton", "cursor", "jiggler"],
       defaultFeatured: true,
     },
     proxy: {
@@ -840,7 +871,7 @@ export function buildItems(
       origin: { kind: "local", label: w.thisMac },
       glyph: "zap",
       statusDot: allSelectedOn ? "on" : undefined,
-      keywords: ["quick start", "inicio rapido", "rapido", "herramientas", "tools"],
+      keywords: ["turn on at open", "encender al abrir", "quick start", "inicio rapido", "rapido", "herramientas", "tools"],
       priority: allSelectedOn ? 870 : 660,
       featured: snapshot.quickStart.canStartSelected || allSelectedOn,
       actions,
@@ -853,7 +884,7 @@ export function buildItems(
       id: `provider:local:${provider.id}`,
       section: provider.on ? "live" : "providers",
       title: provider.name,
-      subtitle: provider.on ? w.on : w.off,
+      subtitle: `${w.aiProvider} · ${provider.on ? w.on : w.off}`,
       origin: { kind: "local", label: w.thisMac },
       glyph: "server",
       statusDot: provider.on ? "on" : undefined,
@@ -929,7 +960,7 @@ export function buildItems(
           id: `provider:${device.id}:${provider.id}`,
           section: "providers",
           title: provider.name,
-          subtitle: provider.on ? w.on : w.off,
+          subtitle: `${w.aiProvider} · ${provider.on ? w.on : w.off}`,
           origin: { kind: "remote", label: device.name },
           glyph: "server",
           statusDot: provider.on ? "on" : undefined,
@@ -1144,6 +1175,32 @@ export function buildItems(
     });
   }
 
+  // 9. The articles of Help, found by their title and words. They never crowd the empty overview.
+  for (const article of help) {
+    items.push({
+      id: `help:${article.id}`,
+      section: "help",
+      title: article.title,
+      subtitle: article.subtitle,
+      origin: { kind: "local", label: w.help },
+      glyph: "book-open",
+      keywords: ["help", "ayuda", "how", "como", ...article.keywords],
+      priority: 380,
+      actions: [
+        {
+          id: "read-help",
+          label: w.read,
+          glyph: "book-open",
+          intents: ["open"],
+          tone: "primary",
+          closes: true,
+          restoresFocus: false,
+          exec: { kind: "openInApp", route: `help:${article.id}` },
+        },
+      ],
+    });
+  }
+
   return items;
 }
 
@@ -1223,7 +1280,7 @@ export function filterItems(
         rest.push({
           item,
           actions: item.actions,
-          defaultActionIndex: 0,
+          defaultActionIndex: safeActionIndex(item.actions),
           score: item.priority,
         });
       }
@@ -1252,7 +1309,7 @@ export function filterItems(
     let bestActionIndex = preferredActionIndex(item, usage);
     let bestIntentScore = 0;
     if (parsed.intents.length > 0) {
-      bestActionIndex = 0;
+      bestActionIndex = safeActionIndex(item.actions);
       for (let i = 0; i < item.actions.length; i++) {
         const s = actionMatchesIntent(item.actions[i], parsed.intents);
         if (s > bestIntentScore) {

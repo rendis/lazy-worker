@@ -35,6 +35,8 @@ export type Host = {
   notify(message: Message): void;
   /** Opens the mailbox with a device. `online` is nothing for a device that controls this one. */
   openMailbox(party: MailboxParty, name: string, online: boolean | null, trigger: HTMLElement): void;
+  /** Goes to a place of the app by its route, such as `tool:proxy` for AI apps. */
+  openRoute(route: string): void;
 };
 export type Row<T> = { root: HTMLElement; update(item: T): void; /** Takes away what the row put outside its own element, when the row goes. */ dispose?(): void };
 /** An application row. `use` says that the device lets this one show its applications in a window here, so the row has more columns. */
@@ -120,7 +122,7 @@ export function createContext(host: Host) {
   /** The devices whose reachability is being checked now, so a slow check is never started twice. */
   const reaching = new Set<string>();
   /** The provider servers of this Mac, which it can share with a device. The names are its own. */
-  let providerServers: { id: string; name: string; icon: string }[] = [];
+  let providerServers: { id: string; name: string; icon: string; on: boolean; keyless: boolean }[] = [];
 
   /** Texts of the windows. They are set again when the language changes. */
   const words = labels(t);
@@ -154,7 +156,7 @@ export function createContext(host: Host) {
     localActions: localActions as SavedAction[],
     localActionsError: localActionsError as string | undefined,
     reaching,
-    providerServers: providerServers as { id: string; name: string; icon: string }[],
+    providerServers: providerServers as { id: string; name: string; icon: string; on: boolean; keyless: boolean }[],
     words,
     bind,
     track,

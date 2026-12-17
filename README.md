@@ -89,7 +89,7 @@ Lazy Worker brings all four into **one calm, native macOS workspace** — sharin
 
 Control your other Macs over an end-to-end encrypted, multiplexed SSH link (`yamux`) — with zero cloud relays and per-device permissions enforced by the target Mac itself.
 
-- **Single-app mirroring (App Mirror):** use one application from another Mac inside its own native window on this Mac — click, type, see its unread badge on a Dock icon named “App - device”, minimize it, or mark it for Quick start. It gives way when you use that Mac and closes by itself after a while unused.
+- **Single-app mirroring (App Mirror):** use one application from another Mac inside its own native window on this Mac — click, type, see its unread badge on a Dock icon named “App - device”, minimize it, or mark it to open with Lazy Worker. It gives way when you use that Mac and closes by itself after a while unused.
 - **Screen, Files, Mailbox &amp; Ephemeral Secrets:** open macOS Screen Sharing over SSH, browse/transfer scoped folders (default `~/Lazy Worker`, read-only, 1 hour), or exchange texts, files, folders, and 10-minute in-memory secrets in Mailbox.
 - **Remote tools, actions &amp; timed shell:** open a remote device window to control its tools, run saved actions once/daily/weekly, launch its Claude/Codex apps with its configured route, or grant a time-limited full shell (always turned on locally).
 - **Zero-trust local authority:** pair with a one-time 6-digit SPAKE2 code never sent over the network, work seamlessly across networks via Tailscale, inspect every incoming request in the audit log, and cut all access with one click.
@@ -148,7 +148,7 @@ Keep using your AI coding tools cleanly across work and personal Macs without du
 
 ## Awake
 
-Two focused macOS power tools grouped under one view — each with its own timer, power switch, and Quick start toggle.
+Two focused macOS power tools grouped under one view — each with its own timer, power switch, and Turn on at open toggle.
 
 - **Keep awake:** wraps macOS `caffeinate` for charger-only or battery operation, optional screen-on and external-disk awake, closed-lid awake (admin-authorized once, auto-restored when stopped), and automatic stop on timer or when a chosen PID/app exits.
 - **Appear active:** nudges the pointer briefly after 45 seconds of inactivity (waiting whenever you type or move the mouse, never recording keystrokes), with timer, process tracking, or daily schedules that can span midnight.
@@ -210,7 +210,7 @@ Every pillar lives inside the same calm macOS desktop shell:
 
 <table>
   <tr>
-    <td width="33%" valign="top"><strong>Menu bar &amp; Quick start</strong><br>Run selected tools together at launch or with one click. Close the panel and tools keep running in the menu bar.</td>
+    <td width="33%" valign="top"><strong>Menu bar &amp; Turn on at open</strong><br>Run selected tools together at launch or with one click. Close the panel and tools keep running in the menu bar.</td>
     <td width="33%" valign="top"><strong>Quick launcher (⌥Space) &amp; Search (⌘K)</strong><br>Press ⌥Space anywhere to launch AI apps, mirror or open remote apps across Macs, toggle tools, and run actions without opening the panel — or press ⌘K inside the app to jump to any control.</td>
     <td width="33%" valign="top"><strong>Hidden while sharing</strong><br>Hide the menu bar icon and panel automatically during screen sharing; Meetings windows also shield themselves from capture.</td>
   </tr>

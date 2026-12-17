@@ -51,6 +51,8 @@ export type LiveTopic = { title: string; startMs: number | null; endMs: number |
 export type ReportKind = "done" | "next" | "blocker" | "waiting" | "asks";
 export type LiveReport = {
   kind: ReportKind; text: string; sources: number[]; unsourced: boolean; people?: string[];
+  /** A blocker that the box of the daily already shows: the section of the person leaves its text out. */
+  boxed?: true;
   contributions?: LiveContribution[]; outcome?: LiveOutcome | null;
 };
 /** The updates of one person: `person` is a token while the meeting keeps its voices, else the name. */
@@ -125,7 +127,7 @@ export type LiveScreen =
   | { state: "following"; app: "zoom" | "meet" | "teams" | null };
 export type FloatingSize = "expanded" | "compact" | "minimal";
 /** What the page knows about its own window: the material that the system gave it, the size, and the mode. */
-export type WindowState = { look: "glass" | "blur" | "plain" | null; size: FloatingSize; /** How much glass the panel shows, in percent (its own slider). */ opacity: number; /** The pill is grown for its menu. */ menu: boolean };
+export type WindowState = { look: "glass" | "blur" | "plain" | null; size: FloatingSize; /** How much glass the panel shows, in percent (its own slider). */ opacity: number };
 /** What a live view opens with (`meetings::floating::live`). */
 export type LiveState = {
   recording: LiveRecording | null;

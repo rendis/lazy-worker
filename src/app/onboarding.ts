@@ -1,13 +1,25 @@
 import { desktop, type ActivityAccessibility, type MeetingsSettings } from "../bridge/desktop";
 import { speechModels } from "../bridge/meeting-asr";
 import type { Message } from "../i18n/messages";
-import { h, setCollapse } from "../ui/dom";
+import { h, icon, setCollapse } from "../ui/dom";
 import { messages } from "../i18n/messages";
-import { setTone, textLink } from "../ui/ui";
+import { actionButton, setTone, textLink } from "../ui/ui";
 import { fadeText, hideNow, inTiming, outTiming, setHidden, still, swap } from "../ui/motion";
 
 // The first-run setup. Each control drives the control of the same setting in Settings,
 // so a choice made here is saved through the same path.
+
+/** Where the setup leads when it closes: the tour, Help, or the guide at one tool. */
+export type SetupExit = { to: "tour" } | { to: "help" } | { to: "guide"; tool: string };
+
+/** The last step lists every tool in one line, each leading to its tab of the guide. */
+const readyTools: readonly { id: string; icon: string; name: Message; line: Message }[] = [
+  { id: "meetings", icon: "audio-lines", name: "meetings", line: "onboardingReadyMeetings" },
+  { id: "devices", icon: "monitor-smartphone", name: "devices", line: "onboardingReadyDevices" },
+  { id: "proxy", icon: "bot-message-square", name: "ai", line: "onboardingReadyAi" },
+  { id: "awake", icon: "activity", name: "awake", line: "onboardingReadyAwake" },
+  { id: "launcher", icon: "search", name: "launcherTitle", line: "onboardingReadyLauncher" },
+];
 
 export function mountOnboarding({ translate, meetings, accessibility, openAccessibility, onClose }: {
   translate: (message: Message) => string;
@@ -15,7 +27,7 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
   meetings: { settings(): MeetingsSettings };
   accessibility: () => ActivityAccessibility | undefined;
   openAccessibility: () => void;
-  onClose: () => void;
+  onClose: (exit: SetupExit) => void;
 }) {
   const root = document.getElementById("onboarding")!;
   const workspace = root.closest<HTMLElement>(".workspace")!;
@@ -45,18 +57,49 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
     void desktop.allowKeychain().catch(() => {});
   }
   keychain.addEventListener("click", allowKeychain);
+  // The last step: one row for each tool, each leading to its tab of the guide, then Help and the tour.
+  const english = (key: Message): string => messages.en[key];
+  root.querySelector("#onboarding-tools")!.replaceChildren(...readyTools.map(tool => h("li", { class: "onboarding-tool" },
+    h("span", { class: "onboarding-tool-icon", "aria-hidden": "true" }, icon(tool.icon)),
+    h("span", { class: "onboarding-tool-words" },
+      h("strong", { "data-text": tool.name }, english(tool.name)),
+      h("span", { "data-text": tool.line }, english(tool.line))),
+    textLink({
+      label: [h("span", { "data-text": "onboardingReadySee" }, english("onboardingReadySee")), icon("arrow-right")],
+      class: "onboarding-tool-see",
+      attributes: { "data-see-tool": tool.id, "aria-label": english("onboardingReadySeeTool").replace("{tool}", english(tool.name)) },
+      onClick: () => void close({ to: "guide", tool: tool.id }),
+    }))));
+  const seeLabels = () => {
+    for (const link of root.querySelectorAll<HTMLElement>("[data-see-tool]")) {
+      const tool = readyTools.find(entry => entry.id === link.dataset.seeTool)!;
+      link.setAttribute("aria-label", translate("onboardingReadySeeTool").replace("{tool}", translate(tool.name)));
+    }
+  };
+  root.querySelector("#onboarding-ready-actions")!.replaceChildren(
+    actionButton({ icon: "book-open", tone: "secondary", label: h("span", { "data-text": "onboardingOpenHelp" }, english("onboardingOpenHelp")), onClick: () => void close({ to: "help" }) }),
+    actionButton({ icon: "play", tone: "primary", label: h("span", { "data-text": "onboardingTakeTour" }, english("onboardingTakeTour")), onClick: () => void close({ to: "tour" }) }),
+  );
+
   // What Meetings needs to record downloads by itself from the launch (the speech model, the voices, the search model);
-  // the last step says how far it is. It never holds the guide, and it asks nothing: the models are chosen in Meetings.
+  // a small chip of the last step says how far it is. It never holds the guide, and it asks nothing: the models are
+  // chosen in Meetings.
   const meetingsRow = root.querySelector<HTMLElement>("#onboarding-meetings");
-  const meetingsNote = root.querySelector<HTMLElement>("#onboarding-meetings-note");
+  const meetingsWords = h("span");
+  meetingsRow?.replaceChildren(icon("loader-circle"), meetingsWords);
   async function readMeetings(): Promise<void> {
-    if (!meetingsRow || !meetingsNote) return;
+    if (!meetingsRow) return;
     const state = await desktop.getMeetingsState().catch(() => undefined);
     if (!state?.supported) return;
     const required = [...speechModels(meetings.settings()).map(kind => state.models[kind]), state.models.voices, state.models.embedding];
     const [done, all] = [required.reduce((sum, model) => sum + (model.status === "ready" ? model.bytes : model.done), 0), required.reduce((sum, model) => sum + model.bytes, 0)];
-    meetingsNote.textContent = required.every(model => model.status === "ready") ? translate("onboardingMeetingsReady")
-      : translate("onboardingMeetingsNote").replace("{percent}", String(all ? Math.floor((done / all) * 100) : 0));
+    const ready = required.every(model => model.status === "ready");
+    if (ready !== meetingsRow.hasAttribute("data-ready")) {
+      meetingsRow.toggleAttribute("data-ready", ready);
+      meetingsRow.replaceChildren(icon(ready ? "check" : "loader-circle"), meetingsWords);
+    }
+    fadeText(meetingsWords, ready ? translate("onboardingMeetingsReady")
+      : translate("onboardingMeetingsPreparing").replace("{percent}", String(all ? Math.floor((done / all) * 100) : 0)));
     setHidden(meetingsRow, false);
   }
   const meetingsWatch = window.setInterval(() => {
@@ -92,6 +135,17 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
       const setting = target(mirror);
       mirror.disabled = setting.disabled;
       if (mirror.checked !== setting.checked) mirror.checked = setting.checked;
+      // Hiding while sharing cannot be on without the permission: it shows Off and says what it needs.
+      if (mirror.dataset.mirror === "hide-while-sharing") {
+        const granted = state === "granted";
+        if (!granted) mirror.checked = false;
+        const note = mirror.closest(".setting-row")?.querySelector<HTMLElement>(".setting-note");
+        const key: Message = granted ? "onboardingSharingNote" : "onboardingSharingNeeds";
+        if (note && note.dataset.text !== key) {
+          note.dataset.text = key;
+          note.textContent = translate(key);
+        }
+      }
     }
   }
 
@@ -118,12 +172,16 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
 
   function render(): void {
     const last = index === steps.length - 1;
-    fadeText(nextLabel, translate(last ? "onboardingFinish" : "continue"));
-    // Back and Skip keep their place and fade, so the footer never moves.
+    fadeText(nextLabel, translate("continue"));
+    // Back, Skip and Continue keep their place and fade, so the footer never moves. The last step leads on with its own
+    // buttons: Help and the tour.
     back.toggleAttribute("data-gone", index === 0);
     skip.toggleAttribute("data-gone", last);
+    next.toggleAttribute("data-gone", last);
     back.inert = index === 0;
     skip.inert = last;
+    next.inert = last;
+    seeLabels();
     progress.setAttribute("aria-label",
       translate("onboardingProgress").replace("{n}", String(index + 1)).replace("{total}", String(steps.length)));
     [...progress.children].forEach((dot, position) => dot.toggleAttribute("data-current", position === index));
@@ -149,7 +207,7 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
     render();
   }
 
-  async function close(): Promise<void> {
+  async function close(exit: SetupExit = { to: "tour" }): Promise<void> {
     if (closing || root.hidden) return;
     closing = true;
     // Resize during the exit so Home first appears at its final width.
@@ -158,11 +216,11 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
     if (out) await Promise.race([out.finished.catch(() => {}), new Promise(resolve => window.setTimeout(resolve, outTiming.duration + 60))]);
     await zoom;
     out?.cancel();
-    closed();
+    closed(exit);
     if (out) workspace.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
   }
 
-  function closed(): void {
+  function closed(exit: SetupExit): void {
     // The guide already faded out in `close`; a second fade would show it again for a moment.
     hideNow(root, true);
     delete workspace.dataset.onboarding;
@@ -172,7 +230,7 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
     window.clearInterval(meetingsWatch);
     // A guide that closes before its Keychain step lets the waiting reads go on now.
     allowKeychain();
-    onClose();
+    onClose(exit);
   }
 
   for (const mirror of mirrors) {
@@ -190,10 +248,10 @@ export function mountOnboarding({ translate, meetings, accessibility, openAccess
   back.addEventListener("click", () => show(index - 1));
   next.addEventListener("click", () => {
     leave(steps[index]);
-    if (index === steps.length - 1) close();
+    if (index === steps.length - 1) void close();
     else show(index + 1);
   });
-  skip.addEventListener("click", close);
+  skip.addEventListener("click", () => void close());
   permission.addEventListener("click", () => {
     setGuide(true);
     openAccessibility();

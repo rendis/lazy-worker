@@ -371,7 +371,7 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
     remotePowerNote.textContent = t(s.settings!.remotePower ? "remotePowerAllowed" : "remotePowerKept");
     if (s.locked) remotePowerTip.dataset.tip = s.locked;
     else delete remotePowerTip.dataset.tip;
-    const shared = sharedText(ctx, s.shareCounts.passThrough);
+    const shared = s.running ? sharedText(ctx, s.shareCounts.passThrough) : sharedText(ctx, 0) ? t("notShared") : "";
     if (passthroughShared.textContent !== shared) passthroughShared.textContent = shared;
     const local = s.locked === undefined && !desktop.remote;
     setHidden(overview, !local);

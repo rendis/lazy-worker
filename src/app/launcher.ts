@@ -5,6 +5,8 @@ import { listen } from "@tauri-apps/api/event";
 import {
   AppWindow,
   ArrowUpRight,
+  BookOpen,
+  Check,
   Coffee,
   Copy,
   ExternalLink,
@@ -26,6 +28,7 @@ import {
   Sparkles,
   Square,
   Terminal,
+  TriangleAlert,
   X,
   Zap,
   createIcons,
@@ -43,6 +46,7 @@ import {
   buildItems,
   emptyUsage,
   filterItems,
+  groupBySection,
   recordUsage,
   type LauncherExec,
   type LauncherItemAction,
@@ -50,8 +54,10 @@ import {
   type LauncherSection,
   type LauncherUsage,
   type LauncherWords,
+  type HelpHit,
   type MeetingHit,
 } from "./launcher-engine";
+import { articles } from "../help/articles";
 
 const USAGE_KEY = "lazy-worker-launcher-usage";
 
@@ -80,6 +86,8 @@ function saveUsage(usage: LauncherUsage): void {
 const ICONS = {
   AppWindow,
   ArrowUpRight,
+  BookOpen,
+  Check,
   Coffee,
   Copy,
   ExternalLink,
@@ -101,6 +109,7 @@ const ICONS = {
   Sparkles,
   Square,
   Terminal,
+  TriangleAlert,
   X,
   Zap,
 };
@@ -123,6 +132,7 @@ const SECTION_KEYS: Record<LauncherSection, Message> = {
   devices: "launcherSectionDevices",
   providers: "launcherSectionProviders",
   meetings: "launcherSectionMeetings",
+  help: "help",
 };
 
 function samplePreviewSnapshot(): LauncherSnapshot {
@@ -281,8 +291,21 @@ function launcherWords(t: (key: Message) => string): LauncherWords {
     recordingPaused: t("homeRecordingPaused"),
     thisDevice: t("thisDevice"),
     providerServer: t("launcherProvider"),
+    aiProvider: t("launcherAiProvider"),
     actionLocal: t("thisDevice"),
+    read: t("helpLauncherRead"),
+    help: t("help"),
   };
+}
+
+/** The articles of Help, in the language of the launcher, for its search. */
+function helpHits(t: (key: Message) => string): HelpHit[] {
+  return articles.map(article => ({
+    id: article.id,
+    title: t(article.title),
+    subtitle: t(article.summary),
+    keywords: article.steps.map(step => t(step.title)),
+  }));
 }
 
 function errorText(error: unknown, t: (key: Message) => string): string {
@@ -418,13 +441,16 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
 
   function setFeedback(text: string, tone: "neutral" | "ok" | "error" = "neutral", autoClearMs = 0): void {
     window.clearTimeout(feedbackTimer);
-    feedback.textContent = text;
+    // A result carries a mark: a check once it is done, a warning when it failed.
+    const mark = tone === "ok" ? "check" : tone === "error" ? "triangle-alert" : undefined;
+    feedback.replaceChildren(...(text && mark ? [icon(mark)] : []), ...(text ? [h("span", {}, text)] : []));
+    if (text && mark) drawIcons();
     hideNow(brand, text.length > 0);
     if (tone === "neutral") feedback.removeAttribute("data-tone");
     else feedback.dataset.tone = tone;
     if (autoClearMs > 0) {
       feedbackTimer = window.setTimeout(() => {
-        feedback.textContent = "";
+        feedback.replaceChildren();
         feedback.removeAttribute("data-tone");
         hideNow(brand, false);
       }, autoClearMs);
@@ -559,8 +585,10 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
     searchIcon.dataset.active = String(hasQuery);
     syncBadge.dataset.busy = String(snapshot.refreshing || busy);
 
-    const items = buildItems(snapshot, launcherWords(t), meetingHits);
+    const items = buildItems(snapshot, launcherWords(t), meetingHits, helpHits(t));
     matches = filterItems(items, query, 40, usage);
+    // A heading shows once: the matches of a section sit together.
+    if (query.trim().length === 0 || matches.length > 4) matches = groupBySection(matches);
 
     if (selectedRow >= matches.length) selectedRow = 0;
     const currentMatch = matches[selectedRow];

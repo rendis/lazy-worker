@@ -39,6 +39,16 @@ export function mountStatus(host: Host) {
   chip.addEventListener("click", () => host.open(chip));
   const root = h("span", { class: "meetings-status" }, chip);
 
+  /** What is missing, in words: the one model by its job, or how many when there are several. */
+  const MISSING: Partial<Record<Message, Message>> = {
+    needSpeech: "statusMissingSpeech", needVoices: "statusMissingVoices", needLocal: "statusMissingLocal", needScreens: "statusMissingScreens", needSearch: "statusMissingSearch",
+  };
+  function missingWords(open: Need[]): string {
+    const jobs = [...new Set(open.map(need => need.job))];
+    const only = jobs.length === 1 ? MISSING[jobs[0]] : undefined;
+    return only ? t(only) : jobs.length > 1 ? fill(t("statusMissingMany"), { count: String(jobs.length) }) : t("statusMissing");
+  }
+
   function render(): void {
     const progress = progressOf(needs(host.settings(), host.state()?.models));
     const now = progress.moving ? "moving" : progress.paused ? "paused" : progress.open.length ? "missing"
@@ -46,7 +56,7 @@ export function mountStatus(host: Host) {
     const percent = `${Math.floor(100 * progress.share)}%`;
     chip.dataset.state = now;
     setText(words, now === "moving" ? fill(t("statusPreparing"), { percent }) : now === "paused" ? fill(t("statusPaused"), { percent })
-      : now === "missing" ? t("statusMissing") : now === "attention" ? t("statusAttention") : now === "unset" ? t("statusNoSummaries")
+      : now === "missing" ? missingWords(progress.open) : now === "attention" ? t("statusAttention") : now === "unset" ? t("statusNoSummaries")
       : host.summariesBy() ? fill(t("statusReadyWith"), { who: host.summariesBy()! }) : t("statusReadyLocal"));
     setHidden(root, !host.state());
   }

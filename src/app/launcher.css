@@ -468,18 +468,7 @@ html[data-preview] #launcher {
   border-color: var(--accent-hover);
 }
 
-.ln-act[data-tone="danger"][data-active="true"] {
-  background: #d93829;
-  border-color: #d93829;
-  color: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .2);
-}
-
-.ln-act[data-tone="danger"][data-active="true"]:hover {
-  background: #c43022;
-  border-color: #c43022;
-}
-
+/* A destructive action is never filled: chosen by name, it keeps the same selected look as any other. */
 .ln-act[data-tone="danger"]:not([data-active="true"]) {
   color: var(--warning);
   border-color: var(--warning-border);
@@ -581,6 +570,10 @@ html[data-preview] #launcher {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.ln-feedback { display: flex; align-items: center; gap: 6px; }
+.ln-feedback .lucide { width: 13px; height: 13px; flex: none; }
+.ln-feedback > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .ln-feedback:empty {
   display: none;

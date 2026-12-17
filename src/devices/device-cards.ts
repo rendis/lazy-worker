@@ -97,9 +97,10 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
       choices: () => {
         const device = latestRemote;
         if (!device) return [];
+        const forgetKey = device.refusal === "denied" ? "forgetConfirmDenied" : device.online === true ? "forgetConfirm" : "forgetConfirmOffline";
         const forgetChoice = {
           glyph: "user-minus", label: t("forgetAccept"), danger: true, run: () => forgetRemote(device),
-          question: t(device.refusal === "denied" ? "forgetConfirmDenied" : device.online === true ? "forgetConfirm" : "forgetConfirmOffline"),
+          question: t(forgetKey), detail: t(forgetKey === "forgetConfirmDenied" ? "forgetConfirmDeniedDetail" : forgetKey === "forgetConfirm" ? "forgetConfirmDetail" : "forgetConfirmOfflineDetail"),
         };
         return locked ? [forgetChoice] : [{ glyph: "refresh-cw", label: t("refreshDevice"), run: () => refreshDevice(device) }, forgetChoice];
       },

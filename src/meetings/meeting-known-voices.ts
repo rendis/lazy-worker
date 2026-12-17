@@ -37,7 +37,7 @@ export function mountKnownVoices(host: Host) {
     const actions = h("span", { class: "known-voice-actions" }, renameControl.root, removeControl.root);
     // The question sits under the line, so the line keeps its place and its words.
     const confirm = collapse(confirmInline({
-      question: t("knownDeleteAsk"), yes: t("knownDelete"), class: "known-voice-confirm",
+      question: t("knownDeleteAsk"), detail: t("knownDeleteDetail"), yes: t("knownDelete"), class: "known-voice-confirm",
       onYes: () => { desktop.deleteMeetingVoice(voice.id).then(() => load()).then(() => host.changed()).catch(failed); },
       onNo: () => asking(false),
     }).root);

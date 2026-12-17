@@ -44,7 +44,7 @@ async function playwright() {
 
 /** Web storage in the sources of the meeting views: file, number of calls, and what they keep (never meeting content). */
 const STORAGE_USES = {
-  "meetings/meeting-library.ts": 2, // folder ids, fold state, sort key, side column open and its width (a number)
+  "meetings/library-store.ts": 2, // folder ids, fold state, sort key, side column open and its width (a number), Tasks filter
   "meetings/meeting-document.ts": 2, // the width of the transcript panel, a number (read and write)
   "meetings/meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
   "meetings/meeting-view.ts": 2, // whether the name hint was seen ("1")
@@ -126,7 +126,7 @@ async function drive(browserType, base, profile, marker, { control }) {
   await page.hover(".float-bar");
   await page.locator('.float-actions [data-tip-key="livePause"]').first().click();
   await page.locator('.float-actions [data-tip-key="liveResume"]').click();
-  // The one menu (⋯) holds the size, the transparency and the text size.
+  // The one menu (⋯) holds the size, the opacity and the text size.
   const more = page.locator(".float-actions .float-more");
   const menu = page.locator(".float-menu");
   const openMenu = async () => {
@@ -140,7 +140,7 @@ async function drive(browserType, base, profile, marker, { control }) {
   await openMenu();
   await menu.getByRole("button", { name: "Grande", exact: true }).click();
   await menu.locator('[data-text="large"][aria-pressed="true"]').waitFor();
-  const slider = menu.getByRole("slider", { name: "Transparencia" });
+  const slider = menu.getByRole("slider", { name: "Opacidad" });
   await slider.press("Home");
   await menu.getByText("20 %", { exact: true }).waitFor();
   await slider.press("End");

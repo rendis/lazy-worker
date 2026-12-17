@@ -12,7 +12,7 @@
 .voice-search { position: relative; display: flex; align-items: center; margin: 6px 4px; }
 .voice-search .lucide { position: absolute; left: 10px; width: 15px; height: 15px; color: var(--secondary); pointer-events: none; }
 .voice-search input.field { width: 100%; min-width: 0; padding: 8px 8px 8px 32px; font-size: var(--text-m); }
-.voice-picker .confirm-inline { padding: 8px; }
+.voice-picker .confirm-inline { padding: 8px 8px 8px 14px; }
 .voice-picker .confirm-question { overflow-wrap: anywhere; }
 .voice-picker .setting-note { display: block; padding: 4px 8px; }
 .voice-option { animation: view-in var(--motion-fast) ease; }

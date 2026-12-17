@@ -270,7 +270,8 @@ async function run() {
     assert(initialRows > 0, "launcher preview rendered zero initial rows");
     await launchPage.locator(".ln-input").fill("Teams");
     await launchPage.waitForTimeout(100);
-    const teamsRows = await launchPage.locator(".ln-row").count();
+    // The app on each device; Help's article about opening an app of another device also mentions Teams, below them.
+    const teamsRows = await launchPage.locator(".ln-row", { hasText: "Microsoft Teams" }).count();
     assert(teamsRows === 2, `expected 2 Teams rows across devices, got ${teamsRows}`);
     const teamsActions = await launchPage.locator(".ln-row").first().locator(".ln-act").count();
     assert(teamsActions === 3, `expected 3 inline actions on running Teams row, got ${teamsActions}`);

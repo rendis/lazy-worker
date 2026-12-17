@@ -12,6 +12,7 @@
 //! - The window opens when a recording starts and closes `END_SHOW` after it ends, where and as big as the person left
 //!   it (`meeting-window.json`: only geometry, never content). "Ocultar" hides it while the recording goes on, and the
 //!   menu bar item brings it back. A capture of the screen hides it (`cover`, driven by `presentation`).
+//! - Its ⋯ menu floats in a child window of its own (`menu`), so opening it never changes the shape of the panel.
 //! - Content reaches it as events (`meeting-transcript`, `meeting-summary`) and one read (`live`). A window that
 //!   controls another device never gets either: those requests are Local-only.
 
@@ -42,6 +43,9 @@ use tauri::{
 
 use tokio::sync::oneshot;
 
+pub mod menu;
+pub use menu::{Anchor, MenuAction, MenuState};
+
 pub const LABEL: &str = "meeting-floating";
 pub const PREVIEW: &str = "meeting-preview";
 const FAILED: &str = "meetingWindowFailed";
@@ -60,11 +64,9 @@ const END_SHOW: Duration = Duration::from_secs(3);
 const APP_GRACE: Duration = Duration::from_millis(2500);
 /// How long the window must stay where it is before it is saved and snapped.
 const SETTLE: Duration = Duration::from_millis(400);
-/// A corner closer than this many points pulls the window in, and the margin it keeps from the edges.
-/// The pill grows to this while its menu is open, so the menu fits in the window, and shrinks back when it closes.
-const MENU: Dims = Dims { width: 300.0, height: 440.0 };
 /// The panel never shows less glass than this, so its words keep a ground to read on.
 const LEAST_GLASS: u8 = 20;
+/// A corner closer than this many points pulls the window in, and the margin it keeps from the edges.
 const SNAP: f64 = 48.0;
 const MARGIN: f64 = 14.0;
 
@@ -258,8 +260,6 @@ pub struct WindowState {
     pub size: Size,
     /// The glass of the panel, in percent.
     pub opacity: u8,
-    /// The pill is grown for its menu.
-    pub menu: bool,
 }
 
 struct Inner {
@@ -271,8 +271,6 @@ struct Inner {
     ended_since: Option<Instant>,
     look: Option<Look>,
     size: Size,
-    /// The menu of the pill is open: the window is grown for it, from this place.
-    menu: Option<(f64, f64)>,
     saved: Saved,
     covered: bool,
     protected: bool,
@@ -280,17 +278,15 @@ struct Inner {
 
 impl Default for Inner {
     fn default() -> Self {
-        Self { notes_for: None, hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), menu: None, saved: Saved::default(), covered: false, protected: true }
+        Self { notes_for: None, hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), saved: Saved::default(), covered: false, protected: true }
     }
 }
 
 impl Inner {
-    /// What belongs to one window only: a new window starts without it, and a closed one leaves none of it behind (a
-    /// menu that was open when the window went would keep the next pill "grown" and its old place).
+    /// What belongs to one window only: a new window starts without it, and a closed one leaves none of it behind.
     fn forget_window(&mut self) {
         self.look = None;
         self.covered = false;
-        self.menu = None;
     }
 }
 
@@ -308,6 +304,8 @@ struct Panel {
     inner: Mutex<Inner>,
     /// Each move or resize gets a number, and only the last one of a drag settles.
     settles: AtomicU64,
+    /// The ⋯ menu of this panel, while it is open in its own window (`menu`).
+    menu: Mutex<Option<menu::Open>>,
 }
 
 fn panel(app: &AppHandle, label: &str) -> Arc<Panel> {
@@ -350,7 +348,7 @@ pub fn shows(app: &AppHandle, id: &str) -> bool {
 fn window_state(app: &AppHandle, label: &str) -> WindowState {
     let floating = panel(app, label);
     let inner = floating.inner.lock().unwrap();
-    WindowState { look: inner.look, size: inner.size, opacity: inner.saved.glass.unwrap_or(100), menu: inner.menu.is_some() }
+    WindowState { look: inner.look, size: inner.size, opacity: inner.saved.glass.unwrap_or(100) }
 }
 
 /// Runs `run` with the native window, on the thread that owns windows.
@@ -389,6 +387,15 @@ async fn apply(
     if !matches!(label, LABEL | PREVIEW) {
         return Err("notPermitted");
     }
+    apply_to(app, label, run).await
+}
+
+/// `apply` for any window of the meeting: the panel, or its menu.
+async fn apply_to(
+    app: &AppHandle,
+    label: &str,
+    run: impl FnOnce(&dyn platform::FloatingWindow, Native) -> Result<(), &'static str> + Send + 'static,
+) -> Result<(), &'static str> {
     let window = app.get_webview_window(label).ok_or(FAILED)?;
     let system = app.state::<platform::System>().floating_window.clone();
     let (answer, result) = oneshot::channel();
@@ -441,6 +448,8 @@ fn present_panel(window: &WebviewWindow) {
 }
 
 fn conceal(app: &AppHandle) {
+    // The menu belongs to the panel on screen: it goes at once with it.
+    menu::drop_now(app, LABEL);
     let Some(window) = window(app) else { return };
     let system = app.state::<platform::System>().floating_window.clone();
     with_native(&window, move |native| {
@@ -508,10 +517,17 @@ pub fn protect(app: &AppHandle, protect: bool) {
     if let Some(window) = window(app) {
         let _ = window.set_content_protected(protect);
     }
+    menu::protect(app, protect);
 }
 
-/// Closes the window.
+/// Closes the window, and its menu first.
 fn destroy(app: &AppHandle, label: &str) -> Result<(), &'static str> {
+    menu::drop_now(app, label);
+    destroy_window(app, label)
+}
+
+/// Closes one window: the panel, the preview, or a menu.
+fn destroy_window(app: &AppHandle, label: &str) -> Result<(), &'static str> {
     if let Some(window) = app.get_webview_window(label) {
         // The window gets its own class back first, as `tauri-nspanel`'s `to_window` does before the close; both
         // messages run in order on the thread that owns windows.
@@ -690,6 +706,8 @@ fn follow(window: &WebviewWindow, path: Option<PathBuf>) {
         if !settle {
             return;
         }
+        // The menu stands at the ⋯ button: a panel that moves or changes shape closes it.
+        menu::close(&app, target.label(), false);
         let floating = panel(&app, target.label());
         let number = floating.settles.fetch_add(1, Ordering::SeqCst) + 1;
         let (app, target, path) = (app.clone(), target.clone(), path.clone());
@@ -719,13 +737,10 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     let saved = {
         let mut inner = floating.inner.lock().unwrap();
         let (size, slot) = (inner.size, Slot::of(inner.size));
-        // A pill grown for its menu is not a size the person chose, and it returns to where it was: keep both.
-        if inner.menu.is_none() {
-            inner.saved.x = Some(x);
-            inner.saved.y = Some(y);
-            inner.saved.size = size;
-            inner.saved.set_dims(slot, dims);
-        }
+        inner.saved.x = Some(x);
+        inner.saved.y = Some(y);
+        inner.saved.size = size;
+        inner.saved.set_dims(slot, dims);
         inner.saved
     };
     if let Some(path) = path {
@@ -733,59 +748,34 @@ fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     }
 }
 
-/// The dimensions of a shape. The pill grows for its menu and keeps its own saved size for when it closes.
-fn shape(slot: Slot, menu: bool, saved: Option<Dims>, area: Area) -> Dims {
-    let dims = fit(slot, saved, area);
-    if menu && slot == Slot::Minimal {
-        Dims { width: dims.width.max(MENU.width).min(area.width), height: dims.height.max(MENU.height).min(area.height) }
-    } else {
-        dims
-    }
-}
-
-/// The page chose a size, or opened or closed the menu of the pill. A new shape gives the window the
-/// dimensions it had last time in that size. The
-/// pill grows while its menu is open and goes back to the place it had.
-pub fn set_layout(app: &AppHandle, label: &str, size: Option<Size>, menu: Option<bool>) -> WindowState {
+/// The page chose a size. A new shape gives the window the dimensions it had last time in that size. The ⋯ menu floats
+/// in a window of its own (`menu`), so it never changes the shape of this one.
+pub fn set_layout(app: &AppHandle, label: &str, size: Option<Size>) -> WindowState {
     let floating = panel(app, label);
     let window = app.get_webview_window(label);
-    let here = window.as_ref().and_then(|window| {
-        let scale = window.scale_factor().ok()?;
-        window.outer_position().ok().map(|position| position.to_logical::<f64>(scale))
-    });
     let changed = {
         let mut inner = floating.inner.lock().unwrap();
-        let before = (Slot::of(inner.size), inner.menu.is_some());
+        let before = Slot::of(inner.size);
         if let Some(size) = size {
             inner.size = size;
         }
         let slot = Slot::of(inner.size);
-        // The menu grows the pill only; the other sizes show it over their own page.
-        let grown = menu.unwrap_or(inner.menu.is_some()) && slot == Slot::Minimal;
-        let from = if grown {
-            if inner.menu.is_none() {
-                inner.menu = here.map(|position| (position.x, position.y)).or(Some((0.0, 0.0)));
-            }
-            None
-        } else {
-            inner.menu.take()
-        };
-        ((slot, grown) != before).then_some((slot, grown, from, inner.saved))
+        (slot != before).then_some((slot, inner.saved))
     };
-    if let (Some((slot, menu, from, saved)), Some(window)) = (changed, window) {
+    if let (Some((slot, saved)), Some(window)) = (changed, window) {
         let handle = app.clone();
         let target = window.clone();
         let system = app.state::<platform::System>().floating_window.clone();
         let _ = window.run_on_main_thread(move || {
             let area = area(&handle, Some(&target));
-            let dims = shape(slot, menu, saved.dims(slot), area);
+            let dims = fit(slot, saved.dims(slot), area);
             let least = slot.least();
             // The least first, so a window that is smaller than the old least can shrink.
             let _ = target.set_min_size(Some(LogicalSize::new(least.width.min(dims.width), least.height.min(dims.height))));
             // The window keeps its top left corner, stays inside the screen, and glides to its new shape.
             let (Ok(scale), Ok(position)) = (target.scale_factor(), target.outer_position()) else { return };
             let position = position.to_logical::<f64>(scale);
-            let (x, y) = place(from.unwrap_or((position.x, position.y)), dims, area);
+            let (x, y) = place((position.x, position.y), dims, area);
             let frame = platform::Frame { x, y, width: dims.width, height: dims.height };
             let settle = target.clone();
             with_native(&target, move |native| {
@@ -899,7 +889,12 @@ mod tests {
         );
         assert!(OPTIONS.title.chars().all(|c| c.is_ascii_alphabetic() || c == ' '));
         // The page of the window never writes to web storage: the state lives in memory and the vault.
-        for source in [include_str!("../../../src/meetings/floating.ts"), include_str!("../../../src/meetings/meeting-live.ts")] {
+        for source in [
+            include_str!("../../../src/meetings/floating.ts"),
+            include_str!("../../../src/meetings/meeting-live.ts"),
+            include_str!("../../../src/meetings/float-menu.ts"),
+            include_str!("../../../src/meetings/float-menu-window.ts"),
+        ] {
             for api in ["localStorage", "sessionStorage", "indexedDB", "caches.", "document.cookie", "history.pushState", "history.replaceState"] {
                 assert!(!source.contains(api), "the meeting page uses {api}");
             }
@@ -907,23 +902,10 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_grows_for_its_menu_and_no_other_size_does() {
-        let pill = shape(Slot::Minimal, false, None, SCREEN);
-        assert_eq!(pill, Slot::Minimal.standard());
-        let grown = shape(Slot::Minimal, true, None, SCREEN);
-        assert!(grown.width >= MENU.width && grown.height >= MENU.height);
-        // A pill that the person made larger than the menu keeps its size.
-        let big = Dims { width: 500.0, height: 600.0 };
-        assert_eq!(shape(Slot::Minimal, true, Some(big), SCREEN), big);
-        assert_eq!(shape(Slot::Compact, true, None, SCREEN), Slot::Compact.standard());
-        assert_eq!(shape(Slot::Wide, true, None, SCREEN), Slot::Wide.standard());
-    }
-
-    #[test]
-    fn a_window_that_closes_with_its_menu_open_leaves_the_next_one_not_grown() {
-        let mut inner = Inner { menu: Some((40.0, 80.0)), covered: true, ..Inner::default() };
+    fn a_closed_window_leaves_the_next_one_uncovered() {
+        let mut inner = Inner { covered: true, look: Some(Look::Glass), ..Inner::default() };
         inner.forget_window();
-        assert_eq!(inner.menu, None);
+        assert_eq!(inner.look, None);
         assert!(!inner.covered);
     }
 

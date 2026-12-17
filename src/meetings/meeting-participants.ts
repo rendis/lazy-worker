@@ -80,7 +80,8 @@ export function meetingParticipants(host: Host, frame: HTMLElement) {
     dot.style.backgroundColor = speakerColor(id);
     const { names, proposals, known } = data!.voices;
     const suggested = !names[id] && proposals[id]?.name;
-    const name = suggested ? person(id) + " · " + fill(t("voiceAsk"), { name: suggested }) :
+    // One wording for a name that waits for a yes, as the chips and the header say it.
+    const name = suggested ? fill(t("voicePendingName"), { name: suggested }) :
       known.includes(id) ? fill(t("voicePendingName"), { name: person(id) }) : person(id);
     const quote = people.get(id)!.texts.join("").trim();
     return h("span", { class: "participant-description" }, dot,
@@ -150,6 +151,8 @@ export function meetingParticipants(host: Host, frame: HTMLElement) {
     setAttribute(panel, "aria-label", t("docParticipants"));
     back.setLabel(t("back"));
     dismiss.setLabel(t("close"));
+    back.button.title = t("back");
+    dismiss.button.title = t("close");
     if (!popover.isOpen()) return;
     if (editing) {
       if (!people.has(editing)) list(data.voices.merged?.[editing] ?? null);

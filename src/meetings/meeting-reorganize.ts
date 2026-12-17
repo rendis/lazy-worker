@@ -193,7 +193,7 @@ export function mountReorganize(host: Host) {
     };
     const restore = actionButton({ icon: "rotate-ccw", label: t("orgReorgRestore"), class: "org-restore" });
     const ask = confirmInline({
-      question: t("orgReorgRestoreAsk"), yes: t("orgReorgRestoreYes"), yesIcon: "rotate-ccw", tone: "primary", class: "org-ask",
+      question: t("orgReorgRestoreAsk"), detail: t("orgReorgRestoreDetail"), yes: t("orgReorgRestoreYes"), yesIcon: "rotate-ccw", tone: "primary", class: "org-ask",
       onYes: () => { closeAsk(); setBase(ours()); flushSave(); criteria.focus({ preventScroll: true }); },
       onNo: () => { closeAsk(); restore.focus({ preventScroll: true }); },
     });

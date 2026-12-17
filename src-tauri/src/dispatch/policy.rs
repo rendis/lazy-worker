@@ -258,6 +258,12 @@ impl Request {
             | Self::PauseMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
+            | Self::OpenFloatingMenu { .. }
+            | Self::UpdateFloatingMenu { .. }
+            | Self::CloseFloatingMenu { .. }
+            | Self::GetFloatingMenu
+            | Self::FitFloatingMenu { .. }
+            | Self::FloatingMenuAction { .. }
             | Self::EditFloatingNotes { .. }
             | Self::SetFloatingOpacity { .. }
             | Self::SaveFloatingNotes { .. }
@@ -537,6 +543,12 @@ impl Request {
             | Self::PauseMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
+            | Self::OpenFloatingMenu { .. }
+            | Self::UpdateFloatingMenu { .. }
+            | Self::CloseFloatingMenu { .. }
+            | Self::GetFloatingMenu
+            | Self::FitFloatingMenu { .. }
+            | Self::FloatingMenuAction { .. }
             | Self::EditFloatingNotes { .. }
             | Self::SetFloatingOpacity { .. }
             | Self::SaveFloatingNotes { .. }
@@ -828,6 +840,12 @@ impl Request {
             | Self::PauseMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
+            | Self::OpenFloatingMenu { .. }
+            | Self::UpdateFloatingMenu { .. }
+            | Self::CloseFloatingMenu { .. }
+            | Self::GetFloatingMenu
+            | Self::FitFloatingMenu { .. }
+            | Self::FloatingMenuAction { .. }
             | Self::EditFloatingNotes { .. }
             | Self::SetFloatingOpacity { .. }
             | Self::SaveFloatingNotes { .. }

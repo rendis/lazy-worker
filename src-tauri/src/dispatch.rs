@@ -76,8 +76,10 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
             }
             Ok(Value::Null)
         }
+        // The ⋯ menu of the floating panel and its window: each answer depends on the window that asks (`floating::menu`).
+        Plan::Here | Plan::Preview if parsed.is_floating_menu() => floating_menu(app, window.label(), parsed).await,
         Plan::Preview => match parsed {
-            Request::SetMeetingWindow { size, menu } => json(meetings::floating::set_layout(app, meetings::floating::PREVIEW, size, menu)),
+            Request::SetMeetingWindow { size } => json(meetings::floating::set_layout(app, meetings::floating::PREVIEW, size)),
             Request::EditFloatingNotes { editing } => meetings::floating::edit_notes(app, meetings::floating::PREVIEW, editing).await.map(|()| Value::Null),
             Request::SetFloatingOpacity { opacity } => meetings::floating::set_opacity(app, meetings::floating::PREVIEW, opacity).await.map(|()| Value::Null),
             Request::HideMeetingWindow => meetings::floating::close_preview(app).map(|()| Value::Null),
@@ -89,6 +91,24 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
         Plan::Here => handle(app, Origin::Local, parsed).await,
         Plan::Forward(id) => forward(app, &id, request, parsed.may_wait_for_person()).await,
         Plan::Refuse => Err("notPermitted"),
+    }
+}
+
+/// The requests of the ⋯ menu of the floating panel. The window label says which panel or menu asks; `floating::menu`
+/// refuses a panel request from a menu and the other way round.
+async fn floating_menu(app: &AppHandle, label: &str, request: Request) -> Result<Value, &'static str> {
+    use meetings::floating::menu;
+    match request {
+        Request::OpenFloatingMenu { anchor, state } => menu::open(app, label, anchor, state),
+        Request::UpdateFloatingMenu { state } => menu::update(app, label, state),
+        Request::CloseFloatingMenu { escape } => {
+            menu::close(app, label, escape);
+            Ok(Value::Null)
+        }
+        Request::GetFloatingMenu => menu::state(app, label),
+        Request::FitFloatingMenu { width, height } => menu::fit(app, label, width, height).await,
+        Request::FloatingMenuAction { action } => menu::act(app, label, action),
+        _ => Err("notPermitted"),
     }
 }
 
@@ -502,6 +522,12 @@ async fn run(
             | Request::GetMeetingOrganization
             | Request::SetMeetingSpeechModel { .. }
             | Request::SetMeetingWindow { .. }
+            | Request::OpenFloatingMenu { .. }
+            | Request::UpdateFloatingMenu { .. }
+            | Request::CloseFloatingMenu { .. }
+            | Request::GetFloatingMenu
+            | Request::FitFloatingMenu { .. }
+            | Request::FloatingMenuAction { .. }
             | Request::EditFloatingNotes { .. }
             | Request::SetFloatingOpacity { .. }
             | Request::SaveFloatingNotes { .. }

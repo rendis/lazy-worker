@@ -58,7 +58,7 @@ export function mountPopover(trigger: HTMLElement, panel: HTMLElement, options: 
  * row's words, its text wraps inside the row, and two icon buttons answer it. Nothing else of the menu moves.
  */
 export function askRow(options: {
-  glyph: string; label: string; question: string; danger?: boolean;
+  glyph: string; label: string; question: string; detail?: string; danger?: boolean;
   /** A tip on the row. */
   tip?: string;
   /** Asks only when it returns true. Otherwise the action runs at once. */
@@ -71,7 +71,7 @@ export function askRow(options: {
   const face = h("button", { type: "button", class: "menu-item" }, icon(options.glyph), h("span", {}, options.label));
   // The yes is the row's own verb ("Delete"), so the answer says what it does.
   const confirm = confirmInline({
-    question: options.question, yes: options.label, yesIcon: options.glyph, tone: options.danger ? "danger" : "primary", class: "menu-ask",
+    question: options.question, detail: options.detail, yes: options.label, yesIcon: options.glyph, tone: options.danger ? "danger" : "primary", class: "menu-ask",
     onNo: () => set(false),
   });
   const { yes, no, question, root: ask } = confirm;
@@ -112,6 +112,8 @@ export type MenuChoice = {
   run: () => void | Promise<void>;
   /** Asks this in the row before it runs, with `label` as the yes. */
   question?: string;
+  /** A plain line under the question that says what the answer does and keeps. */
+  detail?: string;
   danger?: boolean;
   /** Says what the choice does and keeps, as a tip on its row. */
   tip?: string;
@@ -182,8 +184,20 @@ export function moreMenu(options: {
     const height = panel.offsetHeight;
     const above = at.bottom + 6 + height > window.innerHeight - 8 && at.top - 6 - height > 8;
     panel.toggleAttribute("data-above", above);
-    panel.style.setProperty("top", `${above ? at.top - 6 - height : at.bottom + 6}px`);
-    panel.style.setProperty("right", `${Math.max(8, window.innerWidth - at.right)}px`);
+    // Never past the window: a menu with no room above or below slides up until it fits.
+    const top = Math.max(8, Math.min(above ? at.top - 6 - height : at.bottom + 6, window.innerHeight - height - 8));
+    const end = Math.max(8, window.innerWidth - at.right);
+    panel.style.setProperty("top", `${top}px`);
+    panel.style.setProperty("right", `${end}px`);
+    // A parent with `container-type` is the box a fixed panel is placed in, not the window: the panel is moved by what it is off.
+    const motion = panel.style.transform;
+    panel.style.setProperty("transform", "none");
+    const got = panel.getBoundingClientRect();
+    panel.style.transform = motion;
+    const offTop = got.top - top;
+    const offEnd = got.right - (window.innerWidth - end);
+    if (Math.abs(offTop) > 0.5) panel.style.setProperty("top", `${top - offTop}px`);
+    if (Math.abs(offEnd) > 0.5) panel.style.setProperty("right", `${end + offEnd}px`);
   }
   // `mountPopover` toggles on the same click first, so the panel already has its size here.
   trigger.button.addEventListener("click", () => {
@@ -205,7 +219,7 @@ function menuRows(choices: MenuChoice[], menu: { close(): void; fail: (error: un
   function choiceRow(choice: MenuChoice): HTMLElement {
     if (choice.question) {
       const row = askRow({
-        glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, tip: choice.tip, disabled: choice.disabled, fail: menu.fail,
+        glyph: choice.glyph, label: choice.label, question: choice.question, detail: choice.detail, danger: choice.danger, tip: choice.tip, disabled: choice.disabled, fail: menu.fail,
         run: async () => {
           menu.close();
           await choice.run();

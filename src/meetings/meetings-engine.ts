@@ -8,7 +8,7 @@ import type { Language, Message } from "../i18n/messages";
 import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
 import { actionButton, chip as chipOf, copyButton, iconButton, notice, segments, settingRow, textField, tip } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
-import { setHidden } from "../ui/motion";
+import { durations, reducedMotion, setHidden } from "../ui/motion";
 import { runSpend, runTokens } from "./run-estimate";
 import { costText, costWeight, effortFor, effortMark, effortWord, planName as planWords, tokenPrices, usageText } from "./meeting-plans";
 
@@ -138,7 +138,12 @@ export function mountEnginePicker(host: EnginePickerHost) {
       form = undefined;
       models = undefined;
       afterUse = undefined;
-      body.replaceChildren();
+      // The window fades out with its words in it: they go once it is gone (at once without motion), unless it opened again.
+      const clear = () => {
+        if (!dialog.isOpen()) body.replaceChildren();
+      };
+      if (reducedMotion.matches) clear();
+      else window.setTimeout(clear, durations.fadeIn + 60);
     },
   });
 
@@ -457,7 +462,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     });
     order.root.classList.toggle("meetings-model-order-off", !priced);
     order.button.disabled = !priced;
-    parts.push(h("div", { class: "meetings-model-tools" }, search, order.root), box);
+    // A run on this device has no list to choose from: one line says so, in place of a search and an empty box.
+    if (run && engine.kind === "local") parts.push(status!);
+    else parts.push(h("div", { class: "meetings-model-tools" }, search, order.root), box);
 
     // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
     const takes = list?.find(entry => entry.id === picked)?.efforts ?? [];
@@ -473,13 +480,17 @@ export function mountEnginePicker(host: EnginePickerHost) {
       });
     });
     parts.push(settingRow({ icon: "brain", label: h("span", {}, t("meetingsEffort")), note: list && !takes.length ? t("meetingsEffortNone") : undefined, class: "meetings-form-row meetings-models-effort-row", control: group }));
-    if (run) parts.push(...runFoot(run, current, list?.find(entry => entry.id === picked)));
+    let foot: HTMLElement[] = [];
+    if (run) foot = runFoot(run, current, list?.find(entry => entry.id === picked));
     else {
       const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), onClick: saveModels });
       parts.push(h("div", { class: "meetings-form-actions meetings-models-foot" }, use));
     }
-    body.replaceChildren(...parts);
-    wholeRows(box);
+    // A run's action stays at the foot of the window, outside what scrolls.
+    if (run) body.replaceChildren(h("div", { class: "meetings-engine-scroll" }, ...parts), ...foot);
+    else body.replaceChildren(...parts);
+    // A run keeps one scroll, the window's own: its list shows every row (`meetings.css`).
+    if (!run) wholeRows(box);
     applyModels();
     host.refreshIcons();
   }
@@ -498,7 +509,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   /** The top of a run: the meeting, and what is done again, each a row that the person checks. */
   function runHead(run: NonNullable<Models["run"]>, current: Models): HTMLElement[] {
-    const rows = ([["summary", "sparkles", "runRedoSummary"], ["classify", "shapes", "runRedoClassify"], ["title", "text-cursor-input", "runRedoTitle"]] as const).map(([key, glyph, words]) => {
+    const rows = ([["summary", "sparkles", "runRedoSummary", "runRedoSummaryHint"], ["classify", "shapes", "runRedoClassify", "runRedoClassifyHint"], ["title", "text-cursor-input", "runRedoTitle", "runRedoTitleHint"]] as const).map(([key, glyph, words, hint]) => {
       const input = h("input", { type: "checkbox", "data-models-focus": `redo:${key}` });
       input.checked = run.redo[key];
       input.disabled = run.fixed?.[key] !== undefined;
@@ -509,7 +520,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         if (key === "title" && input.checked && !run.redo.summary && !run.redo.classify) run.redo.summary = true;
         if (current === models) redraw(`redo:${key}`);
       });
-      return h("label", { class: "meetings-run-option", "data-checked": String(input.checked) }, input, icon(glyph), h("span", {}, t(words)));
+      return h("label", { class: "meetings-run-option", "data-checked": String(input.checked) }, input, icon(glyph), h("span", { class: "meetings-run-option-words" }, h("span", { class: "meetings-run-option-name" }, t(words)), h("span", { class: "meetings-run-option-hint" }, t(hint))));
     });
     return [
       h("p", { class: "meetings-run-meeting" }, run.meeting),
@@ -853,6 +864,11 @@ export function mountEnginePicker(host: EnginePickerHost) {
       if (templates.length === 0) templates = await desktop.getProviderTemplates().catch(() => []);
       await host.reloadServers();
       first();
+      // The window is modal: when nothing in it has the focus, the first control does, and the tab order runs from there.
+      const window = document.getElementById("meetings-engine-window");
+      if (dialog.isOpen() && window && !window.contains(document.activeElement)) {
+        body.querySelector<HTMLElement>("input:not(:disabled), select:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });
+      }
     })();
   }
 

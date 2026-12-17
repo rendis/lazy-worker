@@ -255,6 +255,48 @@ fn the_preview_only_changes_its_own_window() {
 }
 
 #[test]
+fn the_floating_menu_window_only_reads_its_state_and_hands_choices_to_its_panel() {
+    let state = json!({"size": "minimal", "opacity": 80, "text": "medium", "engines": [], "speech": null, "liveFormat": false, "actions": true});
+    let open = request(json!({"command": "openFloatingMenu", "args": {"anchor": {"x": 150, "y": 9, "width": 28, "height": 28}, "state": state}}));
+    let update = request(json!({"command": "updateFloatingMenu", "args": {"state": state}}));
+    let close = request(json!({"command": "closeFloatingMenu", "args": {"escape": true}}));
+    let read = request(json!({"command": "getFloatingMenu"}));
+    let fit = request(json!({"command": "fitFloatingMenu", "args": {"width": 296, "height": 380}}));
+    let act = request(json!({"command": "floatingMenuAction", "args": {"action": {"kind": "size", "size": "compact"}}}));
+    // The panel and its preview open, update and close it.
+    for request in [&open, &update, &close] {
+        assert_eq!(plan(&Route::Floating, request), Plan::Here);
+        assert_eq!(plan(&Route::Preview, request), Plan::Preview);
+    }
+    for request in [&read, &fit, &act] {
+        assert_eq!(plan(&Route::Floating, request), Plan::Refuse);
+        assert_eq!(plan(&Route::Preview, request), Plan::Refuse);
+    }
+    // The menu window has a route of its own, which reads, places itself, hands over a choice or closes.
+    for label in [meetings::floating::menu::LABEL, meetings::floating::menu::PREVIEW] {
+        assert_eq!(Route::of_window(label, |_| false), Ok(Route::FloatingMenu));
+    }
+    for request in [&read, &fit, &act, &close] {
+        assert_eq!(plan(&Route::FloatingMenu, request), Plan::Here);
+    }
+    for value in [
+        json!({"command": "getMeetingLive"}),
+        json!({"command": "setMeetingLiveFormat", "args": {"on": true}}),
+        json!({"command": "hideMeetingWindow"}),
+        json!({"command": "windowReady"}),
+    ] {
+        assert_eq!(plan(&Route::FloatingMenu, &request(value.clone())), Plan::Refuse, "{value}");
+    }
+    assert_eq!(plan(&Route::FloatingMenu, &open), Plan::Refuse);
+    // No other window sends any of them.
+    for request in [&open, &update, &close, &read, &fit, &act] {
+        assert_eq!(plan(&Route::Local, request), Plan::Refuse);
+        assert_eq!(plan(&Route::Device(DEVICE.into()), request), Plan::Refuse);
+        assert_eq!(plan(&Route::Launcher, request), Plan::Refuse);
+    }
+}
+
+#[test]
 fn assigning_a_speaker_requires_the_local_main_window() {
     let preferences = Preferences::default();
     let full = Origin::Remote(Permissions { granted: Level::Full.granted(), ..Permissions::default() });

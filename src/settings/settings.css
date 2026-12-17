@@ -65,7 +65,6 @@ label.settings-title { cursor: pointer; }
 .settings-update-action .tip[data-tip]::after { right: 0; }
 .settings-update-action { display: grid; justify-items: end; align-items: center; }
 /* A question in place of the action keeps the text beside it: it wraps over its two buttons within a fixed width. */
-.settings-update-action > .confirm-inline { max-width: 320px; justify-content: flex-end; margin: 0; }
 
 /* Accessibility is a row like the others: its lock is the icon of the row, and its help opens under the row. */
 .settings-permissions { position: relative; }
@@ -273,5 +272,4 @@ label.settings-title { cursor: pointer; }
   .settings-column .settings-row:has(> .segments) .settings-text { flex-basis: 100%; }
   .settings-column .settings-row > .segments { width: 100%; max-width: 100%; }
   .settings-column .settings-update-action { max-width: 58%; }
-  .settings-column .settings-update-action > .confirm-inline { max-width: 100%; }
 }

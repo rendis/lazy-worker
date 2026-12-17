@@ -389,8 +389,20 @@ pub enum Request {
     PauseMeetingRecording { paused: bool },
     /// What the live views open with: the recording, its lines and summary so far, the marks, the notes, and the window.
     GetMeetingLive,
-    /// The floating window: the mode and the size that its page chose, and whether the menu of the pill is open (the pill grows for it).
-    SetMeetingWindow { size: Option<meetings::floating::Size>, #[serde(default)] menu: Option<bool> },
+    /// The floating window: the size that its page chose.
+    SetMeetingWindow { size: Option<meetings::floating::Size> },
+    /// The floating panel opens its ⋯ menu in a window of its own at the button (`anchor`, points of the panel's page).
+    OpenFloatingMenu { anchor: meetings::floating::Anchor, state: meetings::floating::MenuState },
+    /// The panel sends what its open menu shows again.
+    UpdateFloatingMenu { state: meetings::floating::MenuState },
+    /// The panel or the menu closes the menu; `escape` gives the focus back to the ⋯ button.
+    CloseFloatingMenu { #[serde(default)] escape: bool },
+    /// The menu window reads what it shows.
+    GetFloatingMenu,
+    /// The menu window measured itself: it stands at the button and shows.
+    FitFloatingMenu { width: f64, height: f64 },
+    /// A choice in the menu window, which the panel carries out.
+    FloatingMenuAction { action: meetings::floating::MenuAction },
     EditFloatingNotes { editing: bool },
     SetFloatingOpacity { opacity: u8 },
     SaveFloatingNotes { id: String, base: String, notes: String },

@@ -241,8 +241,8 @@ export function mountProxy(host: Host) {
     if (!s.settings) return;
     const serving = ctx.providers.anyOn();
     const sharing = s.running || serving;
-    roles.summary("server", sharing ? ctx.host.translate("somethingOn") : "", sharing);
-    roles.summary("providers", serving ? ctx.host.translate("somethingOn") : "", serving);
+    roles.summary("server", sharing ? ctx.host.translate("somethingOn") : "", sharing, sharing ? ctx.host.translate("somethingOn") : "");
+    roles.summary("providers", serving ? ctx.host.translate("somethingOn") : "", serving, serving ? ctx.host.translate("somethingOn") : "");
     share.render();
     clients.render();
     renderModal();

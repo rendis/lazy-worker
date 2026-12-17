@@ -68,8 +68,8 @@ h1:focus { outline: none; }
 .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
 .status:not([data-mode="off"]) { color: var(--text); }
 .status:not([data-mode="off"])::before {
-  background: var(--control-accent);
-  box-shadow: 0 0 0 3px var(--pending-icon);
+  background: var(--dot-on);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-on) 18%, transparent);
   opacity: 1;
 }
 .session-timer {
@@ -201,39 +201,53 @@ main > [data-module-view="meetings"][data-view-wide] {
 .menu-rule { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--hairline); }
 .menu-row { display: grid; }
 .menu-row > * { grid-area: 1 / 1; min-width: 0; }
-/* The one question before an action that cannot be undone (`confirmInline`): a thin wash with a warning mark, the
-   question, one filled button with the action's verb and icon, and a small cross for Cancel. A press outside or Escape
-   answers it too. Danger is red, a safe question (an export) is teal. */
+/* The one question before an action (`confirmInline`). It has no box: it reads as the row itself, a soft tint of its tone
+   with a 3px bar of that tone on its edge, the question in bold, an optional line under it, one filled button with the
+   action's verb and icon, and a small cross for Cancel. A press outside or Escape answers it too. Danger is red, a grant
+   that can be taken back is amber, a safe question (an export) is teal. */
 .confirm-inline {
+  --tone: var(--warning);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 6px 12px;
   min-width: 0;
   margin-inline-start: auto;
-  padding: 5px 5px 5px 10px;
-  border: 1px solid var(--warning-border);
-  border-radius: 10px;
-  background: var(--warning-panel);
-  animation: view-in var(--motion-fade-in) var(--selection-easing);
+  padding: 8px 10px 8px 14px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--tone);
+  animation: confirm-in var(--motion-fade-in) var(--selection-easing);
 }
-.confirm-inline[data-tone="primary"] { border-color: var(--attention); background: var(--choice-wash); }
-.confirm-text { display: flex; flex: 1 1 16em; align-items: flex-start; gap: 7px; min-width: 0; }
-.confirm-text > .lucide { flex: none; width: 15px; height: 15px; margin-block-start: 1px; color: var(--warning); }
-.confirm-inline[data-tone="primary"] .confirm-text > .lucide { color: var(--accent-em); }
-.confirm-question { flex: 1; min-width: 0; margin: 0; color: var(--text); font-size: var(--text-s); line-height: 1.35; white-space: normal; }
+.confirm-inline[data-tone="warning"] { --tone: #e0a23a; }
+:root[data-theme="light"] .confirm-inline[data-tone="warning"] { --tone: #a8640a; }
+.confirm-inline[data-tone="primary"] { --tone: var(--accent-em); }
+@keyframes confirm-in { from { opacity: 0; transform: translateY(-3px); } }
+.confirm-text { display: flex; flex: 1 1 16em; align-items: flex-start; gap: 8px; min-width: 0; }
+.confirm-text > .lucide { flex: none; width: 15px; height: 15px; margin-block-start: 2px; color: var(--tone); }
+.confirm-body { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.confirm-question { min-width: 0; margin: 0; color: var(--tone); font-size: var(--text-s); font-weight: 650; line-height: 1.35; white-space: normal; }
+.confirm-detail:empty { display: none; }
+.confirm-detail { color: var(--text); font-size: var(--text-s); line-height: 1.35; opacity: .86; }
 .confirm-answers { display: flex; flex: none; align-items: center; gap: var(--space-s); margin-inline-start: auto; }
 .confirm-answers > .confirm-yes { height: 28px; padding-inline: 11px; font-size: 13px; }
-.confirm-inline[data-tone="danger"] .confirm-yes { background: var(--warning); color: var(--accent-ink); }
-.confirm-inline[data-tone="danger"] .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--warning) 86%, var(--text)); }
+.confirm-inline:not([data-tone="primary"]) .confirm-yes { background: var(--tone); color: var(--accent-ink); }
+.confirm-inline:not([data-tone="primary"]) .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--tone) 86%, var(--text)); }
 .confirm-answers .confirm-no { width: 28px; height: 28px; }
 .menu-ask {
   margin-inline-start: 0;
   opacity: 0;
   visibility: hidden;
-  transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast);
+  transform: translateY(-3px);
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--selection-easing), visibility 0s linear var(--motion-fast);
 }
 .menu-row:not([data-asking]) > .menu-ask { display: none; }
+/* In a menu the question runs to the edges of the panel, which clips its corners. */
+.more-menu-panel .menu-row[data-asking] { margin-inline: -6px; }
+.more-menu-panel .menu-row[data-asking]:last-child { margin-block-end: -6px; }
+.more-menu-panel .menu-row[data-asking] > .menu-ask { padding-inline-start: 17px; }
+/* A row that holds an open menu paints above the rows after it, so its menu is never covered by them. */
+:has(> .more-menu > .more-menu-panel[data-open]) { z-index: 6; }
 .menu-row[data-asking] > .menu-ask { opacity: 1; visibility: visible; transition-delay: 0s; animation: view-in var(--motion-fade-in) var(--selection-easing); }
 .menu-row[data-asking] > .menu-item { opacity: 0; }
 .menu-row[data-danger="true"] .menu-item { color: var(--pending-color); }
@@ -412,6 +426,10 @@ main > [data-module-view="meetings"][data-view-wide] {
 .tool-pill > .status { font-weight: 520; }
 .tool-pill > .switch, .tool-pill > .power, .tool-pill > .provider-power { margin-inline-start: 4px; }
 .module-header > .tool-pills { grid-column: 1 / -1; margin-top: 6px; }
+/* In a pill, the timer takes no room while it is hidden, and its room opens and closes with it. */
+.tool-pill > .session-timer { transition: opacity .18s ease, visibility 0s linear .18s, inline-size .22s ease, margin .22s ease; }
+.tool-pill > .session-timer:not([data-visible]) { inline-size: 0; margin-inline-start: -10px; }
+.tool-pill > .session-timer[data-visible] { transition-delay: .12s, 0s, 0s, 0s; }
 .switch { display: inline-block; position: relative; width: 36px; height: 21px; flex-shrink: 0; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
 .switch > span { display: block; height: 100%; border: 1px solid var(--line); border-radius: 20px; background: var(--switch-track); border-color: transparent; pointer-events: none; transition: background-color var(--selection-duration) ease, border-color var(--selection-duration) ease; }
