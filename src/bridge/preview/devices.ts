@@ -312,6 +312,8 @@ export async function remoteRestartToUpdate(id: string): Promise<void> {
   if (id === "lab" && previewQuery.get("update-all") === "fail" && previewLabTries === 1) throw "updateWaitsForMeeting";
   previewLabRestarting = true;
   window.setTimeout(() => { previewLabVersion = previewVersion; previewLabRestarting = false; }, 4000);
+  // `?update-all=installing`: its automatic update got there first, so it says so and restarts by itself all the same.
+  if (id === "lab" && previewQuery.get("update-all") === "installing") throw "updateAlreadyInstalling";
 }
 /** While its app restarts, the sample device does not answer. */
 let previewLabRestarting = false;

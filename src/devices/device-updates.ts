@@ -14,7 +14,8 @@ const backWait = 5 * 60 * 1000;
 
 /** Where one device is in Update all. */
 type Phase = "updating" | "restarting" | "updated" | "failed" | "offline";
-type Run = { phase: Phase; version?: string; reason?: string };
+/** `from` is the version the device ran when its update started, so a device that updates by itself still counts as updated. */
+type Run = { phase: Phase; version?: string; reason?: string; from?: string };
 
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type UpdatesApi = {
@@ -152,24 +153,28 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
   /** Updates one device as the banner of its window does, and follows it until it answers with its new version. */
   async function update(device: RemoteDevice): Promise<void> {
     const from = live.get(device.id)?.version;
-    set(device.id, { phase: "updating" });
+    set(device.id, { phase: "updating", from });
     try {
       const status = await desktop.remoteCheckForUpdate(device.id);
       if (status.version === null) {
-        set(device.id, { phase: "failed", reason: t("updateAllNoUpdate") });
+        // Nothing newer there: a device that already runs this version or a newer one is up to date, not failed.
+        const now = live.get(device.id)?.version;
+        const current = !!now && !!localVersion && compareVersions(now, localVersion) >= 0;
+        set(device.id, current ? { phase: "updated", version: now, from } : { phase: "failed", reason: t("updateAllNoUpdate"), from });
         return;
       }
       try {
         await desktop.remoteRestartToUpdate(device.id);
       } catch (error) {
-        // The answer may never come: the app there restarts, or the download outlasts the wait of the link.
-        if (!isLinkError(error)) throw error;
+        // The answer may never come: the app there restarts, or the download outlasts the wait of the link. A device
+        // that is already installing the update (its automatic update got there first) restarts by itself as well.
+        if (!isLinkError(error) && error !== "updateAlreadyInstalling") throw error;
       }
-      set(device.id, { phase: "restarting" });
+      set(device.id, { phase: "restarting", from });
       const version = await back(device.id, from);
-      set(device.id, version ? { phase: "updated", version } : { phase: "failed", reason: t("updateAllNoReturn") });
+      set(device.id, version ? { phase: "updated", version, from } : { phase: "failed", reason: t("updateAllNoReturn"), from });
     } catch (error) {
-      set(device.id, { phase: "failed", reason: reason(error, device.name) });
+      set(device.id, { phase: "failed", reason: reason(error, device.name), from });
     }
   }
 
@@ -230,6 +235,11 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
     const devices = ctx.overview?.devices ?? [];
     // A device that is no longer paired leaves the list.
     for (const id of [...runs.keys()]) if (!devices.some(device => device.id === id)) runs.delete(id);
+    // A device that failed but now answers with a newer version than it ran (it updated by itself) is updated.
+    for (const [id, run] of runs) {
+      const now = live.get(id)?.version;
+      if (run.phase === "failed" && run.from && now && compareVersions(now, run.from) > 0) runs.set(id, { phase: "updated", version: now, from: run.from });
+    }
     const behindNow = devices.filter(device => behind(device) && !busy(runs.get(device.id)));
     const listing = runs.size > 0;
     const confirming = ctx.confirming === "update-all" && behindNow.length > 0 && !listing;
