@@ -541,8 +541,8 @@ export function toolPills(options: { id: string; icon: string; name: Message; ti
  */
 export function copyButton(options: {
   label: string; copy: () => Promise<unknown>; onError?: (error: unknown) => void; class?: string; attributes?: Attributes;
-  /** What the tip says for a moment after the copy ("Copied"). */
-  copied?: string;
+  /** What the tip says for a moment after the copy ("Copied"): a function reads it in the language of that moment. */
+  copied?: string | (() => string);
 }): ReturnType<typeof iconButton> {
   let timer: number | undefined;
   let label = options.label;
@@ -551,7 +551,8 @@ export function copyButton(options: {
   made.button.addEventListener("click", () => {
     void options.copy().then(() => {
       made.button.setAttribute("data-copied", "");
-      if (options.copied) made.setLabel(options.copied);
+      const copied = typeof options.copied === "function" ? options.copied() : options.copied;
+      if (copied) made.setLabel(copied);
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         made.button.removeAttribute("data-copied");

@@ -219,7 +219,9 @@ export function mountFilesGrantWindow(host: Host) {
     if (home !== null) setText(homePath, home);
     homeBox.set(scope === "home" && home !== null);
     allowsBox.set(scope === "folders");
-    fadeText(allows, fill(t(mode === "readWrite" ? "filesNoteFoldersWrite" : "filesNoteFoldersRead"), { name: device.name }));
+    // The name opens the sentence: a device not paired yet is "the new device", so its first letter is raised.
+    const allowsText = fill(t(mode === "readWrite" ? "filesNoteFoldersWrite" : "filesNoteFoldersRead"), { name: device.name });
+    fadeText(allows, allowsText.charAt(0).toLocaleUpperCase() + allowsText.slice(1));
     const ready = !saving && !out;
     if (allow.disabled !== !ready) allow.disabled = !ready;
     setText(title, step === "form" ? fill(t("filesGrantTitle"), { name: device.name }) : t("filesPrivacyTitle"));
