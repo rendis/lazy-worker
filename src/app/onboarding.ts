@@ -38,6 +38,9 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
   const permissionsStep = root.querySelector<HTMLElement>("#onboarding-permissions-step")!;
   const awakeStep = root.querySelector<HTMLElement>("#onboarding-awake-step")!;
   const lidRow = root.querySelector<HTMLElement>("#onboarding-lid-row")!;
+  const betaLine = root.querySelector<HTMLElement>("#onboarding-beta")!;
+  /** Whether this build is a beta: then the first step says it gets the test versions. */
+  let beta = false;
   const awakeOn = root.querySelector<HTMLInputElement>("input[data-onboarding-awake-on]")!;
   const later = root.querySelector<HTMLElement>("#onboarding-permissions-later")!;
   const mirrors = [...root.querySelectorAll<HTMLInputElement>("[data-mirror]")];
@@ -118,6 +121,7 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
       reading = window.setInterval(() => void read(), READ_EVERY);
     }
     setHidden(later, next !== "permissions");
+    setHidden(betaLine, !beta || next !== "setup");
     root.querySelector<HTMLElement>(titleOf[next])?.focus({ preventScroll: true });
   }
 
@@ -205,6 +209,13 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
       // The lid row shows only on a device with a lid that macOS lets the app keep awake.
       setHidden(lidRow, true);
       void desktop.getLidStatus().then(status => setHidden(lidRow, !status.supported)).catch(() => {});
+      // A beta starts on the Beta channel: one line in the footer of the first step says so, and where to change it.
+      beta = false;
+      hideNow(betaLine, true);
+      void desktop.getVersion().then(version => {
+        beta = version.includes("-");
+        if (!setup.hidden) setHidden(betaLine, !beta);
+      }).catch(() => {});
       workspace.dataset.onboarding = "";
       // The title bar sits outside the workspace. Its bell waits until the setup is done.
       document.documentElement.dataset.onboarding = "";

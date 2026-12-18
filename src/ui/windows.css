@@ -330,6 +330,9 @@
 #onboarding-next { margin-inline-start: auto; }
 .onboarding-steps > [hidden] { display: none; }
 /* The Quick launcher: the shortcut field of Settings, its suggestions and its status line, framed so it reads as the one thing to learn here. */
+.onboarding-footer .onboarding-later.onboarding-beta { display: flex; align-items: center; gap: 8px; margin-inline-start: 0; text-align: start; }
+.onboarding-footer .onboarding-later.onboarding-beta[hidden] { display: none; }
+.onboarding-beta svg { flex: none; width: 15px; height: 15px; }
 .onboarding-launcher { margin-top: 12px; padding: 12px 14px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-l); background: var(--glass); transition: border-color .3s ease; }
 .onboarding-launcher-main { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .onboarding-launcher-text { min-width: 0; }

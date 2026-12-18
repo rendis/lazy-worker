@@ -314,10 +314,13 @@ async function run() {
         assert(await p.locator("input[data-onboarding-detect]").isChecked(), "Tell me when a meeting starts is on by default where it is supported");
         assert((await p.locator("#onboarding-detect-row").innerText()).includes("It only asks. It never records by itself."), "the detection row says it only asks");
         // Step two: the permissions, each asked from its own button after its window; Continue is always there.
+        // The preview runs a beta version: the foot of the first step says it also gets the test versions.
+        await p.locator("#onboarding-beta").waitFor({ state: "visible", timeout: 5000 });
         await p.locator("#onboarding-next").click();
         // Step 2: how Keep awake works, with the usual setup chosen.
         await p.locator("#onboarding-awake-step").waitFor({ state: "visible", timeout: 5000 });
         assert(await p.locator("input[data-onboarding-awake-on]").isChecked(), "Turn on when Lazy Worker opens is on by default");
+        assert(await p.locator("#onboarding-beta").isHidden(), "the beta line stays on the first step");
         assert(await p.locator('[data-onboarding-awake="run"] input[value="untilStopped"]').isChecked(), "Keep awake starts with no limit");
         assert(await p.locator('[data-onboarding-awake="power"] input[value="charger"]').isChecked(), "Keep awake stays awake on the charger");
         assert(await p.locator("#onboarding-back").isVisible(), "the second step has Back");

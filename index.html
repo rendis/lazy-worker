@@ -679,6 +679,8 @@
           </div>
           <footer class="onboarding-footer">
             <span data-ui="actionButton" data-ui-tone="secondary" id="onboarding-back" data-ui-icon="arrow-left" data-ui-words="back" hidden></span>
+            <!-- Only on a beta, in the first step: it says which versions come, with no choice to make here (`onboarding.ts`). -->
+            <p class="setting-note onboarding-later onboarding-beta" id="onboarding-beta" role="note" hidden><i data-lucide="flask-conical"></i><span data-text="onboardingBeta">You are on a beta: you will also get the test versions. Change it in Settings › About.</span></p>
             <p class="setting-note onboarding-later" id="onboarding-permissions-later" data-text="onboardingPermissionsLater" role="note" hidden>You can do this later in Settings › Permissions and privacy.</p>
             <span data-ui="actionButton" id="onboarding-next" data-ui-icon-end="arrow-right" data-ui-words="continue"></span>
           </footer>
