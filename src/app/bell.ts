@@ -3,8 +3,8 @@ import { messages, type Language, type Message } from "../i18n/messages";
 import { age, type AgeUnit } from "../ui/time";
 import { mountWindow } from "../ui/windows";
 import { fill, h } from "../ui/dom";
-import { actionButton, confirmInline } from "../ui/ui";
-import { only, setHidden, swap } from "../ui/motion";
+import { actionButton, confirmCard } from "../ui/ui";
+import { setHidden } from "../ui/motion";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -40,21 +40,14 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   const list = document.getElementById("bell-list")!;
   const empty = document.getElementById("bell-empty")!;
   const close = document.getElementById("bell-close") as HTMLButtonElement;
-  const idle = document.getElementById("bell-footer-idle")!;
-  const confirm = document.getElementById("bell-footer-confirm")!;
-  const clear = actionButton({ icon: "list-x", label: h("span", { "data-text": "notificationsClear" }, messages.en.notificationsClear), onClick: () => showConfirm(true) });
+  const clear = actionButton({ icon: "list-x", label: h("span", { "data-text": "notificationsClear" }, messages.en.notificationsClear), onClick: () => ask.open(clear) });
   document.getElementById("bell-clear")!.replaceWith(clear);
-  const ask = confirmInline({
+  const ask = confirmCard({
     question: h("span", { "data-text": "notificationsClearConfirm" }, messages.en.notificationsClearConfirm),
     detail: h("span", { "data-text": "notificationsClearDetail" }, messages.en.notificationsClearDetail),
     yes: h("span", { "data-text": "notificationsClearYes" }, messages.en.notificationsClearYes), yesIcon: "list-x",
-    onNo: () => showConfirm(false),
-    onYes: () => {
-      showConfirm(false);
-      void desktop.clearNotifications().catch(() => {});
-    },
+    onYes: () => void desktop.clearNotifications().catch(() => {}),
   });
-  confirm.append(ask.root);
   const rows = new Map<string, Row>();
   let entries: AppNotification[] = [];
   let renderedLanguage: Language | undefined;
@@ -174,11 +167,6 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     }
   }
 
-  function showConfirm(open: boolean): void {
-    only([idle, confirm], open ? [confirm] : [idle]);
-    (open ? ask.no : clear).focus();
-  }
-
   /** The news that the open window showed. It goes when the window closes. */
   const seen = new Set<string>();
   function markSeen(): void {
@@ -195,7 +183,6 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   function setOpen(): void {
     if (dialog.isOpen()) return;
     button.setAttribute("aria-expanded", "true");
-    swap([idle], [confirm]);
     // The ages move on while the window is closed.
     for (const row of rows.values()) row.time.textContent = elapsed(row.entry.at);
     list.scrollTop = 0;

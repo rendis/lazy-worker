@@ -9,7 +9,7 @@ import { isLinkError } from "../bridge/remote";
 import { formatModified } from "../ui/time";
 import { mountWindow } from "../ui/windows";
 import { moreMenu } from "../ui/menus";
-import { confirmInline, iconButton as iconButtonOf, textField, tip } from "../ui/ui";
+import { confirmCard, iconButton as iconButtonOf, textField, tip } from "../ui/ui";
 
 // The window that opens the files that a device shares with this one: its folders, a list, and the transfers.
 // Every name here comes from another device, so it is only ever set as text. The file data never reaches this window:
@@ -114,9 +114,20 @@ export function mountFilesExplorer(host: Host) {
   // A file of the same name is there already: the question is asked where the files were sent from.
   const replaceText = h("span");
   const replaceDetail = h("span");
-  const replaceAsk = confirmInline({ question: replaceText, detail: replaceDetail, yes: bind(h("span"), "filesReplaceAccept"), yesIcon: "upload", class: "files-confirm", hidden: true });
-  const replaceConfirm = replaceAsk.root;
-  const head = h("div", { class: "files-head" }, crumbs, toolbar, replaceConfirm);
+  const replaceAsk = confirmCard({
+    question: replaceText, detail: replaceDetail, yes: bind(h("span"), "filesReplaceAccept"), yesIcon: "upload",
+    onYes: () => {
+      const files = replacing;
+      replacing = undefined;
+      render();
+      if (files) startUpload(files, true);
+    },
+    onNo: () => {
+      replacing = undefined;
+      render();
+    },
+  });
+  const head = h("div", { class: "files-head" }, crumbs, toolbar);
 
   // What can be done with the selection: the bar says what is selected, and each button says why it is off.
   const download = iconButton("filesDownload", "download", "outlined");
@@ -365,8 +376,8 @@ export function mountFilesExplorer(host: Host) {
     openFile.disable(picked.length !== 1 || picked[0].kind !== "file" ? t("filesOpenOne") : undefined);
     toolMore.disable(current() ? undefined : t("filesNoRoots"));
     selectionMore.disable(!writable() ? readOnly : picked.length === 0 ? t("filesSelectFirst") : undefined);
-    only([toolbar, replaceConfirm], replacing ? [replaceConfirm] : [toolbar]);
-    if (replacing) {
+    if (!replacing) replaceAsk.close();
+    else {
       const names = replacing.map(file => file.split("/").pop() ?? file).filter(name => entries.some(entry => entry.kind === "file" && entry.name === name));
       setText(replaceText, names.length === 1 ? fill(t("filesReplaceOne"), { name: names[0] }) : fill(t("filesReplaceMany"), { count: names.length }));
       setText(replaceDetail, names.length === 1 ? t("filesReplaceOneDetail") : "");
@@ -595,24 +606,11 @@ export function mountFilesExplorer(host: Host) {
     if (taken && !replace) {
       replacing = files;
       render();
-      replaceAsk.no.focus();
+      replaceAsk.open(upload.button);
       return;
     }
     void desktop.queueUpload(device.id, root.id, path, files).then(() => readTransfers(), (error: unknown) => host.fail(error));
   }
-
-  replaceAsk.no.addEventListener("click", () => {
-    replacing = undefined;
-    render();
-    upload.button.focus();
-  });
-  replaceAsk.yes.addEventListener("click", () => {
-    const files = replacing;
-    replacing = undefined;
-    render();
-    if (files) startUpload(files, true);
-    upload.button.focus();
-  });
 
   upload.button.addEventListener("click", () => {
     void desktop.pickFiles().then(files => startUpload(files), (error: unknown) => host.fail(error));

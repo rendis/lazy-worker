@@ -1,5 +1,5 @@
 import { drawIcons, h, icon, setAttribute, setText } from "./dom";
-import { confirmInline, iconButton, setTip } from "./ui";
+import { confirmCard, iconButton, setTip } from "./ui";
 
 /**
  * A popover that opens under its trigger (the `.popover` of the app) and closes on a press outside, on Escape, and on
@@ -36,6 +36,8 @@ export function mountPopover(trigger: HTMLElement, panel: HTMLElement, options: 
   };
   const outside = (event: PointerEvent) => {
     const target = event.target as Node;
+    // A question that a row of the panel asked floats outside it, and answering it is no press outside.
+    if (target instanceof Element && target.closest(".confirm-card")) return;
     if (!panel.contains(target) && !trigger.contains(target)) api.close();
   };
   trigger.setAttribute("aria-haspopup", "true");
@@ -54,8 +56,8 @@ export function mountPopover(trigger: HTMLElement, panel: HTMLElement, options: 
 }
 
 /**
- * A row of a menu that asks before it acts, in the place where the person pressed it. The question takes the place of the
- * row's words, its text wraps inside the row, and two icon buttons answer it. Nothing else of the menu moves.
+ * A row of a menu that asks before it acts. The question is a `confirmCard` at the row, so the menu keeps its size and
+ * nothing of it moves; the yes is the row's own verb.
  */
 export function askRow(options: {
   glyph: string; label: string; question: string; detail?: string; danger?: boolean;
@@ -69,40 +71,26 @@ export function askRow(options: {
   fail: (error: unknown) => void;
 }) {
   const face = h("button", { type: "button", class: "menu-item" }, icon(options.glyph), h("span", {}, options.label));
+  const run = () => {
+    Promise.resolve(options.run()).catch(options.fail);
+  };
   // The yes is the row's own verb ("Delete"), so the answer says what it does.
-  const confirm = confirmInline({
-    question: options.question, detail: options.detail, yes: options.label, yesIcon: options.glyph, tone: options.danger ? "danger" : "primary", class: "menu-ask",
-    onNo: () => set(false),
+  const ask = confirmCard({
+    question: options.question, detail: options.detail, yes: options.label, yesIcon: options.glyph, tone: options.danger ? "danger" : "primary",
+    onYes: run,
   });
-  const { yes, no, question, root: ask } = confirm;
-  ask.inert = true;
-  const root = h("div", { class: "menu-row", "data-danger": String(!!options.danger) }, face, ask);
+  const root = h("div", { class: "menu-row", "data-danger": String(!!options.danger) }, face);
   if (options.tip) {
     setTip(face, true);
     face.dataset.tip = options.tip;
   }
-  const set = (asking: boolean, focus = true) => {
-    root.toggleAttribute("data-asking", asking);
-    ask.inert = !asking;
-    face.inert = asking;
-    if (!focus) return;
-    if (asking) no.focus({ preventScroll: true });
-    else face.focus({ preventScroll: true });
-  };
-  const run = () => {
-    Promise.resolve(options.run()).catch(options.fail);
-  };
   if (options.disabled) face.setAttribute("aria-disabled", "true");
   face.addEventListener("click", () => {
     if (options.disabled) return;
-    if (options.needsAsk?.() ?? true) set(true);
+    if (options.needsAsk?.() ?? true) ask.open(face);
     else run();
   });
-  yes.addEventListener("click", () => {
-    set(false);
-    run();
-  });
-  return { root, face, reset: () => set(false, false), text: { label: face.querySelector("span")!, question } };
+  return { root, face, reset: () => ask.close(), text: { label: face.querySelector("span")!, question: ask.question } };
 }
 
 /** One choice of a `moreMenu`: its icon and verb, and the question it asks first when it cannot be undone. */
@@ -165,10 +153,6 @@ export function moreMenu(options: {
       window.removeEventListener("scroll", onScroll, true);
     },
   });
-  // A question that opens in a row makes the menu taller: it is placed again, so it never runs out of the window.
-  new ResizeObserver(() => {
-    if (popover.isOpen()) place();
-  }).observe(panel);
   function onScroll(event: Event): void {
     if (!panel.contains(event.target as Node)) popover.close();
   }
@@ -271,6 +255,7 @@ export function openContextMenu(options: {
   const rows: { reset(): void }[] = [];
   const panel = h("div", { class: "menu more-menu-panel context-menu popover", role: "menu", "aria-label": options.label });
   const outside = (event: Event) => {
+    if (event.target instanceof Element && event.target.closest(".confirm-card")) return;
     if (!panel.contains(event.target as Node)) close();
   };
   const keys = (event: KeyboardEvent) => {

@@ -245,8 +245,8 @@
 .meetings-prep { display: grid; margin-block: 2px var(--space-s); border: 1px solid var(--pending-border); border-radius: var(--radius-l); background: var(--pending-wash); overflow: hidden; }
 .meetings-prep .notice-wash { flex-wrap: wrap; row-gap: 6px; border: 0; border-radius: 0; background: none; }
 .meetings-prep .notice-wash > .lucide:first-child { color: var(--secondary); }
-.meetings-prep .meetings-prep-summaries .notice-wash { border-top: 1px solid var(--pending-border); }
-.meetings-prep .meetings-prep-summaries .notice-wash > .lucide:first-child { color: var(--pending-color); }
+.meetings-prep :is(.meetings-prep-mic, .meetings-prep-summaries) .notice-wash { border-top: 1px solid var(--pending-border); }
+.meetings-prep :is(.meetings-prep-mic, .meetings-prep-summaries) .notice-wash > .lucide:first-child { color: var(--pending-color); }
 .meetings-prep-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 1 1 260px; min-width: 0; }
 .meetings-prep-title { font-weight: 650; }
 .meetings-prep-bar-box { flex: 1 1 140px; min-width: 100px; max-width: 320px; }

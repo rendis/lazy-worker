@@ -183,17 +183,21 @@
         <div data-module-view="activity" hidden>
           <section class="module-body awake" aria-labelledby="activity-heading">
             <section class="awake-card" data-tool-card="caffeinate" aria-labelledby="caffeinate-card-title">
+              <!-- The tool's name first, so each card says which tool it sets up; its controls follow (`modules.ts`). -->
+              <header class="awake-card-title">
+                <span class="awake-card-mark" aria-hidden="true"><i data-lucide="coffee"></i></span>
+                <div><h2 id="caffeinate-card-title" data-text="awakePreventSleep"></h2><p class="awake-line" data-text="awakeCaffeinateLine"></p></div>
+              </header>
               <div class="awake-card-head"></div>
-              <p class="awake-line" data-text="awakeCaffeinateLine"></p>
               <form id="caffeinate-form" class="awake-options">
                 <div class="awake-group">
-                  <h2 id="caffeinate-card-title" data-text="awakeSession">Session</h2>
+                  <h3 data-text="awakeSession">Session</h3>
                   <!-- What the timer of the pill means: when this tool turns off by itself, or that it does not. -->
                   <div class="collapse" id="caffeinate-ends-collapse" inert><div><p class="setting-note awake-ends" id="caffeinate-ends" role="status"></p></div></div>
                   <div id="caffeinate-run-for"></div>
                 </div>
                 <div class="awake-group">
-                  <h2 data-text="awakeEnergy">Energy</h2>
+                  <h3 data-text="awakeEnergy">Energy</h3>
                   <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="caffeinatePower" data-ui-label-id="caffeinate-power-label" data-ui-info="caffeinatePowerHelp">
                     <div data-ui="segments" data-ui-name="caffeinate-power" data-ui-radio="caffeinate-power" data-ui-icons class="caffeinate-power-modes" aria-labelledby="caffeinate-power-label" data-selection="charger">
                       <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
@@ -243,11 +247,15 @@
             </section>
 
             <section class="awake-card" data-tool-card="activity" aria-labelledby="activity-card-title">
+              <!-- The tool's name first, so each card says which tool it sets up; its controls follow (`modules.ts`). -->
+              <header class="awake-card-title">
+                <span class="awake-card-mark" aria-hidden="true"><i data-lucide="mouse-pointer-2"></i></span>
+                <div><h2 id="activity-card-title" data-text="activity"></h2><p class="awake-line" data-text="awakeActiveLine"></p></div>
+              </header>
               <div class="awake-card-head"></div>
-              <p class="awake-line" data-text="awakeActiveLine"></p>
               <div class="awake-options">
                 <div class="awake-group">
-                  <h2 id="activity-card-title" data-text="awakeSession">Session</h2>
+                  <h3 data-text="awakeSession">Session</h3>
                   <div class="collapse" id="activity-ends-collapse" inert><div><p class="setting-note awake-ends" id="activity-ends" role="status"></p></div></div>
                   <div id="activity-run-for">
                     <!-- The content of the Schedule option of Run for. -->
@@ -263,7 +271,7 @@
                   </div>
                 </div>
                 <div class="awake-group">
-                  <h2 data-text="awakeEnergy">Energy</h2>
+                  <h3 data-text="awakeEnergy">Energy</h3>
                   <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="activityAwakeLabel" data-ui-label-id="activity-awake-label" data-ui-info="activityAwakeHelp">
                     <div data-ui="segments" data-ui-name="activity-awake" data-ui-radio="activity-awake" data-ui-icons class="activity-awake-modes" id="activity-awake" aria-labelledby="activity-awake-label" data-selection="charger">
                       <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
@@ -285,13 +293,15 @@
             <div id="proxy-server">
               <div class="proxy-dashboard">
                 <div class="proxy-services">
-                  <h2 data-text="aiSharedServices">Shared services</h2>
+                  <h2 data-text="aiSharedServices">What you lend your devices</h2>
+                  <p class="setting-note proxy-section-note" data-text="aiSharedServicesNote"></p>
                   <div class="proxy-rows" id="proxy-server-cards"></div>
                   <section id="proxy-provider-summary" data-local-only>
                     <div class="proxy-providers-heading">
-                      <h2 data-text="aiSharedProviders">Shared providers</h2>
+                      <h2 data-text="aiSharedProviders">Your providers</h2>
                       <span id="proxy-manage-providers"></span>
                     </div>
+                    <p class="setting-note proxy-section-note" data-text="aiSharedProvidersNote"></p>
                     <div id="proxy-provider-switches"></div>
                   </section>
                 </div>
@@ -582,39 +592,95 @@
         <div id="jump-results" role="listbox" data-label="goSearch"></div>
         <p id="jump-status" class="setting-note" role="status"></p>
       </template>
-      <!-- The first run, on one screen: the few choices that matter now. Everything else is explained where it is needed. -->
+      <!-- The first run: one screen with the few choices that matter now, then the permissions. Everything else is explained where it is needed. -->
       <section class="onboarding" id="onboarding" hidden aria-labelledby="onboarding-title">
         <div class="onboarding-card">
-          <img class="onboarding-mark" src="/src/assets/logo.png" width="46" height="46" alt="" draggable="false" />
           <div class="onboarding-steps">
-            <h1 id="onboarding-title" tabindex="-1" data-text="onboardingWelcome">Welcome to Lazy Worker</h1>
-            <p class="onboarding-lead" data-text="onboardingWelcomeLead">It takes care of the small things, so you can focus on what matters. Ready in a minute.</p>
-            <div data-ui="settingRow" data-ui-icon="globe" data-ui-words="language" data-ui-label-id="onboarding-language">
-              <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="onboarding-language">
-                <span data-ui-choice data-ui-value="en" lang="en">English</span>
-                <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
-                <span data-ui-choice data-ui-value="es" lang="es">Español</span>
+            <!-- Step 1: the few choices that matter now, and the shortcut of the Quick launcher. -->
+            <div id="onboarding-setup">
+              <div class="onboarding-head"><img class="onboarding-mark" src="/src/assets/logo.png" width="40" height="40" alt="" draggable="false" /><h1 id="onboarding-title" tabindex="-1" data-text="onboardingWelcome">Welcome to Lazy Worker</h1></div>
+              <p class="onboarding-lead" data-text="onboardingWelcomeLead">It takes care of the small things, so you can focus on what matters. Ready in a minute.</p>
+              <div data-ui="settingRow" data-ui-icon="globe" data-ui-words="language" data-ui-label-id="onboarding-language">
+                <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="onboarding-language">
+                  <span data-ui-choice data-ui-value="en" lang="en">English</span>
+                  <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
+                  <span data-ui-choice data-ui-value="es" lang="es">Español</span>
+                </div>
+              </div>
+              <div data-ui="settingRow" data-ui-icon="contrast" data-ui-words="appearance" data-ui-label-id="onboarding-appearance">
+                <div data-ui="segments" data-ui-name="theme-choice" role="group" aria-labelledby="onboarding-appearance">
+                  <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
+                  <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
+                  <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
+                </div>
+              </div>
+              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="power" data-ui-words="loginLaunch">
+                <span data-ui="switch" data-mirror="login-launch"></span>
+              </div>
+              <!-- Detect meetings: it only asks, so it is on by default where the device supports it (`onboarding.ts`). -->
+              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="audio-lines" data-ui-words="onboardingDetect" data-ui-note="onboardingDetectNote" id="onboarding-detect-row">
+                <span data-ui="switch" data-onboarding-detect></span>
+              </div>
+              <!-- The shortcut of the Quick launcher: the same field, suggestions and status line as Settings (`settings.ts` drives every
+                   `data-launcher-*`), so a taken shortcut is flagged here too and a new one can be recorded. -->
+              <div class="onboarding-launcher" id="onboarding-launcher" data-local-only>
+                <div class="onboarding-launcher-main">
+                  <div class="onboarding-launcher-text">
+                    <p class="onboarding-launcher-title"><i data-lucide="search"></i><span data-text="onboardingLauncherTitle">Quick launcher</span></p>
+                    <p class="setting-note" id="onboarding-launcher-note" data-text="onboardingLauncherText">Search and run anything from anywhere, even with this window closed.</p>
+                  </div>
+                  <div class="shortcut-field" data-launcher-field>
+                    <button type="button" class="shortcut-recorder" data-launcher-shortcut aria-describedby="onboarding-launcher-note"></button>
+                    <button type="button" class="shortcut-clear" data-launcher-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                  </div>
+                </div>
+                <div class="shortcut-presets" data-launcher-presets></div>
+                <p class="shortcut-status" data-launcher-status role="status" aria-live="polite"></p>
               </div>
             </div>
-            <div data-ui="settingRow" data-ui-icon="contrast" data-ui-words="appearance" data-ui-label-id="onboarding-appearance">
-              <div data-ui="segments" data-ui-name="theme-choice" role="group" aria-labelledby="onboarding-appearance">
-                <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
-                <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
-                <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
+            <!-- Step 2: how Keep awake works when it is turned on, with the usual setup chosen. Each choice drives the same
+                 choice in Awake when the setup closes (`onboarding.ts`), so it is saved through the same path. -->
+            <div id="onboarding-awake-step" hidden>
+              <div class="onboarding-head"><img class="onboarding-mark" src="/src/assets/logo.png" width="40" height="40" alt="" draggable="false" /><h1 id="onboarding-awake-title" tabindex="-1" data-text="awakePreventSleep">Keep awake</h1></div>
+              <p class="onboarding-lead" data-text="onboardingAwakeLead">How Keep awake works when you turn it on. You can change it any time in Awake.</p>
+              <!-- On by default: Keep awake is on when the setup closes and turns on every time Lazy Worker opens. Off, the
+                   choices below only wait for the person to turn it on. -->
+              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="zap" data-ui-words="onboardingAwakeOn" data-ui-note="onboardingAwakeOnNote" id="onboarding-awake-on-row">
+                <span data-ui="switch" data-onboarding-awake-on></span>
+              </div>
+              <div data-ui="settingRow" data-ui-icon="clock" data-ui-words="runFor" data-ui-label-id="onboarding-run-label">
+                <div data-ui="segments" data-ui-name="onboarding-run" data-ui-radio="onboarding-run" data-ui-icons data-onboarding-awake="run" data-ui-fit aria-labelledby="onboarding-run-label" data-selection="untilStopped">
+                  <span data-ui-choice data-ui-value="untilStopped" data-ui-icon="infinity" data-ui-words="untilStopped" checked></span>
+                  <span data-ui-choice data-ui-value="timer" data-ui-icon="timer" data-ui-words="runForTimer"></span>
+                  <span data-ui-choice data-ui-value="process" data-ui-icon="cpu" data-ui-words="runForProcess"></span>
+                </div>
+              </div>
+              <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="caffeinatePower" data-ui-label-id="onboarding-power-label" data-ui-info="caffeinatePowerHelp">
+                <div data-ui="segments" data-ui-name="onboarding-power" data-ui-radio="onboarding-power" data-ui-icons data-onboarding-awake="power" data-ui-fit aria-labelledby="onboarding-power-label" data-selection="charger">
+                  <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
+                  <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinatePowerAlways"></span>
+                  <span data-ui-choice data-ui-value="screen" data-ui-icon="monitor" data-ui-words="caffeinatePowerScreen"></span>
+                </div>
+              </div>
+              <div data-ui="settingRow" data-ui-icon="laptop-minimal" data-ui-words="caffeinateLid" data-ui-label-id="onboarding-lid-label" data-ui-note="onboardingLidNote" id="onboarding-lid-row">
+                <div data-ui="segments" data-ui-name="onboarding-lid" data-ui-radio="onboarding-lid" data-ui-icons data-onboarding-awake="lid" data-ui-fit aria-labelledby="onboarding-lid-label" data-selection="charger">
+                  <span data-ui-choice data-ui-value="sleep" data-ui-icon="moon" data-ui-words="caffeinateLidSleep"></span>
+                  <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinateLidCharger" checked></span>
+                  <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinateLidAlways"></span>
+                </div>
               </div>
             </div>
-            <div data-ui="settingRow" data-ui-as="label" data-ui-icon="power" data-ui-words="loginLaunch">
-              <span data-ui="switch" data-mirror="login-launch"></span>
+            <!-- Step 2: the permissions a person is likely to need, each asked from its own button after its explanation (`onboarding.ts`). -->
+            <div id="onboarding-permissions-step" hidden>
+              <div class="onboarding-head"><img class="onboarding-mark" src="/src/assets/logo.png" width="40" height="40" alt="" draggable="false" /><h1 id="onboarding-permissions-title" tabindex="-1" data-text="onboardingPermissionsTitle">Permissions</h1></div>
+              <p class="onboarding-lead" data-text="onboardingPermissionsLead">Allow now what you will use, so nothing interrupts you later.</p>
+              <div id="onboarding-permission-column"></div>
             </div>
-            <!-- Detect meetings: it only asks, so it is on by default where the device supports it (`onboarding.ts`). -->
-            <div data-ui="settingRow" data-ui-as="label" data-ui-icon="audio-lines" data-ui-words="onboardingDetect" data-ui-note="onboardingDetectNote" id="onboarding-detect-row">
-              <span data-ui="switch" data-onboarding-detect></span>
-            </div>
-            <p class="setting-note onboarding-later" id="onboarding-launcher-line" role="note"></p>
-            <p class="setting-note onboarding-later" data-text="onboardingLater">Everything else, such as permissions and keys, we ask for when you need it.</p>
           </div>
           <footer class="onboarding-footer">
-            <span data-ui="actionButton" id="onboarding-next" data-ui-icon-end="arrow-right" data-ui-words="onboardingStart"></span>
+            <span data-ui="actionButton" data-ui-tone="secondary" id="onboarding-back" data-ui-icon="arrow-left" data-ui-words="back" hidden></span>
+            <p class="setting-note onboarding-later" id="onboarding-permissions-later" data-text="onboardingPermissionsLater" role="note" hidden>You can do this later in Settings › Permissions and privacy.</p>
+            <span data-ui="actionButton" id="onboarding-next" data-ui-icon-end="arrow-right" data-ui-words="continue"></span>
           </footer>
         </div>
       </section>
@@ -801,7 +867,6 @@
           <div class="bell-footer-line bell-footer-idle" id="bell-footer-idle">
             <span id="bell-clear"></span>
           </div>
-          <div class="bell-footer-line" id="bell-footer-confirm" hidden></div>
         </footer>
       </template>
       <!-- The mailbox with one device. What the device sent is set as text only. -->
@@ -832,7 +897,6 @@
               <span id="mailbox-clear"></span>
             </span>
           </div>
-          <div class="mailbox-footer-line" id="mailbox-footer-confirm" hidden></div>
         </footer>
       </template>
       <div class="notification-stack">

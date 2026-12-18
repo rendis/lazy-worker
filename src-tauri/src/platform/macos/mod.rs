@@ -80,6 +80,10 @@ pub fn system() -> System {
 }
 
 /// The secret store of this process, the one `System` holds.
+pub fn settings() -> Arc<dyn crate::platform::SystemSettings> {
+    settings::adapter()
+}
+
 pub fn secrets() -> Arc<dyn SecretStore> {
     secrets::adapter()
 }

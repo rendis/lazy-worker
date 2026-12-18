@@ -76,6 +76,9 @@ pub enum Command {
     Capture(Source),
     /// Stops hearing. The session still reports which programs use audio.
     Stop,
+    /// Makes the system ask for the permission to record the audio of other programs, and hears nothing. `Started`
+    /// answers once the person has answered the system (or at once, when it was answered before).
+    Ask,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

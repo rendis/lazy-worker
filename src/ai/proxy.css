@@ -6,7 +6,12 @@
   letter-spacing: -.025em;
 }
 .proxy-providers-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; }
-.proxy-apps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 10px; }
+.proxy-apps { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; margin-top: 10px; }
+/* On a wide window the cards sit side by side, each as wide as on the smallest window, so no row stretches across the page.
+   Tracks of 600 px keep a row's name, connection and actions on one line; a third column opens only when it fits. */
+@container workspace (min-width: 1230px) {
+  .proxy-apps { grid-template-columns: repeat(auto-fill, minmax(600px, 1fr)); }
+}
 /* One card for each provider: its mark and name over a row for each way of opening it, always in view. The rows share their
    columns across cards (name and state, connection, actions), so the page reads as one table grouped by provider. */
 .proxy-provider-card { border: 1px solid var(--hairline); border-radius: 14px; background: var(--track); }
@@ -20,7 +25,8 @@
 .proxy-app-card {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) 190px;
+  /* The name takes what is left; the connection has a column of its own, so every chip starts at the same edge (the actions column keeps the width of the widest button). */
+  grid-template-columns: minmax(130px, 1fr) minmax(0, 230px) minmax(148px, auto);
   grid-template-areas: "name chip actions" "status chip actions";
   gap: 2px 16px;
   align-items: center;
@@ -193,8 +199,8 @@
 /* Only the top of the service opens settings. Controls keep their own click targets. */
 #proxy-passthrough-card {
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "name name" "pills pills" "status status" "connections usage";
-  grid-template-rows: auto auto auto 48px;
+  grid-template-areas: "name name" "what what" "pills pills" "status status" "connections usage";
+  grid-template-rows: auto auto auto auto 48px;
   gap: 0;
   padding: 18px 20px 4px;
   border: 1px solid var(--line);
@@ -203,7 +209,7 @@
 #proxy-passthrough-card:hover { background: transparent; }
 #proxy-passthrough-card > .tool-row-link { bottom: auto; height: 50px; }
 #proxy-passthrough-card > .tool-row-link:hover { background: var(--glass); }
-#proxy-passthrough-card .tool-name { min-height: 26px; margin-bottom: 12px; }
+#proxy-passthrough-card .tool-name { min-height: 26px; margin-bottom: 8px; }
 #proxy-passthrough-card .tool-name strong { font-size: 17px; font-weight: 580; }
 #proxy-passthrough-card > .tool-pills, .proxy-rows > .tool-row > .tool-pills { grid-area: pills; position: relative; z-index: 2; }
 #proxy-passthrough-card .proxy-card-line { min-height: 24px; margin: 8px 0 10px; }
@@ -299,3 +305,8 @@
 .provider-ready { display: grid; justify-items: center; gap: 12px; }
 .provider-ready-note { margin: 0; max-width: 36ch; text-align: center; }
 .provider-ready-apps { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+/* What a section and the shared internet lend, in plain words, under their titles. */
+.proxy-section-note { margin: -4px 0 12px; }
+.proxy-providers-heading + .proxy-section-note { margin-top: -6px; }
+#proxy-passthrough-card .proxy-card-what { grid-area: what; margin: -6px 0 12px; max-width: 68ch; }

@@ -470,6 +470,7 @@ async fn run(
         request @ (
             Request::AnswerMeetingPrompt { .. }
             | Request::AskMeetingMicrophone
+            | Request::AskMeetingSystemAudio
             | Request::CancelMeetingModel { .. }
             | Request::CancelMeetingPlanSignIn
             | Request::CancelMyMeetingVoice

@@ -13,9 +13,9 @@
  * which go to the piece it becomes; `data-ui-*` attributes are the options of the builder, and words are `data-ui-words`
  * (a key of `messages`, which main.ts keeps in the language), or the text of the slot where no key exists.
  */
-import { disclosureTrigger, h, icon, type Child } from "./dom";
+import { disclosureTrigger, drawIcons, h, icon, type Child } from "./dom";
 import { messages, type Message } from "../i18n/messages";
-import { setHidden } from "./motion";
+import { inTiming, outTiming, reducedMotion, setHidden } from "./motion";
 
 export type Label = string | HTMLElement;
 type Attributes = Record<string, string | boolean | undefined>;
@@ -172,15 +172,34 @@ export function infoTip(options: { text?: string; textKey?: string; glyph?: stri
   }, icon(options.glyph ?? "info"));
 }
 
+/** The question before an action, as `confirmCard` makes it. */
+export type ConfirmCard = {
+  /** Shows the card at `anchor`, the button that asked. Another open question is cancelled first. */
+  open(anchor: HTMLElement): void;
+  /** Takes the card away without an answer (neither `onYes` nor `onNo` runs): for a place whose state ended the question. */
+  close(): void;
+  isOpen(): boolean;
+  root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement;
+};
+
+/** The one open question of the page: opening another cancels it. */
+let openConfirm: { cancel(): void } | undefined;
+let confirmIds = 0;
+
 /**
- * One question asked where the action started (`.confirm-inline`). It has no box of its own: it reads as the row, a soft
- * tint with a bar of the tone on its edge, the question in bold, an optional plain line under it (`detail`), and one filled
- * button with the verb of the action (`yesIcon`, the action's own glyph). Cancel is the small cross at the end, and
- * Escape or a press anywhere outside answers it too, so the question never waits and never needs a second big button.
- * Nothing else of the row moves; the caller shows and hides `root` (`setHidden` fades it out).
+ * The one question before an action (`.confirm-card`): a small card that floats at the button that asked, as a popover of
+ * the system does. It takes no room, so nothing of the page moves, hides or reflows, and the button stays where it is
+ * (`aria-expanded="true"` while the card shows). The card holds a mark of its tone, the question in bold, an optional plain
+ * line under it (`detail`), one filled button with the verb of the action (`yesIcon`, the action's own glyph), and a small
+ * cross for Cancel. Escape, a press outside, and a press on the button that asked answer it with Cancel too, and so does the
+ * button scrolling out of sight or going away. It opens below the button, its end on the button's end, above it when there
+ * is no room, always inside the window and the dialog that hold the button. Focus goes to the cross, and back to the button.
+ *
+ * Build it once with its words and answers, then `open(anchor)` it from the button's press; `close()` takes it away
+ * without an answer. Only one question shows at a time.
  */
-export function confirmInline(options: {
-  question: Label; yes: Label; onYes?: () => void; onNo?: () => void; hidden?: boolean; class?: string;
+export function confirmCard(options: {
+  question: Label; yes: Label; onYes?: () => void; onNo?: () => void; class?: string;
   /** The icon of the yes, the glyph of the action it confirms (`trash-2` for Delete). */
   yesIcon?: string;
   yesAttributes?: Attributes; noAttributes?: Attributes;
@@ -188,46 +207,219 @@ export function confirmInline(options: {
   detail?: Label;
   /** `danger` (the default, red) is for what cannot be undone; `warning` (amber) for a grant that can be taken back; `primary` is for a question about something safe, such as an export. */
   tone?: "danger" | "warning" | "primary";
-}): { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement } {
+}): ConfirmCard {
   const tone = options.tone ?? "danger";
+  const id = `confirm-${++confirmIds}`;
   const question = typeof options.question === "string" ? h("span", {}, options.question) : options.question;
   question.classList.add("confirm-question");
-  question.setAttribute("role", "alert");
+  question.id = `${id}-question`;
+  const detail = options.detail === undefined ? undefined : h("span", { class: "confirm-detail", id: `${id}-detail` }, options.detail);
   const yes = actionButton({
-    tone: "primary", icon: options.yesIcon ?? (tone === "danger" ? "trash-2" : "check"), label: options.yes, onClick: options.onYes,
+    tone: "primary", icon: options.yesIcon ?? (tone === "danger" ? "trash-2" : "check"), label: options.yes,
     class: "confirm-yes", attributes: options.yesAttributes,
   });
   const cancel = iconButton({ icon: "x", label: messages.en.cancel, class: "confirm-no", attributes: { "data-confirm-no": "", "data-label": "cancel", ...options.noAttributes } });
   cancel.root.dataset.tipText = "cancel";
   const no = cancel.button;
-  if (options.onNo) no.addEventListener("click", options.onNo);
-  // The words and the answers are two groups: where the row is narrow the answers go under the words, together.
-  const root = h("div", { class: classes("confirm-inline", options.class), "data-tone": tone, hidden: options.hidden },
-    h("span", { class: "confirm-text" }, icon(tone === "primary" ? "circle-help" : "triangle-alert"),
-      h("span", { class: "confirm-body" }, question, ...(options.detail === undefined ? [] : [h("span", { class: "confirm-detail" }, options.detail)]))),
-    h("span", { class: "confirm-answers" }, yes, cancel.root));
-  root.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    event.stopPropagation();
-    no.click();
-  });
-  watchOutside();
-  return { root, question, yes, no };
+  const root = h("div", {
+    class: classes("confirm-card", options.class), "data-tone": tone, role: "alertdialog",
+    "aria-labelledby": question.id, "aria-describedby": detail?.id,
+  },
+  h("span", { class: "confirm-mark", "aria-hidden": "true" }, icon(tone === "primary" ? "circle-help" : "triangle-alert")),
+  h("span", { class: "confirm-body" }, question, detail),
+  h("span", { class: "confirm-answers" }, yes, cancel.root));
+
+  let anchor: HTMLElement | undefined;
+  let hadExpanded: string | null = null;
+  let frame = 0;
+  /** The ancestors of the anchor that clip it: when it leaves their box, it left the sight of the person. */
+  let clips: Element[] = [];
+  let bounds: Element | null = null;
+
+  const handle = { cancel: () => finish(false) };
+
+  const outside = (event: PointerEvent): void => {
+    const target = event.target as Node | null;
+    if (!anchor || (target && root.contains(target))) return;
+    // A press on the button that asked closes the card, and its click must not open it again.
+    if (target && anchor.contains(target)) swallowClick(anchor);
+    finish(false);
+  };
+  // Before any other listener of the page, so Escape answers the question and never closes the window under it.
+  const keys = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    finish(false);
+  };
+
+  /** The anchor is on the page, shown, not inert, and inside every pane that clips it: the question still points at it. */
+  function shown(node: HTMLElement): boolean {
+    if (!node.isConnected || node.getClientRects().length === 0 || node.closest("[inert]")) return false;
+    const at = node.getBoundingClientRect();
+    return clips.every(clip => {
+      const box = clip.getBoundingClientRect();
+      return at.bottom > box.top + 2 && at.top < box.bottom - 2 && at.right > box.left + 2 && at.left < box.right - 2;
+    });
+  }
+
+  /** Where the card goes: below the anchor, its end on the anchor's end, above when there is no room, inside the bounds. */
+  function place(): void {
+    if (!anchor) return;
+    const at = anchor.getBoundingClientRect();
+    const room = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    if (bounds) {
+      const box = bounds.getBoundingClientRect();
+      room.left = Math.max(room.left, box.left);
+      room.top = Math.max(room.top, box.top);
+      room.right = Math.min(room.right, box.right);
+      room.bottom = Math.min(room.bottom, box.bottom);
+    }
+    const width = root.offsetWidth;
+    const height = root.offsetHeight;
+    // A small window (the floating panel) keeps a smaller edge, so the card still fits whole.
+    const edge = Math.max(0, Math.min(8, (room.bottom - room.top - height) / 2, (room.right - room.left - width) / 2));
+    const gap = 6;
+    const below = at.bottom + gap + height <= room.bottom - edge;
+    const above = !below && at.top - gap - height >= room.top + edge;
+    const wanted = above ? at.top - gap - height : at.bottom + gap;
+    const top = Math.max(room.top + edge, Math.min(wanted, room.bottom - edge - height));
+    // Its end on the anchor's end; an anchor near the start of its room gets the card from its own start instead.
+    const end = at.right - width >= room.left + edge ? at.right - width : at.left;
+    const left = Math.max(room.left + edge, Math.min(end, room.right - edge - width));
+    root.toggleAttribute("data-above", above);
+    // A transformed or contained ancestor is the box a fixed card is placed in, not the window: the card is moved by what it is off.
+    const shift = fixedOrigin();
+    root.style.setProperty("left", `${Math.round(left - shift.x)}px`);
+    root.style.setProperty("top", `${Math.round(top - shift.y)}px`);
+  }
+  /** The corner of the box a fixed card is placed in, measured once per open on a still card. */
+  let origin: { x: number; y: number } | undefined;
+  function fixedOrigin(): { x: number; y: number } {
+    if (origin) return origin;
+    const before = { left: root.style.left, top: root.style.top, transform: root.style.transform, animations: root.getAnimations() };
+    before.animations.forEach(animation => animation.pause());
+    root.style.setProperty("left", "0px");
+    root.style.setProperty("top", "0px");
+    root.style.setProperty("transform", "none");
+    const box = root.getBoundingClientRect();
+    origin = { x: box.left, y: box.top };
+    root.style.left = before.left;
+    root.style.top = before.top;
+    root.style.transform = before.transform;
+    before.animations.forEach(animation => animation.play());
+    return origin;
+  }
+  // Every frame while it shows: it follows its anchor through a resize, a scroll of any pane, and a change of the layout.
+  function follow(): void {
+    if (!anchor) return;
+    if (!shown(anchor)) { finish(false); return; }
+    place();
+    frame = requestAnimationFrame(follow);
+  }
+
+  function finish(answer: boolean | undefined): void {
+    if (!anchor) return;
+    const from = anchor;
+    anchor = undefined;
+    cancelAnimationFrame(frame);
+    if (openConfirm === handle) openConfirm = undefined;
+    document.removeEventListener("pointerdown", outside, true);
+    window.removeEventListener("keydown", keys, true);
+    if (hadExpanded === null) from.removeAttribute("aria-expanded");
+    else from.setAttribute("aria-expanded", hadExpanded);
+    const focused = root.contains(document.activeElement) || document.activeElement === document.body;
+    leave(root);
+    if (focused && from.isConnected && from.getClientRects().length > 0 && !from.closest("[inert]")) from.focus({ preventScroll: true });
+    if (answer === true) options.onYes?.();
+    else if (answer === false) options.onNo?.();
+  }
+
+  yes.addEventListener("click", () => finish(true));
+  no.addEventListener("click", () => finish(false));
+
+  return {
+    root, question, yes, no,
+    isOpen: () => anchor !== undefined,
+    close: () => finish(undefined),
+    open(target: HTMLElement): void {
+      if (anchor === target) return;
+      if (anchor) finish(undefined);
+      clips = [];
+      for (let node = target.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.overflowX !== "visible" || style.overflowY !== "visible") clips.push(node);
+      }
+      // A button that is not in sight asks nothing: a view that draws from its state may open it while it is hidden.
+      if (!shown(target)) return;
+      const other = openConfirm;
+      openConfirm = handle;
+      anchor = target;
+      origin = undefined;
+      hadExpanded = target.getAttribute("aria-expanded");
+      target.setAttribute("aria-expanded", "true");
+      // Inside a window the card lives in its overlay, which is neither covered nor made inert while the window shows; a page
+      // that is one panel (the floating panel) marks its root with `data-confirm-bounds`, which holds the card and bounds it.
+      const layer = target.closest(".log-overlay, [data-confirm-bounds]") ?? document.body;
+      bounds = target.closest(".log-window, [role=dialog], [data-confirm-bounds]");
+      leaving.get(root)?.();
+      layer.append(root);
+      drawIcons();
+      place();
+      enter(root);
+      no.focus({ preventScroll: true });
+      document.addEventListener("pointerdown", outside, true);
+      window.addEventListener("keydown", keys, true);
+      frame = requestAnimationFrame(follow);
+      // Last, so a place that draws from its state and reopens this one on the other's Cancel finds it open already.
+      if (other && other !== handle) other.cancel();
+    },
+  };
 }
 
-let outsideWatched = false;
-/** One listener for every question: a press outside a question that shows answers it with Cancel. */
-function watchOutside(): void {
-  if (outsideWatched) return;
-  outsideWatched = true;
-  document.addEventListener("pointerdown", event => {
-    const target = event.target as Node | null;
-    for (const ask of document.querySelectorAll<HTMLElement>(".confirm-inline")) {
-      if (target && ask.contains(target)) continue;
-      if (ask.getClientRects().length === 0 || ask.closest("[inert], [hidden]")) continue;
-      ask.querySelector<HTMLButtonElement>("[data-confirm-no]")?.click();
+/** Drops the click that follows a press on `node`: the press closed a card, and the click would open it again. */
+function swallowClick(node: HTMLElement): void {
+  const swallow = (event: MouseEvent): void => {
+    if (event.target instanceof Node && node.contains(event.target)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
     }
-  }, true);
+    stop();
+  };
+  const stop = (): void => {
+    window.clearTimeout(timer);
+    window.removeEventListener("click", swallow, true);
+  };
+  window.addEventListener("click", swallow, true);
+  const timer = window.setTimeout(stop, 800);
+}
+
+/** The end of a card that is fading out, so an open in the middle of it keeps the card. */
+const leaving = new WeakMap<HTMLElement, () => void>();
+
+/** A card comes from its anchor: a fade with a small scale and slide from the side of the button. */
+function enter(card: HTMLElement): void {
+  if (reducedMotion.matches || !card.animate) return;
+  const from = card.hasAttribute("data-above") ? "translateY(4px) scale(.97)" : "translateY(-4px) scale(.97)";
+  card.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: "none" }], inTiming);
+}
+
+/** A card leaves with a fade, then goes from the page. */
+function leave(card: HTMLElement): void {
+  if (reducedMotion.matches || !card.animate) { card.remove(); return; }
+  const animation = card.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
+  let done = false;
+  const end = (): void => {
+    if (done) return;
+    done = true;
+    leaving.delete(card);
+    animation.cancel();
+    card.remove();
+  };
+  // An open while it fades keeps the card: the fade stops and the card stays.
+  leaving.set(card, () => { done = true; leaving.delete(card); animation.cancel(); });
+  void animation.finished.then(end, end);
+  window.setTimeout(end, outTiming.duration + 60);
 }
 
 /**

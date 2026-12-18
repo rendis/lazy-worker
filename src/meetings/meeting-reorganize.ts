@@ -3,7 +3,7 @@ import type { Language, Message } from "../i18n/messages";
 import { collapse, fill, h, icon } from "../ui/dom";
 import { moreMenu } from "../ui/menus";
 import { fadeText, fadeThrough, setHidden } from "../ui/motion";
-import { actionButton, confirmInline, iconButton, notice, progressBar, textField } from "../ui/ui";
+import { actionButton, confirmCard, iconButton, notice, progressBar, textField } from "../ui/ui";
 import { modelName } from "../ui/model-picker";
 import { mountWindow } from "../ui/windows";
 import { meetingTitle } from "./meeting-live";
@@ -192,18 +192,11 @@ export function mountReorganize(host: Host) {
       fadeText(stateText, t(own ? "orgReorgBaseOurs" : "orgReorgBaseSaved"));
     };
     const restore = actionButton({ icon: "rotate-ccw", label: t("orgReorgRestore"), class: "org-restore" });
-    const ask = confirmInline({
-      question: t("orgReorgRestoreAsk"), detail: t("orgReorgRestoreDetail"), yes: t("orgReorgRestoreYes"), yesIcon: "rotate-ccw", tone: "primary", class: "org-ask",
-      onYes: () => { closeAsk(); setBase(ours()); flushSave(); criteria.focus({ preventScroll: true }); },
-      onNo: () => { closeAsk(); restore.focus({ preventScroll: true }); },
+    const ask = confirmCard({
+      question: t("orgReorgRestoreAsk"), detail: t("orgReorgRestoreDetail"), yes: t("orgReorgRestoreYes"), yesIcon: "rotate-ccw", tone: "primary",
+      onYes: () => { setBase(ours()); flushSave(); criteria.focus({ preventScroll: true }); },
     });
-    const asking = collapse(ask.root);
-    const closeAsk = () => { asking.set(false); setHidden(restore, false); };
-    restore.addEventListener("click", () => {
-      setHidden(restore, true);
-      asking.set(true);
-      ask.no.focus({ preventScroll: true });
-    });
+    restore.addEventListener("click", () => ask.open(restore));
     const syncRestore = () => { restore.disabled = readOnly || isOurs(base); };
     const setBase = (text: string) => {
       base = text;
@@ -233,7 +226,7 @@ export function mountReorganize(host: Host) {
     const syncFirst = () => { firstLine.textContent = base.split("\n").find(line => line.trim())?.trim() ?? ""; };
     syncFirst();
     const folded = collapse(firstLine);
-    const editor = collapse(criteria, h("div", { class: "org-field-foot" }, h("p", { class: "setting-note" }, t("orgReorgBaseNote")), restore), asking.root);
+    const editor = collapse(criteria, h("div", { class: "org-field-foot" }, h("p", { class: "setting-note" }, t("orgReorgBaseNote")), restore));
     editor.root.id = "org-reorg-base-editor";
     const edit = actionButton({ icon: editing ? "check" : "pencil", label: t(editing ? "orgReorgEditDone" : "orgReorgEdit"), class: "org-edit" });
     edit.setAttribute("aria-controls", editor.root.id);
@@ -246,7 +239,7 @@ export function mountReorganize(host: Host) {
       host.refreshIcons();
       folded.set(!open);
       editor.set(open);
-      if (!open) { closeAsk(); flushSave(); }
+      if (!open) { ask.close(); flushSave(); }
       if (focus) (open ? criteria : edit).focus({ preventScroll: true });
     };
     edit.addEventListener("click", () => showEditing(!editing, true));
@@ -343,15 +336,10 @@ export function mountReorganize(host: Host) {
     const left = offer.leftOut > 0 ? [h("p", { class: "setting-note org-left" }, offer.leftOut === 1 ? t("orgReorgLeftOutOne") : fill(t("orgReorgLeftOut"), { n: offer.leftOut }))] : [];
     const apply = actionButton({ icon: "check", tone: "primary", label: t("orgReorgApply") });
     const back = actionButton({ icon: "arrow-left", label: t("orgReorgBack") });
-    const ask = confirmInline({ question: t("orgReorgApplyAsk"), yes: t("orgReorgApply"), yesIcon: "check", tone: "primary", class: "org-ask", onYes: () => void applyIt(), onNo: () => { asking.set(false); setHidden(apply, false); apply.focus({ preventScroll: true }); } });
-    const asking = collapse(ask.root);
+    const ask = confirmCard({ question: t("orgReorgApplyAsk"), yes: t("orgReorgApply"), yesIcon: "check", tone: "primary", onYes: () => void applyIt() });
     // An organized library: nothing to approve.
     apply.disabled = changes === 0;
-    apply.addEventListener("click", () => {
-      setHidden(apply, true);
-      asking.set(true);
-      ask.no.focus({ preventScroll: true });
-    });
+    apply.addEventListener("click", () => ask.open(apply));
     back.addEventListener("click", () => go("ask"));
     const summary = changes === 0
       ? h("p", { class: "org-summary", role: "status", "data-unchanged": "" }, icon("circle-check"), h("span", {}, t("orgReorgNothing")))
@@ -362,7 +350,7 @@ export function mountReorganize(host: Host) {
         h("div", { class: "org-pane" }, h("h3", { class: "org-head" }, icon("history"), t("orgReorgCurrent")), current),
         h("div", { class: "org-pane" }, h("h3", { class: "org-head" }, icon("wand-sparkles"), t("orgReorgProposed")), proposed)),
       h("div", { class: "org-extras" }, ...types, ...merges, ...left),
-      h("div", { class: "org-bar" }, h("div", { class: "org-footer" }, back, apply), asking.root),
+      h("div", { class: "org-bar" }, h("div", { class: "org-footer" }, back, apply)),
     ];
   }
 

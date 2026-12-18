@@ -519,6 +519,9 @@ pub enum Request {
     OpenMyMeetingVoice { device: Option<String>, language: Option<String>, #[serde(default)] test: bool },
     /// Asks the system for the microphone, as the first use of Meetings does. Waits for the person's answer.
     AskMeetingMicrophone,
+    /// Makes the system ask for recording the audio of other programs now, from a session that hears nothing. Waits for
+    /// the person's answer. macOS reports nothing about this permission, so it answers nothing either.
+    AskMeetingSystemAudio,
     FinishMyMeetingVoice,
     CloseMyMeetingVoice,
     WatchMyMeetingVoice,

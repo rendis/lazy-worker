@@ -48,9 +48,7 @@ export function still(node: HTMLElement): boolean {
 
 /** Fades `node` out and then calls `done`. A timer also ends it, because a hidden window can pause animations. */
 function fadeOut(node: HTMLElement, done: () => void): void {
-  // A question (`confirmInline`) leaves as it came, a small slide with the fade.
-  const lift = node.classList.contains("confirm-inline") ? "translateY(-3px)" : "none";
-  const animation = node.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: lift }], { ...outTiming, fill: "forwards" });
+  const animation = node.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
   let finished = false;
   const end = (): void => {
     if (finished) return;

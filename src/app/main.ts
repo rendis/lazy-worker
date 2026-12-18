@@ -24,7 +24,6 @@ import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId 
 import { mountHome } from "../home/home";
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
-import { formatShortcut } from "../ui/shortcut";
 import { mountOnboarding } from "./onboarding";
 import { mountKeychainRequest } from "./keychain";
 import { mountMeetings } from "../meetings/meetings";
@@ -282,13 +281,24 @@ function setNoticeOpen(region: HTMLElement, open: boolean): void {
 mountKeychainRequest(translate);
 const onboarding = mountOnboarding({
   translate,
-  launcherShortcut: () => {
-    const shortcut = preferences.launcherShortcut;
-    return shortcut.enabled && shortcut.key ? formatShortcut(shortcut, translate("launcherSpaceKey")) : "";
+  permissions: {
+    host: {
+      translate: key => translate(key), remote: false, accessibility: () => accessibility, accessibilityOpening: () => accessibilityOpening,
+      // The permission rows already say what it is for, so macOS asks at once.
+      openAccessibility: () => { void openAccessibility("settings", true); }, openRoute: route => openRoute(route), notificationMode: () => preferences.notifications.mode,
+      fail: message => { feedback.settings = message; delete dismissedFeedback.settings; renderFeedback(); },
+      errorMessage: (error, fallback) => errorMessage(error, fallback),
+    },
+    read: refreshAccessibility,
   },
   detection: { supported: () => statusesKnown && statuses.meetings.supported, on: () => preferences.quickStart.meetings },
-  onClose: ({ detect }) => {
+  onClose: ({ detect, awake: keepAwake }) => {
     markVersionSeen();
+    // The switch of the Keep awake step: on now and at every launch.
+    if (keepAwake && canChangeTool("caffeinate", true)) {
+      setQuickStart("caffeinate", "caffeinate", true);
+      updateWorker("caffeinate", async () => setToolActive("caffeinate", true), { fallback: "workerUnavailable" });
+    }
     // The switch of the first screen decides: only On starts detection (it only asks; "When a meeting starts" is Ask).
     if (detect && canChangeTool("meetings", true)) {
       updateWorker("tools", async () => {

@@ -3,7 +3,7 @@ import type { ActivityAccessibility } from "../bridge/desktop-types";
 import type { Message } from "../i18n/messages";
 import { h, icon, labels } from "../ui/dom";
 import { setHidden } from "../ui/motion";
-import { askKnown } from "../ui/permission";
+import { rememberExplained, wasExplained } from "../ui/permission";
 import { actionButton, infoTip, permissionState, setPermissionState } from "../ui/ui";
 import { describe, groupOf, permissionIds, type PermissionAction, type PermissionGroup, type PermissionId, type Reads } from "./permission-state";
 
@@ -49,7 +49,11 @@ const actionWords: Record<PermissionAction, { glyph: string; words: Message }> =
  * A row says what it lets Lazy Worker do, what it is now (only when macOS lets the app read that without asking), and
  * its one action. Drawing a row never asks macOS anything: a prompt comes only from the button of a row, after its window.
  */
-export function mountPermissions(host: PermissionsHost, column: HTMLElement, presentation: HTMLElement) {
+export function mountPermissions(
+  host: PermissionsHost, column: HTMLElement, presentation?: HTMLElement,
+  /** `only` lists just those permissions (the first run asks for the ones a person is likely to need now), and `headings: false` draws them as one list with no group titles. */
+  options: { only?: readonly PermissionId[]; headings?: boolean } = {},
+) {
   const { bind, retranslate } = labels(host.translate);
   let reads: Reads = { shows: desktop.showsPermissions };
   let busy: PermissionId | undefined;
@@ -61,12 +65,12 @@ export function mountPermissions(host: PermissionsHost, column: HTMLElement, pre
   function build(id: PermissionId): Built {
     const state = permissionState({ attributes: { "data-permission-state": id } });
     const buttons: Built["buttons"] = {};
-    const wanted: PermissionAction[] = id === "microphone" || id === "screenRecording" || id === "accessibility" || id === "notifications" ? ["allow", "settings"]
+    const wanted: PermissionAction[] = id === "microphone" || id === "systemAudio" || id === "screenRecording" || id === "accessibility" || id === "notifications" ? ["allow", "settings"]
       : id === "remoteAccess" || id === "screenSharing" ? ["setup"] : ["settings"];
     for (const action of wanted) {
       const { glyph, words } = actionWords[action];
       const button = actionButton({ icon: glyph, label: bind(h("span"), words), class: "permission-row-action", attributes: { "data-permission-action": `${id}:${action}`, hidden: true } });
-      button.addEventListener("click", () => void run(id, action, button));
+      button.addEventListener("click", () => void run(id, action));
       buttons[action] = button;
     }
     const title = h("p", { class: "settings-title" }, icon(glyphs[id]), bind(h("span"), titles[id]),
@@ -78,17 +82,19 @@ export function mountPermissions(host: PermissionsHost, column: HTMLElement, pre
   }
 
   for (const group of ["meetings", "activity", "devices", "general"] as const) {
-    const ids = permissionIds.filter(id => groupOf[id] === group && (!host.remote || id === "accessibility"));
+    const ids = permissionIds.filter(id => groupOf[id] === group && (!host.remote || id === "accessibility") && (!options.only || options.only.includes(id)));
     if (!ids.length) continue;
-    const heading = bind(h("h2", { "data-permission-group": group, hidden: true }), groupTitles[group]);
-    headings.set(group, heading);
-    column.append(heading);
+    if (options.headings !== false) {
+      const heading = bind(h("h2", { "data-permission-group": group, hidden: true }), groupTitles[group]);
+      headings.set(group, heading);
+      column.append(heading);
+    }
     for (const id of ids) {
       const row = build(id);
       rows.push(row);
       column.append(row.root);
       // The switch that hides Lazy Worker while sharing belongs to Accessibility, so it follows that row.
-      if (id === "accessibility") column.append(presentation);
+      if (id === "accessibility" && presentation) column.append(presentation);
     }
   }
 
@@ -117,7 +123,7 @@ export function mountPermissions(host: PermissionsHost, column: HTMLElement, pre
   /** Reads what macOS lets an app read without asking. It never opens a prompt. */
   async function refresh(): Promise<void> {
     if (!desktop.showsPermissions) return;
-    const next: Reads = { shows: true };
+    const next: Reads = { shows: true, systemAudioAsked: wasExplained("systemAudio") };
     if (!host.remote) {
       const [meetings, mirror, notifications, devices, screen] = await Promise.allSettled([
         desktop.getMeetingsState(), desktop.getAppMirrorStatus(), desktop.getNotificationPermission(), desktop.getDevices(), desktop.getScreenSharing(),
@@ -135,12 +141,12 @@ export function mountPermissions(host: PermissionsHost, column: HTMLElement, pre
     render();
   }
 
-  async function run(id: PermissionId, action: PermissionAction, from: HTMLElement): Promise<void> {
+  async function run(id: PermissionId, action: PermissionAction): Promise<void> {
     if (busy) return;
     busy = id;
     render();
     try {
-      await act(id, action, from);
+      await act(id, action);
     } catch (error) {
       host.fail(host.errorMessage(error, "permissionFailed"));
     } finally {
@@ -149,18 +155,24 @@ export function mountPermissions(host: PermissionsHost, column: HTMLElement, pre
     }
   }
 
-  /** What one button does. Each ask is explained first, and closing the explanation asks nothing. */
-  async function act(id: PermissionId, action: PermissionAction, from: HTMLElement): Promise<void> {
+  /**
+   * What one button does. The row already says what the permission is for, so Allow lets macOS ask at once: a window
+   * that repeated the row would only stand between the press and the answer. Places without such a row (the strip of
+   * Meetings, a tool that needs it) still explain first with `askKnown`.
+   */
+  async function act(id: PermissionId, action: PermissionAction): Promise<void> {
     if (action === "setup") return host.openRoute("devices:access");
     switch (id) {
       case "microphone":
         if (action === "settings") return desktop.openMeetingPrivacySettings("microphone");
-        if (await askKnown("microphone", host.translate, from)) await desktop.askMeetingMicrophone();
+        await desktop.askMeetingMicrophone();
         return;
       case "systemAudio":
-        return desktop.openMeetingAudioSettings();
+        if (action === "settings") return desktop.openMeetingAudioSettings();
+        // Remembered before the ask: the row then says it was asked, and a recording does not explain it again.
+        rememberExplained("systemAudio");
+        return desktop.askMeetingSystemAudio();
       case "screenRecording":
-        if (!(await askKnown("screenRecording", host.translate, from))) return;
         // The mirror helper asks for the screen the same way the recording does; where it cannot, the pane is the way.
         if (reads.mirror?.supported) await desktop.requestAppMirrorAccess("screenRecording");
         else await desktop.openMeetingPrivacySettings("screenRecording");
@@ -173,8 +185,7 @@ export function mountPermissions(host: PermissionsHost, column: HTMLElement, pre
         return desktop.openFullDiskAccess();
       case "notifications":
         if (action === "settings") return desktop.openNotificationSettings();
-        if (await askKnown("notifications", host.translate, from)) await desktop.requestNotificationPermission();
-        return;
+        return desktop.requestNotificationPermission();
       case "remoteAccess":
       case "screenSharing":
         return;

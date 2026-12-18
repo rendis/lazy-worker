@@ -211,8 +211,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const choices = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
     ownerRow,
-    levelRow,
-    pairSensitive.root);
+    levelRow);
 
   const codeText = h("output", { class: "pair-code" });
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
@@ -221,14 +220,17 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const timeText = h("span", { class: "pair-time" });
   const attemptsText = h("dd");
   const fact = (label: Message, ...value: Child[]) => [bind(h("dt"), label), ...value];
-  const openStage = h("div", { class: "pair-step" },
-    h("div", { class: "pair-code-box" },
-      bind(h("p", { class: "setting-note" }), "pairCodeLabel"), codeText, codeHidden,
-      bind(h("p", { class: "setting-note" }), "pairCodeCopyHint")),
-    h("dl", { class: "pair-facts" },
-      ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
-      ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText)),
-    choices);
+  // Two columns, so the whole step shows at once with no scrolling: the code and its facts on one side, what the new
+  // device may do (whose it is, its access and the sensitive permissions) on the other.
+  const openStage = h("div", { class: "pair-step pair-open" },
+    h("div", { class: "pair-code-side" },
+      h("div", { class: "pair-code-box" },
+        bind(h("p", { class: "setting-note" }), "pairCodeLabel"), codeText, codeHidden,
+        bind(h("p", { class: "setting-note" }), "pairCodeCopyHint")),
+      h("dl", { class: "pair-facts" },
+        ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
+        ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText))),
+    h("div", { class: "pair-choices-side" }, choices, pairSensitive.root));
   // The window has one way out: its close button, which also ends a pairing that waits, so no code waits unseen.
 
   const doneButton = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });

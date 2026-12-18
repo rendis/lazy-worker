@@ -29,18 +29,9 @@ pub fn accessibility_status() -> &'static str {
 }
 
 pub fn request_accessibility() -> Result<(), &'static str> {
-    let status = crate::spawn::command("/usr/bin/open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    if status.is_ok_and(|status| status.success()) {
-        Ok(())
-    } else {
-        Err("accessibilityRequestFailed")
-    }
+    crate::platform::settings()
+        .open(crate::platform::Pane::Accessibility)
+        .map_err(|_| "accessibilityRequestFailed")
 }
 
 /// The helper holds the sleep assertion for as long as it runs.

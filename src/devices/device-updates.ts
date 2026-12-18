@@ -3,7 +3,7 @@ import { isLinkError } from "../bridge/remote";
 import { messages, type Message } from "../i18n/messages";
 import { collapse, fill, h, setAttribute, setText } from "../ui/dom";
 import { enterNode, fadeText, moveTiming, setHidden, still, swap } from "../ui/motion";
-import { actionButton, confirmInline, notice, statusLabel } from "../ui/ui";
+import { actionButton, confirmCard, notice, statusLabel } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
 import { compareVersions } from "./versions";
 
@@ -47,26 +47,28 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
   const askButton = actionButton({ tone: "secondary", icon: "refresh-cw", label: askWords, attributes: { id: "update-all" } });
   askButton.addEventListener("click", () => {
     ctx.confirming = "update-all";
+    confirm.open(askButton);
     ctx.render();
-    confirm.no.focus();
   });
   const ask = notice({ text: askText, icon: "refresh-cw", action: askButton, class: "device-updates-ask" });
   const question = h("span");
   const questionDetail = h("span");
   const yesWords = h("span");
-  const confirm = confirmInline({
-    question, detail: questionDetail, yes: yesWords, yesIcon: "refresh-cw", tone: "primary", hidden: true,
+  const confirm = confirmCard({
+    question, detail: questionDetail, yes: yesWords, yesIcon: "refresh-cw", tone: "primary",
     onYes: () => {
       ctx.confirming = undefined;
       start();
     },
     onNo: () => {
+      // Another question that opened took `confirming` already.
+      if (ctx.confirming !== "update-all") return;
       ctx.confirming = undefined;
       ctx.render();
     },
   });
   const list = h("div", { class: "device-updates-list", role: "list" });
-  const content = h("div", { class: "device-updates" }, ask, confirm.root, list);
+  const content = h("div", { class: "device-updates" }, ask, list);
   const frame = h("div", { class: "device-updates-frame" }, content);
   const box = collapse(frame);
   groupHost.before(box.root);
@@ -245,10 +247,8 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
     setText(question, t("updateAllConfirm"));
     setText(questionDetail, t("updateAllDetail"));
     setText(yesWords, t("updateAll"));
-    // The question and the offer trade places as one: the one that goes fades out, and then the other fades in.
-    if (confirming) swap([confirm.root], [ask]);
-    else if (listing || behindNow.length === 0) swap([], [ask, confirm.root]);
-    else swap([ask], [confirm.root]);
+    if (!confirming) confirm.close();
+    setHidden(ask, listing || behindNow.length === 0);
 
     // The rows keep their place and change in place, so each state crossfades.
     const shown = devices.filter(device => runs.has(device.id));

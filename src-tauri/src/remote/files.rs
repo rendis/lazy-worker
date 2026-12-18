@@ -863,12 +863,7 @@ pub fn check_folders(
 
 /// Opens Privacy & Security at Full Disk Access. It changes nothing: the person turns the switch.
 pub fn open_full_disk_access() -> Result<(), &'static str> {
-    let opened = crate::spawn::command("/usr/bin/open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-        .stdin(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if opened { Ok(()) } else { Err("privacySettingsFailed") }
+    crate::platform::settings().open(crate::platform::Pane::FullDiskAccess)
 }
 
 /// How long one location gets to answer. A privacy question that the person has not answered yet

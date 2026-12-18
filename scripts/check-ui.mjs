@@ -1,5 +1,5 @@
 // Refuses a piece of the interface built by hand outside the component library (src/ui/ui.ts).
-// A view composes `actionButton`, `recordButton`, `iconButton`, `textLink`, `infoTip`, `confirmInline`, `statusLabel`,
+// A view composes `actionButton`, `recordButton`, `iconButton`, `textLink`, `infoTip`, `confirmCard`, `statusLabel`,
 // `powerButton`, `quickStartSwitch`, `copyButton`, `chip`, `countBadge`, `notice`, `emptyState`, `textField`, `selectField`,
 // `switchControl`, `segments` and `settingRow`; it never writes their classes on an element of its own. A piece that is
 // missing is added to src/ui/ui.ts first.
@@ -25,7 +25,7 @@ const el = tag => String.raw`\bh\(\s*${tag}\s*,\s*\{[^}]*?class:\s*[\x60"][^\x60
 const OWNED = new Set([
   "log-overlay", "log-window", "access-action", "record-button", "icon-button", "switch", "catalog-switch", "segments", "segment-icons",
   "radio-segments", "segment-indicator", "setting-row", "option-name", "option-text", "option-info", "notice-wash", "power", "catalog-power",
-  "route-power", "status", "tool-pills", "tool-pill", "field", "text-link", "confirm-inline", "copy-button", "chip", "count-badge", "progress-bar", "empty-state",
+  "route-power", "status", "tool-pills", "tool-pill", "field", "text-link", "confirm-card", "copy-button", "chip", "count-badge", "progress-bar", "empty-state",
   "tip", "help-button", "help-panel", "help-clip", "disclosure-row", "disclosure-link", "permission-warning", "selected-action", "selected-action-surface",
   "choice-card",
 ]);
@@ -42,7 +42,7 @@ const PIECES = [
   [new RegExp(el('"span"') + cls("status")), "statusLabel"],
   [new RegExp(el('"span"') + cls("count-badge")), "countBadge"],
   [new RegExp(el('"span"') + cls("progress-bar")), "progressBar"],
-  [new RegExp(el('"div"') + cls("confirm-inline")), "confirmInline"],
+  [new RegExp(el('"div"') + cls("confirm-card")), "confirmCard"],
   [/class:\s*[`"][^`"]*\bnotice-wash\b/, "notice"],
   [/class:\s*[`"](empty-state|meetings-empty)\b/, "emptyState"],
   [new RegExp(el('"span"') + cls("switch")), "switchControl"],
@@ -65,7 +65,7 @@ const PIECES = [
 const RETIRED = [
   "add-device-button", "onboarding-button", "open-button", "text-button", "accessibility-button", "round-button", "round-action",
   "provider-chip", "device-confirm", "device-pill", "device-pills", "menu-ask-buttons", "menu-yes", "menu-no", "lib-count",
-  "install-button-legacy", "copy-confirm", "play-idle", "play-busy",
+  "install-button-legacy", "copy-confirm", "play-idle", "play-busy", "confirm-inline", "confirmInline", "menu-ask", "meetings-row-ask",
 ];
 const retired = new RegExp(String.raw`(?<![\w-])(${RETIRED.join("|")})(?![\w-])`);
 
@@ -93,7 +93,7 @@ for (const name of sources().sort()) {
     }
   }
   for (const match of text.matchAll(new RegExp(retired.source, "g"))) {
-    problems.push(`src/${name}:${lineOf(text, match.index)}: "${match[1]}" is retired. Use actionButton, textLink, confirmInline, chip or countBadge`);
+    problems.push(`src/${name}:${lineOf(text, match.index)}: "${match[1]}" is retired. Use actionButton, textLink, confirmCard, chip or countBadge`);
   }
 }
 

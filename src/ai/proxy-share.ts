@@ -331,13 +331,13 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   function renderDevices(): void {
     const t = ctx.host.translate;
     const devices = s.pairedDevices.filter(device => device.refusal == null);
-    sync(ctx, "sharing-devices", [devices.map(({ id, kind, name }) => [id, kind, name]), s.devicesLoaded, t("tabShare")], () => {
+    sync(ctx, "sharing-devices", [devices.map(({ id, kind, name }) => [id, kind, name]), s.devicesLoaded, t("aiTabShare")], () => {
       deviceRows.replaceChildren(...devices.map(device => {
         const label = tip({ class: "name-tip", text: device.name }, h("strong", {}, device.name));
         const row = settingRow({
           as: "button", icon: device.kind === "desktop" ? "monitor" : "laptop", label,
           note: h("span", { class: "setting-note" }),
-          control: h("span", { class: "device-permissions" }, icon("share-2"), t("tabShare"), icon("chevron-right")),
+          control: h("span", { class: "device-permissions" }, icon("share-2"), t("aiTabShare"), icon("chevron-right")),
         }) as HTMLButtonElement;
         row.addEventListener("click", () => ctx.host.openDeviceShare(device.id));
         return row;

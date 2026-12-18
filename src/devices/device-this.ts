@@ -47,29 +47,29 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     // Each way to change remote access says in its tip what it does.
     const enableTip = tip({}, enable);
     const sharing = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
-    // Remote access turns off with one clear button, which asks first in the row.
+    // Remote access turns off with one clear button, which asks first at the button.
     const disableLabel = bind(h("span"), "remoteAccessDisable");
     const disable = actionButton({ icon: "power", label: disableLabel });
     const passwords = { root: tip({}, disable), button: disable };
+    // A Cancel clears only its own question: opening another question cancels this one after that one took `confirming`.
     const passwordAsk = confirmAsk(bind(h("span"), "remoteAccessDisableConfirm"), t("remoteAccessDisableAccept"), () => { void ctx.disableAccess(); }, () => {
+      if (ctx.confirming !== "passwords") return;
       ctx.confirming = undefined;
       ctx.render();
-      passwords.button.focus();
     }, { icon: "power", detail: bind(h("span"), "remoteAccessDisableDetail") });
-    const passwordConfirm = passwordAsk.root;
     const accessText = h("div", { class: "access-text" }, accessLabel, accessNote, cutNote);
     const access = {
       root: settingRowOf({
         icon: "shield-check", label: accessText, plain: true, class: "device-access",
-        control: h("div", { class: "device-end" }, enableTip, sharing.root, passwords.root, passwordConfirm),
+        control: h("div", { class: "device-end" }, enableTip, sharing.root, passwords.root),
       }),
     };
     enable.addEventListener("click", () => { void ctx.enableAccess(enable); });
     sharing.button.addEventListener("click", () => { void ctx.openSharing(); });
     passwords.button.addEventListener("click", () => {
       ctx.confirming = "passwords";
+      passwordAsk.open(passwords.button);
       ctx.render();
-      passwordAsk.no.focus();
     });
     const screenInfo = infoTip();
     const screenLabel = h("span", { class: "setting-label" }, t("screenSharing"), " ", screenInfo);
@@ -157,18 +157,16 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     const cutLabel = h("span", { class: "setting-label" }, t("cutAll"));
     const cutButton = settingRowOf({ icon: "hand", label: cutLabel, as: "button", class: "device-cut" }) as HTMLButtonElement;
     const cutTip = tip({ class: "device-cut-tip" }, cutButton);
-    const cutCancelAction = () => {
+    const cutAsk = confirmAsk(t("cutConfirm"), t("cutAll"), () => { void cutAll(); }, () => {
+      if (ctx.confirming !== "cut") return;
       ctx.confirming = undefined;
       ctx.render();
-      cutButton.focus();
-    };
-    const cutButtons = confirmAsk(t("cutConfirm"), t("cutAll"), () => { void cutAll(); }, cutCancelAction, { icon: "hand", shown: true });
-    const cutAsk = { root: h("div", { class: "device-cut-confirm", hidden: true }, cutButtons.root) };
-    const cut = h("div", { class: "device-cut-box" }, cutTip, cutAsk.root);
+    }, { icon: "hand" });
+    const cut = h("div", { class: "device-cut-box" }, cutTip);
     cutButton.addEventListener("click", () => {
       ctx.confirming = "cut";
+      cutAsk.open(cutButton);
       ctx.render();
-      cutButtons.no.focus();
     });
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
@@ -246,8 +244,8 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         setHidden(sharing.root, !(off || noUser || afterCut));
         const canAllow = !isolated && remote.remoteLogin === "on";
         if (ctx.confirming === "passwords" && !canAllow) ctx.confirming = undefined;
-        only([passwords.root, passwordConfirm],
-          canAllow && ctx.confirming === "passwords" ? [passwordConfirm] : canAllow ? [passwords.root] : []);
+        setHidden(passwords.root, !canAllow);
+        if (ctx.confirming !== "passwords") passwordAsk.close();
         const screen = ctx.localScreen;
         const screenOff = screen !== undefined && !screen.on;
         const screenNoUser = screen?.on === true && screen.userAllowed === false;
@@ -329,7 +327,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         if (cutButton.disabled !== nobody) cutButton.disabled = nobody;
         if (nobody) setTip(cutTip, t("noControllers"));
         else cutTip.removeAttribute("data-tip");
-        only([cutTip, cutAsk.root], asking ? [cutAsk.root] : [cutTip]);
+        if (!asking) cutAsk.close();
       },
     };
   }

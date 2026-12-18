@@ -20,7 +20,7 @@ import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight } from "../ui/motion";
 import { tabset } from "../ui/tabs";
-import { actionButton, confirmInline, setOpening, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
+import { actionButton, confirmCard, setOpening, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -555,29 +555,25 @@ export function mountMeetings(host: Host) {
   // Whether the text is corrected while the meeting runs. Off is the default: one pass at the end. Turning it on explains what it
   // costs first, in place, and only the answer changes the setting.
   const liveFormat = subRow("meetingsLiveFormat", "meetingsLiveFormatNote");
-  const liveFormatAsk = confirmInline({
+  const liveFormatAsk = confirmCard({
     question: bind(h("span"), "meetingsLiveFormatAsk"), detail: bind(h("span"), "meetingsLiveFormatDetail"), yes: bind(h("span"), "meetingsLiveFormatTurnOn"), tone: "primary", yesIcon: "type",
-    onYes: () => {
-      liveFormatBox.set(false);
-      change(current => ({ ...current, liveFormat: true }));
-    },
-    onNo: () => liveFormatBox.set(false),
+    onYes: () => change(current => ({ ...current, liveFormat: true })),
   });
-  const liveFormatBox = collapse(liveFormatAsk.root);
-  liveFormat.root.append(toggle(liveFormat.label, () => settings.liveFormat, on => {
+  const liveFormatSwitch = toggle(liveFormat.label, () => settings.liveFormat, on => {
     if (!on) {
-      liveFormatBox.set(false);
+      liveFormatAsk.close();
       change(current => ({ ...current, liveFormat: false }));
       return;
     }
     // The switch stays off until the person answers.
-    liveFormatBox.set(true);
+    liveFormatAsk.open(liveFormatSwitch);
     for (const apply of renders) apply();
-  }));
+  });
+  liveFormat.root.append(liveFormatSwitch);
   const liveFormatNote = () => setText(liveFormat.note!, t(settings.liveFormat ? "meetingsLiveFormatNoteOn" : "meetingsLiveFormatNote"));
   track(liveFormatNote, false);
   renders.push(() => {
-    if (settings.liveFormat) liveFormatBox.set(false);
+    if (settings.liveFormat) liveFormatAsk.close();
     liveFormatNote();
   });
 
@@ -987,7 +983,7 @@ export function mountMeetings(host: Host) {
         part("meetingsGroupFloating", demoRow)) },
       { id: "summaries", title: "meetingsTabSummaries", panel: pane(
         part("meetingsSectionEngines", cloud.root, engines),
-        part("meetingsSectionJobs", formatTask.root, liveFormat.root, liveFormatBox.root, summaryTask.root, autoOrganize.root),
+        part("meetingsSectionJobs", formatTask.root, liveFormat.root, summaryTask.root, autoOrganize.root),
         part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
         part("meetingsSectionModels", limit.root, fallback.root),
         part("meetingsAdvancedConnection", connection)) },
@@ -1099,6 +1095,18 @@ export function mountMeetings(host: Host) {
   const { button: gear, root: gearTip } = gearIcon;
   // The one control of the header that a document keeps (`layout.css`).
   gearTip.classList.add("meetings-gear-tip");
+  /** Explains the microphone and asks for it, or opens System Settings when macOS no longer asks. */
+  function allowMicrophone(from: HTMLElement): void {
+    void (async () => {
+      try {
+        if (state?.microphone === "denied") await desktop.openMeetingPrivacySettings("microphone");
+        else if (await askKnown("microphone", t, from)) await desktop.askMeetingMicrophone();
+        await api.refresh();
+      } catch (error) {
+        host.fail(error);
+      }
+    })();
+  }
   // The status of Meetings sits before Grabar: what it prepares, or what waits, and the one place of the downloads.
   const status = mountStatus({
     translate: t, settings: () => settings, state: () => state, engineProblem,
@@ -1109,15 +1117,8 @@ export function mountMeetings(host: Host) {
     },
     // The status says what waits, so it opens on it: the summaries when they are what is missing.
     open: from => jobs.open(from, engineProblem() || !summariesChosen(settings, state?.models) ? "summary" : undefined),
-    allowMicrophone: from => void (async () => {
-      try {
-        if (state?.microphone === "denied") await desktop.openMeetingPrivacySettings("microphone");
-        else if (await askKnown("microphone", t, from)) await desktop.askMeetingMicrophone();
-        await api.refresh();
-      } catch (error) {
-        host.fail(error);
-      }
-    })(),
+    // Anything missing shows in the strip of the library, which says it in full: the header keeps its status for when nothing is.
+    stripShown: () => banner.wanted(),
   });
   renders.push(status.render);
   // The same readiness, said in plain words at the top of the library: what downloads, that recording works, and the one choice that waits.
@@ -1125,6 +1126,8 @@ export function mountMeetings(host: Host) {
     translate: t, language: host.language, settings: () => settings, state: () => state, engineProblem,
     shown: () => enabled && supported === true && !host.remote,
     chooseSummaries: from => jobs.pick("summary", from),
+    allowMicrophone,
+    openJobs: from => jobs.open(from),
     refresh: () => api.refresh(),
     fail: error => host.fail(error),
   });
@@ -1198,7 +1201,8 @@ export function mountMeetings(host: Host) {
     backIcon.setLabel(t(recording ? "meetingsLiveBack" : "meetingsSettingsBack"));
     // A device that cannot run Meetings has nothing to prepare, set or record: only the reason shows.
     const usable = supported !== false;
-    const showRecord = usable && !host.remote && (settingsOpen || (libraryTools && !!(state?.vault.locked || state?.recording)));
+    // The library has its own Record button. This one stands in only where that page does not: the unlock screen of a vault that exists (a vault not made yet reads as locked too, but its library shows).
+    const showRecord = usable && !host.remote && (settingsOpen || (libraryTools && !!((state?.vault.exists && state.vault.locked) || state?.recording)));
     const button = showRecord ? (state?.recording ? "stop" : "record") : "none";
     const next = [libraryTools, canGoBack, button, usable].join(" ");
     if (next === headerLayout) return;

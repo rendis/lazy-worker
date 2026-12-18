@@ -5,8 +5,8 @@ import { age, formatCountdown, type AgeUnit } from "../ui/time";
 import { mountWindow } from "../ui/windows";
 import { fill, h } from "../ui/dom";
 import { moreMenu } from "../ui/menus";
-import { actionButton, confirmInline, iconButton, textLink, tip } from "../ui/ui";
-import { only, setHidden, swap } from "../ui/motion";
+import { actionButton, confirmCard, iconButton, textLink, tip } from "../ui/ui";
+import { setHidden } from "../ui/motion";
 import { splitLinks } from "./links";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
@@ -119,8 +119,6 @@ export function mountMailbox({ translate, language, refreshIcons, onChange, open
   const send = document.getElementById("mailbox-send") as HTMLButtonElement;
   const secretToggle = document.getElementById("mailbox-secret") as HTMLButtonElement;
   const error = document.getElementById("mailbox-error")!;
-  const idle = document.getElementById("mailbox-footer-idle")!;
-  const confirm = document.getElementById("mailbox-footer-confirm")!;
   const folderText = document.getElementById("mailbox-folder-text")!;
   // Files and a folder are one button with two choices, so the composer holds the secret switch and Send beside it.
   const attach = moreMenu({
@@ -133,19 +131,16 @@ export function mountMailbox({ translate, language, refreshIcons, onChange, open
   document.getElementById("mailbox-attach")!.replaceWith(attach.root);
   const changeFolder = actionButton({ icon: "folder-open", label: h("span", { "data-text": "mailboxChangeFolder" }, messages.en.mailboxChangeFolder) });
   document.getElementById("mailbox-change-folder")!.replaceWith(changeFolder);
-  const clear = actionButton({ icon: "list-x", label: h("span", { "data-text": "mailboxClear" }, messages.en.mailboxClear), onClick: () => showConfirm(true) });
+  const clear = actionButton({ icon: "list-x", label: h("span", { "data-text": "mailboxClear" }, messages.en.mailboxClear), onClick: () => ask.open(clear) });
   document.getElementById("mailbox-clear")!.replaceWith(clear);
-  const ask = confirmInline({
+  const ask = confirmCard({
     question: h("span", { "data-text": "mailboxClearConfirm" }, messages.en.mailboxClearConfirm),
     detail: h("span", { "data-text": "mailboxClearDetail" }, messages.en.mailboxClearDetail),
     yes: h("span", { "data-text": "mailboxClearYes" }, messages.en.mailboxClearYes), yesIcon: "list-x",
-    onNo: () => showConfirm(false),
     onYes: () => {
-      showConfirm(false);
       if (party) run(desktop.mailboxClear(party));
     },
   });
-  confirm.append(ask.root);
   const rows = new Map<string, Row>();
   let party: MailboxParty | undefined;
   let name = "";
@@ -424,11 +419,6 @@ export function mountMailbox({ translate, language, refreshIcons, onChange, open
     schedule();
   }
 
-  function showConfirm(open: boolean): void {
-    only([idle, confirm], open ? [confirm] : [idle]);
-    (open ? ask.no : clear).focus();
-  }
-
   // A note from a device that controls this one may be a request. This leads to what that device may do here, the one
   // place where the person at this device changes it. The note itself grants nothing.
   const manageWords = h("span");
@@ -459,7 +449,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange, open
       return;
     }
     if (dialog.isOpen()) return;
-    swap([idle], [confirm, error]);
+    setHidden(error, true);
     dialog.open(trigger, input);
   }
 

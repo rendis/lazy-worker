@@ -5,7 +5,7 @@ import type { LivePicture, LiveProposal, LiveVoices, Turn } from "./meeting-live
 import { clock } from "./meeting-live";
 import type { Message } from "../i18n/messages";
 import { durations, setHidden } from "../ui/motion";
-import { actionButton, confirmInline, iconButton, textField, textLink } from "../ui/ui";
+import { actionButton, confirmCard, iconButton, textField, textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 
 /**
@@ -70,13 +70,9 @@ export function voicePicker(host: Host, meeting: string, id: string, label: stri
   let saved: MeetingVoice[] = [];
   let busy = false;
   const voiceDetail = h("span");
-  const question = confirmInline({
+  const question = confirmCard({
     question: "", detail: voiceDetail, yes: t("voiceJoin"), yesIcon: "users",
-    onNo: () => {
-      const from = pending?.from;
-      clear();
-      from?.focus();
-    },
+    onNo: () => clear(),
     onYes: () => {
       const state = read();
       if (!pending || !state || (pending.target !== "you" &&
@@ -88,15 +84,11 @@ export function voicePicker(host: Host, meeting: string, id: string, label: stri
       apply(pending.choice);
     },
   });
-  const ask = collapse(question.root);
-  ask.root.addEventListener("transitionend", () => {
-    if (pending && question.no === document.activeElement) question.no.scrollIntoView({ block: "nearest" });
-  });
-  const root = h("div", { class: "voice-picker" }, h("label", { class: "voice-search" }, icon("search"), input), notice.root, ask.root, results);
+  const root = h("div", { class: "voice-picker" }, h("label", { class: "voice-search" }, icon("search"), input), notice.root, results);
 
   function clear(): void {
     pending = undefined;
-    ask.set(false);
+    question.close();
     notice.set(false);
   }
 
@@ -122,8 +114,7 @@ export function voicePicker(host: Host, meeting: string, id: string, label: stri
       pending = { from, target, choice };
       setText(question.question, fill(t(self ? "voiceSelfAsk" : "voiceJoinAsk"), { from: label, to: choice.name }));
       setText(voiceDetail, fill(t(self ? "voiceSelfDetail" : "voiceJoinDetail"), { from: label, to: choice.name }));
-      ask.set(true);
-      question.no.focus();
+      question.open(from);
     } else if (matches.length) {
       notice.set(true);
     } else {
@@ -229,6 +220,8 @@ export function mountVoicePopover(host: Host, frame: HTMLElement) {
   }
   const outside = (event: PointerEvent) => {
     const target = event.target as Node;
+    // The question of a name floats at its choice, outside the panel: answering it is no press outside.
+    if (target instanceof Element && target.closest(".confirm-card")) return;
     if (!panel.contains(target) && !current?.contains(target)) close();
   };
   panel.addEventListener("keydown", event => {

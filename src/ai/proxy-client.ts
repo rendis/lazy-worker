@@ -7,7 +7,7 @@ import { moreMenu } from "../ui/menus";
 import { errorKey, ModelPicker, modelName } from "../ui/model-picker";
 import { only, setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
-import { actionButton, confirmInline, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, textField, textLink, tip } from "../ui/ui";
+import { actionButton, confirmCard, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, textField, textLink, tip } from "../ui/ui";
 import { card, enter, glide, leave, places } from "../ui/cards";
 import { disclosure, h, icon, setCollapse } from "../ui/dom";
 import type { ProxyContext } from "./proxy-context";
@@ -57,10 +57,9 @@ export function quickSwitch(ctx: ProxyContext, app: ProxyApp): { root: HTMLEleme
 
 /**
  * The wrapper carries the tooltip, because a disabled button receives no pointer events. A desktop app that runs without
- * its connection (or whose port was taken after a restart) gets Close and reopen, which asks first in the same place:
- * `question` puts the question beside it.
+ * its connection (or whose port was taken after a restart) gets Close and reopen, which asks first at its button.
  */
-export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
+export function openButton(ctx: ProxyContext, app: ProxyApp) {
   const s = ctx.state;
   const button = actionButton({
     icon: "play", label: h("span", {}, ctx.host.translate("open")), attributes: { "data-action": "open", "data-app": app.id },
@@ -68,26 +67,33 @@ export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
   const label = button.querySelector("span");
   const openTip = tip({}, button);
   const asking = h("span");
-  const ask = confirmInline({
-    question: asking, yes: ctx.host.translate("reopenConfirm"), yesIcon: "rotate-ccw", class: "proxy-reopen-confirm", hidden: true,
+  let latest = app;
+  const ask = confirmCard({
+    question: asking, yes: ctx.host.translate("reopenConfirm"), yesIcon: "rotate-ccw",
     yesAttributes: { "data-action": "confirm-reopen", "data-app": app.id }, noAttributes: { "data-action": "cancel-reopen", "data-app": app.id },
+    onYes: () => reopenApp(ctx, latest),
+    onNo: () => {
+      s.reopening = undefined;
+      ctx.calls.render();
+    },
   });
-  if (!question) asking.remove();
-  const confirm = ask.root;
-  const root = h("span", { class: "proxy-open-slot" }, openTip, confirm);
+  // The press on Close and reopen asks at this button; the view then marks the app as asking (`s.reopening`).
+  button.addEventListener("click", () => {
+    if (button.dataset.action === "reopen" && !s.locked) ask.open(button);
+  });
+  const root = h("span", { class: "proxy-open-slot" }, openTip);
   return {
     root,
     button,
     update(current: ProxyApp): void {
+      latest = current;
       const blockedBy = blocked(ctx, current);
       // A desktop app that runs without its connection, or lost its port in a restart, takes it only by Close and reopen.
       const reopen = reopenable(ctx, current);
       const confirming = reopen && s.reopening === current.id;
-      only([openTip, confirm], confirming ? [confirm] : [openTip]);
-      if (confirming) {
-        const text = ctx.host.translate("reopenQuestion").replace("{tool}", () => title(current));
-        if (asking.textContent !== text) asking.textContent = text;
-      }
+      if (!confirming) ask.close();
+      const text = ctx.host.translate("reopenQuestion").replace("{tool}", () => title(current));
+      if (asking.textContent !== text) asking.textContent = text;
       button.dataset.action = reopen ? "reopen" : "open";
       // An app that is open already says so on the button, so it never looks like one that is missing.
       const isRunning = blockedBy === undefined && !reopen && runningApp(ctx, current);
@@ -122,6 +128,29 @@ export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
   };
 }
 
+/** Closes the app and opens it again through its saved route, after the person said yes to the question of its button. */
+function reopenApp(ctx: ProxyContext, app: ProxyApp): void {
+  const s = ctx.state;
+  if (s.locked) return;
+  s.reopening = undefined;
+  s.reopenBusy = app.id;
+  void desktop.reopenProxyApp(app.id)
+    .then(() => {
+      s.launchedApp = app.id;
+      window.setTimeout(() => {
+        if (s.launchedApp === app.id) s.launchedApp = undefined;
+        ctx.calls.render();
+      }, 1400);
+    })
+    .catch(error => ctx.host.fail(errorKey(error, "proxyLaunchFailed")))
+    .finally(() => {
+      s.reopenBusy = undefined;
+      refreshInstalls(ctx);
+      ctx.calls.render();
+    });
+  ctx.calls.render();
+}
+
 /** Swaps a button's icon only when it changes, so a steady state keeps its element. */
 export function setIcon(button: HTMLElement, name: string): boolean {
   if ((button.dataset.icon ?? "play") === name) return false;
@@ -146,7 +175,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   const cardQuick = { input: quickInput(ctx, app) };
   const quick = quickSwitch(ctx, app);
   const cardOpen = openButton(ctx, app);
-  const open = openButton(ctx, app, true);
+  const open = openButton(ctx, app);
   // On a hub route, how many connections its link carries now, of how many it can.
   const streamsValue = h("span", { class: "proxy-streams-value" });
   const streamsRow = h("div", { class: "collapse", inert: true }, h("div", {},
@@ -614,7 +643,7 @@ export function mountClients(ctx: ProxyContext) {
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
     if (event.type === "click" && ["quick", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "route", "save", "revoke-copy", "reopen", "confirm-reopen"];
+    const saving = ["quick", "route", "save", "revoke-copy", "reopen"];
     if (s.locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(ctx, app.id, current => ({ ...current, quickStart: control.checked }));
@@ -633,27 +662,8 @@ export function mountClients(ctx: ProxyContext) {
     }
     if (action === "open") void launch(app);
     if (action === "install") void desktop.openProxyInstallPage(app.id).catch(error => ctx.host.fail(errorKey(error, "proxyLaunchFailed")));
-    // Close and reopen quits an app, which cannot be undone, so it asks first in the same place.
+    // Close and reopen quits an app, which cannot be undone, so it asks first at its button (`openButton`).
     if (action === "reopen") s.reopening = app.id;
-    if (action === "cancel-reopen") s.reopening = undefined;
-    if (action === "confirm-reopen") {
-      s.reopening = undefined;
-      s.reopenBusy = app.id;
-      void desktop.reopenProxyApp(app.id)
-        .then(() => {
-          s.launchedApp = app.id;
-          window.setTimeout(() => {
-            if (s.launchedApp === app.id) s.launchedApp = undefined;
-            ctx.calls.render();
-          }, 1400);
-        })
-        .catch(error => ctx.host.fail(errorKey(error, "proxyLaunchFailed")))
-        .finally(() => {
-          s.reopenBusy = undefined;
-          refreshInstalls(ctx);
-          ctx.calls.render();
-        });
-    }
     if (action === "revoke-copy") {
       const id = (event.target as Element).closest<HTMLElement>("[data-copy]")?.dataset.copy;
       if (id) void desktop.revokeProxyCopy(id).catch(() => {}).then(() => readCopies(ctx));
@@ -671,10 +681,6 @@ export function mountClients(ctx: ProxyContext) {
       s.editingApp = undefined;
     }
     ctx.calls.render();
-    // The focus follows the question of Reopen and comes back to its button.
-    const slot = (event.target as Element).closest(".proxy-open-slot");
-    if (action === "reopen") slot?.querySelector<HTMLElement>('[data-action="confirm-reopen"]')?.focus();
-    if (action === "cancel-reopen") slot?.querySelector<HTMLElement>('[data-action="reopen"]')?.focus();
   }
 
   for (const container of [apps, appPanels, routeBody]) {

@@ -10,7 +10,7 @@ import { collapse, disclosure, fill, h, icon, labels, setText } from "../ui/dom"
 import { moreMenu, type MenuChoice } from "../ui/menus";
 import { modelName } from "../ui/model-picker";
 import { setHidden, spotlight } from "../ui/motion";
-import { actionButton, confirmInline, iconButton, progressBar, switchControl, textField } from "../ui/ui";
+import { actionButton, confirmCard, iconButton, infoTip, progressBar, switchControl, textField } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { needs, progressOf, setSlot } from "./meeting-readiness";
@@ -99,11 +99,14 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   const models = () => host.state()?.models;
   const send = (kinds: MeetingModelKind[], act: (kind: MeetingModelKind) => Promise<void>) =>
     void Promise.all(kinds.map(act)).then(() => host.refresh()).catch(host.fail);
-  const names = (kinds: MeetingModelKind[]) => kinds.map(kind => models()?.[kind].name ?? "").join(" + ");
+  // A name never breaks at its hyphen ("Qwen3-VL"): the non-breaking hyphen keeps it whole when the line wraps.
+  const names = (kinds: MeetingModelKind[]) => kinds.map(kind => (models()?.[kind].name ?? "").replace(/-/g, "\u2011")).join(" + ");
   const chosen = () => summariesChosen(settings(), models());
 
   type Spec = {
     id: Job; glyph: string; title: Message;
+    /** What the job does, in full: the "i" beside its name. */
+    info: Message;
     /** Every model this job may keep on this device, in use or not: what its Delete offers. */
     all(): MeetingModelKind[];
     /** The models it uses now: none while it is off, not chosen, or done elsewhere. */
@@ -127,27 +130,18 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     const moving = () => spec.active().filter(kind => models()?.[kind].status === "downloading" || models()?.[kind].status === "paused");
     const pause = iconButton({ icon: "pause", label: t("meetingsModelPause"), onClick: () => send(spec.active().filter(kind => models()?.[kind].status === "downloading"), desktop.pauseMeetingModel) });
     const resume = iconButton({ icon: "play", label: t("meetingsModelResume"), onClick: () => send(spec.active().filter(kind => models()?.[kind].status === "paused"), desktop.downloadMeetingModel) });
-    // Cancel stops the download and deletes what came: it asks over the row first, in place of everything in it.
+    // Cancel stops the download and deletes what came: it asks first at its button.
     const askWords = h("span");
     const yesWords = h("span");
-    let onYes = () => {};
-    const ask = confirmInline({
-      question: askWords, yes: yesWords, yesIcon: "circle-x", class: "meetings-row-ask meetings-fade",
-      onYes: () => { setSlot(ask.root, false); onYes(); },
-      onNo: () => { setSlot(ask.root, false); render(); },
+    const ask = confirmCard({
+      question: askWords, yes: yesWords, yesIcon: "circle-x",
+      onYes: () => send(moving(), desktop.cancelMeetingModel),
     });
-    setSlot(ask.root, false);
-    /** Asks over the row before something that deletes what was downloaded. */
-    function question(words: string, yes: string, run: () => void): void {
-      setText(askWords, words);
-      setText(yesWords, yes);
-      onYes = run;
-      setSlot(ask.root, true);
-      ask.no.focus();
-    }
     const cancel = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => {
       const done = moving().reduce((sum, kind) => sum + (models()?.[kind].done ?? 0), 0);
-      question(fill(t("meetingsModelCancelAsk"), { size: size(done) }), t("meetingsModelCancelYes"), () => send(moving(), desktop.cancelMeetingModel));
+      setText(askWords, fill(t("meetingsModelCancelAsk"), { size: size(done) }));
+      setText(yesWords, t("meetingsModelCancelYes"));
+      ask.open(cancel.button);
     } });
     for (const control of [pause.root, resume.root]) control.classList.add("meetings-fade");
     const run = h("span", { class: "meetings-job-run meetings-fade" }, h("span", { class: "meetings-stack" }, pause.root, resume.root), cancel.root);
@@ -170,12 +164,13 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
 
     const root = h("div", { class: "meetings-job", "data-job": spec.id },
       icon(spec.glyph),
-      h("span", { class: "meetings-job-text" }, bind(h("span", { class: "meetings-job-title" }), spec.title), line),
+      h("span", { class: "meetings-job-text" },
+        h("span", { class: "meetings-job-name" }, bind(h("span", { class: "meetings-job-title" }), spec.title), infoTip({ textKey: spec.info })),
+        line),
       h("span", { class: "meetings-stack meetings-job-status" }, stateText, progress),
       run,
       h("span", { class: "meetings-job-choice" }, spec.control),
-      moreSlot,
-      ask.root);
+      moreSlot);
 
     function render(): void {
       const all = models();
@@ -204,7 +199,8 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
       setSlot(run, runs);
       setSlot(pause.root, status === "downloading");
       setSlot(resume.root, status === "paused");
-      if (!runs && onYesIsCancel()) setSlot(ask.root, false);
+      // A question about a download that is gone has nothing left to ask.
+      if (!runs) ask.close();
       setSlot(moreSlot, host.enabled() && spec.all().some(kind => all[kind].status === "ready"));
       for (const button of [pause.button, resume.button, cancel.button]) button.disabled = !host.enabled();
       pause.setLabel(t("meetingsModelPause"));
@@ -213,10 +209,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
       more.setLabel(t("jobsMore"));
       spec.draw?.();
     }
-    /** A question about a download that is gone has nothing left to ask. */
-    const onYesIsCancel = () => !ask.root.hasAttribute("data-hidden") && yesWords.textContent === t("meetingsModelCancelYes");
-
-    return { id: spec.id, root, render, question, kinds: spec.active };
+    return { id: spec.id, root, render, kinds: spec.active };
   }
 
   // --- The jobs ------------------------------------------------------------------------------------------------------
@@ -226,7 +219,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   const speechChange = actionButton({ icon: "list-checks", label: speechWords });
   speechChange.addEventListener("click", () => pick("speech", speechChange));
   const speech = row({
-    id: "speech", glyph: "audio-lines", title: "needSpeech",
+    id: "speech", glyph: "audio-lines", title: "needSpeech", info: "jobsInfoSpeech",
     all: () => ["transcription", "cohereNano"],
     active: () => speechModels(settings()),
     line: () => fill(t("jobsOnDevice"), { model: names(speechModels(settings())) }),
@@ -239,7 +232,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   });
 
   const voices = row({
-    id: "voices", glyph: "users", title: "needVoices",
+    id: "voices", glyph: "users", title: "needVoices", info: "jobsInfoVoices",
     all: () => [], active: () => ["voices"],
     line: () => names(["voices"]),
     idle: () => ({ text: "" }),
@@ -261,7 +254,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     return engine.kind === "plan" && isLow(host.state()?.plans[engine.plan].usage, settings().planLimit);
   };
   const summary = row({
-    id: "summary", glyph: "sparkles", title: "jobsSummary",
+    id: "summary", glyph: "sparkles", title: "jobsSummary", info: "jobsInfoSummary",
     all: () => ["local"],
     active: () => (settings().summary.engine.kind === "local" && chosen() ? ["local"] : []),
     line: () => {
@@ -304,7 +297,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     host.change(current => ({ ...current, sharedScreens, firstUseDone: true }));
   });
   const slides = row({
-    id: "slides", glyph: "monitor", title: "needScreens",
+    id: "slides", glyph: "monitor", title: "needScreens", info: "jobsInfoSlides",
     all: () => ["screens"],
     active: () => (settings().sharedScreens ? ["screens"] : []),
     line: () => fill(t("jobsSlidesLine"), { model: names(["screens"]) }),
@@ -318,7 +311,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
 
   // Search by topic offers no choice: its model comes by itself, as the voices do.
   const search = row({
-    id: "search", glyph: "search", title: "needSearch",
+    id: "search", glyph: "search", title: "needSearch", info: "jobsInfoSearch",
     all: () => [], active: () => ["embedding"],
     line: () => fill(t("jobsSearchLine"), { model: names(["embedding"]) }),
     idle: () => ({ text: "" }),
@@ -357,22 +350,19 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   for (const control of [pauseAll.root, resumeAll.root]) control.classList.add("meetings-fade");
   const askAllWords = h("span");
   const askAllYes = h("span");
-  const askAll = confirmInline({
-    question: askAllWords, yes: askAllYes, yesIcon: "circle-x", class: "meetings-row-ask meetings-fade",
-    onYes: () => { setSlot(askAll.root, false); send(withStatus("downloading", "paused"), desktop.cancelMeetingModel); },
-    onNo: () => setSlot(askAll.root, false),
+  const askAll = confirmCard({
+    question: askAllWords, yes: askAllYes, yesIcon: "circle-x",
+    onYes: () => send(withStatus("downloading", "paused"), desktop.cancelMeetingModel),
   });
-  setSlot(askAll.root, false);
   const cancelAll = iconButton({ icon: "x", label: t("setupCancelAll"), onClick: () => {
     const done = list().filter(need => need.model.status === "downloading" || need.model.status === "paused").reduce((sum, need) => sum + need.model.done, 0);
     setText(askAllWords, fill(t("setupCancelAllAsk"), { size: size(done) }));
     setText(askAllYes, t("setupCancelAllYes"));
-    setSlot(askAll.root, true);
-    askAll.no.focus();
+    askAll.open(cancelAll.button);
   } });
   const running = h("span", { class: "meetings-job-run meetings-fade" }, h("span", { class: "meetings-stack" }, pauseAll.root, resumeAll.root), cancelAll.root);
   // Prepare starts what still waits, also while other downloads run; pause, resume and cancel of them all sit before it.
-  const foot = collapse(h("div", { class: "meetings-jobs-foot" }, footNote, running, prepare, askAll.root));
+  const foot = collapse(h("div", { class: "meetings-jobs-foot" }, footNote, running, prepare));
 
   const root = h("section", { class: "meetings-jobs" }, head, overallBox.root, h("div", { class: "meetings-jobs-rows" }, ...shown.map(entry => entry.root)), advanced.trigger, advanced.root, foot.root);
 
@@ -402,7 +392,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     setSlot(running, progress.started);
     setSlot(pauseAll.root, progress.moving);
     setSlot(resumeAll.root, progress.paused);
-    if (!progress.started) setSlot(askAll.root, false);
+    if (!progress.started) askAll.close();
     prepare.disabled = !host.enabled();
     for (const button of [pauseAll.button, resumeAll.button, cancelAll.button]) button.disabled = !host.enabled();
     pauseAll.setLabel(t("setupPauseAll"));

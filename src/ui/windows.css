@@ -294,7 +294,9 @@
 @keyframes pulse { 50% { opacity: var(--pulse-dim, .4); } }
 
 /* The first-run setup covers the panel. The canvas stays visible, so the theme crossfades under it. */
-.workspace[data-onboarding] > :not(.onboarding, .notification-stack) { display: none; }
+.workspace[data-onboarding] > :not(.onboarding, .notification-stack, #permission-window) { display: none; }
+/* The window that explains a permission opens over the setup, centered on it (there is no sidebar to leave room for). */
+.workspace[data-onboarding] > #permission-window { z-index: 6; padding-inline: var(--content-inset); }
 .onboarding {
   position: absolute;
   z-index: 5;
@@ -311,19 +313,37 @@
    make it read as one calm surface. */
 :root[data-glass] .onboarding { background: linear-gradient(var(--glass-tint), var(--glass-tint)), linear-gradient(var(--glass-tint), var(--glass-tint)); }
 /* A column with the button pinned to the bottom. */
-.onboarding-card { display: flex; flex-direction: column; width: min(620px, 100%); height: min(520px, 100%); }
-.onboarding-mark { flex: none; align-self: flex-start; margin-bottom: 18px; border-radius: 12px; }
+.onboarding-card { display: flex; flex-direction: column; width: min(640px, 100%); height: min(560px, 100%); }
+/* Each step fits the 1040×640 window without scrolling: the mark sits beside the title, and rows are compact. */
+.onboarding-head { display: flex; align-items: center; gap: 14px; }
+.onboarding-mark { flex: none; border-radius: 10px; }
 .onboarding-steps { flex: 1; min-height: 0; overflow: hidden auto; }
-.onboarding h1 { font-size: 34px; font-weight: 670; letter-spacing: -.038em; }
-.onboarding-lead { margin: 10px 0 22px; color: var(--secondary); font-size: 15px; line-height: 1.45; }
-.onboarding .setting-row { min-height: 58px; }
+.onboarding h1 { font-size: 30px; font-weight: 670; letter-spacing: -.036em; }
+.onboarding-lead { margin: 10px 0 14px; color: var(--secondary); font-size: 14.5px; line-height: 1.45; }
+.onboarding .setting-row { min-height: 52px; }
 .onboarding label.setting-row { cursor: pointer; }
 .onboarding .setting-row .segments { width: 300px; }
 .onboarding .setting-row .segments button { gap: 5px; }
 .onboarding .setting-row .segments .lucide { width: 15px; height: 15px; }
 .onboarding .setting-row > .switch { justify-self: end; }
-.onboarding-footer { display: flex; flex: none; align-items: center; justify-content: flex-end; padding-top: 18px; }
+.onboarding-footer { display: flex; flex: none; align-items: center; justify-content: space-between; padding-top: 14px; }
+#onboarding-next { margin-inline-start: auto; }
+.onboarding-steps > [hidden] { display: none; }
+/* The Quick launcher: the shortcut field of Settings, its suggestions and its status line, framed so it reads as the one thing to learn here. */
+.onboarding-launcher { margin-top: 12px; padding: 12px 14px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-l); background: var(--glass); transition: border-color .3s ease; }
+.onboarding-launcher-main { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.onboarding-launcher-text { min-width: 0; }
+.onboarding-launcher-title { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 650; }
+.onboarding-launcher-title .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
+.onboarding-launcher-text .setting-note { margin: 2px 0 0 24px; }
+.onboarding-launcher .shortcut-field { flex: none; }
+.onboarding-launcher .shortcut-presets, .onboarding-launcher .shortcut-status { margin-inline-start: 24px; }
+.onboarding-launcher:has(.shortcut-status[data-tone="ok"]) { border-color: var(--online); }
+.onboarding .permission-row .settings-text { min-width: 0; }
+.onboarding .permission-row { padding-block: 7px; }
+.onboarding .permission-row .settings-text > :not(.settings-title) { margin-inline-start: 28px; }
 .onboarding-later { margin-top: 12px; }
+.onboarding-footer .onboarding-later { flex: 1; margin: 0 16px; text-align: center; line-height: 1.35; }
 .onboarding-later[hidden] { display: none; }
 
 .changelog-window { grid-template-rows: auto minmax(0, 1fr) auto; width: min(560px, 100%); }
@@ -374,3 +394,7 @@
 .workspace { transition: opacity .22s ease, grid-template-columns var(--sidebar-motion); }
 .workspace[data-booting] { opacity: 0; pointer-events: none; transition: none; }
 
+
+/* The step of Keep awake: each choice keeps every option on one line, so it takes the room its options need and the
+   label takes the rest. */
+#onboarding-awake-step .setting-row .segments { width: 380px; }

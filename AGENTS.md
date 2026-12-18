@@ -40,7 +40,7 @@ One behavior uses one word in English and Spanish (`src/i18n/messages.test.ts` e
 - **Pair / Emparejar** — link two devices (never "vincular"); **Connect a device / Conectar un dispositivo** — controlling entry point.
 - **Provider / Proveedor** — AI service with a key; **Apps de IA** — the module; "server / servidor" appears only under Advanced port settings.
 - **Device / Dispositivo** — hardware (never "equipo", which means a team of people).
-- **Confirm in place** — question + filled action verb with icon + Cancel cross.
+- **Confirm at the button** — `confirmCard`: a small card anchored to the button that asked (nothing moves), question + filled action verb with icon + Cancel cross.
 - **Try again / Reintentar**, **Check / Comprobar**, **Done / Listo**.
 
 ## macOS releases

@@ -94,7 +94,14 @@ pub(super) async fn run(
         // The updater reads it on its next turn (`updates::auto_turn`), so turning it off also drops a pending restart.
         Request::SetAutoUpdate { enabled } => update(app, controller, |p| p.auto_update = enabled),
         Request::SetSeenVersion { version } => {
-            update(app, controller, |p| p.seen_version = version)
+            let saved = update(app, controller, |p| p.seen_version = version);
+            // The setup closed (or What's new did): the next launch is no longer a first run.
+            if saved.is_ok() {
+                if let Ok(directory) = app.path().app_config_dir() {
+                    let _ = std::fs::remove_file(directory.join(crate::SETUP_PENDING));
+                }
+            }
+            saved
         }
         Request::GetLauncherSnapshot => crate::launcher::snapshot(app, controller),
         Request::GetLauncherStatus => crate::launcher::status(app, controller),

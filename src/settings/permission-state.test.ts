@@ -23,11 +23,20 @@ test("the microphone asks while never asked and leads to System Settings once re
 });
 
 test("permissions that macOS does not report only explain and lead to their place", () => {
-  for (const id of ["systemAudio", "localNetwork", "files"] as const) {
+  for (const id of ["localNetwork", "files"] as const) {
     const shown = describe(id, reads({ meetings: meetings({}), remoteLogin: "on", screen: { on: true, userAllowed: true } }));
     assert.equal(shown.state, undefined, `${id} reports no state`);
     assert.equal(shown.action, "settings");
   }
+});
+
+test("system audio asks once, then says it was asked and never claims allowed or missing", () => {
+  const first = describe("systemAudio", reads({ meetings: meetings({}) }));
+  assert.equal(first.state, undefined);
+  assert.equal(first.action, "allow");
+  const asked = describe("systemAudio", reads({ meetings: meetings({}), systemAudioAsked: true }));
+  assert.equal(asked.state?.words, "permissionAsked");
+  assert.equal(asked.action, "settings");
 });
 
 test("Accessibility is missing until granted, and hidden where the system has none", () => {

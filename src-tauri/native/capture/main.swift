@@ -14,6 +14,7 @@
 //   {"cmd":"capture","scope":"apps","bundles":["us.zoom.xos"]}   the audio processes of those bundles
 //   {"cmd":"capture","scope":"microphone","device":"<UID>"} the microphone alone, no tap (the person records their own voice);
 //                                                           "device" is optional: the input the person chose (else the default)
+//   {"cmd":"ask"}                                           make macOS ask for System Audio Recording, record nothing
 //   {"cmd":"stop"}                                       stop capturing, keep watching
 //   {"cmd":"quit"}                                          end (closing the input does the same)
 // Helper to app, kind 1: audio. Payload: channel u8 (0 microphone, 1 meeting), host time in nanoseconds
@@ -780,6 +781,18 @@ final class Session {
         wire.event(["event": "started"])
     }
 
+    /// Makes macOS ask for System Audio Recording now, from a button that explained it first, instead of in the first
+    /// meeting. macOS asks when a process tap is first made (no API reads or asks for this permission), so a tap of every
+    /// program is made and taken down at once: no microphone, nothing kept. The few samples it may pass before it is
+    /// taken down reach the app, which drops them. `started` answers once the person has answered macOS.
+    func ask() {
+        stop()
+        let tap = Tap(bundles: nil)
+        tap.start()
+        tap.stop()
+        wire.event(["event": "started"])
+    }
+
     func stop() {
         generation += 1
         microphone?.stop()
@@ -798,6 +811,8 @@ func handle(_ command: [String: Any]) {
         let bundles = (command["bundles"] as? [String] ?? []).filter { $0.count <= 255 }
         let device = (command["device"] as? String).flatMap { $0.count <= 255 ? $0 : nil }
         session.capture(scope: command["scope"] as? String ?? "apps", bundles: Array(bundles.prefix(32)), device: device)
+    case "ask":
+        session.ask()
     case "stop":
         session.stop()
     case "quit":

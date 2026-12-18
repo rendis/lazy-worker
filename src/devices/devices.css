@@ -70,7 +70,6 @@
 /* A tip that shows rises over the cards under it, whose own tips share its layer. */
 .device-head .tip:is(:hover, :focus-visible, :has(:focus-visible)) { z-index: 3; }
 /* A question on a card takes the card's width, and its words wrap. */
-.device-head > .confirm-inline { grid-column: 1 / -1; margin: 6px 0 0; }
 .device-tile { display: grid; place-items: center; color: var(--secondary); }
 .device-kind.lucide { flex: none; width: 20px; height: 20px; }
 .device-name { display: grid; gap: 2px; min-width: 0; font-size: 15px; }
@@ -403,7 +402,6 @@
 .device-access { align-items: start; }
 /* A question in a row of Access takes no more room than a button there: its words wrap, so the state beside it
    keeps its own lines. */
-.device-access .confirm-inline { max-width: 320px; }
 
 .device-access > .lucide { margin-block-start: 2px; }
 .guide-window { grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -415,12 +413,27 @@
 
 /* A device row asks before it forgets. Its own buttons sit above the toggle that covers the row. */
 .device-head [hidden], .pair-window [hidden] { display: none; }
-.device-head .confirm-inline { position: relative; z-index: 2; margin-inline-start: 0; }
 /* The countdown of the pairing window changes every second, so its digits keep one width. */
 .pairing-state { font-variant-numeric: tabular-nums; }
 
 /* The Add device and Pair a device windows. */
-.pair-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: min(640px, 100%); }
+.pair-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: min(640px, 100%); transition: width var(--motion-fast) ease; }
+/* While a code waits, the window is wide enough for two columns: the code and its facts, and what the new device may do. */
+.pair-window:has(.pair-open:not([hidden])) { width: min(900px, 100%); }
+.pair-open { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 0 24px; align-items: start; }
+.pair-code-side { min-width: 0; }
+.pair-choices-side { min-width: 0; }
+.pair-open .pair-code-box { padding-top: 4px; }
+.pair-open .pair-code { font-size: 34px; letter-spacing: .08em; }
+/* In the narrow column each fact puts its name over its value, so a long name (Spanish) never squeezes the address. */
+.pair-open .pair-facts { grid-template-columns: minmax(0, 1fr); }
+.pair-open .pair-facts dt, .pair-open .pair-facts dd { min-height: 0; font-size: 13px; }
+.pair-open .pair-facts dt { padding: 7px 2px 0; border-bottom: 0; font-size: 12px; }
+.pair-open .pair-facts dd { padding: 1px 2px 7px; }
+.pair-open .owner-hint, .pair-open .level-hint { padding-bottom: 4px; }
+.pair-open .sensitive-group { padding-block: 6px 0; }
+.pair-open .pair-choices-side .device-subhead { margin-top: 0; }
+.pair-open .pair-permission > .setting-row { min-height: 40px; }
 .pair-window header #add-device-back { margin-inline-start: 0; }
 .pair-body { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
 .pair-form .setting-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
@@ -627,7 +640,6 @@
 .action-flag-text { display: grid; gap: 1px; min-width: 0; }
 .action-footer { display: flex; align-items: center; gap: 10px; padding-top: 12px; }
 .action-spacer { margin-inline-start: auto; }
-.action-remove-ask { margin-inline-start: 0; }
 .action-repeat-row .device-end { min-width: 0; }
 .field[type="time"], .field[type="date"], select.field { min-width: 9.5em; }
 select.field { padding-inline: 4px 2px; }
@@ -765,7 +777,6 @@ select.field { padding-inline: 4px 2px; }
 button.files-crumb:hover { color: var(--text); }
 strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-tools { flex: none; }
-.files-confirm { margin-inline-start: auto; min-width: 0; }
 
 .files-main { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px; min-height: 0; }
 .files-roots { display: grid; align-content: start; gap: 6px; min-height: 0; padding-inline-end: 10px; overflow: hidden auto; border-inline-end: 1px solid var(--hairline); }

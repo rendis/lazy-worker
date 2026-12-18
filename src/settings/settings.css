@@ -31,6 +31,8 @@ label.settings-title { cursor: pointer; }
 /* The words under a title start where its text starts, after the icon. */
 .settings-text > :not(.settings-title) { margin-inline-start: 28px; }
 .settings-row > .segments { width: 330px; max-width: 52%; }
+/* A group that sizes its options to their words (`data-fit`) takes the width its words need, and the text beside it gives way. */
+.settings-row > .segments[data-fit] { width: auto; max-width: none; }
 /* A slider of Settings: its words at both ends, a thin track filled up to the thumb in the accent, a round thumb. */
 .settings-slider { display: flex; align-items: center; gap: 10px; width: 330px; max-width: 52%; color: var(--secondary); font-size: var(--text-xs); white-space: nowrap; }
 .settings-slider input { flex: 1; min-width: 0; height: 22px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
@@ -144,22 +146,6 @@ label.settings-title { cursor: pointer; }
 .shortcut-ellipsis {
   color: var(--secondary);
   font-size: 12px;
-}
-.shortcut-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: 5px;
-  border: 1px solid var(--hairline);
-  background: var(--glass-strong);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 560;
-  line-height: 1;
 }
 .shortcut-clear {
   flex: none;

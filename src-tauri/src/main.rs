@@ -271,6 +271,9 @@ const RESTORE_WAIT: Duration = Duration::from_secs(10);
 /// True when this launch found no saved preferences, so it is a new installation.
 struct FirstRun(bool);
 
+/// The file that says the setup of the first run has not closed yet. `SetSeenVersion`, sent when it closes, removes it.
+pub(crate) const SETUP_PENDING: &str = "setup-pending";
+
 /// Records the running tools, so the launch after an update starts them again.
 #[cfg(target_os = "macos")]
 fn remember_running(app: &tauri::AppHandle) {
@@ -336,7 +339,13 @@ fn main() {
             // And keeps the audio of a recording for the speech benchmark only when asked (`LW_KEEP_SPEECH_AUDIO`).
             meetings::transcribe::keep::start(&directory);
             let path = directory.join("preferences.json");
-            let first_run = !path.exists();
+            // The first run lasts until its setup closes, not until something is saved: a permission that makes macOS
+            // reopen the app (Screen Recording) comes back to the setup. A marker file holds it across that restart.
+            let pending = directory.join(SETUP_PENDING);
+            let first_run = !path.exists() || pending.exists();
+            if first_run {
+                let _ = std::fs::write(&pending, b"");
+            }
             // A new installation reads nothing of the Keychain until the setup guide says why (`keychain_gate`).
             if first_run {
                 keychain_gate::close_until_allowed();
