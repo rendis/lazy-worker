@@ -607,7 +607,9 @@ mod tests {
         let wire = Wire::default();
         let (sender, inputs) = mpsc::channel();
         let written = wire.clone();
-        let relay = thread::spawn(move || pace(inputs, written, Instant::now, || Duration::from_millis(60)));
+        // Keep the chaff window open for the full wait bound so a busy runner cannot skip past it
+        // before the first fake key is written; dropping `sender` below ends the relay immediately.
+        let relay = thread::spawn(move || pace(inputs, written, Instant::now, || crate::test_support::WAIT_BOUND));
         sender.send(Input::Resize(30, 100)).unwrap();
         for key in [b"l", b"s", b"\r"] {
             sender.send(Input::Keys(key.to_vec())).unwrap();
