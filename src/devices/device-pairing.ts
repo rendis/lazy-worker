@@ -5,7 +5,7 @@ import { type DurationKind, type FilesConfig, type SensitiveId, type SensitiveRo
 import { type Message } from "../i18n/messages";
 import { h, setText, note, icon, type Child, setAttribute, fill } from "../ui/dom";
 import { hideNow, only, fadeText, setHidden } from "../ui/motion";
-import { settingRow as settingRowOf, actionButton } from "../ui/ui";
+import { settingRow as settingRowOf, actionButton, copyButton } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { resultPanel, connectVisual } from "../ui/success";
 import { formatSession } from "../ui/time";
@@ -214,6 +214,13 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     levelRow);
 
   const codeText = h("output", { class: "pair-code" });
+  // One click copies the code, digits only, through the app's pasteboard (the web clipboard drops a click that waited).
+  const codeCopy = copyButton({
+    label: t("pairCodeCopy"), copied: () => t("pairCodeCopied"), class: "pair-code-copy",
+    copy: () => shown ? desktop.copyText(shown.code.replace(/\D/g, "")) : Promise.reject(new Error("copyFailed")),
+    onError: () => host.fail("copyFailed"),
+  });
+  const codeLine = h("div", { class: "pair-code-line" }, codeText, codeCopy.root);
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
   const accountText = h("dd");
   const reachText = h("dd", { class: "pair-reach" });
@@ -225,7 +232,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const openStage = h("div", { class: "pair-step pair-open" },
     h("div", { class: "pair-code-side" },
       h("div", { class: "pair-code-box" },
-        bind(h("p", { class: "setting-note" }), "pairCodeLabel"), codeText, codeHidden,
+        bind(h("p", { class: "setting-note" }), "pairCodeLabel"), codeLine, codeHidden,
         bind(h("p", { class: "setting-note" }), "pairCodeCopyHint")),
       h("dl", { class: "pair-facts" },
         ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
@@ -303,7 +310,9 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     if (state && stage === "open") {
       const current = shown && shown.expires === state.expires ? shown : undefined;
       setText(codeText, current ? codeFilter(current.code) : "");
-      only([codeText, codeHidden], [current ? codeText : codeHidden]);
+      only([codeLine, codeHidden], [current ? codeLine : codeHidden]);
+      // The tip follows the language, which can change while the window is open.
+      if (!codeCopy.button.hasAttribute("data-copied")) codeCopy.setLabel(t("pairCodeCopy"));
       setText(accountText, current?.account ?? ctx.overview?.thisDevice.account ?? "—");
       const names = [reach?.hostname, ...(reach?.addresses ?? [])].filter((name): name is string => Boolean(name));
       reachText.replaceChildren(...(names.length ? names.map(name => h("span", {}, name)) : [h("span", {}, "—")]));

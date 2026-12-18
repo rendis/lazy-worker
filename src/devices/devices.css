@@ -420,10 +420,20 @@
 .pair-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: min(640px, 100%); transition: width var(--motion-fast) ease; }
 /* While a code waits, the window is wide enough for two columns: the code and its facts, and what the new device may do. */
 .pair-window:has(.pair-open:not([hidden])) { width: min(900px, 100%); }
-.pair-open { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 0 24px; align-items: start; }
-.pair-code-side { min-width: 0; }
-.pair-choices-side { min-width: 0; }
-.pair-open .pair-code-box { padding-top: 4px; }
+.pair-open { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 0; align-items: stretch; }
+/* A hairline splits the columns; each starts at the same top and keeps one left edge for everything in it. */
+.pair-code-side { min-width: 0; padding-inline-end: 24px; border-inline-end: 1px solid var(--hairline); }
+.pair-choices-side { min-width: 0; padding-inline-start: 24px; }
+.pair-open .pair-choices-side .pair-step > :not(.device-subhead) { margin-inline-start: 0; }
+.pair-open .pair-choices-side .device-subhead { min-height: 0; padding: 0 0 10px; }
+.pair-open .pair-permission > .setting-row, .pair-open .pair-permission > .segments, .pair-open .pair-permission > .setting-note { padding-inline: 0; }
+.pair-open .sensitive-group { padding-block: 10px 0; }
+/* The code stays centred; its copy button sits just after it, in the third column. */
+.pair-code-line { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; width: 100%; }
+.pair-code-line > .pair-code { grid-column: 2; }
+.pair-code-line > :last-child { grid-column: 3; justify-self: start; }
+.pair-code-line[hidden] { display: none; }
+.pair-open .pair-code-box { padding-top: 0; }
 .pair-open .pair-code { font-size: 34px; letter-spacing: .08em; }
 /* In the narrow column each fact puts its name over its value, so a long name (Spanish) never squeezes the address. */
 .pair-open .pair-facts { grid-template-columns: minmax(0, 1fr); }
@@ -431,8 +441,7 @@
 .pair-open .pair-facts dt { padding: 7px 2px 0; border-bottom: 0; font-size: 12px; }
 .pair-open .pair-facts dd { padding: 1px 2px 7px; }
 .pair-open .owner-hint, .pair-open .level-hint { padding-bottom: 4px; }
-.pair-open .sensitive-group { padding-block: 6px 0; }
-.pair-open .pair-choices-side .device-subhead { margin-top: 0; }
+.pair-open .pair-choices-side .device-subhead { margin-top: 0; border-bottom: 1px solid var(--hairline); }
 .pair-open .pair-permission > .setting-row { min-height: 40px; }
 .pair-window header #add-device-back { margin-inline-start: 0; }
 .pair-body { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
