@@ -366,8 +366,9 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     let state = app.state::<Mutex<Updates>>();
     let mut update = {
         let mut state = state.lock().map_err(|_| "updateFailed")?;
+        // The update is already on its way here (the automatic update, or an earlier request), so this one waits for it.
         if state.installing {
-            return Err("updateFailed");
+            return Err("updateAlreadyInstalling");
         }
         let update = state.available.as_ref().ok_or("updateChanged")?.clone();
         state.installing = true;

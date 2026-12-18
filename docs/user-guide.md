@@ -352,7 +352,7 @@ Select **Open its Lazy Worker** in the header of a device. A window of Lazy Work
 - The language and the theme stay yours. They always come from the device in front of you.
 - A control that the device does not allow is off, with the reason. Either the device did not allow it, or only the person at that device can do it.
 
-When a device you control runs an older version than this one, or has an update waiting, **Devices you control** shows a line with **Update all**. Press it and confirm: each of those devices installs the update and restarts Lazy Worker, all at once. A line per device says **Updating…**, **Restarting…** and then **Updated to <version>**. A device that could not update says why and offers **Try again**, and a device that is offline is listed as offline. Lazy Worker restarts there, never the device itself, and a device that is recording a meeting refuses until the meeting ends.
+When a device you control runs an older version than this one, or has an update waiting, **Devices you control** shows a line with **Update all**. Press it and confirm: each of those devices installs the update and restarts Lazy Worker, all at once. A line per device says **Updating…**, **Restarting…** and then **Updated to <version>**. A device that could not update says why and offers **Try again**, and a device that is offline is listed as offline. A device that was already installing the update by itself, or that already runs this version, shows as updated. Lazy Worker restarts there, never the device itself, and a device that is recording a meeting refuses until the meeting ends.
 
 In the **Tools** tab of a device you control, each tool shows its state. You can turn a tool on or off there.
 
