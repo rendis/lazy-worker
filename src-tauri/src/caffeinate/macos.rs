@@ -44,7 +44,7 @@ fn parse_processes(output: &str, transient_pid: u32) -> Vec<RunningProcess> {
                 .file_name()?
                 .to_str()?
                 .to_owned();
-            Some(RunningProcess { pid, name })
+            Some(RunningProcess { pid, name, bundle_id: None })
         })
         .collect();
     processes.sort_unstable_by(|a, b| {
@@ -205,11 +205,13 @@ mod tests {
             vec![
                 RunningProcess {
                     pid: 8,
-                    name: "Alpha".into()
+                    name: "Alpha".into(),
+                    bundle_id: None
                 },
                 RunningProcess {
                     pid: 30,
-                    name: "My App".into()
+                    name: "My App".into(),
+                    bundle_id: None
                 }
             ]
         );

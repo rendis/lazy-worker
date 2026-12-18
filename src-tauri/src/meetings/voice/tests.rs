@@ -127,6 +127,26 @@ fn a_reading_opens_the_input_once_keeps_only_the_voiceprint_and_hears_only_the_m
 }
 
 #[test]
+fn trying_the_microphone_needs_no_vault_hears_the_words_and_never_measures_or_keeps_a_voice() {
+    let f = fixture(10, 20_000, MicrophoneAccess::Allowed);
+    // The vault is locked: a test reads and writes nothing of it, so it opens all the same.
+    f.vault.lock();
+    f.enrollment.open_test("mic".into(), Language::Es, TranscriptionEngine::Whisper).unwrap();
+    f.until("ready");
+    f.play();
+    let progress = f.wait(|progress| progress.heard_count >= 1);
+    assert!(progress.heard.starts_with(WORDS));
+    // A finish that arrives anyway (a stale view) is ignored: the model measures nothing and the vault gets no voiceprint.
+    f.enrollment.finish();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(f.enrollment.progress().state, "ready");
+    assert!(f.transcriber.enrolled.lock().unwrap().is_empty());
+    f.enrollment.close();
+    f.until("idle");
+    assert!(f.vault.state().locked);
+}
+
+#[test]
 fn the_window_listens_from_the_first_sound_and_shows_the_words_of_the_last_seconds() {
     let f = fixture(10, 20_000, MicrophoneAccess::Allowed);
     f.open("mic");

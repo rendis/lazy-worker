@@ -7,11 +7,14 @@ import type { Message } from "../i18n/messages";
 import { h, setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
 import { fadeText, setHidden, swapPage } from "../ui/motion";
 import { formatShortcut, heldModifierParts, isModifierKey, shortcutFromEvent, shortcutParts } from "../ui/shortcut";
+import { askKnown } from "../ui/permission";
 import { tabset } from "../ui/tabs";
+import { permissionMissing } from "../ui/ui";
+import { mountPermissions } from "./permissions";
 
 /** The settings of the page that this view saves. */
 type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut";
-type SettingsSection = "notifications" | "privacy" | "about";
+type SettingsSection = "notifications" | "permissions" | "about";
 
 /** What the frame gives Settings: the words, the settings, the permission, and the notice of the view. */
 export type SettingsHost = {
@@ -30,17 +33,10 @@ export type SettingsHost = {
   fail(message: Message): void;
   clearFeedback(): void;
   renderFeedback(): void;
-  /** Shows the notice of the missing permission under the hide while sharing switch. */
-  showSharingNotice(): void;
-  /** Asks the system for Accessibility. */
+  /** Explains Accessibility and asks the system for it. */
   openAccessibility(): void;
-};
-
-const accessibilityLabels: Record<ActivityAccessibility, Message> = {
-  granted: "accessibilityGranted",
-  required: "accessibilityRequired",
-  unsupported: "accessibilityUnsupported",
-  unavailable: "accessibilityUnavailable",
+  /** Leads to a place of the app, such as `devices:access`, where something is set up. */
+  openRoute(route: string): void;
 };
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -48,7 +44,7 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 /**
- * Settings: a tab bar over one pane of rows per section (General, Notifications, Privacy, About), and the choices of the
+ * Settings: a tab bar over one pane of rows per section (General, Notifications, Permissions and privacy, About), and the choices of the
  * viewer (language, appearance, transparency, notifications). The frame owns the settings and their saves.
  */
 export function mountSettings(host: SettingsHost) {
@@ -56,10 +52,9 @@ export function mountSettings(host: SettingsHost) {
   const settingsPreferences = element("settings-preferences");
   const settingsButton = element<HTMLButtonElement>("settings-button");
   const settingsPermissionDot = element("settings-permission-dot");
-  const settingsPermissionState = element("settings-permission-state");
-  const permissionFeatures = element("permission-features");
-  const accessibilityStatus = element("accessibility-status");
-  const settingsAccessibility = element<HTMLButtonElement>("settings-accessibility");
+  // What the Settings button of the sidebar says while a permission waits, for assistive technology.
+  const settingsPermissionState = h("span", { class: "visually-hidden", id: "settings-permission-state" }, host.translate("accessibilityPending"));
+  settingsPreferences.append(settingsPermissionState);
   const loginLaunch = element<HTMLInputElement>("login-launch");
   const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
   const autoUpdate = element<HTMLInputElement>("auto-update");
@@ -105,13 +100,28 @@ export function mountSettings(host: SettingsHost) {
     tabs: [
       { id: "general", title: "settingsGeneral", panel: element("settings-panel-general") },
       { id: "notifications", title: "notifications", panel: element("settings-panel-notifications") },
-      { id: "privacy", title: "settingsPrivacy", panel: element("settings-panel-privacy") },
+      { id: "permissions", title: "settingsPermissions", panel: element("settings-panel-permissions") },
       { id: "about", title: "settingsAbout", panel: element("settings-panel-about") },
     ],
   });
   // Keep the bar on one line even with the pending dots.
   tabs.bar.toggleAttribute("data-fit", true);
   settingsPreferences.prepend(tabs.bar, tabs.panels);
+
+  // Permissions and privacy: the rows of what macOS lets the person decide, with the switch that hides Lazy Worker while sharing.
+  const permissions = mountPermissions({
+    translate: host.translate, remote, accessibility: host.accessibility, accessibilityOpening: host.accessibilityOpening,
+    openAccessibility: host.openAccessibility, openRoute: host.openRoute, notificationMode: () => host.preferences().notifications.mode,
+    fail: host.fail, errorMessage: host.errorMessage,
+  }, element("permission-column"), element("settings-presentation"));
+  // Where the switch cannot be turned on, it says why and leads to the fix.
+  const sharingMissing = permissionMissing({ feature: "hideWhileSharing" });
+  element("sharing-missing").append(sharingMissing.root);
+  sharingMissing.allow.addEventListener("click", () => host.openAccessibility());
+  // The person allows something in System Settings and comes back: the rows read again, which never asks anything.
+  window.addEventListener("focus", () => {
+    if (!settingsPreferences.closest("[data-module-view]")?.hasAttribute("hidden")) void permissions.refresh();
+  });
 
   /** A section of Settings whose content waits for the person carries the pending dot on its tab, with its word for assistive technology. */
   function pending(id: SettingsSection, text: string): void {
@@ -251,8 +261,10 @@ export function mountSettings(host: SettingsHost) {
   }));
   notificationPermissionAction.addEventListener("click", () => {
     const blocked = notificationPermissionState === "denied";
-    const action = blocked ? desktop.openNotificationSettings() : desktop.requestNotificationPermission();
-    void action.then(() => refreshNotificationPermission()).catch(error => {
+    // macOS asks only after Lazy Worker said what for; a refusal already given leads to System Settings instead.
+    const action = blocked ? desktop.openNotificationSettings()
+      : askKnown("notifications", host.translate, notificationPermissionAction).then(go => go ? desktop.requestNotificationPermission() : undefined);
+    void action.then(() => Promise.all([refreshNotificationPermission(), permissions.refresh()])).catch(error => {
       host.fail(host.errorMessage(error, "notificationSettingsFailed"));
     });
   });
@@ -542,15 +554,7 @@ export function mountSettings(host: SettingsHost) {
   autoUpdate.addEventListener("change", () => {
     choose("autoUpdate", autoUpdate.checked);
   });
-  hideWhileSharing.addEventListener("change", () => {
-    if (hideWhileSharing.checked && desktop.macApp && host.accessibility() !== "granted") {
-      hideWhileSharing.checked = false;
-      host.showSharingNotice();
-      return;
-    }
-    choose("hideWhileSharing", hideWhileSharing.checked);
-  });
-  settingsAccessibility.addEventListener("click", () => host.openAccessibility());
+  hideWhileSharing.addEventListener("change", () => choose("hideWhileSharing", hideWhileSharing.checked));
 
   return {
     /** Opens a section by its id. */
@@ -568,6 +572,7 @@ export function mountSettings(host: SettingsHost) {
       void updateLoginLaunch();
       void refreshNotificationPermission();
       void refreshLauncherStatus();
+      void permissions.refresh();
     },
     shortcutSaved(): void {
       shortcutError = undefined;
@@ -639,7 +644,7 @@ export function mountSettings(host: SettingsHost) {
       setDisabled(notificationSoundPlay, soundOff);
       setDisabled(notificationSound, !loaded);
     },
-    /** Shows the state of the Accessibility permission in the Privacy section and the title bar. */
+    /** Shows the state of the Accessibility permission in Permissions and privacy, in the title bar and in the switch that needs it. */
     renderPermission(): void {
       const accessibility = host.accessibility();
       const unsupported = accessibility === "unsupported";
@@ -647,25 +652,23 @@ export function mountSettings(host: SettingsHost) {
       settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
       settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
       setHidden(settingsPermissionDot, !permissionPending);
-      pending("privacy", permissionPending ? host.translate("accessibilityPending") : "");
-      setHidden(settingsPermissionState, !permissionPending);
-      setHidden(permissionFeatures, !permissionPending);
+      pending("permissions", permissionPending ? host.translate("accessibilityPending") : "");
       if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
       else settingsButton.removeAttribute("aria-describedby");
-      hideWhileSharing.checked = host.preferences().hideWhileSharing && (!desktop.macApp || accessibility === "granted");
-      setDisabled(hideWhileSharing, !host.loaded() || (desktop.macApp &&
-        (accessibility === undefined || unsupported || host.accessibilityOpening())));
-      setText(accessibilityStatus, host.translate(accessibility ? accessibilityLabels[accessibility] : "accessibilityChecking"));
-      setDisabled(settingsAccessibility, accessibility === undefined || unsupported);
-      // Teal while the permission waits, the action to take; outlined once it is granted.
-      settingsAccessibility.classList.toggle("outline", accessibility === "granted");
-      setAttribute(settingsAccessibility, "aria-disabled", String(host.accessibilityOpening() || settingsAccessibility.disabled));
+      // Hiding while sharing needs Accessibility: without it the switch is off, says why beside its name, and the fix is one click away.
+      const needs = desktop.macApp || desktop.showsAccessibility;
+      hideWhileSharing.checked = host.preferences().hideWhileSharing && (!needs || accessibility === "granted");
+      setDisabled(hideWhileSharing, !host.loaded() || (needs && accessibility !== "granted"));
+      setHidden(sharingMissing.root, !(desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable")));
+      sharingMissing.allow.disabled = host.accessibilityOpening() || unsupported;
+      permissions.render();
     },
     /** The button that asks for Accessibility in Settings, for the controls that block it in a window of a device. */
-    accessibilityButton: settingsAccessibility,
+    accessibilityButtons: () => [sharingMissing.allow, permissions.button("accessibility", "allow")],
     /** Sets the words that the view keeps outside the page's `data-text` keys. */
     retranslate(): void {
       tabs.retranslate();
+      permissions.retranslate();
       setAttribute(tabs.bar, "aria-label", host.translate("settings"));
       renderNotificationPermission();
       renderLauncherShortcut();

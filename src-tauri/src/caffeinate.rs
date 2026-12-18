@@ -1,4 +1,4 @@
-use crate::platform::Processes;
+use crate::platform::{Processes, RunningApp};
 use crate::run_for::{self, RunFor, RunMode};
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Instant};
@@ -102,13 +102,29 @@ impl CaffeinateSettings {
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RunningProcess {
     pub pid: u32,
     pub name: String,
+    /// The application this process is, by its identifier. Processes that are not an application have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_id: Option<String>,
 }
 
-pub fn list_processes() -> Result<Vec<RunningProcess>, &'static str> {
-    platform::list_processes()
+/// The open applications by name first, then the other processes of this user.
+pub fn list_processes(apps: Vec<RunningApp>) -> Result<Vec<RunningProcess>, &'static str> {
+    let others = platform::list_processes()?;
+    Ok(merge(apps, others))
+}
+
+fn merge(apps: Vec<RunningApp>, others: Vec<RunningProcess>) -> Vec<RunningProcess> {
+    let mut listed: Vec<RunningProcess> = apps
+        .into_iter()
+        .map(|app| RunningProcess { pid: app.pid.0, name: app.name, bundle_id: Some(app.id.as_str().to_owned()) })
+        .collect();
+    let taken: Vec<u32> = listed.iter().map(|process| process.pid).collect();
+    listed.extend(others.into_iter().filter(|process| !taken.contains(&process.pid)));
+    listed
 }
 
 #[derive(Serialize)]
@@ -233,6 +249,19 @@ impl Caffeinate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_apps_come_first_by_name_and_are_not_listed_twice() {
+        let apps = vec![RunningApp { id: crate::platform::AppId::new("com.example.app"), name: "Example".into(), pid: crate::platform::ProcessId(30) }];
+        let others = vec![
+            RunningProcess { pid: 8, name: "Alpha".into(), bundle_id: None },
+            RunningProcess { pid: 30, name: "Example".into(), bundle_id: None },
+        ];
+        let listed = merge(apps, others);
+        assert_eq!(listed.iter().map(|process| process.pid).collect::<Vec<_>>(), [30, 8]);
+        assert_eq!(listed[0].bundle_id.as_deref(), Some("com.example.app"));
+        assert_eq!(serde_json::to_value(&listed[1]).unwrap(), serde_json::json!({"pid": 8, "name": "Alpha"}));
+    }
 
     #[test]
     fn preferences_without_caffeinate_settings_stay_awake_on_the_charger_only() {

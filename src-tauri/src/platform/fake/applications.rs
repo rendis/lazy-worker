@@ -1,5 +1,5 @@
 use super::Calls;
-use crate::platform::{self, AppId, AppLaunch, Code, InstalledApp, KnownApp, ProcessId};
+use crate::platform::{self, AppId, AppLaunch, Code, InstalledApp, KnownApp, ProcessId, RunningApp};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -38,6 +38,18 @@ impl platform::Applications for Applications {
         self.running.lock().unwrap().keys().cloned().collect()
     }
 
+    fn running_apps(&self) -> Vec<RunningApp> {
+        let mut apps: Vec<RunningApp> = self
+            .running
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, pid)| RunningApp { id: id.clone(), name: id.as_str().to_owned(), pid: *pid })
+            .collect();
+        apps.sort_by(|a, b| a.name.cmp(&b.name));
+        apps
+    }
+
     fn pid(&self, app: &AppId) -> Option<ProcessId> {
         self.running.lock().unwrap().get(app).copied()
     }
@@ -63,5 +75,20 @@ impl platform::Applications for Applications {
 
     fn icon_png(&self, _: &Path, _: u32) -> Result<Vec<u8>, Code> {
         Err(platform::UNSUPPORTED)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::Applications as _;
+
+    #[test]
+    fn a_launched_app_is_listed_as_open_with_its_process() {
+        let apps = Applications::default();
+        apps.launch(&AppLaunch { app: AppId::new("b.app"), env: vec![], args: vec![] }).unwrap();
+        apps.launch(&AppLaunch { app: AppId::new("a.app"), env: vec![], args: vec![] }).unwrap();
+        let open = apps.running_apps();
+        assert_eq!(open.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(), ["a.app", "b.app"]);
     }
 }

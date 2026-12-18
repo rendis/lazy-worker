@@ -29,12 +29,18 @@
   .awake-group .setting-row > .segments { grid-column: 1 / -1; }
 }
 @container awake-group (width < 550px) {
-  .awake-group .run-for-field[data-run-field="process"] { grid-template-columns: 20px minmax(0, 1fr); }
+  .awake-group .run-for-field[data-run-field="process"] > .setting-row { grid-template-columns: 20px minmax(0, 1fr); }
   .awake-group .run-for-process-entry { grid-column: 2; }
   .awake-group .run-for-process-picker { flex: 1; min-width: 0; }
   .awake-group .run-for-modes label { padding-inline: 4px; }
 }
 .awake-card > .tool-pills { margin: 16px 0 4px; }
+/* What the tool does, in plain words, under its switch: always visible, never only in a tip. */
+.awake-card > .awake-line { margin: 6px 0 0; color: var(--secondary); font-size: 14px; line-height: 1.4; }
+/* Both tools share one page: the second card starts under the hairline of the last row of the first. */
+.awake-card + .awake-card { margin-top: 34px; }
+.awake-card .run-for-presets { max-width: 100%; }
+.awake-card .run-for-field[data-run-field="timer"] .setting-row { min-height: 46px; }
 
 /* When this tool turns off by itself: one line under the title of the session. */
 .awake-card .awake-ends { margin: -2px 0 6px; font-size: 13.5px; }

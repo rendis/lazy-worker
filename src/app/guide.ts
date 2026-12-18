@@ -341,7 +341,7 @@ export function mountGuide({ translate, refreshIcons, follow, read }: {
 
   return {
     open,
-    /** The guided tour, from its first tab. A new installation opens it once the setup guide closes. */
+    /** The guided tour, from its first tab. It starts only from the guide, never by itself. */
     tour,
     /**
      * A tool this device cannot run keeps its tab, which says what the toolbox has, and shows why in place of its

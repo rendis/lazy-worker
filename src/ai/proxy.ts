@@ -1,5 +1,5 @@
 import { mountDisclosure, icon, h } from "../ui/dom";
-import { desktop, type ProxySettings } from "../bridge/desktop";
+import { desktop, noClientModels, type ProxySettings } from "../bridge/desktop";
 import { messages } from "../i18n/messages";
 import { mountStatus } from "../app/modules";
 import { only, setHidden } from "../ui/motion";
@@ -14,7 +14,7 @@ import { mountClients } from "./proxy-client";
 import { readHubs, refreshDevices, sharedText } from "./proxy-devices";
 import { appIcon, element, type Host, type Subject } from "./proxy-model";
 import { readCopies, refreshEnvironment, refreshInstalls, refreshPeers, watchDevices } from "./proxy-reads";
-import { installed } from "./proxy-rules";
+import { installed, isApp, providerOff } from "./proxy-rules";
 import { mountShare } from "./proxy-share";
 import "./proxy.css";
 
@@ -77,6 +77,22 @@ export function mountProxy(host: Host) {
       proxyPort: () => state.settings?.port ?? 0,
       changed: () => renderLists(),
       sharedNote: id => sharedText(ctx, state.shareCounts.providers[id] ?? state.pairedDevices.length),
+      // The next step of a new provider: apps in the terminal that can use it, and one press to open one with it.
+      useApps: server => (state.settings?.apps ?? [])
+        .filter(app => !isApp(app) && installed(ctx, app) && providerOff(ctx, app, server) === undefined)
+        .map(app => ({ id: app.id, name: app.name })),
+      useWith: async (id, server) => {
+        const app = state.settings?.apps.find(entry => entry.id === id);
+        if (!app || state.locked) return;
+        const using = { ...app, route: { kind: "provider" as const, server: server.id }, models: noClientModels };
+        ctx.host.update(current => ({ ...current, apps: current.apps.map(entry => entry.id === id ? using : entry) }));
+        // Its card shows the new connection while the app opens.
+        setModal(undefined);
+        roles.select("client");
+        // The app opens through the saved route, so the saving finishes first.
+        await ctx.host.saved();
+        await clients.launch(using);
+      },
     }),
   };
   const s = state;

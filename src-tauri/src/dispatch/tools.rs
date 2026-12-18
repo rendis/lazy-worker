@@ -17,11 +17,14 @@ pub(super) async fn run(
                 .await
                 .unwrap_or("unavailable"),
         ),
-        Request::ListCaffeinateProcesses => json(
-            tauri::async_runtime::spawn_blocking(caffeinate::list_processes)
-                .await
-                .map_err(|_| "caffeinateProcessListFailed")??,
-        ),
+        Request::ListCaffeinateProcesses => {
+            let applications = app.state::<crate::platform::System>().applications.clone();
+            json(
+                tauri::async_runtime::spawn_blocking(move || caffeinate::list_processes(applications.running_apps()))
+                    .await
+                    .map_err(|_| "caffeinateProcessListFailed")??,
+            )
+        }
         Request::SetActivityRun { run } => {
             run.validate(&RunMode::ALL)?;
             update(app, controller, |p| p.activity_run = run)
@@ -73,6 +76,10 @@ pub(super) async fn run(
                 app.state::<crate::remote::service::Service>().record(crate::remote::log::Entry::new(Some(peer), None, event, outcome));
             }
             json(statuses)
+        }
+        Request::StartCaffeinateFor { seconds } => {
+            let mut tools = locked("workerUnavailable")?;
+            json(tools.start_caffeinate_for(seconds)?)
         }
         Request::StartSelectedTools => json(locked("workerUnavailable")?.start_selected()),
         Request::StopSelectedTools => json(locked("workerUnavailable")?.stop_selected()),

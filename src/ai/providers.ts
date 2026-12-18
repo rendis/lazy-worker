@@ -11,6 +11,7 @@ import { actionButton, confirmInline, fillSegments, iconButton, infoTip, powerBu
 import { moreMenu } from "../ui/menus";
 import { mountWindow } from "../ui/windows";
 import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
+import { connectVisual, resultPanel } from "../ui/success";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
 export type ProvidersHost = {
@@ -28,6 +29,10 @@ export type ProvidersHost = {
   changed(): void;
   /** "Shared with your 3 Macs" for a server, or nothing while this Mac controls no device. */
   sharedNote(id: string): string;
+  /** The apps that can open with this server now: installed, and able to use what it offers. */
+  useApps(server: ProviderServerState): { id: string; name: string }[];
+  /** Opens that app with this server (its connection becomes the server) and leaves the form for the apps. */
+  useWith(app: string, server: ProviderServerState): Promise<void>;
 };
 
 type Draft = {
@@ -42,7 +47,11 @@ type Draft = {
   more: boolean;
   advanced: boolean;
   deleting: boolean;
+  /** Meetings writes its summaries or live text with this provider, so its deletion says so. */
+  usedByMeetings: boolean;
   busy: boolean;
+  /** A new server that saved and started: the form gives way to the next step, opening an app with it. */
+  ready: ProviderServerState | undefined;
   error: Message | undefined;
   suggestion: number | null | undefined;
 };
@@ -172,7 +181,7 @@ export function mountProviders(host: ProvidersHost) {
   // Delete is the one secondary action of a saved key, so it sits in the More menu and asks in its row.
   const keyMore = moreMenu({
     label: t("providerKeyMore"), class: "outlined", fail: error => host.fail(errorKey(error, "providerKeyFailed")),
-    choices: () => [{ glyph: "trash-2", label: t("providerKeyDelete"), danger: true, question: t("providerKeyDeleteConfirm"), detail: t("providerKeyDeleteDetail"), run: forgetKey }],
+    choices: () => [{ glyph: "trash-2", label: t("providerKeyDelete"), danger: true, question: t("providerKeyDeleteConfirm"), detail: [t("providerKeyDeleteDetail"), draft?.usedByMeetings ? t("providerDeleteMeetings") : ""].filter(Boolean).join(" "), run: forgetKey }],
   });
   const test = actionButton({ icon: "plug-zap", label: word("span", "providerTest"), class: "provider-test" });
   const testState = h("p", { class: "setting-note provider-test-state", role: "status" });
@@ -271,8 +280,10 @@ export function mountProviders(host: ProvidersHost) {
   const deleteControl = iconButton({ icon: "trash-2", label: t("providerDelete"), class: "danger provider-delete" });
   const deleteButton = deleteControl.button;
   const deleteTip = deleteControl.root;
+  // Under the question, only when Meetings uses the provider (`confirm-detail` hides itself while it is empty).
+  const deleteMeetings = h("span");
   const deleteAsk = confirmInline({
-    question: word("span", "providerDeleteConfirm", { class: "provider-warning" }), yes: word("span", "providerDelete"),
+    question: word("span", "providerDeleteConfirm", { class: "provider-warning" }), yes: word("span", "providerDelete"), detail: deleteMeetings,
     class: "provider-key-links",
     onYes: () => void removeServer(),
     onNo: () => { if (draft) { draft.deleting = false; render(); } },
@@ -283,7 +294,15 @@ export function mountProviders(host: ProvidersHost) {
   const startWord = word("span", "providerSaveAndStart");
   const save = actionButton({ tone: "primary", icon: "check", class: "provider-save", label: [saveWord, startWord] });
   const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteTip, deleteConfirm, saveError, save);
-  panel.append(iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gatedWrap, footer);
+  const form = h("div", { class: "provider-form" }, iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gatedWrap, footer);
+  // After a new server saves, the form gives way to one question: open an app with it now.
+  const readyActions = h("div", { class: "provider-ready-apps" });
+  const readyNote = h("p", { class: "setting-note provider-ready-note" });
+  const ready = resultPanel({ visual: connectVisual("key-round", "terminal"), actions: [h("div", { class: "provider-ready" }, readyNote, readyActions)] });
+  const readyBox = ready.root;
+  readyBox.classList.add("provider-ready-panel");
+  panel.append(form, readyBox);
+  setHidden(readyBox, true);
 
   function setModel(field: keyof ProviderServer["models"], value: string): void {
     if (!draft) return;
@@ -493,6 +512,7 @@ export function mountProviders(host: ProvidersHost) {
     deleteTip.dataset.tip = t("providerDelete");
     deleteButton.setAttribute("aria-label", t("providerDelete"));
     deleteButton.disabled = Boolean(locked) || draft.busy;
+    deleteMeetings.textContent = draft.usedByMeetings ? t("providerDeleteMeetings") : "";
     setHidden(deleteConfirm, !draft.saved || !draft.deleting);
     saveError.textContent = draft.error && !portProblem() ? t(draft.error) : "";
     only([saveWord, startWord], draft.saved ? [saveWord] : [startWord]);
@@ -722,10 +742,40 @@ export function mountProviders(host: ProvidersHost) {
     if (none) setHidden(none, shown > 0);
   }
 
+  /** The next step of a server that just saved: one button for each app that can open with it. */
+  let readySignature = "";
+  function renderReady(): void {
+    const server = draft?.ready;
+    only([form, readyBox], server ? [readyBox] : [form]);
+    if (!server) {
+      readySignature = "";
+      return;
+    }
+    const apps = host.useApps(server);
+    const signature = JSON.stringify([server.id, server.name, apps, document.documentElement.lang]);
+    if (signature === readySignature) return;
+    readySignature = signature;
+    ready.show(t("providerReady").replace("{name}", () => server.name), true);
+    readyNote.textContent = t(apps.length ? "providerReadyNote" : "providerReadyNone");
+    readyActions.replaceChildren(...apps.map((app, index) => actionButton({
+      tone: index === 0 ? "primary" : "secondary", icon: "play", label: h("span", {}, t("providerUseWith").replace("{app}", () => app.name)),
+      attributes: { "data-use-app": app.id },
+    })));
+    host.refreshIcons();
+  }
+  readyActions.addEventListener("click", event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>("[data-use-app]");
+    const server = draft?.ready;
+    if (!button || !server || button.disabled) return;
+    for (const other of readyActions.querySelectorAll("button")) other.disabled = true;
+    void host.useWith(button.dataset.useApp!, server).catch(error => host.fail(errorKey(error, "proxyLaunchFailed")));
+  });
+
   function render(): void {
     renderCards();
     renderChips();
     renderForm();
+    renderReady();
   }
 
   // ---- State -----------------------------------------------------------------------------------
@@ -800,7 +850,7 @@ export function mountProviders(host: ProvidersHost) {
   function fresh(server: ProviderServer, entry: ProviderTemplate, saved?: ProviderServerState): Draft {
     return {
       server: structuredClone(server), template: entry, workspace: "", saved, keyMode: "saved", test: undefined, more: false,
-      advanced: false, deleting: false, busy: false, error: undefined, suggestion: undefined,
+      advanced: false, deleting: false, usedByMeetings: false, busy: false, ready: undefined, error: undefined, suggestion: undefined,
     };
   }
 
@@ -884,11 +934,18 @@ export function mountProviders(host: ProvidersHost) {
       }
       key.value = "";
       await refresh(true);
-      if (!current.saved) {
+      const wasNew = !current.saved;
+      if (wasNew) {
         const created = servers.find(server => server.id === saved.id);
         if (created && !created.on) await setActive(created);
       }
-      if (draft === current) host.closeModal();
+      // A new server that is on goes on to the next step; a saved one just closes.
+      const started = servers.find(server => server.id === saved.id);
+      if (draft !== current) return;
+      if (wasNew && started?.on && !locked) {
+        current.saved = started;
+        current.ready = started;
+      } else host.closeModal();
     } catch (error) {
       current.error = errorKey(error, "saveFailed");
     } finally {
@@ -984,7 +1041,9 @@ export function mountProviders(host: ProvidersHost) {
       const server = servers.find(entry => entry.id === open.dataset.provider);
       if (!server) return;
       const entry = template(server.template) ?? template("other")!;
-      begin(fresh(toServer(server), entry, server), open);
+      const next = fresh(toServer(server), entry, server);
+      begin(next, open);
+      void usedByMeetings(server.id).then(used => { next.usedByMeetings = used; });
     }
     if (power && !locked) {
       const server = servers.find(entry => entry.id === power.dataset.providerPower);
@@ -1137,10 +1196,21 @@ export function mountProviders(host: ProvidersHost) {
       (add.previousElementSibling?.lastElementChild?.firstElementChild as HTMLElement | null)?.focus();
     });
   }
+  /** Meetings keeps its engines in the preferences: a question about deleting says so when one is this provider. */
+  function usedByMeetings(id: string | undefined): Promise<boolean> {
+    return desktop.getPreferences().then(
+      ({ meetings }) => [meetings.summary.engine, meetings.format.engine].some(engine => engine.kind === "provider" && engine.server === id),
+      () => false,
+    );
+  }
   deleteButton.addEventListener("click", () => {
     if (!draft) return;
-    draft.deleting = true;
-    render();
+    const current = draft;
+    void usedByMeetings(current.saved?.id).then(used => {
+      current.usedByMeetings = used;
+      current.deleting = true;
+      if (draft === current) render();
+    });
   });
   save.addEventListener("click", () => void saveDraft());
 

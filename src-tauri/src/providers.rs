@@ -764,10 +764,17 @@ impl Providers {
             .collect()
     }
 
-    /// For Reopen, which the person clicked and confirmed: asks the desktop app `client`, whose
-    /// listener could not come back, to quit, and waits until it did. Only a lost launch quits, and
-    /// only the process that was given that launch. The caller opens it again on a new port.
-    pub fn quit_lost(&self, client: &str, desktop: &dyn Desktop) -> Result<(), &'static str> {
+    /// Whether the client `client` runs from a launch through exactly `route`, the one it has saved now.
+    pub fn routed_through(&self, client: &str, route: &crate::proxy::Route) -> bool {
+        self.0.launches.runs_through(client, route, &*self.0.processes)
+    }
+
+    /// For Reopen, which the person clicked and confirmed: asks the desktop app `client` to quit, as its own Quit does,
+    /// and waits until it did. The caller opens it again through its saved `route`. Two apps qualify. One whose launch
+    /// from before a restart lost its listener quits only if its process is the one given that launch. One that runs
+    /// without a launch through `route` (opened by hand, or before this route was chosen) quits too, because the
+    /// confirmation was asked for it. One that runs through `route` already has nothing to reopen.
+    pub fn quit_to_reopen(&self, client: &str, route: &crate::proxy::Route, desktop: &dyn Desktop) -> Result<(), &'static str> {
         let lost = self
             .0
             .lost
@@ -775,10 +782,24 @@ impl Providers {
             .map_err(|_| "workerUnavailable")?
             .iter()
             .find(|lost| lost.entry.client == client && matches!(lost.entry.listener, launches::Listener::Open { .. }))
-            .cloned()
-            .ok_or("reopenNothing")?;
+            .cloned();
         let bundle = crate::proxy::desktop_bundle(client).ok_or("proxyLaunchFailed")?;
         let processes = &*self.0.processes;
+        let Some(lost) = lost else {
+            if self.routed_through(client, route) {
+                return Err("reopenNothing");
+            }
+            let Some(pid) = desktop.pid(bundle) else { return Ok(()) };
+            desktop.quit(bundle, pid)?;
+            let deadline = Instant::now() + QUIT_WAIT;
+            while desktop.pid(bundle) == Some(pid) {
+                if Instant::now() >= deadline {
+                    return Err("reopenQuitTimeout");
+                }
+                thread::sleep(APP_POLL);
+            }
+            return Ok(());
+        };
         if launches::alive(processes, &lost.entry) && desktop.pid(bundle) == Some(lost.entry.pid) {
             desktop.quit(bundle, lost.entry.pid)?;
             let deadline = Instant::now() + QUIT_WAIT;
@@ -1863,12 +1884,38 @@ mod tests {
         assert_eq!(providers.lost().len(), 1);
         assert_eq!(launches::load(&dir).len(), 1);
         // Reopen quits that process only, and forgets the launch.
-        assert_eq!(providers.quit_lost("codex-app", desktop.as_ref()).err(), Some("reopenNothing"));
-        providers.quit_lost("claude-app", desktop.as_ref()).unwrap();
+        assert_eq!(providers.quit_to_reopen("not-an-app", &entry.route, desktop.as_ref()).err(), Some("proxyLaunchFailed"));
+        providers.quit_to_reopen("claude-app", &entry.route, desktop.as_ref()).unwrap();
         assert_eq!(*desktop.quits.lock().unwrap(), vec![entry.pid]);
         assert!(providers.lost().is_empty());
         assert!(launches::load(&dir).is_empty());
         drop(busy);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reopen_quits_an_app_that_runs_outside_its_route_and_leaves_one_that_runs_through_it() {
+        let dir = directory("reopen-plain");
+        let providers = providers_at(&dir);
+        let (desktop, entry) = running_app(launches::Listener::Open { port: free_port() });
+        // Opened by hand: no launch of this route holds it, so the confirmed Reopen quits it.
+        assert!(!providers.routed_through("claude-app", &entry.route));
+        providers.quit_to_reopen("claude-app", &entry.route, desktop.as_ref()).unwrap();
+        assert_eq!(*desktop.quits.lock().unwrap(), vec![entry.pid]);
+        assert!(desktop.pid("com.anthropic.claudefordesktop").is_none());
+        // Nothing runs now, so there is nothing to quit.
+        providers.quit_to_reopen("claude-app", &entry.route, desktop.as_ref()).unwrap();
+        assert_eq!(desktop.quits.lock().unwrap().len(), 1);
+        // An app that runs from a launch through that route is already as chosen: Reopen refuses to quit it.
+        let (running, held) = running_app(launches::Listener::Open { port: free_port() });
+        launches::Store::at(&dir, Vec::new()).add(held.clone());
+        let providers = providers_at(&dir);
+        assert!(providers.routed_through("claude-app", &held.route));
+        assert_eq!(providers.quit_to_reopen("claude-app", &held.route, running.as_ref()).err(), Some("reopenNothing"));
+        assert!(running.quits.lock().unwrap().is_empty());
+        // Another route is not the one it runs through, so it may be reopened onto it.
+        let other = crate::proxy::Route::DevicePlan { device: "fedcba9876543210fedcba9876543210".into() };
+        assert!(!providers.routed_through("claude-app", &other));
         let _ = std::fs::remove_dir_all(dir);
     }
 

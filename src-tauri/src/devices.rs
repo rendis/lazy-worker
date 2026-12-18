@@ -382,6 +382,8 @@ pub struct ThisDevice {
     pub capabilities: Vec<crate::capabilities::Declared>,
     /// The level a pairing window offers first.
     pub pairing_level: crate::capabilities::Level,
+    /// The level the window offers for a device that is the person's own. The person chooses it at this device.
+    pub recommended_level: crate::capabilities::Level,
     pub socket: Socket,
     /// Changes to `~/.ssh/authorized_keys` that happened while a device had a shell, until dismissed.
     pub warnings: Vec<KeysWarning>,
@@ -451,6 +453,7 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
             controllers: stores.controllers,
             capabilities: crate::capabilities::registry(),
             pairing_level: crate::capabilities::Level::pairing_default(),
+            recommended_level: crate::capabilities::Level::recommended(),
             socket: stores.socket,
             warnings: stores.warnings,
         },
@@ -552,6 +555,7 @@ mod tests {
                 controllers: Vec::new(),
                 capabilities: crate::capabilities::registry(),
                 pairing_level: crate::capabilities::Level::pairing_default(),
+                recommended_level: crate::capabilities::Level::recommended(),
                 socket: Socket::unavailable("x"),
 
                 warnings: Vec::new(),

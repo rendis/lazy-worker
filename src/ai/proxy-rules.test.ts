@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { ProxyApp, ProviderServerState, SharedProviderServer } from "../bridge/desktop-types.ts";
 import type { ProxyContext, ProxyState } from "./proxy-context.ts";
 import { reasonWords, routeFromKey, routeKey } from "./proxy-route-keys.ts";
-import { blocked, cardStatus } from "./proxy-rules.ts";
+import { blocked, cardStatus, needsRestart, reopenable } from "./proxy-rules.ts";
 
 function makeContext(overrides: Partial<ProxyState> = {}, servers: ProviderServerState[] = []): ProxyContext {
   const state: ProxyState = {
@@ -14,7 +14,7 @@ function makeContext(overrides: Partial<ProxyState> = {}, servers: ProviderServe
     log: [],
     subject: null,
     pickerApp: null,
-    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false },
+    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false },
     lost: [],
     reopening: null,
     reopenError: null,
@@ -131,7 +131,7 @@ test("reasonWords groups connection failure codes cleanly", () => {
 });
 
 test("blocked validates install, legacy {server} placeholder, remote lock, and local providers", () => {
-  const uninstalled = makeContext({ installs: { claudeApp: false, claudeCode: false, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false } });
+  const uninstalled = makeContext({ installs: { claudeApp: false, claudeCode: false, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false } });
   assert.equal(blocked(uninstalled, app({ id: "claude-code" })), "proxyNotDetected");
 
   const customWithPlaceholder = app({ id: "custom-1", name: "My CLI", command: "tool --proxy {server}" });
@@ -188,9 +188,33 @@ test("cardStatus prioritizes lost launches, stream limits, TLS inspection, and r
   assert.equal(hubStatus.text, "streamsFull");
 
   const runningCtx = makeContext({
-    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: true, codexAppRunning: false },
+    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: true, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false },
   });
   const runningStatus = cardStatus(runningCtx, app({ id: "claude-app" }));
   assert.equal(runningStatus.running, true);
   assert.equal(runningStatus.text, "statusOpenNow");
+});
+
+test("a desktop app that runs without its connection offers Close and reopen; one that runs through it, or direct, does not", () => {
+  const running = { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: true, codexAppRunning: false };
+  const through = app({ id: "claude-app", route: { kind: "devicePlan", device: "dev-1" } });
+  const open = makeContext({
+    installs: { ...running, claudeAppRouted: false, codexAppRouted: false },
+    pairedDevices: [{ id: "dev-1" }] as ProxyState["pairedDevices"],
+    sharedCache: new Map([["dev-1", { servers: [], passThrough: true, control: true }]]) as unknown as ProxyState["sharedCache"],
+  });
+  assert.equal(needsRestart(open, through), true);
+  assert.equal(reopenable(open, through), true);
+  const status = cardStatus(open, through);
+  assert.equal(status.text, "statusRestartNeeded");
+  assert.equal(status.warning, true);
+  // Already opened through that connection: nothing to restart.
+  const routed = makeContext({ ...open.state, installs: { ...running, claudeAppRouted: true, codexAppRouted: false } });
+  assert.equal(needsRestart(routed, through), false);
+  assert.equal(cardStatus(routed, through).text, "statusOpenNow");
+  // This device is the connection: the app runs as it is.
+  assert.equal(needsRestart(open, app({ id: "claude-app", route: { kind: "plan" } })), false);
+  // A terminal tool opens as many times as asked, and an app that is not running has nothing to close.
+  assert.equal(needsRestart(open, app({ id: "claude-code", route: { kind: "devicePlan", device: "dev-1" } })), false);
+  assert.equal(needsRestart(makeContext({ pairedDevices: open.state.pairedDevices, sharedCache: open.state.sharedCache }), through), false);
 });

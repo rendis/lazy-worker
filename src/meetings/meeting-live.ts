@@ -519,6 +519,8 @@ export type TranscriptOptions = {
   onVoice?: (turn: Turn, head: HTMLElement) => void;
   /** Yes or no to a name that waits: the head of a suggested voice shows the two answers beside it (the floating window, whose names are not buttons). */
   onAnswer?: (turn: Turn, name: string, yes: boolean) => void;
+  /** Which turns of a suggested voice show the answers: all of them by default; a document shows them at the voice's first line only. */
+  answerAt?: (turn: Turn) => boolean;
   /** The words of a voice that is still being identified, which take the place of its name. */
   identifying?: string;
   pictures?: PictureOptions;
@@ -822,7 +824,7 @@ export function transcriptDrawer(container: HTMLElement) {
         if (state === null) head.removeAttribute("data-state");
         else head.dataset.state = state;
         // The answers of a suggested name: only for a view that takes them, and only while the name waits.
-        const answerable = options.onAnswer !== undefined && proposed !== undefined;
+        const answerable = options.onAnswer !== undefined && proposed !== undefined && (options.answerAt?.(turn) ?? true);
         head.toggleAttribute("data-answerable", answerable);
         const yes = element.querySelector<HTMLButtonElement>(".turn-yes")!;
         const no = element.querySelector<HTMLButtonElement>(".turn-no")!;

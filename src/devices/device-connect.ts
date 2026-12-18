@@ -3,11 +3,12 @@ import { type Message } from "../i18n/messages";
 import { note, h, disclosure, icon, collapse, setCollapse, fill, setText, setAttribute } from "../ui/dom";
 import { fadeText, only, setHidden } from "../ui/motion";
 import { textField, settingRow as settingRowOf, infoTip, tip, actionButton } from "../ui/ui";
+import { askKnown, rememberExplained, wasExplained } from "../ui/permission";
 import { mountWindow } from "../ui/windows";
 import { resultPanel, connectVisual } from "../ui/success";
 import type { AppWindow } from "../ui/windows";
 import type { DevicesContext } from "./device-context";
-import { RESULT_CLOSE, type Row } from "./device-context";
+import { type Row } from "./device-context";
 
 /** The codes that a failed pairing can end with, in plain words. Any other code shows the generic text. */
 const pairErrors: Record<string, Message> = {
@@ -29,6 +30,8 @@ export type ConnectApi = {
   renderAddress: () => void;
   renderPairForm: () => void;
   addOverlay: AppWindow;
+  /** Opens Connect a device, from `trigger`. */
+  openAdd: (trigger: HTMLElement) => void;
 };
 
 export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
@@ -118,10 +121,13 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     bind(h("p", { class: "setting-note pair-hint", id: "pair-code-hint" }), "addCodeHint"),
     pairError.root,
     h("div", { class: "guide-actions" }, pairButton));
-  // The end of a pairing that worked: the two devices connect, and the window closes by itself after a moment.
-  const addDone = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "pairDone") });
-  const addResult = resultPanel({ visual: connectVisual(), actions: [addDone], closeAfter: RESULT_CLOSE, close: () => addOverlay.close() });
-  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
+  // The end of a pairing that worked: the two devices connect, and the window stays with what the person can do next.
+  const addOpen = actionButton({ tone: "primary", icon: "arrow-right", label: h("span") });
+  const addReverse = actionButton({ icon: "arrow-left-right", label: bind(h("span"), "pairReverse") });
+  const addDone = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
+  const addReverseNote = h("p", { class: "setting-note pair-reverse-note" });
+  const addResult = resultPanel({ visual: connectVisual(), actions: [addOpen, addReverse, addDone] });
+  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root, addReverseNote);
   addBody.append(chooseStep, pairStep, doneStep);
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
@@ -196,10 +202,23 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     settleIcons();
   }
 
+
   /** Searches the network. A quiet search is the repeat of the list: it shows no progress, and it keeps the list when it fails. */
   async function scan(quiet = false): Promise<void> {
     window.clearTimeout(rescanTimer);
     const current = ++scanSequence;
+    // macOS may ask to find devices on the network at the first search, so the first one says what for.
+    if (!quiet && !wasExplained("localNetwork")) {
+      if (!(await askKnown("localNetwork", t, rescan.button))) {
+        if (current !== scanSequence) return;
+        found = [];
+        scanError = "discoverySkipped";
+        renderFound();
+        return;
+      }
+      rememberExplained("localNetwork");
+      if (current !== scanSequence) return;
+    }
     if (!quiet) {
       scanning = true;
       renderFound();
@@ -318,10 +337,17 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   }
 
   addDone.addEventListener("click", () => addOverlay.close());
+  // The device is already selected under this window, so opening it is closing the window on it.
+  addOpen.addEventListener("click", () => addOverlay.close());
+  // The other direction is the ordinary way in: Allow control here shows a code, and that device enters it in Connect a device.
+  // Nothing is granted by this button, and each device decides at its own window.
+  addReverse.addEventListener("click", () => {
+    addOverlay.close(false);
+    ctx.allowButton.click();
+  });
   const addOverlay = mountWindow(addWindow, addClose, { onClose: () => {
     // A successful pairing opened the detail and hid the old trigger.
     if (step === "done") ctx.detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")?.focus();
-    addResult.stop();
     scanSequence += 1;
     window.clearTimeout(rescanTimer);
     scanning = false;
@@ -361,7 +387,9 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
       if (attempt === addAttempt) {
         showStep("done");
         addResult.show(fill(t("pairPaired"), { name: device.name }), true);
-        addDone.focus();
+        setText(addOpen.querySelector("span")!, fill(t("pairOpenDevice"), { name: device.name }));
+        setText(addReverseNote, fill(t("pairReverseHere"), { name: device.name }));
+        addOpen.focus();
       }
       await ctx.refresh();
       return;
@@ -407,5 +435,5 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
 
   addButton.setAttribute("aria-haspopup", "dialog");
   addButton.addEventListener("click", () => openAdd(addButton));
-  return { codeFilter, settleIcons, renderFound, renderAddress, renderPairForm, addOverlay };
+  return { codeFilter, settleIcons, renderFound, renderAddress, renderPairForm, addOverlay, openAdd };
 }

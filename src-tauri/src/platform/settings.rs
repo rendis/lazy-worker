@@ -13,6 +13,8 @@ pub enum Pane {
     Microphone,
     /// Where the person allows this program to record the screen (and read the windows of other programs).
     ScreenRecording,
+    /// Where the person allows this program to find the devices of the local network.
+    LocalNetwork,
 }
 
 pub trait SystemSettings: Send + Sync {

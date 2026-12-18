@@ -30,7 +30,7 @@ export type UiApi = {
   mailboxOf: (party: MailboxParty) => MailboxSummary | undefined;
   capabilityWindow: CapabilityWindow;
   fileGrants: { open: (next: { id?: string; name: string; }, from: HTMLElement, options: { minutes: number | null; initial?: FilesConfig; onDone: (config: FilesConfig) => void; onCancel?: () => void }) => void; closeAll(): void; retranslate(): void; };
-  mailboxButton: () => { set(unread: number, blocked?: string): void; button: HTMLButtonElement; root: HTMLElement; disable(reason: string | undefined, name?: string): void; setLabel(text: string): void; };
+  mailboxButton: (withWord?: boolean) => { set(unread: number, blocked?: string): void; button: HTMLButtonElement; root: HTMLElement; disable(reason: string | undefined, name?: string): void; };
   kindIcon: (kind: DeviceKind) => HTMLElement;
   setTip: (root: HTMLElement, text: string) => void;
   list: <T extends { id: string; }>(parent: HTMLElement, signature: (item: T) => string, build: (item: T) => Row<T>) => { sync(items: readonly T[]): void; };
@@ -122,9 +122,9 @@ export function mountDeviceUi(ctx: DevicesContext): UiApi {
     return { ...withReason(actionButton({ icon: name, label: word, class: extra || undefined }), label), word };
   }
 
-  /** The mailbox button of a row, with the count of what is new. */
-  function mailboxButton() {
-    const base = iconButton(t("mailbox"), "mail", "outlined mailbox-button");
+  /** The mailbox button of a row, with the count of what is new. `withWord` names it, as in the header of a device. */
+  function mailboxButton(withWord = false) {
+    const base = withWord ? labelButton(t("mailbox"), "mail", "mailbox-button") : iconButton(t("mailbox"), "mail", "outlined mailbox-button");
     const count = h("span", { class: "mailbox-count", "aria-hidden": "true", hidden: true });
     base.button.append(count);
     base.button.setAttribute("aria-haspopup", "dialog");

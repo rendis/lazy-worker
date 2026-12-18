@@ -331,13 +331,13 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
   function renderDevices(): void {
     const t = ctx.host.translate;
     const devices = s.pairedDevices.filter(device => device.refusal == null);
-    sync(ctx, "sharing-devices", [devices.map(({ id, kind, name }) => [id, kind, name]), s.devicesLoaded, t("tabWho")], () => {
+    sync(ctx, "sharing-devices", [devices.map(({ id, kind, name }) => [id, kind, name]), s.devicesLoaded, t("tabShare")], () => {
       deviceRows.replaceChildren(...devices.map(device => {
         const label = tip({ class: "name-tip", text: device.name }, h("strong", {}, device.name));
         const row = settingRow({
           as: "button", icon: device.kind === "desktop" ? "monitor" : "laptop", label,
           note: h("span", { class: "setting-note" }),
-          control: h("span", { class: "device-permissions" }, icon("shield"), t("tabWho"), icon("chevron-right")),
+          control: h("span", { class: "device-permissions" }, icon("share-2"), t("tabShare"), icon("chevron-right")),
         }) as HTMLButtonElement;
         row.addEventListener("click", () => ctx.host.openDeviceShare(device.id));
         return row;
@@ -351,8 +351,8 @@ export function mountShare(ctx: ProxyContext, showProviders: () => void) {
       const note = row.querySelector<HTMLElement>(".setting-note")!;
       note.toggleAttribute("data-online", online === true);
       const status = t(online == null ? "deviceChecking" : online ? "deviceOnline" : "deviceOffline");
-      setText(note, count ? status + " · " + countText(ctx, "proxyInUse", count) : status);
-      row.disabled = !online;
+      // What this device lends to an offline device is saved here, so its row stays open and says so.
+      setText(note, count ? status + " · " + countText(ctx, "proxyInUse", count) : online === false ? `${status} · ${t("aiShareLater")}` : status);
     });
   }
 

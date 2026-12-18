@@ -288,6 +288,18 @@ export function quickStartSwitch(options: { labelledBy?: string; hint?: string |
 }
 
 /**
+ * The "At open" mark of a row of Home (`.bolt-toggle`): a bolt that is filled and tinted when the tool turns on by itself
+ * when Lazy Worker opens, and an outline when it does not. It is a toggle button (`aria-pressed`), never a switch, so the
+ * power switch at the edge of the row stays the only one. `labelledBy` names the word and the tool; the tip is written by
+ * the frame (`data-quick-tip`) for what the mark does now. The button is returned to be wired.
+ */
+export function boltToggle(options: { labelledBy?: string; attributes?: Attributes }): { root: HTMLElement; button: HTMLButtonElement } {
+  const button = h("button", { type: "button", class: "bolt-toggle", "aria-pressed": "false", disabled: true, ...options.attributes }, icon("zap"));
+  if (options.labelledBy) button.setAttribute("aria-labelledby", options.labelledBy);
+  return { button, root: h("span", { class: "tip bolt-tip", "data-quick-tip": true, "data-tip": "" }, button) };
+}
+
+/**
  * The controls of anything that turns on (`.tool-pills`), one standard everywhere: a pill with what it does, its status
  * in words, how long it runs, and its switch; and, unless `quick` is left out, a pill with Quick start and its switch. Each pill names itself, so
  * nothing reads as an unnamed control. `name` carries the id that labels the power and the Quick start switch.
@@ -681,14 +693,28 @@ export function helpPopover(options: {
 }
 
 /**
- * The warning that a feature waits for the Accessibility permission (`.permission-warning`): it opens the permission
- * notice, and main.ts shows it (`hidden` is lifted) only while the permission is missing.
+ * What a place shows while a feature waits for a permission (`.permission-missing`): "Permission missing" and the one
+ * action that fixes it, "Allow". Whoever builds it lifts `hidden` while the permission is missing and answers `allow`.
  */
-export function permissionWarning(options: { feature: string; attributes?: Attributes }): HTMLButtonElement {
-  return h("button", {
-    type: "button", class: "permission-warning", "data-permission-warning": options.feature, "data-label": "showPermissionWarning",
-    "aria-label": messages.en.showPermissionWarning, "aria-controls": "permission-notice", "aria-expanded": "false", hidden: true, ...options.attributes,
-  }, icon("triangle-alert"));
+export function permissionMissing(options: { feature: string; class?: string; attributes?: Attributes }): { root: HTMLElement; allow: HTMLButtonElement } {
+  const allow = actionButton({
+    icon: "lock-keyhole-open", label: h("span", { "data-text": "permissionAllow" }, messages.en.permissionAllow), class: "permission-missing-allow",
+    attributes: { "data-permission-allow": options.feature },
+  });
+  const root = h("span", { class: classes("permission-missing", options.class), "data-permission-missing": options.feature, hidden: true, ...options.attributes },
+    h("span", { class: "permission-missing-label" }, icon("triangle-alert"), h("span", { "data-text": "permissionMissing" }, messages.en.permissionMissing)), allow);
+  return { root, allow };
+}
+
+/** What a permission is now, in words (`.permission-state`): `allowed`, `missing` (it waits for the person) or `idle` (not needed yet). */
+export type PermissionStateKind = "allowed" | "missing" | "idle";
+export function permissionState(options: { class?: string; attributes?: Attributes } = {}): HTMLElement {
+  return h("span", { class: classes("permission-state", options.class), "data-state": "idle", role: "status", ...options.attributes },
+    icon("circle-check"), h("span"));
+}
+export function setPermissionState(node: HTMLElement, state: PermissionStateKind, words: string): void {
+  node.dataset.state = state;
+  node.lastElementChild!.textContent = words;
 }
 
 /**
@@ -821,7 +847,6 @@ const SLOTS: Record<string, (slot: HTMLElement) => Node> = {
     buttonClass: option(slot, "button-class"), panelClass: option(slot, "panel-class"), panelId: option(slot, "panel-id"), clip: flag(slot, "clip"),
     content: elementsOf(slot), attributes: carried(slot, "data-label"),
   }).root,
-  permissionWarning: slot => permissionWarning({ feature: option(slot, "feature") ?? "", attributes: carried(slot) }),
   bulkActions: slot => bulkActions({ class: slot.className || undefined, attributes: carried(slot) }),
   disclosureRow: slot => disclosureTrigger([
     h("span", { class: "setting-label", "data-text": option(slot, "words") }, english(option(slot, "words") ?? "")),

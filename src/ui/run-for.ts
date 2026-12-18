@@ -4,7 +4,7 @@
  * shows the content the tool gives for it. The fields of the chosen option crossfade, and their area glides to its height.
  */
 import { desktop, type RunFor, type RunMode, type RunningProcess } from "../bridge/desktop";
-import { h, icon } from "./dom";
+import { collapse, disclosure, drawIcons, h, icon } from "./dom";
 import { segments, settingRow, textField } from "./ui";
 import type { Message } from "../i18n/messages";
 import { setHidden } from "./motion";
@@ -15,6 +15,15 @@ const options: Record<RunMode, { icon: string; text: Message }> = {
   process: { icon: "cpu", text: "runForProcess" },
   schedule: { icon: "calendar-clock", text: "runForSchedule" },
 };
+
+/** The durations that take one press, in seconds. Any other length is typed under "Other". */
+const presets: readonly { seconds: number; text: Message }[] = [
+  { seconds: 1800, text: "runForPreset30m" }, { seconds: 3600, text: "runForPreset1h" },
+  { seconds: 7200, text: "runForPreset2h" }, { seconds: 14400, text: "runForPreset4h" },
+];
+/** What one step of each unit of the custom time is worth, in seconds. */
+const unitSeconds = { hours: 3600, minutes: 60, seconds: 1 } as const;
+type Unit = keyof typeof unitSeconds;
 
 export type RunForControl = ReturnType<typeof mountRunFor>;
 
@@ -44,12 +53,26 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
 
   const duration = (textField({ class: "run-for-duration", attributes: { id: `${id}-run-duration`, type: "number", min: "1", step: "1", inputmode: "numeric", disabled: true } }) as HTMLInputElement);
   const unit = h("select", { id: `${id}-run-unit`, "data-label": "runForUnit", "aria-label": "Unit", disabled: true },
-    h("option", { value: "minutes", "data-text": "runForMinutes" }), h("option", { value: "seconds", "data-text": "runForSeconds" }));
-  const timerField = settingRow({
-    icon: "hourglass", label: h("label", { for: duration.id, "data-text": "runForDuration" }), class: "run-for-field",
-    attributes: { "data-run-field": "timer", "aria-hidden": "true" },
+    h("option", { value: "minutes", "data-text": "runForMinutes" }), h("option", { value: "hours", "data-text": "runForHours" }),
+    h("option", { value: "seconds", "data-text": "runForSeconds" }));
+  // One press for the usual lengths; "Other" opens the custom time. A press fills the same fields, so nothing else reads them differently.
+  const presetChoices = [
+    ...presets.map(({ seconds, text }) => ({ value: String(seconds), icon: "clock", label: h("span", { "data-text": text }), input: { id: `${id}-run-preset-${seconds}` } })),
+    { value: "other", icon: "pencil", label: h("span", { "data-text": "runForOther" }), input: { id: `${id}-run-preset-other` } },
+  ];
+  const presetLabel = h("span", { class: "setting-label", id: `${id}-run-preset-label`, "data-text": "runForDuration" });
+  const presetGroup = segments({
+    name: "run-preset", radio: `${id}-run-preset`, icons: true, class: "run-for-presets", fit: true, labelledBy: presetLabel.id, choices: presetChoices,
+  });
+  presetGroup.dataset.selection = String(presets[1].seconds);
+  const presetInputs = [...presetGroup.querySelectorAll("input")];
+  const customRow = settingRow({
+    icon: "pencil", label: h("label", { for: duration.id, "data-text": "runForCustomTime" }), class: "run-for-custom-row",
     control: h("div", { class: "run-for-timer" }, duration, h("div", { class: "run-for-unit" }, unit, icon("chevron-right"))),
   });
+  const customBox = collapse(customRow);
+  const timerField = h("div", { class: "run-for-field", "data-run-field": "timer", "aria-hidden": "true" },
+    settingRow({ icon: "hourglass", label: presetLabel, control: presetGroup }), customBox.root);
 
   const search = (textField({ attributes: { id: `${id}-run-process`, type: "text", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${id}-run-processes`, autocomplete: "off", spellcheck: "false", placeholder: " ", disabled: true } }) as HTMLInputElement);
   const feedback = (status: string, text: Message) => h("span", { "data-process-status": status, "data-text": text, hidden: true });
@@ -68,10 +91,14 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
       h("span", { class: "run-for-process-placeholder", "aria-hidden": "true", "data-text": "runForChooseProcess" }), icon("chevron-right")),
     popup);
   const pid = (textField({ class: "run-for-pid", attributes: { id: `${id}-run-pid`, type: "number", min: "1", max: "2147483647", step: "1", inputmode: "numeric", placeholder: "PID", "data-label": "runForPid", "aria-label": "Manual PID", disabled: true } }) as HTMLInputElement);
-  const processField = settingRow({
-    icon: "search", label: processLabel, class: "run-for-field", attributes: { "data-run-field": "process", "aria-hidden": "true" },
-    control: h("div", { class: "run-for-process-entry" }, picker, pid),
-  });
+  // A process number is for the rare program that is not in the list, so it waits under Advanced.
+  const advanced = disclosure({ label: [
+    h("span", { class: "setting-label", "data-text": "runForAdvanced" }),
+    h("span", { class: "setting-note", "data-text": "runForAdvancedNote" }),
+  ] }, settingRow({ icon: "hash", label: h("label", { for: pid.id, "data-text": "runForPid" }), control: pid }));
+  const processField = h("div", { class: "run-for-field", "data-run-field": "process", "aria-hidden": "true" },
+    settingRow({ icon: "app-window", label: processLabel, control: h("div", { class: "run-for-process-entry" }, picker) }),
+    advanced.trigger, advanced.root);
 
   const scheduleField = schedule && h("div", { class: "run-for-field", "data-run-field": "schedule", "aria-hidden": "true" }, schedule);
   const groups = [
@@ -82,7 +109,9 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
   host.append(root);
 
   const main = host.closest("main") ?? document.documentElement;
-  const controls = [...inputs, duration, unit, search, refresh, pid];
+  const controls = [...inputs, ...presetInputs, duration, unit, search, refresh, pid];
+  /** True while "Other" is the choice, or while the saved time is none of the presets. */
+  let custom = false;
   let disabled = false;
   let activeFields: HTMLElement | undefined;
   let processes: RunningProcess[] = [];
@@ -95,10 +124,27 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
   let query = "";
   let activeOption: HTMLElement | null = null;
 
+  /** Shows the preset that the time is, or "Other" with its fields open. */
+  function showPreset(): void {
+    const seconds = duration.valueAsNumber * unitSeconds[unit.value as Unit];
+    const preset = custom ? undefined : presets.find(entry => entry.seconds === seconds);
+    const shown = preset ? String(preset.seconds) : "other";
+    for (const input of presetInputs) input.checked = input.value === shown;
+    presetGroup.dataset.selection = shown;
+    customBox.set(!preset);
+  }
+
+  /** Puts a length of time in the custom fields, in the largest unit that holds it whole. */
+  function setTime(seconds: number): void {
+    const named: Unit = seconds % 3600 === 0 ? "hours" : seconds % 60 === 0 ? "minutes" : "seconds";
+    unit.value = named;
+    duration.value = String(seconds / unitSeconds[named]);
+  }
+
   function read(): RunFor {
     return {
       mode: (inputs.find(input => input.checked)?.value ?? offers[0]) as RunMode,
-      seconds: duration.valueAsNumber * (unit.value === "minutes" ? 60 : 1),
+      seconds: duration.valueAsNumber * unitSeconds[unit.value as Unit],
       pid: pid.value === "" ? null : pid.valueAsNumber,
     };
   }
@@ -130,7 +176,8 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
   groups.forEach(group => resize.observe(group));
 
   function showSavedProcess(): void {
-    search.value = processes.find(process => process.pid === pid.valueAsNumber)?.name ?? "";
+    // A number typed under Advanced that no listed program has still shows, so the field never looks empty while one is saved.
+    search.value = processes.find(process => process.pid === pid.valueAsNumber)?.name ?? (pid.value === "" ? "" : `PID ${pid.value}`);
   }
 
   function highlightProcess(option: HTMLElement | null): void {
@@ -156,12 +203,18 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     const filter = query.trim().toLowerCase();
     const matches = processes.filter(process => process.name.toLowerCase().includes(filter) || String(process.pid).includes(filter));
     const highlightedPid = activeOption?.dataset.pid;
-    const entries = matches.map(process => {
+    // Open apps come first, by name with their icon. The other programs of the device follow under their own line.
+    const rows = (group: RunningProcess[], app: boolean) => group.map(process => {
       const name = h("span", { title: process.name }, process.name);
-      return h("li", { id: `${id}-run-process-${process.pid}`, "data-pid": String(process.pid), role: "option", "aria-selected": "false" },
-        name, h("span", {}, `PID ${process.pid}`));
+      return h("li", { id: `${id}-run-process-${process.pid}`, "data-pid": String(process.pid), "data-kind": app ? "app" : "process", role: "option", "aria-selected": "false" },
+        ...(app ? [icon("app-window"), name] : [name, h("span", {}, `PID ${process.pid}`)]));
     });
-    list.replaceChildren(...entries);
+    const apps = matches.filter(process => process.bundleId !== undefined);
+    const others = matches.filter(process => process.bundleId === undefined);
+    const entries = [...rows(apps, true), ...rows(others, false)];
+    const heading = apps.length > 0 && others.length > 0 ? h("li", { class: "run-for-process-heading", role: "presentation", "data-text": "runForOtherProcesses" }) : undefined;
+    list.replaceChildren(...entries.filter(entry => entry.dataset.kind === "app"), ...(heading ? [heading] : []), ...entries.filter(entry => entry.dataset.kind === "process"));
+    drawIcons();
     highlightProcess(entries.find(option => option.dataset.pid === highlightedPid) ?? null);
     const status = loading ? "loading" : localOnly ? "local" : loadFailed ? "error" : matches.length === 0 ? "empty" : "";
     for (const message of processFeedback) setHidden(message, message.dataset.processStatus !== status);
@@ -236,6 +289,7 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
       }
       fitFields();
     }
+    showPreset();
     if (disabled || run.mode !== "process") closePicker();
     else if (!processesRequested) void loadProcesses();
     if (!pickerOpen) showSavedProcess();
@@ -271,12 +325,12 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     if (event.key === "Enter") {
       event.preventDefault();
       if (!pickerOpen) openPicker("");
-      else chooseProcess(activeOption ?? (list.children.length === 1 ? list.querySelector("li") : null));
+      else chooseProcess(activeOption ?? (list.querySelectorAll("li[role=option]").length === 1 ? list.querySelector("li[role=option]") : null));
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     if (!pickerOpen) openPicker("");
-    const entries = [...list.querySelectorAll("li")];
+    const entries = [...list.querySelectorAll<HTMLElement>("li[role=option]")];
     const current = entries.findIndex(entry => entry === activeOption);
     const target = event.key === "ArrowDown" ? Math.min(current + 1, entries.length - 1)
       : current === -1 ? entries.length - 1 : Math.max(current - 1, 0);
@@ -296,15 +350,26 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     if (event.target instanceof Node && !picker.contains(event.target)) closePicker();
   });
   list.addEventListener("mousedown", event => {
-    if (event.target instanceof HTMLElement && event.target.closest("li")) event.preventDefault();
+    if (event.target instanceof HTMLElement && event.target.closest("li[role=option]")) event.preventDefault();
   });
   list.addEventListener("click", event => {
-    if (event.target instanceof HTMLElement) chooseProcess(event.target.closest("li"));
+    if (event.target instanceof HTMLElement) chooseProcess(event.target.closest("li[role=option]"));
   });
   refresh.addEventListener("mousedown", event => event.preventDefault());
   refresh.addEventListener("click", () => { void loadProcesses(); });
   for (const control of [...inputs, duration, unit, pid]) {
     control.addEventListener("input", () => {
+      // Typing a time of one's own keeps "Other" open, even when it equals a preset.
+      if (control === duration || control === unit) custom = true;
+      render();
+      onChange();
+    });
+  }
+  for (const input of presetInputs) {
+    input.addEventListener("input", () => {
+      custom = input.value === "other";
+      if (!custom) setTime(Number(input.value));
+      else if (!Number.isFinite(duration.valueAsNumber)) setTime(presets[1].seconds);
       render();
       onChange();
     });
@@ -319,9 +384,8 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     set(run: RunFor): void {
       const mode = offers.includes(run.mode) ? run.mode : offers[0];
       for (const input of inputs) input.checked = input.value === mode;
-      const useMinutes = run.seconds % 60 === 0;
-      duration.value = String(useMinutes ? run.seconds / 60 : run.seconds);
-      unit.value = useMinutes ? "minutes" : "seconds";
+      custom = false;
+      setTime(run.seconds);
       pid.value = run.pid === null ? "" : String(run.pid);
       render();
     },

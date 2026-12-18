@@ -9,11 +9,17 @@ import { isTauri } from "@tauri-apps/api/core";
 import type { SummaryEvent } from "../bridge/meeting-types";
 import { mountLiveOrganize } from "./meeting-live-organize";
 import { later, stepOf } from "./summary-steps";
+import { failureKey } from "./summary-words";
 import { mountSteps } from "./summary-steps-view";
 import type { mountLiveView } from "./meeting-view";
 
 type Live = ReturnType<typeof mountLiveView>;
 type Bind = <T extends HTMLElement>(node: T, key: Message, attribute?: "aria-label" | "placeholder") => T;
+
+/** How often the page reads a meeting that ends, for how long, and then how often it goes on reading while its summary still runs. */
+const FAST_MS = 120_000;
+const FAST_POLL_MS = 2200;
+const SLOW_POLL_MS = 10_000;
 
 export type MeetingPagesHost = {
   translate(key: Message): string;
@@ -38,6 +44,8 @@ export function mountMeetingPages(host: MeetingPagesHost) {
   const finishName = h("h3");
   const finishNotes = actionButton({ label: bind(h("span"), "meetingFinishNotesAction"), onClick: () => openFinished("notes") });
   const finishOpen = actionButton({ label: bind(h("span"), "meetingFinishOpen"), tone: "primary", onClick: () => openFinished("summary") });
+  // The summary of this meeting failed: the page says why and offers to write it again from here.
+  const finishRetry = actionButton({ icon: "rotate-ccw", label: bind(h("span"), "liveRetry"), attributes: { hidden: true } });
   const finishRecover = actionButton({
     label: bind(h("span"), "meetingNotesRecover"),
     attributes: { hidden: true },
@@ -65,7 +73,18 @@ export function mountMeetingPages(host: MeetingPagesHost) {
   }
   function onFinishEvent(event: SummaryEvent): void {
     if (!finished || event.meeting !== finished.id) return;
-    if (event.kind === "state" && event.state === "failed" && (event.pass === "final" || event.pass === "classify")) return finishProgress.set(false);
+    if (event.kind === "state" && event.state === "failed" && (event.pass === "final" || event.pass === "classify")) {
+      if (event.pass === "final") {
+        finishFailed = event.code ?? "meetingsSummaryFailed";
+        void updateFinish();
+      }
+      return finishProgress.set(false);
+    }
+    // Any work of the pass that follows says that the summary is on its way again.
+    if (event.kind !== "summary" && event.kind !== "classified" && (event.kind === "stage" || event.state === "working" || event.state === "queued") && finishFailed !== undefined) {
+      finishFailed = undefined;
+      void updateFinish();
+    }
     finishStep(stepOf(event, true), event.kind === "stage" ? event : null);
   }
   if (isTauri()) void listen<SummaryEvent>("meeting-summary", payload => onFinishEvent(payload.payload));
@@ -77,10 +96,25 @@ export function mountMeetingPages(host: MeetingPagesHost) {
         finishCheck("audio-lines", "meetingPrepLocalTranscription", "transcript"),
         finishCheck("users", "meetingFinishVoiceReview", "voices"),
         finishCheck("file-text", "liveSummary", "summary"), finishProgress.root, organize.card),
-      h("div", { class: "meeting-paper-actions" }, finishNotes, finishRecover, h("span", { class: "meeting-paper-spacer" }), finishOpen)));
+      h("div", { class: "meeting-paper-actions" }, finishNotes, finishRecover, finishRetry, h("span", { class: "meeting-paper-spacer" }), finishOpen)));
   let finished: NonNullable<MeetingsState["recording"]> | undefined;
   let finishPoll = 0;
+  /** Until when the page reads the meeting every couple of seconds; after it, a slower read keeps following the same run. */
   let finishWatchUntil = 0;
+  /** The code of the failure of the final summary of this meeting, while it stands. */
+  let finishFailed: string | undefined;
+  finishRetry.addEventListener("click", () => {
+    const item = finished;
+    if (!item || !finishFailed) return;
+    finishFailed = undefined;
+    finishWatchUntil = Date.now() + FAST_MS;
+    void updateFinish();
+    desktop.regenerateMeetingSummary(item.id).catch((error: unknown) => {
+      if (finished !== item) return;
+      finishFailed = typeof error === "string" ? error : "meetingsSummaryFailed";
+      void updateFinish();
+    });
+  });
 
   function openFinished(tab: "summary" | "notes"): void {
     if (finished) host.openMeeting(finished.id, tab);
@@ -113,14 +147,19 @@ export function mountMeetingPages(host: MeetingPagesHost) {
     finishText.voices.dataset.ready = String(!!doc && !doc.transcribing && !doc.unnamed && hasText);
     setText(finishText.voices, !doc || doc.transcribing ? pending : doc.unnamed ? t("meetingFinishReviewPending") : hasText ? ready : t("meetingFinishNoText"));
     const summaryReady = !!doc?.summary && !doc.summary.live;
+    // A failure is said until the summary is written again: the page never keeps saying "no summary yet" over it.
+    const summaryFailed = finishFailed !== undefined && !summaryReady;
     finishText.summary.dataset.ready = String(summaryReady);
-    setText(finishText.summary, summaryReady ? t("meetingFinishSummaryReady") : !doc || doc.transcribing ? pending : hasText ? t("meetingFinishSummaryPending") : t("meetingFinishNoText"));
+    setText(finishText.summary, summaryReady ? t("meetingFinishSummaryReady") : summaryFailed ? t(failureKey(finishFailed))
+      : !doc || doc.transcribing ? pending : hasText ? t("meetingFinishSummaryPending") : t("meetingFinishNoText"));
+    setHidden(finishRetry, !summaryFailed);
     finishNotes.disabled = !doc;
     finishOpen.disabled = !doc;
-    // A long meeting takes minutes to read again: the page waits for the pass, then for the summary that follows it.
-    if (improving) finishWatchUntil = Math.max(finishWatchUntil, Date.now() + 120_000);
-    if (Date.now() < finishWatchUntil && (!doc || (notesPending && !canRecover) || doc.transcribing || (!partial && hasText && !summaryReady))) {
-      finishPoll = window.setTimeout(() => void updateFinish(), 2200);
+    // A long meeting takes minutes to read again: the page waits for the pass, then for the summary that follows it. It reads
+    // every couple of seconds for the first two minutes and then more slowly, until the run is over or fails, so it never goes stale.
+    if (improving) finishWatchUntil = Math.max(finishWatchUntil, Date.now() + FAST_MS);
+    if (!doc || (notesPending && !canRecover) || doc.transcribing || improving || (!partial && hasText && !summaryReady && !summaryFailed)) {
+      finishPoll = window.setTimeout(() => void updateFinish(), Date.now() < finishWatchUntil ? FAST_POLL_MS : SLOW_POLL_MS);
     }
   }
 
@@ -235,6 +274,7 @@ export function mountMeetingPages(host: MeetingPagesHost) {
       setText(finishName, "");
       for (const value of Object.values(finishText)) setText(value, "");
     }
+    finishFailed = undefined;
     if (["notes", "finish", "recover-notes"].includes(host.selectedTab())) host.showLibrary();
   }
 
@@ -267,15 +307,19 @@ export function mountMeetingPages(host: MeetingPagesHost) {
 
   function showFinish(item: NonNullable<MeetingsState["recording"]>): void {
     finished = item;
+    finishFailed = undefined;
     finishSteps.set(null);
     finishProgress.set(false);
     // The sample device has no events: it plays the steps of the pass.
     if (!isTauri()) {
       const play = [["sent", 600], ["thinking", 1600], ["writing", 4200], ["classifying", 6000], ["done", 8000]] as const;
-      for (const [step, at] of play) window.setTimeout(() => { if (finished === item) finishStep(step); }, at);
+      // `?finish=fails` plays a summary that fails, to see how the page says it.
+      if (new URLSearchParams(location.search).get("finish") === "fails") {
+        window.setTimeout(() => { if (finished === item) onFinishEvent({ kind: "state", meeting: item.id, pass: "final", state: "failed", code: "meetingsSummaryFailed" }); }, 2500);
+      } else for (const [step, at] of play) window.setTimeout(() => { if (finished === item) finishStep(step); }, at);
     }
     organize.follow(item.id).catch(() => {});
-    finishWatchUntil = Date.now() + 120_000;
+    finishWatchUntil = Date.now() + FAST_MS;
     host.selectTab("finish");
     host.focusPage(finishHeading, "finish");
     void updateFinish();

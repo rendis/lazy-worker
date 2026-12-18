@@ -66,21 +66,12 @@ label.settings-title { cursor: pointer; }
 .settings-update-action { display: grid; justify-items: end; align-items: center; }
 /* A question in place of the action keeps the text beside it: it wraps over its two buttons within a fixed width. */
 
-/* Accessibility is a row like the others: its lock is the icon of the row, and its help opens under the row. */
-.settings-permissions { position: relative; }
-.settings-permissions h2 { font-size: 15px; font-weight: 450; }
-.settings-title.permission-heading-title { flex-wrap: wrap; }
-#accessibility-status { transition: color var(--theme-ink-motion, 0s); }
-.settings-permissions .permission-symbol { display: inline-grid; width: 16px; height: 16px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--secondary); }
-.settings-permissions .permission-symbol .lucide { width: 16px; height: 16px; }
-/* A granted permission reads at a glance: an open lock and the status in green. */
-.settings-preferences[data-permission-granted] .permission-symbol { color: var(--online); }
-.settings-preferences[data-permission-granted] .permission-symbol .lucide:first-child { display: none; }
-.settings-preferences[data-permission-granted] .permission-symbol .lucide:last-child { display: block; }
-.settings-preferences[data-permission-granted] #accessibility-status { color: var(--online); font-weight: 650; }
+/* Permissions and privacy: a row says what it lets the app do, what it is now, and its one action. */
+.settings-title.permission-heading-title { flex-wrap: wrap; row-gap: 4px; }
+.permission-row-end { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.permission-row-action { white-space: nowrap; }
 .settings-preferences[data-permission-pending] .settings-presentation .switch { opacity: .76; }
-.settings-preferences[data-permission-pending] .permission-symbol { color: var(--pending-color); }
-.settings-preferences[data-permission-pending] #accessibility-status { color: var(--pending-color); }
+.settings-column > h2[data-permission-group]:not(:first-child) { margin-top: var(--workspace-section-gap); }
 
 /* Independent groups return to reading order on narrow pages. A closed fold takes no space. */
 #settings-panel-general { row-gap: var(--workspace-section-gap); }
@@ -207,10 +198,6 @@ label.settings-title { cursor: pointer; }
   color: var(--secondary);
   margin-inline-end: 2px;
 }
-.onboarding-shortcut-presets {
-  margin-top: 10px;
-  padding-inline-start: 28px;
-}
 .shortcut-preset {
   display: inline-flex;
   align-items: center;
@@ -255,9 +242,6 @@ label.settings-title { cursor: pointer; }
 }
 .shortcut-status[data-disabled="true"] {
   opacity: .46;
-}
-.onboarding-shortcut-status {
-  padding-inline-start: 28px;
 }
 .shortcut-status[data-tone="warning"] {
   color: var(--pending-color);

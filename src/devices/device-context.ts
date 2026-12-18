@@ -20,8 +20,6 @@ import type { CardsApi } from "./device-cards";
 import type { UpdatesApi } from "./device-updates";
 import type { ViewApi } from "./device-view";
 
-/** How long the result of a pairing that worked stays before its window closes by itself, in milliseconds. */
-export const RESULT_CLOSE = 8000;
 export const openKey = "lazy-worker-devices-open";
 
 export type Host = {

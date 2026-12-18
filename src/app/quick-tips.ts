@@ -16,7 +16,7 @@ export type QuickTipsHost = {
   startToolsOnLaunch(): boolean;
 };
 
-/** Keeps every Quick start control's tooltip in step with its checked state, startup setting, and current view. */
+/** Keeps every Quick start control's tooltip in step with its checked (or pressed) state, startup setting, and current view. */
 export function mountQuickTips(host: QuickTipsHost) {
   /**
    * What a Quick start control says: with a name, what happens to that thing, by whether it is marked (`on`), the
@@ -33,12 +33,12 @@ export function mountQuickTips(host: QuickTipsHost) {
   /** Writes the tip of one Quick start control from what it shows now. A pill that says why it is off keeps that. */
   function writeQuickTip(node: HTMLElement): void {
     if (node.classList.contains("reason")) return;
-    const input = node.querySelector<HTMLInputElement>("input");
+    const input = node.querySelector<HTMLInputElement | HTMLButtonElement>("input, button");
     const tool = input?.dataset.toolInclude as ToolId | undefined;
     const toolName = tool && quickNames[tool];
     const labelled = input?.getAttribute("aria-labelledby")?.split(" ").pop();
     const name = node.dataset.quickName || (toolName ? host.translate(toolName) : labelled ? document.getElementById(labelled)?.textContent?.trim() : undefined);
-    setAttribute(node, node.hasAttribute("data-quick-tip") ? "data-tip" : "data-quick-start-hint", quickStartHint(name, input?.checked ?? true));
+    setAttribute(node, node.hasAttribute("data-quick-tip") ? "data-tip" : "data-quick-start-hint", quickStartHint(name, input instanceof HTMLButtonElement ? input.ariaPressed === "true" : input?.checked ?? true));
   }
 
   // A control whose module drew it since the last render, or whose switch just moved, says the truth when looked at.

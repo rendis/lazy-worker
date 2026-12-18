@@ -16,7 +16,7 @@ const REGROUP_AFTER = 900;
  * reorders the list: a tool turns on and off by itself (timers, schedules, other devices), and a row that moves by itself
  * is a jump. A filter or a search shows a flat list in the fixed order.
  */
-export function mountHomeTools(options: { translate: () => ((message: Message) => string) | undefined; refreshIcons: () => void }) {
+export function mountHomeTools(options: { translate: () => ((message: Message) => string) | undefined; refreshIcons: () => void; revealOptions: () => void }) {
   const t = (message: Message) => options.translate()?.(message) ?? message;
   const list = document.getElementById("home-tools")!;
   const active = document.getElementById("home-active-value")!;
@@ -28,11 +28,11 @@ export function mountHomeTools(options: { translate: () => ((message: Message) =
     box.root.classList.add("home-tool-slot");
     list.append(box.root);
     // Detect meetings has no bolt: it is never in Quick start.
-    const quickInput = row.querySelector<HTMLInputElement>("[data-tool-include]");
+    const quickInput = row.querySelector<HTMLInputElement | HTMLButtonElement>("[data-tool-include]");
     return {
       row,
       box,
-      quick: () => quickInput?.checked ?? false,
+      quick: () => (quickInput instanceof HTMLButtonElement ? quickInput.getAttribute("aria-pressed") === "true" : quickInput?.checked ?? false),
       on: () => (row.querySelector<HTMLElement>(".status")?.dataset.mode ?? "off") !== "off",
       words: () => (row.querySelector(".home-tool-name")?.textContent ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase(),
     };
@@ -115,14 +115,18 @@ export function mountHomeTools(options: { translate: () => ((message: Message) =
     clearSearch();
     setFilter("all");
   });
-  // "/" goes to the search while Inicio shows and no field has the focus.
+  // "/" goes to the search while Inicio shows and no field has the focus. The options that hold it open first.
   document.addEventListener("keydown", event => {
     if (event.key !== "/" || view.hidden || event.metaKey || event.ctrlKey || event.altKey) return;
     if ((event.target as Element | null)?.closest("input, textarea, select, [contenteditable]")) return;
     event.preventDefault();
+    options.revealOptions();
     search.input.focus();
   });
   // A bolt moves its row to its group a moment later.
+  list.addEventListener("click", event => {
+    if ((event.target as Element).closest("[data-tool-include]")) schedule();
+  });
   list.addEventListener("change", event => {
     if ((event.target as Element).matches("[data-tool-include]")) schedule();
   });

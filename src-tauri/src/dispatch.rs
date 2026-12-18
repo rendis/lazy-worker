@@ -287,6 +287,7 @@ async fn run(
             | Request::GetNotificationPermission
             | Request::ListNotifications
             | Request::OpenNotificationSettings
+            | Request::OpenLocalNetworkSettings
             | Request::PlayNotificationSound { .. }
             | Request::RecordNotification { .. }
             | Request::RequestNotificationPermission
@@ -308,6 +309,7 @@ async fn run(
             | Request::SetSchedule { .. }
             | Request::SetStartToolsOnLaunch { .. }
             | Request::SetToolActive { .. }
+            | Request::StartCaffeinateFor { .. }
             | Request::StartSelectedTools
             | Request::StopSelectedTools
         ) => tools::run(request, origin, app, controller).await,

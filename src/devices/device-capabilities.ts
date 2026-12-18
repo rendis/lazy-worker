@@ -1,4 +1,5 @@
 import type { AccessLevel, CapabilityId, CapabilityModule, DeclaredCapability } from "../bridge/desktop";
+import { levelOf, levels, levelWord, ownerOf, type LevelKind, type Owner, type OwnerLevels } from "./level-words";
 import type { Message } from "../i18n/messages";
 import { collapse, fill, h, setAttribute, setText } from "../ui/dom";
 import { fadeText, setHidden } from "../ui/motion";
@@ -13,16 +14,6 @@ type Host = {
   translate(key: Message): string;
   refreshIcons(): void;
 };
-
-export type LevelKind = AccessLevel["kind"];
-
-/** The three levels, from the most to the least, with their icon, word, and plain hint. */
-export const levels: { kind: LevelKind; icon: string; label: Message; hint: Message }[] = [
-  { kind: "full", icon: "shield-check", label: "levelFull", hint: "levelFullHint" },
-  { kind: "custom", icon: "sliders-horizontal", label: "levelCustom", hint: "levelCustomHint" },
-  { kind: "paired", icon: "link", label: "levelPaired", hint: "levelPairedHint" },
-];
-export const levelOf = (kind: LevelKind) => levels.find(item => item.kind === kind)!;
 
 /** The words and icon of each capability. A capability that the app adds needs its line here and in `messages.ts`. */
 const capabilityText: Record<CapabilityId, { icon: string; label: Message }> = {
@@ -43,16 +34,40 @@ const moduleNames: Record<CapabilityModule, Message> = {
 };
 
 /**
- * The word of a level. Custom says how many capabilities its list grants, also while another level is on: `custom` is
- * the list it brings back.
+ * "Is this device yours?" as one `.segments` group of two answers with an icon beside each word, and a one-line hint.
+ * The answer only picks which of two levels the person at this device offers first; each capability can still change.
  */
-export function levelWord(t: (key: Message) => string, level: AccessLevel | undefined, kind: LevelKind, total: number,
-  custom?: readonly CapabilityId[]): string {
-  if (kind === "custom") {
-    const list = level?.kind === "custom" ? level.capabilities : custom;
-    if (list) return fill(t("levelCustomCount"), { n: list.length, m: total });
-  }
-  return t(levelOf(kind).label);
+export function ownerChoice(t: (key: Message) => string, pick: (owner: Owner) => void) {
+  const options: { value: Owner; icon: string; label: Message }[] = [
+    { value: "mine", icon: "user-round", label: "ownerMine" },
+    { value: "other", icon: "users", label: "ownerOther" },
+  ];
+  const parts = options.map(item => ({ ...item, word: h("span") }));
+  const hint = h("p", { class: "setting-note owner-hint" });
+  const group = segments({
+    name: "owner", class: "owner-choice", icons: true, fit: true,
+    choices: parts.map(item => ({ value: item.value, icon: item.icon, label: [h("span", { class: "level-word" }, item.word)] })),
+  });
+  const buttons = parts.map((item, index) => {
+    const button = group.querySelectorAll("button")[index];
+    button.addEventListener("click", () => pick(item.value));
+    return { ...item, button };
+  });
+  return {
+    group,
+    hint,
+    /** Shows `owner` as chosen (nothing when the level is neither), with the count the recommended level grants. */
+    show(owner: Owner | undefined, count: { n: number; m: number }): void {
+      group.setAttribute("aria-label", t("ownerQuestion"));
+      // A level that is neither answer (Full control, or a list the person made) leaves the pill off both.
+      group.toggleAttribute("data-none", owner === undefined);
+      for (const item of buttons) {
+        setText(item.word, t(item.label));
+        setAttribute(item.button, "aria-pressed", String(item.value === owner));
+      }
+      fadeText(hint, owner === "mine" ? fill(t("ownerMineHint"), count) : owner === "other" ? t("ownerOtherHint") : "");
+    },
+  };
 }
 
 /**
@@ -81,12 +96,13 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
     hint,
     buttons,
     /** Shows `level` as chosen, and Custom with the count of `custom`. Each word is set again, so a change of language reaches them. */
-    show(level: AccessLevel, total: number, custom?: readonly CapabilityId[]): void {
+    show(level: AccessLevel, total: number, custom?: readonly CapabilityId[], recommended?: readonly CapabilityId[]): void {
       group.setAttribute("aria-label", t("levelLabel"));
       for (const item of buttons) {
-        const word = levelWord(t, level, item.kind, total, custom);
+        const word = levelWord(t, level, item.kind, total, custom, recommended);
         setText(item.word, word);
-        setText(item.room, item.kind === "custom" ? fill(t("levelCustomCount"), { n: total, m: total }) : word);
+        // Room for the longer of the two names the Custom option can show.
+        setText(item.room, item.kind === "custom" ? fill(t("levelRecommendedCount"), { n: total, m: total }) : word);
         setAttribute(item.button, "aria-label", `${word}. ${t(item.hint)}`);
         setAttribute(item.button, "aria-pressed", String(item.kind === level.kind));
       }
@@ -105,6 +121,8 @@ export type PermissionsTarget = {
   level?: AccessLevel;
   /** The list that Custom brings back. */
   custom: CapabilityId[];
+  /** The two levels of "Is this device yours?". Without them the window does not ask it. */
+  owner?: OwnerLevels;
 };
 
 /**
@@ -136,7 +154,16 @@ export function mountCapabilityWindow(host: Host) {
     if (kind === level.kind && kind !== "custom") return;
     propose(next);
   });
-  const levelBox = h("div", { class: "permissions-level" }, choice.group, choice.hint);
+  const owner = ownerChoice(t, who => {
+    if (!target?.owner) return;
+    const next = who === "mine" ? target.owner.recommended : target.owner.other;
+    if (ownerOf(level, target.owner) === who) return;
+    propose(next);
+  });
+  const ownerQuestionText = h("span");
+  const ownerRow = h("div", { class: "permissions-owner" },
+    settingRow({ icon: "user-round", label: ownerQuestionText, control: owner.group }), owner.hint);
+  const levelBox = h("div", { class: "permissions-level" }, ownerRow, choice.group, choice.hint);
   // A level without the mailbox deletes what waits for that device, so the window asks first when something does.
   const question = h("span");
   const questionDetail = h("span");
@@ -227,7 +254,13 @@ export function mountCapabilityWindow(host: Host) {
     setText(title, fill(t("capabilitiesTitle"), { name: target.name }));
     const listOnly = target.level === undefined;
     const custom = listOnly || level.kind === "custom";
-    if (!listOnly) choice.show(level, target.registry.length, level.kind === "custom" ? level.capabilities : target.custom);
+    if (!listOnly) choice.show(level, target.registry.length, level.kind === "custom" ? level.capabilities : target.custom, target.owner?.recommended.kind === "custom" ? target.owner.recommended.capabilities : undefined);
+    const asks = !listOnly && target.owner !== undefined;
+    setHidden(ownerRow, !asks);
+    if (asks && target.owner) {
+      setText(ownerQuestionText, t("ownerQuestion"));
+      owner.show(ownerOf(level, target.owner), { n: target.owner.recommended.kind === "custom" ? target.owner.recommended.capabilities.length : 0, m: target.registry.length });
+    }
     for (const input of list.querySelectorAll<HTMLInputElement>("input[data-capability]")) {
       const on = chosen.has(input.dataset.capability as CapabilityId);
       if (input.checked !== on) input.checked = on;

@@ -712,7 +712,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             audio.request_microphone();
             json(microphone(audio.microphone_access()))
         }
-        OpenMyMeetingVoice { device, language } => {
+        OpenMyMeetingVoice { device, language, test } => {
             let device = voice_device(device)?;
             // The language of the text the person reads, so the quick readings write its words.
             let language = match language.as_deref() {
@@ -734,10 +734,15 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             }
             // The voiceprint needs an open vault, which the window then keeps open. A vault that needs Touch ID is opened by
             // the view first (`UnlockMeetings`, explained before it asks), never from here in the middle of a reading.
-            if readable(controller)?.state().locked {
-                return Err(vault::LOCKED);
+            // "Try the microphone" keeps nothing, so it neither needs the vault nor touches it.
+            if test {
+                voice.open_test(device, language, engine)?;
+            } else {
+                if readable(controller)?.state().locked {
+                    return Err(vault::LOCKED);
+                }
+                voice.open(device, language, engine)?;
             }
-            voice.open(device, language, engine)?;
             Ok(Value::Null)
         }
         FinishMyMeetingVoice => {

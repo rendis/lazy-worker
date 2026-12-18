@@ -26,6 +26,8 @@ export const systemBridge = {
   showWindowTitlebar: !native || macApp,
   showUpdateCheck: !native || macApp,
   showPresentationPrivacy: !native || macApp,
+  /** The macOS permissions that Settings lists, with their states: on macOS, and in a browser preview that shows samples. */
+  showsPermissions: !native || macApp,
   /** The language and theme of the person at this window. They are always read on this device. */
   async getViewer(): Promise<Viewer> {
     if (native) return call("getViewer");
@@ -235,9 +237,11 @@ export const systemBridge = {
   },
   async listProcesses(): Promise<RunningProcess[]> {
     return native ? call("listCaffeinateProcesses") : [
-      { pid: 410, name: "Finder" },
-      { pid: 625, name: "Safari" },
-      { pid: 867, name: "Terminal" },
+      { pid: 410, name: "Finder", bundleId: "com.apple.finder" },
+      { pid: 625, name: "Safari", bundleId: "com.apple.Safari" },
+      { pid: 867, name: "Terminal", bundleId: "com.apple.Terminal" },
+      { pid: 1203, name: "launchd" },
+      { pid: 1544, name: "node" },
     ];
   },
   async getStatuses(): Promise<Statuses> {
@@ -349,6 +353,11 @@ export const systemBridge = {
   async setToolActive(tool: ToolId, active: boolean): Promise<Statuses> {
     if (native) return call("setToolActive", { tool, active });
     return preview.awake.setToolActive(tool, active);
+  },
+  /** Turns Keep awake on for this long, once. The saved settings stay as they are. */
+  async startCaffeinateFor(seconds: number): Promise<Statuses> {
+    if (native) return call("startCaffeinateFor", { seconds });
+    return preview.awake.startCaffeinateFor(seconds);
   },
   setTheme(theme: Theme): void {
     if (native) void getCurrentWindow().setTheme(theme === "system" ? null : theme).catch(() => {});

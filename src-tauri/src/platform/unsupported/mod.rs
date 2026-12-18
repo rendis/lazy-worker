@@ -205,6 +205,9 @@ impl Applications for Unsupported {
     fn running(&self) -> HashSet<AppId> {
         HashSet::new()
     }
+    fn running_apps(&self) -> Vec<RunningApp> {
+        Vec::new()
+    }
     fn pid(&self, _: &AppId) -> Option<ProcessId> {
         None
     }

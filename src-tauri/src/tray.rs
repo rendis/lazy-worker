@@ -23,6 +23,7 @@ const NOTIFICATIONS: &str = "tray-notifications";
 const OPEN: &str = "tray-open";
 const LAUNCHER: &str = "tray-launcher";
 const START_SELECTED: &str = "tray-start-selected";
+const STOP_SELECTED: &str = "tray-stop-selected";
 const ACTIVITY: &str = "tray-activity";
 const CAFFEINATE: &str = "tray-caffeinate";
 const PROXY: &str = "tray-proxy";
@@ -36,6 +37,21 @@ struct ToolState {
     supported: bool,
     active: bool,
     failed: bool,
+    /// Minutes until a running tool turns itself off, rounded up. Only a tool with a timer has them.
+    minutes_left: Option<u64>,
+}
+
+/// "47 min" or "1 h 5 min", with the words that say what is left.
+fn time_left(minutes: u64, spanish: bool) -> String {
+    let span = if minutes >= 60 {
+        match minutes % 60 {
+            0 => format!("{} h", minutes / 60),
+            rest => format!("{} h {rest} min", minutes / 60),
+        }
+    } else {
+        format!("{minutes} min")
+    };
+    if spanish { format!("faltan {span}") } else { format!("{span} left") }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -46,6 +62,7 @@ struct MenuState {
     /// The notifications that the bell shows. Each one is still new.
     unread: usize,
     can_start_selected: bool,
+    can_stop_selected: bool,
     update_available: bool,
     activity: ToolState,
     caffeinate: ToolState,
@@ -67,21 +84,25 @@ impl MenuState {
             supported: statuses.activity.supported,
             active: statuses.activity.mode != "off",
             failed: statuses.activity.error.is_some(),
+            minutes_left: statuses.activity.seconds_left.filter(|_| statuses.activity.mode != "off").map(|seconds| seconds.div_ceil(60)),
         };
         let caffeinate = ToolState {
             supported: statuses.caffeinate.supported,
             active: statuses.caffeinate.mode != "off",
             failed: statuses.caffeinate.error.is_some(),
+            minutes_left: statuses.caffeinate.seconds_left.filter(|_| statuses.caffeinate.mode != "off").map(|seconds| seconds.div_ceil(60)),
         };
         let proxy = ToolState {
             supported: statuses.proxy.supported,
             active: statuses.proxy.mode != "off",
             failed: statuses.proxy.error.is_some(),
+            minutes_left: None,
         };
         let meetings = ToolState {
             supported: statuses.meetings.supported,
             active: statuses.meetings.mode != "off",
             failed: statuses.meetings.error.is_some(),
+            minutes_left: None,
         };
         Some(Self {
             spanish: speaks_spanish(preferences.language),
@@ -95,6 +116,9 @@ impl MenuState {
                     && caffeinate.supported
                     && !caffeinate.active)
                 || (preferences.quick_start.proxy && proxy.supported && !proxy.active),
+            can_stop_selected: (preferences.quick_start.activity && activity.active)
+                || (preferences.quick_start.caffeinate && caffeinate.active)
+                || (preferences.quick_start.proxy && proxy.active),
             update_available: crate::updates::has_update(app),
             controlled_by: controlled_by(app),
             activity,
@@ -114,6 +138,7 @@ impl MenuState {
         let (
             open,
             start_selected,
+            stop_selected,
             quit,
             start_activity,
             stop_activity,
@@ -129,6 +154,7 @@ impl MenuState {
             (
                 "Abrir panel",
                 "Encender selección",
+                "Apagar selección",
                 "Salir de Lazy Worker",
                 "Encender Parecer activo",
                 "Apagar Parecer activo",
@@ -145,6 +171,7 @@ impl MenuState {
             (
                 "Open Panel",
                 "Turn On Selected",
+                "Turn Off Selected",
                 "Quit Lazy Worker",
                 "Turn On Appear active",
                 "Turn Off Appear active",
@@ -160,8 +187,13 @@ impl MenuState {
         };
         let tool_label = |tool: ToolState, start: &str, stop: &str| {
             let action = if tool.active { stop } else { start };
-            let suffix = if tool.failed { " (error)" } else { "" };
-            format!("{action}{suffix}")
+            let left = tool.minutes_left.map(|minutes| format!(" · {}", time_left(minutes, self.spanish))).unwrap_or_default();
+            let suffix = match (tool.failed, self.spanish) {
+                (false, _) => "",
+                (true, true) => " – requiere atención",
+                (true, false) => " – needs attention",
+            };
+            format!("{action}{left}{suffix}")
         };
         let controlled = match (self.controlled_by.as_slice(), self.spanish) {
             ([], _) => String::new(),
@@ -187,6 +219,7 @@ impl MenuState {
             },
             launcher: if self.spanish { "Buscador rápido" } else { "Quick Launcher" },
             start_selected,
+            stop_selected,
             quit,
             activity: tool_label(self.activity, start_activity, stop_activity),
             caffeinate: tool_label(self.caffeinate, start_caffeinate, stop_caffeinate),
@@ -204,6 +237,7 @@ struct Labels {
     open: &'static str,
     launcher: &'static str,
     start_selected: &'static str,
+    stop_selected: &'static str,
     quit: &'static str,
     activity: String,
     caffeinate: String,
@@ -223,6 +257,7 @@ struct Controls {
     open: MenuItem<tauri::Wry>,
     launcher: MenuItem<tauri::Wry>,
     start_selected: MenuItem<tauri::Wry>,
+    stop_selected: MenuItem<tauri::Wry>,
     activity: MenuItem<tauri::Wry>,
     caffeinate: MenuItem<tauri::Wry>,
     proxy: MenuItem<tauri::Wry>,
@@ -278,9 +313,11 @@ impl Controls {
         if rendered.spanish != state.spanish {
             self.launcher.set_text(labels.launcher)?;
             self.start_selected.set_text(labels.start_selected)?;
+            self.stop_selected.set_text(labels.stop_selected)?;
             self.quit.set_text(labels.quit)?;
         }
         self.start_selected.set_enabled(state.can_start_selected)?;
+        self.stop_selected.set_enabled(state.can_stop_selected)?;
         self.activity.set_text(labels.activity)?;
         self.activity.set_enabled(state.activity.supported)?;
         self.caffeinate.set_text(labels.caffeinate)?;
@@ -321,6 +358,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
             labels.start_selected,
             state.can_start_selected,
         )?,
+        stop_selected: item(STOP_SELECTED, labels.stop_selected, state.can_stop_selected)?,
         activity: item(ACTIVITY, &labels.activity, state.activity.supported)?,
         caffeinate: item(CAFFEINATE, &labels.caffeinate, state.caffeinate.supported)?,
         proxy: item(PROXY, &labels.proxy, state.proxy.supported)?,
@@ -343,6 +381,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         &controls.launcher,
         &PredefinedMenuItem::separator(app)?,
         &controls.start_selected,
+        &controls.stop_selected,
         &controls.activity,
         &controls.caffeinate,
         &controls.proxy,
@@ -397,6 +436,7 @@ pub fn refresh(app: &AppHandle) {
 enum Action {
     Record(bool),
     StartSelected,
+    StopSelected,
     SetActive(ToolId, bool),
 }
 
@@ -425,6 +465,7 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             return refresh(app);
         }
         START_SELECTED => Action::StartSelected,
+        STOP_SELECTED => Action::StopSelected,
         RECORD => Action::Record(!app.state::<Controls>().rendered.lock().unwrap().recording),
         ACTIVITY | CAFFEINATE | PROXY | MEETINGS => {
             let controls = app.state::<Controls>();
@@ -457,6 +498,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
                 Action::Record(_) => {}
                 Action::StartSelected => {
                     tools.start_selected();
+                }
+                Action::StopSelected => {
+                    tools.stop_selected();
                 }
                 Action::SetActive(tool, active) => {
                     let current = tools.statuses();
@@ -726,6 +770,23 @@ mod tests {
         assert_eq!(state.labels().controlled, "Controlado por 2 dispositivos");
         state.controlled_by.pop();
         assert_eq!(state.labels().controlled, "Controlado por Studio");
+    }
+
+    #[test]
+    fn a_running_timer_shows_what_is_left_and_a_failure_says_so_in_words() {
+        assert_eq!(time_left(47, false), "47 min left");
+        assert_eq!(time_left(65, false), "1 h 5 min left");
+        assert_eq!(time_left(120, true), "faltan 2 h");
+        let mut state = MenuState {
+            caffeinate: ToolState { supported: true, active: true, failed: false, minutes_left: Some(47) },
+            ..MenuState::default()
+        };
+        assert_eq!(state.labels().caffeinate, "Turn Off Keep awake · 47 min left");
+        state.activity.failed = true;
+        assert_eq!(state.labels().activity, "Turn On Appear active – needs attention");
+        state.spanish = true;
+        assert_eq!(state.labels().caffeinate, "Apagar Mantener despierto · faltan 47 min");
+        assert_eq!(state.labels().activity, "Encender Parecer activo – requiere atención");
     }
 
     #[test]

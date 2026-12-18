@@ -65,6 +65,8 @@ export type RunOptions = {
   edited: boolean;
   /** The characters of the transcript, for the estimate of what goes to the model. */
   chars: number;
+  /** One line under the name: what this run redoes and what it keeps. */
+  lead?: string;
   /** What starts checked; a row that is absent is not offered. */
   redo: RunRedo;
   /** Which rows can be changed (Regenerate always writes the summary). */
@@ -524,6 +526,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     });
     return [
       h("p", { class: "meetings-run-meeting" }, run.meeting),
+      ...(run.lead ? [h("p", { class: "setting-note meetings-run-lead" }, run.lead)] : []),
       h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("runRedo"))),
       h("div", { class: "meetings-run-options", role: "group", "aria-label": t("runRedo") }, ...rows),
       ...(run.edited && run.redo.summary ? [notice({ text: t("runEdited"), tone: "pending", class: "meetings-run-edited" })] : []),

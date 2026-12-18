@@ -13,6 +13,7 @@ import { mountJobs } from "./meeting-jobs";
 import { mountMeetingPages } from "./meetings-pages";
 import { costText, effortMark, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
 import { summariesChosen } from "../bridge/meeting-summaries";
+import { mountBanner } from "./meeting-banner";
 import { mountStatus, needs, setSlot } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
@@ -26,7 +27,7 @@ import { mountMyVoice } from "./meeting-my-voice";
 import { mountPreparation } from "./meeting-preparation";
 import { mountGlossary } from "./meeting-glossary";
 import { mountWindow } from "../ui/windows";
-import { askPermission } from "../ui/permission";
+import { askKnown, askPermission, rememberExplained, wasExplained } from "../ui/permission";
 
 /**
  * The Meetings view: the library tab (`meeting-library.ts`) and the settings, a tab bar over one pane for each part. Everything
@@ -1108,8 +1109,27 @@ export function mountMeetings(host: Host) {
     },
     // The status says what waits, so it opens on it: the summaries when they are what is missing.
     open: from => jobs.open(from, engineProblem() || !summariesChosen(settings, state?.models) ? "summary" : undefined),
+    allowMicrophone: from => void (async () => {
+      try {
+        if (state?.microphone === "denied") await desktop.openMeetingPrivacySettings("microphone");
+        else if (await askKnown("microphone", t, from)) await desktop.askMeetingMicrophone();
+        await api.refresh();
+      } catch (error) {
+        host.fail(error);
+      }
+    })(),
   });
   renders.push(status.render);
+  // The same readiness, said in plain words at the top of the library: what downloads, that recording works, and the one choice that waits.
+  const banner = mountBanner({
+    translate: t, language: host.language, settings: () => settings, state: () => state, engineProblem,
+    shown: () => enabled && supported === true && !host.remote,
+    chooseSummaries: from => jobs.pick("summary", from),
+    refresh: () => api.refresh(),
+    fail: error => host.fail(error),
+  });
+  renders.push(banner.render);
+  library.banner.append(banner.root);
   const statusSlot = h("span", { class: "meetings-status-slot" }, status.root);
   const help = heading.querySelector<HTMLElement>(".module-help")!;
   const backIcon = iconButton({ icon: "chevron-left", label: t("meetingsSettingsBack"), attributes: { tabindex: "-1" } });
@@ -1335,15 +1355,17 @@ export function mountMeetings(host: Host) {
     }
   }
 
+
   async function startRecording(source: string, watched: boolean, from: HTMLElement): Promise<void> {
     if (!state || !(await openVault(from, state.vault))) return;
-    // Shared slides and voice names follow the settings; macOS asks for the screen only once they read a window.
-    if (watched && (settings.sharedScreens || settings.proposeNames) && !state.screenRecording) {
-      const go = await askPermission({
-        from, glyph: "monitor", title: t("permScreenTitle"), why: t("permScreenWhy"), next: t("permScreenNext"), action: t("permissionRequest"),
-      });
-      if (!go) return;
+    // macOS tells an app nothing about the permission for system audio, and asks for it on the first recording that listens
+    // to the device. So the first one says what for before it starts, and the warning of a silent meeting is the way back.
+    if (source !== "microphone" && !wasExplained("systemAudio")) {
+      if (!(await askKnown("systemAudio", t, from))) return;
+      rememberExplained("systemAudio");
     }
+    // Shared slides and voice names follow the settings; macOS asks for the screen only once they read a window.
+    if (watched && (settings.sharedScreens || settings.proposeNames) && !state.screenRecording && !(await askKnown("screenRecording", t, from))) return;
     if (!settings.firstUseDone) change(current => ({ ...current, firstUseDone: true }));
     await host.saveBeforeRecording?.();
     try {
@@ -1427,6 +1449,7 @@ export function mountMeetings(host: Host) {
       picker.retranslate();
       jobs.retranslate();
       status.retranslate();
+      banner.retranslate();
       prep.retranslate();
       if (tabs.selected() === "finish") void pages.updateFinish();
       pages.drawRecovery();

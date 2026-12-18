@@ -50,10 +50,7 @@ export function setDisabled(control: HTMLButtonElement | HTMLInputElement | HTML
   if (control.disabled !== disabled) control.disabled = disabled;
 }
 
-/** Puts values into the `{name}` markers of a translated text. */
-export function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
-}
+export { fill } from "./fill";
 
 /**
  * The words of one module or window. `bind` sets a text or an attribute from a message now, and `retranslate` sets

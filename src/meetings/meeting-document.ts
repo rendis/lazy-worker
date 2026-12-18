@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingPicture, type MeetingProfile, type MeetingsSettings } from "../bridge/desktop";
 import type { ContributionKind } from "../bridge/meeting-types";
 import { collapse, disclosure, fill, h, icon, labels, setAttribute, setText, tipped } from "../ui/dom";
-import { actionButton, hoverCard, iconButton, notice, suggestionBar, textLink, tip } from "../ui/ui";
+import { actionButton, hoverCard, iconButton, notice, suggestionBar, tip } from "../ui/ui";
 import {
   assemble, disassemble, fromSummary, SECTIONS, summaryEditor, type Counts, type Layout, type RowKind, type SummaryEditor, type Titles,
 } from "./meeting-editor";
@@ -13,7 +13,7 @@ import { mountDocumentOrganize } from "./meeting-organize";
 import { failureKey } from "./summary-words";
 import { openRunFor, type RunRedo } from "./meetings-engine";
 import { createBridge } from "./meeting-bridge";
-import { clock, LiveModel, markedIds, meetingTitle, originalToggle, speakerName, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
+import { clock, LiveModel, markedIds, meetingTitle, originalToggle, speakerName, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage, type Turn } from "./meeting-live";
 import { gapsOf } from "./meeting-losses";
 import { meetingParticipants } from "./meeting-participants";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
@@ -25,7 +25,7 @@ import { later, stepOfStage } from "./summary-steps";
 import { mountSteps } from "./summary-steps-view";
 import type { Language, Message } from "../i18n/messages";
 import { formatMeetingDate, formatMeetingLength } from "../ui/time";
-import { durations, easing, fadeThrough, hideNow, reducedMotion, setHidden, still, swap } from "../ui/motion";
+import { durations, easing, fadeThrough, hideNow, setHidden, still, swap } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 import { afterReveal, conceal } from "./meeting-navigation";
 import { isMeetingFavorite, onMeetingFavoritesChanged, toggleMeetingFavorite } from "../bridge/meeting-favorites";
@@ -352,6 +352,7 @@ export function mountMeetingDocument(host: Host) {
   // The person who recorded is among the people when their voice is in the transcript, as the counter counts them.
   const people = tokens("", "docAddPerson", items => {
     if (meeting) meeting.people = items;
+    showMeta();
     queue({ people: items });
   }, () => meeting?.segments.some(line => line.speaker === "you") ? host.settings().ownerName?.trim() || t("docOwnerSelf") : undefined, word => pendingName(word));
   const tags = tokens("#", "docAddTag", items => {
@@ -393,7 +394,15 @@ export function mountMeetingDocument(host: Host) {
     void flush();
   }
 
+  /** The short line that stands for the folded details: where the meeting is filed and how many people it has. */
+  function showMeta(): void {
+    const folder = meeting?.folder ? host.folders().find(item => item.id === meeting!.folder)?.name : undefined;
+    const count = meeting?.people.length ?? 0;
+    setText(metaNote, [folder, count > 0 ? fill(t(count === 1 ? "docMetaPeopleOne" : "docMetaPeople"), { count: String(count) }) : ""].filter(Boolean).join(" · "));
+  }
+
   function showFolder(): void {
+    showMeta();
     const name = meeting?.folder ? host.folders().find(folder => folder.id === meeting!.folder)?.name : undefined;
     setText(folderButton.querySelector<HTMLElement>(".doc-folder-name")!, name ?? (meeting?.folder ? "…" : t("docNoFolder")));
     folderPanel.replaceChildren(...folderList(meeting?.folder ?? null, folder => {
@@ -440,22 +449,28 @@ export function mountMeetingDocument(host: Host) {
   hideNow(openPeople.root, true);
   // Privacy is one lock beside the date, and the tasks one press away: the summary starts right under three short lines.
   const privacy = tip({ textKey: "docPrivateValue", class: "doc-privacy", attributes: { tabindex: "0", role: "img" } }, icon("lock-keyhole"), bind(h("span", { class: "visually-hidden" }), "docPrivateValue"));
-  const tasksJumpText = h("span");
-  const tasksJump = textLink({ class: "doc-tasks-jump", label: [icon("list-checks"), tasksJumpText] });
-  tasksJump.addEventListener("click", () => tasksSection.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }));
+  // The page opens on one short line (date, length, where it is filed, how many people), with "Details" in place of the rest:
+  // the people, the folder, the type, the tags and the usage. The tasks are a card of their own at the top of the summary.
+  const metaNote = h("span", { class: "doc-meta-note" });
+  const usageSlot = h("div", { class: "doc-usage-slot" });
+  const details = disclosure({ label: [bind(h("span"), "docDetails")], look: "link", class: "doc-details-trigger" },
+    h("div", { class: "doc-details" },
+      property("users-round", "docParticipants", h("span", { class: "doc-prop-value doc-people" }, people.root, openPeople.root), true),
+      h("div", { class: "doc-prop-line doc-prop-organize" },
+        property("folder", "docFolder", folderBox, true), property("shapes", "docKind", organize.kindRow, true),
+        property("tag", "docTags", h("span", { class: "doc-prop-value doc-tags-row" }, tags.root, organize.pendingTags), true)),
+      usageSlot));
   const properties = h("div", { class: "doc-props", role: "group", "aria-label": t("docProperties") },
-    h("div", { class: "doc-prop-line" }, property("calendar-days", "docDate", h("span", { class: "doc-prop-value" }, dateValue, privacy), true), tasksJump),
-    property("users-round", "docParticipants", h("span", { class: "doc-prop-value doc-people" }, people.root, openPeople.root), true),
-    h("div", { class: "doc-prop-line doc-prop-organize" },
-      property("folder", "docFolder", folderBox, true), property("shapes", "docKind", organize.kindRow, true),
-      property("tag", "docTags", h("span", { class: "doc-prop-value doc-tags-row" }, tags.root, organize.pendingTags), true)));
+    h("div", { class: "doc-prop-line doc-meta-line" },
+      property("calendar-days", "docDate", h("span", { class: "doc-prop-value" }, dateValue, privacy), true), metaNote, details.trigger),
+    details.root);
   track(() => properties.setAttribute("aria-label", t("docProperties")));
 
   // What the calls of this meeting used: one closed line among the properties, and a row for each job, engine and model.
   const usageList = h("div", { class: "doc-usage-list" });
   const usage = disclosure({ label: [bind(h("span"), "docUsage")], look: "link", class: "doc-usage-trigger" }, usageList);
   const usageBox = collapse(h("div", { class: "doc-usage" }, usage.trigger, usage.root));
-  properties.append(usageBox.root);
+  usageSlot.append(usageBox.root);
   // Every figure groups its thousands, so 6.900 and 21.400 read alike.
   const count = (value: number) => value.toLocaleString(host.language(), { useGrouping: true });
   function showUsage(): void {
@@ -493,7 +508,11 @@ export function mountMeetingDocument(host: Host) {
   const regenButton = iconButton({ icon: "refresh-cw", label: t("docRegenerate"), class: "doc-regenerate", onClick: () => askRun(regenButton.button, false) });
   const regenSplit = regenButton.root;
   hideNow(regenSplit, true);
-  track(() => regenButton.setLabel(t("docRegenerate")));
+  // Its tip says what it redoes and what it keeps, so nobody has to guess the difference with "Process again".
+  track(() => {
+    regenButton.setLabel(t("docRegenerate"));
+    regenButton.root.dataset.tip = `${t("docRegenerate")}. ${t("docRegenerateLead")}`;
+  });
 
   // The progress of the pass, from the stages that the work says (`meeting-summary` events), in the bar of the live view. The
   // summary under it dims and shimmers while it is written again, and the new one opens in when it arrives.
@@ -580,16 +599,8 @@ export function mountMeetingDocument(host: Host) {
   function showTasksSection(): void {
     tasksSection.toggleAttribute("data-empty", tasksList.count === 0);
     setHidden(tasksSection, tasksList.count === 0 && !editable);
-    showTasksJump();
   }
-  /** "3 tareas" at the top of the page scrolls to them; it shows only on the summary, where they are. */
-  function showTasksJump(): void {
-    const total = tasksList.count;
-    setText(tasksJumpText, fill(t(total === 1 ? "docCountTaskOne" : "docCountTaskMany"), { count: String(total) }));
-    setHidden(tasksJump, total === 0 || tabs.selected() !== "summary");
-  }
-  track(showTasksJump);
-  const ordered = [progress.root, status, summarySection, tasksSection];
+  const ordered = [progress.root, status, tasksSection, summarySection];
 
   const notes = h("textarea", { class: "doc-notes", rows: "3", spellcheck: "true", "aria-labelledby": "doc-notes-title" });
   notes.addEventListener("input", () => {
@@ -617,7 +628,6 @@ export function mountMeetingDocument(host: Host) {
       notesPanel.inert = id !== "notes";
       transcriptPanel.inert = id !== "transcript";
       setHidden(splitTip, id === "transcript");
-      showTasksJump();
       showRegenerate();
       if (id === "transcript") dockTranscript();
       else if (!layout.hasAttribute("data-panel")) panel.inert = true;
@@ -827,6 +837,9 @@ export function mountMeetingDocument(host: Host) {
       onMark: editable && !meeting.summaryOnly ? markLine : undefined,
       // A voice is named here, in the transcript, by a person at this device. A window that controls another device only reads.
       onVoice: editable ? (turn, head) => nameVoice(turn.speaker, head) : undefined,
+      // A name that waits for a yes shows ✓ and ✕ at the first line of its voice, so it is confirmed where it is read.
+      onAnswer: editable && !meeting.summaryOnly ? (turn, name, yes) => answerName(turn, name, yes) : undefined,
+      answerAt: turn => turns.find(other => other.speaker === turn.speaker)?.key === turn.key,
       pictures: pictures.length === 0 ? undefined : {
         list: pictures, url: picture => desktop.meetingPictureUrl(meeting!.id, picture.id), caption: picture => pictureCaption(t, picture),
         open: picture => openPicture(picture),
@@ -834,6 +847,28 @@ export function mountMeetingDocument(host: Host) {
     });
     drawGaps(turns);
     drawPeople();
+  }
+
+  /**
+   * Yes or no to the name that waits for a voice, from the first line of that voice in the transcript: the same answer as
+   * the popover's. A name that another voice already has would join the two, which only the popover asks about, so it opens.
+   */
+  function answerName(turn: Turn, name: string, yes: boolean): void {
+    if (!meeting || turn.speaker === null) return;
+    const voice = turn.speaker;
+    const head = transcriptList.querySelector<HTMLElement>(`[data-turn="${turn.key}"] .turn-head`);
+    const names = live?.model ? live.model.names : new Map(Object.entries(meeting.voices.names));
+    if (yes && [...names].some(([other, taken]) => other !== voice && taken.trim().toLowerCase() === name.trim().toLowerCase())) {
+      if (head) nameVoice(voice, head);
+      return;
+    }
+    const id = meeting.id;
+    const request = yes ? desktop.nameMeetingSpeaker(id, voice, name) : desktop.rejectMeetingName(id, voice);
+    void request.then(next => {
+      if (meeting?.id !== id) return;
+      live?.model.voicesEvent({ kind: "voices", meeting: id, voices: next });
+      return refreshVoices();
+    }).catch(failed);
   }
 
   /** The chips of the summary say the names that the voices have now, in the document and in the cards of the sources. */
@@ -951,6 +986,7 @@ export function mountMeetingDocument(host: Host) {
     meeting.waiting = next.waiting;
     segments = new Map(next.segments.map(line => [line.id, line]));
     people.set(meeting.people);
+    showMeta();
     drawSegments();
     host.changed();
   }
@@ -1101,7 +1137,7 @@ export function mountMeetingDocument(host: Host) {
         },
       },
       ...(!editable || meeting.summaryOnly || meeting.segments.length === 0 || poll !== 0 ? [] : [{
-        glyph: "refresh-cw", label: t("docProcessAgain"),
+        glyph: "refresh-cw", label: t("docProcessAgain"), tip: t("docProcessAgainLead"),
         run: async () => askRun(more.button, true),
       }]),
       ...(meeting.summaryOnly ? [] : [{
@@ -1267,6 +1303,7 @@ export function mountMeetingDocument(host: Host) {
     const chars = meeting.segments.reduce((sum, line) => sum + line.text.length, 0);
     const opened = openRunFor(from, {
       title: t(classify ? "docProcessAgain" : "docRegenerate"), meeting: title.value || meetingTitle(meeting, t),
+      lead: t(classify ? "docProcessAgainLead" : "docRegenerateLead"),
       edited: !!(meeting.edited || meeting.summaryDoc), chars,
       redo: { summary: true, title: true, classify },
       fixed: classify ? undefined : { summary: true, classify: false },
@@ -1548,6 +1585,8 @@ export function mountMeetingDocument(host: Host) {
       folderPanel.replaceChildren();
       setText(crumb, "");
       setText(dateValue, "");
+      setText(metaNote, "");
+      details.set(false);
       setText(folderButton.querySelector<HTMLElement>(".doc-folder-name")!, "");
       setText(copyStatus, "");
       showSuggestion();
@@ -1571,6 +1610,7 @@ export function mountMeetingDocument(host: Host) {
       retitle();
       tabs.retranslate();
       people.retranslate();
+      showMeta();
       tags.retranslate();
       organize.retranslate();
       tasksList.retranslate();

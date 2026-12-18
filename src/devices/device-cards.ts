@@ -70,22 +70,19 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
       if (latestRemote) ctx.updateDevice(latestRemote);
     });
     const olderDot = tip({ class: "device-older", attributes: { hidden: true, role: "img" } });
-    // Open launches a separate window. Selecting the row stays here and opens the device details.
-    const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
+    // Open its Lazy Worker launches a separate window. Selecting the row stays here and opens the device details.
+    const open = labelButton(t("openLazyWorker"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
-    // The tools tab and the action bar share the same mailbox permission and action.
-    const mailbox = mailboxButton();
+    // The mailbox is one of the actions of the header, beside Screen and Files, named like them.
+    const mailbox = mailboxButton(true);
     // What is new in the mailbox shows on the card as a count on the tile.
     const unread = tip({ class: "device-unread", attributes: { hidden: true } });
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
-    const quickMail = labelButton(t("mailbox"), "mail");
-    for (const trigger of [mailbox.button, quickMail.button]) {
-      trigger.setAttribute("aria-haspopup", "dialog");
-      trigger.addEventListener("click", () => {
-        if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, trigger);
-      });
-    }
+    mailbox.button.setAttribute("aria-haspopup", "dialog");
+    mailbox.button.addEventListener("click", () => {
+      if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
+    });
     // Check again and Forget are the one More menu of the device. Forget asks in its row what happens on the other device:
     // its access goes now, or when it is back online. A device that refuses this one offers Forget only, and Check again
     // stays on its card, because that is what its line tells the person to do.
@@ -132,8 +129,8 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
       cardEnd, !item.self && why);
     // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
     // select, so they move to its card.
-    const bar = h("div", { class: "device-actions" }, mailbox.root, open.root, more.root);
-    const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice, quickMail.root);
+    const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
+    const bar = h("div", { class: "device-actions" }, ...(item.self ? [] : (content as ReturnType<typeof remoteBody>).actions), mailbox.root, open.root, more.root);
     const paneHead = h("div", { class: "pane-head" }, kindTile(item.kind),
       h("div", { class: "pane-title" },
         item.self ? h("span", { class: "device-line" }, oneLine(paneName), h("span", { class: "device-badge" }, t("thisDevice"))) : oneLine(paneName),
@@ -188,7 +185,6 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
         const mailReason = reason ?? (box?.granted === true ? undefined
           : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name }));
         mailbox.set(box?.unread ?? 0, mailReason);
-        quickMail.disable(mailReason);
         const news = box?.unread ?? 0;
         setText(unread, news > 99 ? "99+" : String(news));
         setTip(unread, fill(t("mailboxUnread"), { n: news }));
@@ -240,7 +236,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
         const offline = usable ? undefined : reason ?? t("deviceOfflineTip");
         open.disable(offline, t("openDeviceTip"));
         setHidden(mailbox.root, locked);
-        setText(open.word, t("openInterface"));
+        setText(open.word, t("openLazyWorker"));
         (content as ReturnType<typeof remoteBody>).update(device);
       },
     };

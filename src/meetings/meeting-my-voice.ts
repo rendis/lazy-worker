@@ -325,7 +325,7 @@ export function mountMyVoice(host: Host) {
   /** Opens the microphone on this input and watches it until the window closes. */
   function listen(device: string): void {
     restart();
-    desktop.openMyMeetingVoice(device, host.language()).then(() => {
+    desktop.openMyMeetingVoice(device, host.language(), testOnly).then(() => {
       stopWatching();
       timer = window.setInterval(() => void watch(), WATCH_EVERY);
       void watch();
@@ -386,10 +386,11 @@ export function mountMyVoice(host: Host) {
 
   /**
    * Opens the window, the microphone closed until an input is chosen. The vault opens first, because the voice is kept
-   * there, so a reading never ends in "locked". Focus goes back to `from` when it closes.
+   * there, so a reading never ends in "locked" (a test keeps nothing and skips it). Focus goes back to `from` when it closes.
    */
   async function openWindow(from: HTMLElement, mode: "enroll" | "test" = "enroll"): Promise<void> {
-    if (!(await vaultOpen(from))) return;
+    // Trying the microphone keeps nothing (no voice is measured), so it never opens the vault.
+    if (mode !== "test" && !(await vaultOpen(from))) return;
     testOnly = mode === "test";
     shell.toggleAttribute("data-test-only", testOnly);
     begin();

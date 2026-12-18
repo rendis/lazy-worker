@@ -4,6 +4,7 @@ import type { FilesConfig } from "./device-sensitive";
 import type { Language, Message } from "../i18n/messages";
 import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
 import { fadeText, only } from "../ui/motion";
+import { askKnown } from "../ui/permission";
 import { mountWindow } from "../ui/windows";
 import { actionButton, iconButton, infoTip, notice, segments } from "../ui/ui";
 
@@ -276,6 +277,7 @@ export function mountFilesGrantWindow(host: Host) {
     device = next;
     saving = false;
     finished = false;
+    explained = false;
     session += 1;
     step = "form";
     checks = [];
@@ -296,6 +298,8 @@ export function mountFilesGrantWindow(host: Host) {
     allow.focus({ preventScroll: true });
   }
 
+  /** The window said what the folders are for, so the next press of Allow saves. */
+  let explained = false;
   add.addEventListener("click", () => {
     if (picking) return;
     picking = true;
@@ -317,6 +321,16 @@ export function mountFilesGrantWindow(host: Host) {
       dialog.close(false);
       return;
     }
+    // A grant over the home folder or the disk makes macOS ask about each protected folder, so the window says so first.
+    if (scope !== "folders" && !explained) {
+      void askKnown("files", t, allow).then(go => {
+        if (!go) return;
+        explained = true;
+        body.requestSubmit();
+      });
+      return;
+    }
+    explained = false;
     saving = true;
     render();
     const mine = ++session;

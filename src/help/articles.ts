@@ -43,7 +43,7 @@ export type HelpScene = {
 
 export type HelpStep = { title: Message; text: Message; shot?: { alt: Message; scene: HelpScene } };
 
-export type HelpId = "what-is" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "pair" | "permissions" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher";
+export type HelpId = "what-is" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher";
 
 export type HelpArticle = {
   id: HelpId;
@@ -72,12 +72,26 @@ export const articles: readonly HelpArticle[] = [
     title: "helpWhatIsTitle", summary: "helpWhatIsSummary",
     steps: [
       { title: "helpWhatIsStep1", text: "helpWhatIsStep1Text", shot: { alt: "helpWhatIsStep1Alt", scene: {"open":[],"target":"#tool-navigation [data-view=\"meetings\"]","frame":".sidebar","height":360} } },
-      { title: "helpWhatIsStep2", text: "helpWhatIsStep2Text", shot: { alt: "helpWhatIsStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"tools\"]"}],"target":"[data-home-tool=\"caffeinate\"] [data-tool-power=\"caffeinate\"]","frame":"#home-tools"} } },
+      { title: "helpWhatIsStep2", text: "helpWhatIsStep2Text", shot: { alt: "helpWhatIsStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"tools\"]"}],"target":"[data-home-tool=\"caffeinate\"] [data-tool-power=\"caffeinate\"]","also":"[data-home-tool=\"caffeinate\"] .bolt-toggle","frame":"#home-tools"} } },
       { title: "helpWhatIsStep3", text: "helpWhatIsStep3Text", shot: { alt: "helpWhatIsStep3Alt", scene: {"open":[],"target":"#guide-button","frame":"#window-titlebar","context":".tour-tip","width":480,"height":49} } },
     ],
     tip: "helpWhatIsTip",
-    trouble: ["helpWhatIsTrouble1"],
-    related: ["menu-bar","launcher"],
+    trouble: ["helpWhatIsTrouble1", "helpWhatIsTrouble2"],
+    related: ["home","menu-bar","launcher"],
+    go: {"label":"home","place":{"view":"tools"}},
+  },
+  {
+    id: "home", topic: "start", icon: "house",
+    title: "helpHomeTitle", summary: "helpHomeSummary",
+    steps: [
+      { title: "helpHomeStep1", text: "helpHomeStep1Text", shot: { alt: "helpHomeStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"tools\"]"}],"target":"#home-active","frame":"#home-stats","height":150} } },
+      { title: "helpHomeStep2", text: "helpHomeStep2Text", shot: { alt: "helpHomeStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"tools\"]"}],"target":".home-start-step","frame":".home-start-fold","height":260} } },
+      { title: "helpHomeStep3", text: "helpHomeStep3Text", shot: { alt: "helpHomeStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"tools\"]"}],"target":"[data-home-tool=\"caffeinate\"] .bolt-toggle","also":".home-tools-columns .home-column-label","frame":".home-tools-pane","height":300} } },
+      { title: "helpHomeStep4", text: "helpHomeStep4Text", shot: { alt: "helpHomeStep4Alt", scene: {"open":[],"target":"#workspace-search","frame":".sidebar","height":220} } },
+    ],
+    tip: "helpHomeTip",
+    trouble: ["helpHomeTrouble1", "helpHomeTrouble2"],
+    related: ["what-is","launcher"],
     go: {"label":"home","place":{"view":"tools"}},
   },
   {
@@ -89,9 +103,23 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpMenuBarStep3", text: "helpMenuBarStep3Text", shot: { alt: "helpMenuBarStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-general"}],"target":"#launcher-shortcut-setting"} } },
     ],
     tip: "helpMenuBarTip",
-    trouble: ["helpMenuBarTrouble1"],
+    trouble: ["helpMenuBarTrouble1", "helpMenuBarTrouble2"],
     related: ["launcher","what-is"],
     go: {"label":"settings","place":{"view":"settings","press":"#settings-tab-general","spot":"#launcher-shortcut-setting"}},
+  },
+  {
+    id: "permissions-macos", topic: "start", icon: "shield-check",
+    title: "helpPermissionsMacTitle", summary: "helpPermissionsMacSummary",
+    steps: [
+      { title: "helpPermissionsMacStep1", text: "helpPermissionsMacStep1Text", shot: { alt: "helpPermissionsMacStep1Alt", scene: {"query":"?first-use&accessibility=required","open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-permissions"}],"target":"#settings-panel-permissions [data-permission-row=\"microphone\"]","frame":"#settings-panel-permissions","height":300} } },
+      { title: "helpPermissionsMacStep2", text: "helpPermissionsMacStep2Text", shot: { alt: "helpPermissionsMacStep2Alt", scene: {"query":"?first-use&accessibility=required","open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-permissions"}],"target":"[data-permission-action=\"microphone:allow\"]","frame":"#settings-panel-permissions","height":300} } },
+      { title: "helpPermissionsMacStep3", text: "helpPermissionsMacStep3Text", shot: { alt: "helpPermissionsMacStep3Alt", scene: {"query":"?first-use&accessibility=required","open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-permissions"},{"click":"[data-permission-action=\"microphone:allow\"]","wait":700}],"target":"#permission-window .action-footer button","frame":"#permission-window .log-window","width":480,"height":420} } },
+      { title: "helpPermissionsMacStep4", text: "helpPermissionsMacStep4Text", shot: { alt: "helpPermissionsMacStep4Alt", scene: {"query":"?first-use&accessibility=required","open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-permissions"}],"target":"[data-permission-row=\"systemAudio\"] [data-permission-action]","frame":"#settings-panel-permissions","height":300} } },
+    ],
+    tip: "helpPermissionsMacTip",
+    trouble: ["helpPermissionsMacTrouble1", "helpPermissionsMacTrouble2"],
+    related: ["record","appear-active"],
+    go: {"label":"settingsPermissions","place":{"view":"settings","route":"settings:permissions"}},
   },
   {
     id: "record", topic: "meetings", icon: "mic",
@@ -99,11 +127,11 @@ export const articles: readonly HelpArticle[] = [
     steps: [
       { title: "helpRecordStep1", text: "helpRecordStep1Text", shot: { alt: "helpRecordStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"}],"target":".lib-record"} } },
       { title: "helpRecordStep2", text: "helpRecordStep2Text" },
-      { title: "helpRecordStep3", text: "helpRecordStep3Text", shot: { alt: "helpRecordStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"},{"click":".lib-record","wait":1600}],"target":".meeting-live-stop","also":".meeting-live-pause"} } },
+      { title: "helpRecordStep3", text: "helpRecordStep3Text", shot: { alt: "helpRecordStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"},{"click":".lib-record","wait":900},{"click":"#permission-window .action-footer button","optional":true,"wait":1600}],"target":".meeting-live-stop","also":".meeting-live-pause"} } },
     ],
     tip: "helpRecordTip",
-    trouble: ["helpRecordTrouble1", "helpRecordTrouble2"],
-    related: ["speakers","summary"],
+    trouble: ["helpRecordTrouble1", "helpRecordTrouble2", "helpRecordTrouble3", "helpRecordTrouble4"],
+    related: ["speakers","summary","permissions-macos"],
     go: {"label":"meetings","place":{"view":"meetings"}},
   },
   {
@@ -111,7 +139,7 @@ export const articles: readonly HelpArticle[] = [
     title: "helpSpeakersTitle", summary: "helpSpeakersSummary",
     steps: [
       { title: "helpSpeakersStep1", text: "helpSpeakersStep1Text", shot: { alt: "helpSpeakersStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"},{"click":"[data-meeting-row=\"0000000000000001\"]","wait":1200}],"target":"button.meeting-participants >> visible=true"} } },
-      { title: "helpSpeakersStep2", text: "helpSpeakersStep2Text", shot: { alt: "helpSpeakersStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"},{"click":"[data-meeting-row=\"0000000000000001\"]","wait":1200}],"target":".doc-people"} } },
+      { title: "helpSpeakersStep2", text: "helpSpeakersStep2Text", shot: { alt: "helpSpeakersStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"},{"click":"[data-meeting-row=\"0000000000000001\"]","wait":1200},{"click":".doc-tabs button >> nth=2","wait":600}],"target":".turn-answers >> visible=true","frame":".doc-tab-transcript","height":300} } },
       { title: "helpSpeakersStep3", text: "helpSpeakersStep3Text" },
     ],
     tip: "helpSpeakersTip",
@@ -165,6 +193,7 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpPairStep1", text: "helpPairStep1Text", shot: { alt: "helpPairStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"#allow-control"} } },
       { title: "helpPairStep2", text: "helpPairStep2Text", shot: { alt: "helpPairStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"#add-device"} } },
       { title: "helpPairStep3", text: "helpPairStep3Text" },
+      { title: "helpPairStep4", text: "helpPairStep4Text", shot: { alt: "helpPairStep4Alt", scene: {"query":"?pair-in","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":9000}],"target":"#pair-device-window .pair-result .guide-actions","frame":"#pair-device-window .log-window"} } },
     ],
     tip: "helpPairTip",
     trouble: ["helpPairTrouble1"],
@@ -176,7 +205,7 @@ export const articles: readonly HelpArticle[] = [
     title: "helpPermissionsTitle", summary: "helpPermissionsSummary",
     steps: [
       { title: "helpPermissionsStep1", text: "helpPermissionsStep1Text", shot: { alt: "helpPermissionsStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"}],"target":".device-pane[data-open] .level-button >> nth=0","frame":".device-pane[data-open]","height":300} } },
-      { title: "helpPermissionsStep2", text: "helpPermissionsStep2Text", shot: { alt: "helpPermissionsStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .segments","frame":"#capability-window .log-window"} } },
+      { title: "helpPermissionsStep2", text: "helpPermissionsStep2Text", shot: { alt: "helpPermissionsStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .owner-choice","also":"#capability-window .level-choice","frame":"#capability-window .log-window"} } },
       { title: "helpPermissionsStep3", text: "helpPermissionsStep3Text", shot: { alt: "helpPermissionsStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .sensitive-duration >> nth=0","frame":"#capability-window .log-window"} } },
     ],
     tip: "helpPermissionsTip",
@@ -193,7 +222,7 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpControlStep3", text: "helpControlStep3Text", shot: { alt: "helpControlStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"}],"target":".device-pane[data-open] .device-open"} } },
     ],
     tip: "helpControlTip",
-    trouble: ["helpControlTrouble1"],
+    trouble: ["helpControlTrouble1", "helpControlTrouble2"],
     related: ["apps","permissions"],
     go: {"label":"devices","place":{"view":"devices"}},
   },
@@ -216,7 +245,7 @@ export const articles: readonly HelpArticle[] = [
     steps: [
       { title: "helpFilesStep1", text: "helpFilesStep1Text", shot: { alt: "helpFilesStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .sensitive-row[data-sensitive=\"files\"]","frame":"#capability-window .log-window"} } },
       { title: "helpFilesStep2", text: "helpFilesStep2Text", shot: { alt: "helpFilesStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .sensitive-folders","frame":"#capability-window .log-window"} } },
-      { title: "helpFilesStep3", text: "helpFilesStep3Text", shot: { alt: "helpFilesStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"},{"click":".device-pane[data-open] [data-tab=\"connect\"]"}],"target":".device-pane[data-open] [aria-label=\"{openFilesTip}\"]","frame":".device-pane[data-open]","height":300} } },
+      { title: "helpFilesStep3", text: "helpFilesStep3Text", shot: { alt: "helpFilesStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"}],"target":".device-pane[data-open] .device-actions button:has-text(\"{connectFiles}\")","frame":".device-pane[data-open]","height":300} } },
     ],
     tip: "helpFilesTip",
     trouble: ["helpFilesTrouble1"],
@@ -229,7 +258,7 @@ export const articles: readonly HelpArticle[] = [
     steps: [
       { title: "helpTerminalStep1", text: "helpTerminalStep1Text", shot: { alt: "helpTerminalStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .sensitive-row[data-sensitive=\"shell\"]","frame":"#capability-window .log-window"} } },
       { title: "helpTerminalStep2", text: "helpTerminalStep2Text", shot: { alt: "helpTerminalStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .sensitive-row[data-sensitive=\"shell\"] .sensitive-duration","frame":"#capability-window .log-window"} } },
-      { title: "helpTerminalStep3", text: "helpTerminalStep3Text", shot: { alt: "helpTerminalStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"},{"click":".device-pane[data-open] [data-tab=\"connect\"]"}],"target":".device-pane[data-open] [aria-label=\"{openTerminalDefault}\"]","frame":".device-pane[data-open]","height":300} } },
+      { title: "helpTerminalStep3", text: "helpTerminalStep3Text", shot: { alt: "helpTerminalStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"},{"click":".device-pane[data-open] [data-tab=\"tools\"]"}],"target":".device-pane[data-open] [aria-label=\"{openTerminalDefault}\"]","frame":".device-pane[data-open]","height":420} } },
     ],
     tip: "helpTerminalTip",
     trouble: ["helpTerminalTrouble1"],
@@ -266,7 +295,7 @@ export const articles: readonly HelpArticle[] = [
     id: "no-connect", topic: "devices", icon: "circle-alert",
     title: "helpNoConnectTitle", summary: "helpNoConnectSummary",
     steps: [
-      { title: "helpNoConnectStep1", text: "helpNoConnectStep1Text", shot: { alt: "helpNoConnectStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#device-list .device-toggle >> nth=1"}],"target":".device-pane[data-open] button:has-text(\"{deviceCheckNow}\")","frame":".device-pane[data-open]","height":340} } },
+      { title: "helpNoConnectStep1", text: "helpNoConnectStep1Text", shot: { alt: "helpNoConnectStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#device-list .device-toggle >> nth=1"}],"target":".device-pane[data-open] .device-offline button","frame":".device-pane[data-open]","height":340} } },
       { title: "helpNoConnectStep2", text: "helpNoConnectStep2Text" },
       { title: "helpNoConnectStep3", text: "helpNoConnectStep3Text", shot: { alt: "helpNoConnectStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"access\"]"}],"target":".device-pane[data-open] [data-tab=\"access\"]","frame":".device-pane[data-open]","height":320} } },
     ],
@@ -279,9 +308,9 @@ export const articles: readonly HelpArticle[] = [
     id: "ai-open", topic: "ai", icon: "app-window",
     title: "helpAiOpenTitle", summary: "helpAiOpenSummary",
     steps: [
-      { title: "helpAiOpenStep1", text: "helpAiOpenStep1Text", shot: { alt: "helpAiOpenStep1Alt", scene: {"open":[{"click":".sidebar [data-section=\"ai\"]"}],"target":".proxy-pill[data-app=\"claude-app\"]"} } },
-      { title: "helpAiOpenStep2", text: "helpAiOpenStep2Text", shot: { alt: "helpAiOpenStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"ai\"]"},{"click":".proxy-provider-chevron >> nth=0"}],"target":".route-chip[data-app=\"claude-app\"]"} } },
-      { title: "helpAiOpenStep3", text: "helpAiOpenStep3Text", shot: { alt: "helpAiOpenStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"ai\"]"},{"click":".proxy-provider-chevron >> nth=0"}],"target":".access-action[data-action=\"open\"][data-app=\"claude-app\"]"} } },
+      { title: "helpAiOpenStep1", text: "helpAiOpenStep1Text", shot: { alt: "helpAiOpenStep1Alt", scene: {"open":[{"click":".sidebar [data-section=\"ai\"]"}],"target":".proxy-provider-card[data-provider=\"claude\"]"} } },
+      { title: "helpAiOpenStep2", text: "helpAiOpenStep2Text", shot: { alt: "helpAiOpenStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"ai\"]"}],"target":".route-chip[data-app=\"claude-app\"]"} } },
+      { title: "helpAiOpenStep3", text: "helpAiOpenStep3Text", shot: { alt: "helpAiOpenStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"ai\"]"}],"target":".access-action[data-action=\"open\"][data-app=\"claude-app\"]"} } },
     ],
     tip: "helpAiOpenTip",
     trouble: ["helpAiOpenTrouble1", "helpAiOpenTrouble2"],
@@ -310,7 +339,7 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpShareStep3", text: "helpShareStep3Text" },
     ],
     tip: "helpShareTip",
-    trouble: ["helpShareTrouble1", "helpShareTrouble2"],
+    trouble: ["helpShareTrouble1", "helpShareTrouble2", "helpShareTrouble3"],
     related: ["ai-open","permissions"],
     go: {"label":"ai","place":{"view":"proxy","press":"#proxy-role-tab-server"}},
   },
@@ -319,26 +348,26 @@ export const articles: readonly HelpArticle[] = [
     title: "helpKeepAwakeTitle", summary: "helpKeepAwakeSummary",
     steps: [
       { title: "helpKeepAwakeStep1", text: "helpKeepAwakeStep1Text", shot: { alt: "helpKeepAwakeStep1Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"caffeinate\"] [data-tool-power=\"caffeinate\"]"} } },
-      { title: "helpKeepAwakeStep2", text: "helpKeepAwakeStep2Text", shot: { alt: "helpKeepAwakeStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"caffeinate\"] .segments:has(#caffeinate-run-mode-untilStopped)"} } },
+      { title: "helpKeepAwakeStep2", text: "helpKeepAwakeStep2Text", shot: { alt: "helpKeepAwakeStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"},{"click":"#caffeinate-run-mode-timer"}],"target":"[data-tool-card=\"caffeinate\"] .run-for-presets"} } },
       { title: "helpKeepAwakeStep3", text: "helpKeepAwakeStep3Text", shot: { alt: "helpKeepAwakeStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"caffeinate\"] .setting-row:has(input[value=\"charger\"]) .segments"} } },
     ],
     tip: "helpKeepAwakeTip",
     trouble: ["helpKeepAwakeTrouble1"],
     related: ["appear-active","what-is"],
-    go: {"label":"awake","place":{"view":"caffeinate","press":"#awake-tab-caffeinate"}},
+    go: {"label":"awake","place":{"view":"caffeinate","spot":"[data-tool-card=\"caffeinate\"]"}},
   },
   {
     id: "appear-active", topic: "awake", icon: "mouse-pointer-2",
     title: "helpAppearActiveTitle", summary: "helpAppearActiveSummary",
     steps: [
-      { title: "helpAppearActiveStep1", text: "helpAppearActiveStep1Text", shot: { alt: "helpAppearActiveStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-privacy"}],"target":".settings-permissions"} } },
-      { title: "helpAppearActiveStep2", text: "helpAppearActiveStep2Text", shot: { alt: "helpAppearActiveStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"},{"click":"#awake-tab-activity"}],"target":"[data-tool-card=\"activity\"] [data-tool-power=\"activity\"]"} } },
-      { title: "helpAppearActiveStep3", text: "helpAppearActiveStep3Text", shot: { alt: "helpAppearActiveStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"},{"click":"#awake-tab-activity"}],"target":"[data-tool-card=\"activity\"] .segments:has([id^=\"activity-run-mode\"])"} } },
+      { title: "helpAppearActiveStep1", text: "helpAppearActiveStep1Text", shot: { alt: "helpAppearActiveStep1Alt", scene: {"query":"?accessibility=required","open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-permissions"}],"target":"[data-permission-row=\"accessibility\"]"} } },
+      { title: "helpAppearActiveStep2", text: "helpAppearActiveStep2Text", shot: { alt: "helpAppearActiveStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"activity\"] [data-tool-power=\"activity\"]"} } },
+      { title: "helpAppearActiveStep3", text: "helpAppearActiveStep3Text", shot: { alt: "helpAppearActiveStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"activity\"] .segments:has([id^=\"activity-run-mode\"])"} } },
     ],
     tip: "helpAppearActiveTip",
     trouble: ["helpAppearActiveTrouble1"],
     related: ["keep-awake","what-is"],
-    go: {"label":"awake","place":{"view":"activity","press":"#awake-tab-activity"}},
+    go: {"label":"awake","place":{"view":"activity","spot":"[data-tool-card=\"activity\"]"}},
   },
   {
     id: "launcher", topic: "launcher", icon: "search",
@@ -346,7 +375,7 @@ export const articles: readonly HelpArticle[] = [
     steps: [
       { title: "helpLauncherStep1", text: "helpLauncherStep1Text", shot: { alt: "helpLauncherStep1Alt", scene: {"page":"launcher.html?preview","open":[],"target":"input","frame":"body","height":300} } },
       { title: "helpLauncherStep2", text: "helpLauncherStep2Text" },
-      { title: "helpLauncherStep3", text: "helpLauncherStep3Text" },
+      { title: "helpLauncherStep3", text: "helpLauncherStep3Text", shot: { alt: "helpLauncherStep3Alt", scene: {"page":"launcher.html?preview","open":[],"target":".ln-hints","frame":"body","height":300} } },
     ],
     tip: "helpLauncherTip",
     trouble: ["helpLauncherTrouble1"],

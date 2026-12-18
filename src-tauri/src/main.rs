@@ -200,6 +200,24 @@ impl Tools {
         Ok(self.statuses())
     }
 
+    /// Turns Keep awake on for `seconds`, once: the saved settings keep their own duration. A session that
+    /// already runs takes the new duration and counts it from now.
+    fn start_caffeinate_for(&mut self, seconds: u32) -> Result<Statuses, &'static str> {
+        if !(1..=86_400).contains(&seconds) {
+            return Err("saveFailed");
+        }
+        let before = self.statuses();
+        let mut settings = self.activity.preferences().caffeinate;
+        settings.run = run_for::RunFor { mode: run_for::RunMode::Timer, seconds, pid: None };
+        if before.caffeinate.mode == "off" {
+            self.caffeinate.set_active(true, &settings);
+        } else {
+            self.caffeinate.apply_settings(settings);
+        }
+        self.record_used(&before);
+        Ok(self.statuses())
+    }
+
     fn start_selected(&mut self) -> Statuses {
         let preferences = self.activity.preferences();
         let current = self.statuses();

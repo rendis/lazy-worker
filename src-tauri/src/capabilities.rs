@@ -148,6 +148,21 @@ pub const CONTROL: [Capability; 5] = [
     Capability::Hub,
 ];
 
+/// What the person at a device offers for a second device of their own: what Control covered, plus the applications, the
+/// actions, the mailbox and the screen. Never Meetings or using an application in a window, and never Files or Terminal,
+/// which are separate grants that no level gives.
+pub const RECOMMENDED: [Capability; 9] = [
+    Capability::Tools,
+    Capability::Awake,
+    Capability::PassThrough,
+    Capability::Providers,
+    Capability::Hub,
+    Capability::Applications,
+    Capability::Actions,
+    Capability::Mailbox,
+    Capability::Screen,
+];
+
 impl Level {
     pub fn granted(&self) -> Granted {
         match self {
@@ -213,6 +228,12 @@ impl Level {
     /// The level a pairing window grants when the person changes nothing: what Control alone gave before.
     pub fn pairing_default() -> Self {
         Self::from_legacy(true, false, false, false)
+    }
+
+    /// What the window offers when the person says the new device is theirs. It is an ordinary `Custom` list, so every
+    /// version that reads levels reads it. It is the person's choice at this device; nothing in a pairing sets it.
+    pub fn recommended() -> Self {
+        Self::custom(RECOMMENDED)
     }
 }
 
@@ -303,6 +324,27 @@ mod tests {
         assert_eq!(control, Level::custom(CONTROL.into_iter().chain([Capability::Actions])));
         assert!(!control.allows(Capability::Mailbox) && !control.allows(Capability::Applications));
         assert_eq!(Level::pairing_default(), Level::custom(CONTROL));
+    }
+
+    #[test]
+    fn the_recommended_level_is_a_plain_custom_list_without_files_terminal_or_the_rest() {
+        let level = Level::recommended();
+        assert!(matches!(level, Level::Custom { ref capabilities } if capabilities.len() == 9));
+        // Never Meetings or using an application in a window. Files and Terminal are not capabilities at all.
+        assert!(!level.allows(Capability::Meetings) && !level.allows(Capability::UseApplications));
+        for capability in [Capability::Applications, Capability::Screen, Capability::Mailbox, Capability::Actions] {
+            assert!(level.allows(capability), "{capability:?}");
+        }
+        for capability in CONTROL {
+            assert!(level.allows(capability), "{capability:?}");
+        }
+        // It is stored as any custom list, and the current stable version reads it back as it is.
+        let stored = serde_json::to_value(&level).unwrap();
+        assert_eq!(stored["kind"], "custom");
+        assert_eq!(serde_json::from_value::<Level>(stored).unwrap(), level);
+        // The default of a pairing window is untouched.
+        assert_eq!(Level::pairing_default(), Level::custom(CONTROL));
+        assert_ne!(Level::pairing_default(), Level::recommended());
     }
 
     #[test]

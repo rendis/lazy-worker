@@ -76,10 +76,14 @@ export const aiBridge = {
     return preview.ai.checkHubPassThrough(hub);
   },
   async detectProxyApps(): Promise<ProxyInstalls> {
-    // A preview shows a running Claude App with `?app-running`, and Codex Code installed with `?codex-code`.
-    return native ? call("detectProxyApps") : {
+    // A preview shows a running Claude App with `?app-running` (opened through its connection with `&app-routed`, or after
+    // Close and reopen), and Codex Code installed with `?codex-code`.
+    if (native) return call("detectProxyApps");
+    const running = previewQuery.has("app-running") || preview.ai.reopened("claude-app");
+    return {
       claudeCode: true, claudeApp: true, codexCode: previewQuery.has("codex-code"), codexApp: true,
-      claudeAppRunning: previewQuery.has("app-running"), codexAppRunning: false,
+      claudeAppRunning: running, codexAppRunning: false,
+      claudeAppRouted: running && (previewQuery.has("app-routed") || preview.ai.reopened("claude-app")), codexAppRouted: false,
     };
   },
   /** Opens a proxy client. One that leaves through the Pass-through of a device needs Control there and that Pass-through on. */

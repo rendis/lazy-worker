@@ -6,7 +6,7 @@ import {
   Layers, LayoutGrid, Link, List, ListChecks, ListPlus, ListX, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
   PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Puzzle, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
   SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Users, Volume2, WandSparkles, MessageCircle, X, Zap,
-  Shapes, Tags, Undo2, GitMerge, Settings2, FolderCheck, CornerDownRight, UserRoundPlus, TextCursorInput,
+  Shapes, Tags, Undo2, GitMerge, Settings2, FolderCheck, CornerDownRight, UserRoundPlus, TextCursorInput, Accessibility, Wifi, SkipForward, PanelTop, ArrowLeftRight,
   createIcons,
 } from "lucide";
 
@@ -21,7 +21,7 @@ export function renderIcons(): void {
       MousePointer2, Network, PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Puzzle, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
       Shield, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus,
       UserRound, Users, Volume2, WandSparkles, MessageCircle, X, Zap,
-      Shapes, Tags, Undo2, GitMerge, Settings2, FolderCheck, CornerDownRight, UserRoundPlus, TextCursorInput,
+      Shapes, Tags, Undo2, GitMerge, Settings2, FolderCheck, CornerDownRight, UserRoundPlus, TextCursorInput, Accessibility, Wifi, SkipForward, PanelTop, ArrowLeftRight,
     },
     attrs: { "aria-hidden": "true", "stroke-width": 1.75 },
   });

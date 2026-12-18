@@ -192,35 +192,42 @@
   font-size: 13px;
   cursor: pointer;
 }
-.run-for-process-list li:hover, .run-for-process-list li[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
-.run-for-process-list li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run-for-process-list li span:last-child { flex: none; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.run-for-process-list li[data-kind="app"] { justify-content: flex-start; }
+.run-for-process-list li > .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.run-for-process-list li[role="option"]:hover, .run-for-process-list li[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
+.run-for-process-list li > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-for-process-list li[data-kind="process"] > span:last-of-type { flex: none; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.run-for-process-heading { min-height: 0; padding: 8px 8px 3px; color: var(--secondary); font-size: 12px; font-weight: 650; cursor: default; }
 .option-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .option-info { flex: none; border-radius: 50%; color: var(--secondary); cursor: help; transition: color .16s ease; }
 .option-info:is(:hover, :focus-visible) { color: var(--text); }
 .option-info .lucide { width: 15px; height: 15px; }
 /* The tip opens to the right, because the icon sits near the left edge of the view. */
 .option-info[data-tip]::after { right: auto; left: -4px; }
-.settings-preferences .segments, .settings-permissions, .permission-symbol, .notice-symbol {
+.settings-preferences .segments, .notice-symbol {
   transition: background-color var(--theme-motion, 0s), border-color var(--theme-motion, 0s),
     box-shadow var(--theme-motion, 0s), color var(--theme-ink-motion, 0s);
 }
-.permission-warning:not([hidden]) {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--pending-color);
-  cursor: pointer;
+/* A feature that waits for a permission says so beside its name, with the one action that fixes it. */
+.permission-missing:not([hidden]) { display: inline-flex; align-items: center; flex: none; gap: 8px; min-width: 0; }
+.permission-missing-label {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 6px;
+  border: 1px solid var(--pending-border); border-radius: 20px; background: var(--pending-badge);
+  color: var(--pending-color); font-size: 11px; font-weight: 680; white-space: nowrap;
 }
-.permission-warning:is(:hover, [aria-expanded="true"]) { background: var(--pending-icon); }
-.permission-warning .lucide { width: 16px; height: 16px; fill: var(--pending-icon); }
-.permission-symbol, .notice-symbol {
+.permission-missing-label .lucide { width: 13px; height: 13px; flex: none; }
+.permission-missing .access-action { height: 26px; padding-inline: 10px; border-radius: 8px; font-size: 12.5px; }
+.permission-missing .access-action .lucide { width: 14px; height: 14px; }
+/* The state of a permission: allowed in green with its check, missing as an amber pill, and plain while it is not needed yet. */
+.permission-state { display: inline-flex; align-items: center; flex: none; gap: 6px; font-size: 13px; font-weight: 650; white-space: nowrap; color: var(--secondary); }
+.permission-state .lucide { display: none; width: 16px; height: 16px; }
+.permission-state[data-state="allowed"] { color: var(--online); }
+.permission-state[data-state="allowed"] .lucide { display: block; }
+.permission-state[data-state="missing"] {
+  padding: 2px 9px; border: 1px solid var(--pending-border); border-radius: 20px; background: var(--pending-badge);
+  color: var(--pending-color); font-size: 11.5px; font-weight: 680;
+}
+.notice-symbol {
   display: grid;
   place-items: center;
   flex: none;
@@ -232,31 +239,6 @@
   color: var(--selected-ink);
   box-shadow: inset 0 1px 0 var(--light-edge);
 }
-.permission-symbol .lucide:last-child { display: none; }
-.permission-status-badge {
-  padding: 2px 7px;
-  border: 1px solid var(--pending-border);
-  border-radius: 20px;
-  color: var(--pending-color);
-  background: var(--pending-badge);
-  font-size: 11px;
-  font-weight: 680;
-}
-.permission-features {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px 14px;
-  margin: 7px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--secondary);
-  font-size: 12px;
-}
-.permission-features li { display: flex; align-items: center; gap: 6px; }
-.permission-features .lucide { width: 13px; height: 13px; color: var(--pending-color); }
-
-.permission-guide.help-panel { top: calc(100% - 6px); bottom: auto; width: min(400px, 100%); }
-
 .notification-stack {
   position: fixed;
   z-index: 4;
@@ -403,7 +385,7 @@
 .notice[data-tone="permission"] .notice-symbol .lucide { width: 16px; height: 16px; }
 .notice[data-tone="permission"] .notice-title { padding-top: 4px; }
 .notice[data-tone="permission"] .notice-description { margin-top: 6px; line-height: 1.5; }
-.notice :is(#notice-accessibility, #permission-notice-accessibility) { width: 100%; margin-top: 12px; justify-content: center; }
+.notice #notice-accessibility { width: 100%; margin-top: 12px; justify-content: center; }
 .notice-title { padding-top: 2px; font-size: 13px; font-weight: 720; }
 .notice-description {
   margin-top: 3px;
@@ -431,16 +413,6 @@
 }
 .notice-dismiss:hover { background: var(--selected); }
 .notice-dismiss .lucide { width: 13px; height: 13px; }
-.permission-notice {
-  position: fixed;
-  z-index: 5;
-  top: var(--anchor-top);
-  left: var(--anchor-left);
-  width: min(320px, calc(100% - 16px));
-  max-height: var(--anchor-height);
-  border-radius: 9px;
-  box-shadow: var(--shadow-pop);
-}
 
 .section-description { margin-top: 3px; font-size: 14px; }
 .quick-start-actions {

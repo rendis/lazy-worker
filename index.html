@@ -128,7 +128,10 @@
                   <div class="home-tools-bar" id="home-options" hidden>
                     <span id="home-tools-search"></span>
                     <span id="home-tools-filter"></span>
-                    <span class="home-column-label" data-text="quickStart" aria-hidden="true">Turn on at open</span>
+                  </div>
+                  <!-- What the bolt of each row does: it turns the tool on every time Lazy Worker opens. -->
+                  <div class="home-tools-columns">
+                    <span class="home-column-label" data-tip-text="homeAtOpenTip" tabindex="0"><i data-lucide="zap"></i><span data-text="homeAtOpen">At open</span></span>
                   </div>
                   <!-- One row for each tool, with its note or status, its timer, Quick start and power (`mountTool` in src/app/modules.ts). -->
                   <div class="home-pane-list">
@@ -181,6 +184,7 @@
           <section class="module-body awake" aria-labelledby="activity-heading">
             <section class="awake-card" data-tool-card="caffeinate" aria-labelledby="caffeinate-card-title">
               <div class="awake-card-head"></div>
+              <p class="awake-line" data-text="awakeCaffeinateLine"></p>
               <form id="caffeinate-form" class="awake-options">
                 <div class="awake-group">
                   <h2 id="caffeinate-card-title" data-text="awakeSession">Session</h2>
@@ -240,6 +244,7 @@
 
             <section class="awake-card" data-tool-card="activity" aria-labelledby="activity-card-title">
               <div class="awake-card-head"></div>
+              <p class="awake-line" data-text="awakeActiveLine"></p>
               <div class="awake-options">
                 <div class="awake-group">
                   <h2 id="activity-card-title" data-text="awakeSession">Session</h2>
@@ -507,49 +512,19 @@
                 </div>
               </div>
             </div>
-            <div class="settings-panel" id="settings-panel-privacy">
-              <div class="settings-row settings-presentation" id="settings-presentation" hidden>
-                <div class="settings-text">
-                  <div class="settings-title permission-heading-title">
-                    <label for="hide-while-sharing"><i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker while sharing</span></label>
-                    <span data-ui="permissionWarning" data-ui-feature="hideWhileSharing"></span>
+            <div class="settings-panel" id="settings-panel-permissions">
+              <div class="settings-column" id="permission-column">
+                <div class="settings-row settings-presentation" id="settings-presentation" hidden>
+                  <div class="settings-text">
+                    <div class="settings-title permission-heading-title">
+                      <label for="hide-while-sharing"><i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker while sharing</span></label>
+                      <span id="sharing-missing"></span>
+                    </div>
+                    <p class="settings-switch-description" id="sharing-description" data-text="sharingPrivacyDescription">Hides the panel and menu bar icon during detected screen shares. Requires Accessibility permission.</p>
                   </div>
-                  <p class="settings-switch-description" id="sharing-description" data-text="sharingPrivacyDescription">Hides the panel and menu bar icon during detected screen shares. Requires Accessibility permission.</p>
+                  <span data-ui="switch" id="hide-while-sharing" aria-describedby="sharing-description" disabled></span>
                 </div>
-                <span data-ui="switch" id="hide-while-sharing" aria-describedby="sharing-description accessibility-status" disabled></span>
               </div>
-              <section class="settings-row settings-permissions" aria-labelledby="permissions-heading">
-                <div class="settings-text">
-                  <div class="settings-title permission-heading-title">
-                    <span class="permission-symbol" aria-hidden="true"><i data-lucide="lock-keyhole"></i><i data-lucide="lock-keyhole-open"></i></span>
-                    <h2 id="permissions-heading" data-text="accessibility">Accessibility</h2>
-                    <span class="permission-status-badge" id="settings-permission-state" data-text="accessibilityPending" hidden>Permission pending</span>
-                    <div data-ui="help" class="permission-help" data-label="accessibilityHelp" data-ui-icon="info" data-ui-button-class="permission-help-button" data-ui-panel-id="accessibility-help" data-ui-panel-class="permission-guide">
-                        <ol>
-                          <li data-text="accessibilityHelpOpen">Select “Open Accessibility” to go to Privacy & Security → Accessibility.</li>
-                          <li>
-                            <p data-text="accessibilityHelpEnable">Turn on Lazy Worker. If it’s already on and Activity still fails, select the Lazy Worker entry in the list and click −. If it’s missing or you just removed it, click +, choose /Applications/Lazy Worker.app, and turn it on.</p>
-                            <div class="permission-example" role="img" data-label="accessibilityHelpExample"
-                              aria-label="Example showing Accessibility enabled for Lazy Worker">
-                              <img src="/src/assets/logo.png" width="23" height="23" alt="" />
-                              <strong>Lazy Worker</strong>
-                              <span data-text="accessibilityHelpOn">On</span>
-                              <span class="permission-example-switch"></span>
-                            </div>
-                            <p data-text="accessibilityHelpMonterey">On macOS 12, open Security & Privacy → Privacy → Accessibility, unlock the pane and select the checkbox.</p>
-                          </li>
-                          <li data-text="accessibilityHelpRetry">Return here and start Activity again.</li>
-                        </ol>
-                      </div>
-                  </div>
-                  <p class="settings-switch-description" id="accessibility-status" role="status"></p>
-                  <ul id="permission-features" class="permission-features" hidden>
-                    <li><i data-lucide="activity"></i><span data-text="activity">Activity</span></li>
-                    <li><i data-lucide="eye-off"></i><span data-text="hideWhileSharingShort">Hide while sharing</span></li>
-                  </ul>
-                </div>
-                <span data-ui="actionButton" id="settings-accessibility" disabled data-ui-icon="external-link" data-ui-words="openAccessibility"></span>
-              </section>
             </div>
             <div class="settings-panel" id="settings-panel-about">
               <div class="settings-column">
@@ -602,149 +577,44 @@
         </div>
       </main>
       <template data-ui="window" id="jump-window" class="jump-window" data-ui-icon="search" data-ui-title="goSearch">
-        <input data-ui="field" type="search" id="jump-input" data-label="goSearchField" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="256"
+        <input data-ui="field" type="search" id="jump-input" data-label="launcherPlaceholder" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="256"
                role="combobox" aria-haspopup="listbox" aria-expanded="true" aria-controls="jump-results" aria-autocomplete="list" />
         <div id="jump-results" role="listbox" data-label="goSearch"></div>
         <p id="jump-status" class="setting-note" role="status"></p>
       </template>
-      <section class="onboarding" id="onboarding" hidden>
+      <!-- The first run, on one screen: the few choices that matter now. Everything else is explained where it is needed. -->
+      <section class="onboarding" id="onboarding" hidden aria-labelledby="onboarding-title">
         <div class="onboarding-card">
           <img class="onboarding-mark" src="/src/assets/logo.png" width="46" height="46" alt="" draggable="false" />
           <div class="onboarding-steps">
-            <div class="onboarding-step" data-step="welcome">
-              <h1 tabindex="-1" data-text="onboardingWelcome">Welcome to Lazy Worker</h1>
-              <p class="onboarding-lead" data-text="onboardingWelcomeLead">A toolbox for your Mac menu bar. Set it up in a minute.</p>
-              <div data-ui="settingRow" data-ui-icon="globe" data-ui-words="language" data-ui-label-id="onboarding-language">
-                <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="onboarding-language">
-                  <span data-ui-choice data-ui-value="en" lang="en">English</span>
-                  <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
-                  <span data-ui-choice data-ui-value="es" lang="es">Español</span>
-                </div>
-              </div>
-              <div data-ui="settingRow" data-ui-icon="contrast" data-ui-words="appearance" data-ui-label-id="onboarding-appearance">
-                <div data-ui="segments" data-ui-name="theme-choice" role="group" aria-labelledby="onboarding-appearance">
-                  <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
-                  <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
-                  <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
-                </div>
-              </div>
-              <div data-ui="settingRow" id="onboarding-glass-row" data-ui-icon="layers" data-ui-words="glassLevel" data-ui-label-id="onboarding-glass">
-                <label class="settings-slider">
-                  <span data-text="glassClear" aria-hidden="true">Clear</span>
-                  <input type="range" class="glass-level" min="15" max="98" step="1" value="76" aria-labelledby="onboarding-glass" />
-                  <span data-text="glassSolid" aria-hidden="true">Solid</span>
-                </label>
+            <h1 id="onboarding-title" tabindex="-1" data-text="onboardingWelcome">Welcome to Lazy Worker</h1>
+            <p class="onboarding-lead" data-text="onboardingWelcomeLead">It takes care of the small things, so you can focus on what matters. Ready in a minute.</p>
+            <div data-ui="settingRow" data-ui-icon="globe" data-ui-words="language" data-ui-label-id="onboarding-language">
+              <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="onboarding-language">
+                <span data-ui-choice data-ui-value="en" lang="en">English</span>
+                <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
+                <span data-ui-choice data-ui-value="es" lang="es">Español</span>
               </div>
             </div>
-            <div class="onboarding-step" data-step="startup" hidden>
-              <h1 tabindex="-1" data-text="onboardingStartup">Ready when you are</h1>
-              <p class="onboarding-lead" data-text="onboardingStartupLead">Lazy Worker stays in the menu bar. Choose what happens when your Mac starts.</p>
-              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="laptop" data-ui-words="loginLaunch" data-ui-note="loginLaunchDescription">
-                <span data-ui="switch" data-mirror="login-launch" data-mirror-when="leave"></span>
-              </div>
-              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="zap" data-ui-words="startToolsOnLaunch" data-ui-note="startToolsOnLaunchDescription">
-                <span data-ui="switch" data-mirror="start-tools-on-launch"></span>
+            <div data-ui="settingRow" data-ui-icon="contrast" data-ui-words="appearance" data-ui-label-id="onboarding-appearance">
+              <div data-ui="segments" data-ui-name="theme-choice" role="group" aria-labelledby="onboarding-appearance">
+                <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
+                <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
+                <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
               </div>
             </div>
-            <div class="onboarding-step" data-step="launcher" hidden>
-              <h1 tabindex="-1" data-text="onboardingLauncher">Quick launcher</h1>
-              <p class="onboarding-lead" data-text="onboardingLauncherLead">Run AI apps, remote apps on your paired Macs, tools, and actions from anywhere — even while the panel is closed.</p>
-              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="search" data-ui-words="launcherTitle" data-ui-note="onboardingLauncherToggleNote">
-                <span data-ui="switch" data-mirror="launcher-enabled"></span>
-              </div>
-              <div data-ui="settingRow" data-ui-icon="keyboard" data-ui-words="launcherShortcutLabel" data-ui-note="onboardingLauncherShortcutNote">
-                <div class="shortcut-field" data-launcher-field>
-                  <button type="button" class="shortcut-recorder" id="onboarding-launcher-shortcut" data-launcher-shortcut></button>
-                  <button type="button" class="shortcut-clear" data-launcher-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
-                </div>
-              </div>
-              <div class="shortcut-presets onboarding-shortcut-presets" data-launcher-presets></div>
-              <p class="shortcut-status onboarding-shortcut-status" data-launcher-status role="status" aria-live="polite"></p>
-              <p class="setting-note onboarding-later" data-text="onboardingLauncherHint">Type a name like Teams or Claude, or an action like open, quit, or copy. You can change the shortcut anytime in Settings.</p>
+            <div data-ui="settingRow" data-ui-as="label" data-ui-icon="power" data-ui-words="loginLaunch">
+              <span data-ui="switch" data-mirror="login-launch"></span>
             </div>
-            <div class="onboarding-step" data-step="privacy" hidden>
-              <h1 tabindex="-1" data-text="onboardingPrivacy">Hidden while you share</h1>
-              <p class="onboarding-lead" data-text="onboardingPrivacyLead">Lazy Worker can hide its icon and its panel when you share your screen. It needs the Accessibility permission. Activity needs it too.</p>
-              <div data-ui="settingRow" data-ui-icon="lock-keyhole" data-ui-words="accessibility">
-                <span data-ui-part="note" id="onboarding-permission-state" role="status"></span>
-                <span data-ui="actionButton" data-ui-tone="secondary" id="onboarding-permission" data-ui-icon="external-link" data-ui-words="openAccessibility"></span>
-              </div>
-              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="eye-off" data-ui-words="hideWhileSharing" data-ui-note="onboardingSharingNote">
-                <span data-ui="switch" data-mirror="hide-while-sharing"></span>
-              </div>
-              <div class="collapse" id="onboarding-permission-guide" inert>
-                <div>
-                  <div class="setting-note choice-note permission-guide-note" data-warning role="status">
-                    <div class="permission-demo" aria-hidden="true">
-                      <span class="permission-demo-title" data-text="accessibility">Accessibility</span>
-                      <span class="permission-demo-row" data-other><span class="permission-demo-icon"></span><span class="permission-demo-line"></span><span class="permission-demo-switch"></span></span>
-                      <span class="permission-demo-row"><img src="/src/assets/logo.png" width="16" height="16" alt="" draggable="false" /><strong>Lazy Worker</strong><span class="permission-demo-switch" data-target></span></span>
-                      <i data-lucide="mouse-pointer-2"></i>
-                    </div>
-                    <span data-text="onboardingPermissionNeeded">This option needs the Accessibility permission. Select Open Accessibility, find Lazy Worker in the list, and turn it on.</span>
-                  </div>
-                </div>
-              </div>
-              <p class="setting-note onboarding-later" data-text="onboardingLater">You can skip this step and grant the permission later in Settings.</p>
+            <!-- Detect meetings: it only asks, so it is on by default where the device supports it (`onboarding.ts`). -->
+            <div data-ui="settingRow" data-ui-as="label" data-ui-icon="audio-lines" data-ui-words="onboardingDetect" data-ui-note="onboardingDetectNote" id="onboarding-detect-row">
+              <span data-ui="switch" data-onboarding-detect></span>
             </div>
-            <!-- The Keychain: what Lazy Worker keeps there and why, before macOS asks. Nothing reads it until this step or the end of the guide. -->
-            <div class="onboarding-step" data-step="keychain" hidden>
-              <h1 tabindex="-1" data-text="onboardingKeychain">Your keychain</h1>
-              <p class="onboarding-lead" data-text="onboardingKeychainLead">Lazy Worker keeps a few keys of its own in your login keychain, where macOS keeps passwords safe. It reads only what it saved there, nothing else.</p>
-              <div data-ui="settingRow" data-ui-icon="monitor-smartphone" data-ui-words="onboardingKeychainDevice"></div>
-              <div data-ui="settingRow" data-ui-icon="sparkles" data-ui-words="onboardingKeychainProviders"></div>
-              <div data-ui="settingRow" data-ui-icon="calendar-days" data-ui-words="onboardingKeychainMeetings"></div>
-              <div data-ui="settingRow" data-ui-icon="key-round" data-ui-words="onboardingKeychainAsk">
-                <span data-ui-part="note" id="onboarding-keychain-state" role="status"></span>
-                <span data-ui="actionButton" id="onboarding-keychain" data-ui-icon="key-round" data-ui-words="onboardingKeychainAllow"></span>
-              </div>
-              <p class="setting-note onboarding-later" data-text="onboardingKeychainLater">macOS may ask for the password of this Mac. Choose Always Allow so it does not ask again.</p>
-            </div>
-            <div class="onboarding-step" data-step="tools" hidden>
-              <h1 tabindex="-1" data-text="onboardingTools">Pick your tools</h1>
-              <p class="onboarding-lead" data-text="onboardingToolsLead">Choose what turns on when Lazy Worker opens. You can change this later.</p>
-              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="activity" data-ui-words="activity" data-ui-note="activityDescription">
-                <span data-ui="switch" data-quick-start-hint data-tool-include="activity" aria-controls="onboarding-activity-options" disabled></span>
-              </div>
-              <div id="onboarding-activity-options" class="collapse" inert>
-                <div>
-                  <div id="onboarding-run-for"></div>
-                  <form class="schedule-form" id="onboarding-schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
-                    <div data-ui="settingRow" data-ui-icon="sunrise" data-ui-words="start" data-ui-for="onboarding-start">
-                      <input data-ui="field" type="time" id="onboarding-start" value="09:00" required />
-                    </div>
-                    <div data-ui="settingRow" data-ui-icon="sunset" data-ui-words="end" data-ui-for="onboarding-end">
-                      <input data-ui="field" type="time" id="onboarding-end" value="17:00" required />
-                    </div>
-                  </form>
-                </div>
-              </div>
-              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="coffee" data-ui-words="caffeinate" data-ui-note="caffeinateDescription">
-                <span data-ui="switch" data-quick-start-hint data-tool-include="caffeinate" aria-controls="onboarding-caffeinate-options" disabled></span>
-              </div>
-              <div id="onboarding-caffeinate-options" class="collapse" inert>
-                <div>
-                  <div id="onboarding-caffeinate-run-for"></div>
-                </div>
-              </div>
-              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="audio-lines" data-ui-words="meetingsDetection" data-ui-note="onboardingMeetingDetection">
-                <span data-ui="switch" data-tool-include="meetings" disabled></span>
-              </div>
-            </div>
-            <div class="onboarding-step" data-step="ready" hidden>
-              <!-- How far Meetings is with what it needs to record, the tools, and the ways on: built by `mountOnboarding`. -->
-              <span class="onboarding-meetings-chip" id="onboarding-meetings" role="status" hidden></span>
-              <h1 tabindex="-1" data-text="onboardingReady">You are set</h1>
-              <p class="onboarding-lead" data-text="onboardingReadyList">Lazy Worker lives in your menu bar. This is what you can do:</p>
-              <ul class="onboarding-tools" id="onboarding-tools"></ul>
-              <div class="onboarding-ready-actions" id="onboarding-ready-actions"></div>
-            </div>
+            <p class="setting-note onboarding-later" id="onboarding-launcher-line" role="note"></p>
+            <p class="setting-note onboarding-later" data-text="onboardingLater">Everything else, such as permissions and keys, we ask for when you need it.</p>
           </div>
           <footer class="onboarding-footer">
-            <div class="onboarding-progress" id="onboarding-progress" role="img"></div>
-            <span id="onboarding-skip"></span>
-            <span data-ui="actionButton" data-ui-tone="secondary" id="onboarding-back" data-ui-icon="arrow-left" data-ui-words="back"></span>
-            <span data-ui="actionButton" id="onboarding-next" data-ui-icon-end="arrow-right">Continue</span>
+            <span data-ui="actionButton" id="onboarding-next" data-ui-icon-end="arrow-right" data-ui-words="onboardingStart"></span>
           </footer>
         </div>
       </section>
@@ -894,7 +764,7 @@
           <span data-ui="actionButton" data-ui-tone="secondary" id="meetings-myvoice-over" data-ui-icon="rotate-ccw" data-ui-words="meetingsVoiceStartOver"></span>
           <span data-ui="actionButton" id="meetings-myvoice-finish" data-ui-icon="check" data-ui-words="meetingsVoiceFinish"></span>
           <span data-ui="actionButton" id="meetings-myvoice-retry" data-ui-icon="rotate-ccw" data-ui-words="meetingsVoiceAgain"></span>
-          <span data-ui="actionButton" id="meetings-myvoice-unlock" data-ui-icon="lock-open" data-ui-words="libUnlock"></span>
+          <span data-ui="actionButton" id="meetings-myvoice-unlock" data-ui-icon="lock-keyhole-open" data-ui-words="libUnlock"></span>
           <span data-ui="actionButton" id="meetings-myvoice-done" data-ui-icon="check" data-ui-words="meetingsVoiceDone"></span>
         </footer>
       </template>
@@ -990,23 +860,12 @@
           <div>
             <p id="notice-title" class="notice-title"></p>
             <p id="notice-description" class="notice-description"></p>
-            <span data-ui="actionButton" data-ui-tone="secondary" id="notice-accessibility" hidden data-ui-icon="lock-keyhole" data-ui-words="openAccessibility"></span>
+            <span data-ui="actionButton" data-ui-tone="secondary" id="notice-accessibility" hidden data-ui-icon="lock-keyhole-open" data-ui-words="permissionAllow"></span>
           </div>
           <button class="notice-dismiss" id="notice-dismiss" type="button" data-label="dismissNotice" aria-label="Dismiss notification">
             <i data-lucide="x" aria-hidden="true"></i>
           </button>
         </div>
-      </div>
-      <div id="permission-notice" class="notice permission-notice" data-tone="permission" role="region" aria-labelledby="permission-notice-title" aria-hidden="true" inert>
-        <span class="notice-symbol" aria-hidden="true"><i data-lucide="triangle-alert"></i></span>
-        <div>
-          <p id="permission-notice-title" class="notice-title"></p>
-          <p class="notice-description" data-text="permissionWarning">Allow Lazy Worker in Accessibility to use this feature.</p>
-          <span data-ui="actionButton" data-ui-tone="secondary" id="permission-notice-accessibility" data-ui-icon="lock-keyhole" data-ui-words="openAccessibility"></span>
-        </div>
-        <button class="notice-dismiss" id="permission-notice-dismiss" type="button" data-label="dismissNotice" aria-label="Dismiss notice">
-          <i data-lucide="x" aria-hidden="true"></i>
-        </button>
       </div>
       <span class="visually-hidden" id="notice-announcement" role="status" aria-atomic="true"></span>
       <span class="visually-hidden" id="update-announcement" role="status" aria-atomic="true"></span>

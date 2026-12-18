@@ -92,6 +92,10 @@ export const meetingsBridge = {
   async openMeetingPrivacySettings(permission: "microphone" | "screenRecording"): Promise<void> {
     if (native) return call("openMeetingPrivacySettings", { permission });
   },
+  /** Opens System Settings at "Screen & System Audio Recording", where the person allows the audio of the meeting. */
+  async openMeetingAudioSettings(): Promise<void> {
+    if (native) return call("openMeetingAudioSettings");
+  },
   async onMeetingRecordRequested(open: () => void): Promise<void> {
     if (native) await listen("meeting-record-requested", () => open());
   },
@@ -299,10 +303,11 @@ export const meetingsBridge = {
   /**
    * Opens the microphone of the window on this input, or changes it, and listens for the words of the text in `language`
    * from the first sound. It stays open until `closeMyMeetingVoice`. The default is never assumed. Poll `watchMyMeetingVoice`.
+   * `test` is "Try the microphone": nothing is measured or kept, so it needs no open vault.
    */
-  async openMyMeetingVoice(device: string, language: "es" | "en"): Promise<void> {
-    if (native) return call("openMyMeetingVoice", { device, language });
-    return preview.meetings.openMyMeetingVoice(device, language);
+  async openMyMeetingVoice(device: string, language: "es" | "en", test = false): Promise<void> {
+    if (native) return call("openMyMeetingVoice", { device, language, test });
+    return preview.meetings.openMyMeetingVoice(device, language, test);
   },
   /** Measures the reading: the window asks when it heard the end of the text, or the person does. */
   async finishMyMeetingVoice(): Promise<void> {

@@ -561,9 +561,20 @@
 .doc-prop-organize > .doc-prop[data-property="docTags"] { flex: 1 1 160px; }
 .doc-privacy { display: inline-grid; place-items: center; margin-inline-start: 10px; color: var(--secondary); }
 .doc-privacy .lucide { width: 14px; height: 14px; }
-.doc-tasks-jump { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; color: var(--secondary); font-size: 14px; }
-.doc-tasks-jump .lucide { width: 15px; height: 15px; }
-.doc-tasks-jump:hover { color: var(--text); }
+/* The page opens on one short line; "Details" folds the people, the folder, the type, the tags and the usage. */
+.doc-meta-line { flex-wrap: nowrap; gap: 0 12px; }
+.doc-meta-line > .doc-prop { flex: 0 0 auto; }
+.doc-meta-note { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 14px; }
+.doc-meta-note:not(:empty)::before { content: "·"; margin-inline-end: 12px; }
+.doc-details-trigger { flex: none; margin-inline-start: auto; min-height: 28px; color: var(--secondary); font-size: 14px; }
+.doc-details-trigger:hover { color: var(--text); }
+.doc-details { display: flex; flex-direction: column; gap: 2px; padding-top: 2px; }
+.doc-usage-slot:empty { display: none; }
+/* The tasks are a card at the top of the summary; with none they are a quiet heading and a plus. */
+.doc-section-tasks { margin-top: 22px; }
+.doc-section-tasks:not([data-empty]) { padding: 12px 16px 10px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--glass); }
+.doc-section-tasks:not([data-empty]) h2 { font-size: 16px; }
+.doc-section-tasks + .doc-section-summary { margin-top: 22px; }
 /* A name that waits for a yes: the dashed outline and the "?" of the chips. */
 .doc-token[data-state="suggested"] .doc-person-initial { background: transparent; outline: 1.4px dashed var(--choice); outline-offset: -1.4px; }
 .doc-token-mark { color: var(--choice); font-weight: 800; font-size: .86em; }

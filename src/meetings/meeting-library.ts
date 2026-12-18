@@ -710,7 +710,9 @@ export function mountLibrary(host: Host) {
   const { resetTaskFilters, taskList } = taskOps;
 
   const searchModes = h("div", { class: "lib-scope-filters" });
-  const sheet = h("div", { class: "lib-sheet" }, head, notices, toolsBar, searchDisclosure.root, searchModes, taskOps.filters.root, content);
+  // What Meetings still needs before it is whole (`meeting-banner.ts`): a strip of its own that folds away when nothing is missing.
+  const banner = h("div", { class: "lib-banner" });
+  const sheet = h("div", { class: "lib-sheet" }, head, notices, banner, toolsBar, searchDisclosure.root, searchModes, taskOps.filters.root, content);
   const listChanged = async () => {
     await reload();
     if (view.kind === "meeting") await doc.refresh();
@@ -1248,6 +1250,8 @@ export function mountLibrary(host: Host) {
     lockNow: lockVault,
     /** The readiness and vault notices at the top of the library. */
     notices,
+    /** Where the preparation strip of Meetings sits, under the header of the library. */
+    banner,
     /** Leaves the live view for the library while the recording goes on; "En curso" at the top of the column leads back. */
     leaveLive(): void {
       if (view.kind === "live") go({ kind: "dashboard" });

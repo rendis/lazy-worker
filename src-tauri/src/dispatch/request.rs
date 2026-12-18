@@ -80,6 +80,8 @@ pub enum Request {
     /// Whether a device with Control may turn this Mac's Pass-through and provider servers on or off.
     SetRemotePower { allowed: bool },
     SetToolActive { tool: ToolId, active: bool },
+    /// Turns Keep awake on for this many seconds, once. The saved settings stay as they are.
+    StartCaffeinateFor { seconds: u32 },
     SetLoginLaunch { enabled: bool },
     SetLidMode { mode: LidMode },
     LaunchProxyApp { id: String },
@@ -331,6 +333,8 @@ pub enum Request {
     RequestNotificationPermission,
     /// Opens the Notifications pane of System Settings at this app.
     OpenNotificationSettings,
+    /// Opens the Local Network pane of System Settings, where the person allows this app to find their devices. Only the person at this device does it.
+    OpenLocalNetworkSettings,
 
     // The mailbox, as a device that controls this one asks it. They run here, for that device.
     /// A text from the caller.
@@ -510,7 +514,9 @@ pub enum Request {
     GetMyMeetingVoice,
     /// The inputs that can record, listed without opening one.
     ListMyMeetingVoiceInputs,
-    OpenMyMeetingVoice { device: Option<String>, language: Option<String> },
+    /// `test` is "Try the microphone": the same window and the same microphone, but nothing is ever measured or kept, so it
+    /// needs no open vault (nothing of the vault is read or written).
+    OpenMyMeetingVoice { device: Option<String>, language: Option<String>, #[serde(default)] test: bool },
     /// Asks the system for the microphone, as the first use of Meetings does. Waits for the person's answer.
     AskMeetingMicrophone,
     FinishMyMeetingVoice,

@@ -240,6 +240,24 @@
 .lib-sheet .lib-notices .notice-wash { flex-wrap: nowrap; align-items: center; padding: 5px 8px; gap: 8px; }
 .lib-sheet .lib-notices .notice-wash > span { flex: 1 1 auto; min-width: 0; }
 .lib-sheet .lib-notices .notice-wash .access-action { margin-inline-start: auto; flex: none; }
+/* The preparation strip (`meeting-banner.ts`): what downloads, that a recording works, and the choice that waits, in one
+   bordered strip of two rows that folds away when nothing is missing. */
+.meetings-prep { display: grid; margin-block: 2px var(--space-s); border: 1px solid var(--pending-border); border-radius: var(--radius-l); background: var(--pending-wash); overflow: hidden; }
+.meetings-prep .notice-wash { flex-wrap: wrap; row-gap: 6px; border: 0; border-radius: 0; background: none; }
+.meetings-prep .notice-wash > .lucide:first-child { color: var(--secondary); }
+.meetings-prep .meetings-prep-summaries .notice-wash { border-top: 1px solid var(--pending-border); }
+.meetings-prep .meetings-prep-summaries .notice-wash > .lucide:first-child { color: var(--pending-color); }
+.meetings-prep-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 1 1 260px; min-width: 0; }
+.meetings-prep-title { font-weight: 650; }
+.meetings-prep-bar-box { flex: 1 1 140px; min-width: 100px; max-width: 320px; }
+.meetings-prep-bar-box > div { display: flex; align-items: center; min-height: 0; }
+.meetings-prep-bar { width: 100%; }
+.meetings-prep-figure { flex: none; color: var(--secondary); font-weight: 500; font-variant-numeric: tabular-nums; }
+.meetings-prep .notice-wash > .meetings-prep-end { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 10px; margin-inline-start: auto; }
+.meetings-prep-ready { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--secondary); }
+.meetings-prep-ready .lucide { width: 16px; height: 16px; flex: none; }
+.meetings-prep-ready[data-state="ready"] { color: var(--text); }
+.meetings-prep-ready[data-state="ready"] .lucide { color: var(--dot-on); }
 /* The search and the Filter button share one line, and every field of it is 34 px with the corners of the app's pickers. */
 .lib-search-row { display: flex; align-items: center; gap: 8px; padding-block: 14px 6px; }
 .lib-search { flex: 1; }

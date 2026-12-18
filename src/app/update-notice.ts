@@ -6,6 +6,8 @@ import { setHidden, swap } from "../ui/motion";
 
 // A panel that gets focus checks again when the last answer is older than this.
 const STALE_SECONDS = 15 * 60;
+/** The version whose notice the person set aside with Later: that one stays quiet across launches, a newer one shows. */
+const LATER = "update-later";
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
@@ -47,7 +49,7 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   let version: string | null = null;
   /** The waiting version is older than the running beta: Stable was chosen, and this is the way back. */
   let back = false;
-  let deferred: string | null = null;
+  let deferred: string | null = localStorage.getItem(LATER);
   let installing = false;
   let failed = false;
   let checked: number | null = null;
@@ -176,6 +178,7 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   later.addEventListener("click", () => {
     if (installing) return;
     deferred = version;
+    if (version) localStorage.setItem(LATER, version);
     failed = false;
     render();
   });

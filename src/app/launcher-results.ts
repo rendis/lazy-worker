@@ -1,0 +1,564 @@
+import "./launcher-rows.css";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import claudeBrand from "../assets/brands/claude.svg";
+import openaiBrand from "../assets/brands/openai.svg";
+import { desktop, type LauncherSnapshot } from "../bridge/desktop";
+import { native } from "../bridge/preview/base";
+import { articles } from "../help/articles";
+import { messages, type Message } from "../i18n/messages";
+import { drawIcons, h, icon } from "../ui/dom";
+import {
+  buildItems,
+  emptyUsage,
+  filterItems,
+  groupBySection,
+  isOpenAction,
+  recordUsage,
+  shownActions,
+  type HelpHit,
+  type LauncherExec,
+  type LauncherItemAction,
+  type LauncherMatch,
+  type LauncherSection,
+  type LauncherUsage,
+  type LauncherWords,
+  type MeetingHit,
+} from "./launcher-engine";
+
+// One search that executes. The Quick launcher (its own window) and Cmd+K (a window of the panel) are two surfaces of this
+// module: the same engine builds and ranks the rows (`launcher-engine.ts`), the same renderer draws them, the same keys
+// move through them and the same code runs their actions. A surface only supplies what differs (see `ResultsHost`).
+
+const USAGE_KEY = "lazy-worker-launcher-usage";
+
+function loadUsage(): LauncherUsage {
+  try {
+    const raw = localStorage.getItem(USAGE_KEY);
+    if (!raw) return emptyUsage();
+    const parsed = JSON.parse(raw) as Partial<LauncherUsage>;
+    return {
+      items: parsed && typeof parsed.items === "object" && parsed.items ? parsed.items : {},
+      queries: parsed && typeof parsed.queries === "object" && parsed.queries ? parsed.queries : {},
+    };
+  } catch {
+    return emptyUsage();
+  }
+}
+
+function saveUsage(usage: LauncherUsage): void {
+  try {
+    localStorage.setItem(USAGE_KEY, JSON.stringify(usage));
+  } catch {
+    // Storage full or unavailable; keep in memory for this session.
+  }
+}
+
+const BRANDS: Record<string, string> = { claude: claudeBrand, openai: openaiBrand };
+
+export const SECTION_KEYS: Record<LauncherSection, Message> = {
+  live: "launcherSectionLive",
+  frequent: "launcherSectionFrequent",
+  remoteApps: "launcherSectionRemoteApps",
+  aiApps: "launcherSectionAiApps",
+  tools: "launcherSectionTools",
+  actions: "launcherSectionActions",
+  devices: "launcherSectionDevices",
+  providers: "launcherSectionProviders",
+  meetings: "launcherSectionMeetings",
+  help: "help",
+  places: "launcherSectionPlaces",
+};
+
+export function launcherWords(t: (key: Message) => string): LauncherWords {
+  return {
+    useHere: t("launcherUseHere"),
+    closeMirror: t("launcherCloseMirror"),
+    openHere: t("launcherOpenHere"),
+    openThere: t("launcherOpenThere"),
+    openOn: device => t("launcherOpenOn").replace("{device}", device),
+    quit: t("launcherQuit"),
+    open: t("open"),
+    copy: t("copy"),
+    turnOn: t("meetingsLiveFormatTurnOn"),
+    turnOff: t("remoteAccessDisableAccept"),
+    run: t("launcherHintRun"),
+    screen: t("launcherScreen"),
+    shell: t("launcherShell"),
+    openWindow: t("launcherOpenWindow"),
+    check: t("meetingsFormCheck"),
+    record: t("meetingsRecord"),
+    pause: t("livePause"),
+    resume: t("liveResume"),
+    stop: t("liveStop"),
+    showWindow: t("launcherShowWindow"),
+    openInApp: t("launcherOpenInApp"),
+    running: t("launcherRunning"),
+    mirroredHere: t("launcherMirroredHere"),
+    on: t("manual"),
+    off: t("off"),
+    online: t("deviceOnline"),
+    offline: t("deviceOffline"),
+    ownPlan: t("launcherOwnPlan"),
+    desktopApp: t("clientKindApp"),
+    inTerminal: t("clientKindTerminal"),
+    viaDevice: name => t("launcherViaDevice").replace("{name}", name),
+    thisMac: t("launcherThisMac"),
+    keepAwake: t("caffeinate"),
+    keepAwakeFor30: t("runForPreset30m"),
+    keepAwakeFor60: t("runForPreset1h"),
+    appearActive: t("activity"),
+    sharedInternet: t("proxy"),
+    detectMeetings: t("meetingsDetection"),
+    quickStart: t("quickStart"),
+    recordMeeting: t("homeRecord"),
+    recordingLive: t("meetingLiveRecording"),
+    recordingPaused: t("homeRecordingPaused"),
+    thisDevice: t("thisDevice"),
+    providerServer: t("launcherProvider"),
+    aiProvider: t("launcherAiProvider"),
+    actionLocal: t("thisDevice"),
+    read: t("helpLauncherRead"),
+    help: t("help"),
+  };
+}
+
+/** The articles of Help, in the language shown, for the search. */
+function helpHits(t: (key: Message) => string): HelpHit[] {
+  return articles.map(article => ({
+    id: article.id,
+    title: t(article.title),
+    subtitle: t(article.summary),
+    keywords: article.steps.map(step => t(step.title)),
+  }));
+}
+
+function errorText(error: unknown, t: (key: Message) => string): string {
+  return typeof error === "string" && error in messages.en ? t(error as Message) : t("launcherActionFailed");
+}
+
+/** A row of the surface's own, drawn by the same renderer as the rest: a place of the panel, a meeting that matched. */
+export function ownMatch(row: { id: string; section: LauncherSection; title: string; subtitle: string; glyph: string; label: string; open(): void }): LauncherMatch {
+  const action: LauncherItemAction = {
+    id: `go-${row.id}`, label: row.label, glyph: "arrow-right", intents: [], tone: "primary", closes: true, restoresFocus: false,
+    exec: { kind: "navigate", open: row.open },
+  };
+  return {
+    item: { id: row.id, section: row.section, title: row.title, subtitle: row.subtitle, origin: { kind: "local", label: "" }, glyph: row.glyph, keywords: [], priority: 0, actions: [action] },
+    actions: [action], defaultActionIndex: 0, score: 0,
+  };
+}
+
+/** What the rows are built from before the app has answered: nothing is on, nothing is paired. */
+export function emptySnapshot(): LauncherSnapshot {
+  const status = { mode: "off" as const, supported: false, secondsLeft: null, elapsedSeconds: null, error: null };
+  return {
+    look: null,
+    refreshing: true,
+    statuses: { caffeinate: { ...status }, activity: { ...status }, proxy: { ...status }, meetings: { ...status } },
+    quickStart: { activity: false, caffeinate: false, proxy: false, canStartSelected: false, canStopSelected: false },
+    meetings: { supported: false, floatingHidden: false, vaultUnlocked: false },
+    proxyApps: [],
+    proxyInstalls: { claudeCode: false, claudeApp: false, codexCode: false, codexApp: false, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false },
+    providers: [],
+    localActions: [],
+    devices: [],
+    mirrors: [],
+  };
+}
+
+export type ResultsHost = {
+  t(key: Message): string;
+  /** False in a window of another device, where there is nothing of this device to run: only `extra` rows show. */
+  engine?: boolean;
+  /** What the engine builds its rows from, as the surface last read it. */
+  snapshot(): LauncherSnapshot;
+  /** Meetings that matched the words, which the launcher window shows among its rows. */
+  meetingHits?(): MeetingHit[];
+  /** Rows of the surface itself, after those of the engine. */
+  extra?(query: string, found: readonly LauncherMatch[]): LauncherMatch[];
+  /** An action leaves Lazy Worker's own place: the panel opens it by itself, the launcher window asks the panel to. */
+  openRoute?(route: string): void;
+  /** What the surface shows while it works and when it is done. */
+  say(text: string, tone?: "neutral" | "ok" | "error", clearAfter?: number): void;
+  busy(on: boolean): void;
+  /** Reads the snapshot again after an action changed something. */
+  refresh(): Promise<void>;
+  /** An action that is done with the surface closes it. */
+  close(action: LauncherItemAction): void | Promise<void>;
+  /** The rows changed, so the surface may change its size. */
+  drawn?(): void;
+};
+
+/** The keys under the rows, the same on both surfaces. */
+export function launcherHints(t: (key: Message) => string): { root: HTMLElement; retranslate(): void } {
+  const hint = (keys: string, key: Message) => ({ node: h("span", { class: "ln-hint" }, h("span", { class: "ln-key" }, keys), h("span", { "data-text": key })), key });
+  const hints = [hint("↑↓", "launcherHintMove"), hint("↵", "launcherHintRun"), hint("⇥", "launcherHintSwitch"), hint("⌘↵", "launcherHintOpen"), hint("Esc", "close")];
+  const root = h("div", { class: "ln-hints" }, ...hints.map(entry => entry.node));
+  const retranslate = () => { for (const { node, key } of hints) node.lastElementChild!.textContent = t(key); };
+  retranslate();
+  return { root, retranslate };
+}
+
+export function mountResults(body: HTMLElement, input: HTMLInputElement, host: ResultsHost) {
+  const { t } = host;
+  let usage = loadUsage();
+  let matches: LauncherMatch[] = [];
+  let selectedRow = 0;
+  let selectedAction = 0;
+  let lastPointerX = -1;
+  let lastPointerY = -1;
+  let working = false;
+  const resolvedIcons = new Map<string, string>();
+  const fetchingIcons = new Set<string>();
+  body.dataset.nav = "keyboard";
+
+  const iconKey = (ref: { deviceId: string; bundleId: string; version: string }) => `${ref.deviceId}:${ref.bundleId}:${ref.version}`;
+
+  function hydrateIcons(visible: readonly LauncherMatch[]): void {
+    if (!native) return;
+    let queued = 0;
+    for (const match of visible) {
+      const ref = match.item.iconRef;
+      if (!ref || match.item.iconPath) continue;
+      const key = iconKey(ref);
+      if (resolvedIcons.has(key) || fetchingIcons.has(key)) continue;
+      fetchingIcons.add(key);
+      queued++;
+      void desktop
+        .remoteAppIcon(ref.deviceId, ref.bundleId, ref.version)
+        .then(src => {
+          if (!src) return;
+          resolvedIcons.set(key, src);
+          const img = body.querySelector<HTMLImageElement>(`img[data-icon-key="${CSS.escape(key)}"]`);
+          if (img) img.src = src;
+          else render();
+        })
+        .catch(() => {})
+        .finally(() => fetchingIcons.delete(key));
+      if (queued >= 8) break;
+    }
+  }
+
+  function renderIcon(match: LauncherMatch): HTMLElement {
+    const { item } = match;
+    const cachedSrc = item.iconPath && native ? convertFileSrc(item.iconPath) : item.iconRef ? resolvedIcons.get(iconKey(item.iconRef)) : undefined;
+    const box = h("span", { class: "ln-ico", "aria-hidden": "true" });
+    if (cachedSrc) {
+      box.dataset.hasImg = "true";
+      box.append(h("img", { class: "ln-app-img", src: cachedSrc, alt: "", ...(item.iconRef ? { "data-icon-key": iconKey(item.iconRef) } : {}) }));
+    } else if (item.brand && BRANDS[item.brand]) {
+      box.append(h("img", { class: "ln-brand-img", src: BRANDS[item.brand], alt: "", "data-brand": item.brand }));
+    } else {
+      box.append(icon(item.glyph));
+    }
+    if (item.badge) box.append(h("span", { class: "ln-badge" }, item.badge));
+    else if (item.statusDot) box.append(h("span", { class: "ln-dot", "data-state": item.statusDot }));
+    return box;
+  }
+
+  /** The pills of a row and its default among them, apart from "See in Lazy Worker", which has its own key and icon. */
+  function pills(match: LauncherMatch): { shown: LauncherItemAction[]; first: number; open?: LauncherItemAction } {
+    const shown = shownActions(match.actions);
+    const first = Math.max(0, shown.indexOf(match.actions[match.defaultActionIndex]));
+    const open = shown.length < match.actions.length ? match.actions.find(isOpenAction) : undefined;
+    return { shown, first, open };
+  }
+
+  function updateSelection(scroll: boolean): void {
+    const rows = body.querySelectorAll<HTMLElement>(".ln-row");
+    rows.forEach((row, index) => {
+      const selected = index === selectedRow;
+      row.setAttribute("aria-selected", String(selected));
+      row.querySelectorAll<HTMLButtonElement>(".ln-act").forEach((button, at) => {
+        const active = selected && at === selectedAction;
+        if (active) {
+          button.dataset.active = "true";
+          button.setAttribute("aria-current", "true");
+        } else {
+          delete button.dataset.active;
+          button.removeAttribute("aria-current");
+        }
+      });
+      const open = row.querySelector<HTMLButtonElement>(".ln-open");
+      if (open) open.tabIndex = -1;
+      if (!selected) return;
+      input.setAttribute("aria-activedescendant", row.id);
+      if (!scroll) return;
+      if (index === 0) {
+        body.scrollTop = 0;
+      } else {
+        const previous = row.previousElementSibling;
+        if (previous?.classList.contains("ln-section-label")) previous.scrollIntoView({ block: "nearest" });
+        row.scrollIntoView({ block: "nearest" });
+      }
+    });
+    if (rows.length === 0) input.removeAttribute("aria-activedescendant");
+  }
+
+  function render(): void {
+    const query = input.value;
+    const words = launcherWords(t);
+    const found = host.engine === false ? [] : filterItems(buildItems(host.snapshot(), words, host.meetingHits?.() ?? [], helpHits(t)), query, 40, usage);
+    const own = host.extra?.(query, found) ?? [];
+    // A heading shows once: the matches of a section sit together.
+    const sections = query.trim().length === 0 || found.length + own.length > 4;
+    matches = [...(sections ? groupBySection(found) : found), ...own];
+    if (selectedRow >= matches.length) selectedRow = 0;
+    selectedAction = matches[selectedRow] ? pills(matches[selectedRow]).first : 0;
+
+    if (matches.length === 0) {
+      body.replaceChildren(h("div", { class: "ln-empty" }, t("launcherNoResults")));
+      input.removeAttribute("aria-activedescendant");
+      host.drawn?.();
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    let lastSection: LauncherSection | null = null;
+    matches.forEach((match, rowIndex) => {
+      if (sections && match.item.section !== lastSection) {
+        lastSection = match.item.section;
+        fragment.append(h("p", { class: "ln-section-label", role: "presentation" }, t(SECTION_KEYS[lastSection])));
+      }
+      const { shown, first, open } = pills(match);
+      const buttons = shown.map((action, at) => {
+        const button = h("button", {
+          type: "button", class: "ln-act", tabindex: "-1",
+          ...(at === first ? { "data-primary": "true" } : {}),
+          ...(action.tone ? { "data-tone": action.tone } : {}),
+        }, icon(action.glyph), h("span", {}, action.label)) as HTMLButtonElement;
+        button.addEventListener("mousedown", event => event.preventDefault());
+        button.addEventListener("click", event => {
+          event.stopPropagation();
+          selectedRow = rowIndex;
+          selectedAction = at;
+          updateSelection(false);
+          void run(match, action);
+        });
+        return button;
+      });
+      const openButton = open ? h("button", {
+        type: "button", class: "ln-open", tabindex: "-1", title: open.label, "aria-label": open.label,
+      }, icon("arrow-up-right")) as HTMLButtonElement : undefined;
+      openButton?.addEventListener("mousedown", event => event.preventDefault());
+      openButton?.addEventListener("click", event => {
+        event.stopPropagation();
+        void run(match, open!);
+      });
+      // A device is named only on a row about another device: what is on this one needs no name.
+      const origin = match.item.origin.kind === "remote" && match.item.section !== "devices"
+        ? h("span", { class: "ln-origin", "data-kind": "remote" }, icon("laptop"), h("span", {}, match.item.origin.label)) : undefined;
+      const row = h("div", { id: `ln-row-${rowIndex}`, class: "ln-row", role: "option", "aria-selected": String(rowIndex === selectedRow) },
+        renderIcon(match),
+        h("div", { class: "ln-meta" },
+          h("span", { class: "ln-title" }, match.item.title),
+          h("div", { class: "ln-sub-line" }, origin, match.item.subtitle ? h("span", { class: "ln-sub" }, match.item.subtitle) : undefined)),
+        h("div", { class: "ln-actions" }, ...buttons, ...(openButton ? [openButton] : [])));
+
+      row.addEventListener("pointermove", event => {
+        // Ignore the pointermove that WebKit fires when keyboard scrolling slides a row under a still cursor.
+        if (lastPointerX === -1 && lastPointerY === -1) {
+          lastPointerX = event.clientX;
+          lastPointerY = event.clientY;
+          return;
+        }
+        if (Math.hypot(event.clientX - lastPointerX, event.clientY - lastPointerY) < 2) return;
+        lastPointerX = event.clientX;
+        lastPointerY = event.clientY;
+        if (body.dataset.nav === "keyboard") delete body.dataset.nav;
+        if (selectedRow !== rowIndex) {
+          selectedRow = rowIndex;
+          selectedAction = first;
+          updateSelection(false);
+        }
+      });
+      row.addEventListener("mousedown", event => event.preventDefault());
+      row.addEventListener("click", () => {
+        selectedRow = rowIndex;
+        const action = shown[selectedAction] ?? shown[first];
+        if (action) void run(match, action);
+      });
+      fragment.append(row);
+    });
+    body.replaceChildren(fragment);
+    drawIcons();
+    updateSelection(false);
+    hydrateIcons(matches.slice(0, 12));
+    host.drawn?.();
+  }
+
+  async function execute(exec: LauncherExec): Promise<string> {
+    if (exec.kind === "navigate") {
+      exec.open();
+      return t("launcherDone");
+    }
+    if (exec.kind === "openInApp" && host.openRoute) {
+      host.openRoute(exec.route);
+      return t("launcherDone");
+    }
+    if (!native) return (await import("./launcher-preview")).executePreview(host.snapshot(), exec, t);
+    switch (exec.kind) {
+      case "useApp":
+        await desktop.useApplication(exec.deviceId, exec.bundleId);
+        return t("launcherOpeningOn").replace("{app}", exec.appName).replace("{device}", exec.deviceName);
+      case "endMirror":
+        await desktop.endAppMirror(exec.deviceId, exec.bundleId);
+        return t("launcherClosedMirror").replace("{app}", exec.appName);
+      case "openRemoteApp":
+        await desktop.remoteOpenApplication(exec.deviceId, exec.bundleId);
+        return t("launcherOpeningOn").replace("{app}", exec.appName).replace("{device}", exec.deviceName);
+      case "quitRemoteApp":
+        await desktop.remoteQuitApplication(exec.deviceId, exec.bundleId);
+        return t("launcherQuitSent").replace("{app}", exec.appName);
+      case "launchAiApp":
+        if (exec.withProvider) await desktop.launchWithProvider(exec.id, null);
+        else await desktop.launchProxyApp(exec.id);
+        return t("launcherOpening").replace("{name}", exec.name);
+      case "copyAiCommand":
+        await desktop.copyProxyCommand(exec.id);
+        return t("launcherCopied").replace("{name}", exec.name);
+      case "setTool":
+        await desktop.setToolActive(exec.tool, exec.active);
+        return `${exec.name}: ${exec.active ? t("manual") : t("off")}`;
+      case "startCaffeinateFor":
+        await desktop.startCaffeinateFor(exec.seconds);
+        return `${exec.name}: ${t("manual")}`;
+      case "startSelected":
+        await desktop.startSelectedTools();
+        return t("launcherDone");
+      case "stopSelected":
+        await desktop.stopSelectedTools();
+        return t("launcherDone");
+      case "setProvider":
+        if (exec.deviceId) await desktop.remoteSetProviderActive(exec.deviceId, exec.id, exec.active);
+        else await desktop.setProviderActive(exec.id, exec.active);
+        return `${exec.name}: ${exec.active ? t("manual") : t("off")}`;
+      case "setRemotePassThrough":
+        await desktop.remoteSetToolActive(exec.deviceId, "proxy", exec.active);
+        return `${exec.deviceName}: ${exec.active ? t("manual") : t("off")}`;
+      case "runAction":
+        await desktop.runAction(exec.deviceId ?? null, exec.id);
+        return t("launcherRunningAction").replace("{name}", exec.name);
+      case "openScreen":
+        await desktop.openScreen(exec.deviceId);
+        return t("launcherOpening").replace("{name}", exec.deviceName);
+      case "openShell":
+        await desktop.openShell(exec.deviceId);
+        return t("launcherOpening").replace("{name}", exec.deviceName);
+      case "openDeviceWindow":
+        await desktop.openRemoteWindow(exec.deviceId);
+        return t("launcherOpening").replace("{name}", exec.deviceName);
+      case "checkDevice": {
+        const online = await desktop.checkDevice(exec.deviceId);
+        if (online) void desktop.refreshLauncher().catch(() => {});
+        return `${exec.deviceName}: ${online ? t("deviceOnline") : t("deviceOffline")}`;
+      }
+      case "pauseRecording":
+        await desktop.pauseMeetingRecording(exec.paused);
+        return exec.paused ? t("homeRecordingPaused") : t("meetingLiveRecording");
+      case "stopRecording":
+        await desktop.stopMeetingRecording();
+        return t("launcherDone");
+      case "showMeetingWindow":
+        await desktop.showMeetingWindow();
+        return t("launcherDone");
+      case "openMeeting":
+        await desktop.openMeetingInApp(exec.id);
+        return t("launcherDone");
+      case "openInApp":
+        await desktop.openInApp(exec.route);
+        return t("launcherDone");
+    }
+  }
+
+  async function run(match: LauncherMatch, action: LauncherItemAction): Promise<void> {
+    if (working) return;
+    working = true;
+    host.busy(true);
+    host.say(`${action.label}…`);
+    // Going to a place closes the surface first, as the place takes the focus. The words are kept: closing clears them.
+    const query = input.value;
+    const closesFirst = action.closes && (action.exec.kind === "navigate" || (action.exec.kind === "openInApp" && Boolean(host.openRoute)));
+    const learn = () => {
+      usage = recordUsage(usage, match.item.id, action.id, query);
+      saveUsage(usage);
+    };
+    try {
+      if (closesFirst) {
+        learn();
+        await host.close(action);
+      }
+      const done = await execute(action.exec);
+      if (closesFirst) return;
+      learn();
+      if (action.closes) {
+        await host.close(action);
+        return;
+      }
+      host.say(done, "ok", 2600);
+      await host.refresh();
+      if (native && (action.exec.kind === "quitRemoteApp" || action.exec.kind === "endMirror")) void desktop.refreshLauncher().catch(() => {});
+    } catch (error) {
+      host.say(errorText(error, t), "error", 4500);
+    } finally {
+      working = false;
+      host.busy(false);
+    }
+  }
+
+  function move(step: number): void {
+    if (matches.length === 0) return;
+    body.dataset.nav = "keyboard";
+    selectedRow = (selectedRow + step + matches.length) % matches.length;
+    selectedAction = pills(matches[selectedRow]).first;
+    updateSelection(true);
+  }
+
+  return {
+    render,
+    /** The next words start from the first row. */
+    reset(): void {
+      selectedRow = 0;
+      lastPointerX = -1;
+      lastPointerY = -1;
+      body.dataset.nav = "keyboard";
+    },
+    /** Moves through the rows and runs them: ↑↓, ⇥, ↵, ⌘↵ and ⌘1 to ⌘3. True when the key was for the rows. */
+    key(event: KeyboardEvent): boolean {
+      if (event.isComposing) return false;
+      const match = matches[selectedRow];
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        move(event.key === "ArrowDown" ? 1 : -1);
+        return true;
+      }
+      if (event.key === "Tab") {
+        const { shown } = match ? pills(match) : { shown: [] };
+        if (shown.length <= 1) return false;
+        event.preventDefault();
+        selectedAction = (selectedAction + (event.shiftKey ? -1 : 1) + shown.length) % shown.length;
+        updateSelection(false);
+        return true;
+      }
+      if (event.key === "Enter" && match) {
+        const { shown, open } = pills(match);
+        const action = event.metaKey ? open : shown[selectedAction] ?? shown[0];
+        if (!action) return event.metaKey;
+        event.preventDefault();
+        void run(match, action);
+        return true;
+      }
+      // ⌘1, ⌘2 and ⌘3 run the first, second and third pill of the selected row.
+      if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && ["1", "2", "3"].includes(event.key) && match) {
+        const action = pills(match).shown[Number(event.key) - 1];
+        if (!action) return true;
+        event.preventDefault();
+        selectedAction = Number(event.key) - 1;
+        updateSelection(false);
+        void run(match, action);
+        return true;
+      }
+      return false;
+    },
+  };
+}
