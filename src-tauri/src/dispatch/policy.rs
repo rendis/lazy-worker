@@ -98,7 +98,7 @@ impl Request {
             // The Pass-through listens on loopback only, and only a device with Pass-through reaches it, over SSH.
             // It turns it on or off like every other tool, and the change is a security event here.
             Self::SetToolActive { tool: ToolId::Proxy, .. } => Access::Capability(Capability::PassThrough),
-            Self::SetToolActive { tool: ToolId::Activity | ToolId::Caffeinate, .. } => Access::Capability(Capability::Awake),
+            Self::SetToolActive { tool: ToolId::Activity | ToolId::Caffeinate, .. } | Self::StartCaffeinateFor { .. } => Access::Capability(Capability::Awake),
             // Detection listens for a meeting app and may ask to record. Only the person here turns it on or off.
             Self::SetToolActive { tool: ToolId::Meetings, .. } => Access::LocalOnly,
             // A device with Meetings reads what is saved: titles, summaries, transcripts. Never a live transcript.
@@ -234,6 +234,7 @@ impl Request {
             | Self::GetNotificationPermission
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
+            | Self::OpenLocalNetworkSettings
             | Self::MailboxList { .. }
             | Self::MailboxSummary
             | Self::MailboxCheck { .. }
@@ -430,6 +431,7 @@ impl Request {
             | Self::SetProxyPort { .. }
             | Self::SetRemotePower { .. }
             | Self::SetToolActive { .. }
+            | Self::StartCaffeinateFor { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
             | Self::LaunchProxyApp { .. }
@@ -516,6 +518,7 @@ impl Request {
             | Self::PlayNotificationSound { .. }
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
+            | Self::OpenLocalNetworkSettings
             | Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
             | Self::MailboxCopySecret { .. }
@@ -695,6 +698,7 @@ impl Request {
             | Self::SetProxyPort { .. }
             | Self::SetRemotePower { .. }
             | Self::SetToolActive { .. }
+            | Self::StartCaffeinateFor { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
             | Self::LaunchProxyApp { .. }
@@ -804,6 +808,7 @@ impl Request {
             | Self::GetNotificationPermission
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
+            | Self::OpenLocalNetworkSettings
             // The mailbox of this device, or of a device that this one controls, as the person here uses it.
             | Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }

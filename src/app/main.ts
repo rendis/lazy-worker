@@ -4,7 +4,6 @@ import { renderIcons } from "./icons";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
 import { mountGuide, type GuideStep } from "./guide";
 import { mountHelp } from "../help/help";
-import { mountPermissionNotice } from "./permission-notice";
 import { mountQuickTips } from "./quick-tips";
 import { createRouter } from "./routes";
 import { mountAwake } from "../awake/awake";
@@ -17,6 +16,7 @@ import {
 import { messages, type Language, type Message } from "../i18n/messages";
 import { setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from "../ui/dom";
 import { mountSegments } from "../ui/segments";
+import { askKnown } from "../ui/permission";
 import { fitBulkActions, mountUi } from "../ui/ui";
 import { mountSidebar } from "./sidebar";
 import { mountNavigation } from "./navigation";
@@ -24,7 +24,9 @@ import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId 
 import { mountHome } from "../home/home";
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
+import { formatShortcut } from "../ui/shortcut";
 import { mountOnboarding } from "./onboarding";
+import { mountKeychainRequest } from "./keychain";
 import { mountMeetings } from "../meetings/meetings";
 import { mountPassThroughCard, mountProxy } from "../ai/proxy";
 import { mountRemoteBanner } from "./remote-banner";
@@ -77,8 +79,8 @@ const home = mountHome({
     const places: Record<Exclude<typeof step, "tour">, Omit<GuideStep, "text">> = {
       summaries: { view: "meetings", route: "meetings:downloads" },
       record: { view: "meetings", spot: ".lib-record, [data-meetings-record]" },
-      quick: { view: "activity", spot: '[data-module-view="activity"] [data-quick-tip]' },
-      accessibility: { view: "settings", press: "#settings-tab-privacy", spot: ".settings-permissions" },
+      quick: { view: "tools", spot: ".home-tools-columns .home-column-label" },
+      accessibility: { view: "settings", press: "#settings-tab-permissions", spot: '[data-permission-row="accessibility"]' },
       pair: { view: "devices", spot: "#add-device" },
     };
     followGuide(places[step]);
@@ -135,7 +137,15 @@ const statusLabels = document.querySelectorAll<HTMLElement>("[data-tool-status]"
 const toolNavButtons = document.querySelectorAll<HTMLButtonElement>(".tool-nav-button");
 const sectionTabs = document.querySelectorAll<HTMLElement>("[data-section-tab]");
 const powerButtons = document.querySelectorAll<HTMLButtonElement>("[data-tool-power]");
-const includeSwitches = document.querySelectorAll<HTMLInputElement>("[data-tool-include]");
+/** Home: 30 min and 1 h on the row of Keep awake. */
+const awakeForButtons = document.querySelectorAll<HTMLButtonElement>("[data-awake-for]");
+/** The Quick start marks: switches in the cards, and the bolt buttons of the rows of Home (`aria-pressed`). */
+const includeSwitches = document.querySelectorAll<HTMLInputElement | HTMLButtonElement>("[data-tool-include]");
+const isMarked = (toggle: HTMLInputElement | HTMLButtonElement): boolean => (toggle instanceof HTMLButtonElement ? toggle.getAttribute("aria-pressed") === "true" : toggle.checked);
+function mark(toggle: HTMLInputElement | HTMLButtonElement, on: boolean): void {
+  if (toggle instanceof HTMLButtonElement) setAttribute(toggle, "aria-pressed", String(on));
+  else if (toggle.checked !== on) toggle.checked = on;
+}
 
 // The words are looked up at each change of language, so a piece that a module builds later (a builder of `src/ui.ts`) follows it too.
 const translatedTips = () => document.querySelectorAll<HTMLElement>("[data-tip-text]");
@@ -143,19 +153,12 @@ const translatedTips = () => document.querySelectorAll<HTMLElement>("[data-tip-t
 translatedTips().forEach(node => {
   if (node.classList.contains("option-info")) node.addEventListener("click", event => event.preventDefault());
 });
-const main = document.querySelector("main")!;
 const noticeRegion = element("notice-region");
 const noticeTitle = element("notice-title");
 const noticeDescription = element("notice-description");
 const noticeAnnouncement = element("notice-announcement");
 const noticeAccessibility = element<HTMLButtonElement>("notice-accessibility");
 const noticeDismiss = element<HTMLButtonElement>("notice-dismiss");
-const permissionRegion = element("permission-notice");
-const permissionTitle = element("permission-notice-title");
-const permissionAccessibility = element<HTMLButtonElement>("permission-notice-accessibility");
-const permissionDismiss = element<HTMLButtonElement>("permission-notice-dismiss");
-const permissionWarnings = document.querySelectorAll<HTMLButtonElement>("[data-permission-warning]");
-const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices" | "help";
 type FeedbackLine = { message: Message; tool?: ToolId };
 type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut";
@@ -230,8 +233,8 @@ const settings = mountSettings({
   },
   clearFeedback: () => clearFeedback("settings"),
   renderFeedback: () => renderFeedback(),
-  showSharingNotice: () => permissionNoticeController.show(sharingWarning, true),
   openAccessibility: () => { void openAccessibility("settings"); },
+  openRoute: route => openRoute(route),
 });
 
 function errorMessage(error: unknown, fallback: Message): Message {
@@ -259,30 +262,48 @@ function needsAccessibility(): boolean {
   return desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable");
 }
 
+/** The features that wait for Accessibility say so in their own row, with Allow beside the name. */
+function renderPermissionMissing(): void {
+  const missing = needsAccessibility();
+  for (const notice of document.querySelectorAll<HTMLElement>('[data-permission-missing="activity"]')) setHidden(notice, !missing);
+  for (const allow of document.querySelectorAll<HTMLButtonElement>('[data-permission-allow="activity"]')) allow.disabled = accessibilityOpening;
+}
+
+document.addEventListener("click", event => {
+  const allow = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-permission-allow="activity"]') : null;
+  if (allow && !allow.hasAttribute("data-blocked")) void openAccessibility("activity");
+});
+
 function setNoticeOpen(region: HTMLElement, open: boolean): void {
   setCollapse(region, open);
   setAttribute(region, "aria-hidden", String(!open));
 }
 
+mountKeychainRequest(translate);
 const onboarding = mountOnboarding({
   translate,
-  meetings: { settings: () => preferences.meetings },
-  accessibility: () => accessibility,
-  openAccessibility: () => { void openAccessibility("settings"); },
-  onClose: exit => {
+  launcherShortcut: () => {
+    const shortcut = preferences.launcherShortcut;
+    return shortcut.enabled && shortcut.key ? formatShortcut(shortcut, translate("launcherSpaceKey")) : "";
+  },
+  detection: { supported: () => statusesKnown && statuses.meetings.supported, on: () => preferences.quickStart.meetings },
+  onClose: ({ detect }) => {
     markVersionSeen();
-    if (preferences.quickStart.meetings && canChangeTool("meetings", true)) {
+    // The switch of the first screen decides: only On starts detection (it only asks; "When a meeting starts" is Ask).
+    if (detect && canChangeTool("meetings", true)) {
       updateWorker("tools", async () => {
         if (!savedPreferences.quickStart.meetings) throw "saveFailed";
         await setToolActive("meetings", true);
       }, { fallback: "workerUnavailable" });
+    } else if (!detect && preferences.quickStart.meetings) {
+      // Turned off: the mark that the screen set up is taken back, so detection is off now and at every launch.
+      setQuickStart("meetings", "meetings", false);
+      if (statuses.meetings.mode !== "off" && canChangeTool("meetings", false)) {
+        updateWorker("tools", async () => setToolActive("meetings", false), { fallback: "workerUnavailable" });
+      }
     }
     activeView().querySelector("h1")?.focus({ preventScroll: true });
-    // A new installation sees what the toolbox has once the setup is done: the tour, which can be skipped and always ends
-    // by saying where the guide is, or Help, or the guide at the tool the person chose.
-    if (exit.to === "help") help.open();
-    else if (exit.to === "guide") guide?.open(exit.tool);
-    else guide?.tour();
+    // The tour is not offered here: Home's first steps and the guide button of the title bar lead to it when wanted.
     // The update notice waits for the setup guide to close.
     updates.render();
   },
@@ -397,6 +418,7 @@ const meetings = mountMeetings({
 const navigation = mountNavigation({
   translate, openView, openPlace, meetings, remote: !!remote,
   guide: () => help.places(),
+  openRoute: route => openRoute(route),
   prepare: async () => { if (!remote && activeView().dataset.moduleView !== "devices") await devices.refresh(); },
 });
 const devices = mountDevices({
@@ -418,7 +440,7 @@ const devices = mountDevices({
   openRoute: route => openRoute(route),
 });
 /** The mailbox window. Only the panel has one: a window that controls a device has no mailbox. */
-const mailbox = mountMailbox({ translate, language: preferredLanguage, refreshIcons: renderIcons, onChange: () => void devices.readMailboxes() });
+const mailbox = mountMailbox({ translate, language: preferredLanguage, refreshIcons: renderIcons, onChange: () => void devices.readMailboxes(), openRoute });
 
 function renderFeedback(): void {
   const unsupported = accessibility === "unsupported";
@@ -426,7 +448,7 @@ function renderFeedback(): void {
   setAttribute(noticeAccessibility, "aria-disabled", String(accessibilityOpening));
 
   const view = activeView();
-  permissionNoticeController.render(view);
+  renderPermissionMissing();
   // A view that holds several modules (Awake) shows the notice of the first of them that has one.
   const holds = tools.filter(tool => tool.view === view.dataset.moduleView).map(({ id }) => id as FeedbackTarget);
   const target = (holds.find(id => feedback[id] || toolError(id as ToolId) || accessibilityRequestIssue === id
@@ -497,25 +519,11 @@ function renderBlocks(): void {
     const tool = power.dataset.toolPower as ToolId;
     setBlock(power, refusal("setToolActive", { tool, active: statuses[tool].mode === "off" }, session?.permissions));
   }
-  for (const button of [settings.accessibilityButton, noticeAccessibility, permissionAccessibility]) {
-    setBlock(button, refusal("requestActivityAccessibility", undefined, session?.permissions));
+  for (const button of awakeForButtons) setBlock(button, refusal("startCaffeinateFor", undefined, session?.permissions));
+  for (const button of [...settings.accessibilityButtons(), noticeAccessibility, ...document.querySelectorAll<HTMLButtonElement>('[data-permission-allow="activity"]')]) {
+    if (button) setBlock(button, refusal("requestActivityAccessibility", undefined, session?.permissions));
   }
 }
-
-const permissionNoticeController = mountPermissionNotice({
-  main,
-  region: permissionRegion,
-  title: permissionTitle,
-  accessibilityButton: permissionAccessibility,
-  dismissButton: permissionDismiss,
-  warnings: permissionWarnings,
-  translate,
-  activeView,
-  needsAccessibility,
-  accessibilityOpening: () => accessibilityOpening,
-  setNoticeOpen,
-  openAccessibility: () => { void openAccessibility(activeView().dataset.moduleView as FeedbackTarget); },
-});
 
 function dismissNotice(): void {
   if (!visibleNotice) return;
@@ -564,10 +572,14 @@ function renderControls(): void {
     setAttribute(power, "aria-disabled", pending);
     setAttribute(power, "aria-checked", String(current.mode !== "off"));
   }
+  for (const button of awakeForButtons) {
+    setDisabled(button, unavailable || !statuses.caffeinate.supported);
+    setAttribute(button, "aria-disabled", pending);
+  }
   for (const toggle of includeSwitches) {
     const tool = toggle.dataset.toolInclude as ToolId;
     setDisabled(toggle, unavailable || !statuses[tool].supported);
-    if (toggle.checked !== preferences.quickStart[tool]) toggle.checked = preferences.quickStart[tool];
+    mark(toggle, preferences.quickStart[tool]);
   }
   // Every Quick start switch, the cards built later included, takes its hint here, so a change of the startup setting
   // only changes this attribute and never rebuilds a card.
@@ -722,9 +734,11 @@ function refreshPermissions(pendingOnly = false): void {
   }
 }
 
-async function openAccessibility(target: FeedbackTarget): Promise<void> {
+async function openAccessibility(target: FeedbackTarget, explained = false): Promise<void> {
   // Only the person at the device can answer its system prompt.
   if (remote || accessibilityOpening || accessibility === "unsupported") return;
+  // macOS never asks out of the blue: a window says what for first, unless the place already did (the setup guide).
+  if (!explained && !(await askKnown("accessibility", translate))) return;
   accessibilityOpening = true;
   renderFeedback();
   try {
@@ -978,12 +992,10 @@ powerButtons.forEach(button => button.addEventListener("click", () => {
   const id = button.dataset.toolPower as ToolId;
   const active = statuses[id].mode === "off";
   const target = button.closest('[data-module-view="tools"]') ? "tools" : id;
+  // Appear active without Accessibility: the permission is explained and asked for, in place of a failed start.
   if (id === "activity" && active && needsAccessibility()) {
-    const warning = button.closest("[data-module-view]")?.querySelector<HTMLButtonElement>('[data-permission-warning="activity"]');
-    if (warning) {
-      permissionNoticeController.show(warning, true);
-      return;
-    }
+    void openAccessibility("activity");
+    return;
   }
   updateWorker(target, async requested => {
     if (id === "activity" && active && JSON.stringify(requested.activityRun) !== JSON.stringify(savedPreferences.activityRun)) throw "saveFailed";
@@ -1001,15 +1013,33 @@ powerButtons.forEach(button => button.addEventListener("click", () => {
     }]);
   }, { fallback: active ? startFailures[id] : "workerUnavailable" });
 }));
+awakeForButtons.forEach(button => button.addEventListener("click", () => {
+  if (button.hasAttribute("data-blocked") || button.getAttribute("aria-disabled") === "true") return;
+  const seconds = Number(button.dataset.awakeFor);
+  // One press turns Keep awake on for that long. The saved settings of the Awake page stay as they are.
+  updateWorker("tools", async () => {
+    await progress.run([{
+      label: () => translate("caffeinateStarting"),
+      run: async () => {
+        setStatuses(await desktop.startCaffeinateFor(seconds));
+        toolFailures = toolFailures.filter(({ tool }) => tool !== "caffeinate");
+        renderStatus();
+      },
+    }]);
+  }, { fallback: startFailures.caffeinate });
+}));
 function setQuickStart(target: FeedbackTarget, id: ToolId, checked: boolean): void {
   updatePreference(target, {
     key: id,
     apply: current => ({ ...current, quickStart: { ...current.quickStart, [id]: checked } }),
   });
 }
-includeSwitches.forEach(toggle => toggle.addEventListener("change", () => {
+includeSwitches.forEach(toggle => toggle.addEventListener(toggle instanceof HTMLButtonElement ? "click" : "change", () => {
   const id = toggle.dataset.toolInclude as ToolId;
-  setQuickStart(toggle.closest('[data-module-view="tools"]') ? "tools" : id, id, toggle.checked);
+  const on = toggle instanceof HTMLButtonElement ? !isMarked(toggle) : toggle.checked;
+  // A bolt shows its new state at once, as a switch does; a failed save puts it back at the next render.
+  mark(toggle, on);
+  setQuickStart(toggle.closest('[data-module-view="tools"]') ? "tools" : id, id, on);
 }));
 function changeSelected(active: boolean): void {
   updateWorker("tools", async requested => {

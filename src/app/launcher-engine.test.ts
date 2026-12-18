@@ -7,8 +7,10 @@ import {
   emptyUsage,
   filterItems,
   groupBySection,
+  isOpenAction,
   parseQuery,
   recordUsage,
+  shownActions,
   type LauncherWords,
 } from "./launcher-engine.ts";
 
@@ -46,6 +48,8 @@ const words: LauncherWords = {
   viaDevice: name => `Vía ${name}`,
   thisMac: "Este dispositivo",
   keepAwake: "Mantener despierto",
+  keepAwakeFor30: "30 min",
+  keepAwakeFor60: "1 h",
   appearActive: "Parecer activo",
   sharedInternet: "Internet compartido",
   detectMeetings: "Detectar reuniones",
@@ -95,6 +99,8 @@ function sampleSnapshot(): LauncherSnapshot {
       codexApp: false,
       claudeAppRunning: false,
       codexAppRunning: false,
+      claudeAppRouted: false,
+      codexAppRouted: false,
     },
     providers: [
       { id: "p1", name: "Anthropic", template: "anthropic", icon: "claude", on: true, hasKey: true },
@@ -155,7 +161,7 @@ test("typing Teams lists Teams across all connected devices with explicit origin
   // Open Teams on Mac Mini shows Mirror here, Open on Mac Mini, and Quit.
   assert.deepEqual(
     matches[0].actions.map(a => a.id),
-    ["use-here", "open-there", "quit-there"],
+    ["use-here", "open-there", "quit-there", "view-remote-app"],
   );
   assert.equal(matches[0].actions[1].label, "Abrir en Mac Mini");
   // Closed Teams on MacBook Trabajo shows Mirror here, Open on MacBook…, and Open in app deep link.
@@ -299,4 +305,51 @@ test("an article of Help is found by its title and opens Help at it", () => {
   const hit = found.find(match => match.item.id === "help:pair");
   assert.ok(hit);
   assert.deepEqual(hit.actions[hit.defaultActionIndex].exec, { kind: "openInApp", route: "help:pair" });
+});
+
+test("Keep awake offers one-press timed starts only while it is off", () => {
+  const off = sampleSnapshot();
+  off.statuses.caffeinate = { mode: "off", supported: true, secondsLeft: null, elapsedSeconds: null, error: null };
+  const item = buildItems(off, words).find(entry => entry.id === "tool:caffeinate")!;
+  assert.deepEqual(item.actions.map(action => action.id), ["turn-on", "turn-on-30", "turn-on-60", "open-tool"]);
+  const timed = item.actions.filter(action => action.exec.kind === "startCaffeinateFor").map(action => action.exec);
+  assert.deepEqual(timed, [
+    { kind: "startCaffeinateFor", seconds: 1800, name: "Mantener despierto" },
+    { kind: "startCaffeinateFor", seconds: 3600, name: "Mantener despierto" },
+  ]);
+  // "encender" still promotes the plain Turn on, as it did before.
+  const match = filterItems(buildItems(off, words), "encender mantener")[0];
+  assert.equal(match.actions[match.defaultActionIndex].id, "turn-on");
+  // Running, it offers Turn off and Open only.
+  const running = buildItems(sampleSnapshot(), words).find(entry => entry.id === "tool:caffeinate")!;
+  assert.deepEqual(running.actions.map(action => action.id), ["turn-off", "open-tool"]);
+});
+
+test("'See in Lazy Worker' is a key and an icon, never one of the pills of a row", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  for (const item of items.filter(entry => entry.section !== "help")) {
+    const open = item.actions.filter(isOpenAction);
+    assert.ok(open.length <= 1, item.id);
+    const shown = shownActions(item.actions);
+    assert.ok(shown.length > 0, item.id);
+    if (item.actions.length > 1) assert.ok(!shown.some(isOpenAction), item.id);
+  }
+  // A remote app with three actions (Use here, Open on, Quit) has it too.
+  const teams = items.find(entry => entry.id.includes("com.microsoft.teams2") && entry.section === "remoteApps")!;
+  assert.ok(teams.actions.length >= 4);
+  assert.ok(teams.actions.some(isOpenAction));
+  // What opens a place as its main job keeps its pill: Record has an intent, and an article of Help has only Read.
+  const record = items.find(entry => entry.id === "meeting:record");
+  if (record) assert.ok(shownActions(record.actions).some(action => action.id === "record-meeting"));
+  const help = buildItems(sampleSnapshot(), words, [], [{ id: "pair", title: "Emparejar", subtitle: "", keywords: [] }]).find(entry => entry.id === "help:pair")!;
+  assert.deepEqual(shownActions(help.actions).map(action => action.exec.kind), ["openInApp"]);
+});
+
+test("a destructive action still never leads, and nothing the launcher could not run was added", () => {
+  const kinds = new Set(buildItems(sampleSnapshot(), words).flatMap(item => item.actions.map(action => action.exec.kind)));
+  // `navigate` belongs to the rows that Cmd+K adds from the page, never to the engine.
+  assert.ok(!kinds.has("navigate"));
+  for (const match of filterItems(buildItems(sampleSnapshot(), words), "")) {
+    assert.notEqual(match.actions[match.defaultActionIndex].tone, "danger", match.item.id);
+  }
 });

@@ -92,6 +92,22 @@ export function runningApp(ctx: ProxyContext, app: ProxyApp): boolean {
   return false;
 }
 
+/**
+ * A desktop app that runs without the connection its card has now. It takes a connection only when it opens, so it has
+ * to close and open again. One that runs through that connection, or one whose connection is this device, does not.
+ */
+export function needsRestart(ctx: ProxyContext, app: ProxyApp): boolean {
+  if (!isApp(app) || !runningApp(ctx, app) || blocked(ctx, app) !== undefined) return false;
+  if (app.route.kind !== "devicePlan" && app.route.kind !== "hubPassThrough") return false;
+  const installs = ctx.state.installs;
+  return !(app.id === "claude-app" ? installs?.claudeAppRouted : installs?.codexAppRouted);
+}
+
+/** Whether Close and reopen is the way to open the app: its launch lost its port, or it runs without its connection. */
+export function reopenable(ctx: ProxyContext, app: ProxyApp): boolean {
+  return lostOf(ctx, app)?.reopen === true || needsRestart(ctx, app);
+}
+
 /** Why a tool cannot open now. The Open button shows it as its tooltip. */
 export function blocked(ctx: ProxyContext, app: ProxyApp): Message | undefined {
   const s = ctx.state;
@@ -267,7 +283,10 @@ export function cardStatus(ctx: ProxyContext, current: ProxyApp): { text: string
   const tlsKey = tlsKeyOf(current.route);
   const tls = tlsKey ? tlsView(ctx, tlsKey) : undefined;
   if (tls?.state === "inspected") return { text: tls.text!, warning: true, tip: tls.text };
-  // A desktop app that is open says so, whoever opened it.
+  // A desktop app that is open without its connection says what to do; one that is open says so, whoever opened it.
+  if (needsRestart(ctx, current)) {
+    return { text: t("statusRestartNeeded"), warning: true, tip: t("clientAppRestartTip").replace("{tool}", () => title(current)) };
+  }
   if (runningApp(ctx, current)) return { text: t("statusOpenNow"), warning: false, running: true };
   const { route } = current;
   if (route.kind === "plan") return { text: t("statusOpensAsUsual"), warning: false };

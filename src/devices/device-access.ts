@@ -6,7 +6,7 @@ import { enterNode } from "../ui/motion";
 import { mountWindow } from "../ui/windows";
 import type { AppWindow } from "../ui/windows";
 import type { DevicesContext } from "./device-context";
-import { askPermission } from "../ui/permission";
+import { askKnown, askPermission } from "../ui/permission";
 
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type AccessApi = {
@@ -143,6 +143,7 @@ export function mountDeviceAccess(ctx: DevicesContext): AccessApi {
   /** One administrator prompt turns it on. When the system wants the switch in Settings, the guide shows what to do by hand. */
   async function enableScreen(trigger: HTMLElement): Promise<void> {
     if (ctx.enablingScreen) return;
+    if (!(await askKnown("screenSharing", t, trigger))) return;
     ctx.enablingScreen = true;
     ctx.render();
     let guide = false;

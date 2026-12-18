@@ -17,8 +17,8 @@ import type { MeetingSpeakerTarget } from "../desktop";
 import { sampleSegments, sampleSummary, sampleVoices } from "../meeting-sample";
 import { speechModels } from "../meeting-asr";
 
-/** The sample device has not been asked for the microphone with `?first-use`. */
-let previewMicrophone: MeetingsState["microphone"] = previewQuery.has("first-use") ? "notAsked" : "allowed";
+/** The sample device has not been asked for the microphone with `?first-use`, and has refused it with `?mic-denied`. */
+let previewMicrophone: MeetingsState["microphone"] = previewQuery.has("mic-denied") ? "denied" : previewQuery.has("first-use") ? "notAsked" : "allowed";
 /** Whether the preview made a recovery phrase. It lasts until the page reloads. */
 let previewRecovery = false;
 /** When the preview started a recording, if one runs. It lasts until the page reloads. */
@@ -471,9 +471,9 @@ export async function listMyMeetingVoiceInputs(): Promise<VoiceInput[]> {
   return previewVoiceInputs;
 }
 
-export async function openMyMeetingVoice(device: string, language: Language): Promise<void> {
-  // As the app: the voiceprint needs an open vault, which the view opens first.
-  if (previewLocked) throw "meetingsLocked";
+export async function openMyMeetingVoice(device: string, language: Language, test = false): Promise<void> {
+  // As the app: the voiceprint needs an open vault, which the view opens first. A test keeps nothing and needs none.
+  if (previewLocked && !test) throw "meetingsLocked";
   if (!previewMyVoice.open) {
     previewMyVoice.started = Date.now();
     previewMyVoice.gone = false;

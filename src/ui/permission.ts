@@ -1,3 +1,4 @@
+import type { Message } from "../i18n/messages";
 import { drawIcons, h, icon, setText } from "./dom";
 import { actionButton, windowShell } from "./ui";
 import { mountWindow, type AppWindow } from "./windows";
@@ -65,4 +66,46 @@ export function askPermission(ask: PermissionAsk): Promise<boolean> {
   drawIcons();
   built.window.open(ask.from, built.go);
   return new Promise(resolve => { answer = resolve; });
+}
+
+/** The permissions that Lazy Worker explains before macOS asks, each with its one window. Settings and the place that needs it say the same words. */
+const asks = {
+  microphone: { glyph: "mic", title: "permMicTitle", why: "permMicWhy", next: "permMicNext" },
+  systemAudio: { glyph: "audio-lines", title: "permAudioTitle", why: "permAudioWhy", next: "permAudioNext" },
+  screenRecording: { glyph: "monitor", title: "permScreenTitle", why: "permScreenWhy", next: "permScreenNext" },
+  notifications: { glyph: "bell", title: "permNotifyTitle", why: "permNotifyWhy", next: "permNotifyNext" },
+  accessibility: { glyph: "accessibility", title: "permAccessTitle", why: "permAccessWhy", next: "permAccessNext" },
+  localNetwork: { glyph: "wifi", title: "permNetworkTitle", why: "permNetworkWhy", next: "permNetworkNext" },
+  screenSharing: { glyph: "monitor-up", title: "permScreenShareTitle", why: "permScreenShareWhy", next: "permAdminNext" },
+  files: { glyph: "folder-open", title: "permFilesTitle", why: "permFilesWhy", next: "permFilesNext" },
+} as const satisfies Record<string, { glyph: string; title: Message; why: Message; next: Message }>;
+
+export type KnownPermission = keyof typeof asks;
+
+/** Explains one of the known permissions with its own words, and resolves true when the person asks for it. */
+export function askKnown(kind: KnownPermission, translate: (key: Message) => string, from?: HTMLElement): Promise<boolean> {
+  const ask = asks[kind];
+  return askPermission({
+    from, glyph: ask.glyph, title: translate(ask.title), why: translate(ask.why), next: translate(ask.next), action: translate("permissionRequest"),
+  });
+}
+
+/**
+ * Whether the window of a permission that macOS cannot report was already shown once on this device. The store holds a
+ * fixed flag per permission, never a name or a text. Without storage the window shows again, which asks nothing.
+ */
+export function wasExplained(kind: KnownPermission): boolean {
+  try {
+    return localStorage.getItem(`lazy-worker-${kind}-explained`) === "1";
+  } catch {
+    return true;
+  }
+}
+
+export function rememberExplained(kind: KnownPermission): void {
+  try {
+    localStorage.setItem(`lazy-worker-${kind}-explained`, "1");
+  } catch {
+    // Shown again next time.
+  }
 }

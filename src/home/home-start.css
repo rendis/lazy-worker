@@ -41,3 +41,9 @@
 .home-start-step[data-done] .home-start-mark .lucide:first-child { opacity: 0; scale: .6; }
 .home-start-step[data-done] .home-start-mark .lucide:last-child { opacity: 1; scale: 1; }
 .home-start-step[data-done] .home-start-text { color: var(--secondary); }
+/* Skip: a step that is not for the person leaves the list. It shows over the row on hover and focus, and never on a done step. */
+.home-start-steps > li { position: relative; }
+.home-start-skip { position: absolute; inset-block: 0; inset-inline-end: 34px; display: inline-flex; align-items: center; gap: 4px; margin: auto 0; height: fit-content; padding: 3px 8px; border-radius: var(--radius-m); background: var(--panel); font-size: var(--text-s); opacity: 0; transition: opacity var(--motion-fast) ease; }
+.home-start-skip .lucide { width: 13px; height: 13px; }
+.home-start-steps > li:is(:hover, :focus-within) > .home-start-skip { opacity: 1; }
+.home-start-step[data-done] + .home-start-skip { display: none; }

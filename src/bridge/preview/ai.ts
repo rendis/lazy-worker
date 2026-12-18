@@ -459,10 +459,17 @@ export async function getLostLaunches(): Promise<LostLaunch[]> {
   return [...previewLost];
 }
 
+/** The desktop apps that Close and reopen opened again through their connection, in this preview. */
+const previewReopened = new Set<string>();
+export const reopened = (id: string): boolean => previewReopened.has(id);
+
 export async function reopenProxyApp(id: string): Promise<void> {
-  if (!previewLost.some(entry => entry.client === id && entry.reopen)) throw "reopenNothing";
+  const lost = previewLost.some(entry => entry.client === id && entry.reopen);
+  // An app that runs without its connection quits and opens again through it, as the app does with a confirmed Reopen.
+  if (!lost && !(id === "claude-app" && previewQuery.has("app-running") && !previewQuery.has("app-routed"))) throw "reopenNothing";
   await new Promise(resolve => window.setTimeout(resolve, 900));
   previewLost = previewLost.filter(entry => entry.client !== id);
+  previewReopened.add(id);
 }
 
 export async function getLinkStreams(): Promise<LinkStreams> {

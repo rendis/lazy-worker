@@ -43,7 +43,7 @@ const localOnly = new Set([
   "setProxyRole", "setProxyPort", "setRemotePower", "saveProxyApps", "getProxyPeers", "getProxyLog",
   "requestActivityAccessibility", "createAction", "updateAction", "deleteAction",
   "grantShell", "revokeShell", "dismissKeysWarning", "openShell", "shellCommand",
-  "enableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openScreen",
+  "enableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openLocalNetworkSettings", "openScreen",
   "grantFiles", "revokeFiles", "pickFiles", "pickFolder", "pickSaveFile", "queueUpload", "queueDownload", "openRemoteFile",
   "getTransfers", "stopTransfer", "clearTransfers", "listCaffeinateProcesses",
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
@@ -64,7 +64,7 @@ const localOnly = new Set([
  */
 const needs: Record<string, CapabilityId> = {
   setQuickStart: "tools", setStartToolsOnLaunch: "tools", setHideWhileSharing: "tools", setLoginLaunch: "tools", setPinnedTools: "tools",
-  setActivityRun: "awake", setActivityAwake: "awake", setSchedule: "awake", saveCaffeinateSettings: "awake", setLidMode: "awake",
+  setActivityRun: "awake", setActivityAwake: "awake", setSchedule: "awake", saveCaffeinateSettings: "awake", startCaffeinateFor: "awake", setLidMode: "awake",
   setProviderActive: "providers",
   listApplications: "applications", getAppIcon: "applications", openApplication: "applications",
   getAppMirrorStatus: "useApplications", getSmoothMirror: "useApplications",

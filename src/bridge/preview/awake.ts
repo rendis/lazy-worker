@@ -165,3 +165,14 @@ export async function setToolActive(tool: ToolId, active: boolean): Promise<Stat
   setPreviewActive(tool, active, loadPreviewPreferences());
   return previewStatuses();
 }
+
+/** Keep awake for this long, as the native side does: the saved settings are not changed. */
+export async function startCaffeinateFor(seconds: number): Promise<Statuses> {
+  previewGate("startCaffeinateFor");
+  const saved = loadPreviewPreferences().caffeinate;
+  const settings: CaffeinateSettings = { ...saved, mode: "timer", seconds, pid: null };
+  previewSessions.set("caffeinate", { started: performance.now(), duration: seconds, caffeinate: settings });
+  previewErrors.delete("caffeinate");
+  savePreview(current => ({ ...current, lastUsed: { ...current.lastUsed, caffeinate: Date.now() } }));
+  return previewStatuses();
+}

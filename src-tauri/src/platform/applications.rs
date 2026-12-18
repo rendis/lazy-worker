@@ -45,10 +45,20 @@ pub struct AppLaunch {
     pub args: Vec<String>,
 }
 
+/// An open application with a Dock icon, by the name people know it by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningApp {
+    pub id: AppId,
+    pub name: String,
+    pub pid: ProcessId,
+}
+
 pub trait Applications: Send + Sync {
     fn known(&self, app: KnownApp) -> Option<AppId>;
     fn scan(&self) -> Vec<InstalledApp>;
     fn running(&self) -> HashSet<AppId>;
+    /// The open applications with their names and processes, by name. Empty where the system gives no list.
+    fn running_apps(&self) -> Vec<RunningApp>;
     /// The process of the app, while one runs.
     fn pid(&self, app: &AppId) -> Option<ProcessId>;
     /// Opens the app at a path that `scan` found.

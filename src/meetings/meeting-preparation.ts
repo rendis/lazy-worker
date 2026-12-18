@@ -4,6 +4,7 @@ import type { MeetingSource } from "../bridge/meeting-types";
 import type { Message } from "../i18n/messages";
 import { fill, h, icon, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
+import { askKnown } from "../ui/permission";
 import { actionButton, iconButton, notice, progressBar, setTone, textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { canRecord, progressOf, setSlot, type Need } from "./meeting-readiness";
@@ -53,7 +54,8 @@ export function mountPreparation(host: Host) {
   // The microphone, only while macOS has not allowed it.
   const allow = actionButton({ icon: "mic", label: bind(h("span"), "primerAllow") });
   const microphoneSettings = actionButton({ icon: "settings", label: bind(h("span"), "primerOpenSettings") });
-  const microphone = notice({ icon: "mic", text: bind(h("span"), "meetingPrepMicPermission"), action: h("span", {}, allow, microphoneSettings), class: "meeting-prep-notice" });
+  const microphoneText = h("span");
+  const microphone = notice({ icon: "mic", text: microphoneText, action: h("span", {}, allow, microphoneSettings), class: "meeting-prep-notice" });
 
   // What a recording still waits for: its jobs, how far, and one way to start, pause or resume them.
   const waitTitle = h("strong");
@@ -102,6 +104,8 @@ export function mountPreparation(host: Host) {
   pause.button.addEventListener("click", () => send(kindsWith("downloading"), desktop.pauseMeetingModel));
   resume.button.addEventListener("click", () => send(kindsWith("paused"), desktop.downloadMeetingModel));
   allow.addEventListener("click", () => run(async () => {
+    // macOS asks only after the window says what for; closing it asks nothing.
+    if (!(await askKnown("microphone", t, allow))) return;
     await desktop.askMeetingMicrophone();
     await host.refresh();
   }));
@@ -146,6 +150,7 @@ export function mountPreparation(host: Host) {
     setHidden(list, loading);
     setText(title, t(sources.length ? "meetingPrepWhich" : "meetingPrepNoCall"));
 
+    setText(microphoneText, t(mic === "denied" ? "meetingPrepMicDenied" : "meetingPrepMicPermission"));
     setHidden(microphone, mic !== "notAsked" && mic !== "denied");
     setHidden(allow, mic !== "notAsked");
     setHidden(microphoneSettings, mic !== "denied");
@@ -191,8 +196,8 @@ export function mountPreparation(host: Host) {
         const [found] = await Promise.all([host.sources(), host.refresh()]);
         if (open !== generation) return;
         sources = found;
-        // With no call in sight, the meeting is what sounds on this device and the microphone; several need a choice.
-        selected = found.length === 1 ? found[0].key : found.length === 0 ? "everything" : "";
+        // With no call in sight the microphone alone is chosen (all audio stays one press away); several calls need a choice.
+        selected = found.length === 1 ? found[0].key : found.length === 0 ? "microphone" : "";
         didLoad = true;
       } catch (error) {
         if (open === generation) host.fail(error);

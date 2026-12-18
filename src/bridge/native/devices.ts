@@ -252,11 +252,12 @@ export const devicesBridge = {
   /** Opens a window of ten minutes and returns the code to show. The permissions are those this device grants. */
   async openPairing(permissions: PairingPermissions): Promise<OpenedPairing> {
     if (native) return call("openPairing", { ...permissions });
-    return preview.devices.openPairing();
+    return preview.devices.openPairing(permissions);
   },
   /** Changes what the device that pairs next may do, while the pairing window stays open. */
   async setPairingPermissions(permissions: PairingPermissions): Promise<void> {
     if (native) return call("setPairingPermissions", { ...permissions });
+    return preview.devices.setPairingPermissions(permissions);
   },
   async closePairing(): Promise<void> {
     if (native) return call("closePairing");
@@ -295,6 +296,10 @@ export const devicesBridge = {
   async disableRemoteAccess(): Promise<RemoteAccess> {
     if (native) return call("disableRemoteAccess");
     return preview.devices.disableRemoteAccess();
+  },
+  /** Opens System Settings at Local Network, where the person allows Lazy Worker to find their devices. */
+  async openLocalNetworkSettings(): Promise<void> {
+    if (native) return call("openLocalNetworkSettings");
   },
   async openSharingSettings(): Promise<void> {
     if (native) return call("openSharingSettings");

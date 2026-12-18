@@ -811,6 +811,8 @@ pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'sta
                     codex_app: false,
                     claude_app_running: false,
                     codex_app_running: false,
+                    claude_app_routed: false,
+                    codex_app_routed: false,
                 }),
             inner.cache.installs_loading,
         )

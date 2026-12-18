@@ -37,9 +37,10 @@ let previewPairingOpened = 0;
 function settlePreviewPairing(now: number): void {
   if (!previewPairing.open) return;
   if (previewQuery.has("pair-in") && now - previewPairingOpened >= 6) {
+    const level = previewPairingChosen ?? previewPairingLevel();
     previewControllerList().push({
       id: "mini", name: "Mac mini de la sala", kind: "desktop", lastAccess: null, connected: false,
-      permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
+      permissions: { level, screen: levelAllows(level, "screen"), mailbox: levelAllows(level, "mailbox"), shell: false, files: false, custom: level.kind === "custom" ? level.capabilities : ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
     });
     Object.assign(previewPairing, { open: false, expires: null, attemptsLeft: 0 });
   } else if (previewPairing.expires !== null && previewPairing.expires <= now) {
@@ -224,6 +225,7 @@ function previewDeviceList(now: number): DevicesOverview {
       }),
       capabilities: previewCapabilities.map(capability => ({ ...capability })),
       pairingLevel: previewPairingLevel(),
+      recommendedLevel: { kind: "custom", capabilities: ["tools", "awake", "passThrough", "providers", "hub", "applications", "actions", "mailbox", "screen"] },
       socket: { listening: true, error: null },
       warnings: previewWarningList().map(warning => ({ ...warning })),
     },
@@ -543,7 +545,14 @@ export async function checkDevice(id: string): Promise<boolean> {
   return device.online === true && !device.refusal;
 }
 
-export async function openPairing(): Promise<OpenedPairing> {
+/** What the person here chose for the device that pairs next, as the window sends it. */
+let previewPairingChosen: AccessLevel | undefined;
+export async function setPairingPermissions(permissions: PairingPermissions): Promise<void> {
+  previewPairingChosen = permissions.level;
+}
+
+export async function openPairing(permissions?: PairingPermissions): Promise<OpenedPairing> {
+  previewPairingChosen = permissions?.level;
   const expires = Math.floor(Date.now() / 1000) + 600;
   previewPairingOpened = Math.floor(Date.now() / 1000);
   Object.assign(previewPairing, { open: true, expires, attemptsLeft: 3 });

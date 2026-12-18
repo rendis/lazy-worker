@@ -13,7 +13,7 @@ export type RouterHost = {
   showPermissions(peer: string, focus?: "files" | "shell"): void;
   showMeetingsDownloads(): void;
   showMeetingsSummaries(): void;
-  selectSettings(tab: "general" | "notifications" | "privacy" | "about"): void;
+  selectSettings(tab: "general" | "notifications" | "permissions" | "about"): void;
   /** Opens Help, at an article when given. */
   openHelp(id?: string): void;
 };
@@ -87,9 +87,6 @@ export function createRouter(host: RouterHost) {
           const escaped = CSS.escape(appId);
           const rowHit = document.querySelector<HTMLElement>(`#proxy-apps .tool-row [data-app="${escaped}"]`);
           const card = rowHit?.closest<HTMLElement>(".proxy-provider-card");
-          if (card && !card.hasAttribute("data-open")) {
-            card.querySelector<HTMLButtonElement>(".proxy-provider-chevron")?.click();
-          }
           revealAndSpotlight(() => {
             const hit = document.querySelector<HTMLElement>(`#proxy-apps .tool-row [data-app="${escaped}"]`);
             return hit?.closest<HTMLElement>(".tool-row") ?? card ?? null;
@@ -213,6 +210,12 @@ export function createRouter(host: RouterHost) {
     if (route === "meetings:summaries" && !host.remote) {
       host.openView("meetings");
       window.setTimeout(() => host.showMeetingsSummaries(), 320);
+      return;
+    }
+    // `settings:permissions` opens Settings on Permissions and privacy, where every macOS permission is listed.
+    if (route === "settings:permissions" && !host.remote) {
+      host.selectSettings("permissions");
+      document.querySelector<HTMLButtonElement>('.sidebar [data-view="settings"]')?.click();
       return;
     }
     if (!/^[a-z]+$/.test(route)) return;

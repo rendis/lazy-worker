@@ -61,7 +61,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
 
   const t = (message: Message) => translate?.(message) ?? message;
   const locale = () => document.documentElement.lang || "en";
-  const tools = mountHomeTools({ translate: () => translate, refreshIcons: host.refreshIcons });
+  const tools = mountHomeTools({ translate: () => translate, refreshIcons: host.refreshIcons, revealOptions: () => { if (!page.hasAttribute("data-manage")) toggleOptions(true); } });
   const page = view.querySelector<HTMLElement>(".home")!;
   const start = mountHomeStart({ place: page.querySelector<HTMLElement>(".home-panes")!, follow: host.followStart, refreshIcons: host.refreshIcons });
   /** The first steps, once both Meetings and the devices were read, so the pane never shows a step done a moment later. */

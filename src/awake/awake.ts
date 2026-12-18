@@ -1,5 +1,4 @@
 import "./awake.css";
-import { tabset } from "../ui/tabs";
 import { mountCaffeinateForm } from "./caffeinate-form";
 import { incompleteRunFor, mountRunFor, type RunForControl } from "../ui/run-for";
 import {
@@ -10,6 +9,7 @@ import { setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
 import { copyButton } from "../ui/ui";
 import type { ToolId } from "../bridge/tools";
 import { askPermission } from "../ui/permission";
+import { reducedMotion } from "../ui/motion";
 
 /** The places of a view that a notice can name, as far as Awake uses them. */
 type AwakeTarget = "activity" | "caffeinate";
@@ -60,22 +60,14 @@ export function mountAwake(host: AwakeHost) {
   const caffeinate = mountCaffeinateForm();
   const body = document.querySelector<HTMLElement>(".module-body.awake")!;
   const tools = ["caffeinate", "activity"] as const;
-  // The frame has mounted each tool's controls (`toolPills`) at the head of its card.
-  const tabs = tabset({
-    id: "awake", natural: true, summaries: true, label: messages.en.awake,
-    // Preferences load after this view mounts. The page translates the tab titles along with its other data-text.
-    translate: key => messages.en[key],
-    tabs: tools.map(id => {
-      const panel = body.querySelector<HTMLElement>(`[data-tool-card="${id}"]`)!;
-      return { id, title: id, panel };
-    }),
-  });
-  tabs.bar.toggleAttribute("data-fit", true);
-  body.append(tabs.bar, tabs.panels);
-  // The sidebar returns to the current tab. An explicit tool link in Home opens that tool.
-  for (const link of document.querySelectorAll<HTMLElement>("main [data-view]")) {
-    const id = link.dataset.view;
-    if (id === "caffeinate" || id === "activity") link.addEventListener("click", () => tabs.select(id));
+  // The frame has mounted each tool's controls (`toolPills`) at the head of its card. Both cards show on one page.
+  // The link of Appear active in Home brings its card into view once the page has changed (the first card is at the top).
+  for (const link of document.querySelectorAll<HTMLElement>("main [data-view=activity]")) {
+    link.addEventListener("click", () => {
+      window.setTimeout(() => {
+        body.querySelector<HTMLElement>('[data-tool-card="activity"]')?.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" });
+      }, 380);
+    });
   }
   const scheduleForm = element<HTMLFormElement>("schedule-form");
   const activityRun = mountRunFor({
@@ -84,19 +76,6 @@ export function mountAwake(host: AwakeHost) {
   });
   // Let each duration take the space its translated name needs within the session column.
   for (const modes of body.querySelectorAll(".run-for-modes")) modes.toggleAttribute("data-fit", true);
-  // The setup guide offers every choice of the view, for both tools, and saves through the same settings.
-  const onboardingStart = element<HTMLInputElement>("onboarding-start");
-  const onboardingEnd = element<HTMLInputElement>("onboarding-end");
-  const onboardingRun = mountRunFor({
-    host: element("onboarding-run-for"), id: "onboarding", offers: ["untilStopped", "timer", "process", "schedule"],
-    schedule: element<HTMLFormElement>("onboarding-schedule-form"), label: "onboardingDuration",
-    onChange: () => queueActivityRun(onboardingRun),
-  });
-  const onboardingCaffeinate = mountRunFor({
-    host: element("onboarding-caffeinate-run-for"), id: "onboarding-caffeinate", offers: ["untilStopped", "timer", "process"],
-    label: "onboardingCaffeinateDuration",
-    onChange: () => caffeinate.setRun(onboardingCaffeinate.read() as Pick<CaffeinateSettings, "mode" | "seconds" | "pid">),
-  });
   const activityAwake = element("activity-awake");
   const activityAwakeChoices = activityAwake.querySelectorAll<HTMLInputElement>("input");
   const activityPower = element<HTMLButtonElement>("power");
@@ -179,13 +158,7 @@ export function mountAwake(host: AwakeHost) {
   });
 
   /** Saves the start and end of the schedule as they change. Two equal times say so under Activity and wait. */
-  function saveSchedule(event?: Event): void {
-    // The setup guide edits the same schedule: its fields and the view's show one value.
-    const pairs: [HTMLInputElement, HTMLInputElement][] = [[start, onboardingStart], [end, onboardingEnd]];
-    for (const [view, guide] of pairs) {
-      if (event?.target === guide) view.value = guide.value;
-      else if (event?.target === view) guide.value = view.value;
-    }
+  function saveSchedule(): void {
     if (!start.value || !end.value) return;
     host.clearFeedback("activity");
     if (start.value === end.value) {
@@ -296,10 +269,8 @@ export function mountAwake(host: AwakeHost) {
     setCollapse(collapse, open);
   }
 
-  for (const field of [start, end, onboardingStart, onboardingEnd]) field.addEventListener("change", saveSchedule);
-  for (const form of [scheduleForm, element<HTMLFormElement>("onboarding-schedule-form")]) {
-    form.addEventListener("submit", event => event.preventDefault());
-  }
+  for (const field of [start, end]) field.addEventListener("change", saveSchedule);
+  scheduleForm.addEventListener("submit", event => event.preventDefault());
   caffeinate.onChange(queueCaffeinateAutosave);
   activityAwake.addEventListener("input", event => {
     const value = (event.target as HTMLInputElement).value as Preferences["activityAwake"];
@@ -310,50 +281,34 @@ export function mountAwake(host: AwakeHost) {
   return {
     /** Shows the settings of the device in the forms, once they are read. */
     load(preferences: Preferences): void {
-      if (preferences.activityRun) {
-        activityRun.set(preferences.activityRun);
-        onboardingRun.set(preferences.activityRun);
-      }
+      if (preferences.activityRun) activityRun.set(preferences.activityRun);
       caffeinate.set(preferences.caffeinate);
-      onboardingCaffeinate.set(preferences.caffeinate);
     },
     /** Shows the shown settings in the forms, unless the person is editing a field. `previous` is what was shown before. */
     renderPreferences(previous?: Preferences): void {
       const preferences = host.preferences();
-      setCollapse(element("onboarding-activity-options"), preferences.quickStart.activity);
-      setCollapse(element("onboarding-caffeinate-options"), preferences.quickStart.caffeinate);
       if (previous?.activityAwake !== preferences.activityAwake) {
         activityAwake.dataset.selection = preferences.activityAwake;
         for (const option of activityAwakeChoices) option.checked = option.value === preferences.activityAwake;
       }
       // A control shows the saved choice unless the person is editing it. A device on an older version sends none.
-      for (const control of preferences.activityRun ? [activityRun, onboardingRun] : []) {
+      for (const control of preferences.activityRun ? [activityRun] : []) {
         const shown = control.read();
         const editing = control.root.contains(document.activeElement);
         if (!editing && JSON.stringify({ ...shown, ...preferences.activityRun }) !== JSON.stringify(shown)) control.set(preferences.activityRun);
       }
-      for (const field of [start, onboardingStart]) if (document.activeElement !== field) field.value = preferences.schedule.start;
-      for (const field of [end, onboardingEnd]) if (document.activeElement !== field) field.value = preferences.schedule.end;
-      // The guide's choice for Keep awake shows the saved one unless the person is editing it.
-      const shownCaffeinate = onboardingCaffeinate.read();
-      const saved = { mode: preferences.caffeinate.mode, seconds: preferences.caffeinate.seconds, pid: preferences.caffeinate.pid };
-      if (!onboardingCaffeinate.root.contains(document.activeElement) && JSON.stringify({ ...shownCaffeinate, ...saved }) !== JSON.stringify(shownCaffeinate)) {
-        onboardingCaffeinate.set(preferences.caffeinate);
-      }
+      if (document.activeElement !== start) start.value = preferences.schedule.start;
+      if (document.activeElement !== end) end.value = preferences.schedule.end;
     },
     /** Turns the forms on or off with the state of the tools. */
     renderControls(unavailable: boolean): void {
       const statuses = host.statuses();
       for (const id of tools) {
-        const { mode } = statuses[id];
-        tabs.summary(id, mode === "off" ? "" : host.translate(mode), mode !== "off");
         renderEnd(id);
       }
       const disabled = unavailable || !statuses.activity.supported;
       activityRun.setDisabled(disabled);
-      onboardingRun.setDisabled(disabled);
-      for (const field of [start, end, onboardingStart, onboardingEnd]) setDisabled(field, disabled);
-      onboardingCaffeinate.setDisabled(unavailable || !statuses.caffeinate.supported);
+      for (const field of [start, end]) setDisabled(field, disabled);
       const schedule = host.preferences().activityRun.mode === "schedule";
       if (schedule) setAttribute(activityPower, "aria-describedby", "schedule-description");
       else activityPower.removeAttribute("aria-describedby");
@@ -362,7 +317,6 @@ export function mountAwake(host: AwakeHost) {
     },
     /** Sets the words that the forms keep outside the page's `data-text` keys. */
     retranslate(): void {
-      setAttribute(tabs.bar, "aria-label", host.translate("awake"));
       activityPower.removeAttribute("aria-labelledby");
       setAttribute(activityPower, "aria-label", host.translate("activitySession"));
       renderLid();

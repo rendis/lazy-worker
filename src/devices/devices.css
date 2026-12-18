@@ -171,16 +171,17 @@
 .device-pane[hidden] { display: none; }
 .pane-head > .device-tile .lucide { width: 36px; height: 36px; }
 .pane-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 64px; padding-block-end: var(--space-l); }
-.pane-title { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; gap: 8px; min-width: 0; }
+.pane-title { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 240px; gap: 8px; min-width: 0; }
 .pane-title .name-tip { max-width: 100%; }
 .pane-title h1 { font-size: clamp(22px, 3.6cqi, 30px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The actions of the device sit in the header of its pane, at the end. */
-.device-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; }
+.device-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-inline-start: auto; }
 /* A question in the header takes a line of its own under the name, and its words wrap. */
 
 .device-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .section-summary { margin-inline-start: auto; color: var(--secondary); font-size: 13.5px; font-weight: 620; white-space: nowrap; }
-.device-offline { padding: 48px 2px 12px; }
+/* An offline device keeps its view: one notice says why, with Try again, above the tabs. */
+.device-offline { margin-block-end: var(--space-m); }
 .pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
 
 /* The tabs of a device are plain text over a hairline, with a line under the selected one: no capsule in a pane. The
@@ -189,15 +190,15 @@
 .device-tabs > .tab-segments { flex: none; overflow: auto hidden; scrollbar-width: none; }
 .device-tabs > .tab-segments button { --focus-offset: -3px; }
 .device-tabs .tab-panels { flex: 1; min-height: 0; height: auto; }
-.device-tabs .tab-column:has(.device-shortcuts) > .tab-body:not([data-empty]) { flex: 0 1 auto; }
-.device-tabs .tab-column:has(.device-shortcuts) > .tab-body:not([data-empty]) > .tab-scroll { position: relative; height: 100%; }
-.device-shortcuts { flex: none; padding-block: var(--space-m); }
-.device-shortcuts h3 { margin: 0 0 var(--space-m); font-size: 18px; font-weight: 620; letter-spacing: -.025em; }
-.device-shortcuts > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-m); }
-.device-shortcuts .access-action { flex: 1; justify-content: center; min-height: 38px; }
-.device-shortcuts .tip[data-tip]::after { top: auto; bottom: calc(100% + 6px); }
-.device-shortcuts .tip:first-child::after { left: 0; right: auto; }
-.device-shortcuts .tip:last-child::after { right: 0; left: auto; }
+/* Under the tools: the ways into the device (Terminal, Screen, Files), each with its state and, when it is off, a way to ask. */
+.device-ways { padding-block-start: var(--space-m); }
+.tools-note { margin: 0; padding: 14px 2px; }
+.tools-note[data-warning] { color: var(--pending-color); }
+.ask-access { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-block-start: 6px; }
+.ask-access[hidden] { display: none; }
+.ask-access .access-action { min-height: 28px; padding: 4px 11px; font-size: var(--text-s); }
+.tab-head .ask-access { margin: 0; }
+.tab-head .ask-access:not([hidden]) { flex: 1; }
 
 .device-tabs .tab-panel { height: 100%; }
 @container device-pane (max-width: 760px) {
@@ -436,6 +437,12 @@
 .pair-level .level-choice button, .permissions-level .level-choice button { padding-inline: 8px; }
 .level-hint { margin: 0; padding: 6px 2px 2px; }
 .pair-level .level-hint { padding-bottom: 6px; }
+/* "Is this device yours?": two answers on one line with their label, and the hint under them. */
+.pair-owner .owner-choice, .permissions-owner .owner-choice { display: grid; margin: 0; }
+.permissions-owner .setting-row { grid-template-columns: 20px minmax(0, 1fr) auto; min-height: 44px; border-bottom: 0; }
+.owner-hint { margin: 0; padding: 6px 2px 8px; }
+.owner-choice .segment-indicator { transition: opacity var(--motion-fast) ease; }
+.owner-choice[data-none] .segment-indicator { opacity: 0; }
 .pair-window .sensitive-group { padding-block: 10px 4px; }
 
 /* The permissions window: the level with its hint, the capabilities of Custom (a heading for each module, a switch for
@@ -443,6 +450,7 @@
 .capability-window { width: min(600px, 100%); }
 .capability-window .action-body { display: grid; gap: 10px; align-content: start; }
 .permissions-level { display: grid; }
+.permissions-owner { display: grid; padding-block-end: 4px; border-bottom: 1px solid var(--hairline); margin-block-end: 8px; }
 .permissions-level[data-absent], .sensitive-folders[data-absent] { display: none; }
 .capability-module .device-subhead { padding-inline-start: 2px; min-height: 38px; }
 .capability-row { cursor: pointer; }
@@ -553,7 +561,9 @@
 .pair-window header .header-action { min-height: 28px; padding: 4px 11px; font-size: var(--text-s); }
 .pair-window header .header-action + .icon-button { margin-inline-start: 0; }
 /* The result of a pairing fills its window: `resultPanel` centers it. */
-.pair-result { display: grid; height: 100%; }
+.pair-result { display: grid; align-content: center; height: 100%; }
+.pair-result .guide-actions { flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pair-reverse-note { max-width: 44ch; margin: 0 auto; text-align: center; }
 
 /* The applications of a device: the play button shows progress while an application opens. */
 .play-icons { display: inline-grid; }
@@ -813,8 +823,6 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .mailbox-button { position: relative; }
 /* The mailbox of a controller row fades out and in when the level takes or gives it, and keeps its place. */
 .mailbox-tip { transition: opacity var(--motion-fast) ease, visibility 0s; }
-/* Tools has a named shortcut. Reserve its header slot so Open stays still across tabs. */
-.device-pane:has(.device-tabs:not([hidden]) [data-tab="tools"][aria-selected="true"]) .device-actions .mailbox-tip,
 .mailbox-tip[data-absent] { visibility: hidden; opacity: 0; transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast); }
 .mailbox-count {
   position: absolute;

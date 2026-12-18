@@ -200,6 +200,9 @@ pub struct Installs {
     /// The desktop apps that run now. One opens once, so its Open waits until it quits.
     pub claude_app_running: bool,
     pub codex_app_running: bool,
+    /// Whether each of them runs from a launch through the route its card has now, so it needs no restart to use it.
+    pub claude_app_routed: bool,
+    pub codex_app_routed: bool,
 }
 
 pub fn detect() -> Installs {
@@ -368,6 +371,7 @@ mod platform {
             codex_app: has_app(&["ChatGPT.app", "Codex.app"], "com.openai.codex"),
             claude_app_running: running_pid("com.anthropic.claudefordesktop").is_some(),
             codex_app_running: running_pid("com.openai.codex").is_some(),
+            ..Installs::default()
         }
     }
 

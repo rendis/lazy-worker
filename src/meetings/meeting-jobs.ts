@@ -73,6 +73,8 @@ export function mountJobs(host: Host) {
       dialog.open(from);
       if (job) window.setTimeout(() => inWindow.show(job), 260);
     },
+    /** Opens the list of who does a job (the same list as the rows' Change), without the table behind it. */
+    pick: (which: "speech" | "summary", from: HTMLElement) => picker.open(which, from),
     /** Lights the row of a job in the settings. */
     show: (job: Job) => inSettings.show(job),
     isOpen: () => dialog.isOpen(),

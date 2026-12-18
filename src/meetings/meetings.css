@@ -686,6 +686,7 @@
 .meetings-model-mark .meetings-effort-mark > :nth-child(2) { height: 7px; }
 .meetings-model-mark .meetings-effort-mark > :nth-child(3) { height: 10px; }
 /* One run of the summary ("Procesar de nuevo", "Regenerar"): the meeting, what is done again, who does it, and the action. */
+.meetings-run-lead { margin: 0 2px 8px; }
 .meetings-run-meeting { margin: 0 2px 2px; overflow: clip; color: var(--secondary); font-size: var(--text-s); text-overflow: ellipsis; white-space: nowrap; }
 .meetings-run-options { display: grid; gap: 2px; padding: 2px 0 4px; }
 .meetings-run-option {

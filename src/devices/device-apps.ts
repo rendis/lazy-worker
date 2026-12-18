@@ -579,7 +579,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     // What to do at the other device, and the way to its screen, where the person can do it from here.
     const shellInfo = infoTip();
     const toScreen = textLink({ label: [h("span", {}, t("appNeedsShellGo"))], onClick: () => {
-      ctx.detailHost.querySelector<HTMLElement>('.device-pane[data-open] [data-tab="connect"]')?.click();
+      ctx.detailHost.querySelector<HTMLElement>('.device-pane[data-open] [data-tab="tools"]')?.click();
       window.setTimeout(() => spotlight(...ctx.detailHost.querySelectorAll<HTMLElement>(".device-pane[data-open] [data-connect-screen]")), 340);
     } });
     const help = h("span", { class: "app-shell-help" }, shellInfo, toScreen);

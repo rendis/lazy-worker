@@ -16,7 +16,9 @@ export type LauncherSection =
   | "devices"
   | "providers"
   | "meetings"
-  | "help";
+  | "help"
+  /** The places of the panel that Cmd+K finds by their words: a view, a setting, a control. */
+  | "places";
 
 export type LauncherItemUsage = {
   count: number;
@@ -126,6 +128,21 @@ export function safeActionIndex(actions: readonly LauncherItemAction[]): number 
   return index === -1 ? 0 : index;
 }
 
+/**
+ * The secondary action of a row: "See in Lazy Worker", which opens the place of the thing in the panel. A row shows
+ * only its own actions; this one is a key (Cmd+Enter) and an icon on the selected row, never a pill of every row.
+ * An action that opens a place as its main job (Record, Read) has an intent and stays a pill.
+ */
+export function isOpenAction(action: LauncherItemAction): boolean {
+  return action.exec.kind === "openInApp" && action.intents.length === 0;
+}
+
+/** The actions a row shows as pills, in order: all of them, except the open action when the row has others. */
+export function shownActions(actions: readonly LauncherItemAction[]): LauncherItemAction[] {
+  const others = actions.filter(action => !isOpenAction(action));
+  return others.length > 0 ? others : [...actions];
+}
+
 /** Groups the matches by section, in the order each section first appears, so a heading shows once. */
 export function groupBySection(matches: readonly LauncherMatch[]): LauncherMatch[] {
   const order: LauncherSection[] = [];
@@ -182,6 +199,7 @@ export type LauncherExec =
   | { kind: "launchAiApp"; id: string; withProvider: boolean; name: string }
   | { kind: "copyAiCommand"; id: string; name: string }
   | { kind: "setTool"; tool: ToolId; active: boolean; name: string }
+  | { kind: "startCaffeinateFor"; seconds: number; name: string }
   | { kind: "startSelected" }
   | { kind: "stopSelected" }
   | { kind: "setProvider"; id: string; active: boolean; name: string; deviceId?: string; deviceName?: string }
@@ -195,7 +213,9 @@ export type LauncherExec =
   | { kind: "stopRecording" }
   | { kind: "showMeetingWindow" }
   | { kind: "openMeeting"; id: string }
-  | { kind: "openInApp"; route: string };
+  | { kind: "openInApp"; route: string }
+  /** A place of the panel itself (Cmd+K only): the panel opens it, nothing leaves the window. */
+  | { kind: "navigate"; open: () => void };
 
 export type LauncherItemAction = {
   id: string;
@@ -296,6 +316,9 @@ export type LauncherWords = {
   thisMac: string;
   // Tool & item names
   keepAwake: string;
+  /** Turn Keep awake on for a set time, beside Turn on: "30 min", "1 h". */
+  keepAwakeFor30: string;
+  keepAwakeFor60: string;
   appearActive: string;
   sharedInternet: string;
   detectMeetings: string;
@@ -512,7 +535,8 @@ function remoteAppActions(
     });
   }
 
-  if (actions.length > 0 && actions.length < 3) {
+  // "See in Lazy Worker" is a key and an icon, not a pill, so every app has it.
+  if (actions.length > 0) {
     actions.push({
       id: "view-remote-app",
       label: w.openInApp,
@@ -784,6 +808,19 @@ export function buildItems(
           restoresFocus: true,
           exec: { kind: "setTool", tool: id, active: !on, name: spec.name },
         },
+        // Keep awake turns on for a set time in one press, so nobody has to open the panel to pick a duration.
+        ...(id === "caffeinate" && !on
+          ? ([[w.keepAwakeFor30, 30 * 60], [w.keepAwakeFor60, 60 * 60]] as const).map(([label, seconds]) => ({
+            id: `turn-on-${seconds / 60}`,
+            label,
+            glyph: "timer",
+            intents: ["on"] as const,
+            tone: "secondary" as const,
+            closes: false,
+            restoresFocus: true,
+            exec: { kind: "startCaffeinateFor", seconds, name: spec.name } as const,
+          }))
+          : []),
         {
           id: "open-tool",
           label: w.openInApp,

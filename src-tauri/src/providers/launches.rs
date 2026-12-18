@@ -106,6 +106,11 @@ impl Store {
         self.entries.lock().is_ok_and(|entries| entries.iter().any(|entry| entry.client == client && alive(processes, entry)))
     }
 
+    /// Whether a launch of the client `client` through exactly `route` is written down and its process still runs.
+    pub fn runs_through(&self, client: &str, route: &crate::proxy::Route, processes: &dyn Processes) -> bool {
+        self.entries.lock().is_ok_and(|entries| entries.iter().any(|entry| entry.client == client && entry.route == *route && alive(processes, entry)))
+    }
+
     /// Writes the list through a new file of mode 0600, then renames it over the old one.
     fn write(&self, entries: &[Remembered]) {
         use std::os::unix::fs::OpenOptionsExt;

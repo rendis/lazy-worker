@@ -44,7 +44,7 @@
   margin-inline-end: -14px; padding-inline-end: 14px; scrollbar-gutter: stable;
 }
 /* A hidden tip still adds to the scroll area, so the tips of the last line open upward, inside the modal. */
-.proxy-modal-panel > :last-child :is(.switch[data-quick-start-hint], .tip[data-tip], .reason[data-tip])::after { top: auto; bottom: calc(100% + 8px); }
+:is(.proxy-modal-panel > :last-child, .provider-form > :last-child) :is(.switch[data-quick-start-hint], .tip[data-tip], .reason[data-tip])::after { top: auto; bottom: calc(100% + 8px); }
 .proxy-modal-panel .setting-row:last-of-type { border-bottom: 0; }
 .proxy-command-row { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; }
 .proxy-command-row > .lucide { margin-top: 2px; }

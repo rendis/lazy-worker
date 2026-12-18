@@ -22,6 +22,7 @@ fn address(pane: Pane) -> &'static str {
         Pane::Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
         Pane::Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         Pane::ScreenRecording => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        Pane::LocalNetwork => "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
     }
 }
 
@@ -38,7 +39,7 @@ mod tests {
 
     #[test]
     fn every_pane_has_a_fixed_system_settings_address() {
-        for pane in [Pane::RemoteLogin, Pane::ScreenSharing, Pane::FullDiskAccess, Pane::Notifications, Pane::Accessibility, Pane::Microphone, Pane::ScreenRecording] {
+        for pane in [Pane::RemoteLogin, Pane::ScreenSharing, Pane::FullDiskAccess, Pane::Notifications, Pane::Accessibility, Pane::Microphone, Pane::ScreenRecording, Pane::LocalNetwork] {
             assert!(address(pane).starts_with("x-apple.systempreferences:com.apple.preference"));
         }
         assert!(address(Pane::Microphone).ends_with("Privacy_Microphone") && address(Pane::ScreenRecording).ends_with("Privacy_ScreenCapture"));

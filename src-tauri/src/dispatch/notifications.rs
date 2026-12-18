@@ -64,6 +64,7 @@ pub(super) async fn run(
             #[cfg(not(target_os = "macos"))]
             Err("unsupported")
         }
+        Request::OpenLocalNetworkSettings => app.state::<crate::platform::System>().settings.open(crate::platform::Pane::LocalNetwork).map(|()| Value::Null),
         Request::OpenNotificationSettings => {
             #[cfg(target_os = "macos")]
             return crate::notifications::open_settings(&app.config().identifier).map(|()| Value::Null);

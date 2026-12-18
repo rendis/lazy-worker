@@ -10,7 +10,7 @@ import proxyPoster from "../assets/clips/proxy-poster.jpg";
 import type { Status } from "../bridge/desktop";
 import type { ToolId } from "../bridge/tools";
 import { h, icon } from "../ui/dom";
-import { iconButton, permissionWarning, powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip, toolPills } from "../ui/ui";
+import { boltToggle, chip, iconButton, permissionMissing, powerButton, recordButton as recordButtonOf, statusLabel, tip, toolPills } from "../ui/ui";
 import { messages, type Message } from "../i18n/messages";
 import { closeWindows } from "../ui/windows";
 import { sessionTimer } from "../ui/session-timer";
@@ -242,14 +242,20 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     h("span", { class: "home-badge", "data-tone": tool.id }, icon(tool.icon)),
     // Off, the row says what the tool does; on, its status. Both keep one line, so the row never changes height.
     h("span", { class: "home-tool-name" },
-      tool.id === "activity" ? h("span", { class: "home-tool-title" }, name, permissionWarning({ feature: tool.id })) : name,
+      tool.id === "activity" ? h("span", { class: "home-tool-title" }, name, permissionMissing({ feature: tool.id }).root) : name,
       h("span", { class: "home-tool-line" }, rowStatus, h("span", { class: "home-tool-note", "data-text": tool.note }, messages.en[tool.note]))),
     rowTimer,
-    // Detect meetings stays as the person left it, so its row has no bolt; the blank keeps the column.
-    tool.id === "meetings" ? h("span", { class: "home-quick-blank", "aria-hidden": "true" })
-      : quickStartSwitch({ labelledBy: `${quickId} ${nameId}`, attributes: { "data-tool-include": tool.id } }).root,
+    // Detect meetings stays as the person left it, so its row has no switch "At open".
+    tool.id === "meetings" ? undefined
+      : boltToggle({ labelledBy: `${quickId} ${nameId}`, attributes: { "data-tool-include": tool.id } }).root,
     tool.id === "meetings" ? undefined : h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
     powerButton({ labelledBy: nameId, attributes: { "data-tool-power": tool.id, disabled: true } }));
+  // Keep awake turns on for 30 min or 1 h in one press, in the place of its timer while it is off (main.ts runs them).
+  if (tool.id === "caffeinate") {
+    row.append(h("span", { class: "home-awake-for" },
+      ...([["30 min", 1800, "homeKeepAwakeFor30m", "runForPreset30m"], ["1 h", 3600, "homeKeepAwakeFor1h", "runForPreset1h"]] as const).map(([text, seconds, tipKey, wordsKey]) =>
+        chip({ label: h("span", { "data-text": wordsKey }, text), icon: "timer", attributes: { "data-awake-for": String(seconds), "data-label": tipKey, "aria-label": messages.en[tipKey], disabled: true } }))));
+  }
   mountStatus(rowStatus, tool.id);
   label(name, tool.row?.title ?? tool.title);
   row.dataset.homeTool = tool.id;
@@ -274,7 +280,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   const pills = toolPills({
     id: tool.id, tool: tool.id, icon: pill[tool.id].icon, name: pill[tool.id].name, tip: pill[tool.id].tip,
     timer: !(tool.serverTimers || tool.noHeaderTimer),
-    extra: tool.id === "activity" ? permissionWarning({ feature: "activity" }) : undefined,
+    extra: tool.id === "activity" ? permissionMissing({ feature: "activity" }).root : undefined,
     quick: tool.id !== "meetings",
   });
   if (card) card.querySelector(".awake-card-head")!.replaceWith(pills.root);

@@ -1,6 +1,7 @@
-import { type Controller, type AccessLevel, desktop, type DeclaredCapability, levelAllows } from "../bridge/desktop";
+import { type Controller, type AccessLevel, type CapabilityId, desktop, type DeclaredCapability, levelAllows } from "../bridge/desktop";
 import type { FilesUntil } from "../bridge/files";
-import { levelOf, levelWord, levels, type PermissionsTarget } from "./device-capabilities";
+import { type PermissionsTarget } from "./device-capabilities";
+import { levelOf, levelWord, levels } from "./level-words";
 import { fill, h, icon, setAttribute, setText } from "../ui/dom";
 import { moreMenu } from "../ui/menus";
 import { fadeText } from "../ui/motion";
@@ -192,8 +193,18 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
     for (const id of sensitiveIds) windowRows[id].retranslate();
   }, false);
 
+  /** The list that the app recommends for a device of the person's own, for the name of a level that equals it. */
+  function recommendedList(): CapabilityId[] | undefined {
+    const level = ctx.overview?.thisDevice.recommendedLevel;
+    return level?.kind === "custom" ? level.capabilities : undefined;
+  }
+
   function permissionsTarget(controller: Controller): PermissionsTarget {
-    return { key: controller.id, name: controller.name, registry: registry(), level: controller.permissions.level, custom: controller.permissions.custom };
+    const overview = ctx.overview?.thisDevice;
+    return {
+      key: controller.id, name: controller.name, registry: registry(), level: controller.permissions.level, custom: controller.permissions.custom,
+      owner: overview ? { recommended: overview.recommendedLevel, other: overview.pairingLevel } : undefined,
+    };
   }
 
   function renderWindow(): void {
@@ -322,9 +333,9 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
       const level = next.permissions.level;
       const total = registry().length;
       root.setAttribute("data-level", level.kind);
-      fadeText(levelWords, levelWord(t, level, level.kind, total, next.permissions.custom));
+      fadeText(levelWords, levelWord(t, level, level.kind, total, next.permissions.custom, recommendedList()));
       setText(levelShort, level.kind === "custom" ? fill(t("levelCustomShort"), { n: level.capabilities.length, m: total }) : "");
-      const levelName = levelWord(t, level, level.kind, total, next.permissions.custom);
+      const levelName = levelWord(t, level, level.kind, total, next.permissions.custom, recommendedList());
       const levelTipText = `${levelName}. ${fill(t("levelChange"), { name: next.name })}`;
       setAttribute(levelButton, "aria-label", levelTipText);
       setTip(levelTip, `${t(levelOf(level.kind).hint)}`);

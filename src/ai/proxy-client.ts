@@ -9,13 +9,13 @@ import { only, setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
 import { actionButton, confirmInline, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, textField, textLink, tip } from "../ui/ui";
 import { card, enter, glide, leave, places } from "../ui/cards";
-import { collapse, disclosure, h, icon, setCollapse, setText } from "../ui/dom";
+import { disclosure, h, icon, setCollapse } from "../ui/dom";
 import type { ProxyContext } from "./proxy-context";
 import { appIcon, element, routeFromKey, routeKey } from "./proxy-model";
-import { connectionSummary, groupApps, providerKey, providerName, summaryState, wayOf, type ProviderGroup } from "./proxy-groups";
+import { groupApps, providerName, wayOf, type ProviderGroup } from "./proxy-groups";
 import { readCopies, readLine, refreshInstalls, lineSignature } from "./proxy-reads";
 import { sharedOf, tlsView, tlsKeyOf, readRemoteModels, deviceName } from "./proxy-devices";
-import { blocked, cardStatus, command, countText, defaultCommand, hubStreams, installed, isApp, kind, lostOf, nearShare, reasonText, runningApp, title } from "./proxy-rules";
+import { blocked, cardStatus, command, countText, defaultCommand, hubStreams, installed, isApp, kind, nearShare, reasonText, reopenable, runningApp, title } from "./proxy-rules";
 import { chipLabel, createRouteList } from "./proxy-routes";
 
 // The cards of the client tools in Open my apps and the panel that each one has in the app window.
@@ -29,14 +29,10 @@ const clientModels: Record<"claude" | "codex" | "custom", [keyof ClientModels, M
   custom: [["model", "modelCustom", "sonnet"]],
 };
 
-/** A client tool has a card in the grid and a panel in the modal. Both keep their elements across updates. */
+/** A client tool has a row in its provider's card and a panel in the modal. Both keep their elements across updates. */
 type Row = {
   root: HTMLElement;
   panel: HTMLElement;
-  /** The quick way to open it, in the header of a collapsed card. */
-  pill: HTMLElement;
-  /** Where the app goes now (its caption and the state of its dot), for the summary of a collapsed card. */
-  summary: { caption: string; state: string };
   update(app: ProxyApp): void;
 };
 type Rows = Map<string, { signature: string; row: Row }>;
@@ -60,8 +56,9 @@ export function quickSwitch(ctx: ProxyContext, app: ProxyApp): { root: HTMLEleme
 }
 
 /**
- * The wrapper carries the tooltip, because a disabled button receives no pointer events. A desktop app whose port was
- * taken after a restart gets Reopen, which asks first in the same place: `question` puts the question beside it.
+ * The wrapper carries the tooltip, because a disabled button receives no pointer events. A desktop app that runs without
+ * its connection (or whose port was taken after a restart) gets Close and reopen, which asks first in the same place:
+ * `question` puts the question beside it.
  */
 export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
   const s = ctx.state;
@@ -83,8 +80,8 @@ export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
     button,
     update(current: ProxyApp): void {
       const blockedBy = blocked(ctx, current);
-      // A desktop app that kept running through a restart but lost its port moves only by Reopen.
-      const reopen = lostOf(ctx, current)?.reopen === true;
+      // A desktop app that runs without its connection, or lost its port in a restart, takes it only by Close and reopen.
+      const reopen = reopenable(ctx, current);
       const confirming = reopen && s.reopening === current.id;
       only([openTip, confirm], confirming ? [confirm] : [openTip]);
       if (confirming) {
@@ -100,15 +97,18 @@ export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
       button.disabled = reason !== undefined || s.reopenBusy === current.id;
       button.toggleAttribute("data-running", isRunning);
       setOpening(button, opening);
-      const word = ctx.host.translate(opening ? "appsOpening" : reopen ? "reopen" : isRunning ? "openRunning" : "open");
+      const word = ctx.host.translate(opening ? "appsOpening" : reopen ? "reopenNow" : isRunning ? "openRunning" : "open");
       if (label && label.textContent !== word) label.textContent = word;
-      button.setAttribute("aria-label", `${ctx.host.translate(reopen ? "reopen" : "open")} ${title(current)}`);
+      button.setAttribute("aria-label", `${ctx.host.translate(reopen ? "reopenNow" : "open")} ${title(current)}`);
       // Through a device whose network inspects encrypted traffic, Open still works, and its tip warns first.
       const tlsKey = tlsKeyOf(current.route);
       const inspected = !reason && tlsKey ? tlsView(ctx, tlsKey) : undefined;
       if (reason) {
         root.dataset.tip = reasonText(ctx, current, reason);
         button.setAttribute("aria-description", reasonText(ctx, current, reason));
+      } else if (reopen && !confirming) {
+        root.dataset.tip = ctx.host.translate("reopenTip").replace("{tool}", () => title(current));
+        button.setAttribute("aria-description", root.dataset.tip);
       } else if (inspected?.state === "inspected") {
         root.dataset.tip = inspected.text!;
         button.setAttribute("aria-description", inspected.text!);
@@ -288,20 +288,9 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   });
   const installTip = tip({ class: "proxy-install-tip", text: t("installHowTip"), attributes: { hidden: true } }, install);
   cardOpen.root.classList.add("proxy-card-open");
-  // Inside its provider's card, an app reads as its way: the desktop app, the terminal tool, or the terminal for an added app.
+  // Inside its provider's card, an app reads as how it opens, in plain words: a desktop app, or a tool in the terminal.
   const way = wayOf(app);
-  const wayWords = t(way === "app" ? "wayApp" : way === "code" ? "wayCode" : "clientKindTerminal");
-  // A collapsed card opens each way from a pill: its icon says what a press does, and a terminal tool copies its line beside it.
-  // The four icons share one place and cross-fade by `data-shape` (play, check, install, reopen); a green dot grows in when it is open.
-  const pillWord = h("span", {}, wayWords);
-  const pillButton = h("button", { type: "button", class: "proxy-pill", "data-action": "open", "data-app": app.id },
-    h("span", { class: "proxy-pill-glyph" }, icon("play"), icon("circle-check"), icon("book-open"), icon("rotate-ccw")),
-    h("i", { class: "proxy-pill-dot", "aria-hidden": "true" }), pillWord);
-  // An open app disables its pill with `aria-disabled`, so its tip still shows on hover.
-  const pillTip = tip({ class: "proxy-pill-tip" }, pillButton);
-  const pillCopy = lineCopy();
-  const pill = h("span", { class: "proxy-pill-group", "data-shape": "play" }, pillTip, !isApp(app) && pillCopy.root);
-  const summary = { caption: "", state: "none" };
+  const wayWords = t(way === "app" ? "clientKindApp" : "clientKindTerminal");
   const { root, link } = card({
     id: `proxy-app-${app.id}`,
     className: "proxy-card proxy-app-card proxy-way",
@@ -347,8 +336,6 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   return {
     root,
     panel,
-    pill,
-    summary,
     update(current) {
       const present = installed(ctx, current);
       const isOpen = s.modalOpen && s.subject?.kind === "app" && s.subject.id === current.id;
@@ -363,11 +350,11 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       // The chip: a gray dot for no proxy, green while the route can open, amber while it cannot.
       const reason = blocked(ctx, current);
       const label = chipLabel(ctx, route);
-      const caption = route.kind === "plan" ? t("thisDevice") : label;
+      // A provider of this device reads as its name alone: "Connection: OpenRouter".
+      const named = route.kind === "provider" ? ctx.providers.servers().find(server => server.id === route.server)?.name : undefined;
+      const caption = t("connectionChip").replace("{route}", () => route.kind === "plan" ? t("thisDevice") : named ?? label);
       if (chipText.textContent !== caption) chipText.textContent = caption;
       chipDot.dataset.state = route.kind === "plan" ? "none" : reason && reason !== "proxyNotDetected" ? "warning" : "ok";
-      summary.caption = caption;
-      summary.state = chipDot.dataset.state;
       chip.setAttribute("aria-expanded", String(picking));
       chip.setAttribute("aria-label", t("routeChipLabel").replace("{tool}", () => title(current)).replace("{route}", () => label));
       chip.disabled = off;
@@ -375,28 +362,8 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       if (routeValue.textContent !== label) routeValue.textContent = label;
       const missing = s.installs !== undefined && !present && builtInClient(current.id) !== undefined;
       only([installTip, cardOpen.root, cardCopy.root], missing ? [installTip] : [cardOpen.root, cardCopy.root]);
-      // The pill: install when missing, the row's own question after a lost port, else open (a running app only says so).
-      const lost = lostOf(ctx, current)?.reopen === true;
-      const running = !missing && !lost && blocked(ctx, current) === undefined && runningApp(ctx, current);
-      setText(pillWord, missing ? t("installHow") : wayWords);
-      pillButton.dataset.action = missing ? "install" : lost ? "expand" : "open";
-      pill.toggleAttribute("data-on", running);
-      pill.toggleAttribute("data-missing", missing);
-      pill.toggleAttribute("data-opening", s.openingApp === current.id);
-      pill.dataset.shape = missing ? "install" : lost ? "reopen" : running || s.launchedApp === current.id ? "check" : "play";
-      // An app that is open, or whose route cannot open it, keeps its pill but says so, with the reason the open row gives.
-      const stopped = missing || lost ? undefined : blocked(ctx, current);
-      const pillReason = stopped ? reasonText(ctx, current, stopped) : running ? t("alreadyOpen") : undefined;
-      pillButton.setAttribute("aria-disabled", String(running || stopped !== undefined));
-      pillButton.setAttribute("aria-busy", String(s.openingApp === current.id));
-      pillButton.setAttribute("aria-label", `${t(missing ? "installHow" : lost ? "reopen" : "open")} ${title(current)}`);
-      if (pillReason) {
-        pillTip.dataset.tip = pillReason;
-        pillButton.setAttribute("aria-description", pillReason);
-      } else {
-        delete pillTip.dataset.tip;
-        pillButton.removeAttribute("aria-description");
-      }
+      // A tool that is not installed shows no connection: it offers its install page in place of Open and Copy.
+      setHidden(chipWrap, missing);
       install.disabled = s.locked !== undefined;
       quickMark.toggleAttribute("data-on", current.quickStart);
       quickMark.tabIndex = current.quickStart ? 0 : -1;
@@ -465,7 +432,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       const keyed = route.kind !== "plan";
       const copyOff: Message | undefined = s.locked !== undefined ? undefined : throughDevice && isApp(current) ? "copyNeedsCode"
         : keyed ? blocked(ctx, current) : undefined;
-      for (const { button, root: tip } of [copy, cardCopy, pillCopy]) {
+      for (const { button, root: tip } of [copy, cardCopy]) {
         button.disabled = s.locked !== undefined || copyOff !== undefined;
         tip.dataset.tip = s.locked ?? (copyOff ? reasonText(ctx, current, copyOff) : t(keyed ? "copyKeyedLine" : "copyLine"));
         button.setAttribute("aria-label", t(keyed ? "copyKeyedLine" : "copyLine"));
@@ -536,32 +503,11 @@ export function mountClients(ctx: ProxyContext) {
   }
 
   /**
-   * The card of each provider. Collapsed it is one line: its mark and name, a pill for each way of opening it, and where
-   * they go. Expanded it is the row of each way, under the state of the provider. Each card keeps its own state while the
-   * page lives.
+   * The card of each provider: its mark and name over the row of each way of opening it, always in view, so what an app is,
+   * how it connects and what a press does read without opening anything. The details of a row open in the app window.
    */
-  type Card = {
-    root: HTMLElement; name: HTMLElement; pills: HTMLElement; rows: HTMLElement; body: ReturnType<typeof collapse>;
-    summaryDot: HTMLElement; summaryText: HTMLElement; liveText: HTMLElement; chevron: ReturnType<typeof iconButton>; signature: string;
-    /** The provider's name, which the chevron's label carries. */
-    title: string;
-  };
+  type Card = { root: HTMLElement; name: HTMLElement; rows: HTMLElement; signature: string };
   const cards = new Map<string, Card>();
-  const expanded = new Set<string>();
-
-  function setExpanded(key: string, open: boolean): void {
-    if (open) expanded.add(key);
-    else expanded.delete(key);
-    const card = cards.get(key);
-    if (!card) return;
-    const t = ctx.host.translate;
-    card.root.toggleAttribute("data-open", open);
-    card.body.set(open);
-    // What the header offers follows the state at once, so a press during the motion turns it round.
-    card.pills.inert = open;
-    card.chevron.button.setAttribute("aria-expanded", String(open));
-    card.chevron.setLabel(`${t(open ? "aiCollapse" : "aiExpand")} ${card.title}`);
-  }
 
   function providerCard(group: ProviderGroup): Card {
     const name = providerName(group);
@@ -569,38 +515,16 @@ export function mountClients(ctx: ProxyContext) {
     let entry = cards.get(group.key);
     if (!entry) {
       const nameBox = h("div", { class: "proxy-provider-name" });
-      const pills = h("div", { class: "proxy-provider-pills" });
-      const summaryDot = h("span", { class: "route-chip-dot", "aria-hidden": "true" });
-      const summaryText = h("span");
-      const liveText = h("span");
-      const chevron = iconButton({ icon: "chevron-down", label: ctx.host.translate("aiExpand"), class: "proxy-provider-chevron", attributes: { "aria-expanded": "false" } });
       const rows = h("div", { class: "proxy-provider-rows" });
-      const body = collapse(rows);
-      body.root.classList.add("proxy-provider-body");
-      const head = h("div", { class: "proxy-provider-head" }, nameBox, pills,
-        h("div", { class: "proxy-provider-summary" }, summaryDot, summaryText),
-        h("div", { class: "proxy-provider-live" }, h("i", { "aria-hidden": "true" }), liveText),
-        chevron.root);
-      const root = h("section", { class: "proxy-provider-card", "data-provider": group.key }, head, body.root);
-      chevron.button.setAttribute("aria-controls", `proxy-provider-${group.key}`);
-      rows.id = `proxy-provider-${group.key}`;
-      chevron.button.addEventListener("click", () => setExpanded(group.key, !expanded.has(group.key)));
-      // The empty part of the header toggles too, as a convenience for the pointer: the chevron stays the control for the keyboard.
-      head.addEventListener("click", event => {
-        if (event.target instanceof Element && event.target.closest("button, a, input, select, label, [role=menu], [role=menuitem], .proxy-pill-group, .tip")) return;
-        setExpanded(group.key, !expanded.has(group.key));
-      });
-      entry = { root, name: nameBox, pills, rows, body, summaryDot, summaryText, liveText, chevron, signature: "", title: name };
+      const root = h("section", { class: "proxy-provider-card", "data-provider": group.key }, h("div", { class: "proxy-provider-head" }, nameBox), rows);
+      entry = { root, name: nameBox, rows, signature: "" };
       cards.set(group.key, entry);
     }
     if (entry.signature !== signature) {
       entry.signature = signature;
-      entry.title = name;
       entry.root.setAttribute("aria-label", name);
       entry.name.replaceChildren(appIcon(group.apps[0]), h("strong", {}, name));
       ctx.host.refreshIcons();
-      // The chevron says the name and the language of the moment (a new card, a renamed provider, a language switch).
-      setExpanded(group.key, expanded.has(group.key));
     }
     return entry;
   }
@@ -614,7 +538,7 @@ export function mountClients(ctx: ProxyContext) {
     const added: HTMLElement[] = [];
     const labels = [
       ctx.host.translate("open"), ctx.host.translate("proxyMissing"), ctx.host.translate("clientCommandTip"), ctx.host.translate("routeNormal"),
-      ctx.host.translate("wayApp"), ctx.host.translate("wayCode"), ctx.host.translate("clientKindTerminal"),
+      ctx.host.translate("clientKindApp"), ctx.host.translate("clientKindTerminal"), ctx.host.translate("connectionChip"),
     ];
     let built = false;
     for (const group of groups) {
@@ -629,11 +553,9 @@ export function mountClients(ctx: ProxyContext) {
           if (entry) {
             entry.row.root.replaceWith(row.root);
             entry.row.panel.replaceWith(row.panel);
-            entry.row.pill.replaceWith(row.pill);
           } else {
             appPanels.append(row.panel);
             card.rows.append(row.root);
-            card.pills.append(row.pill);
           }
           entry = { signature, row };
           rows.set(app.id, entry);
@@ -645,25 +567,12 @@ export function mountClients(ctx: ProxyContext) {
       group.apps.forEach((app, index) => {
         const root = rows.get(app.id)!.row.root;
         if (card.rows.children[index] !== root) card.rows.insertBefore(root, card.rows.children[index] ?? null);
-        const pill = rows.get(app.id)!.row.pill;
-        if (card.pills.children[index] !== pill) card.pills.insertBefore(pill, card.pills.children[index] ?? null);
       });
-      // The header says where the ways go and whether the provider is open, in the language of the moment.
-      const states = group.apps.map(app => rows.get(app.id)!.row.summary);
-      const t = ctx.host.translate;
-      const summaryText = connectionSummary(states.map(entry => entry.caption), count => t("connectionsCount").replace("{n}", String(count)));
-      if (card.summaryText.textContent !== summaryText) card.summaryText.textContent = summaryText;
-      card.summaryDot.dataset.state = summaryState(states.map(entry => entry.state));
-      const live = group.apps.some(app => runningApp(ctx, app));
-      card.liveText.parentElement!.toggleAttribute("data-on", live);
-      const liveWords = t(live ? "liveApp" : "statusOpensAsUsual");
-      if (card.liveText.textContent !== liveWords) card.liveText.textContent = liveWords;
     }
     for (const [id, entry] of rows) {
       if (s.settings!.apps.every(app => app.id !== id)) {
         entry.row.panel.remove();
         entry.row.root.remove();
-        entry.row.pill.remove();
         rows.delete(id);
       }
     }
@@ -723,15 +632,8 @@ export function mountClients(ctx: ProxyContext) {
       return;
     }
     if (action === "open") void launch(app);
-    // A way that needs its question (a lost port) is answered in its own row, so the card opens to it.
-    if (action === "expand") {
-      setExpanded(providerKey(app), true);
-      // The pill goes inert with the card open, so the focus moves to the button of the row it asked for.
-      clientRows.get(app.id)?.row.root.querySelector<HTMLElement>('button[data-action="reopen"], button[data-action="open"]')?.focus({ preventScroll: true });
-      return;
-    }
     if (action === "install") void desktop.openProxyInstallPage(app.id).catch(error => ctx.host.fail(errorKey(error, "proxyLaunchFailed")));
-    // Reopen quits an app, which cannot be undone, so it asks first in the same place.
+    // Close and reopen quits an app, which cannot be undone, so it asks first in the same place.
     if (action === "reopen") s.reopening = app.id;
     if (action === "cancel-reopen") s.reopening = undefined;
     if (action === "confirm-reopen") {

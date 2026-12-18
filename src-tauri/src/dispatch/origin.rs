@@ -251,6 +251,7 @@ pub(super) fn launcher_may(request: &Request) -> bool {
             | Request::ResizeLauncher { .. }
             | Request::OpenInApp { .. }
             | Request::SetToolActive { .. }
+            | Request::StartCaffeinateFor { .. }
             | Request::StartSelectedTools
             | Request::StopSelectedTools
             | Request::LaunchProxyApp { .. }

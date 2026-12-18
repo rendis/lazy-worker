@@ -102,7 +102,7 @@ pub use imp::local::peer;
 pub use imp::meeting_window::with_native;
 pub use local::Peer;
 
-pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp};
+pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp, RunningApp};
 pub use clipboard::Clipboard;
 pub use device_info::{DeviceInfo, DeviceKind};
 pub use discovery::{Announced, Announcement, Discovery, ServiceKind};

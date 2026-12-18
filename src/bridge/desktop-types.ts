@@ -97,10 +97,14 @@ export type LidStatus = { supported: boolean; external: boolean; authorized: boo
 export type UpdateStatus = { version: string | null; back: boolean; checked: number | null };
 /** How far an update that installs is: bytes while it downloads (`total` null when unknown), then `installing`. */
 export type UpdateProgress = { downloaded: number; total: number | null; installing: boolean };
-/** Which built-in tools are on this Mac, and which desktop apps run now. */
+/**
+ * Which built-in tools are on this device, and which desktop apps run now. `Routed` says a running app was opened through
+ * the connection its card has now, so it needs no restart; one that runs without it opens through it only after a restart.
+ */
 export type ProxyInstalls = {
   claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;
   claudeAppRunning: boolean; codexAppRunning: boolean;
+  claudeAppRouted: boolean; codexAppRouted: boolean;
 };
 /** How the gateway hands the key to the Anthropic side of a provider. The Responses side always uses Bearer. */
 export type ProviderKeyHeader = "bearer" | "xApiKey";
@@ -832,6 +836,8 @@ export type DevicesOverview = {
     capabilities: DeclaredCapability[];
     /** The level a pairing window offers first. */
     pairingLevel: AccessLevel;
+    /** The level the window offers when the person says a new device is their own. The person at this device chooses it. */
+    recommendedLevel: AccessLevel;
     /** Whether this device can receive requests, and an error code when it cannot. */
     socket: { listening: boolean; error: string | null };
     warnings: KeysWarning[];
@@ -916,4 +922,5 @@ export const offStatus: Status = {
   error: null,
 };
 
-export type RunningProcess = { pid: number; name: string };
+/** An open app of this device (with its bundle id) or another running process. */
+export type RunningProcess = { pid: number; name: string; bundleId?: string };

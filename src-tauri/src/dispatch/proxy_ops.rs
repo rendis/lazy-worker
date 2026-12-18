@@ -27,11 +27,18 @@ pub(super) async fn run(
             }
             json(log)
         }
-        Request::DetectProxyApps => json(
-            tauri::async_runtime::spawn_blocking(proxy::detect)
-                .await
-                .map_err(|_| "workerUnavailable")?,
-        ),
+        Request::DetectProxyApps => {
+            let mut installs = tauri::async_runtime::spawn_blocking(proxy::detect).await.map_err(|_| "workerUnavailable")?;
+            // A desktop app that runs through the saved route of its card needs no restart: only the others do.
+            let (settings, providers) = {
+                let tools = locked("workerUnavailable")?;
+                (tools.activity.preferences().proxy, tools.providers.clone())
+            };
+            let routed = |id: &str| settings.apps.iter().find(|entry| entry.id == id).is_some_and(|entry| providers.routed_through(id, &entry.route));
+            installs.claude_app_routed = installs.claude_app_running && routed("claude-app");
+            installs.codex_app_routed = installs.codex_app_running && routed("codex-app");
+            json(installs)
+        }
         Request::OpenProxyInstallPage { client } => open_install_page(app.state::<crate::platform::System>().web_page.as_ref(), &client),
         Request::SetProxyRole { role } => update(app, controller, |p| p.proxy.role = role),
         Request::SetProxyPort { port } => {
@@ -79,14 +86,16 @@ pub(super) async fn run(
                     let tools = locked("proxyLaunchFailed")?;
                     (tools.activity.preferences().proxy, tools.providers.clone())
                 };
-                // Only a desktop app whose saved route leaves through another device, and only the launch that lost its port.
-                let through = match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
+                // Only a desktop app whose saved route leaves through another device: a route of this device needs no restart.
+                let route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone());
+                let through = match route.clone() {
                     Some(proxy::Route::DevicePlan { device }) => super::launch::Through::Device(device),
                     Some(proxy::Route::HubPassThrough { hub, via }) => super::launch::Through::Hub(hub, via),
                     _ => return Err("reopenNothing"),
                 };
+                let route = route.ok_or("reopenNothing")?;
                 let client = id.clone();
-                tauri::async_runtime::spawn_blocking(move || providers.quit_lost(&client, &proxy::SystemDesktop))
+                tauri::async_runtime::spawn_blocking(move || providers.quit_to_reopen(&client, &route, &proxy::SystemDesktop))
                     .await
                     .map_err(|_| "proxyLaunchFailed")??;
                 return super::launch::pass_through_route(app, controller, &settings, &id, through, super::launch::Mode::Open).await.map(|_| Value::Null);

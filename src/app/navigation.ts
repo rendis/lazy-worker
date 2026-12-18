@@ -1,11 +1,14 @@
 import "./navigation.css";
-import { desktop } from "../bridge/desktop";
+import { listen } from "@tauri-apps/api/event";
+import { desktop, type LauncherSnapshot } from "../bridge/desktop";
 import { clearMeetingFavorites, meetingGeneration, meetingShortcuts, meetingTaskCount, onMeetingFavoritesChanged } from "../bridge/meeting-favorites";
 import { meetingTitle } from "../bridge/meeting-title";
+import { native } from "../bridge/preview/base";
 import type { Message } from "../i18n/messages";
 import { drawIcons, h, icon, setText } from "../ui/dom";
 import { fadeThrough, hideNow, setHidden } from "../ui/motion";
 import { mountWindow } from "../ui/windows";
+import { emptySnapshot, launcherHints, mountResults, ownMatch } from "./launcher-results";
 import { findPlaces } from "./places";
 
 type Host = {
@@ -16,8 +19,10 @@ type Host = {
   openPlace(view: string): void;
   /** Draws what a view only draws when it shows (the devices), so the search finds their places. */
   prepare(): Promise<void>;
-  /** The articles of Help, which the search also finds by their words. Each opens itself. */
+  /** The articles of Help, which the search of another device's window finds by their words. Each opens itself. */
   guide(): { glyph: string; name: string; about: string; location: string; open(): void }[];
+  /** Opens a place of the panel by its route, as the bell and the Quick launcher do. */
+  openRoute(route: string): void;
   meetings: {
     open(id: string, line?: number, tab?: "summary" | "notes" | "transcript"): void;
     showLibrary(): void;
@@ -29,7 +34,7 @@ type Result = { name: string; glyph: string; location?: string; open(): void };
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** Shortcuts only carry identifiers. The library still owns the save, unlock and open flows. */
-export function mountNavigation({ translate: t, remote, openView, openPlace, prepare, guide, meetings }: Host) {
+export function mountNavigation({ translate: t, remote, openView, openPlace, openRoute, prepare, guide, meetings }: Host) {
   const element = (id: string) => document.getElementById(id)!;
   const list = element("nav-favorites");
   const favoritesTitle = element("nav-favorites-title");
@@ -43,8 +48,6 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
   const status = element("jump-status");
   let serial = 0;
   let timer: number | undefined;
-  let selected = 0;
-  let matches: Result[] = [];
 
   for (const entry of document.querySelectorAll('[data-view="meetings"]:not([data-meetings-settings])')) {
     entry.addEventListener("click", () => meetings.showLibrary());
@@ -126,48 +129,71 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
     drawIcons();
   }
 
+  // Cmd+K is the Quick launcher's search inside the panel: the same engine ranks the same rows, which are run by the
+  // same code (`launcher-results.ts`). Besides them it shows the places of the panel that it finds in the page.
+  let snapshot: LauncherSnapshot = emptySnapshot();
+  let places: Result[] = [];
+  let meetingRows: Result[] = [];
+  let baseStatus = "";
+  let statusTimer: number | undefined;
+  const hints = launcherHints(t);
+  const foot = h("div", { class: "ln-foot" }, hints.root);
+  status.after(foot);
+  results.classList.add("ln-body");
+  const lines = mountResults(results, input, {
+    t,
+    engine: !remote,
+    snapshot: () => snapshot,
+    extra: () => [
+      ...places.map(place => ownMatch({ id: `place:${place.name}:${place.location ?? ""}`, section: "places", title: place.name, subtitle: place.location ?? "", glyph: place.glyph, label: t("open"), open: place.open })),
+      ...meetingRows.map(place => ownMatch({ id: `meeting:${place.name}:${place.location ?? ""}`, section: "meetings", title: place.name, subtitle: place.location ?? "", glyph: place.glyph, label: t("open"), open: place.open })),
+    ],
+    openRoute,
+    say(text, tone = "neutral", clearAfter = 0) {
+      window.clearTimeout(statusTimer);
+      status.textContent = text;
+      if (tone === "neutral") status.removeAttribute("data-tone");
+      else status.dataset.tone = tone;
+      if (clearAfter > 0) statusTimer = window.setTimeout(() => { status.textContent = baseStatus; status.removeAttribute("data-tone"); }, clearAfter);
+    },
+    busy: on => results.setAttribute("aria-busy", String(on)),
+    refresh: () => readSnapshot(),
+    close: () => jump.close(false),
+  });
+  /** What the engine builds its rows from: this device as the app sees it now, which the Quick launcher reads too. */
+  async function readSnapshot(): Promise<void> {
+    if (remote) return;
+    try {
+      if (native) {
+        void desktop.refreshLauncher().catch(() => {});
+        snapshot = await desktop.getLauncherSnapshot();
+      } else if (snapshot.refreshing) {
+        snapshot = (await import("./launcher-preview")).previewSnapshot();
+      }
+      if (jump.isOpen()) lines.render();
+    } catch {
+      // The last snapshot stays.
+    }
+  }
+  if (native && !remote) void listen("launcher-updated", () => { if (jump.isOpen()) void readSnapshot(); }).catch(() => {});
+
   function reset(): void {
     window.clearTimeout(timer);
+    window.clearTimeout(statusTimer);
     serial++;
-    matches = [];
+    places = [];
+    meetingRows = [];
+    baseStatus = "";
     input.value = "";
-    input.removeAttribute("aria-activedescendant");
+    lines.reset();
     results.replaceChildren();
     status.textContent = "";
+    status.removeAttribute("data-tone");
   }
   const jump = mountWindow(element("jump-window"), element("jump-close"), { onClose: reset });
-  function activate(index: number): void {
-    const rows = results.children;
-    rows[selected]?.setAttribute("aria-selected", "false");
-    selected = index;
-    const active = rows[selected];
-    if (!active) {
-      input.removeAttribute("aria-activedescendant");
-      return;
-    }
-    active.setAttribute("aria-selected", "true");
-    input.setAttribute("aria-activedescendant", active.id);
-    active.scrollIntoView({ block: "nearest" });
-  }
-  function choose(index: number): void {
-    const item = matches[index];
-    if (!item) return;
-    jump.close(false);
-    item.open();
-  }
-  function show(items: Result[], message?: Message): void {
-    matches = items;
-    results.replaceChildren(...items.map(({ glyph, name, location }, index) => {
-      const row = h("div", { id: `jump-${index}`, role: "option", "aria-selected": "false" },
-        icon(glyph), h("span", {}, name), location ? h("small", {}, location) : undefined);
-      row.addEventListener("pointermove", () => { if (selected !== index) activate(index); });
-      row.addEventListener("mousedown", event => event.preventDefault());
-      row.addEventListener("click", () => choose(index));
-      return row;
-    }));
-    status.textContent = message ? t(message) : items.length ? "" : t("goSearchNone");
-    drawIcons();
-    activate(0);
+  function setStatus(message?: Message): void {
+    baseStatus = message ? t(message) : "";
+    status.textContent = baseStatus;
   }
   function filter(): void {
     window.clearTimeout(timer);
@@ -188,20 +214,32 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
       pages.push({ glyph: "list-checks", name: t("libTasks"), location: t("meetings"), open: openTasks });
     }
     if (term) {
-      // Everything a view has, by the words it shows, then the articles of Help.
+      // Everything a view has, by the words it shows. Another device's window also finds the articles of Help here;
+      // on this device the engine finds them.
       const known = new Set(pages.map(page => normalize(page.name)));
       for (const place of findPlaces(term, openPlace)) {
         if (!place.location.includes("›") && known.has(normalize(place.name))) continue;
         pages.push(place);
       }
-      for (const entry of guide()) {
-        if (!normalize(`${entry.name} ${entry.about}`).includes(term)) continue;
-        pages.push({ glyph: entry.glyph, name: entry.name, location: entry.location, open: entry.open });
+      if (remote) {
+        for (const entry of guide()) {
+          if (!normalize(`${entry.name} ${entry.about}`).includes(term)) continue;
+          pages.push({ glyph: entry.glyph, name: entry.name, location: entry.location, open: entry.open });
+        }
       }
     }
-    if (remote || !query) return show(pages);
-    if (meetingTaskCount() === undefined) return show(pages, "goSearchLocked");
-    show(pages, "goSearchWait");
+    places = pages;
+    meetingRows = [];
+    if (remote || !query) {
+      setStatus();
+      return lines.render();
+    }
+    if (meetingTaskCount() === undefined) {
+      setStatus("goSearchLocked");
+      return lines.render();
+    }
+    setStatus("goSearchWait");
+    lines.render();
     const readAt = meetingGeneration();
     const valid = () => token === serial && readAt === meetingGeneration() && jump.isOpen();
     timer = window.setTimeout(async () => {
@@ -222,11 +260,13 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
           });
           if (rows.length >= 12) break;
         }
-        show([...pages, ...rows]);
+        meetingRows = rows;
+        setStatus();
+        lines.render();
       } catch (error) {
         if (!valid()) return;
         if (error === "meetingsLocked" || error === "vaultKeyMissing") clearMeetingFavorites();
-        else show(pages, "goSearchUnavailable");
+        else setStatus("goSearchUnavailable");
       }
     }, 160);
   }
@@ -234,6 +274,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
     if (document.querySelector(".log-overlay[data-open]")) return;
     jump.open(from, input);
     filter();
+    void readSnapshot();
     void prepare().then(() => { if (jump.isOpen() && input.value.trim()) filter(); }).catch(() => {});
   }
   trigger.addEventListener("click", () => open(trigger));
@@ -244,19 +285,13 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, pre
     else open(document.activeElement instanceof HTMLElement ? document.activeElement : trigger);
   });
   input.addEventListener("input", filter);
-  input.addEventListener("keydown", event => {
-    if (event.isComposing || !matches.length) return;
-    if (event.key === "Enter") choose(selected);
-    else if (event.key === "ArrowDown") activate((selected + 1) % matches.length);
-    else if (event.key === "ArrowUp") activate((selected + matches.length - 1) % matches.length);
-    else return;
-    event.preventDefault();
-  });
+  input.addEventListener("keydown", event => { lines.key(event); });
   onMeetingFavoritesChanged(shortcuts);
   location();
   return {
     retranslate() {
-      input.placeholder = t("goSearchField");
+      input.placeholder = t("launcherPlaceholder");
+      hints.retranslate();
       shortcuts();
       if (jump.isOpen()) filter();
     },

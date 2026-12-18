@@ -1,16 +1,16 @@
 import { type ProxyNetwork, type AccessLevel, desktop, type CapabilityId } from "../bridge/desktop";
-import { levelChoice } from "./device-capabilities";
+import { levelChoice, ownerChoice } from "./device-capabilities";
+import { ownerOf, type OwnerLevels } from "./level-words";
 import { type DurationKind, type FilesConfig, type SensitiveId, type SensitiveRow, minutesFor, sensitiveGroup, sensitiveIds, sensitiveRow } from "./device-sensitive";
 import { type Message } from "../i18n/messages";
 import { h, setText, note, icon, type Child, setAttribute, fill } from "../ui/dom";
-import { hideNow, only, fadeText } from "../ui/motion";
+import { hideNow, only, fadeText, setHidden } from "../ui/motion";
 import { settingRow as settingRowOf, actionButton } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { resultPanel, connectVisual } from "../ui/success";
 import { formatSession } from "../ui/time";
 import type { AppWindow } from "../ui/windows";
 import type { DevicesContext } from "./device-context";
-import { RESULT_CLOSE } from "./device-context";
 
 // Every name and text below comes from data that other devices will send, so it is only ever set as text.
 /** The least time a loader shows, in milliseconds, so a fast answer never flashes it. */
@@ -27,7 +27,7 @@ export type PairingApi = {
 };
 
 export function mountAllowControl(ctx: DevicesContext): PairingApi {
-  const { addButton, allowButton, host, t, capabilityWindow, fileGrants, registry, bind, codeFilter, seconds, settleIcons, deviceList, setTip, select } = ctx;
+  const { addButton, allowButton, host, t, capabilityWindow, fileGrants, registry, bind, codeFilter, seconds, settleIcons, deviceList, setTip, select, openAdd } = ctx;
   const store = ctx.sensitive;
 
   const addTip = addButton.parentElement!;
@@ -47,6 +47,8 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   let shown: { code: string; account: string; expires: number } | undefined;
   let baseline = new Set<string>();
   let outcomeName: string | undefined;
+  /** The device that paired, for the actions of the result. */
+  let outcomePeer: string | undefined;
   let opening = false;
   let openFailed = false;
   let reach: ProxyNetwork | undefined;
@@ -64,6 +66,26 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     const offered = ctx.overview?.thisDevice.pairingLevel;
     return offered?.kind === "custom" ? offered.capabilities : [];
   };
+  /** The two levels of "Is this device yours?", as this device offers them. Only the person here picks one; nothing a device sends does. */
+  const offeredLevels = (): OwnerLevels | undefined => {
+    const offered = ctx.overview?.thisDevice;
+    return offered ? { recommended: offered.recommendedLevel, other: offered.pairingLevel } : undefined;
+  };
+  const recommendedList = (): CapabilityId[] | undefined => {
+    const level = ctx.overview?.thisDevice.recommendedLevel;
+    return level?.kind === "custom" ? level.capabilities : undefined;
+  };
+  const pairOwner = ownerChoice(t, who => {
+    const levels = offeredLevels();
+    if (!levels) return;
+    const next = who === "mine" ? levels.recommended : levels.other;
+    grant.level = next;
+    pairCustom = next.kind === "custom" ? next.capabilities : undefined;
+    renderPairLevel();
+    applyGrant();
+  });
+  pairOwner.hint.id = "pair-owner-hint";
+  pairOwner.group.setAttribute("aria-describedby", pairOwner.hint.id);
   const pairLevel = levelChoice(t, (kind, from) => {
     if (kind !== "custom") {
       grant.level = { kind };
@@ -91,6 +113,9 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     // The choice takes its own line under its label, so its three words keep their room in the narrow window.
     settingRowOf({ icon: "shield", label: bind(h("span"), "levelLabel") }),
     pairLevel.group, pairLevel.hint);
+  const ownerRow = h("div", { class: "pair-permission pair-owner" },
+    settingRowOf({ icon: "user-round", label: bind(h("span"), "ownerQuestion") }),
+    pairOwner.group, pairOwner.hint);
 
   // Files and Terminal, as in the permissions window. The device does not exist here yet, so the choice waits and is
   // given at this device right after the pairing worked. They start off the first time, then as the last pairing left them.
@@ -136,7 +161,9 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
 
   function renderPairLevel(): void {
     const level = pairingLevel();
-    pairLevel.show(level, registry().length, pairCustom ?? offeredCustom());
+    pairLevel.show(level, registry().length, pairCustom ?? offeredCustom(), recommendedList());
+    const offered = offeredLevels();
+    pairOwner.show(offered ? ownerOf(level, offered) : undefined, { n: recommendedList()?.length ?? 0, m: registry().length });
     pairSensitive.retranslate();
     for (const id of sensitiveIds) {
       const kind = sensitive[id];
@@ -183,6 +210,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   // The choices start at the safe default and can change while the code waits. The device that pairs gets the last one.
   const choices = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
+    ownerRow,
     levelRow,
     pairSensitive.root);
 
@@ -203,12 +231,15 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     choices);
   // The window has one way out: its close button, which also ends a pairing that waits, so no code waits unseen.
 
-  const doneButton = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "pairDone") });
-  // A pairing that worked shows the two devices connect and closes by itself. One that ended without a device stays.
-  const pairResult = resultPanel({ visual: connectVisual(), actions: [doneButton], closeAfter: RESULT_CLOSE, close: () => pairOverlay.close() });
+  const doneButton = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
+  // What the person here can do now with the device that paired. The window stays until the person is done.
+  const adjustButton = actionButton({ tone: "primary", icon: "shield", label: bind(h("span"), "pairAdjust") });
+  const reverseButton = actionButton({ icon: "arrow-left-right", label: bind(h("span"), "pairReverse") });
+  const reverseNote = h("p", { class: "setting-note pair-reverse-note" });
+  const pairResult = resultPanel({ visual: connectVisual(), actions: [adjustButton, reverseButton, doneButton] });
   /** The outcome the result shows now, so a new render does not play it again. */
   let resultShown: string | undefined;
-  const doneStage = h("div", { class: "pair-step pair-result" }, pairResult.root);
+  const doneStage = h("div", { class: "pair-step pair-result" }, pairResult.root, reverseNote);
   pairBody.append(setupStage, openStage, doneStage);
 
   /** Puts the choices back at the safe default, for the next window. */
@@ -221,10 +252,10 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     if (ctx.overview?.thisDevice.pairing.open) {
       void desktop.closePairing().then(ctx.refresh, error => host.fail(error));
     }
-    pairResult.stop();
     resultShown = undefined;
     stage = "setup";
     outcomeName = undefined;
+    outcomePeer = undefined;
     openFailed = false;
     // A window that stays open keeps what the person chose for it.
     if (ctx.overview?.thisDevice.pairing.open !== true) resetGrant();
@@ -254,6 +285,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
         // The window ended: its time ran out, the code was entered, or the attempts ran out.
         const added = (ctx.overview?.thisDevice.controllers ?? []).filter(({ id }) => !baseline.has(id));
         outcomeName = added.length ? added[added.length - 1].name : undefined;
+        outcomePeer = added.length ? added[added.length - 1].id : undefined;
         stage = "done";
         if (added.length) void applySensitive(added[added.length - 1].id);
       }
@@ -276,6 +308,11 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
       setText(timeText, formatSession((state.expires ?? 0) - seconds()));
       setText(attemptsText, String(state.attemptsLeft));
     }
+    const paired = stage === "done" && outcomeName !== undefined;
+    setHidden(adjustButton, !paired);
+    setHidden(reverseButton, !paired);
+    fadeText(reverseNote, paired ? fill(t("pairReverseNote"), { name: outcomeName ?? "" }) : "");
+    setHidden(reverseNote, !paired);
     const outcome = stage !== "done" ? undefined : outcomeName === undefined ? t("pairEnded") : fill(t("pairPaired"), { name: outcomeName });
     if (outcome !== resultShown) {
       resultShown = outcome;
@@ -327,6 +364,18 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
 
   openButton.addEventListener("click", () => { void startPairing(); });
   doneButton.addEventListener("click", () => pairOverlay.close());
+  // Adjust opens the window of what that device may do here, the one the list opens, for the device that just paired.
+  adjustButton.addEventListener("click", () => {
+    const peer = outcomePeer;
+    pairOverlay.close(false);
+    if (peer) ctx.openPermissions(peer, undefined, addButton);
+  });
+  // The other direction is the ordinary way in: Connect a device here, which finds that device once it shows its code.
+  // Nothing is granted by this button, and that device decides at its own window.
+  reverseButton.addEventListener("click", () => {
+    pairOverlay.close(false);
+    openAdd(addButton);
+  });
 
   /** While a pairing window is open, the view asks the app once a second, so the countdown and the outcome stay true. */
   let ticker: number | undefined;

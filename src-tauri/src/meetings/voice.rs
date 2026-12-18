@@ -109,6 +109,8 @@ struct Control {
     discard: bool,
     close: bool,
     beat: Option<Instant>,
+    /// "Try the microphone": the window listens and shows the words, but never measures or keeps a voice and never holds the vault.
+    test: bool,
 }
 
 /// What a job of the model answers, with the session it borrowed.
@@ -160,11 +162,25 @@ impl Enrollment {
     /// words of `language` (the language of the text). The input is the person's choice, never the system's default. The
     /// caller has checked that no recording runs and that the vault is open.
     pub fn open(self: &Arc<Self>, device: String, language: Language, engine: TranscriptionEngine) -> Result<(), Code> {
+        self.start(device, language, engine, false)
+    }
+
+    /// The same window for "Try the microphone": nothing is measured or kept, and the vault is not held, so it also works
+    /// while the vault is locked (it reads and writes nothing of it).
+    pub fn open_test(self: &Arc<Self>, device: String, language: Language, engine: TranscriptionEngine) -> Result<(), Code> {
+        self.start(device, language, engine, true)
+    }
+
+    fn start(self: &Arc<Self>, device: String, language: Language, engine: TranscriptionEngine, test: bool) -> Result<(), Code> {
         let device = Some(device);
         let mut control = self.control.lock().unwrap();
         control.beat = Some(Instant::now());
         control.language = language;
         if control.running {
+            // A window that was a test cannot become a reading that keeps a voice (it holds no vault), nor the other way round.
+            if control.test != test {
+                return Err(FAILED);
+            }
             if control.device != device {
                 control.device = device;
                 control.device_changed = true;
@@ -172,14 +188,14 @@ impl Enrollment {
             return Ok(());
         }
         let guard = self.microphone.acquire()?;
-        *control = Control { running: true, device: device.clone(), language, beat: control.beat, ..Control::default() };
+        *control = Control { running: true, device: device.clone(), language, beat: control.beat, test, ..Control::default() };
         *self.progress.lock().unwrap() = Progress { device, ..Progress::new("asking") };
         drop(control);
         let this = self.clone();
         thread::Builder::new()
             .name("meeting-enroll".into())
             .spawn(move || {
-                let result = this.run(engine, language);
+                let result = this.run(engine, language, test);
                 drop(guard);
                 let mut progress = this.progress.lock().unwrap();
                 *progress = match result {
@@ -221,7 +237,7 @@ impl Enrollment {
         self.progress.lock().unwrap().state
     }
 
-    fn run(&self, engine: TranscriptionEngine, language: Language) -> Result<(), Code> {
+    fn run(&self, engine: TranscriptionEngine, language: Language, test: bool) -> Result<(), Code> {
         // The permission belongs to this program, which starts the capture helper: the system asks from here.
         if self.audio.microphone_access() == MicrophoneAccess::NotAsked {
             self.audio.request_microphone();
@@ -231,7 +247,7 @@ impl Enrollment {
         }
         // The vault stays open while the window is: a lock in between (the screen locks, or the idle time ends) would
         // leave the voiceprint nowhere to go.
-        let _hold = self.vault.recording();
+        let _hold = (!test).then(|| self.vault.recording());
         let session = self.audio.open()?;
         let most = SECONDS * SAMPLE_RATE as usize;
         let rate = SAMPLE_RATE as f32;
@@ -316,7 +332,8 @@ impl Enrollment {
                     fresh = 0;
                     self.set(|progress| *progress = progress.then("ready"));
                 }
-                finishing |= finish && self.state() == "ready";
+                // A test never measures: whatever asks to finish is ignored, so no voiceprint can reach the vault from it.
+                finishing |= finish && !test && self.state() == "ready";
                 // The measure waits for the model and for a quick reading that runs, then takes all the audio.
                 if finishing && job.is_none() {
                     if let Some(mut taken) = model.take() {

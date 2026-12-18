@@ -92,12 +92,14 @@ type Row = {
 };
 
 /** The mailbox window with one device. Every text and name that a device sent is set as text only. */
-export function mountMailbox({ translate, language, refreshIcons, onChange }: {
+export function mountMailbox({ translate, language, refreshIcons, onChange, openRoute }: {
   translate: (message: Message) => string;
   language: () => Language;
   refreshIcons: () => void;
   /** A conversation changed, so badges can read the summary again. */
   onChange: () => void;
+  /** Goes to a place of the app by its route. */
+  openRoute: (route: string) => void;
 }) {
   const overlay = document.getElementById("mailbox-window")!;
   const title = document.getElementById("mailbox-title")!;
@@ -427,6 +429,18 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     (open ? ask.no : clear).focus();
   }
 
+  // A note from a device that controls this one may be a request. This leads to what that device may do here, the one
+  // place where the person at this device changes it. The note itself grants nothing.
+  const manageWords = h("span");
+  const manage = actionButton({ icon: "shield", label: manageWords, class: "mailbox-manage" });
+  state.after(manage);
+  manage.addEventListener("click", () => {
+    if (!party || !("peer" in party)) return;
+    const peer = party.peer;
+    setOpen(false);
+    openRoute(`permissions:${peer}`);
+  });
+
   const dialog = mountWindow(overlay, close, { onClose: () => {
     window.clearTimeout(timer);
     window.clearInterval(liveTimer);
@@ -588,6 +602,8 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       online = deviceOnline;
       trigger = from;
       title.textContent = fill(translate("mailboxWith"), { name });
+      manageWords.textContent = translate("mailboxManage");
+      setHidden(manage, !("peer" in next));
       showOnline(deviceOnline);
       renderedLanguage = undefined;
       const current = ++revision;

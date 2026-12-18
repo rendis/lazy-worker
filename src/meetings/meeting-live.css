@@ -98,6 +98,20 @@
 }
 .turn-head:is(:hover, :focus-visible) .turn-pending[data-tip]::after { opacity: 1; visibility: visible; transition-delay: .3s, 0s; }
 
+/* Yes or no to a name that waits (the floating window and the transcript of a document): two small icon buttons beside the name. */
+.turn-head[data-answerable] .turn-answers { display: inline-flex; align-items: center; }
+.turn-answers button {
+  position: relative; display: inline-grid; place-items: center; width: 20px; height: 20px; margin-inline-start: 1px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--secondary); cursor: pointer; transition: background-color .15s ease, color .15s ease;
+}
+.turn-answers svg { width: 14px; height: 14px; stroke-width: 2.4; }
+.turn-yes:hover { background: var(--online-panel); color: var(--online); }
+.turn-no:hover { background: var(--warning-panel); color: var(--warning); }
+.turn-answers button:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 1px; }
+.turn-answers button[data-tip]::after { top: calc(100% + 6px); left: auto; right: 0; transform: translate(0, -2px); }
+.turn-answers button[data-tip]:hover::after { transform: none; }
+.turn-answers button:inert { pointer-events: none; }
+
 /* The progress of "Actualizar resumen": the stage in words and a bar that only moves when the work reaches a new stage. */
 .live-progress { display: grid; justify-items: start; gap: 6px; padding-block: 4px 2px; }
 .live-progress-words { font-size: var(--text-s, 12px); color: var(--secondary); }

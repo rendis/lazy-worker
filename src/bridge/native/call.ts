@@ -20,6 +20,8 @@ export function call<T>(command: string, args?: object): Promise<T> {
     (error: unknown) => {
       // In a window that controls a device, a failed link is a state of the window and not of the request.
       if (remoteId !== null && isLinkError(error)) reportLink(error);
+      // A first launch whose setup guide closed early keeps its Keychain reads waiting: the app explains it (`mountKeychainRequest`).
+      if (remoteId === null && error === "keychainWaiting") window.dispatchEvent(new Event("keychain-waiting"));
       throw error;
     },
   );

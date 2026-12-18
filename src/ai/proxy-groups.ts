@@ -36,14 +36,3 @@ export function wayOf(app: ProxyApp): "app" | "code" | "custom" {
   const client = builtInClient(app.id);
   return client ? client.app ? "app" : "code" : "custom";
 }
-
-/** What a collapsed card says of its connections: the one that every way shares, or how many there are when they differ. */
-export function connectionSummary(captions: readonly string[], several: (count: number) => string): string {
-  const distinct = new Set(captions);
-  return distinct.size <= 1 ? captions[0] ?? "" : several(distinct.size);
-}
-
-/** The dot beside that summary: amber when any way cannot open, green when a route is set, gray when all open as usual. */
-export function summaryState(states: readonly string[]): "warning" | "ok" | "none" {
-  return states.includes("warning") ? "warning" : states.includes("ok") ? "ok" : "none";
-}
