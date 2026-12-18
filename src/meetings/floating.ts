@@ -8,7 +8,7 @@ import {
 import { createBridge, nativeApp, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, setIconRenderer, setText } from "../ui/dom";
 import { mountSegments } from "../ui/segments";
-import { confirmInline, fillSegments, segmentsGroup } from "../ui/ui";
+import { confirmCard, fillSegments, segmentsGroup } from "../ui/ui";
 import { mountFloatMenu, textPixels, type MenuAction, type MenuState, type TextSize } from "./float-menu";
 import { floatWriting } from "./float-writing";
 import { createPeople } from "./speaker-chips";
@@ -131,26 +131,24 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       await poll();
     }
   }
-  // A slip on Stop would lose the rest of the meeting, so the bar asks first, in place: the question, a filled Stop and a
-  // cross. A press anywhere else cancels it, and so does a wait of a few seconds (the bar must not stay hidden). The
-  // sample meeting has nothing to lose and stops at once.
+  // A slip on Stop would lose the rest of the meeting, so Stop asks first, in a card at the button: the question, a filled
+  // Stop and a cross. A press anywhere else cancels it, and so does a wait of a few seconds (it must not stay over the
+  // panel). The sample meeting has nothing to lose and stops at once.
   const STOP_ASK_MS = 8000;
   let stopAsking: number | undefined;
   const askLong = h("span", { class: "float-ask-long" }, t("liveStopAsk"));
   const askShort = h("span", { class: "float-ask-short" }, t("liveStopAskShort"));
-  const askStop = confirmInline({
+  const askStop = confirmCard({
     question: h("span", { class: "float-ask" }, askLong, askShort), yes: t("liveStop"), yesIcon: "square", class: "float-confirm",
-    onYes: () => { asking(false); void stopNow().catch(() => { actionError = true; render(); }); },
-    onNo: () => asking(false),
+    onYes: () => { window.clearTimeout(stopAsking); void stopNow().catch(() => { actionError = true; render(); }); },
+    onNo: () => window.clearTimeout(stopAsking),
   });
-  /** Shows or takes away the question of Stop; the rest of the bar waits under it. */
+  /** Shows or takes away the question of Stop. */
   function asking(on: boolean): void {
     window.clearTimeout(stopAsking);
     stopAsking = on ? window.setTimeout(() => asking(false), STOP_ASK_MS) : undefined;
-    bar.toggleAttribute("data-asking", on);
-    for (const part of [rec, indicatorBox, actions]) part.inert = on;
-    askStop.root.inert = !on;
-    if (on) askStop.no.focus({ preventScroll: true });
+    if (on) askStop.open(stopButton);
+    else askStop.close();
   }
   const stopButton = control("square", demo ? "floatDemoStop" : "liveStopTip", async () => {
     if (demo) await stopNow();
@@ -160,8 +158,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const moreButton = control("ellipsis", "floatMenu", () => undefined);
   moreButton.classList.add("float-more");
   const actions = h("div", { class: "float-actions" }, pauseButton, stopButton, moreButton);
-  const bar = h("header", { class: "float-bar" }, rec, indicatorBox, actions, askStop.root);
-  askStop.root.inert = true;
+  const bar = h("header", { class: "float-bar" }, rec, indicatorBox, actions);
   // The cross of the question is the library's, which words it in English: this page says it in its language.
   askStop.no.setAttribute("aria-label", t("cancel"));
   askStop.no.parentElement?.setAttribute("data-tip", t("cancel"));
@@ -353,7 +350,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const saved = h("div", { class: "float-saved", role: "status", hidden: true }, savedText, viewButton);
 
   const grip = h("span", { class: "float-grip", "aria-hidden": "true" });
-  const frame = h("div", { class: "float", "data-size": "expanded", "data-look": "plain" }, bar, notes, body, strip, saved, grip);
+  const frame = h("div", { class: "float", "data-size": "expanded", "data-look": "plain", "data-confirm-bounds": "" }, bar, notes, body, strip, saved, grip);
   frame.setAttribute("aria-label", t(demo ? "floatDemoAbout" : "liveWindow"));
   frame.toggleAttribute("data-demo", demo);
   root.replaceChildren(frame);
@@ -510,7 +507,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     pauseButton.dataset.tipKey = paused ? "liveResume" : "livePause";
     pauseButton.dataset.paused = String(paused);
     for (const button of [pauseButton, stopButton]) button.disabled = ended || !recording;
-    if ((ended || !recording) && bar.hasAttribute("data-asking")) asking(false);
+    if ((ended || !recording) && askStop.isOpen()) asking(false);
     setHidden(saved, !ended);
     // The window closes a few seconds after the end: it fades during the last of them (`float-leave`).
     if (ended && frame.dataset.leaving === undefined) frame.dataset.leaving = "";

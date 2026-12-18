@@ -24,6 +24,8 @@ export type Reads = {
   remoteUserAllowed?: boolean | null;
   screen?: ScreenSharing;
   accessibility?: ActivityAccessibility;
+  /** Whether macOS already asked for system audio on this device (from its row, or the first recording that listened). */
+  systemAudioAsked?: boolean;
   /** The mode of the notifications that the person chose. */
   notificationMode?: NotificationMode;
   /** Whether this window is on macOS, or the preview that shows its states. */
@@ -48,6 +50,7 @@ export const groupOf: Record<PermissionId, PermissionGroup> = {
 const allowed = { kind: "allowed", words: "permissionAllowed" } as const;
 const missing = { kind: "missing", words: "permissionMissingState" } as const;
 const idle = { kind: "idle", words: "permissionNotYet" } as const;
+const asked = { kind: "idle", words: "permissionAsked" } as const;
 
 /** Says what a row shows now. Pure: it only reads `reads`, so a row never asks macOS by being drawn. */
 export function describe(id: PermissionId, reads: Reads): Shown {
@@ -61,8 +64,11 @@ export function describe(id: PermissionId, reads: Reads): Shown {
         : { visible: true, state: missing, action: mic === "notAsked" ? "allow" : "settings" };
     }
     case "systemAudio":
-      // macOS tells an app nothing about this permission, so the row only explains it and leads to the place.
-      return { visible: reads.shows && meetingsOn, action: "settings" };
+      // macOS reports nothing about this permission and asks when a capture first listens. Until then the row asks
+      // (after its explanation); once asked, it says so and leads to the place, never claiming allowed or missing.
+      return reads.systemAudioAsked
+        ? { visible: reads.shows && meetingsOn, state: asked, action: "settings" }
+        : { visible: reads.shows && meetingsOn, action: "allow" };
     case "screenRecording": {
       const on = reads.meetings?.screenRecording ?? reads.mirror?.screenRecording;
       if (!reads.shows || !(meetingsOn || reads.mirror?.supported)) return { visible: false };

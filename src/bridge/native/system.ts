@@ -126,7 +126,9 @@ export const systemBridge = {
     };
   },
   async onLauncherHotkeyFired(onFire: () => void): Promise<void> {
+    // The browser preview has no global shortcut: `window.dispatchEvent(new Event("launcher-hotkey-fired"))` stands in for a press.
     if (native) await listen("launcher-hotkey-fired", onFire);
+    else window.addEventListener("launcher-hotkey-fired", onFire);
   },
   async openLauncher(): Promise<void> {
     if (native) return call("openLauncher");

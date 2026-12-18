@@ -18,15 +18,20 @@ type Host = {
   shown(): boolean;
   /** Opens the list of who writes the summaries, the one place where that is chosen. */
   chooseSummaries(from: HTMLElement): void;
+  /** Explains the microphone and asks for it, or opens System Settings when macOS no longer asks. */
+  allowMicrophone(from: HTMLElement): void;
+  /** Opens the table of everything Meetings does and with what. */
+  openJobs(from: HTMLElement): void;
   refresh(): Promise<void>;
   fail(error: unknown): void;
 };
 
 /**
  * What is still missing before Meetings is whole, in one compact strip at the top of the library: the models that
- * download (with how far they are), whether a recording already works, and the one choice that waits for the person (who
- * writes the summaries) with one button to make it. It reads the same readiness as the status in the header
- * (`meeting-readiness.ts`) and folds away by itself once nothing is missing.
+ * download (with how far they are), whether a recording already works, the microphone when it is not allowed yet (named,
+ * with its Allow), and the one choice that waits for the person (who writes the summaries) with one button to make it.
+ * It reads the same readiness as the status in the header (`meeting-readiness.ts`), shows every time the library opens
+ * while anything is missing, and folds away by itself only once nothing is.
  */
 export function mountBanner(host: Host) {
   const t = host.translate;
@@ -43,12 +48,21 @@ export function mountBanner(host: Host) {
   const readyIcon = icon("circle-check");
   const readyText = h("span");
   const ready = h("span", { class: "meetings-prep-ready" }, readyIcon, readyText);
+  // The whole table of jobs (advanced downloads, the shared slides) stays one press away while the status of the header is folded.
+  const details = actionButton({ icon: "list-checks", label: bind(h("span"), "prepDetails") });
   const first = notice({
     icon: "audio-lines", role: "status",
     text: h("span", { class: "meetings-prep-main" }, title, barBox.root, figure),
-    action: h("span", { class: "meetings-prep-end" }, prepare, ready),
+    action: h("span", { class: "meetings-prep-end" }, prepare, ready, details),
   });
   first.classList.add("meetings-prep-row");
+
+  // The permission that a recording needs, named in words, with its one button.
+  const micText = h("span");
+  const micAllowWords = h("span");
+  const micAllow = actionButton({ icon: "lock-keyhole-open", label: micAllowWords });
+  const micRow = collapse(notice({ icon: "mic", role: "status", text: micText, action: micAllow }));
+  micRow.root.classList.add("meetings-prep-mic");
 
   // The one choice that waits for the person.
   const summariesText = h("span");
@@ -56,7 +70,7 @@ export function mountBanner(host: Host) {
   const second = collapse(notice({ icon: "sparkles", role: "status", text: summariesText, action: choose }));
   second.root.classList.add("meetings-prep-summaries");
 
-  const strip = h("div", { class: "meetings-prep", "data-ui-strip": "" }, first, second.root);
+  const strip = h("div", { class: "meetings-prep", "data-ui-strip": "" }, first, micRow.root, second.root);
   const outer = collapse(strip);
   outer.root.classList.add("meetings-prep-box");
 
@@ -65,6 +79,21 @@ export function mountBanner(host: Host) {
     void Promise.all(missing.map(need => desktop.downloadMeetingModel(need.kind))).then(() => host.refresh()).catch(host.fail);
   });
   choose.addEventListener("click", () => host.chooseSummaries(choose));
+  micAllow.addEventListener("click", () => host.allowMicrophone(micAllow));
+  details.addEventListener("click", () => host.openJobs(details));
+
+  /**
+   * Whether anything is missing and the strip shows for it. A vault that does not exist yet reads as locked, so only a
+   * vault that exists and is locked keeps the strip away (its unlock screen takes the place).
+   */
+  function wanted(): boolean {
+    const state = host.state();
+    if (!state || !host.shown() || (state.vault.exists && state.vault.locked)) return false;
+    const settings = host.settings();
+    const progress = progressOf(needs(settings, state.models));
+    const summaries = !summariesChosen(settings, state.models) || host.engineProblem() !== undefined;
+    return progress.open.length > 0 || summaries || state.microphone !== "allowed";
+  }
 
   function render(): void {
     const state = host.state();
@@ -74,9 +103,9 @@ export function mountBanner(host: Host) {
     const essentials = progressOf(all.filter(need => need.essential));
     const record = canRecord(all);
     const summaries = !!state && (!summariesChosen(settings, state.models) || host.engineProblem() !== undefined);
-    const visible = !!state && host.shown() && !state.vault.locked && (progress.open.length > 0 || summaries);
+    const visible = wanted();
     outer.set(visible);
-    if (!visible) return;
+    if (!visible || !state) return;
 
     const percent = `${Math.floor(100 * progress.share)}%`;
     const downloading = progress.open.length > 0;
@@ -88,14 +117,23 @@ export function mountBanner(host: Host) {
     bar.paused(progress.paused);
     setHidden(prepare, progress.started || !downloading);
     const microphone = state.microphone;
-    const key: Message = !record ? "prepRecordSoon" : microphone === "notAsked" || microphone === "denied" ? "prepRecordMic" : "prepRecordNow";
+    // The microphone, named, with the way to allow it: macOS asks once, then only System Settings can change it.
+    micRow.set(microphone !== "allowed");
+    setText(micText, t(microphone === "denied" ? "prepMicrophoneDenied" : "prepMicrophone"));
+    setText(micAllowWords, t(microphone === "denied" ? "permissionOpenSettings" : "permissionAllow"));
+    // Once the models are here, the microphone line says what still keeps a recording from starting, so this line stays quiet.
+    setHidden(ready, record && microphone !== "allowed");
+    const key: Message = record ? "prepRecordNow" : "prepRecordSoon";
     setText(readyText, t(key));
-    ready.dataset.state = record && key === "prepRecordNow" ? "ready" : "waiting";
+    ready.dataset.state = record ? "ready" : "waiting";
 
     second.set(summaries);
     const problem = host.engineProblem();
     setText(summariesText, t(problem ?? "prepSummaries"));
   }
 
-  return { root: outer.root, render, retranslate(): void { retranslate(); render(); } };
+  return {
+    root: outer.root, render, wanted, details,
+    retranslate(): void { retranslate(); render(); },
+  };
 }

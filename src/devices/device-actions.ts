@@ -1,7 +1,7 @@
 import { desktop, type ActionRun, type ActionSchedule, type SavedAction } from "../bridge/desktop";
 import type { Language, Message } from "../i18n/messages";
 import { fill, h, icon, labels, note, setText } from "../ui/dom";
-import { actionButton, confirmInline, copyButton, iconButton, segments, selectField, settingRow, switchControl, textField } from "../ui/ui";
+import { actionButton, confirmCard, copyButton, iconButton, segments, selectField, settingRow, switchControl, textField } from "../ui/ui";
 import { fadeText, only, setHidden } from "../ui/motion";
 import { isLinkError } from "../bridge/remote";
 import { mountWindow } from "../ui/windows";
@@ -233,14 +233,22 @@ export function mountActionWindows(host: Host) {
   const scheduleError = note(true);
 
   const removeButton = actionButton({ icon: "circle-minus", label: bind(h("span"), "scheduleRemove") });
-  const removeConfirm = confirmInline({
-    question: bind(h("span"), "scheduleRemoveConfirm"), yes: bind(h("span"), "scheduleRemoveAccept"), yesIcon: "circle-minus", class: "action-remove-ask", hidden: true,
+  const removeConfirm = confirmCard({
+    question: bind(h("span"), "scheduleRemoveConfirm"), yes: bind(h("span"), "scheduleRemoveAccept"), yesIcon: "circle-minus",
+    onYes: () => {
+      if (!scheduling) return;
+      removing = false;
+      finishSchedule(desktop.clearSchedule(scheduling.target.id, scheduling.action.id));
+    },
+    onNo: () => {
+      removing = false;
+      renderSchedule();
+    },
   });
-  const removeAsk = removeConfirm.root;
   const scheduleSave = actionButton({ type: "submit", tone: "primary", icon: "check", label: bind(h("span"), "save") });
   scheduleBody.append(
     repeatRow, dateRow, dayRow, timeRow, clockNote, flagRow, logNote, scheduleError.root,
-    h("div", { class: "action-footer" }, removeButton, removeAsk, h("span", { class: "action-spacer" }), scheduleSave));
+    h("div", { class: "action-footer" }, removeButton, h("span", { class: "action-spacer" }), scheduleSave));
 
   function weekday(day: number): string {
     // 7 January 2024 is a Sunday.
@@ -263,7 +271,8 @@ export function mountActionWindows(host: Host) {
     setText(clockNote, fill(t("scheduleClockNote"), { device: target.id === null ? t("scheduleClockHere") : target.name }));
     setText(scheduleTitle, fill(t("scheduleTitle"), { action: scheduling.action.name }));
     setText(scheduleSubtitle, target.id === null ? t("scheduleRunsHere") : fill(t("scheduleRunsOn"), { device: target.name }));
-    only([removeButton, removeAsk], removing ? [removeAsk] : scheduling.action.schedule ? [removeButton] : []);
+    setHidden(removeButton, !scheduling.action.schedule);
+    if (!removing) removeConfirm.close();
     const ready = repeat === "once" ? dateField.value !== "" && timeField.value !== "" : timeField.value !== "";
     scheduleSave.disabled = !ready || scheduleSaving;
   }
@@ -351,18 +360,8 @@ export function mountActionWindows(host: Host) {
   }
   removeButton.addEventListener("click", () => {
     removing = true;
+    removeConfirm.open(removeButton);
     renderSchedule();
-    removeConfirm.no.focus();
-  });
-  removeConfirm.no.addEventListener("click", () => {
-    removing = false;
-    renderSchedule();
-    removeButton.focus();
-  });
-  removeConfirm.yes.addEventListener("click", () => {
-    if (!scheduling) return;
-    removing = false;
-    finishSchedule(desktop.clearSchedule(scheduling.target.id, scheduling.action.id));
   });
 
   // ---- The result of a run: its state, what it printed, and Stop while it goes ----

@@ -542,3 +542,21 @@
   z-index: 2;
 }
 
+
+/* A key of a shortcut, as a keycap: the recorder of Settings and of the first run. */
+.shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-strong);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1;
+}

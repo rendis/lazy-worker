@@ -201,55 +201,66 @@ main > [data-module-view="meetings"][data-view-wide] {
 .menu-rule { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--hairline); }
 .menu-row { display: grid; }
 .menu-row > * { grid-area: 1 / 1; min-width: 0; }
-/* The one question before an action (`confirmInline`). It has no box: it reads as the row itself, a soft tint of its tone
-   with a 3px bar of that tone on its edge, the question in bold, an optional line under it, one filled button with the
-   action's verb and icon, and a small cross for Cancel. A press outside or Escape answers it too. Danger is red, a grant
-   that can be taken back is amber, a safe question (an export) is teal. */
-.confirm-inline {
+/* The one question before an action (`confirmCard`): a small card that floats at the button that asked, over everything,
+   so nothing of the page moves. The material of the menus, a mark of its tone, the question in bold, an optional line
+   under it, one filled button with the action's verb and icon, and a small cross for Cancel. Danger is red, a grant that
+   can be taken back is amber, a safe question (an export) is teal. It is placed by `confirmCard` (fixed, at its button). The
+   floating panel loads this file without the controls, so the card styles its two buttons whole. */
+.confirm-card {
   --tone: var(--warning);
-  display: flex;
-  flex-wrap: wrap;
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px 12px;
-  min-width: 0;
-  margin-inline-start: auto;
-  padding: 8px 10px 8px 14px;
-  border-radius: 0;
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
-  box-shadow: inset 3px 0 0 var(--tone);
-  animation: confirm-in var(--motion-fade-in) var(--selection-easing);
+  gap: 4px 10px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 16px));
+  padding: 9px 9px 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l, 10px);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop, 0 7px 20px var(--shadow));
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--text);
+  font-size: var(--text-s, 13px);
+  line-height: 1.35;
+  text-align: start;
+  white-space: normal;
+  transform-origin: top right;
 }
-.confirm-inline[data-tone="warning"] { --tone: #e0a23a; }
-:root[data-theme="light"] .confirm-inline[data-tone="warning"] { --tone: #a8640a; }
-.confirm-inline[data-tone="primary"] { --tone: var(--accent-em); }
-@keyframes confirm-in { from { opacity: 0; transform: translateY(-3px); } }
-.confirm-text { display: flex; flex: 1 1 16em; align-items: flex-start; gap: 8px; min-width: 0; }
-.confirm-text > .lucide { flex: none; width: 15px; height: 15px; margin-block-start: 2px; color: var(--tone); }
-.confirm-body { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
-.confirm-question { min-width: 0; margin: 0; color: var(--tone); font-size: var(--text-s); font-weight: 650; line-height: 1.35; white-space: normal; }
+.confirm-card[data-above] { transform-origin: bottom right; }
+.confirm-card[data-tone="warning"] { --tone: #e0a23a; }
+:root[data-theme="light"] .confirm-card[data-tone="warning"] { --tone: #a8640a; }
+.confirm-card[data-tone="primary"] { --tone: var(--accent-em); }
+.confirm-mark { display: grid; place-items: center; align-self: start; height: 1.35em; color: var(--tone); }
+.confirm-mark svg { width: 16px; height: 16px; }
+.confirm-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 38ch; }
+.confirm-question { font-weight: 650; overflow-wrap: break-word; }
 .confirm-detail:empty { display: none; }
-.confirm-detail { color: var(--text); font-size: var(--text-s); line-height: 1.35; opacity: .86; }
-.confirm-answers { display: flex; flex: none; align-items: center; gap: var(--space-s); margin-inline-start: auto; }
-.confirm-answers > .confirm-yes { height: 28px; padding-inline: 11px; font-size: 13px; }
-.confirm-inline:not([data-tone="primary"]) .confirm-yes { background: var(--tone); color: var(--accent-ink); }
-.confirm-inline:not([data-tone="primary"]) .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--tone) 86%, var(--text)); }
-.confirm-answers .confirm-no { width: 28px; height: 28px; }
-.menu-ask {
-  margin-inline-start: 0;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-3px);
-  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--selection-easing), visibility 0s linear var(--motion-fast);
+.confirm-detail { color: var(--secondary); }
+.confirm-answers { display: flex; align-items: center; gap: 4px; }
+.confirm-card .confirm-yes {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 11px;
+  border: 0; border-radius: var(--radius-m, 7px); background: var(--tone); color: var(--accent-ink);
+  font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: background-color .16s ease;
 }
-.menu-row:not([data-asking]) > .menu-ask { display: none; }
-/* In a menu the question runs to the edges of the panel, which clips its corners. */
-.more-menu-panel .menu-row[data-asking] { margin-inline: -6px; }
-.more-menu-panel .menu-row[data-asking]:last-child { margin-block-end: -6px; }
-.more-menu-panel .menu-row[data-asking] > .menu-ask { padding-inline-start: 17px; }
+.confirm-card[data-tone="primary"] .confirm-yes { background: var(--accent); }
+.confirm-card .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--tone) 86%, var(--text)); }
+.confirm-card[data-tone="primary"] .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--accent) 86%, var(--text)); }
+.confirm-card .confirm-yes svg { width: 14px; height: 14px; }
+.confirm-card .confirm-no {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--secondary); cursor: pointer; transition: background-color .16s ease, color .16s ease;
+}
+.confirm-card .confirm-no:hover { background: var(--glass, var(--hairline)); color: var(--text); }
+.confirm-card .confirm-no svg { width: 16px; height: 16px; }
+.confirm-card :is(.confirm-yes, .confirm-no):focus-visible { outline: 2px solid var(--choice); outline-offset: 1px; }
 /* A row that holds an open menu paints above the rows after it, so its menu is never covered by them. */
 :has(> .more-menu > .more-menu-panel[data-open]) { z-index: 6; }
-.menu-row[data-asking] > .menu-ask { opacity: 1; visibility: visible; transition-delay: 0s; animation: view-in var(--motion-fade-in) var(--selection-easing); }
-.menu-row[data-asking] > .menu-item { opacity: 0; }
 .menu-row[data-danger="true"] .menu-item { color: var(--pending-color); }
 .menu-row[data-danger="true"] .menu-item .lucide { color: inherit; }
 /* The "More" menu of a row (`moreMenu`): over everything, placed by its button, never cut by a scroll area. */
@@ -486,6 +497,10 @@ main > [data-module-view="meetings"][data-view-wide] {
   visibility: visible;
   transition-delay: .3s, 0s;
 }
+/* `src/ui/tips.ts` slides a tip back inside the window and the pane that clips it (`--tip-dx`, `--tip-dy`), and narrows one that is
+   wider than that room (`--tip-max`, with `data-tip-fit`). Every tip takes this, whichever rule draws it. */
+[data-tip]::after, .switch[data-quick-start-hint]::after { translate: var(--tip-dx, 0) var(--tip-dy, 0); }
+[data-tip][data-tip-fit]::after, .switch[data-quick-start-hint][data-tip-fit]::after { max-width: var(--tip-max) !important; }
 /* A tip never stays over what its control opened: it hides after a press (`src/tips.ts` sets `data-tip-off` until the pointer
    or the focus leaves) and while its control is expanded. This holds for every `data-tip`, whichever rule draws it. */
 [data-tip][data-tip-off]::after, [data-tip][aria-expanded="true"]::after, [data-tip]:has([aria-expanded="true"])::after {

@@ -117,12 +117,7 @@ impl MeetingAudio for Helper {
     /// Privacy & Security, at "Screen & System Audio Recording" (the permission of the process tap). macOS has no
     /// public list of these anchors; one it does not know still opens Privacy & Security.
     fn open_permission_settings(&self) -> Result<(), Code> {
-        let opened = crate::spawn::command("/usr/bin/open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")
-            .stdin(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        if opened { Ok(()) } else { Err("privacySettingsFailed") }
+        super::settings::adapter().open(crate::platform::Pane::SystemAudio)
     }
 }
 
@@ -184,6 +179,7 @@ fn encode(command: &Command) -> Vec<u8> {
         Command::Capture(Source::Microphone(Some(device))) => serde_json::json!({ "cmd": "capture", "scope": "microphone", "device": device }),
         Command::Capture(Source::Apps(apps)) => serde_json::json!({ "cmd": "capture", "scope": "apps", "bundles": apps }),
         Command::Stop => serde_json::json!({ "cmd": "stop" }),
+        Command::Ask => serde_json::json!({ "cmd": "ask" }),
     };
     frame(1, json.to_string().as_bytes())
 }

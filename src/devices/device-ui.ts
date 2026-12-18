@@ -7,7 +7,7 @@ import type { FilesConfig } from "./device-sensitive";
 import { type Message } from "../i18n/messages";
 import { fill, setAttribute, h, icon, type Child } from "../ui/dom";
 import { setHidden, fadeText, reducedMotion } from "../ui/motion";
-import { tip, iconButton as iconButtonOf, withReason, actionButton, textField, confirmInline, settingRow as settingRowOf } from "../ui/ui";
+import { tip, iconButton as iconButtonOf, withReason, actionButton, textField, confirmCard, settingRow as settingRowOf, type ConfirmCard } from "../ui/ui";
 import { age, type AgeUnit } from "../ui/time";
 import type { SavedAction, MailboxSummary } from "../bridge/desktop";
 import type { Target } from "./device-actions";
@@ -26,7 +26,7 @@ export type UiApi = {
   windows: { openForm: (action: SavedAction | undefined, trigger: HTMLElement) => void; openSchedule: (target: Target, action: SavedAction, trigger: HTMLElement) => void; openRun: (target: Target, action: { name: string; }, runId: string, trigger: HTMLElement | undefined) => void; closeAll(): void; retranslate(): void; };
   iconButton: (label: string, name: string, extra?: string) => Explained & { setLabel(text: string): void; };
   oneLine: (name: HTMLElement) => HTMLElement;
-  confirmAsk: (question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options?: { icon?: string; shown?: boolean; detail?: string | HTMLElement }) => { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement; };
+  confirmAsk: (question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options?: { icon?: string; detail?: string | HTMLElement }) => ConfirmCard;
   mailboxOf: (party: MailboxParty) => MailboxSummary | undefined;
   capabilityWindow: CapabilityWindow;
   fileGrants: { open: (next: { id?: string; name: string; }, from: HTMLElement, options: { minutes: number | null; initial?: FilesConfig; onDone: (config: FilesConfig) => void; onCancel?: () => void }) => void; closeAll(): void; retranslate(): void; };
@@ -281,9 +281,9 @@ export function mountDeviceUi(ctx: DevicesContext): UiApi {
     return h("span", { class: "device-tile", "data-kind": kind }, kindIcon(kind));
   }
 
-  /** The one question of a row that asks before it acts, hidden until the row shows it (`confirmInline`). */
-  function confirmAsk(question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options: { icon?: string; shown?: boolean; detail?: string | HTMLElement } = {}) {
-    return confirmInline({ question, detail: options.detail, yes: yesLabel, yesIcon: options.icon, onYes: yes, onNo: no, hidden: !options.shown });
+  /** The one question of a row that asks before it acts: a `confirmCard` that the row opens at its button. */
+  function confirmAsk(question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options: { icon?: string; detail?: string | HTMLElement } = {}) {
+    return confirmCard({ question, detail: options.detail, yes: yesLabel, yesIcon: options.icon, onYes: yes, onNo: no });
   }
 
   /** A line of a window: an icon, a label that follows the language, and the control at the end. */

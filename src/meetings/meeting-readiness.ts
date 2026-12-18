@@ -2,9 +2,8 @@ import type { MeetingsSettings, MeetingsState } from "../bridge/desktop";
 import { canRecord, needs, progressOf, type Need } from "../bridge/meeting-readiness";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import type { Message } from "../i18n/messages";
-import { fill, h, labels, setText } from "../ui/dom";
+import { fill, h, labels, setAttribute, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
-import { permissionMissing } from "../ui/ui";
 
 export { canRecord, needs, progressOf, type Need };
 
@@ -24,14 +23,15 @@ type Host = {
   summariesBy(): string | undefined;
   /** Opens the table of what Meetings does and with what, the one place where it is set. */
   open(from: HTMLElement): void;
-  /** Explains the microphone and asks for it, or opens System Settings when macOS no longer asks. */
-  allowMicrophone(from: HTMLElement): void;
+  /** Whether the strip at the top of the library says what is missing now: the status then folds away, so nothing shows twice. */
+  stripShown(): boolean;
 };
 
 /**
  * The status of Meetings in the header of the library, always there so the person knows how it stands: green once it
  * is ready, with who writes the summaries; amber while it prepares (its percent), waits for a download or for the
- * person; plain while it is ready and nobody writes the summaries yet. A press opens the table of jobs.
+ * person; plain while it is ready and nobody writes the summaries yet. A press opens the table of jobs. While the strip
+ * of the library (`meeting-banner.ts`) shows what is missing, the status folds away: that line says it in full.
  */
 export function mountStatus(host: Host) {
   const t = host.translate;
@@ -40,11 +40,7 @@ export function mountStatus(host: Host) {
   const words = h("span");
   const chip = h("button", { type: "button", class: "meetings-status-chip" }, dot, words);
   chip.addEventListener("click", () => host.open(chip));
-  // Without the microphone a recording cannot start, so the status says so with its fix beside it.
-  const missing = permissionMissing({ feature: "microphone" });
-  missing.allow.addEventListener("click", () => host.allowMicrophone(missing.allow));
-  const allowWords = missing.allow.querySelector<HTMLElement>("[data-text]")!;
-  const root = h("span", { class: "meetings-status" }, missing.root, chip);
+  const root = h("span", { class: "meetings-status" }, chip);
 
   /** What is missing, in words: the one model by its job, or how many when there are several. */
   const MISSING: Partial<Record<Message, Message>> = {
@@ -65,13 +61,9 @@ export function mountStatus(host: Host) {
     setText(words, now === "moving" ? fill(t("statusPreparing"), { percent }) : now === "paused" ? fill(t("statusPaused"), { percent })
       : now === "missing" ? missingWords(progress.open) : now === "attention" ? t("statusAttention") : now === "unset" ? t("statusNoSummaries")
       : host.summariesBy() ? fill(t("statusReadyWith"), { who: host.summariesBy()! }) : t("statusReadyLocal"));
-    setHidden(root, !host.state());
-    // Once macOS was refused it no longer asks, so the way is System Settings and the button says so.
-    const microphone = host.state()?.microphone;
-    const key: Message = microphone === "denied" ? "permissionOpenSettings" : "permissionAllow";
-    allowWords.dataset.text = key;
-    setText(allowWords, t(key));
-    setHidden(missing.root, !host.state() || microphone === undefined || microphone === "allowed");
+    // What is missing is said in full by the strip of the library, so the status shows only when that is not there.
+    setHidden(root, !host.state() || host.stripShown());
+    setAttribute(chip, "data-tip", fill(t("statusChipTip"), { status: words.textContent ?? "" }));
   }
 
   return { root, chip, render, retranslate(): void { retranslate(); render(); } };

@@ -48,6 +48,28 @@ pub fn speaks_spanish(language: Language) -> bool {
     }
 }
 
+/// The language of the app as last loaded or saved, for native words drawn outside a request (such as the guide beside
+/// System Settings): 0 follows the system, 1 English, 2 Spanish.
+static LANGUAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The language the app was set to when its preferences were last read or saved.
+pub fn language_now() -> Language {
+    match LANGUAGE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Language::En,
+        2 => Language::Es,
+        _ => Language::System,
+    }
+}
+
+fn remember_language(language: Language) {
+    let value = match language {
+        Language::System => 0,
+        Language::En => 1,
+        Language::Es => 2,
+    };
+    LANGUAGE.store(value, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Where the app tells the person about something new.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -356,6 +378,7 @@ pub fn load(path: &Path) -> Result<Preferences, Box<dyn std::error::Error>> {
         Ok(data) => {
             let mut preferences = read_tolerant(&data)?;
             preferences.migrate();
+            remember_language(preferences.language);
             Ok(preferences)
         }
         // Keep the historical serde defaults for an older preferences file. A new
@@ -447,6 +470,7 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
         return Err("invalidSchedule");
     }
 
+    remember_language(preferences.language);
     let mut saved = serde_json::to_value(preferences).map_err(|_| "saveFailed")?;
     let engine = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("transcriptionEngine")).ok_or("saveFailed")?;
     saved["meetingTranscriptionEngine"] = engine;

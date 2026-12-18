@@ -1,7 +1,7 @@
 import { desktop, type VoiceInput, type VoiceReading } from "../bridge/desktop";
-import { collapse, fill, h, labels, note, setText } from "../ui/dom";
+import { fill, h, labels, note, setText } from "../ui/dom";
 import { messages, type Message } from "../i18n/messages";
-import { actionButton, confirmInline, iconButton, notice as noticeWash, settingRow } from "../ui/ui";
+import { actionButton, confirmCard, iconButton, notice as noticeWash, settingRow } from "../ui/ui";
 import { startingInput } from "./voice-input";
 import { advance, ENOUGH, heardWords, reachedEnd, readEnough, textWords, type TextWord } from "./voice-reading";
 import { mountWindow } from "../ui/windows";
@@ -59,27 +59,15 @@ export function mountMyVoice(host: Host) {
     control: h("span", { class: "meetings-end" }, record, removeControl.root),
   });
 
-  // The question sits under the row, so the row keeps its place and its words.
+  // The question floats at Delete, so the row keeps its place and its words.
   const question = h("span");
   const detail = h("span");
   const yesWord = h("span");
-  const ask = confirmInline({
-    question, detail, yes: yesWord, class: "meetings-confirm",
-    onYes: () => {
-      confirm.set(false);
-      desktop.deleteMyMeetingVoice().then(() => load()).catch((error: unknown) => host.fail(error));
-    },
-    onNo: () => {
-      confirm.set(false);
-      remove.focus({ preventScroll: true });
-    },
+  const confirm = confirmCard({
+    question, detail, yes: yesWord,
+    onYes: () => { desktop.deleteMyMeetingVoice().then(() => load()).catch((error: unknown) => host.fail(error)); },
   });
-  const { no } = ask;
-  const confirm = collapse(ask.root);
-  remove.addEventListener("click", () => {
-    confirm.set(true);
-    no.focus({ preventScroll: true });
-  });
+  remove.addEventListener("click", () => confirm.open(remove));
 
   // The name that shared summaries (copies, exports) give the person where the summary says them. In the app they see "Tú".
   const ownerInput = h("input", {
@@ -94,7 +82,7 @@ export function mountMyVoice(host: Host) {
     ownerInput.value = name;
     host.owner.save(name === "" ? null : name);
   });
-  const root = h("div", { class: "meetings-my-voice" }, row, confirm.root, ownerRow);
+  const root = h("div", { class: "meetings-my-voice" }, row, ownerRow);
 
   const words = () => {
     setText(question, t("meetingsMyVoiceDeleteAsk"));
@@ -449,7 +437,7 @@ export function mountMyVoice(host: Host) {
     remove.disabled = !on || !enrolled;
     ownerInput.disabled = !on;
     if (document.activeElement !== ownerInput) ownerInput.value = host.owner.value() ?? "";
-    if (!enrolled) confirm.set(false);
+    if (!enrolled) confirm.close();
     words();
     if (isOpen()) show();
   }

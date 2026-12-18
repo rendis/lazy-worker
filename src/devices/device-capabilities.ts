@@ -3,7 +3,7 @@ import { levelOf, levels, levelWord, ownerOf, type LevelKind, type Owner, type O
 import type { Message } from "../i18n/messages";
 import { collapse, fill, h, setAttribute, setText } from "../ui/dom";
 import { fadeText, setHidden } from "../ui/motion";
-import { confirmInline, segments, settingRow, switchControl } from "../ui/ui";
+import { confirmCard, segments, settingRow, switchControl } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 
 // The levels of a device that controls this one, and the one window where the person here changes what it may do:
@@ -37,7 +37,7 @@ const moduleNames: Record<CapabilityModule, Message> = {
  * "Is this device yours?" as one `.segments` group of two answers with an icon beside each word, and a one-line hint.
  * The answer only picks which of two levels the person at this device offers first; each capability can still change.
  */
-export function ownerChoice(t: (key: Message) => string, pick: (owner: Owner) => void) {
+export function ownerChoice(t: (key: Message) => string, pick: (owner: Owner, from: HTMLButtonElement) => void) {
   const options: { value: Owner; icon: string; label: Message }[] = [
     { value: "mine", icon: "user-round", label: "ownerMine" },
     { value: "other", icon: "users", label: "ownerOther" },
@@ -50,7 +50,7 @@ export function ownerChoice(t: (key: Message) => string, pick: (owner: Owner) =>
   });
   const buttons = parts.map((item, index) => {
     const button = group.querySelectorAll("button")[index];
-    button.addEventListener("click", () => pick(item.value));
+    button.addEventListener("click", () => pick(item.value, button));
     return { ...item, button };
   });
   return {
@@ -149,16 +149,16 @@ export function mountCapabilityWindow(host: Host) {
   let waiting: AccessLevel | undefined;
   let builtFor = "";
 
-  const choice = levelChoice(t, kind => {
+  const choice = levelChoice(t, (kind, from) => {
     const next: AccessLevel = kind === "custom" ? { kind, capabilities: ordered() } : { kind };
     if (kind === level.kind && kind !== "custom") return;
-    propose(next);
+    propose(next, from);
   });
-  const owner = ownerChoice(t, who => {
+  const owner = ownerChoice(t, (who, from) => {
     if (!target?.owner) return;
     const next = who === "mine" ? target.owner.recommended : target.owner.other;
     if (ownerOf(level, target.owner) === who) return;
-    propose(next);
+    propose(next, from);
   });
   const ownerQuestionText = h("span");
   const ownerRow = h("div", { class: "permissions-owner" },
@@ -168,17 +168,15 @@ export function mountCapabilityWindow(host: Host) {
   const question = h("span");
   const questionDetail = h("span");
   const yesWords = h("span");
-  const confirm = confirmInline({
-    question, detail: questionDetail, yes: yesWords, yesIcon: "power", tone: "warning", hidden: true,
+  const confirm = confirmCard({
+    question, detail: questionDetail, yes: yesWords, yesIcon: "power", tone: "warning",
     onYes: () => {
       const next = waiting;
       waiting = undefined;
-      setHidden(confirm.root, true);
       if (next) commit(next);
     },
     onNo: () => {
       waiting = undefined;
-      setHidden(confirm.root, true);
       render();
     },
   });
@@ -186,7 +184,7 @@ export function mountCapabilityWindow(host: Host) {
   const none = h("p", { class: "setting-note capability-none", "data-warning": "" });
   const listBox = collapse(list, none);
   const extra = h("div", { class: "permissions-extra" });
-  body.append(levelBox, confirm.root, listBox.root, extra);
+  body.append(levelBox, listBox.root, extra);
 
   /** The chosen capabilities in the order of the registry, so the list reads the same everywhere. */
   function ordered(): CapabilityId[] {
@@ -210,7 +208,7 @@ export function mountCapabilityWindow(host: Host) {
           // Using an application needs its list, so the two switches move together where one needs the other.
           if (id === "useApplications" && input.checked) chosen.add("applications");
           if (id === "applications" && !input.checked) chosen.delete("useApplications");
-          propose({ kind: "custom", capabilities: ordered() });
+          propose({ kind: "custom", capabilities: ordered() }, toggle.root);
         });
         // A capability that this window has no words for, from a newer app there, shows its id.
         const label = h("span", { class: "setting-label" }, h("span", {}, text ? t(text.label) : id));
@@ -225,15 +223,14 @@ export function mountCapabilityWindow(host: Host) {
   }
 
   /** Applies a level, or asks first when it would end something that waits. */
-  function propose(next: AccessLevel): void {
+  function propose(next: AccessLevel, from: HTMLElement): void {
     const asked = ask?.(next);
     if (asked) {
       waiting = next;
       setText(question, asked.question);
       setText(questionDetail, asked.detail);
       setText(yesWords, t("mailboxTurnOff"));
-      setHidden(confirm.root, false);
-      confirm.no.focus({ preventScroll: true });
+      confirm.open(from);
       return;
     }
     commit(next);
@@ -300,7 +297,7 @@ export function mountCapabilityWindow(host: Host) {
       shell.toggleAttribute("data-list-only", next.level === undefined);
       levelBox.toggleAttribute("data-absent", next.level === undefined);
       extra.replaceChildren(...(options.sensitive ? [options.sensitive] : []));
-      setHidden(confirm.root, true);
+      confirm.close();
       build();
       builtFor = next.key;
       render();

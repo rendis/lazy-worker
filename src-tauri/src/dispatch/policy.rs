@@ -318,6 +318,7 @@ impl Request {
             | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
             | Self::AskMeetingMicrophone
+            | Self::AskMeetingSystemAudio
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
             | Self::WatchMyMeetingVoice
@@ -601,6 +602,7 @@ impl Request {
             | Self::DeleteMeetingVoice { .. }
             | Self::OpenMyMeetingVoice { .. }
             | Self::AskMeetingMicrophone
+            | Self::AskMeetingSystemAudio
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
             | Self::CancelMyMeetingVoice
@@ -907,6 +909,7 @@ impl Request {
             | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
             | Self::AskMeetingMicrophone
+            | Self::AskMeetingSystemAudio
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
             | Self::WatchMyMeetingVoice

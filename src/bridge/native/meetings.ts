@@ -88,6 +88,13 @@ export const meetingsBridge = {
     if (native) return call("askMeetingMicrophone");
     return preview.meetings.askMeetingMicrophone();
   },
+  /**
+   * Makes macOS ask for recording the audio of other programs now, and resolves once the person answered. macOS reports
+   * nothing about this permission, so nothing is answered. Only the person at this device may.
+   */
+  async askMeetingSystemAudio(): Promise<void> {
+    if (native) return call("askMeetingSystemAudio");
+  },
   /** Opens the privacy pane of System Settings for one permission. */
   async openMeetingPrivacySettings(permission: "microphone" | "screenRecording"): Promise<void> {
     if (native) return call("openMeetingPrivacySettings", { permission });

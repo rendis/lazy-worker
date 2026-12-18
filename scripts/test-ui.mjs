@@ -110,6 +110,47 @@ async function checkNoHorizontalOverflow(page, label) {
   );
 }
 
+/**
+ * A tip is drawn inside the control that carries it, so a scroll pane or the window edge can cut it. Fires the pointer-over
+ * that `src/ui/tips.ts` places a tip on, for every tip in view, then reads each tip's box from its `::after` and checks it
+ * stays inside the window and inside every pane that clips it.
+ */
+async function checkTips(page, label) {
+  const bad = await page.evaluate(() => {
+    const EDGE = 5;
+    const carriers = [...document.querySelectorAll("[data-tip], .switch[data-quick-start-hint]")];
+    for (const carrier of carriers) carrier.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    const out = [];
+    for (const carrier of carriers) {
+      const text = carrier.getAttribute("data-tip") || carrier.getAttribute("data-quick-start-hint");
+      const rect = carrier.getBoundingClientRect();
+      if (!text || !rect.width || !rect.height || carrier.closest("[inert], [hidden]")) continue;
+      const style = getComputedStyle(carrier, "::after");
+      if (style.position !== "absolute") continue;
+      let [width, height, left, top] = [style.width, style.height, style.left, style.top].map(parseFloat);
+      if ([width, height, left, top].some(Number.isNaN)) continue;
+      if (style.boxSizing !== "border-box") { width += parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 2; height += parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + 2; }
+      const move = style.transform === "none" ? new DOMMatrix() : new DOMMatrix(style.transform);
+      const [dx, dy] = style.translate && style.translate !== "none" ? style.translate.split(" ").map(parseFloat) : [0, 0];
+      const x = rect.left + carrier.clientLeft + left + move.m41 + (dx || 0);
+      const y = rect.top + carrier.clientTop + top + move.m42 + (dy || 0);
+      const room = { left: EDGE, top: EDGE, right: innerWidth - EDGE, bottom: innerHeight - EDGE };
+      for (let node = carrier.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+        const css = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        if (css.overflowX !== "visible") { room.left = Math.max(room.left, box.left + node.clientLeft + EDGE); room.right = Math.min(room.right, box.left + node.clientLeft + node.clientWidth - EDGE); }
+        if (css.overflowY !== "visible") { room.top = Math.max(room.top, box.top + node.clientTop + EDGE); room.bottom = Math.min(room.bottom, box.top + node.clientTop + node.clientHeight - EDGE); }
+      }
+      // A control scrolled out of its pane has no tip to see.
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      if (cx < room.left || cx > room.right || cy < room.top || cy > room.bottom) continue;
+      if (x < room.left || x + width > room.right || y < room.top || y + height > room.bottom) out.push(`"${text.slice(0, 40)}" at ${Math.round(x)},${Math.round(y)} ${Math.round(width)}x${Math.round(height)}`);
+    }
+    return out;
+  });
+  assert(bad.length === 0, `${label}: a tip is cut by the window or its pane: ${bad.join("; ")}`);
+}
+
 async function visitAllViews(page, lang) {
   // Click every visible top-level sidebar destination.
   const targets = [
@@ -136,6 +177,30 @@ async function visitAllViews(page, lang) {
     // Let fade/layout settle briefly.
     await page.waitForTimeout(220);
     await checkNoHorizontalOverflow(page, `${lang}/${target.name}`);
+    await checkTips(page, `${lang}/${target.name}`);
+    // Each tab of the view, and each pane of a device, shows its own tips.
+    const tabs = await page.locator(`[data-module-view="${target.view}"] [role="tab"]:visible`).count();
+    for (let index = 0; index < tabs; index++) {
+      await page.locator(`[data-module-view="${target.view}"] [role="tab"]:visible`).nth(index).click();
+      await page.waitForTimeout(260);
+      await checkTips(page, `${lang}/${target.name} tab ${index + 1}`);
+    }
+    if (tabs > 1) {
+      await page.locator(`[data-module-view="${target.view}"] [role="tab"]:visible`).first().click();
+      await page.waitForTimeout(260);
+    }
+    if (target.view === "devices") {
+      await page.locator(".device-master").getByText("MacBook Pro").first().click();
+      await page.waitForTimeout(320);
+      const panes = await page.locator(".device-tabs [role='tab']:visible").count();
+      for (let index = 0; index < panes; index++) {
+        await page.locator(".device-tabs [role='tab']:visible").nth(index).click();
+        await page.waitForTimeout(260);
+        await checkTips(page, `${lang}/Devices pane ${index + 1}`);
+      }
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(260);
+    }
     if (target.view === "proxy") {
       // Each app card shows how it connects without expanding anything.
       const rows = await page.locator(".proxy-app-card:visible").count();
@@ -214,7 +279,7 @@ async function run() {
 
     // 4. Special URL preview states.
     for (const check of [
-      { path: "/?onboarding", label: "onboarding", expectVisible: "#onboarding-window, .onboarding" },
+      { path: "/?onboarding&first-use&accessibility=required&notify-ask&screen-off", label: "onboarding", expectVisible: "#onboarding-window, .onboarding" },
       { path: "/?meetings=key-missing", label: "meetings key-missing", view: "meetings" },
       { path: "/?accessibility=required", label: "accessibility required", view: "settings" },
     ]) {
@@ -231,15 +296,63 @@ async function run() {
         await p.locator(check.expectVisible).first().waitFor({ state: "visible", timeout: 5000 });
       }
       if (check.label === "onboarding") {
-        // The first run is one screen: language, appearance and one button. No steps, no skip, no progress.
-        assert(await p.locator("#onboarding [data-step], #onboarding-skip, #onboarding-back, #onboarding-progress").count() === 0, "the first run must be a single screen");
+        // The first run is two steps: one screen of choices, then the permissions. No skip and no progress bar.
+        assert(await p.locator("#onboarding [data-step], #onboarding-skip, #onboarding-progress").count() === 0, "the first run has no skip and no progress bar");
+        assert(await p.locator("#onboarding-back").isHidden(), "the first step has no Back");
         assert(await p.locator('#onboarding [data-language], #onboarding [data-theme-choice]').count() >= 6, "the first run offers language and appearance");
-        assert(await p.locator("#onboarding-launcher-line").isVisible(), "the first run says which shortcut opens the Quick launcher");
+        // The Quick launcher shortcut is the field of Settings: its keys, the suggestions, and a status line that answers when it is pressed.
+        await p.locator("#onboarding-launcher").waitFor({ state: "visible", timeout: 5000 });
+        assert(await p.locator("#onboarding-launcher [data-launcher-shortcut] .shortcut-kbd").count() >= 2, "the block shows the shortcut as key caps");
+        assert(await p.locator("#onboarding-launcher .shortcut-preset").count() >= 2, "the block offers the suggested shortcuts, as Settings does");
+        assert((await p.locator("#onboarding-launcher [data-launcher-status]").innerText()).includes("to test it"), "the block asks to try the shortcut");
+        await p.evaluate(() => window.dispatchEvent(new Event("launcher-hotkey-fired")));
+        await p.waitForFunction(() => document.querySelector("#onboarding-launcher [data-launcher-status]")?.getAttribute("data-tone") === "ok", null, { timeout: 3000 });
+        assert((await p.locator("#onboarding-launcher [data-launcher-status]").innerText()).includes("works"), "pressing the shortcut makes the block say it works");
+        // Each step fits the window: nothing to scroll.
+        assert(await p.evaluate(() => { const s = document.querySelector(".onboarding-steps"); return s.scrollHeight <= s.clientHeight; }), "the first step fits without scrolling");
         // One row asks whether to tell about meetings: on by default, and it says it only asks.
         assert(await p.locator("input[data-onboarding-detect]").isChecked(), "Tell me when a meeting starts is on by default where it is supported");
         assert((await p.locator("#onboarding-detect-row").innerText()).includes("It only asks. It never records by itself."), "the detection row says it only asks");
+        // Step two: the permissions, each asked from its own button after its window; Continue is always there.
+        await p.locator("#onboarding-next").click();
+        // Step 2: how Keep awake works, with the usual setup chosen.
+        await p.locator("#onboarding-awake-step").waitFor({ state: "visible", timeout: 5000 });
+        assert(await p.locator("input[data-onboarding-awake-on]").isChecked(), "Turn on when Lazy Worker opens is on by default");
+        assert(await p.locator('[data-onboarding-awake="run"] input[value="untilStopped"]').isChecked(), "Keep awake starts with no limit");
+        assert(await p.locator('[data-onboarding-awake="power"] input[value="charger"]').isChecked(), "Keep awake stays awake on the charger");
+        assert(await p.locator("#onboarding-back").isVisible(), "the second step has Back");
+        assert(await p.evaluate(() => { const s = document.querySelector(".onboarding-steps"); return s.scrollHeight <= s.clientHeight; }), "the Keep awake step fits without scrolling");
+        await checkNoHorizontalOverflow(p, "onboarding keep awake");
+        await p.locator('[data-onboarding-awake="run"] input[value="timer"]').check({ force: true });
+        await p.locator("#onboarding-next").click();
+        await p.locator("#onboarding-permissions-step").waitFor({ state: "visible", timeout: 5000 });
+        await p.locator('#onboarding [data-permission-row="microphone"]').waitFor({ state: "visible", timeout: 5000 });
+        for (const id of ["microphone", "systemAudio", "screenRecording", "accessibility", "notifications"]) {
+          assert(await p.locator(`#onboarding [data-permission-row="${id}"]`).isVisible(), `the permissions step lists ${id}`);
+        }
+        assert(await p.locator("#onboarding-next").isEnabled(), "Continue is enabled before anything is allowed");
+        assert((await p.locator("#onboarding-permissions-later").innerText()).includes("Settings"), "the step says it can be done later in Settings");
+        assert(await p.locator("#permission-window[data-open]").count() === 0, "nothing is asked by itself");
+        // The row already says what it is for: Allow lets macOS ask at once, with no window in between.
+        await p.locator('#onboarding [data-permission-action="microphone:allow"]').click();
+        await p.waitForFunction(() => document.querySelector('#onboarding [data-permission-state="microphone"]')?.getAttribute("data-state") === "allowed", null, { timeout: 6000 });
+        await checkNoHorizontalOverflow(p, "onboarding permissions");
+        assert(await p.evaluate(() => { const s = document.querySelector(".onboarding-steps"); return s.scrollHeight <= s.clientHeight; }), "the permissions step fits without scrolling");
+        // Back returns to the first step, and Continue goes on again.
+        // A restart in the middle (macOS asks to reopen after Screen Recording) comes back to the same step and choices.
+        await p.reload({ waitUntil: "load" });
+        await p.locator("#onboarding-permissions-step").waitFor({ state: "visible", timeout: 8000 });
+        assert(await p.locator('[data-onboarding-awake="run"] input[value="timer"]').isChecked(), "a restart keeps the choices of the setup");
+        await p.locator("#onboarding-back").click();
+        await p.locator("#onboarding-awake-step").waitFor({ state: "visible", timeout: 5000 });
+        await p.locator("#onboarding-next").click();
+        await p.locator("#onboarding-permissions-step").waitFor({ state: "visible", timeout: 5000 });
         await p.locator("#onboarding-next").click();
         await p.locator("#onboarding").waitFor({ state: "hidden", timeout: 5000 });
+        assert(await p.locator("#caffeinate-run-mode-timer").isChecked(), "the choice of the Keep awake step reaches Awake");
+        // Turn on when Lazy Worker opens was left on: Keep awake is on now and marked for every launch.
+        await p.waitForSelector('[data-home-tool="caffeinate"] .power[aria-checked="true"]', { timeout: 8000 });
+        assert(await p.locator('[data-home-tool="caffeinate"] button.bolt-toggle').getAttribute("aria-pressed") === "true", "Keep awake is marked to turn on at open");
         await p.waitForTimeout(450);
         // No tour starts by itself: the guide opens only from its button.
         assert(await p.locator("#guide-window[data-open]").count() === 0, "no tour may open after the first run");
@@ -248,7 +361,7 @@ async function run() {
       await checkNoHorizontalOverflow(p, check.label);
       await ctx.close();
     }
-    console.log("  ok  preview URL states (onboarding on one screen, key-missing, accessibility)");
+    console.log("  ok  preview URL states (onboarding in three steps, key-missing, accessibility)");
 
     // 4a. The Quick launcher shortcut, now only in Settings: presets, recording, clearing and a stable toggle.
     {
@@ -287,26 +400,19 @@ async function run() {
       await waitForBoot(p);
       await p.locator('[data-view="settings"]').first().click();
       await p.locator("#settings-tab-permissions").click();
-      await p.locator('[data-permission-row="microphone"]').waitFor({ state: "visible", timeout: 5000 });
-      const state = id => p.locator(`[data-permission-state="${id}"]`).getAttribute("data-state");
-      await p.waitForFunction(() => document.querySelector('[data-permission-state="accessibility"]')?.getAttribute("data-state") === "missing", { timeout: 5000 });
+      await p.locator('#settings-panel-permissions [data-permission-row="microphone"]').waitFor({ state: "visible", timeout: 5000 });
+      const state = id => p.locator(`#settings-panel-permissions [data-permission-state="${id}"]`).getAttribute("data-state");
+      await p.waitForFunction(() => document.querySelector('#settings-panel-permissions [data-permission-state="accessibility"]')?.getAttribute("data-state") === "missing", { timeout: 5000 });
       assert((await state("microphone")) === "missing", "the microphone that was never asked shows as missing");
       assert((await state("accessibility")) === "missing", "Accessibility that is required shows as missing");
-      assert((await p.locator('[data-permission-state="systemAudio"]').isHidden()), "a permission macOS cannot report shows no state");
-      assert((await p.locator('[data-permission-state="localNetwork"]').isHidden()), "Local network shows no state");
+      assert((await p.locator('#settings-panel-permissions [data-permission-state="systemAudio"]').isHidden()), "a permission macOS cannot report shows no state");
+      assert((await p.locator('#settings-panel-permissions [data-permission-state="localNetwork"]').isHidden()), "Local network shows no state");
       assert(await p.locator("#hide-while-sharing").isDisabled(), "the hide while sharing switch waits for Accessibility");
       assert(await p.locator('#sharing-missing [data-permission-missing]').isVisible(), "the switch says why it is off");
-      // Allow explains first, and closing the window asks nothing.
-      await p.locator('[data-permission-action="microphone:allow"]').click();
-      await p.locator("#permission-window").waitFor({ state: "visible", timeout: 5000 });
-      assert((await p.locator("#permission-title").textContent())?.length, "the window names what is asked");
-      await p.locator("#permission-close").click();
-      await p.locator("#permission-window").waitFor({ state: "hidden", timeout: 5000 });
-      assert((await state("microphone")) === "missing", "closing the explanation asks nothing");
-      // Asking from the window turns the row to allowed.
-      await p.locator('[data-permission-action="microphone:allow"]').click();
-      await p.locator("#permission-window .action-footer button").last().click();
-      await p.waitForFunction(() => document.querySelector('[data-permission-state="microphone"]')?.getAttribute("data-state") === "allowed", { timeout: 5000 });
+      // The row says what it is for, so Allow asks macOS at once: no window repeats it, and the row turns to allowed.
+      await p.locator('#settings-panel-permissions [data-permission-action="microphone:allow"]').click();
+      assert(await p.locator("#permission-window[data-open]").count() === 0, "Allow in the list opens no explanation window");
+      await p.waitForFunction(() => document.querySelector('#settings-panel-permissions [data-permission-state="microphone"]')?.getAttribute("data-state") === "allowed", { timeout: 5000 });
       await checkNoHorizontalOverflow(p, "permissions tab");
       // The permission missing where it bites: Appear active in Home and Meetings own status.
       await p.locator('.sidebar [data-view="tools"]').click();
@@ -361,6 +467,113 @@ async function run() {
     }
     console.log("  ok  Devices: four tabs, header actions, offline page, Ask for access, owner question, open result");
 
+    // 4d. The question before an action (`confirmCard`): a card at the button that asked. Nothing of the page moves, the card
+    // is whole in the window (and in the window that holds its button), and Escape, the cross or a press outside answer it.
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1040, height: 640 } });
+      const p = await ctx.newPage();
+      attachErrorGuards(p);
+      await p.goto(`${base}/?remote=keys`);
+      await waitForBoot(p);
+      const card = p.locator(".confirm-card");
+      const inside = async (label, bounds) => {
+        const box = await card.boundingBox();
+        assert(box, `${label}: the question shows`);
+        const room = bounds ?? { x: 0, y: 0, width: 1040, height: 640 };
+        assert(box.x >= room.x - 0.5 && box.y >= room.y - 0.5 && box.x + box.width <= room.x + room.width + 0.5 && box.y + box.height <= room.y + room.height + 0.5,
+          `${label}: the question stays whole inside its room (${JSON.stringify(box)} in ${JSON.stringify(room)})`);
+      };
+      // Devices › this device › Access › Turn off remote access.
+      await p.locator('.sidebar [data-view="devices"]').click();
+      await p.locator(".device-self-row .device-toggle").click();
+      await p.locator('.device-pane[data-open] [data-tab="access"]').click();
+      const off = p.locator(".device-pane[data-open] button:visible", { hasText: "Turn off remote access" });
+      await off.waitFor({ state: "visible", timeout: 5000 });
+      await p.waitForTimeout(400);
+      const rows = p.locator(".device-pane[data-open] .device-access");
+      const before = await rows.evaluateAll(nodes => nodes.map(node => JSON.stringify(node.getBoundingClientRect())));
+      await off.click();
+      await card.waitFor({ state: "visible", timeout: 5000 });
+      await p.waitForTimeout(300);
+      await inside("Turn off remote access");
+      const after = await rows.evaluateAll(nodes => nodes.map(node => JSON.stringify(node.getBoundingClientRect())));
+      assert(before.join() === after.join(), "the question moves nothing of the page");
+      assert(await off.getAttribute("aria-expanded") === "true", "the button that asked says its question is open");
+      assert(await p.evaluate(() => document.activeElement?.classList.contains("confirm-no")), "the focus goes to the cross of the question");
+      assert(await card.getAttribute("role") === "alertdialog", "the question is an alert dialog");
+      await p.keyboard.press("Escape");
+      await card.waitFor({ state: "detached", timeout: 5000 });
+      assert(await p.locator(".device-pane[data-open]").count() === 1, "Escape answers the question and leaves the device page open");
+      assert(await off.evaluate(node => node === document.activeElement), "the focus goes back to the button that asked");
+      // A press outside answers it too, and a press on its button closes it without opening it again.
+      await off.click();
+      await card.waitFor({ state: "visible", timeout: 5000 });
+      await p.mouse.click(700, 120);
+      await card.waitFor({ state: "detached", timeout: 5000 });
+      await off.click();
+      await card.waitFor({ state: "visible", timeout: 5000 });
+      await off.click();
+      await card.waitFor({ state: "detached", timeout: 5000 });
+      // Inside a window: the bell's Clear all asks over the window, and Escape closes only the question.
+      await p.locator("#bell-button").click();
+      await p.locator("#bell-window").waitFor({ state: "visible", timeout: 5000 });
+      const clear = p.locator("#bell-window button:visible", { hasText: "Clear all" });
+      if (await clear.count() > 0) {
+        await clear.click();
+        await card.waitFor({ state: "visible", timeout: 5000 });
+        await p.waitForTimeout(300);
+        await inside("Clear all notifications", await p.locator("#bell-window .log-window").boundingBox());
+        await p.keyboard.press("Escape");
+        await card.waitFor({ state: "detached", timeout: 5000 });
+        assert(await p.locator("#bell-window[data-open]").count() === 1, "Escape answers the question and keeps the window");
+      }
+      await p.keyboard.press("Escape");
+      await p.locator("#bell-window").waitFor({ state: "hidden", timeout: 5000 });
+      // In a menu: Delete of a meeting asks beside its row, and answering keeps the menu as it was.
+      await p.locator('.sidebar [data-view="meetings"]').click();
+      const more = p.locator(".lib-row-more").first();
+      await more.waitFor({ state: "visible", timeout: 8000 });
+      await p.waitForTimeout(600);
+      await more.evaluate(node => node.scrollIntoView({ block: "center" }));
+      await p.waitForTimeout(300);
+      await more.click();
+      const menu = p.locator('.more-menu:has(.lib-row-more[aria-expanded="true"]) .more-menu-panel');
+      const del = menu.locator(".menu-item", { hasText: "Delete" });
+      await del.waitFor({ state: "visible", timeout: 5000 });
+      await p.waitForTimeout(300);
+      const menuBefore = await menu.boundingBox();
+      await del.click();
+      await card.waitFor({ state: "visible", timeout: 5000 });
+      await p.waitForTimeout(300);
+      await inside("Delete a meeting");
+      assert(JSON.stringify(await menu.boundingBox()) === JSON.stringify(menuBefore), "the question leaves the menu as it was");
+      await card.locator(".confirm-no").click();
+      await card.waitFor({ state: "detached", timeout: 5000 });
+      assert(await more.getAttribute("aria-expanded") === "true", "the cross answers the question and keeps the menu");
+      await ctx.close();
+
+      // The floating panel: Stop asks in a card that stays whole in the pill, the smallest size.
+      const fctx = await browser.newContext({ viewport: { width: 700, height: 460 } });
+      const fp = await fctx.newPage();
+      attachErrorGuards(fp);
+      await fp.goto(`${base}/floating.html?preview&stage&size=minimal&lang=en`);
+      const stop = fp.locator(".float-stop");
+      await stop.waitFor({ state: "visible", timeout: 15000 });
+      await fp.waitForTimeout(600);
+      await stop.click();
+      const fcard = fp.locator(".confirm-card");
+      await fcard.waitFor({ state: "visible", timeout: 5000 });
+      await fp.waitForTimeout(300);
+      const pill = await fp.locator(".float").boundingBox();
+      const fbox = await fcard.boundingBox();
+      assert(fbox.x >= pill.x - 0.5 && fbox.y >= pill.y - 0.5 && fbox.x + fbox.width <= pill.x + pill.width + 0.5 && fbox.y + fbox.height <= pill.y + pill.height + 0.5,
+        `Stop asks inside the pill (${JSON.stringify(fbox)} in ${JSON.stringify(pill)})`);
+      await fp.keyboard.press("Escape");
+      await fcard.waitFor({ state: "detached", timeout: 5000 });
+      await fctx.close();
+    }
+    console.log("  ok  questions float at their button: nothing moves, whole in their window, Escape/cross/outside answer");
+
     // 4b. Meetings: the preparation strip, a compact document header with Details, tasks on top, an inline voice answer.
     {
       const open = async (query, setup) => {
@@ -395,6 +608,42 @@ async function run() {
         await p.waitForFunction(() => document.querySelector(".lib-banner")?.getBoundingClientRect().height === 0, null, { timeout: 3000 }).catch(() => {});
         assert(await p.locator(".meetings-prep-box").getAttribute("inert") !== null, "nothing is missing, so the preparation strip is folded away");
         assert((await p.locator(".lib-banner").boundingBox())?.height === 0, "the folded strip takes no room");
+        // With nothing missing the status of the header is the one that shows, and it says what it is in a tip.
+        await p.locator(".meetings-status-chip").waitFor({ state: "visible", timeout: 3000 });
+        assert(((await p.locator(".meetings-status-chip").getAttribute("data-tip")) ?? "").includes("Ready"), "the status of the header carries a tip with its words");
+      });
+      // Anything missing keeps the strip: it shows again every time Meetings opens, one Record button stands in the view, and the header status folds away.
+      await open("", async p => {
+        const record = '[data-module-view="meetings"] :is([data-meetings-record], .lib-record):visible';
+        await p.locator(".meetings-prep").waitFor({ state: "visible", timeout: 5000 });
+        assert(await p.locator(record).count() === 1, "Meetings has one Record button, not two");
+        assert(await p.locator(".meetings-status-chip").isHidden(), "the status of the header folds away while the strip says what is missing");
+        for (let visit = 0; visit < 2; visit++) {
+          await p.locator('.sidebar [data-view="tools"]').click();
+          await p.waitForTimeout(500);
+          await p.locator('.sidebar [data-view="meetings"]').click();
+          await p.locator(".meetings-prep").waitFor({ state: "visible", timeout: 5000 });
+          assert(await p.locator(".meetings-prep-box").getAttribute("inert") === null, "the strip shows again when Meetings opens while anything is missing");
+        }
+      });
+      // The microphone is named in the strip with its Allow, which explains first and then asks.
+      await open("?first-use", async p => {
+        await p.waitForTimeout(800);
+        if (await p.locator("#meetings-jobs-window[data-open]").count()) { await p.keyboard.press("Escape"); await p.waitForTimeout(400); }
+        const mic = p.locator(".meetings-prep-mic");
+        await mic.waitFor({ state: "visible", timeout: 5000 });
+        assert((await mic.innerText()).includes("Microphone: not allowed yet"), "the strip names the missing permission in words");
+        await mic.locator("button").click();
+        await p.locator("#permission-window .action-footer button").waitFor({ state: "visible", timeout: 5000 });
+        await p.locator("#permission-window .action-footer button").click();
+        await p.waitForFunction(() => document.querySelector(".meetings-prep-mic")?.hasAttribute("inert"), null, { timeout: 6000 });
+        assert(await p.locator(".meetings-prep-box").getAttribute("inert") === null, "the strip stays while the downloads and the summaries are still missing");
+      });
+      // A vault that exists and is locked shows its unlock screen: the header Record stands in, and the strip does not.
+      await open("?meetings=locked", async p => {
+        await p.waitForTimeout(800);
+        assert(await p.locator('[data-module-view="meetings"] :is([data-meetings-record], .lib-record):visible').count() === 1, "a locked vault keeps one Record button");
+        assert(await p.locator(".meetings-prep:visible").count() === 0, "the strip waits behind the unlock screen");
       });
       await open("", async p => {
         await p.locator('[data-meeting-row="0000000000000001"]').click();

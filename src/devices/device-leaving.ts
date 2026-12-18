@@ -1,6 +1,5 @@
 import { type RemoteDevice, desktop, type DevicesOverview } from "../bridge/desktop";
 import { h } from "../ui/dom";
-import { only } from "../ui/motion";
 import { infoTip } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
 import { type Item, type Row } from "./device-context";
@@ -43,29 +42,27 @@ export function mountDeviceLeaving(ctx: DevicesContext): LeavingApi {
     const info = infoTip({ text: t("leavingTip") });
     const undo = iconButton(t("leavingUndo"), "rotate-ccw", "outlined");
     const drop = iconButton(t("leavingDrop"), "user-minus");
+    const asks = `drop:${entry.id}`;
     const dropAsk = confirmAsk(t("leavingDropConfirm"), t("leavingDrop"), () => void dropLeaving(entry), () => {
+      if (ctx.confirming !== asks) return;
       ctx.confirming = undefined;
       ctx.render();
-      drop.button.focus();
     }, { icon: "user-minus", detail: t("leavingDropDetail") });
-    const confirm = dropAsk.root;
     undo.button.addEventListener("click", () => void undoLeaving(entry));
     drop.button.addEventListener("click", () => {
-      ctx.confirming = `drop:${entry.id}`;
+      ctx.confirming = asks;
+      dropAsk.open(drop.button);
       ctx.render();
-      dropAsk.no.focus();
     });
     const head = h("div", { class: "device-head" },
       kindTile(item.kind),
       h("span", { class: "device-name" }, oneLine(h("strong", {}, item.name)), h("span", { class: "device-sub" }, state, info)),
-      h("span", { class: "device-card-end" }, undo.root, drop.root), confirm);
+      h("span", { class: "device-card-end" }, undo.root, drop.root));
     const root = h("div", { class: "device", "data-leaving": "" }, head);
     return {
       root,
       update() {
-        const asking = ctx.confirming === `drop:${entry.id}`;
-        const normal = [state, info, undo.root, drop.root];
-        only([...normal, confirm], asking ? [confirm] : normal);
+        if (ctx.confirming !== asks) dropAsk.close();
       },
     };
   }

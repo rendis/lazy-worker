@@ -1,7 +1,7 @@
 import "./meeting-voices.css";
 import { desktop, type MeetingVoice } from "../bridge/desktop";
-import { collapse, h, icon, setText } from "../ui/dom";
-import { confirmInline, emptyState, iconButton } from "../ui/ui";
+import { h, icon, setText } from "../ui/dom";
+import { confirmCard, emptyState, iconButton } from "../ui/ui";
 import type { Message } from "../i18n/messages";
 import { mountWindow } from "../ui/windows";
 
@@ -9,7 +9,7 @@ import { mountWindow } from "../ui/windows";
  * "Voces conocidas → Administrar" (storytelling section 9): the voices that this device knows from the names the person
  * gave in earlier meetings. A later meeting gives a voice that sounds like one of them its name. The person renames a voice
  * or deletes it. Nothing of how a voice sounds reaches the page: only its name, as text. They stay on this device.
- * Delete asks in place and cannot be undone.
+ * Delete asks first at its button and cannot be undone.
  */
 type Host = {
   translate(key: Message): string;
@@ -35,19 +35,13 @@ export function mountKnownVoices(host: Host) {
     const rename = renameControl.button;
     const remove = removeControl.button;
     const actions = h("span", { class: "known-voice-actions" }, renameControl.root, removeControl.root);
-    // The question sits under the line, so the line keeps its place and its words.
-    const confirm = collapse(confirmInline({
-      question: t("knownDeleteAsk"), detail: t("knownDeleteDetail"), yes: t("knownDelete"), class: "known-voice-confirm",
+    // The question floats at Delete, so the line keeps its place and its words.
+    const confirm = confirmCard({
+      question: t("knownDeleteAsk"), detail: t("knownDeleteDetail"), yes: t("knownDelete"),
       onYes: () => { desktop.deleteMeetingVoice(voice.id).then(() => load()).then(() => host.changed()).catch(failed); },
-      onNo: () => asking(false),
-    }).root);
+    });
     const line = h("div", { class: "known-voice" }, icon("user-round"), name, actions);
-    const asking = (on: boolean) => {
-      confirm.set(on);
-      actions.inert = on;
-      (on ? confirm.root.querySelector<HTMLElement>("[data-confirm-no]")! : remove).focus({ preventScroll: true });
-    };
-    remove.addEventListener("click", () => asking(true));
+    remove.addEventListener("click", () => confirm.open(remove));
     rename.addEventListener("click", () => {
       const input = h("input", { class: "known-voice-input", type: "text", maxlength: "60", value: voice.name, "aria-label": t("knownRename"), spellcheck: "false" });
       const save = () => {
@@ -73,7 +67,7 @@ export function mountKnownVoices(host: Host) {
       input.focus();
       input.select();
     });
-    return h("div", { class: "known-voice-item" }, line, confirm.root);
+    return h("div", { class: "known-voice-item" }, line);
   }
 
   function draw(): void {

@@ -712,6 +712,17 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             audio.request_microphone();
             json(microphone(audio.microphone_access()))
         }
+        AskMeetingSystemAudio => {
+            let recorder = recorder_of(controller)?;
+            // A recording that listens already made the system ask, and a second capture beside it would only compete.
+            if recorder.recording().is_some() {
+                return Ok(Value::Null);
+            }
+            let audio = controller.lock().map_err(|_| "workerUnavailable")?.meetings.audio.clone();
+            // The system's question waits for the person, so no lock of the app is held while it shows.
+            ask_system_audio(audio.as_ref())?;
+            Ok(Value::Null)
+        }
         OpenMyMeetingVoice { device, language, test } => {
             let device = voice_device(device)?;
             // The language of the text the person reads, so the quick readings write its words.
@@ -808,6 +819,25 @@ fn naming_of(controller: &Controller) -> Result<Arc<naming::Naming>, &'static st
 }
 
 /// The recorder of a device that supports meetings.
+/// How long a person has to answer the system's question about recording the audio of other programs.
+const SYSTEM_AUDIO_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Makes the system ask for recording the audio of other programs, from a session of its own that hears nothing (the
+/// helper makes a tap and takes it down at once). macOS asks when a tap is first made, and no API reads or asks for this
+/// permission, so this is the documented moment, brought forward to a button. Audio that passes meanwhile is dropped here.
+fn ask_system_audio(audio: &dyn platform::MeetingAudio) -> Result<(), &'static str> {
+    let session = audio.open()?;
+    session.send(platform::Command::Ask)?;
+    let until = Instant::now() + SYSTEM_AUDIO_WAIT;
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match session.receive(left) {
+            Some(platform::Message::Event(platform::Event::Started) | platform::Message::Ended) | None => break,
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
 fn recorder_of(controller: &Controller) -> Result<Arc<Recorder>, &'static str> {
     let tools = controller.lock().map_err(|_| "workerUnavailable")?;
     if !tools.meetings.state().supported {

@@ -7,7 +7,7 @@ import { anyIcon, card, enter, glide, leave, places } from "../ui/cards";
 import { disclosure, h, icon, setCollapse } from "../ui/dom";
 import { flowText, inTiming, only, reducedMotion, setHidden } from "../ui/motion";
 import { sessionTimer, setSessionTimer } from "../ui/session-timer";
-import { actionButton, confirmInline, fillSegments, iconButton, infoTip, powerButton, segments, segmentsGroup, settingRow, setTip, statusLabel, switchControl, textField, textLink, tip, pills } from "../ui/ui";
+import { actionButton, confirmCard, fillSegments, iconButton, infoTip, powerButton, segments, segmentsGroup, settingRow, setTip, statusLabel, switchControl, textField, textLink, tip, pills } from "../ui/ui";
 import { moreMenu } from "../ui/menus";
 import { mountWindow } from "../ui/windows";
 import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
@@ -282,18 +282,19 @@ export function mountProviders(host: ProvidersHost) {
   const deleteTip = deleteControl.root;
   // Under the question, only when Meetings uses the provider (`confirm-detail` hides itself while it is empty).
   const deleteMeetings = h("span");
-  const deleteAsk = confirmInline({
-    question: word("span", "providerDeleteConfirm", { class: "provider-warning" }), yes: word("span", "providerDelete"), detail: deleteMeetings,
-    class: "provider-key-links",
-    onYes: () => void removeServer(),
+  const deleteAsk = confirmCard({
+    question: word("span", "providerDeleteConfirm"), yes: word("span", "providerDelete"), detail: deleteMeetings,
+    onYes: () => {
+      if (draft) draft.deleting = false;
+      void removeServer();
+    },
     onNo: () => { if (draft) { draft.deleting = false; render(); } },
   });
-  const deleteConfirm = deleteAsk.root;
   // A new server saves and starts in one step. A saved one keeps its state, because the person may have it off on purpose.
   const saveWord = word("span", "save");
   const startWord = word("span", "providerSaveAndStart");
   const save = actionButton({ tone: "primary", icon: "check", class: "provider-save", label: [saveWord, startWord] });
-  const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteTip, deleteConfirm, saveError, save);
+  const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteTip, saveError, save);
   const form = h("div", { class: "provider-form" }, iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gatedWrap, footer);
   // After a new server saves, the form gives way to one question: open an app with it now.
   const readyActions = h("div", { class: "provider-ready-apps" });
@@ -508,12 +509,13 @@ export function mountProviders(host: ProvidersHost) {
     renderPairs(envList, "extraEnv");
     advanced.set(draft.advanced);
 
-    setHidden(deleteTip, !draft.saved || draft.deleting);
+    setHidden(deleteTip, !draft.saved);
     deleteTip.dataset.tip = t("providerDelete");
     deleteButton.setAttribute("aria-label", t("providerDelete"));
     deleteButton.disabled = Boolean(locked) || draft.busy;
     deleteMeetings.textContent = draft.usedByMeetings ? t("providerDeleteMeetings") : "";
-    setHidden(deleteConfirm, !draft.saved || !draft.deleting);
+    if (draft.saved && draft.deleting) deleteAsk.open(deleteButton);
+    else deleteAsk.close();
     saveError.textContent = draft.error && !portProblem() ? t(draft.error) : "";
     only([saveWord, startWord], draft.saved ? [saveWord] : [startWord]);
     save.disabled = !open || draft.busy || Boolean(locked) || Boolean(problem) || !current.name;

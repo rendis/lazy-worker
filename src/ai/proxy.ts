@@ -41,6 +41,8 @@ export function mountPassThroughCard(): void {
     name: messages.en.proxyPassThrough,
     afterName: infoTip({ textKey: "proxyPassThroughBuiltIn", glyph: "lock-keyhole", class: "proxy-built-in" }),
     middle: [
+      // What it is for, in plain words, before its switch: a person who never heard of it can tell what it lends.
+      h("p", { class: "setting-note proxy-card-what", "data-text": "proxyPassThroughWhat" }, messages.en.proxyPassThroughWhat),
       controls.root,
       h("span", { class: "proxy-card-line" }, h("span", { class: "provider-card-note", id: "proxy-passthrough-shared" })),
       metric("linkStreams", "users"),
@@ -109,7 +111,7 @@ export function mountProxy(host: Host) {
     summaries: true,
     tabs: [
       { id: "client", title: "roleClient", panel: clientPanel },
-      { id: "server", title: "tabShare", panel: serverPanel },
+      { id: "server", title: "aiTabShare", panel: serverPanel },
       ...(desktop.remote ? [] : [{ id: "providers", title: "aiProvidersTab" as const, panel: providerPanel }]),
     ],
     onSelect: tab => {

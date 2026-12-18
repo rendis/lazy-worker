@@ -15,6 +15,8 @@ pub enum Pane {
     ScreenRecording,
     /// Where the person allows this program to find the devices of the local network.
     LocalNetwork,
+    /// Where the person allows this program to record the audio of other programs (the process tap of Meetings).
+    SystemAudio,
 }
 
 pub trait SystemSettings: Send + Sync {

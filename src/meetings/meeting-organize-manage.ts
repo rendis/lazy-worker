@@ -1,7 +1,7 @@
 import { desktop, type MeetingKind, type MeetingOrganization, type MeetingOrganizeOp, type MeetingTag } from "../bridge/desktop";
 import type { Language, Message } from "../i18n/messages";
-import { collapse, fill, h, icon } from "../ui/dom";
-import { actionButton, confirmInline, countBadge, iconButton, notice, selectField, tip } from "../ui/ui";
+import { fill, h, icon } from "../ui/dom";
+import { actionButton, confirmCard, countBadge, iconButton, notice, selectField, tip } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { kindName } from "./meeting-organize";
 
@@ -64,11 +64,11 @@ export function mountOrganizeManage(host: Host) {
   }
 
   /**
-   * A line of the list: a glyph, the name, what it counts, and its actions. The question of an action opens under the line, so
+   * A line of the list: a glyph, the name, what it counts, and its actions. The question of an action floats at its button, so
    * the line keeps its place and its words.
    */
-  function line(options: { glyph: string; name: HTMLElement; extra?: HTMLElement[]; actions: HTMLElement[]; ask?: HTMLElement; lead?: HTMLElement }): HTMLElement {
-    return h("div", { class: "org-line" }, h("div", { class: "org-row" }, options.lead ?? icon(options.glyph), options.name, ...(options.extra ?? []), h("span", { class: "org-actions" }, ...options.actions)), options.ask);
+  function line(options: { glyph: string; name: HTMLElement; extra?: HTMLElement[]; actions: HTMLElement[]; lead?: HTMLElement }): HTMLElement {
+    return h("div", { class: "org-line" }, h("div", { class: "org-row" }, options.lead ?? icon(options.glyph), options.name, ...(options.extra ?? []), h("span", { class: "org-actions" }, ...options.actions)));
   }
 
   function kindLine(kind: MeetingKind): HTMLElement {
@@ -76,19 +76,15 @@ export function mountOrganizeManage(host: Host) {
     const name = h("span", { class: "org-name", title: kindName(kind, language) }, kindName(kind, language));
     const rename = iconButton({ icon: "pencil", label: t("orgKindRename") });
     const remove = iconButton({ icon: "trash-2", label: t("orgKindRemove") });
-    const ask = confirmInline({ question: t("orgKindRemoveAsk"), detail: t("orgKindRemoveDetail"), yes: t("orgKindRemove"), class: "org-ask", onYes: () => void run({ op: "removeKind", key: kind.key }), onNo: () => asking.set(false) });
-    const asking = collapse(ask.root);
-    const row = line({ glyph: "shapes", name, actions: [rename.root, remove.root], ask: asking.root });
+    const ask = confirmCard({ question: t("orgKindRemoveAsk"), detail: t("orgKindRemoveDetail"), yes: t("orgKindRemove"), onYes: () => void run({ op: "removeKind", key: kind.key }) });
+    const row = line({ glyph: "shapes", name, actions: [rename.root, remove.root] });
     rename.button.addEventListener("click", () => {
       const input = renamer(kindName(kind, language), next => void run({ op: "renameKind", key: kind.key, name: next, language }), t("orgKindRename"));
       name.replaceWith(input);
       input.focus();
       input.select();
     });
-    remove.button.addEventListener("click", () => {
-      asking.set(true);
-      ask.no.focus({ preventScroll: true });
-    });
+    remove.button.addEventListener("click", () => ask.open(remove.button));
     return row;
   }
 
@@ -108,29 +104,21 @@ export function mountOrganizeManage(host: Host) {
     const lead = tag.origin === "system" ? tip({ text: t("orgTagMadeByApp"), class: "org-origin" }, icon("sparkles")) : icon("tag");
     const pick = selectField({ class: "org-select", attributes: { "aria-label": fill(t("orgTagMergeInto"), { tag: tag.name }) } });
     for (const other of others) pick.append(h("option", { value: other.name }, `#${other.name}`));
-    const mergeAsk = confirmInline({
-      question: h("span", { class: "org-merge-question" }, fill(t("orgTagMergeInto"), { tag: `#${tag.name}` }), pick), yes: t("orgTagMergeYes"), yesIcon: "git-merge", tone: "primary", class: "org-ask",
-      onYes: () => void run({ op: "mergeTags", from: tag.name, into: pick.value }), onNo: () => asking.set(false),
+    const mergeAsk = confirmCard({
+      question: h("span", { class: "org-merge-question" }, fill(t("orgTagMergeInto"), { tag: `#${tag.name}` }), pick), yes: t("orgTagMergeYes"), yesIcon: "git-merge", tone: "primary",
+      onYes: () => void run({ op: "mergeTags", from: tag.name, into: pick.value }),
     });
-    const removeAsk = confirmInline({ question: t("orgTagRemoveAsk"), yes: t("orgTagRemove"), class: "org-ask", onYes: () => void run({ op: "removeTag", name: tag.name }), onNo: () => asking.set(false) });
-    const mergeBox = collapse(mergeAsk.root);
-    const removeBox = collapse(removeAsk.root);
-    const asking = { root: h("div", {}, mergeBox.root, removeBox.root), set: (on: boolean) => { mergeBox.set(on); removeBox.set(on); } };
-    const ask = (which: "merge" | "remove") => {
-      mergeBox.set(which === "merge");
-      removeBox.set(which === "remove");
-      (which === "merge" ? mergeAsk : removeAsk).no.focus({ preventScroll: true });
-    };
+    const removeAsk = confirmCard({ question: t("orgTagRemoveAsk"), yes: t("orgTagRemove"), onYes: () => void run({ op: "removeTag", name: tag.name }) });
     merge.button.disabled = others.length === 0;
-    merge.button.addEventListener("click", () => ask("merge"));
-    remove.button.addEventListener("click", () => ask("remove"));
+    merge.button.addEventListener("click", () => mergeAsk.open(merge.button));
+    remove.button.addEventListener("click", () => removeAsk.open(remove.button));
     rename.button.addEventListener("click", () => {
       const input = renamer(tag.name, next => void run({ op: "renameTag", from: tag.name, to: next.replace(/^#/, "").replace(/\s+/g, "-") }), t("orgTagRename"));
       name.replaceWith(input);
       input.focus();
       input.select();
     });
-    return line({ glyph: "tag", lead, name, extra: [countBadge(String(tag.count))], actions: [rename.root, merge.root, remove.root], ask: asking.root });
+    return line({ glyph: "tag", lead, name, extra: [countBadge(String(tag.count))], actions: [rename.root, merge.root, remove.root] });
   }
 
   function draw(): void {

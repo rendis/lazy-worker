@@ -254,6 +254,11 @@ pub fn secrets() -> Arc<dyn SecretStore> {
     imp::secrets()
 }
 
+/// The system settings of this system, the same adapter `System` holds, for code that opens a pane outside a request.
+pub fn settings() -> Arc<dyn SystemSettings> {
+    imp::settings()
+}
+
 /// Whether this copy is a release. A local build or Lazy Worker Dev is not, and only such a copy keeps diagnostics.
 pub fn released() -> bool {
     imp::released()

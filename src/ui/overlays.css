@@ -238,7 +238,6 @@
 .provider-key-title { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
 .provider-key-saved { display: inline-flex; align-items: center; gap: 5px; color: var(--online); font-size: 13px; font-weight: 650; }
 .provider-key-saved .lucide { width: 14px; height: 14px; }
-.provider-warning { color: var(--tone, var(--pending-color)); }
 .provider-test { flex: none; }
 .provider-test:disabled { opacity: .5; cursor: default; }
 .provider-test[data-state="testing"] .lucide { --pulse-dim: .3; animation: pulse 1s ease-in-out infinite; }
@@ -281,7 +280,6 @@
 .provider-panel .setting-row > .provider-key-header { justify-self: end; }
 .provider-footer { justify-content: flex-start; }
 .provider-footer > .provider-save { margin-inline-start: auto; }
-.provider-footer > .confirm-inline .confirm-text { flex-basis: 9em; }
 .provider-save-error { margin: 0; color: var(--pending-color); }
 .provider-save-error:empty { display: none; }
 
@@ -468,7 +466,6 @@
 .bell-footer-idle { justify-content: flex-end; }
 .bell-footer .text-link:disabled { opacity: .45; cursor: default; }
 /* The question runs to the edges of its window, so it reads as the bottom of the window and not a box in it. */
-.bell-footer-line > .confirm-inline { flex: 1; margin: 0 -16px -16px; padding-inline: 19px 16px; }
 
 /* Notifications in Settings: where to tell you and the sound are rows of the pane; the sound folds away with Off. */
 .settings-preferences .segments .lucide { width: 15px; height: 15px; }
@@ -689,11 +686,12 @@
 
 /* What a link opened lights for a moment, so the eye finds it (`spotlight` in motion.ts). */
 [data-spotlight] { border-radius: var(--radius-m); animation: spotlight 2.4s ease-in-out; }
-/* It comes on softly, holds, and goes, so the light never cuts in. */
+/* It comes on softly, holds, and goes, so the light never cuts in. The ring is drawn inside the element: a ring outside
+   is cut wherever a scrolling list or a window clips its edges. */
 @keyframes spotlight {
-  0% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
-  22%, 52% { background-color: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
-  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
+  0% { background-color: transparent; box-shadow: inset 0 0 0 2px transparent; }
+  22%, 52% { background-color: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { background-color: transparent; box-shadow: inset 0 0 0 2px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   [data-spotlight] { background-color: color-mix(in srgb, var(--accent) 12%, transparent); }

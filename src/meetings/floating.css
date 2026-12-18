@@ -79,34 +79,17 @@ button { font: inherit; color: inherit; }
 }
 .float[data-size="expanded"] .float-bar { padding-inline: 18px 14px; }
 .float[data-size="minimal"] .float-bar { padding: 0 6px 0 11px; gap: 4px; border-bottom-color: transparent; }
-/* The question before Stop (`confirmInline`): it takes the place of the bar until it is answered, so the tiny panel keeps one line. */
-.float-bar:not([data-asking]) > .float-confirm { display: none; }
-.float-bar[data-asking] > :not(.float-confirm) { display: none; }
-.float-bar > .float-confirm { flex: 1 1 0; align-self: stretch; flex-wrap: nowrap; gap: 8px; margin: 0 -10px 0 -14px; padding: 0 10px 0 14px; }
-.float[data-size="expanded"] .float-bar > .float-confirm { margin-inline: -18px -14px; padding-inline: 18px 14px; }
-.float-bar > .float-confirm .confirm-text { flex: 1 1 0; align-items: center; }
-.float-bar > .float-confirm .confirm-text > .lucide { margin-block-start: 0; }
-.float-bar > .float-confirm .confirm-question { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The question before Stop (`confirmCard`): a card at Stop, over the panel, so the bar never changes. The pill is one
+   line tall, so there the card is one tight line with the short question, and it covers the bar while it asks. */
+.float-confirm { border-color: var(--float-line); border-radius: 12px; }
 .float-ask-short, .float[data-size="minimal"] .float-ask-long { display: none; }
 .float[data-size="minimal"] .float-ask-short { display: inline; }
-.float[data-size="minimal"] .float-bar > .float-confirm { margin: 0 -6px 0 -11px; padding: 0 6px 0 11px; gap: 4px; }
-.float[data-size="minimal"] .float-confirm .confirm-text > .lucide { display: none; }
-.float[data-size="minimal"] .float-confirm .confirm-answers { gap: 4px; }
-.float[data-size="minimal"] .float-confirm .confirm-answers > .confirm-yes { gap: 4px; padding-inline: 7px; font-size: 12px; }
-.float[data-size="minimal"] .float-confirm .confirm-answers > .confirm-yes svg { width: 12px; height: 12px; }
-.float[data-size="minimal"] .float-confirm .confirm-answers .confirm-no { width: 22px; height: 24px; }
-.float[data-size="minimal"] .float-confirm .confirm-question { font-size: 12px; }
-.float[data-size="minimal"] .float-bar > .float-confirm { padding-inline-start: 10px; }
-.float-confirm .confirm-yes {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: 9px; font: inherit; font-size: 13px; font-weight: 650;
-  white-space: nowrap; cursor: pointer; transition: background-color var(--motion-fast) ease;
-}
-.float-confirm .confirm-yes svg { width: 14px; height: 14px; }
-.float-confirm .confirm-no { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--secondary); cursor: pointer; }
-.float-confirm .confirm-no:hover { background: var(--float-line); color: var(--text); }
-.float-confirm .confirm-no svg { width: 16px; height: 16px; }
-.float-confirm .confirm-yes:focus-visible, .float-confirm .confirm-no:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 1px; }
-.float-confirm .confirm-text > .lucide { width: 15px; height: 15px; }
+.float[data-size="minimal"] .float-confirm { gap: 6px; max-width: calc(100vw - 8px); padding: 5px 5px 5px 10px; }
+.float[data-size="minimal"] .float-confirm .confirm-mark { display: none; }
+.float[data-size="minimal"] .float-confirm .confirm-question { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.float[data-size="minimal"] .float-confirm .confirm-yes { gap: 4px; height: 26px; padding-inline: 8px; font-size: 12px; }
+.float[data-size="minimal"] .float-confirm .confirm-yes svg { width: 12px; height: 12px; }
+.float[data-size="minimal"] .float-confirm .confirm-no { width: 24px; height: 26px; }
 .float-rec { display: inline-flex; align-items: center; gap: 7px; flex: none; font-variant-numeric: tabular-nums; font-weight: 650; }
 .float-time { min-width: 5.4ch; font-weight: 450; color: var(--secondary); transition: opacity var(--motion-fast) ease; }
 .float-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--float-rec); animation: float-pulse 2.4s ease-in-out infinite; transition: background-color var(--motion-fast) ease; }

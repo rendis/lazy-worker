@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/IdleGate.swift");
     println!("cargo:rerun-if-changed=native/Posted.swift");
     println!("cargo:rerun-if-changed=native/Presentation.swift");
+    println!("cargo:rerun-if-changed=native/SettingsGuide.swift");
     println!("cargo:rerun-if-changed=native/capture/main.swift");
     println!("cargo:rerun-if-changed=native/capture/Screen.swift");
     println!("cargo:rerun-if-changed=native/capture/Classify.swift");
@@ -61,6 +62,7 @@ fn main() {
                 "native/IdleGate.swift",
                 "native/Posted.swift",
                 "native/Presentation.swift",
+                "native/SettingsGuide.swift",
                 "-o",
             ])
             .arg(binaries.join(format!("activity-helper-{target}")))

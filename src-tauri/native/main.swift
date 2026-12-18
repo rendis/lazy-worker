@@ -16,6 +16,8 @@ case "--app-icon":
     exit(writeAppIcon(CommandLine.arguments.dropFirst(2).first))
 case "--monitor-presentation":
     monitorPresentation()
+case "--settings-guide":
+    runSettingsGuide(Array(CommandLine.arguments.dropFirst(2)))
 default:
     break
 }
