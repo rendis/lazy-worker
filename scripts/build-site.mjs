@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const siteSrc = join(root, "site");
 const out = join(root, "_site");
+const SITE_URL = "https://rendis.github.io/lazy-worker/";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -34,6 +35,14 @@ function build() {
   mkdirSync(out, { recursive: true });
   cpSync(siteSrc, out, { recursive: true });
   writeFileSync(join(out, ".nojekyll"), "");
+
+  // One-URL sitemap for Search Console. No robots.txt: crawlers only read it at the
+  // domain root (rendis.github.io), never under a project path.
+  const lastmod = new Date().toISOString().slice(0, 10);
+  writeFileSync(
+    join(out, "sitemap.xml"),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${SITE_URL}</loc>\n    <lastmod>${lastmod}</lastmod>\n  </url>\n</urlset>\n`,
+  );
 
   // Inject the current app version from package.json into index.html.
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
