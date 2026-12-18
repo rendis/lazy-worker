@@ -131,13 +131,20 @@ pub enum Theme {
     Dark,
 }
 
-/// Which releases this device installs. Stable is the default; Beta also gets the versions that are still tested.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+/// Which releases this device installs. Beta also gets the versions that are still tested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateChannel {
-    #[default]
     Stable,
     Beta,
+}
+
+impl Default for UpdateChannel {
+    /// A new profile follows the build it starts on: a beta (`1.0.0-beta.52`) stays on Beta, so it keeps getting the
+    /// betas, and a final version stays on Stable. A saved choice always wins.
+    fn default() -> Self {
+        if env!("CARGO_PKG_VERSION").contains('-') { Self::Beta } else { Self::Stable }
+    }
 }
 
 /// How long Activity ran before it had a Run for choice. Read once, then saved as `activityRun`.
@@ -340,7 +347,7 @@ impl Default for Preferences {
             pinned: Vec::new(),
             last_used: LastUsed::default(),
             seen_version: None,
-            update_channel: UpdateChannel::Stable,
+            update_channel: UpdateChannel::default(),
             auto_update: true,
             #[cfg(unix)]
             providers: Vec::new(),
@@ -552,7 +559,8 @@ mod tests {
     #[test]
     fn appearance_and_language_default_to_system_independently() {
         let defaults: Preferences = serde_json::from_str("{}").unwrap();
-        assert_eq!(defaults.update_channel, UpdateChannel::Stable);
+        let beta_build = env!("CARGO_PKG_VERSION").contains('-');
+        assert_eq!(defaults.update_channel, if beta_build { UpdateChannel::Beta } else { UpdateChannel::Stable });
         assert!(matches!(defaults.theme, Theme::System));
         assert!(matches!(defaults.language, Language::System));
 

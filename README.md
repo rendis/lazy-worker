@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rendis/lazy-worker/releases/latest"><img src="https://img.shields.io/badge/Download_for_macOS-111315?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Download_for_macOS-111315?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS"></a>
 </p>
 
 <p align="center"><sub>Free &amp; open source (MIT) · Signed &amp; notarized · macOS 12+ (Apple silicon &amp; Intel) · Meetings requires Apple silicon &amp; macOS 14.2+</sub></p>
@@ -240,12 +240,12 @@ Every pillar lives inside the same calm macOS desktop shell:
 
 ## Install
 
-No technical knowledge needed:
+No technical knowledge needed. Lazy Worker is in beta: there is no stable version yet, so these links download the newest beta, and the app keeps getting the next betas.
 
 1. **Check your Mac chip:** Apple menu → **About This Mac** (`Apple M…` = Apple silicon; `Intel` = Intel).
 2. **Download the notarized installer:**
-   - [Download for Apple silicon](https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg)
-   - [Download for Intel](https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-intel.dmg)
+   - [Download for Apple silicon](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg)
+   - [Download for Intel](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg)
 3. **Install:** open the `.dmg` and drag **Lazy Worker** into **Applications**.
 4. **Open:** launch **Lazy Worker** from Applications to run the short setup guide.
 
@@ -254,14 +254,10 @@ No technical knowledge needed:
 Verifies release checksums and Apple notarization, replaces any running copy cleanly, and preserves your data (`--dry-run` checks without installing):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh
-```
-
-For the newest beta:
-
-```bash
 curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta
 ```
+
+Once a stable version exists, leave out `-s -- --beta` to install only stable versions.
 
 <details>
 <summary>Or let an AI coding agent (Claude Code, Codex, etc.) install it</summary>
@@ -271,8 +267,8 @@ Install Lazy Worker on this Mac.
 
 1. Run `uname -m`. `arm64` means Apple silicon. `x86_64` means Intel.
 2. Download the installer for that Mac to a temporary folder:
-   - Apple silicon: https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg
-   - Intel: https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-intel.dmg
+   - Apple silicon: https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg
+   - Intel: https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg
 3. Run `spctl -a -t open --context context:primary-signature -vv <file>`. Go on only if the answer says "Notarized Developer ID".
 4. Mount the file with `hdiutil attach`, copy "Lazy Worker.app" to /Applications with `ditto`, and unmount it with `hdiutil detach`.
 5. Open the app with `open -a "Lazy Worker"`.

@@ -8,7 +8,7 @@
 // A version is stable (1.1.0) or a beta (1.1.0-beta.1). A beta is a GitHub prerelease, so the stable channel, which reads
 // the latest release, never sees it. `publish` makes a reviewed draft public and moves the beta channel: the release
 // `channel-beta` holds one `latest.json`, the newest of the betas and the stable releases, which the Beta choice of the
-// app reads. A dry run does every step for the current version and stops before it changes the repository or GitHub.
+// app reads, and that version's two installers under fixed names, which the README links while no stable release exists. A dry run does every step for the current version and stops before it changes the repository or GitHub.
 // Local names, such as the signing identity, come from `.release.local.json`.
 
 import { execFileSync, spawn } from "node:child_process";
@@ -138,6 +138,9 @@ function read(file) {
 const versionPattern = /^\d+\.\d+\.\d+(-beta\.\d+)?$/;
 /** The tag of the release that holds the manifest of the beta channel. The app reads it at this fixed name. */
 const betaChannel = "channel-beta";
+/** The installers every release carries under fixed names; the beta channel keeps the newest beta's copy of each. */
+const installers = ["Lazy-Worker-apple-silicon.dmg", "Lazy-Worker-intel.dmg"];
+const betaChannelNotes = "Holds the newest beta: the update manifest that Settings › About › Beta reads, and its two installers, which the README links. Do not delete it.";
 
 /** Compares two versions as semver does: 1.1.0-beta.1 < 1.1.0-beta.2 < 1.1.0. */
 function compareVersions(a, b) {
@@ -232,7 +235,7 @@ function publish(version) {
       { quiet: true, allowFailure: true }) !== undefined;
     if (!exists) {
       run("gh", ["release", "create", betaChannel, "--repo", repository, "--prerelease", "--latest=false", "--target", "main",
-        "--title", "Beta channel", "--notes", "Holds the update manifest of the beta channel, which Settings › About › Beta reads. Do not delete it."],
+        "--title", "Beta channel", "--notes", betaChannelNotes],
       { quiet: true });
     }
     const held = path.join(work, "held");
@@ -246,8 +249,13 @@ function publish(version) {
     }
     const next = path.join(work, "next");
     fs.mkdirSync(next);
-    run("gh", ["release", "download", tag, "--repo", repository, "--pattern", "latest.json", "--dir", next], { quiet: true });
-    run("gh", ["release", "upload", betaChannel, path.join(next, "latest.json"), "--repo", repository, "--clobber"], { quiet: true });
+    // The manifest and the two installers of this version, so the fixed download links always give the newest beta.
+    const files = ["latest.json", ...installers];
+    for (const file of files) {
+      run("gh", ["release", "download", tag, "--repo", repository, "--pattern", file, "--dir", next], { quiet: true });
+    }
+    run("gh", ["release", "upload", betaChannel, ...files.map(file => path.join(next, file)), "--repo", repository, "--clobber"], { quiet: true });
+    run("gh", ["release", "edit", betaChannel, "--repo", repository, "--notes", betaChannelNotes], { quiet: true });
     console.log(`The beta channel now offers ${version}${current ? ` (it offered ${current})` : ""}.`);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
