@@ -1,0 +1,12 @@
+# Known advisories that do not affect Lazy Worker's compiled binary.
+# Re-evaluate when upgrading spake2 or ssh-key.
+[advisories]
+ignore = [
+  # curve25519-dalek 4.1.3: AVX-512 backend bug only (does not affect Apple Silicon or
+  # `default-features = false`). Pinned transitively by `spake2 = "=0.4.0"`.
+  "RUSTSEC-2026-0620",
+  # rsa 0.9.10 & crypto-bigint 0.5.5: disabled optional dependencies of `ssh-key 0.6.7`
+  # (not compiled into Lazy Worker; present only because Cargo records optional deps in Cargo.lock).
+  "RUSTSEC-2023-0071",
+  "RUSTSEC-2026-0387",
+]
