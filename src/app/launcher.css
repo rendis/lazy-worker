@@ -233,40 +233,117 @@ html[data-preview] #launcher {
   white-space: nowrap;
 }
 
-.ln-feedback {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Full-width feedback banner docked above the footer */
+.ln-feedback-slot {
+  flex: none;
+  padding: 2px 12px 10px;
 }
 
-.ln-feedback { display: flex; align-items: center; gap: 6px; }
-.ln-feedback .lucide { width: 13px; height: 13px; flex: none; }
-.ln-feedback > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-.ln-feedback:empty {
+.ln-feedback-slot[hidden] {
   display: none;
 }
 
+.ln-feedback {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-strong);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 460;
+  line-height: 1.35;
+  animation: ln-feedback-in var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(.22, 1, .36, 1)) both;
+}
+
+@keyframes ln-feedback-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .ln-feedback[data-tone="ok"] {
+  background: var(--online-panel);
+  border-color: var(--online-border);
   color: var(--online);
-  font-weight: 540;
+  font-weight: 500;
 }
 
 .ln-feedback[data-tone="error"] {
+  background: var(--warning-panel);
+  border-color: var(--warning-border);
   color: var(--warning);
-  font-weight: 540;
+  font-weight: 500;
+}
+
+.ln-feedback-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ln-feedback-icon[hidden] {
+  display: none;
+}
+
+.ln-feedback-icon .lucide {
+  width: 15px;
+  height: 15px;
+}
+
+.ln-feedback-text {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.ln-feedback-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: currentColor;
+  opacity: .7;
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+  transition: opacity var(--motion-fast, 140ms) ease, background-color var(--motion-fast, 140ms) ease;
+}
+
+.ln-feedback-close:hover {
+  opacity: 1;
+  background: var(--glass-strong);
+}
+
+.ln-feedback-close .lucide {
+  width: 14px;
+  height: 14px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ln-sync[data-busy="true"] .lucide {
+  .ln-sync[data-busy="true"] .lucide,
+  .ln-feedback {
     animation: none;
   }
   .ln-clear,
   .ln-esc,
   .ln-search-icon,
-  .ln-sync {
+  .ln-sync,
+  .ln-feedback-close {
     transition: none;
   }
 }
