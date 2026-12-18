@@ -173,12 +173,17 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
     h("img", { class: "ln-logo", src: lazyWorkerLogo, alt: "" }),
     h("span", { class: "ln-brand-name" }, "Lazy Worker"),
   );
-  const feedback = h("span", { class: "ln-feedback", role: "status", "aria-live": "polite" });
-  const footLeft = h("div", { class: "ln-foot-left", "data-tauri-drag-region": "" }, brand, feedback);
+  const feedbackIcon = h("span", { class: "ln-feedback-icon", "aria-hidden": "true" });
+  const feedbackText = h("span", { class: "ln-feedback-text" });
+  const feedbackDismiss = h("button", { type: "button", class: "ln-feedback-close", tabindex: "-1" }, icon("x")) as HTMLButtonElement;
+  const feedback = h("div", { class: "ln-feedback", role: "status", "aria-live": "polite" }, feedbackIcon, feedbackText, feedbackDismiss);
+  const feedbackSlot = h("div", { class: "ln-feedback-slot" }, feedback);
+  hideNow(feedbackSlot, true);
+  const footLeft = h("div", { class: "ln-foot-left", "data-tauri-drag-region": "" }, brand);
   const hints = launcherHints(t);
   const foot = h("div", { class: "ln-foot", "data-tauri-drag-region": "" }, footLeft, hints.root);
 
-  root.replaceChildren(head, body, foot);
+  root.replaceChildren(head, body, feedbackSlot, foot);
   drawIcons();
 
   function focusInput(): void {
@@ -191,24 +196,39 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
     input.setAttribute("aria-label", t("launcherPlaceholder"));
     clearBtn.setAttribute("aria-label", t("notificationsClearYes"));
     escBtn.setAttribute("aria-label", t("close"));
+    feedbackDismiss.setAttribute("aria-label", t("close"));
     hints.retranslate();
   }
   updateChromeText();
 
   function setFeedback(text: string, tone: "neutral" | "ok" | "error" = "neutral", autoClearMs = 0): void {
     window.clearTimeout(feedbackTimer);
+    if (!text) {
+      feedbackText.textContent = "";
+      feedbackIcon.replaceChildren();
+      hideNow(feedbackIcon, true);
+      feedback.removeAttribute("data-tone");
+      feedback.setAttribute("role", "status");
+      feedback.setAttribute("aria-live", "polite");
+      hideNow(feedbackSlot, true);
+      scheduleResize();
+      return;
+    }
     // A result carries a mark: a check once it is done, a warning when it failed.
     const mark = tone === "ok" ? "check" : tone === "error" ? "triangle-alert" : undefined;
-    feedback.replaceChildren(...(text && mark ? [icon(mark)] : []), ...(text ? [h("span", {}, text)] : []));
-    if (text && mark) drawIcons();
-    hideNow(brand, text.length > 0);
+    feedbackIcon.replaceChildren(...(mark ? [icon(mark)] : []));
+    hideNow(feedbackIcon, !mark);
+    if (mark) drawIcons();
+    feedbackText.textContent = text;
     if (tone === "neutral") feedback.removeAttribute("data-tone");
     else feedback.dataset.tone = tone;
-    if (autoClearMs > 0) {
+    feedback.setAttribute("role", tone === "error" ? "alert" : "status");
+    feedback.setAttribute("aria-live", tone === "error" ? "assertive" : "polite");
+    hideNow(feedbackSlot, false);
+    scheduleResize();
+    if (autoClearMs > 0 && tone !== "error") {
       feedbackTimer = window.setTimeout(() => {
-        feedback.replaceChildren();
-        feedback.removeAttribute("data-tone");
-        hideNow(brand, false);
+        setFeedback("");
       }, autoClearMs);
     }
   }
@@ -216,9 +236,10 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
   const MAX_BODY_HEIGHT = 408;
   function measureHeight(): number {
     const headHeight = head.offsetHeight || 58;
+    const feedbackHeight = feedbackSlot.hidden ? 0 : feedbackSlot.offsetHeight;
     const footHeight = foot.offsetHeight || 38;
     const bodyHeight = Math.min(body.scrollHeight, MAX_BODY_HEIGHT);
-    return Math.ceil(headHeight + bodyHeight + footHeight + 2);
+    return Math.ceil(headHeight + bodyHeight + feedbackHeight + footHeight + 2);
   }
 
   let resizeFrame: number | undefined;
@@ -331,6 +352,12 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
   }
   escBtn.addEventListener("click", dismiss);
 
+  feedbackDismiss.addEventListener("mousedown", event => event.preventDefault());
+  feedbackDismiss.addEventListener("click", () => {
+    setFeedback("");
+    focusInput();
+  });
+
   head.addEventListener("mousedown", event => {
     const target = event.target as HTMLElement | null;
     if (target?.closest("button")) return;
@@ -357,6 +384,10 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
         void desktop.refreshLauncher().catch(() => {});
       }
       return;
+    }
+
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !feedbackSlot.hidden) {
+      setFeedback("");
     }
 
     results.key(event);
