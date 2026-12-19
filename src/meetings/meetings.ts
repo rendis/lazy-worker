@@ -413,8 +413,8 @@ export function mountMeetings(host: Host) {
     const note = h("span", { class: "setting-note" }, bind(h("span"), noteKey), now);
     const set = (apply: (current: { engine: MeetingEngine; effort: MeetingEffort | null }) => { engine: MeetingEngine; effort: MeetingEffort | null }) =>
       change(current => ({ ...current, [role]: apply(current[role]) }));
-    // One window chooses the engine, the model and the effort of the job: a list has room for a whole name and its cost.
-    const choose: HTMLButtonElement = actionButton({ icon: "sliders-horizontal", label: bind(h("span"), "jobsChange"), onClick: () => picker.openModels(choose, undefined, role) });
+    // One page chooses the service, the model and the effort of the job: it has room for what each list says of its models.
+    const choose: HTMLButtonElement = actionButton({ icon: "sliders-horizontal", label: bind(h("span"), "jobsChange"), attributes: { "data-models-open": role }, onClick: () => picker.openModels(choose, undefined, role) });
     const resetIcon = iconButton({
       icon: "rotate-ccw", label: t("meetingsResetSuggested"),
       onClick: () => {
@@ -887,6 +887,16 @@ export function mountMeetings(host: Host) {
     useProfiles: (profiles: Record<MeetingRole, MeetingProfile>) => change(current => ({ ...current, ...profiles })),
     zeroRetention: () => settings.openrouterZdr,
     setZeroRetention: on => change(current => ({ ...current, openrouterZdr: on })),
+    ownStart: () => settings.ownServerStart,
+    setOwnStart: on => change(current => ({ ...current, ownServerStart: on })),
+    openPage: () => {
+      tabs.select("models");
+      return modelsPanel;
+    },
+    closePage: () => {
+      settingsTabs.select("summaries");
+      openSettings(true);
+    },
     refreshUsage,
     state: () => state,
     refresh: () => api.refresh(),
@@ -1013,6 +1023,8 @@ export function mountMeetings(host: Host) {
   // The page reads as the Settings view does: its title, the tabs under it, the same gutter at both sides.
   const settingsTitle = bind(h("h2", { class: "meetings-settings-title", tabindex: "-1" }), "meetingsSettingsOpen");
   const settingsPanel = h("div", { class: "meetings-settings", id: "meetings-settings-page" }, settingsTitle, settingsTabs.bar, settingsTabs.panels);
+  /** The page of the AI models, a step below the settings: the picker draws it (`meetings-engine.ts`). */
+  const modelsPanel = h("div", { class: "meetings-models-host", id: "meetings-models-page" });
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
   let stopInProgress = false;
@@ -1055,12 +1067,14 @@ export function mountMeetings(host: Host) {
       { id: "library", title: "meetingsTabLibrary", panel: library.root, icon: "calendar-days" },
       { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },
       ...(!host.remote ? [
+        { id: "models", title: "meetingsModelsPage", panel: modelsPanel },
         { id: "finish", title: "meetingFinishBreadcrumb", panel: pages.finishPanel },
         { id: "notes", title: "meetingPrepNotes", panel: pages.notesPanel },
         { id: "recover-notes", title: "meetingNotesRecover", panel: pages.recoveryPanel },
       ] as const : []),
     ],
     onSelect: id => {
+      if (id !== "models") picker.leavePage();
       drawHeader();
       pages.onTabSelect(id);
     },
@@ -1190,7 +1204,8 @@ export function mountMeetings(host: Host) {
     const ending = page === "finish";
     const scratch = page === "notes";
     const recoveringNotes = page === "recover-notes";
-    const subpage = ending || scratch || recoveringNotes;
+    const choosingModels = page === "models";
+    const subpage = ending || scratch || recoveringNotes || choosingModels;
     setAttribute(actions, "data-meeting-page", page);
     const recording = liveWords !== null && page === "library";
     const libraryTools = page === "library" && !recording;
@@ -1202,10 +1217,10 @@ export function mountMeetings(host: Host) {
       title.dataset.text = titleKey;
       description.dataset.text = settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription";
     }
-    fadeText(title, ending ? t("meetingFinishBreadcrumb") : scratch ? t("meetingPrepNotes") : recoveringNotes ? t("meetingNotesRecover") : recording ? liveWords!.title : t(titleKey));
+    fadeText(title, choosingModels ? t("meetingsModelsPage") : ending ? t("meetingFinishBreadcrumb") : scratch ? t("meetingPrepNotes") : recoveringNotes ? t("meetingNotesRecover") : recording ? liveWords!.title : t(titleKey));
     fadeText(description, subpage ? "" : recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
     const canGoBack = !host.remote && (settingsOpen || recording || subpage);
-    backIcon.setLabel(t(recording ? "meetingsLiveBack" : "meetingsSettingsBack"));
+    backIcon.setLabel(t(recording ? "meetingsLiveBack" : choosingModels ? "meetingsModelsBack" : "meetingsSettingsBack"));
     // A device that cannot run Meetings has nothing to prepare, set or record: only the reason shows.
     const usable = supported !== false;
     // The library has its own Record button. This one stands in only where that page does not: the unlock screen of a vault that exists (a vault not made yet reads as locked too, but its library shows).
@@ -1260,7 +1275,8 @@ export function mountMeetings(host: Host) {
     }).observe(meetingsView, { attributes: true, attributeFilter: ["hidden"] });
   }
   backButton.addEventListener("click", () => {
-    if (tabs.selected() === "settings") openSettings(false);
+    if (tabs.selected() === "models") picker.closePage();
+    else if (tabs.selected() === "settings") openSettings(false);
     else if (tabs.selected() !== "library") api.showLibrary();
     else if (liveWords !== null) leaveLive();
   });
@@ -1269,7 +1285,8 @@ export function mountMeetings(host: Host) {
     if (event.key !== "Escape" || event.defaultPrevented || tabs.selected() === "library" || body.closest("[hidden]")) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest("input, textarea, select, [contenteditable], [role=listbox], [role=menu]")) return;
-    if (tabs.selected() === "settings") openSettings(false);
+    if (tabs.selected() === "models") picker.closePage();
+    else if (tabs.selected() === "settings") openSettings(false);
     else api.showLibrary();
   });
   drawHeader();

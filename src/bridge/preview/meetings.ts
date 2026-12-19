@@ -341,15 +341,16 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
   }
   // OpenRouter says the price of each model, whether it is free and whether it keeps no prompt.
   if ("server" in from && from.server.endsWith("openrouter")) {
-    const model = (id: string, name: string, input: number, output: number, zdr: boolean, efforts: MeetingEffort[] = []): MeetingModel =>
-      ({ id, name, efforts, cost: { multiplier: null, input, output }, router: { free: input === 0 && output === 0, zdr } });
+    const model = (id: string, name: string, input: number, output: number, zdr: boolean, efforts: MeetingEffort[], context: number, about: string): MeetingModel =>
+      ({ id, name, efforts, cost: { multiplier: null, input, output }, router: { free: input === 0 && output === 0, zdr, context, about } });
     return [
-      model("z-ai/glm-5.3:free", "Z.ai: GLM 5.3 (free)", 0, 0, true, ["low", "high"]),
-      model("prime-intellect/intellect-4:free", "Prime Intellect: Intellect 4 (free)", 0, 0, false),
-      model("mistralai/mistral-nemo", "Mistral: Mistral Nemo", 0.02, 0.04, true),
-      model("mistralai/ministral-14b-2512", "Mistral: Ministral 3 14B", 0.2, 0.2, true),
-      model("deepseek/deepseek-v4.1-flash", "DeepSeek: V4.1 Flash", 0.25, 1, false, ["low", "medium", "high"]),
-      model("anthropic/claude-sonnet-5.5", "Anthropic: Claude Sonnet 5.5", 3, 15, true, ["low", "medium", "high"]),
+      model("z-ai/glm-5.3:free", "Z.ai: GLM 5.3 (free)", 0, 0, true, ["low", "high"], 1_048_576, "GLM-5.3 is a large reasoning model from Z.ai, built for complex software engineering and long tasks of agents."),
+      model("prime-intellect/intellect-4:free", "Prime Intellect: Intellect 4 (free)", 0, 0, false, ["low", "high"], 1_048_576, "INTELLECT-4 is a 284B-parameter model from Prime Intellect, post-trained for long-running tasks."),
+      model("mistralai/mistral-nemo", "Mistral: Mistral Nemo", 0.029, 0.03, true, [], 131_072, "A 12B model with a context of 128k tokens, built by Mistral with NVIDIA. It is multilingual, Spanish included."),
+      model("mistralai/ministral-14b-2512", "Mistral: Ministral 3 14B 2512", 0.2, 0.2, true, [], 262_144, "The largest model of the Ministral 3 family, comparable to Mistral Small 3.2 24B."),
+      model("anthropic/claude-haiku-5.5", "Anthropic: Claude Haiku 5.5", 0.1, 0.5, true, ["low", "medium", "high"], 1_000_000, "Anthropic's small, fast model for high-volume, cost-sensitive work such as summarization."),
+      model("deepseek/deepseek-v4.1-flash", "DeepSeek: V4.1 Flash", 0.019, 0.095, false, ["low", "high"], 1_048_576, "DeepSeek's December update for coding agents and computer use."),
+      model("anthropic/claude-sonnet-5.5", "Anthropic: Claude Sonnet 5.5", 2, 10, true, ["low", "medium", "high"], 1_000_000, "Anthropic's Sonnet-class model for well-scoped everyday work."),
     ];
   }
   // The person's own server lists every model it holds, each with what it can do for each job.

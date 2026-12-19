@@ -6,7 +6,7 @@ import { anyIcon } from "../ui/cards";
 import { fill, h, icon, setText } from "../ui/dom";
 import type { Language, Message } from "../i18n/messages";
 import { errorKey, ModelPicker, recommendedModels } from "../ui/model-picker";
-import { actionButton, chip as chipOf, copyButton, iconButton, notice, segments, settingRow, textField, tip } from "../ui/ui";
+import { actionButton, chip as chipOf, copyButton, iconButton, notice, searchField, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { durations, reducedMotion, setHidden } from "../ui/motion";
 import { runSpend, runTokens } from "./run-estimate";
@@ -14,6 +14,8 @@ import { runSpend, runTokens } from "./run-estimate";
 /** The least context each job takes from a model of the person's own server (`engine/own.rs`). */
 const OWN_SUMMARY_CONTEXT = 16_384;
 const OWN_FORMAT_CONTEXT = 4_096;
+/** The most the app asks a model of the person's own server to read at once (`engine/own.rs`). */
+const OWN_WANTED_CONTEXT = 32_768;
 /** The person's own servers: their models are read with what each can do, in the models window, never a list of ours. */
 const OWN_SERVERS = ["ollama", "lmstudio"];
 import { balanceText, costText, costWeight, effortFor, effortMark, effortWord, planName as planWords, tokenPrices, usageText } from "./meeting-plans";
@@ -49,6 +51,13 @@ export type EnginePickerHost = {
   /** OpenRouter answers only from endpoints with zero data retention (a saved setting). */
   zeroRetention(): boolean;
   setZeroRetention(on: boolean): void;
+  /** Whether the app starts and stops the person's own model server (a saved setting). */
+  ownStart(): boolean;
+  setOwnStart(on: boolean): void;
+  /** Shows the page of the models (Meetings settings › AI › Models) and gives the element it is drawn in. */
+  openPage(): HTMLElement;
+  /** Leaves the page of the models for the settings it came from. */
+  closePage(): void;
   /** Asks the plans how much of each is left; the state follows. */
   refreshUsage(): void;
   state(): MeetingsState | undefined;
@@ -94,6 +103,10 @@ type Models = {
   freeOnly: boolean;
   /** Only the models that take levels of effort. Not saved. */
   effortOnly: boolean;
+  /** Only the models included in the plan (Copilot). Not saved. */
+  includedOnly: boolean;
+  /** Only the models of the person's own server that can do the job. On at first. Not saved. */
+  fitOnly: boolean;
   /** What is left on the account of each engine that says it (OpenRouter), once read. */
   balances: Map<string, MeetingBalance | null>;
   apply?: () => void;
@@ -154,7 +167,6 @@ export function mountEnginePicker(host: EnginePickerHost) {
       signing = undefined;
       form = undefined;
       models = undefined;
-      afterUse = undefined;
       // The window fades out with its words in it: they go once it is gone (at once without motion), unless it opened again.
       const clear = () => {
         if (!dialog.isOpen()) body.replaceChildren();
@@ -176,9 +188,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
   let signing: MeetingPlan | undefined;
   /** The catalog was shown since the window opened, so Back has a catalog to return to. Opened on a sign-in or a form directly, the window has no Back. */
   let fromCatalog = false;
+  /** The model view of one run of the summary, in the window. */
   let models: Models | undefined;
-  /** What to do once the person chose models and pressed "Usar estos modelos" (the view that opened the picker asked for it). */
-  let afterUse: (() => void) | undefined;
+  /** The page of the models, while it shows: what it chose, what the search holds, and what to do once the person uses the models. */
+  let page: { root: HTMLElement; models: Models; query: string; after?: () => void; apply?: () => void } | undefined;
 
   const templateOf = (id: string) => templates.find(entry => entry.id === id);
 
@@ -287,7 +300,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
    * jobs move to that plan; a job that was on it keeps its model.
    */
   function openModels(role: MeetingRole, plan?: MeetingPlan, server?: string): void {
-    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, balances: new Map() };
+    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, includedOnly: false, fitOnly: true, balances: new Map() };
     // A server of the person's own: the job moves to it, and the window lists its models with what each can do.
     if (server) {
       const engine = current.chosen[role].engine;
@@ -299,10 +312,21 @@ export function mountEnginePicker(host: EnginePickerHost) {
         if (engine.kind !== "plan" || engine.plan !== plan) current.chosen[job] = { engine: { kind: "plan", plan }, effort: null };
       }
     }
-    models = current;
     host.refreshUsage();
+    // The page replaces whatever window led to it (a sign-in, the form of a server).
+    if (dialog.isOpen()) dialog.close();
+    page = { root: host.openPage(), models: current, query: "" };
     for (const job of roles) load(current, current.chosen[job].engine);
-    showModels();
+    showPage();
+  }
+
+  /** Draws again what shows `current`: the page, or the window of a run. With `light`, only the words that change by themselves (what is left of a plan or an account). */
+  function follow(current: Models, light = false): void {
+    if (page?.models === current) return light ? page.apply?.() : showPage();
+    if (models === current) {
+      if (light) applyModels();
+      else if (view === "models") showModels();
+    }
   }
 
   /** Reads the list of an engine once, then gives each job on it a model of that list. */
@@ -318,14 +342,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
       if ("server" in from && from.server && list.some(model => model.router)) {
         void desktop.getMeetingBalance(from.server).then(balance => {
           current.balances.set(key, balance);
-          if (models === current) applyModels();
+          follow(current, true);
         }, () => {});
       }
-      if (models === current && view === "models") showModels();
+      follow(current);
     }, (error: unknown) => {
       current.lists.set(key, { error: typeof error === "string" ? errorKey(error, "meetingsEngineFailed") : "meetingsEngineFailed" });
       if (error === "meetingsEngineSignedOut") void host.refresh().catch(() => {});
-      if (models === current && view === "models") showModels();
+      follow(current);
     });
   }
 
@@ -351,35 +375,39 @@ export function mountEnginePicker(host: EnginePickerHost) {
   /** An OpenRouter model with no endpoint of zero data retention, while the person asks for it: it is not listed, nor taken. */
   const keepsPrompt = (model: MeetingModel | undefined) => host.zeroRetention() && model?.router?.zdr === false;
   /** Whether a job can be saved as chosen: a server needs its model, and with zero retention asked one that keeps no prompt. */
-  const ready = (profile: MeetingProfile) => {
+  const ready = (current: Models, profile: MeetingProfile) => {
     const engine = profile.engine;
     if (engine.kind === "plan") return true;
     if (engine.kind !== "provider" || !engine.model) return false;
-    return !keepsPrompt(models?.lists.get(keyOf(engine))?.list?.find(entry => entry.id === engine.model));
+    return !keepsPrompt(current.lists.get(keyOf(engine))?.list?.find(entry => entry.id === engine.model));
   };
 
+  /** Runs the summary once with what the window of a run chose. */
   function saveModels(): void {
     const current = models;
-    if (!current) return;
-    if (current.run) {
-      const { run } = current;
-      const chosen = current.chosen.summary;
-      if (!ready(chosen) || !Object.values(run.redo).some(Boolean)) return;
-      dialog.close();
-      run.run(chosen, { ...run.redo });
-      return;
-    }
+    const run = current?.run;
+    if (!current || !run) return;
+    const chosen = current.chosen.summary;
+    if (!ready(current, chosen) || !Object.values(run.redo).some(Boolean)) return;
+    dialog.close();
+    run.run(chosen, { ...run.redo });
+  }
+
+  /** Saves what the page chose for both jobs and leads back to the settings. */
+  function savePage(): void {
+    const shown = page;
+    if (!shown) return;
     const next = { summary: host.profile("summary"), format: host.profile("format") };
     for (const job of roles) {
-      const chosen = current.chosen[job];
-      if (!ready(chosen)) continue;
+      const chosen = shown.models.chosen[job];
+      if (!ready(shown.models, chosen)) continue;
       if (chosen.engine.kind === "provider") remember(chosen.engine.server, chosen.engine.model);
       next[job] = chosen;
     }
     host.useProfiles(next);
-    const after = afterUse;
-    dialog.close();
-    after?.();
+    page = undefined;
+    host.closePage();
+    shown.after?.();
   }
 
   const effortWords = [["low", "meetingsEffortLow"], ["medium", "meetingsEffortMedium"], ["high", "meetingsEffortHigh"]] as const;
@@ -390,32 +418,28 @@ export function mountEnginePicker(host: EnginePickerHost) {
     body.querySelector<HTMLElement>(`[data-models-focus="${focus}"]`)?.focus();
   }
 
-  function showModels(): void {
-    const current = models;
-    if (!current) return show("add");
-    view = "models";
-    const run = current.run;
-    heading(run ? run.title : t("meetingsModelChange"), run ? "refresh-cw" : "sliders-horizontal");
-    const role = run ? "summary" : current.role;
-    const chosen = current.chosen[role];
-    const engine = chosen.engine;
-
-    // The job: both choose the same way, one at a time.
-    const jobs = segments({ name: "job", fit: true, icons: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, icon: roleIcon[job], label: t(job === "summary" ? "meetingsModelsSummary" : "meetingsModelsFormat") })) });
-    [...jobs.querySelectorAll("button")].forEach((button, at) => {
-      button.setAttribute("aria-pressed", String(roles[at] === role));
-      button.setAttribute("data-models-focus", `job:${roles[at]}`);
-      button.addEventListener("click", () => {
-        current.role = roles[at];
-        redraw(`job:${roles[at]}`);
-      });
-    });
-
-    // Who does it: the plans that are signed in and the providers that can answer.
+  /** The engines that can write: the plans signed in and the providers that can answer, with `engine` first when it is neither. */
+  function enginesWith(engine: MeetingEngine): MeetingEngine[] {
     const engines: MeetingEngine[] = [];
     for (const plan of ["chatgpt", "copilot"] as const) if (host.state()?.plans[plan].signedIn) engines.push({ kind: "plan", plan });
     for (const server of host.servers()) if (host.usable(server)) engines.push({ kind: "provider", server: server.id, model: "" });
     if (!engines.some(entry => keyOf(entry) === keyOf(engine))) engines.unshift(engine);
+    return engines;
+  }
+
+  /** The window of one run of the summary: what is done again, who writes it, its model and effort, and the estimate. */
+  function showModels(): void {
+    const current = models;
+    const run = current?.run;
+    if (!current || !run) return show("add");
+    view = "models";
+    heading(run.title, "refresh-cw");
+    const role = "summary";
+    const chosen = current.chosen[role];
+    const engine = chosen.engine;
+
+    // Who does it: the plans that are signed in and the providers that can answer.
+    const engines = enginesWith(engine);
     const who = h("select", { "aria-label": t("meetingsEngineRow"), "data-models-focus": "who" }, ...engines.map(entry => h("option", { value: keyOf(entry) }, engineName(entry))));
     who.value = keyOf(engine);
     who.addEventListener("change", () => {
@@ -426,9 +450,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     });
     const usage = h("span", { class: "setting-note" });
     const whoRow = settingRow({ icon: "cpu", label: h("span", {}, t("meetingsEngineRow")), note: usage, class: "meetings-form-row meetings-models-select meetings-models-who", control: h("span", { class: "group-by-control" }, who, icon("chevron-down")) });
-    const parts: HTMLElement[] = run ? [...runHead(run, current), h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("runWho")), h("span", { class: "meetings-run-once" }, t("runOnce"))), whoRow] : [jobs, whoRow];
+    const parts: HTMLElement[] = [...runHead(run, current), h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("runWho")), h("span", { class: "meetings-run-once" }, t("runOnce"))), whoRow];
     current.apply = () => {
-      const now = current.chosen[current.role].engine;
+      const now = current.chosen.summary.engine;
       const balance = now.kind === "provider" ? current.balances.get(keyOf(now)) : undefined;
       setText(usage, now.kind === "plan" ? usageText(host.state()?.plans[now.plan].usage, t, host.language()) : balance ? balanceText(balance, t, host.language()) : "");
     };
@@ -513,7 +537,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     order.root.classList.toggle("meetings-model-order-off", !priced);
     order.button.disabled = !priced;
     // With no engine there is no list to choose from: one line says so, in place of a search and an empty box.
-    if (run && engine.kind === "unset") parts.push(status!);
+    if (engine.kind === "unset") parts.push(status!);
     else parts.push(h("div", { class: "meetings-model-tools" }, search, ...(router ? routerFilters(current) : []), order.root), box);
     if (router) narrow();
 
@@ -531,19 +555,299 @@ export function mountEnginePicker(host: EnginePickerHost) {
       });
     });
     parts.push(settingRow({ icon: "brain", label: h("span", {}, t("meetingsEffort")), note: list && !takes.length ? t("meetingsEffortNone") : undefined, class: "meetings-form-row meetings-models-effort-row", control: group }));
-    let foot: HTMLElement[] = [];
-    if (run) foot = runFoot(run, current, list?.find(entry => entry.id === picked));
-    else {
-      const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), onClick: saveModels });
-      parts.push(h("div", { class: "meetings-form-actions meetings-models-foot" }, use));
-    }
-    // A run's action stays at the foot of the window, outside what scrolls.
-    if (run) body.replaceChildren(h("div", { class: "meetings-engine-scroll" }, ...parts), ...foot);
-    else body.replaceChildren(...parts);
-    // A run keeps one scroll, the window's own: its list shows every row (`meetings.css`).
-    if (!run) wholeRows(box);
+    // The action stays at the foot of the window, outside what scrolls; the list shows every row (`meetings.css`).
+    body.replaceChildren(h("div", { class: "meetings-engine-scroll" }, ...parts), ...runFoot(run, current, list?.find(entry => entry.id === picked)));
     applyModels();
     host.refreshIcons();
+  }
+
+  // --- The page of the models --------------------------------------------------------------------------------------
+
+  /** A meeting of 30 minutes, in characters of transcript, for the estimate of the page. */
+  const HALF_HOUR_CHARS = 27_000;
+
+  /**
+   * The page of the models (mockups of Dec 2026): the job, the service with what is left of it and its switch, a search
+   * with the filters that its list allows, the models in columns of what the list says, and the chosen one in full beside
+   * them. A column or a filter shows only when the list holds what it needs. Words from outside are text only.
+   */
+  function showPage(focus?: string): void {
+    const shown = page;
+    if (!shown) return;
+    const current = shown.models;
+    const role = current.role;
+    const chosen = current.chosen[role];
+    const engine = chosen.engine;
+    const language = host.language();
+    const scroller = scrollerOf(shown.root);
+    const keep = scroller?.scrollTop ?? 0;
+
+    // The job: both choose the same way, one at a time.
+    const jobs = segments({ name: "job", fit: true, icons: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, icon: roleIcon[job], label: t(job === "summary" ? "meetingsModelsSummary" : "meetingsModelsFormat") })) });
+    [...jobs.querySelectorAll("button")].forEach((button, at) => {
+      button.setAttribute("aria-pressed", String(roles[at] === role));
+      button.setAttribute("data-models-focus", `job:${roles[at]}`);
+      button.addEventListener("click", () => {
+        current.role = roles[at];
+        showPage(`job:${roles[at]}`);
+      });
+    });
+
+    // The service: its name chooses another, a line says what is left of it, and its switch, if it has one.
+    const engines = enginesWith(engine);
+    const who = h("select", { "aria-label": t("meetingsEngineRow"), "data-models-focus": "who" }, ...engines.map(entry => h("option", { value: keyOf(entry) }, engineName(entry))));
+    who.value = keyOf(engine);
+    who.addEventListener("change", () => {
+      const next = engines.find(entry => keyOf(entry) === who.value)!;
+      current.chosen[role] = { engine: next, effort: null };
+      load(current, next);
+      showPage("who");
+    });
+    const server = engine.kind === "provider" ? host.servers().find(entry => entry.id === engine.server) : undefined;
+    const own = OWN_SERVERS.includes(server?.template ?? "");
+    const logo = engine.kind === "plan" ? anyIcon(planGlyph[engine.plan]) : server ? anyIcon(server.icon) : icon("cpu");
+    const meta = h("span", { class: "setting-note meetings-models-meta" });
+    const add = actionButton({ icon: "plus", label: h("span", {}, t("meetingsEngineAdd")), class: "meetings-models-add", onClick: () => api.openAdd(add, role) });
+    const listed = current.lists.get(keyOf(engine));
+    const list = engine.kind === "unset" ? undefined : listed?.list;
+    const router = (list ?? []).some(model => model.router);
+    const switchRow = (glyph: string, title: Message, note: Message, on: boolean, focusKey: string, set: (on: boolean) => void) => {
+      const id = `meetings-models-switch-${focusKey}`;
+      const { input, root } = switchControl({ attributes: { "aria-labelledby": id, "data-models-focus": focusKey } });
+      input.checked = on;
+      input.addEventListener("change", () => set(input.checked));
+      return h("div", { class: "meetings-models-switch" }, icon(glyph), h("span", { class: "meetings-models-switch-words" }, h("span", { class: "setting-label", id }, t(title)), h("span", { class: "setting-note" }, t(note))), root);
+    };
+    const card = h("section", { class: "meetings-models-service", "aria-label": t("meetingsEngineRow") },
+      h("span", { class: "meetings-models-logo" }, logo),
+      h("span", { class: "meetings-models-service-words" }, h("span", { class: "group-by-control meetings-models-service-who" }, who, icon("chevron-down")), meta),
+      add,
+      router ? switchRow("shield-check", "meetingsRouterZdrTitle", "meetingsRouterZdrNote", host.zeroRetention(), "zdr", on => {
+        host.setZeroRetention(on);
+        settle(current);
+        showPage("zdr");
+      }) : undefined,
+      own ? switchRow("power", "meetingsOwnStart", "meetingsOwnStartNote", host.ownStart(), "own-start", on => host.setOwnStart(on)) : undefined);
+    shown.apply = () => {
+      const now = current.chosen[current.role].engine;
+      const balance = now.kind === "provider" ? current.balances.get(keyOf(now)) : undefined;
+      setText(meta, now.kind === "plan" ? usageText(host.state()?.plans[now.plan].usage, t, language) : balance ? balanceText(balance, t, language) : "");
+      setHidden(meta, !meta.textContent);
+    };
+
+    // The models: what the list says decides the columns and the filters.
+    const all = list ?? [];
+    const picked = modelOf(engine);
+    const suggested = list ? suggestedModel(role, engine, list) : undefined;
+    const byTokens = all.some(model => tokenPrices(model, language));
+    const priced = all.some(model => costWeight(model) !== undefined);
+    const byUses = !byTokens && all.some(model => model.cost?.multiplier !== null && model.cost?.multiplier !== undefined);
+    const mixed = (has: (model: MeetingModel) => boolean) => all.some(has) && !all.every(has);
+    const fits = (model: MeetingModel) => !model.own?.[role];
+    const included = (model: MeetingModel) => model.cost?.multiplier === 0;
+    const takesEffort = (model: MeetingModel) => model.efforts.length > 0;
+    type Filter = { key: string; glyph: string; word: Message; on: boolean; has: (model: MeetingModel) => boolean; flip: () => boolean };
+    const filters: Filter[] = [];
+    if (router && mixed(model => model.router?.free === true)) filters.push({ key: "free", glyph: "gift", word: "meetingsModelsOnlyFree", on: current.freeOnly, has: model => model.router?.free === true, flip: () => (current.freeOnly = !current.freeOnly) });
+    if (byUses && mixed(included)) filters.push({ key: "included", glyph: "circle-check", word: "meetingsModelsOnlyIncluded", on: current.includedOnly, has: included, flip: () => (current.includedOnly = !current.includedOnly) });
+    if (all.some(model => model.own) && mixed(fits)) filters.push({ key: "fits", glyph: "circle-check", word: role === "summary" ? "meetingsModelsOnlyFitSummary" : "meetingsModelsOnlyFitFormat", on: current.fitOnly, has: fits, flip: () => (current.fitOnly = !current.fitOnly) });
+    if (mixed(takesEffort)) filters.push({ key: "effort", glyph: "brain", word: "meetingsModelsOnlyEffort", on: current.effortOnly, has: takesEffort, flip: () => (current.effortOnly = !current.effortOnly) });
+    // Zero retention is not a filter but a setting: a model that keeps the prompt is never listed while it is on.
+    const base = all.filter(model => !keepsPrompt(model));
+    const passes = (model: MeetingModel) => filters.every(filter => !filter.on || filter.has(model));
+    const ordered = [...base];
+    if (priced) ordered.sort((a, b) => current.dearFirst ? (costWeight(b) ?? -1) - (costWeight(a) ?? -1) : (costWeight(a) ?? Infinity) - (costWeight(b) ?? Infinity));
+    if (all.some(model => model.own)) ordered.sort((a, b) => Number(!fits(a)) - Number(!fits(b)) || (b.own?.context ?? 0) - (a.own?.context ?? 0));
+
+    const search = searchField({ placeholder: list ? fill(t("meetingsModelsSearchCount"), { count: base.length.toLocaleString(language) }) : t("meetingsModelsSearch"), clearLabel: t("meetingsModelsSearchClear"), class: "meetings-models-search" });
+    search.input.value = shown.query;
+    search.input.disabled = !list;
+    search.input.setAttribute("data-models-focus", "search");
+    const chips = filters.map(filter => {
+      const count = base.filter(filter.has).length;
+      return chipOf({ icon: filter.glyph, label: h("span", {}, t(filter.word), h("span", { class: "meetings-models-count" }, count.toLocaleString(language))), class: "meetings-models-filter",
+        attributes: { "aria-pressed": String(filter.on), "data-models-focus": `filter:${filter.key}` },
+        onClick: () => {
+          filter.flip();
+          showPage(`filter:${filter.key}`);
+        } });
+    });
+    const order = priced ? chipOf({ icon: current.dearFirst ? "arrow-down-wide-narrow" : "arrow-up-narrow-wide", class: "meetings-models-filter",
+      label: h("span", {}, t(current.dearFirst ? "meetingsModelsDearest" : "meetingsModelsCheapest")),
+      attributes: { "data-models-focus": "order", "aria-label": t(current.dearFirst ? "meetingsModelsDearFirst" : "meetingsModelsCheapFirst") },
+      onClick: () => {
+        current.dearFirst = !current.dearFirst;
+        showPage("order");
+      } }) : undefined;
+
+    // The columns: prices in and out, a cost per use, or what an own server's model reads and the jobs it can do.
+    const columns: { head: string; class: string; cell: (model: MeetingModel) => Node | string }[] = [];
+    const mark = (ok: boolean, words: string) => h("span", { class: "meetings-models-fit", "data-ok": String(ok), "aria-label": words, role: "img" }, icon(ok ? "circle-check" : "circle-x"));
+    if (byTokens) {
+      columns.push({ head: t("meetingsCostIn"), class: "number", cell: model => priceCell(model, "input") });
+      columns.push({ head: t("meetingsCostOut"), class: "number", cell: model => priceCell(model, "output") });
+    } else if (byUses) {
+      columns.push({ head: t("meetingsModelsCost"), class: "number", cell: model => costText(model, t, language) });
+    }
+    if (all.some(model => model.own)) {
+      columns.push({ head: t("meetingsModelsReads"), class: "number", cell: model => model.own ? contextWords(model.own.context) : "" });
+      for (const job of roles) {
+        columns.push({ head: t(job === "summary" ? "meetingsTaskSummary" : "meetingsTaskFormat"), class: "mark", cell: model => {
+          const why = model.own?.[job];
+          return mark(!why, why ? ownBlocked(why, job) : t(job === "summary" ? "meetingsModelFitsSummary" : "meetingsModelFitsFormat"));
+        } });
+      }
+    }
+    const badges = router || all.some(takesEffort);
+    const template = ["20px", "minmax(0, 1fr)", ...columns.map(column => (column.class === "mark" ? "76px" : byUses ? "96px" : "64px")), ...(badges ? ["40px"] : [])].join(" ");
+    const head = h("div", { class: "meetings-models-head", "aria-hidden": "true" }, h("span"), h("span", {}, t("meetingsModel")), ...columns.map(column => h("span", { class: column.class }, column.head)), ...(badges ? [h("span")] : []));
+    const rows = ordered.map(model => {
+      const blocked = model.own?.[role];
+      const [maker, rest] = router && model.name.includes(": ") ? [model.name.slice(0, model.name.indexOf(": ")), model.name.slice(model.name.indexOf(": ") + 2)] : [undefined, model.name];
+      const context = model.router?.context ? fill(t("meetingsOwnContext"), { count: contextWords(model.router.context) }) : undefined;
+      const sub = [maker, context, model.id === suggested ? t("meetingsModelSuggested") : undefined].filter(Boolean).join(" · ");
+      const row = h("button", { type: "button", role: "option", class: "meetings-models-row", "aria-selected": String(model.id === picked), "aria-disabled": blocked ? "true" : undefined, "data-blocked": blocked ? "" : undefined, "data-models-focus": `model:${model.id}` },
+        h("span", { class: "meetings-models-pick", "aria-hidden": "true" }),
+        h("span", { class: "meetings-models-name" }, h("span", {}, rest), sub ? h("span", { class: "meetings-models-sub" }, sub) : undefined),
+        ...columns.map(column => h("span", { class: column.class }, column.cell(model))),
+        ...(badges ? [h("span", { class: "meetings-models-badges" },
+          model.router?.zdr ? tip({ text: t("meetingsModelZdr") }, h("span", { "aria-label": t("meetingsModelZdr") }, icon("shield-check"))) : undefined,
+          takesEffort(model) ? tip({ text: t("meetingsModelTakesEffort") }, h("span", { "aria-label": t("meetingsModelTakesEffort") }, icon("brain"))) : undefined)] : []));
+      row.style.gridTemplateColumns = template;
+      row.addEventListener("click", () => {
+        current.chosen[role] = { engine: { ...engine, model: model.id } as MeetingEngine, effort: effortFor(model, chosen.effort, suggestedEffort(role, engine)) };
+        showPage(`model:${model.id}`);
+      });
+      return { model, row };
+    });
+    head.style.gridTemplateColumns = template;
+    const none = h("p", { class: "setting-note meetings-models-none" }, t("meetingsModelsNone"));
+    const count = h("p", { class: "setting-note meetings-models-total" });
+    const status = engine.kind === "unset"
+      ? h("p", { class: "setting-note meetings-model-wait", role: "status" }, icon("info"), h("span", {}, t("meetingsModelsUnsetPage")))
+      : list ? undefined
+      : listed?.error
+        ? h("p", { class: "setting-note meetings-model-wait", "data-tone": "bad", role: "status" }, icon("circle-alert"), h("span", {}, t(listed.error)),
+          actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), onClick: () => {
+            current.lists.delete(keyOf(engine));
+            load(current, engine);
+            showPage();
+          } }))
+        : h("p", { class: "setting-note meetings-model-wait", "data-waiting": "", role: "status" }, icon("loader-circle"), h("span", {}, t("meetingsModelsLoading")));
+    const box = h("div", { class: "meetings-models-list", role: "listbox", "aria-label": t("meetingsModel"), "aria-busy": String(!list && engine.kind !== "unset") },
+      ...(list && rows.length ? [head] : []), ...rows.map(entry => entry.row), none, status, count);
+    // The search and the filters fold the rows that do not match away, and the count under the list says how many show.
+    const narrow = () => {
+      shown.query = search.input.value;
+      const words = shown.query.trim().toLowerCase();
+      let showing = 0;
+      for (const { model, row } of rows) {
+        const match = passes(model) && (!words || model.name.toLowerCase().includes(words) || model.id.toLowerCase().includes(words));
+        setHidden(row, !match);
+        if (match) showing += 1;
+      }
+      setHidden(none, showing > 0 || !list);
+      const total = showing === base.length ? fill(t("meetingsModelsTotal"), { count: base.length.toLocaleString(language) }) : fill(t("meetingsModelsShowing"), { count: showing.toLocaleString(language), total: base.length.toLocaleString(language) });
+      setText(count, [total, byTokens ? t("meetingsCostUnit") : "", own ? t("meetingsOwnNoAdvice") : ""].filter(Boolean).join(" · "));
+      setHidden(count, !list || !base.length);
+    };
+    search.input.addEventListener("input", narrow);
+    narrow();
+
+    const parts: HTMLElement[] = [h("h2", { class: "meetings-settings-title", tabindex: "-1" }, t("meetingsModelsPage")), jobs, card];
+    if (engine.kind !== "unset") parts.push(h("div", { class: "meetings-models-tools" }, search.root, ...chips, ...(order ? [order] : [])));
+    const model = list?.find(entry => entry.id === picked);
+    parts.push(h("div", { class: "meetings-models-body" }, box, detail(current, model)));
+    shown.root.replaceChildren(h("div", { class: "meetings-models-page" }, ...parts));
+    shown.apply();
+    host.refreshIcons();
+    if (scroller) scroller.scrollTop = keep;
+    if (focus) shown.root.querySelector<HTMLElement>(`[data-models-focus="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  }
+
+  /** One price of a model, or "Free" in the first column of one that costs nothing. */
+  function priceCell(model: MeetingModel, side: "input" | "output"): Node | string {
+    const prices = tokenPrices(model, host.language());
+    if (!prices) return "";
+    if (model.router?.free) return side === "input" ? h("span", { class: "meetings-models-free" }, t("meetingsModelsFree")) : "";
+    return prices[side];
+  }
+
+  /** The chosen model in full: what it is, what it reads and costs, what it can do, its effort, a meeting's estimate, and Use. */
+  function detail(current: Models, model: MeetingModel | undefined): HTMLElement {
+    const role = current.role;
+    const chosen = current.chosen[role];
+    const engine = chosen.engine;
+    const language = host.language();
+    const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), class: "meetings-models-use", attributes: { "data-models-focus": "use" }, onClick: savePage });
+    const same = roles.every(job => JSON.stringify(current.chosen[job]) === JSON.stringify(host.profile(job)));
+    use.disabled = same || !roles.some(job => ready(current, current.chosen[job]));
+    if (same) use.replaceChildren(icon("check"), h("span", {}, t("meetingsModelsInUse")));
+    if (!model) return h("aside", { class: "meetings-models-detail", "aria-label": t("meetingsModel") }, engine.kind === "plan" ? use : undefined);
+    const fact = (label: string, value: string) => h("div", { class: "meetings-models-fact" }, h("span", {}, label), h("strong", {}, value));
+    const facts: HTMLElement[] = [];
+    const reads = model.own?.context ?? model.router?.context;
+    if (reads) facts.push(fact(t("meetingsModelReadsUpTo"), contextWords(reads)));
+    const prices = tokenPrices(model, language);
+    if (prices) facts.push(fact(t("meetingsCostUnit"), model.router?.free ? t("meetingsModelsFree") : `${prices.input} · ${prices.output}`));
+    else if (costText(model, t, language)) facts.push(fact(t("meetingsModelsCost"), costText(model, t, language)));
+    const line = (glyph: string, words: string, tone?: "ok" | "bad") => h("p", { class: "meetings-models-line", "data-tone": tone }, icon(glyph), h("span", {}, words));
+    const lines: HTMLElement[] = [];
+    if (model.router) lines.push(model.router.zdr ? line("shield-check", t("meetingsModelZdr"), "ok") : line("shield-off", t("meetingsModelNoZdr"), "bad"));
+    if (model.own) {
+      for (const job of roles) {
+        const why = model.own[job];
+        lines.push(why ? line("circle-x", fill(t(job === "summary" ? "meetingsModelNotSummary" : "meetingsModelNotFormat"), { why: ownBlocked(why, job) }), "bad")
+          : line("circle-check", t(job === "summary" ? "meetingsModelFitsSummary" : "meetingsModelFitsFormat"), "ok"));
+      }
+    }
+    lines.push(line("brain", t(model.efforts.length ? "meetingsModelTakesEffort" : "meetingsEffortNone")));
+    const effort = model.efforts.length ? segments({ name: "effort", fit: true, class: "meetings-choice meetings-models-effort", label: t("meetingsEffort"), choices: effortWords.map(([value, word]) => ({ value, label: [effortMark(value), h("span", {}, t(word))] })) }) : undefined;
+    [...(effort?.querySelectorAll("button") ?? [])].forEach((button, at) => {
+      const value = effortWords[at][0];
+      button.setAttribute("aria-pressed", String(chosen.effort === value));
+      button.setAttribute("data-models-focus", `effort:${value}`);
+      button.disabled = !model.efforts.includes(value);
+      button.addEventListener("click", () => {
+        current.chosen[role] = { ...chosen, effort: value };
+        showPage(`effort:${value}`);
+      });
+    });
+    const blocked = model.own?.[role];
+    const words = blocked ? "" : spendWords(runSpend(engine.kind === "unset" ? "unset" : engine.kind, model, HALF_HOUR_CHARS, { summary: role === "summary", classify: role === "summary" }));
+    if (blocked) {
+      use.disabled = true;
+      use.replaceChildren(icon("ban"), h("span", {}, t(role === "summary" ? "meetingsModelNoSummary" : "meetingsModelNoFormat")));
+    }
+    return h("aside", { class: "meetings-models-detail", "aria-label": t("meetingsModel") },
+      h("h3", { class: "meetings-models-title" }, model.name),
+      model.id !== model.name ? h("p", { class: "meetings-models-id" }, model.id) : undefined,
+      model.router?.about ? h("p", { class: "setting-note meetings-models-about" }, model.router.about) : undefined,
+      facts.length ? h("div", { class: "meetings-models-facts" }, ...facts) : undefined,
+      ...lines,
+      effort,
+      model.own && !blocked ? h("p", { class: "setting-note meetings-models-loads" }, icon("settings-2"), h("span", {}, fill(t("meetingsOwnLoads"), { count: contextWords(Math.min(model.own.context, OWN_WANTED_CONTEXT)) }))) : undefined,
+      words ? h("p", { class: "setting-note meetings-models-estimate" }, fill(t("meetingsModelsHalfHour"), { spend: words })) : undefined,
+      use);
+  }
+
+  /** What one run costs, in a few words: free, included, uses of a plan, dollars, or calls. */
+  function spendWords(spend: ReturnType<typeof runSpend>): string {
+    const language = host.language();
+    const count = (n: number) => n.toLocaleString(language, { maximumFractionDigits: 1 });
+    return spend.kind === "free" ? t("runFree") : spend.kind === "included" ? t("runIncluded")
+      : spend.kind === "uses" ? (spend.uses === 1 ? t("runUse") : fill(t("runUses"), { count: count(spend.uses) }))
+      : spend.kind === "dollars" ? fill(t("runDollars"), { amount: spend.dollars.toLocaleString(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: spend.dollars < 0.01 ? 4 : 2 }) })
+      : spend.kind === "calls" ? (spend.calls === 1 ? t("runCall") : fill(t("runCalls"), { count: count(spend.calls) })) : "";
+  }
+
+  /** The element that scrolls `node`: its nearest parent with a scroll of its own. */
+  function scrollerOf(node: HTMLElement): HTMLElement | undefined {
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const overflow = getComputedStyle(parent).overflowY;
+      if (overflow === "auto" || overflow === "scroll") return parent;
+    }
+    return undefined;
   }
 
   /** Why a model of the person's own server cannot do a job, in their words. */
@@ -554,7 +858,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   /** A context in thousands of tokens: "262 K". */
   function contextWords(tokens: number): string {
-    return `${Math.round(tokens / 1024).toLocaleString(host.language())} K`;
+    const language = host.language();
+    // A million and up reads as millions, the way the services say it ("1 M"); less, as thousands of 1,024.
+    if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toLocaleString(language, { maximumFractionDigits: 1 })} M`;
+    return `${Math.round(tokens / 1024).toLocaleString(language)} K`;
   }
 
   function applyModels(): void {
@@ -624,45 +931,19 @@ export function mountEnginePicker(host: EnginePickerHost) {
     ];
   }
 
-  /**
-   * The list of models shows whole rows only: its height drops to the last row that fits, and the chosen model shows in
-   * the middle without a scroll of the person, inside the list only, so the window keeps its top. Rows snap (`meetings.css`).
-   */
-  function wholeRows(box: HTMLElement): void {
-    // The rows that a filter folds away take no room; the names of the price columns stay on top.
-    const rows = [...box.querySelectorAll<HTMLElement>(".meetings-model")].filter(row => !row.hidden);
-    if (rows.length < 2) return;
-    box.style.removeProperty("height");
-    const style = getComputedStyle(box);
-    const head = box.querySelector<HTMLElement>(".meetings-model-head")?.offsetHeight ?? 0;
-    const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + head;
-    const frame = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-    const gap = parseFloat(style.rowGap) || 0;
-    // Offsets, not boxes: the window may still be scaling in.
-    const step = rows[1].offsetTop - rows[0].offsetTop;
-    if (step <= 0) return;
-    const fit = Math.max(2, Math.min(rows.length, Math.floor((box.clientHeight - pad + gap) / step)));
-    box.style.height = `${fit * step - gap + pad + frame}px`;
-    const chosen = rows.findIndex(row => row.getAttribute("aria-selected") === "true");
-    box.scrollTop = chosen < 0 ? 0 : Math.max(0, Math.min(chosen - Math.floor((fit - 1) / 2), rows.length - fit)) * step;
-  }
-
   /** The end of a run: the warning of an edited summary, the note that nothing is saved, the estimate, and the action. */
   function runFoot(run: NonNullable<Models["run"]>, current: Models, model: MeetingModel | undefined): HTMLElement[] {
     const engine = current.chosen.summary.engine;
     const language = host.language();
     const spend = runSpend(engine.kind, model, run.chars, run.redo);
     const count = (n: number) => n.toLocaleString(language, { maximumFractionDigits: 1 });
-    const words = spend.kind === "free" ? t("runFree") : spend.kind === "included" ? t("runIncluded")
-      : spend.kind === "uses" ? (spend.uses === 1 ? t("runUse") : fill(t("runUses"), { count: count(spend.uses) }))
-      : spend.kind === "dollars" ? fill(t("runDollars"), { amount: spend.dollars.toLocaleString(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: spend.dollars < 0.01 ? 3 : 2 }) })
-      : spend.kind === "calls" ? (spend.calls === 1 ? t("runCall") : fill(t("runCalls"), { count: count(spend.calls) })) : "";
+    const words = spendWords(spend);
     const { input, output } = runTokens(run.chars, run.redo);
     const detail = fill(t("runTokensTip"), { input: count(input), output: count(output) });
     const estimate = tip({ text: detail, class: "setting-note meetings-run-estimate", attributes: { tabindex: "0", "aria-label": `${words}. ${detail}` } }, h("span", {}, words));
     const cancel = iconButton({ icon: "x", label: t("cancel"), class: "meetings-run-cancel", onClick: () => dialog.close() });
     const go = actionButton({ tone: "primary", icon: run.redo.trial ? "flask-conical" : "refresh-cw", label: h("span", {}, run.redo.trial ? t("runTrialAction") : run.action), onClick: saveModels });
-    go.disabled = !ready(current.chosen.summary) || (!run.redo.summary && !run.redo.classify);
+    go.disabled = !ready(current, current.chosen.summary) || (!run.redo.summary && !run.redo.classify);
     return [h("div", { class: "meetings-run-foot" }, estimate, cancel.root, go)];
   }
 
@@ -670,7 +951,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function openRun(from: HTMLElement, options: RunOptions): void {
     openWith(from, undefined, () => {
       const current: Models = {
-        role: "summary", chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, balances: new Map(),
+        role: "summary", chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, includedOnly: false, fitOnly: true, balances: new Map(),
         run: { ...options, redo: { ...options.redo } },
       };
       models = current;
@@ -990,10 +1271,21 @@ export function mountEnginePicker(host: EnginePickerHost) {
     openSignIn(from: HTMLElement, plan: MeetingPlan): void {
       openWith(from, undefined, () => startSignIn(plan));
     },
-    /** The model and effort of the two jobs, on the one that `role` names. With a plan, both jobs move to it. */
-    openModels(from: HTMLElement, plan?: MeetingPlan, role: MeetingRole = "summary", after?: () => void): void {
-      openWith(from, undefined, () => openModels(role, plan));
-      afterUse = after;
+    /** The page of the models of the two jobs, on the one that `role` names. With a plan, both jobs move to it. */
+    openModels(_from: HTMLElement, plan?: MeetingPlan, role: MeetingRole = "summary", after?: () => void): void {
+      void host.reloadServers().then(() => {
+        openModels(role, plan);
+        if (page) page.after = after;
+      });
+    },
+    /** Back from the page of the models to the settings, with what it chose and did not use dropped. */
+    closePage(): void {
+      page = undefined;
+      host.closePage();
+    },
+    /** The person left the page of the models: what it chose and did not use is dropped. */
+    leavePage(): void {
+      page = undefined;
     },
     /** "Procesar de nuevo" / "Regenerar": the model and effort for one run, and what is done again. Nothing is saved. */
     openRun,
@@ -1003,11 +1295,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
     },
     /** The state or the servers changed while the window is open: the sign-in shows it. */
     update(): void {
+      page?.apply?.();
       if (dialog.isOpen() && (view === "add" || view === "plan")) show(view);
       else if (dialog.isOpen() && view === "models") applyModels();
     },
     /** Sets every word again after a change of language. */
     retranslate(): void {
+      if (page) showPage();
       if (dialog.isOpen()) show(view);
     },
     close(): void {

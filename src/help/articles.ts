@@ -167,7 +167,7 @@ export const articles: readonly HelpArticle[] = [
     steps: [
       { title: "helpReprocessStep1", text: "helpReprocessStep1Text", shot: { alt: "helpReprocessStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"},{"click":"[data-meeting-row=\"0000000000000001\"]","wait":1200}],"target":".doc-regenerate"} } },
       { title: "helpReprocessStep2", text: "helpReprocessStep2Text" },
-      { title: "helpReprocessStep3", text: "helpReprocessStep3Text", shot: { alt: "helpReprocessStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"}],"target":".meetings-gear"} } },
+      { title: "helpReprocessStep3", text: "helpReprocessStep3Text", shot: { alt: "helpReprocessStep3Alt", scene: {"query":"?meetings=copilot&server-samples","open":[{"click":".sidebar [data-view=\"meetings\"]"},{"click":".meetings-gear","wait":900},{"click":"#meetings-settings-tab-summaries","wait":500},{"click":"[data-models-open=\"summary\"]","wait":1500}],"target":".meetings-models-tools","also":".meetings-models-service","frame":"#meetings-models-page","width":720,"height":360} } },
     ],
     tip: "helpReprocessTip",
     trouble: ["helpReprocessTrouble1"],

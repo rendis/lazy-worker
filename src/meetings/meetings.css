@@ -646,8 +646,6 @@
 /* The models of a plan: each job is a menu of models and its effort. */
 .meetings-models-effort { min-width: 230px; }
 .meetings-plan-usage { margin-bottom: 4px; color: var(--secondary); }
-/* Its action stays at the foot of the window while the rest scrolls, so it shows in a window 640 px high. */
-.meetings-models-foot { position: sticky; bottom: 0; z-index: 2; margin-top: var(--space-s); padding-bottom: 2px; border-top: 1px solid var(--hairline); background: var(--panel); }
 /* The select of the live text is as wide as its words, so its chevron stays inside it. */
 .meetings-form-row.meetings-models-select > :last-child { flex: none; width: auto; }
 /* The models of an engine: one list, each row a whole name with what it costs at the end. A list entry stays still under a press. */
@@ -662,11 +660,8 @@
 .meetings-model-head > :first-child { justify-self: start; }
 .meetings-model-price { grid-column: 4; color: var(--secondary); font-size: var(--text-xs); font-weight: 400; }
 /* The box gives room to what is under it (the effort and the action): in a window 640 px high it is shorter, and every row shows. */
-.meetings-model-list { display: grid; align-content: start; gap: 2px; height: clamp(96px, calc(100vh - 470px), 248px); overflow: auto; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-m); scroll-snap-type: y mandatory; scroll-padding-block: 4px; }
-/* A scroll ends on a whole row: the list is sized to whole rows (`wholeRows`). */
-.meetings-model-list > .meetings-model { scroll-snap-align: start; }
+.meetings-model-list { display: grid; align-content: start; gap: 2px; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-m); }
 /* A row snaps under the names of the price columns, which stay on top. */
-.meetings-model-list:has(> .meetings-model-head) { scroll-padding-top: 30px; }
 .meetings-model-effort { display: inline-flex; color: var(--secondary); }
 .meetings-model-effort svg { width: 14px; height: 14px; }
 .meetings-model {
@@ -710,7 +705,6 @@
 .meetings-engine-body:has(> .meetings-engine-scroll) { grid-template-rows: minmax(0, 1fr) auto; gap: 0; overflow: hidden; padding-inline-end: 0; }
 .meetings-engine-scroll { display: grid; align-content: start; gap: 4px; min-height: 0; padding-inline-end: 2px; overflow: hidden auto; }
 .meetings-engine-scroll > .meetings-model-wait { height: auto; padding-block: 12px; }
-.meetings-engine-body:has(.meetings-run-foot) .meetings-model-list { height: auto; overflow: visible; scroll-snap-type: none; }
 .meetings-engine-body:has(.meetings-run-foot) .meetings-model-head { position: static; }
 .meetings-run-foot {
   display: flex; align-items: center; gap: var(--space-s); margin-top: var(--space-s); padding-top: 10px; padding-bottom: 2px;
@@ -778,3 +772,75 @@
 .meetings-meter-part[data-low] .meetings-meter-figure { color: var(--pending-color); }
 /* The steps of the pass of the meeting that just ended, under its summary row. */
 .meeting-finish-steps { margin: 2px 0 6px; padding: 10px 12px; border-radius: var(--radius-m); background: var(--glass); }
+
+/* The page of the AI models: the job, the service with its switch, the search and filters, the models in columns and the chosen one beside them. */
+.meetings-models-host { --page-gutter: clamp(32px, 4.4vw, 92px); height: 100%; overflow: hidden auto; padding: var(--main-pad-top) var(--page-gutter) 0; }
+.meetings-models-page { display: grid; gap: var(--space-m); padding-bottom: var(--scroll-end, 40px); }
+.meetings-models-page > .meetings-settings-title { margin: 0; }
+.meetings-models-page > .meetings-models-jobs { justify-self: start; width: auto; }
+.meetings-models-service { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--glass); }
+.meetings-models-logo { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--panel); }
+.meetings-models-logo :is(.lucide, .brand-icon) { width: 20px; height: 20px; }
+.meetings-models-service-words { display: grid; gap: 2px; min-width: 0; }
+.meetings-models-service-who { justify-self: start; max-width: 100%; }
+.meetings-models-service-who select { max-width: 100%; font-size: var(--text-m); font-weight: 650; text-overflow: ellipsis; }
+.meetings-models-meta[hidden] { display: none; }
+.meetings-models-switch { grid-column: 1 / -1; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.meetings-models-switch > .lucide { justify-self: center; width: 18px; height: 18px; color: var(--secondary); }
+.meetings-models-switch-words { display: grid; gap: 2px; min-width: 0; }
+.meetings-models-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.meetings-models-tools .meetings-models-search { flex: 1 1 160px; min-width: 160px; }
+.meetings-models-filter.chip { min-height: 34px; padding: 4px 11px; font-size: var(--text-s); font-weight: 600; }
+.meetings-models-filter.chip[aria-pressed="true"] { border-color: var(--choice); background: var(--choice); color: var(--choice-ink); }
+.meetings-models-filter.chip[aria-pressed="true"] .lucide { color: var(--choice-ink); }
+.meetings-models-count { margin-inline-start: 7px; font-weight: 500; opacity: .7; font-variant-numeric: tabular-nums; }
+.meetings-models-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(250px, 1fr); align-items: start; gap: var(--space-m); }
+.meetings-models-list { display: grid; border: 1px solid var(--hairline); border-radius: var(--radius-m); overflow: hidden; }
+.meetings-models-head, .meetings-models-row { display: grid; align-items: center; gap: 8px; padding: 0 12px; }
+.meetings-models-head { min-height: 32px; border-bottom: 1px solid var(--hairline); background: var(--panel); color: var(--secondary); font-size: var(--text-xs); }
+.meetings-models-row { width: 100%; min-height: 48px; margin: 0; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: transparent; box-shadow: none; color: inherit; text-align: start; font: inherit; font-size: var(--text-s); cursor: default; }
+.meetings-models-row:hover { background: var(--choice-wash); }
+.meetings-models-row[aria-selected="true"] { background: var(--choice-wash-strong); }
+.meetings-models-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.meetings-models-row[data-blocked] { color: var(--secondary); }
+.meetings-models-row[hidden], .meetings-models-none[hidden], .meetings-models-total[hidden] { display: none; }
+.meetings-models-pick { width: 16px; height: 16px; border: 1.5px solid var(--line); border-radius: 50%; }
+.meetings-models-row[aria-selected="true"] .meetings-models-pick { border-color: var(--choice); background: radial-gradient(circle, var(--choice-ink) 0 3px, var(--choice) 3.5px); }
+.meetings-models-name { display: grid; gap: 1px; min-width: 0; }
+.meetings-models-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meetings-models-name > :first-child { font-weight: 600; }
+.meetings-models-sub { color: var(--secondary); font-size: var(--text-xs); }
+:is(.meetings-models-head, .meetings-models-row) > .number { justify-self: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:is(.meetings-models-head, .meetings-models-row) > .mark { justify-self: center; }
+.meetings-models-free { color: var(--online); font-weight: 650; }
+.meetings-models-fit { display: inline-grid; color: var(--online); }
+.meetings-models-fit[data-ok="false"] { color: var(--pending-color); }
+.meetings-models-fit .lucide, .meetings-models-badges .lucide { width: 15px; height: 15px; }
+.meetings-models-badges { display: flex; justify-content: flex-end; gap: 5px; color: var(--secondary); }
+.meetings-models-none, .meetings-models-total { margin: 0; padding: 9px 12px; }
+.meetings-models-total { border-top: 1px solid var(--hairline); font-size: var(--text-xs); }
+.meetings-models-list > .meetings-model-wait { height: 220px; }
+.meetings-models-detail { position: sticky; top: 0; display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--glass); }
+.meetings-models-detail:empty { display: none; }
+.meetings-models-body:has(> .meetings-models-detail:empty) { grid-template-columns: minmax(0, 1fr); }
+.meetings-models-title { margin: 0; font-size: var(--text-l); overflow-wrap: anywhere; }
+.meetings-models-id { margin: -6px 0 0; color: var(--secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.meetings-models-about { margin: 0; line-height: 1.45; }
+.meetings-models-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.meetings-models-fact { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-m); }
+.meetings-models-fact > span { color: var(--secondary); font-size: var(--text-xs); }
+.meetings-models-fact > strong { font-variant-numeric: tabular-nums; }
+.meetings-models-line { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: var(--text-s); line-height: 1.35; }
+.meetings-models-line .lucide { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+.meetings-models-line[data-tone="ok"] { color: var(--online); }
+.meetings-models-line[data-tone="bad"] { color: var(--pending-color); }
+.meetings-models-detail .meetings-models-effort { width: 100%; min-width: 0; }
+.meetings-models-loads { display: flex; gap: 7px; margin: 0; }
+.meetings-models-loads .lucide { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.meetings-models-estimate { margin: 0; }
+.meetings-models-use { justify-self: stretch; justify-content: center; }
+/* A narrow window puts the chosen model under the list. */
+@media (max-width: 860px) {
+  .meetings-models-body { grid-template-columns: minmax(0, 1fr); }
+  .meetings-models-detail { position: static; }
+}

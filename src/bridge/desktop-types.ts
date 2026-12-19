@@ -394,8 +394,8 @@ export type MeetingTrial = { state: "working" | "ready" | "failed"; code: string
 export type MeetingRole = "format" | "summary";
 /** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
 export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost; own?: MeetingOwnFit; router?: MeetingRouter };
-/** What OpenRouter says of a model: it costs nothing, and it has an endpoint that keeps no prompt (zero data retention). */
-export type MeetingRouter = { free: boolean; zdr: boolean };
+/** What OpenRouter says of a model: it costs nothing, it has an endpoint that keeps no prompt (zero data retention), what it reads, and what it is. */
+export type MeetingRouter = { free: boolean; zdr: boolean; /** The most tokens it reads. */ context?: number; /** The first words of OpenRouter's description of it (text only). */ about?: string };
 /** What is left on an OpenRouter account: its credits in US dollars, and the requests to free models left today of the day's limit. `null` is not known. */
 export type MeetingBalance = { credits: number | null; freeLeft: number | null; freeLimit: number | null };
 /** What a model of the person's own server (Ollama, LM Studio) can do: its longest context in tokens, and why each job may not use it. */

@@ -35,3 +35,8 @@ test("a key without prices says the calls, and nothing ticked spends nothing", (
   assert.deepEqual(runSpend("provider", { id: "m", name: "M", efforts: [] }, 1000, all), { kind: "calls", calls: 2 });
   assert.deepEqual(runSpend("plan", copilot(1), 1000, { summary: false, classify: false }), { kind: "none" });
 });
+
+test("a key's model that costs nothing says free, not zero dollars", () => {
+  const model = { id: "m:free", name: "M", efforts: [], cost: { multiplier: null, input: 0, output: 0 } };
+  assert.deepEqual(runSpend("provider", model, 40_000, all), { kind: "free" });
+});

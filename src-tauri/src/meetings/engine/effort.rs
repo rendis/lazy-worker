@@ -37,11 +37,17 @@ pub struct ModelChoice {
 }
 
 /// What OpenRouter says of a model: `free` costs nothing (an id that ends in `:free`, or a price of 0 in and out), and `zdr`
-/// has an endpoint that keeps no prompt (`GET /api/v1/endpoints/zdr`, read 2026-12-19).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+/// has an endpoint that keeps no prompt (`GET /api/v1/endpoints/zdr`, read 2026-12-19). `context` is the most tokens it reads,
+/// and `about` the first words of OpenRouter's description of it (shown as text only).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Router {
     pub free: bool,
     pub zdr: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 /// What is left on an OpenRouter account: its credits (1 credit is 1 US dollar), and the requests to free models left today

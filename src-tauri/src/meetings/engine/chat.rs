@@ -556,7 +556,7 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
             let cost = if copilot { entry.get("billing").and_then(copilot_cost) } else if router { router_cost(entry) } else { None };
             // The zero data retention of each model comes from its own list (`fetch_models`).
             let free = id.ends_with(":free") || cost.is_some_and(|cost| cost.input == Some(0.0) && cost.output == Some(0.0));
-            let router = router.then_some(effort::Router { free, zdr: false });
+            let router = router.then(|| effort::Router { free, zdr: false, context: entry.get("context_length").and_then(Value::as_u64), about: about(entry) });
             Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost, own: None, router })
         })
         .collect();
@@ -566,6 +566,20 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
         models.sort_by(|a, b| weight(a).total_cmp(&weight(b)));
     }
     models
+}
+
+/// The first sentences of OpenRouter's description of a model, up to 280 characters on a word, with no line breaks.
+fn about(entry: &Value) -> Option<String> {
+    let text = entry.get("description")?.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    if text.chars().count() <= 280 {
+        return Some(text);
+    }
+    let cut: String = text.chars().take(280).collect();
+    let cut = cut.rfind(". ").map(|at| cut[..=at].to_owned()).unwrap_or_else(|| format!("{}…", cut[..cut.rfind(' ').unwrap_or(cut.len())].trim_end()));
+    Some(cut)
 }
 
 /// What an OpenRouter model costs, in credits (US dollars) for a million tokens: its `pricing` names US dollars for one token,
@@ -791,7 +805,8 @@ mod tests {
     fn openrouter_lists_what_each_model_costs_and_whether_it_is_free_and_leaves_out_one_that_writes_no_text() {
         let body = json!({"data": [
             {"id": "anthropic/claude-sonnet-5.5", "pricing": {"prompt": "0.000003", "completion": "0.000015"}, "architecture": {"output_modalities": ["text"]},
-             "reasoning": {"supported_efforts": ["max", "high", "low"]}},
+             "reasoning": {"supported_efforts": ["max", "high", "low"]}, "context_length": 1000000,
+             "description": "Sonnet for everyday work.\nIt reads code well."},
             {"id": "z-ai/glm-5.3:free", "pricing": {"prompt": "0", "completion": "0"}},
             {"id": "mistralai/mistral-nemo", "pricing": {"prompt": "0", "completion": "0"}},
             {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}},
@@ -800,11 +815,14 @@ mod tests {
         let models = parse_models(body.to_string().as_bytes(), "openrouter");
         assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), vec!["z-ai/glm-5.3:free", "mistralai/mistral-nemo", "anthropic/claude-sonnet-5.5", "openrouter/auto"], "the cheapest first, a model with no price last");
         assert_eq!(models[2].cost, Some(effort::Cost { multiplier: None, input: Some(3.0), output: Some(15.0) }), "US dollars for a token become credits for a million");
-        assert_eq!(models.iter().map(|model| model.router.unwrap().free).collect::<Vec<_>>(), vec![true, true, false, false]);
-        assert!(models.iter().all(|model| !model.router.unwrap().zdr), "zero retention comes from its own list");
+        assert_eq!(models.iter().map(|model| model.router.as_ref().unwrap().free).collect::<Vec<_>>(), vec![true, true, false, false]);
+        assert!(models.iter().all(|model| !model.router.as_ref().unwrap().zdr), "zero retention comes from its own list");
         assert!(models[3].cost.is_none(), "a negative price says nothing");
         assert_eq!(models[2].efforts, vec![Effort::Low, Effort::High], "the levels that the model names, of the ones the app offers");
         assert!(models[0].efforts.is_empty(), "a model that names no level takes none");
+        let sonnet = models[2].router.as_ref().unwrap();
+        assert_eq!((sonnet.context, sonnet.about.as_deref()), (Some(1_000_000), Some("Sonnet for everyday work. It reads code well.")), "its context, and its description on one line");
+        assert_eq!(about(&json!({"description": format!("{}. {}", "a".repeat(200), "b".repeat(200))})).as_deref(), Some(format!("{}.", "a".repeat(200)).as_str()), "a long one ends on a sentence");
         assert_eq!(zdr_models(br#"{"data":[{"model_id":"z-ai/glm-5.3:free"},{"model_id":"z-ai/glm-5.3:free"},{"name":"x"}]}"#).len(), 1);
     }
 

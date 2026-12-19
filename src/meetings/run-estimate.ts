@@ -33,6 +33,7 @@ export function runSpend(engine: "unset" | "plan" | "provider", model: MeetingMo
   // A plan bills its own usage (a multiplier of uses, or nothing), never dollars, whatever token prices the list also carries.
   if (engine === "plan") return cost?.multiplier === 0 ? { kind: "included" } : { kind: "uses", uses: calls * (cost?.multiplier ?? 1) };
   if (cost && (cost.input !== null || cost.output !== null)) {
+    if (!cost.input && !cost.output) return { kind: "free" };
     const { input, output } = runTokens(chars, redo);
     return { kind: "dollars", dollars: (input * (cost.input ?? 0) + output * (cost.output ?? 0)) / 1_000_000 };
   }
