@@ -198,6 +198,6 @@ mod tests {
             _ => unreachable!(),
         };
         assert_eq!((named(Role::Format).as_str(), named(Role::Summary).as_str()), (CHATGPT_FAST_MODEL, CHATGPT_MODEL));
-        assert_eq!(with_suggested_model(Engine::Local, Role::Format), Engine::Local);
+        assert_eq!(with_suggested_model(Engine::Unset, Role::Format), Engine::Unset);
     }
 }

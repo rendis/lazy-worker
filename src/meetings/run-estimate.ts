@@ -26,10 +26,9 @@ export function runTokens(chars: number, redo: { summary: boolean; classify: boo
   return { input, output };
 }
 
-export function runSpend(engine: "local" | "plan" | "provider", model: MeetingModel | undefined, chars: number, redo: { summary: boolean; classify: boolean }): RunSpend {
+export function runSpend(engine: "unset" | "plan" | "provider", model: MeetingModel | undefined, chars: number, redo: { summary: boolean; classify: boolean }): RunSpend {
   const calls = Number(redo.summary) + Number(redo.classify);
-  if (calls === 0) return { kind: "none" };
-  if (engine === "local") return { kind: "free" };
+  if (calls === 0 || engine === "unset") return { kind: "none" };
   const cost = model?.cost;
   // A plan bills its own usage (a multiplier of uses, or nothing), never dollars, whatever token prices the list also carries.
   if (engine === "plan") return cost?.multiplier === 0 ? { kind: "included" } : { kind: "uses", uses: calls * (cost?.multiplier ?? 1) };

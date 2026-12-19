@@ -96,9 +96,13 @@ pub enum Plan {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Engine {
-    /// Gemma 4 E4B on this device. It is the default, so a meeting never leaves without choosing.
+    /// Not chosen yet: meetings are recorded and transcribed, and their summaries wait until the person picks an engine.
+    /// Nothing leaves the device.
     #[default]
-    Local,
+    Unset,
+    /// A function of the prompt in place of a service (`Engines::set_test`).
+    #[cfg(test)]
+    Test,
     /// A plan that the person signed in to, and the model chosen there. No model is the suggested one of the job.
     Plan { plan: Plan, #[serde(default, skip_serializing_if = "Option::is_none")] model: Option<String> },
     /// A provider server of the shared providers list (the one Proxy uses), and the model chosen there.
@@ -277,8 +281,6 @@ pub struct Settings {
     /// The engine of the summaries. An older file called it `engine`.
     #[serde(alias = "engine", deserialize_with = "profile_or_engine")]
     pub summary: Profile,
-    /// When the engine does not answer, write the summary on this device.
-    pub fallback_local: bool,
     /// What to do when a plan has little left. On disk it sits at the root of the preferences (`preferences::save`), so a
     /// version that does not know it still reads the rest.
     pub plan_limit: PlanLimit,
@@ -323,7 +325,6 @@ impl Default for Settings {
             owner_name: None,
             format: Profile::default(),
             summary: Profile::default(),
-            fallback_local: false,
             plan_limit: PlanLimit::default(),
             live_format: false,
             auto_organize: true,
@@ -346,7 +347,7 @@ pub enum LimitAction {
     /// The bell says it, and the plan is still used.
     #[default]
     Warn,
-    /// The plan is not called: the summary is written on this device when the person asked for that, or waits.
+    /// The plan is not called: the summary waits.
     Stop,
 }
 
@@ -487,7 +488,7 @@ mod tests {
         assert_eq!(settings.summary_language, SummaryLanguage::AsSpoken);
         assert_eq!(settings.spoken_language, SpokenLanguage::Auto);
         assert_eq!((settings.format.clone(), settings.summary.clone()), (Profile::default(), Profile::default()));
-        assert!(!settings.fallback_local);
+        assert_eq!(settings.summary.engine, Engine::Unset, "nothing leaves the device until the person chooses");
         assert_eq!(settings.output, Output::Direct);
         assert!(settings.hide_on_capture && settings.require_touch_id);
         assert_eq!(settings.relock, Relock::Idle10);

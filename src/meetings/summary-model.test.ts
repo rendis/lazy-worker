@@ -15,8 +15,8 @@ test("a press shows as queued at once, the pass takes over, and a failure keeps 
   assert.equal(model.queued, true);
   model.summaryEvent(state("running", "working"));
   assert.deepEqual([model.queued, model.working.running], [false, true]);
-  model.summaryEvent(state("running", "failed", "meetingsLocalMissing"));
-  assert.deepEqual([model.queued, model.working.running, model.summaryFailed, model.summaryCode], [false, false, true, "meetingsLocalMissing"]);
+  model.summaryEvent(state("running", "failed", "meetingsEngineUnset"));
+  assert.deepEqual([model.queued, model.working.running, model.summaryFailed, model.summaryCode], [false, false, true, "meetingsEngineUnset"]);
   model.queue();
   assert.deepEqual([model.queued, model.summaryFailed], [true, false], "the press clears the old failure");
   model.summaryEvent(state("running", "current"));
@@ -33,8 +33,8 @@ test("a press that the app never answers goes back, and the text correction that
   assert.equal(model.queued, false);
   model.summaryEvent(state("format", "working"));
   assert.equal(model.working.format, true);
-  model.summaryEvent(state("format", "failed", "meetingsLocalMissing"));
-  assert.deepEqual([model.working.format, model.formatCode], [false, "meetingsLocalMissing"]);
+  model.summaryEvent(state("format", "failed", "meetingsEngineUnset"));
+  assert.deepEqual([model.working.format, model.formatCode], [false, "meetingsEngineUnset"]);
   model.summaryEvent(state("format", "done"));
   assert.equal(model.formatCode, null);
 });

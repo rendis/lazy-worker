@@ -412,7 +412,7 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
     assert!(!f.vault.expire(Retention::Days7, due));
     let mut segments = call.segments;
     segments.sort_by_key(|s| (s.start_ms, s.id));
-    let summary = local_summary(&folder.0, &segments);
+    let summary = meeting_summary(&segments);
     f.vault.put_summary(&f.meeting, f.vault.stand(&f.meeting), &summary).unwrap();
     assert!(!f.vault.expire(Retention::Days7, due - 1));
     wait_for("retention after the writer releases the vault", || f.vault.expire(Retention::Days7, due));
@@ -426,19 +426,17 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
     assert!(f.vault.picture(&f.meeting, 1).is_err());
 }
 
-/// Send all the recorded speech through the same local writer, context windows,
-/// citation checks and task validation that the final meeting document uses.
-fn local_summary(folder: &Path, segments: &[Segment]) -> serde_json::Value {
-    use crate::meetings::{engine::local::Local, settings::SummaryLanguage, summary::{self, prompt}};
-    let file = "engine/gemma-4-E4B-it-Q4_0.gguf";
-    let cached = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache/lazy-worker-poc/models/gemma-4-e4b/gemma-4-E4B-it-Q4_0.gguf");
-    std::fs::create_dir_all(folder.join("engine")).unwrap();
-    symlink(cached, folder.join(file)).unwrap();
-    let store = ModelStore::new_for(folder.to_owned(), Some(16 << 30));
-    let engine = Local::new(crate::platform::system().language_model, store);
+/// The summary of the recorded speech: through the real engine of the environment (`engine::real_tests::real_engine`), with
+/// the context windows, citation checks and task validation of the final meeting document; without one, a summary that
+/// cites the first line, as the retention check needs only a summary.
+fn meeting_summary(segments: &[Segment]) -> serde_json::Value {
+    use crate::meetings::{engine::real_tests::real_engine, settings::SummaryLanguage, summary::{self, prompt}};
+    let Some(engine) = real_engine() else {
+        return serde_json::json!({"decisions": [{"text": "the meeting happened", "sources": [segments[0].id]}]});
+    };
     let style = prompt::Style { language: SummaryLanguage::Es, ..Default::default() };
     let summary = summary::final_summary(&engine, &style, segments, &Default::default(), &[], &|stage, part| {
-        eprintln!("local summary: {stage} {part:?}");
+        eprintln!("summary: {stage} {part:?}");
     }).expect("a structured meeting summary");
     assert!(summary.decisions.iter().chain(&summary.tasks).chain(&summary.questions).chain(&summary.key_points).any(|item| !item.sources.is_empty()), "the summary must cite the transcript");
     summary.to_value()

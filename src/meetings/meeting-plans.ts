@@ -17,9 +17,8 @@ export function planName(plan: MeetingPlan, t: Translate): string {
   return t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
 }
 
-/** The engine of a usage line or a quote (`local`, `chatgpt`, `copilot`, or the name of a provider server) in words. */
+/** The engine of a usage line or a quote (`chatgpt`, `copilot`, or the name of a provider server) in words. */
 export function engineLabel(engine: string, t: Translate): string {
-  if (engine === "local") return t("meetingsEngineLocal");
   return engine === "chatgpt" || engine === "copilot" ? planName(engine, t) : engine;
 }
 

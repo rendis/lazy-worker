@@ -10,14 +10,12 @@ const model = (status: MeetingsModelState["status"], bytes = 1000, done = status
   done,
   error: null,
   variant: null,
-  fit: "fits",
 });
 
 const allModels = (overrides: Partial<MeetingsState["models"]> = {}): MeetingsState["models"] => ({
   transcription: model("ready", 500),
   cohereNano: model("missing", 800),
   voices: model("ready", 200),
-  local: model("missing", 4000),
   screens: model("missing", 3000),
   embedding: model("ready", 300),
   ...overrides,
@@ -32,17 +30,16 @@ const settings = (overrides: Partial<MeetingsSettings> = {}): MeetingsSettings =
   hideWhileRecording: false,
   sharedScreens: false,
   keepTranscriptDays: 0,
-  summary: { engine: { kind: "local" }, model: null, effort: null },
-  format: { engine: { kind: "local" }, model: null, effort: null },
+  summary: { engine: { kind: "unset" }, effort: null },
+  format: { engine: { kind: "unset" }, effort: null },
   planLimit: { mode: "off", percent: 20 },
   summaryInstructions: "",
   ...overrides,
 });
 
-test("needs follows speech engine, local summary adoption, and sharedScreens toggle", () => {
+test("needs follows the speech engine and the sharedScreens toggle, and never a summary model", () => {
   assert.deepEqual(needs(settings(), undefined), []);
 
-  // Local summary starts missing (unchosen), so it is excluded from needs until started.
   const base = needs(settings(), allModels());
   assert.deepEqual(base.map(n => [n.kind, n.essential]), [
     ["transcription", true],
@@ -53,13 +50,12 @@ test("needs follows speech engine, local summary adoption, and sharedScreens tog
   // Cohere Nano in auto mode requires both cohereNano and Whisper (transcription) as essential.
   const cohereAuto = needs(
     settings({ transcriptionEngine: "cohereNano", spokenLanguage: "auto", sharedScreens: true }),
-    allModels({ local: model("downloading", 4000, 1000) }),
+    allModels(),
   );
   assert.deepEqual(cohereAuto.map(n => [n.kind, n.essential]), [
     ["cohereNano", true],
     ["transcription", true],
     ["voices", true],
-    ["local", false],
     ["screens", false],
     ["embedding", false],
   ]);
@@ -103,12 +99,8 @@ test("progressOf computes remaining bytes, moving/paused states, and completion 
   assert.equal(progressOf(allDone).started, false);
 });
 
-test("summariesChosen requires a non-local engine or a non-missing local model", () => {
-  assert.equal(summariesChosen(settings(), allModels({ local: model("missing") })), false);
-  assert.equal(summariesChosen(settings(), allModels({ local: model("downloading") })), true);
-  assert.equal(summariesChosen(settings(), allModels({ local: model("ready") })), true);
-  assert.equal(
-    summariesChosen(settings({ summary: { engine: { kind: "plan", plan: "chatgpt" }, model: "gpt", effort: "low" } }), allModels()),
-    true,
-  );
+test("summaries are chosen once an engine writes them", () => {
+  assert.equal(summariesChosen(settings()), false);
+  assert.equal(summariesChosen(settings({ summary: { engine: { kind: "plan", plan: "chatgpt", model: "gpt" }, effort: "low" } })), true);
+  assert.equal(summariesChosen(settings({ summary: { engine: { kind: "provider", server: "ollama", model: "qwen" }, effort: null } })), true);
 });

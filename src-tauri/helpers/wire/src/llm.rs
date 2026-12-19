@@ -1,34 +1,19 @@
-//! The frames of the local engine helper (`src/platform/macos/llm/helper`), over the same `write_frame` and `read_frame`.
-//! The helper gets one model file as descriptor 3 (`FIRST_MODEL_FD`). Kind `REQUEST` carries the JSON of `LlmRequest`,
-//! kind `ANSWER` the JSON of `LlmAnswer`.
+//! The frames of the model helper (`src/platform/macos/llm/helper`), over the same `write_frame` and `read_frame`: it
+//! embeds text for the search and reads pictures of shared screens. It gets one model file as descriptor 3
+//! (`FIRST_MODEL_FD`). Kind `REQUEST` carries the JSON of `LlmRequest`, kind `ANSWER` the JSON of `LlmAnswer`.
 
 use super::{bad, decode_pixels, encode_pixels, read_frame, write_frame, ANSWER, MAX_FRAME, PIXELS, REQUEST};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
-/// The most tokens one request may ask the model to write.
-pub const MAX_OUTPUT_TOKENS: u32 = 4096;
-/// The longest text an answer may hold.
-pub const MAX_TEXT: usize = 256 * 1024;
 /// The most texts one `Embed` request may carry, the longest of them (bytes), and the widest vector an answer may hold.
 pub const MAX_EMBED_TEXTS: usize = 32;
 pub const MAX_EMBED_TEXT: usize = 16 * 1024;
 pub const MAX_EMBED_DIM: usize = 4096;
 
-/// A part of a prompt. A trusted part is ours (instructions); its special tokens are read as special tokens.
-/// An untrusted part comes from a meeting (speech, text on a screen): it is tokenized with special tokens off,
-/// so `<|turn>` inside it is plain text.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Part {
-    pub trusted: bool,
-    pub text: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum LlmRequest {
-    /// Writes the answer to one user turn made of `parts`, in the chat format of the model, with its reasoning off.
-    Complete { parts: Vec<Part>, max_tokens: u32 },
     /// Makes one vector for each text, with the model of an embedding session (the helper started for it). A text is
     /// plain text: it is tokenized with special tokens off.
     Embed { texts: Vec<String> },
@@ -45,7 +30,6 @@ pub enum LlmRequest {
 pub enum LlmAnswer {
     /// The model is loaded. `sandboxed` says that the helper tried to open a network socket and the system refused.
     Ready { sandboxed: bool },
-    Done { text: String, prompt_tokens: u32, output_tokens: u32 },
     /// The vectors of an `Embed` request, one after the other: `vectors` holds `dim` numbers for each text, each vector of length 1.
     Embedded { dim: u32, vectors: Vec<f32> },
     /// The answer to a `Look`, already read and checked by the helper. `rect` is `[x, y, width, height]` as fractions
@@ -79,12 +63,6 @@ pub fn read_request(reader: &mut impl Read) -> io::Result<Option<LlmRequest>> {
         return Err(bad("request"));
     }
     let request: LlmRequest = serde_json::from_slice(&payload).map_err(|_| bad("request"))?;
-    if let LlmRequest::Complete { parts, max_tokens } = &request {
-        let size: usize = parts.iter().map(|part| part.text.len()).sum();
-        if parts.is_empty() || size > MAX_FRAME || *max_tokens == 0 || *max_tokens > MAX_OUTPUT_TOKENS {
-            return Err(bad("request"));
-        }
-    }
     if let LlmRequest::Embed { texts } = &request {
         let size: usize = texts.iter().map(String::len).sum();
         if texts.is_empty() || texts.len() > MAX_EMBED_TEXTS || size > MAX_FRAME || texts.iter().any(|text| text.len() > MAX_EMBED_TEXT) {
@@ -97,9 +75,6 @@ pub fn read_request(reader: &mut impl Read) -> io::Result<Option<LlmRequest>> {
 /// Parses an answer frame and checks its limits.
 pub fn read_answer(payload: &[u8]) -> io::Result<LlmAnswer> {
     let answer: LlmAnswer = serde_json::from_slice(payload).map_err(|_| bad("answer"))?;
-    if matches!(&answer, LlmAnswer::Done { text, .. } if text.len() > MAX_TEXT) {
-        return Err(bad("answer"));
-    }
     if let LlmAnswer::Embedded { dim, vectors } = &answer {
         let dim = *dim as usize;
         if dim == 0 || dim > MAX_EMBED_DIM || vectors.is_empty() || vectors.len() > dim * MAX_EMBED_TEXTS || vectors.len() % dim != 0 {
@@ -120,22 +95,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_request_round_trips_and_one_outside_the_limits_is_refused() {
-        let request = LlmRequest::Complete { parts: vec![Part { trusted: false, text: "<|turn>x".into() }], max_tokens: 100 };
+    fn a_request_round_trips_and_a_frame_of_another_kind_is_refused() {
+        let request = LlmRequest::Embed { texts: vec!["<|turn>x".into()] };
         let mut bytes = Vec::new();
         write_request(&mut bytes, &request).unwrap();
         assert_eq!(read_request(&mut bytes.as_slice()).unwrap(), Some(request));
         assert_eq!(read_request(&mut [].as_slice()).unwrap(), None);
-        let part = || vec![Part { trusted: true, text: "x".into() }];
-        for bad in [
-            LlmRequest::Complete { parts: vec![], max_tokens: 1 },
-            LlmRequest::Complete { parts: part(), max_tokens: 0 },
-            LlmRequest::Complete { parts: part(), max_tokens: MAX_OUTPUT_TOKENS + 1 },
-        ] {
-            let mut bytes = Vec::new();
-            write_request(&mut bytes, &bad).unwrap();
-            assert!(read_request(&mut bytes.as_slice()).is_err());
-        }
         let mut wrong_kind = Vec::new();
         write_frame(&mut wrong_kind, ANSWER, b"{}").unwrap();
         assert!(read_request(&mut wrong_kind.as_slice()).is_err());
@@ -176,9 +141,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_over_the_limit_is_refused() {
-        let long = serde_json::to_vec(&LlmAnswer::Done { text: "x".repeat(MAX_TEXT + 1), prompt_tokens: 1, output_tokens: 1 }).unwrap();
-        assert!(read_answer(&long).is_err());
+    fn a_failure_reads_back() {
         let ok = serde_json::to_vec(&LlmAnswer::Failed { code: "x".into() }).unwrap();
         assert!(read_answer(&ok).is_ok());
     }

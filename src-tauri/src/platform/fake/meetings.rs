@@ -13,9 +13,4 @@ impl platform::MeetingSupport for MeetingSupport {
     fn support(&self) -> Support {
         self.0
     }
-
-    /// A device with room for the full local model.
-    fn memory(&self) -> Option<u64> {
-        Some(64 << 30)
-    }
 }

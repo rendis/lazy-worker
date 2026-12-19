@@ -129,7 +129,7 @@ impl Organizer {
 
     fn budget(&self) -> usize {
         // One call takes what the engine of the summary takes.
-        let budget = std::cell::Cell::new(crate::meetings::engine::LOCAL_BUDGET);
+        let budget = std::cell::Cell::new(crate::meetings::engine::REMOTE_BUDGET);
         let _ = self.engines.run_job(Role::Summary, JOB, None, |engine: &dyn Writer| {
             budget.set(engine.budget());
             Ok::<(), Code>(())
@@ -283,7 +283,7 @@ fn question(meta: &Meta, org: &Organization, others: &[(String, Meta)], reading:
 /// The classification of one meeting, the same at the end of a meeting and in a reorganization: one call (a second when the
 /// answer cannot be read), then code settles it: a type of the list, tags that stand, a title, and what the registry did not
 /// have. `None` when no answer could be read.
-fn ask(engine: &dyn Writer, meta: &Meta, org: &Organization, others: &[(String, Meta)], reading: &Reading, asking: Asking, progress: Progress) -> Result<Option<(Verdict, Created)>, Code> {
+pub(super) fn ask(engine: &dyn Writer, meta: &Meta, org: &Organization, others: &[(String, Meta)], reading: &Reading, asking: Asking, progress: Progress) -> Result<Option<(Verdict, Created)>, Code> {
     let (prompt, inherited) = question(meta, org, others, reading, asking);
     let mut answer = None;
     for _ in 0..2 {

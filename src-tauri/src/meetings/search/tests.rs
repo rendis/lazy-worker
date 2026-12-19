@@ -228,9 +228,6 @@ fn nothing_is_embedded_while_a_recording_runs_or_without_the_model() {
 fn a_helper_that_fails_makes_the_answer_words_only_and_waits_before_it_tries_again() {
     struct Broken;
     impl LanguageModel for Broken {
-        fn open(&self, _: std::fs::File) -> Result<Box<dyn crate::platform::Writing>, Code> {
-            Err("no")
-        }
         fn open_embedding(&self, _: std::fs::File) -> Result<Box<dyn Embedding>, Code> {
             Err("meetingsModelLoadFailed")
         }

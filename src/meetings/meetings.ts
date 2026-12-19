@@ -3,7 +3,6 @@ import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type
 import { anyIcon } from "../ui/cards";
 import { speechModels } from "../bridge/meeting-asr";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
-import { formatBytes } from "../bridge/files";
 import { messages, type Language, type Message } from "../i18n/messages";
 
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
@@ -13,7 +12,7 @@ import { mountJobs } from "./meeting-jobs";
 import { mountMeetingPages } from "./meetings-pages";
 import { costText, effortMark, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
 import { summariesChosen } from "../bridge/meeting-summaries";
-import { mountBanner } from "./meeting-banner";
+import { engineNoticeClosed, mountBanner } from "./meeting-banner";
 import { mountStatus, needs, setSlot } from "./meeting-readiness";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
@@ -86,17 +85,12 @@ export function mountMeetings(host: Host) {
   const change = (apply: (current: MeetingsSettings) => MeetingsSettings) => {
     host.update(current => {
       const next = apply(current);
-      const local = (value: MeetingsSettings) => value.summary.engine.kind === "local" || value.format.engine.kind === "local";
-      const dropped: MeetingModelKind[] = [
-        ...(current.sharedScreens && !next.sharedScreens ? ["screens" as const] : []),
-        ...(local(current) && !local(next) ? ["local" as const] : []),
-      ];
+      const dropped: MeetingModelKind[] = current.sharedScreens && !next.sharedScreens ? ["screens"] : [];
       for (const kind of dropped) {
         if (state?.models[kind].status === "downloading") void desktop.pauseMeetingModel(kind).then(() => api.refresh()).catch(host.fail);
       }
       const added: MeetingModelKind[] = [
         ...(!current.sharedScreens && next.sharedScreens ? ["screens" as const] : []),
-        ...(!local(current) && local(next) ? ["local" as const] : []),
         ...speechModels(next).filter(kind => !speechModels(current).includes(kind)),
       ];
       for (const kind of added) {
@@ -175,8 +169,6 @@ export function mountMeetings(host: Host) {
     track(() => setText(node, fill(t(key), values())), false);
     renders.push(() => setText(node, fill(t(key), values())));
   }
-
-  const size = (bytes: number) => formatBytes(bytes, host.language());
 
   // --- General -------------------------------------------------------------------------------------------------------
 
@@ -395,7 +387,7 @@ export function mountMeetings(host: Host) {
     change(current => {
       const before = current[role].engine;
       const same = before.kind === engine.kind && (engine.kind !== "plan" || (before as typeof engine).plan === engine.plan) && (engine.kind !== "provider" || (before as typeof engine).server === engine.server);
-      return { ...current, [role]: { engine, effort: same ? current[role].effort : engine.kind === "local" ? null : suggestedEffort(role, engine) } };
+      return { ...current, [role]: { engine, effort: same ? current[role].effort : engine.kind === "unset" ? null : suggestedEffort(role, engine) } };
     });
   }
 
@@ -445,7 +437,7 @@ export function mountMeetings(host: Host) {
     const source = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
     const current = () => {
       const engine = settings[role].engine;
-      return engine.kind === "local" ? undefined : engine.kind === "provider" ? engine.model : engine.model ?? "";
+      return engine.kind === "unset" ? undefined : engine.kind === "provider" ? engine.model : engine.model ?? "";
     };
     /** The efforts the chosen model takes. A plan on a model that the list does not hold, or a list that has not arrived, offers all three for ChatGPT only. */
     const takesOf = (chosen: string | undefined): readonly MeetingEffort[] => {
@@ -456,7 +448,7 @@ export function mountMeetings(host: Host) {
     /** The profile that the app suggests for what is chosen now, and the words that say it. */
     function suggestion(): { target: { engine: MeetingEngine; effort: MeetingEffort | null }; text: string } | undefined {
       const engine = settings[role].engine;
-      if (engine.kind === "local") return { target: { engine, effort: null }, text: fill(t("meetingsSuggestedModel"), { model: state?.models.local.name ?? "" }) };
+      if (engine.kind === "unset") return undefined;
       const wanted = suggestedEffort(role, engine);
       const word = t(efforts.find(([value]) => value === wanted)![1]).toLowerCase();
       if (engine.kind === "plan") {
@@ -474,7 +466,7 @@ export function mountMeetings(host: Host) {
 
     const render = () => {
       const saved = settings[role];
-      const engineName = (engine: MeetingEngine) => engine.kind === "local" ? t("meetingsEngineLocal")
+      const engineName = (engine: MeetingEngine) => engine.kind === "unset" ? t("meetingsEngineNone")
         : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name ?? engine.server;
       choose.disabled = !enabled;
@@ -507,8 +499,7 @@ export function mountMeetings(host: Host) {
       const id = current() || (saved.engine.kind === "plan" ? state?.suggested[role][saved.engine.plan] ?? "" : "");
       const model = listed.find(entry => entry.id === id);
       const words = [engineName(saved.engine)];
-      if (saved.engine.kind === "local") words.push(state?.models.local.name ?? "");
-      else words.push(model?.name ?? id, costText(model, t, host.language()));
+      if (saved.engine.kind !== "unset") words.push(model?.name ?? id, costText(model, t, host.language()));
       const why = unlisted ? fill(t("meetingsModelsUnlisted"), { reason: t(unlisted) }) : "";
       said = {
         label: t(titleKey), glyph, engine: words[0], model: words[1] ?? "", cost: words[2] ?? "", effort: saved.effort,
@@ -652,7 +643,7 @@ export function mountMeetings(host: Host) {
       }
       amount.disabled = unit.disabled = !enabled;
       customBox.set(now === "custom");
-      warningBox.set(seconds > 0 && seconds < 300 && settings.summary.engine.kind !== "local");
+      warningBox.set(seconds > 0 && seconds < 300 && settings.summary.engine.kind !== "unset");
     });
   }
 
@@ -663,22 +654,10 @@ export function mountMeetings(host: Host) {
     editInstructions.disabled = !enabled;
   });
 
-  // The summary never stays without a text: when the engine fails, this device writes it, once its model is there.
-  const fallback = subRow("meetingsFallback", "meetingsFallbackNote");
-  dynamicNote(fallback.note!, "meetingsFallbackNote", () => ({ size: size(state?.models.local.bytes ?? 0), model: state?.models.local.name ?? "" }));
-  const fallbackSwitch = toggle(fallback.label, () => settings.fallbackLocal, fallbackLocal => change(current => ({ ...current, fallbackLocal })), () => state?.models.local.status !== "ready");
-  const fallbackTip = tip({}, fallbackSwitch);
-  track(() => fallbackTip.setAttribute("data-tip", t("meetingsFallbackTip")));
-  renders.push(() => {
-    if (state?.models.local.status === "ready") fallbackTip.removeAttribute("data-tip");
-    else fallbackTip.setAttribute("data-tip", t("meetingsFallbackTip"));
-  });
-  fallback.root.append(fallbackTip);
-
   // With a cloud engine, the text of the meeting goes to that provider. It opens only then, as a notice: it says where the
   // words of a meeting go, so it stands apart from the options.
   const cloud = collapse(h("div", { class: "meetings-cloud-notice" }, notice({ icon: "cloud", text: bind(h("span"), "meetingsCloudNote") })));
-  renders.push(() => cloud.set(settings.format.engine.kind !== "local" || settings.summary.engine.kind !== "local"));
+  renders.push(() => cloud.set(settings.format.engine.kind !== "unset" || settings.summary.engine.kind !== "unset"));
 
   // What happens when a plan has less left than the person's limit: nothing, the bell says it, or the plan is not used.
   const limit = row("gauge", "meetingsPlanLimit", "meetingsPlanLimitNote");
@@ -723,7 +702,7 @@ export function mountMeetings(host: Host) {
   /** Both jobs: the Resumen engine, then the Formato one when it is another service. Resolves with the slower answer. */
   async function testEngines(): Promise<number> {
     const { millis: summaryMillis } = await desktop.testMeetingEngine("summary");
-    const formatMillis = settings.format.engine.kind === "local" ? 0 : (await desktop.testMeetingEngine("format")).millis;
+    const formatMillis = settings.format.engine.kind === "unset" ? 0 : (await desktop.testMeetingEngine("format")).millis;
     return Math.max(summaryMillis, formatMillis);
   }
 
@@ -921,7 +900,7 @@ export function mountMeetings(host: Host) {
     if (greeted || !state || !enabled || supported !== true || settings.firstUseDone || body.closest("[hidden]") || tabs.selected() !== "library") return;
     greeted = true;
     change(current => ({ ...current, firstUseDone: true }));
-    if (!summariesChosen(settings, state.models)) jobs.open(status.chip, "summary");
+    if (!summariesChosen(settings)) jobs.open(status.chip, "summary");
   }
   const jobs = mountJobs({
     translate: t,
@@ -950,7 +929,7 @@ export function mountMeetings(host: Host) {
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
     chooseModels: (from, plan) => picker.openModels(from, plan),
-    addProvider: from => picker.openAdd(from, "summary"),
+    addProvider: (from, template) => picker.openAdd(from, "summary", template),
     engineProblem,
     refresh: () => api.refresh(),
     refreshIcons: host.refreshIcons,
@@ -985,7 +964,7 @@ export function mountMeetings(host: Host) {
         part("meetingsSectionEngines", cloud.root, engines),
         part("meetingsSectionJobs", formatTask.root, liveFormat.root, summaryTask.root, autoOrganize.root),
         part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
-        part("meetingsSectionModels", limit.root, fallback.root),
+        part("meetingsSectionModels", limit.root),
         part("meetingsAdvancedConnection", connection)) },
       { id: "privacy", title: "meetingsBlockPrivacy", panel: pane(
         part("meetingsGroupProtection", vaultLine, touchRow, relockRow, recoveryRow),
@@ -1003,7 +982,7 @@ export function mountMeetings(host: Host) {
     recordingChanged: () => void api.refresh().catch(() => {}),
     fail: error => host.fail(error),
     openJobs: from => jobs.open(from, "summary"),
-    localMissing: () => localMissing(),
+    engineUnset: () => engineUnset(),
     previewRecording: async () => {
       const recording = (await desktop.getMeetingsState()).recording;
       if (!recording) return null;
@@ -1020,7 +999,7 @@ export function mountMeetings(host: Host) {
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
     settings: () => settings, change, live, record: () => record.click(),
     beforeLock: () => pages.prepareNotesForLock(), onLocked: () => pages.clearPrivatePages(),
-    summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings, state.models), choose: from => jobs.open(from, "summary") },
+    summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings), choose: from => jobs.open(from, "summary") },
   });
   renders.push(() => library.summariesChanged());
   // The page reads as the Settings view does: its title, the tabs under it, the same gutter at both sides.
@@ -1029,8 +1008,8 @@ export function mountMeetings(host: Host) {
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   setHidden(settingsPanel, host.remote);
   let stopInProgress = false;
-  /** The summary or the live text is set to the model of this device, and it is not here yet. */
-  const localMissing = () => !host.remote && !!state && (settings.summary.engine.kind === "local" || settings.format.engine.kind === "local") && state.models.local.status !== "ready";
+  /** Nobody writes the summaries yet: a recording goes on, and its summary waits. */
+  const engineUnset = () => !host.remote && !!state && !summariesChosen(settings);
   const prep = mountPreparation({
     translate: t,
     state: () => state,
@@ -1042,7 +1021,7 @@ export function mountMeetings(host: Host) {
     test: async from => { await myVoice.open(from, "test"); },
     language: () => host.language(),
     fail: host.fail,
-    localMissing,
+    engineUnset,
     openJobs: from => jobs.open(from, "summary"),
   });
   renders.push(prep.render);
@@ -1112,11 +1091,11 @@ export function mountMeetings(host: Host) {
     translate: t, settings: () => settings, state: () => state, engineProblem,
     summariesBy: () => {
       const engine = settings.summary.engine;
-      return engine.kind === "local" ? undefined : engine.kind === "plan" ? planName(engine.plan, t)
+      return engine.kind === "unset" ? undefined : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name;
     },
     // The status says what waits, so it opens on it: the summaries when they are what is missing.
-    open: from => jobs.open(from, engineProblem() || !summariesChosen(settings, state?.models) ? "summary" : undefined),
+    open: from => jobs.open(from, engineProblem() || !summariesChosen(settings) ? "summary" : undefined),
     // Anything missing shows in the strip of the library, which says it in full: the header keeps its status for when nothing is.
     stripShown: () => banner.wanted(),
   });
@@ -1126,12 +1105,32 @@ export function mountMeetings(host: Host) {
     translate: t, language: host.language, settings: () => settings, state: () => state, engineProblem,
     shown: () => enabled && supported === true && !host.remote,
     chooseSummaries: from => jobs.pick("summary", from),
+    closed: () => {
+      for (const apply of renders) apply();
+    },
     allowMicrophone,
     openJobs: from => jobs.open(from),
     refresh: () => api.refresh(),
     fail: error => host.fail(error),
   });
   renders.push(banner.render);
+  // Once the line about the summaries is closed, Meetings in the sidebar keeps a quiet dot while nobody writes them, and a
+  // press on it opens the list of who writes them over the library. Nothing else asks.
+  const sidebarEntries = [...document.querySelectorAll<HTMLButtonElement>('.sidebar [data-view="meetings"]')];
+  const attention = () => !host.remote && enabled && supported === true && !!state && !summariesChosen(settings) && engineNoticeClosed();
+  const attentionWords = sidebarEntries.map(entry => {
+    const words = h("span", { class: "visually-hidden" });
+    entry.append(words);
+    entry.addEventListener("click", () => {
+      if (attention()) window.setTimeout(() => jobs.pick("summary", entry), 0);
+    });
+    return words;
+  });
+  renders.push(() => {
+    const on = attention();
+    for (const entry of sidebarEntries) entry.toggleAttribute("data-attention", on);
+    for (const words of attentionWords) setText(words, on ? t("navEngineMissing") : "");
+  });
   library.banner.append(banner.root);
   const statusSlot = h("span", { class: "meetings-status-slot" }, status.root);
   const help = heading.querySelector<HTMLElement>(".module-help")!;

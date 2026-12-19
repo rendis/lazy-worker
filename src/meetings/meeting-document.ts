@@ -1318,7 +1318,7 @@ export function mountMeetingDocument(host: Host) {
 
   /** The options of a run for the bridge: the engine, model and effort that the person chose. */
   const runProfile = (profile: MeetingProfile) => ({
-    engine: profile.engine, model: profile.engine.kind === "local" ? undefined : profile.engine.model || undefined, effort: profile.effort ?? undefined,
+    engine: profile.engine, model: profile.engine.kind === "unset" ? undefined : profile.engine.model || undefined, effort: profile.effort ?? undefined,
   });
 
   /** Writes the summary again with the saved profile, and watches it as `summarize` does. The edits go. */

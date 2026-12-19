@@ -384,8 +384,8 @@ export type Statuses = Record<ToolId, Status>;
 
 /** The settings of Meetings, as `meetings::Settings` keeps them in the preferences. Only the person at the device changes them. */
 export type MeetingPlan = "chatgpt" | "copilot";
-/** `model` of a plan is left out for the suggested one of the job. */
-export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: MeetingPlan; model?: string } | { kind: "provider"; server: string; model: string };
+/** `model` of a plan is left out for the suggested one of the job. `unset`: not chosen yet, so summaries wait and nothing leaves the device. */
+export type MeetingEngine = { kind: "unset" } | { kind: "plan"; plan: MeetingPlan; model?: string } | { kind: "provider"; server: string; model: string };
 export type MeetingEffort = "low" | "medium" | "high";
 /** An engine and how much it thinks (`null`: the model's own). The two jobs each have one: `format` (live formatting) and `summary`. */
 export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | null };
@@ -418,7 +418,6 @@ export type MeetingsSettings = {
   format: MeetingProfile;
   /** The running summary, the final summary and the title. An older file called it `engine`. */
   summary: MeetingProfile;
-  fallbackLocal: boolean;
   /** Correct the text while the meeting runs (more requests and credit). Off, the text is corrected once when the meeting ends. */
   liveFormat: boolean;
   /** A finished meeting gets its type, tags, and folder by itself (on by default). Off, they wait as suggestions. */
@@ -435,8 +434,8 @@ export type MeetingsSettings = {
   firstUseDone: boolean;
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
-export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null; fit?: "full" | "compact" | "short" };
-export type MeetingModelKind = "transcription" | "cohereNano" | "voices" | "local" | "embedding" | "screens";
+export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
+export type MeetingModelKind = "transcription" | "cohereNano" | "voices" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. No token reaches the view. */
@@ -890,9 +889,8 @@ export const defaults: Preferences = {
     spokenLanguage: "auto",
     spokenPair: ["es", "en"],
     ownerName: null,
-    format: { engine: { kind: "local" }, effort: null },
-    summary: previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "local" }, effort: null },
-    fallbackLocal: false,
+    format: { engine: { kind: "unset" }, effort: null },
+    summary: previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "unset" }, effort: null },
     liveFormat: false,
     autoOrganize: true,
     organizeCriteria: null,

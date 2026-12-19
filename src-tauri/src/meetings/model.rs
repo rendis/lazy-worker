@@ -220,10 +220,6 @@ impl Change {
     }
 }
 
-/// The size of the local engine, from the hash pinned in `poc/meetings/p1-models/models.lock`. The size of the
-/// transcription models is in `models`, which downloads them.
-pub const LOCAL_BYTES: u64 = 8_031_237_344;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelStatus {
@@ -247,21 +243,6 @@ pub struct ModelState {
     pub disk: u64,
     /// Why the last download failed, as a message key.
     pub error: Option<&'static str>,
-    /// How the local model fits this device's memory; only the local model has one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fit: Option<Fit>,
-}
-
-/// How the local model fits a device's memory (`models::ModelStore::fit`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Fit {
-    /// The full model, on a device with room for it.
-    Full,
-    /// The compact model, which this device's memory gets.
-    Compact,
-    /// The compact model, on a device whose memory may still be too short during a meeting.
-    Short,
 }
 
 /// Whether each model that Meetings uses is on this device.
@@ -271,7 +252,6 @@ pub struct Models {
     pub transcription: ModelState,
     pub cohere_nano: ModelState,
     pub voices: ModelState,
-    pub local: ModelState,
     /// EmbeddingGemma: the meaning side of search.
     pub embedding: ModelState,
     /// Qwen3-VL and YuNet: the pictures of shared screens.
@@ -288,8 +268,6 @@ pub enum ModelKind {
     CohereNano,
     /// The voice models: who speaks (segmentation and embedding) and when someone speaks (activity).
     Voices,
-    /// Gemma 4 E4B: the engine on this device, or the fallback.
-    Local,
     /// EmbeddingGemma 300M: finds meetings by meaning.
     Embedding,
     /// Qwen3-VL 4B and YuNet: read shared screens.

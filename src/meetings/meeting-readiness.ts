@@ -44,7 +44,7 @@ export function mountStatus(host: Host) {
 
   /** What is missing, in words: the one model by its job, or how many when there are several. */
   const MISSING: Partial<Record<Message, Message>> = {
-    needSpeech: "statusMissingSpeech", needVoices: "statusMissingVoices", needLocal: "statusMissingLocal", needScreens: "statusMissingScreens", needSearch: "statusMissingSearch",
+    needSpeech: "statusMissingSpeech", needVoices: "statusMissingVoices", needScreens: "statusMissingScreens", needSearch: "statusMissingSearch",
   };
   function missingWords(open: Need[]): string {
     const jobs = [...new Set(open.map(need => need.job))];
@@ -55,12 +55,12 @@ export function mountStatus(host: Host) {
   function render(): void {
     const progress = progressOf(needs(host.settings(), host.state()?.models));
     const now = progress.moving ? "moving" : progress.paused ? "paused" : progress.open.length ? "missing"
-      : host.engineProblem() ? "attention" : host.state() && !summariesChosen(host.settings(), host.state()?.models) ? "unset" : "ready";
+      : host.engineProblem() ? "attention" : host.state() && !summariesChosen(host.settings()) ? "unset" : "ready";
     const percent = `${Math.floor(100 * progress.share)}%`;
     chip.dataset.state = now;
     setText(words, now === "moving" ? fill(t("statusPreparing"), { percent }) : now === "paused" ? fill(t("statusPaused"), { percent })
       : now === "missing" ? missingWords(progress.open) : now === "attention" ? t("statusAttention") : now === "unset" ? t("statusNoSummaries")
-      : host.summariesBy() ? fill(t("statusReadyWith"), { who: host.summariesBy()! }) : t("statusReadyLocal"));
+      : fill(t("statusReadyWith"), { who: host.summariesBy() ?? "" }));
     // What is missing is said in full by the strip of the library, so the status shows only when that is not there.
     setHidden(root, !host.state() || host.stripShown());
     setAttribute(chip, "data-tip", fill(t("statusChipTip"), { status: words.textContent ?? "" }));

@@ -490,7 +490,7 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
         json!({"command": "answerMeetingPrompt", "args": {"record": true}}),
         json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
-        json!({"command": "setMeetingEngine", "args": {"role": "format", "profile": {"engine": {"kind": "local"}}}}),
+        json!({"command": "setMeetingEngine", "args": {"role": "format", "profile": {"engine": {"kind": "unset"}}}}),
         json!({"command": "testMeetingEngine", "args": {"role": "summary"}}),
         json!({"command": "listMeetingModels", "args": {"plan": "chatgpt"}}),
         json!({"command": "regenerateMeetingSummary", "args": {"id": "m1"}}),
@@ -506,10 +506,10 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "getMeetingOrganization"}),
         json!({"command": "organizeMeetings", "args": {"op": {"op": "renameTag", "from": "a", "to": "b"}}}),
         json!({"command": "reorganizeMeetings", "args": {"step": {"step": "estimate", "criteria": null, "extra": "by client"}}}),
-        json!({"command": "downloadMeetingModel", "args": {"model": "local"}}),
-        json!({"command": "pauseMeetingModel", "args": {"model": "local"}}),
-        json!({"command": "cancelMeetingModel", "args": {"model": "local"}}),
-        json!({"command": "deleteMeetingModel", "args": {"model": "local"}}),
+        json!({"command": "downloadMeetingModel", "args": {"model": "embedding"}}),
+        json!({"command": "pauseMeetingModel", "args": {"model": "embedding"}}),
+        json!({"command": "cancelMeetingModel", "args": {"model": "embedding"}}),
+        json!({"command": "deleteMeetingModel", "args": {"model": "embedding"}}),
         json!({"command": "unlockMeetings"}),
         json!({"command": "lockMeetings"}),
         json!({"command": "createMeetingRecoveryPhrase"}),
@@ -566,7 +566,6 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
 fn another_device_never_reads_the_settings_of_meetings() {
     let mut preferences = Preferences::default();
     preferences.meetings.summary.engine = meetings::settings::Engine::Plan { plan: meetings::settings::Plan::Chatgpt, model: None };
-    preferences.meetings.fallback_local = true;
     let remote = preferences_view(&preferences, CONTROL).unwrap();
     assert_eq!(remote["meetings"], json(meetings::Settings::default()).unwrap());
     let local = preferences_view(&preferences, Origin::Local).unwrap();

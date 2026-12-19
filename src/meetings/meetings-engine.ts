@@ -257,11 +257,11 @@ export function mountEnginePicker(host: EnginePickerHost) {
   const planName = (plan: MeetingPlan) => planWords(plan, t);
   const roles = ["format", "summary"] as const;
   const roleIcon: Record<MeetingRole, string> = { format: "type", summary: "sparkles" };
-  const keyOf = (engine: MeetingEngine) => (engine.kind === "local" ? "local" : engine.kind === "plan" ? `plan:${engine.plan}` : `provider:${engine.server}`);
+  const keyOf = (engine: MeetingEngine) => (engine.kind === "unset" ? "unset" : engine.kind === "plan" ? `plan:${engine.plan}` : `provider:${engine.server}`);
   const sourceOf = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
-  const engineName = (engine: MeetingEngine) => (engine.kind === "local" ? t("meetingsEngineLocal") : engine.kind === "plan" ? planName(engine.plan)
+  const engineName = (engine: MeetingEngine) => (engine.kind === "unset" ? t("meetingsEngineNone") : engine.kind === "plan" ? planName(engine.plan)
     : host.servers().find(server => server.id === engine.server)?.name ?? engine.server);
-  const modelOf = (engine: MeetingEngine) => (engine.kind === "local" ? "" : engine.model ?? "");
+  const modelOf = (engine: MeetingEngine) => (engine.kind === "unset" ? "" : engine.model ?? "");
   const suggestedEffort = (role: MeetingRole, engine: MeetingEngine): MeetingEffort => (engine.kind === "plan" ? host.state()?.suggested.effort[role][engine.plan] ?? "low" : "low");
   /** The model that the app suggests for a job on an engine: the cheapest of a list with costs for the live text, a light job; else the one of the plan. */
   const suggestedModel = (role: MeetingRole, engine: MeetingEngine, list: MeetingModel[]) => (engine.kind !== "plan" ? undefined
@@ -308,7 +308,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const chosen = current.chosen[job];
       const engine = chosen.engine;
       const list = current.lists.get(keyOf(engine))?.list;
-      if (engine.kind === "local" || !list?.length) continue;
+      if (engine.kind === "unset" || !list?.length) continue;
       const wanted = modelOf(engine) || (engine.kind === "provider" ? rememberedModels()[engine.server] : undefined);
       // A model that the person typed for a server stays, even when the list does not hold it.
       if (engine.kind === "provider" && engine.model) continue;
@@ -318,7 +318,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   }
 
   /** Whether a job can be saved as chosen: a server needs its model. */
-  const ready = (profile: MeetingProfile) => profile.engine.kind !== "provider" || Boolean(profile.engine.model);
+  const ready = (profile: MeetingProfile) => profile.engine.kind === "plan" || (profile.engine.kind === "provider" && Boolean(profile.engine.model));
 
   function saveModels(): void {
     const current = models;
@@ -373,11 +373,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
       });
     });
 
-    // Who does it: the plans that are signed in, the providers that can answer, and this device.
+    // Who does it: the plans that are signed in and the providers that can answer.
     const engines: MeetingEngine[] = [];
     for (const plan of ["chatgpt", "copilot"] as const) if (host.state()?.plans[plan].signedIn) engines.push({ kind: "plan", plan });
     for (const server of host.servers()) if (host.usable(server)) engines.push({ kind: "provider", server: server.id, model: "" });
-    engines.push({ kind: "local" });
     if (!engines.some(entry => keyOf(entry) === keyOf(engine))) engines.unshift(engine);
     const who = h("select", { "aria-label": t("meetingsEngineRow"), "data-models-focus": "who" }, ...engines.map(entry => h("option", { value: keyOf(entry) }, engineName(entry))));
     who.value = keyOf(engine);
@@ -396,9 +395,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     };
 
     // The window keeps one size whatever the engine: the search, the list box and the effort are always there. While a
-    // list loads, or for this device, the box says so in its middle, and the search and the effort wait.
+    // list loads, or with no engine chosen, the box says so in its middle, and the search and the effort wait.
     const listed = current.lists.get(keyOf(engine));
-    const list = engine.kind === "local" ? undefined : listed?.list;
+    const list = engine.kind === "unset" ? undefined : listed?.list;
     const picked = modelOf(engine);
     const suggested = list ? suggestedModel(role, engine, list) : undefined;
     // One list of the engine's models: the whole name, what it costs at the end, the suggested one marked.
@@ -426,8 +425,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
       return { model, row };
     });
     const none = h("p", { class: "setting-note meetings-model-none", hidden: "" }, t("meetingsModelsNone"));
-    const status = engine.kind === "local"
-      ? h("p", { class: "setting-note meetings-model-wait", role: "status" }, icon("laptop"), h("span", {}, fill(t("meetingsModelsLocal"), { model: host.state()?.models.local.name ?? "" })))
+    const status = engine.kind === "unset"
+      ? h("p", { class: "setting-note meetings-model-wait", role: "status" }, icon("info"), h("span", {}, t("meetingsModelsUnset")))
       : list ? undefined
       : listed?.error
         ? h("p", { class: "setting-note meetings-model-wait", "data-tone": "bad", role: "status" }, icon("circle-alert"), h("span", {}, t(listed.error)),
@@ -437,7 +436,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
             showModels();
           } }))
         : h("p", { class: "setting-note meetings-model-wait", "data-waiting": "", role: "status" }, icon("loader-circle"), h("span", {}, t("meetingsModelsLoading")));
-    const box = h("div", { class: "meetings-model-list", role: "listbox", "aria-label": t("meetingsModel"), "aria-busy": String(!list && engine.kind !== "local") },
+    const box = h("div", { class: "meetings-model-list", role: "listbox", "aria-label": t("meetingsModel"), "aria-busy": String(!list && engine.kind !== "unset") },
       byTokens ? h("div", { class: "meetings-model-head", "aria-hidden": "true" }, h("span", {}, t("meetingsCostUnit")), h("span", {}, t("meetingsCostIn")), h("span", {}, t("meetingsCostOut"))) : undefined,
       ...rows.map(entry => entry.row), none, status);
     const search = textField({ class: "meetings-model-search", attributes: { type: "search", placeholder: t("meetingsModelsSearch"), "aria-label": t("meetingsModelsSearch") } }) as HTMLInputElement;
@@ -464,8 +463,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
     });
     order.root.classList.toggle("meetings-model-order-off", !priced);
     order.button.disabled = !priced;
-    // A run on this device has no list to choose from: one line says so, in place of a search and an empty box.
-    if (run && engine.kind === "local") parts.push(status!);
+    // With no engine there is no list to choose from: one line says so, in place of a search and an empty box.
+    if (run && engine.kind === "unset") parts.push(status!);
     else parts.push(h("div", { class: "meetings-model-tools" }, search, order.root), box);
 
     // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
@@ -565,7 +564,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       : spend.kind === "dollars" ? fill(t("runDollars"), { amount: spend.dollars.toLocaleString(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: spend.dollars < 0.01 ? 3 : 2 }) })
       : spend.kind === "calls" ? (spend.calls === 1 ? t("runCall") : fill(t("runCalls"), { count: count(spend.calls) })) : "";
     const { input, output } = runTokens(run.chars, run.redo);
-    const detail = engine.kind === "local" ? t("runLocalTip") : fill(t("runTokensTip"), { input: count(input), output: count(output) });
+    const detail = fill(t("runTokensTip"), { input: count(input), output: count(output) });
     const estimate = tip({ text: detail, class: "setting-note meetings-run-estimate", attributes: { tabindex: "0", "aria-label": `${words}. ${detail}` } }, h("span", {}, words));
     const cancel = iconButton({ icon: "x", label: t("cancel"), class: "meetings-run-cancel", onClick: () => dialog.close() });
     const go = actionButton({ tone: "primary", icon: "refresh-cw", label: h("span", {}, run.action), onClick: saveModels });
@@ -877,8 +876,12 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   const api = {
     /** "Agregar motor": the catalog of plans and providers. With a job, a provider saved there becomes its engine. */
-    openAdd(from: HTMLElement, forRole?: MeetingRole): void {
-      openWith(from, forRole, () => show("add"));
+    openAdd(from: HTMLElement, forRole?: MeetingRole, template?: string): void {
+      openWith(from, forRole, () => {
+        const entry = template ? templates.find(item => item.id === template) : undefined;
+        if (entry) openForm(entry);
+        else show("add");
+      });
     },
     /** The sign-in of a plan. */
     openSignIn(from: HTMLElement, plan: MeetingPlan): void {

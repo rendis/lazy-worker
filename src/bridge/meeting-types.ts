@@ -149,7 +149,7 @@ export type LiveState = {
   /** The text is corrected while the meeting runs (the switch of the floating menu). */
   liveFormat?: boolean;
 };
-/** `failed` is why the last summary failed; `formatFailed` why the live text correction does not work (`meetingsLocalMissing`: no local model). */
+/** `failed` is why the last summary failed; `formatFailed` why the live text correction does not work (`meetingsEngineUnset`: no engine chosen yet). */
 export type SummaryStatus = { format: boolean; running: boolean; final: boolean; queued: boolean; failed: string | null; formatFailed: string | null; classify?: boolean; classifyFailed?: string | null };
 export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "improving" | "incomplete" | "done";
 export type TranscriptEvent =

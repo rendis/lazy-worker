@@ -172,7 +172,7 @@ export function mountReorganize(host: Host) {
     if (!estimate) return "";
     const { quote, calls } = estimate;
     const plan = engineLabel(quote.engine, t);
-    const engine = quote.engine === "local" ? t("meetingsEngineLocal") : quote.model ? `${plan} · ${modelName(quote.model)}` : plan;
+    const engine = quote.model ? `${plan} · ${modelName(quote.model)}` : plan;
     const tokens = (quote.input + quote.output).toLocaleString(host.language());
     const cost = quote.credits === null ? fill(t("orgReorgCost"), { tokens, engine }) : fill(t("orgReorgCostCredits"), { tokens, engine, credits: quote.credits.toLocaleString(host.language(), { maximumFractionDigits: 2 }) });
     return calls > 1 ? `${cost} · ${fill(t("orgReorgCalls"), { n: calls })}` : cost;

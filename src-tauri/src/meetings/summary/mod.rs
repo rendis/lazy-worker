@@ -41,7 +41,7 @@ pub mod people;
 pub mod prompt;
 
 use super::{
-    engine::{Engines, Prompt, Tokens, Writer, NO_LOCAL_MODEL, TOO_LONG},
+    engine::{Engines, Prompt, Tokens, Writer, TOO_LONG, TRUNCATED, UNSET},
     export::Language,
     organize::Organizer,
     settings::{Engine as Choice, Profile, Role, Settings, SummaryLanguage},
@@ -72,7 +72,6 @@ const LIVE: Schedule = if cfg!(test) {
 } else {
     Schedule { every: Duration::from_secs(30), least: Duration::from_secs(10), lines: 8, pause: Duration::from_secs(8) }
 };
-const LIVE_LOCAL: Schedule = if cfg!(test) { LIVE } else { Schedule { least: Duration::from_secs(20), ..LIVE } };
 /// The most characters of new lines that one formatting pass takes: the answer is as long, and a model writes a few thousand
 /// tokens at most (`prompt::format` asks for 4000). A meeting of half an hour is a few passes at its end.
 const BATCH_CHARS: usize = 12_000;
@@ -343,9 +342,10 @@ impl Summaries {
     /// `Meta::format_pending`), done now from the text that stands: the audio is gone, so no end pass. Only while the vault
     /// is open (it never asks for Touch ID by itself) and takes writes (not read-only, the last write did not fail: the work
     /// could not clear its flag), never for a meeting that a worker or a summary asked again holds (`busy`), and once per
-    /// meeting per launch (`resumed`). The app calls it each minute.
+    /// meeting per launch (`resumed`). A meeting that ended with no engine chosen waits with its flag, and nothing is tried
+    /// until the person chooses one: then its summary is written. The app calls it each minute, and when an engine is chosen.
     pub fn resume(self: &Arc<Self>) {
-        if self.vault.is_locked() || !self.vault.takes_writes() {
+        if self.vault.is_locked() || !self.vault.takes_writes() || self.settings().summary.engine == Choice::Unset {
             return;
         }
         let Ok(unfinished) = self.vault.unfinished() else { return };
@@ -588,6 +588,7 @@ impl Summaries {
                     Ok(()) => {
                         let _ = this.vault.edit_meta(&meeting, |meta| meta.final_pending = false);
                     }
+                    Err(UNSET) => this.state(&meeting, "final", "failed", Some(UNSET)),
                     Err(code) => {
                         if !this.gone(&meeting, since, None) {
                             this.failed(&meeting, "final", code, None);
@@ -631,7 +632,7 @@ impl Summaries {
             // A summary that the person asked for goes first: formatting waits for the next turn of the loop.
             let asked = track.state.lock().unwrap().request;
             if !asked && settings.live_format && Instant::now() >= retry_after {
-                let schedule = if settings.format.engine == Choice::Local { LIVE_LOCAL } else { LIVE };
+                let schedule = LIVE;
                 let (pending, quiet) = self.pending(track);
                 if schedule.due(pending, last_pass.elapsed(), quiet) {
                     let result = self.format(meeting, track);
@@ -722,6 +723,12 @@ impl Summaries {
                 match self.finalize(meeting, read.segments, since, None, Redo::ALL, Some(track)) {
                     Ok(_) => track.state.lock().unwrap().final_ok = true,
                     Err(_) if self.gone(meeting, since, Some(track)) => {}
+                    // No engine yet: the meeting keeps its flag, and its summary is written once one is chosen (`resume`).
+                    Err(UNSET) => {
+                        self.state(meeting, "final", "failed", Some(UNSET));
+                        track.state.lock().unwrap().finalized = true;
+                        return;
+                    }
                     Err(code) => self.failed(meeting, "final", code, Some(track)),
                 }
             }
@@ -767,13 +774,13 @@ impl Summaries {
         (state.segments.keys().filter(|id| !state.formatted.contains(id)).count(), state.last_line.elapsed())
     }
 
-    /// Says what came of a formatting pass; `true` when it failed. Formatting is a nicety: a device that has not downloaded
-    /// the local model formats nothing and shows no banner (the views say it once with a quiet note, `Status::format_failed`).
+    /// Says what came of a formatting pass; `true` when it failed. Formatting is a nicety: with no engine chosen nothing is
+    /// formatted and no banner shows (the views say it once with a quiet note, `Status::format_failed`).
     fn format_result(&self, meeting: &str, track: &Track, result: Result<(), Code>) -> bool {
         match result {
             Ok(()) => false,
-            Err(NO_LOCAL_MODEL) => {
-                self.state(meeting, "format", "failed", Some(NO_LOCAL_MODEL));
+            Err(UNSET) => {
+                self.state(meeting, "format", "failed", Some(UNSET));
                 true
             }
             Err(code) => {
@@ -821,7 +828,7 @@ impl Summaries {
             (tail, pending, state.generation)
         };
         // A retry after "the model is missing" stays quiet until it works: the view already says it.
-        if self.status(meeting).format_failed != Some(NO_LOCAL_MODEL) {
+        if self.status(meeting).format_failed != Some(UNSET) {
             self.state(meeting, "format", "working", None);
         }
         let names = self.roster(meeting, pending.iter().chain(&tail));
@@ -1068,13 +1075,14 @@ fn language_of(language: SummaryLanguage) -> Language {
     if language == SummaryLanguage::Es { Language::Es } else { Language::En }
 }
 
-/// Runs `work` with a window budget. A model with a smaller window than the engine's budget answers "too long": the work
-/// runs again with half the budget, until it fits or the windows are too small to be of use.
+/// Runs `work` with a window budget. A model with a smaller window than the engine's budget answers "too long", and an
+/// answer that a dense stretch made longer than its bound is cut: the work runs again with half the budget, so each window
+/// holds less to write about, until it fits or the windows are too small to be of use.
 fn shrinking<T>(budget: usize, mut work: impl FnMut(usize) -> Result<T, Code>) -> Result<T, Code> {
     let mut budget = budget;
     loop {
         match work(budget) {
-            Err(TOO_LONG) if budget / 2 >= LEAST_WINDOW => budget /= 2,
+            Err(TOO_LONG | TRUNCATED) if budget / 2 >= LEAST_WINDOW => budget /= 2,
             result => return result,
         }
     }

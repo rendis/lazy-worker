@@ -116,8 +116,7 @@ pub(crate) fn chat_reply(text: &str) -> Reply {
 pub(crate) struct Rig {
     pub engines: Arc<Engines>,
     pub secrets: Arc<dyn SecretStore>,
-    pub models: Arc<ModelStore>,
-    pub language: Arc<fake::LanguageModel>,
+    pub writer: Arc<FakeWriter>,
     pub settings: Arc<Mutex<Settings>>,
     pub servers: Arc<Mutex<Vec<ProviderServer>>>,
     pub routes: Arc<Mutex<Vec<String>>>,
@@ -130,16 +129,45 @@ impl Drop for Rig {
     }
 }
 
-/// `answer` is what the fake local model writes.
+type Answer = dyn Fn(&[Part]) -> Result<String, Code> + Send + Sync;
+
+/// The engine of `Choice::Test`: answers from a function of the prompt (the instructions, then each part, an untrusted one
+/// between its quotes), and keeps the prompts it was asked. It takes as much as a small model would (`FAKE_BUDGET`), so a
+/// long meeting goes in parts.
+pub(crate) struct FakeWriter {
+    answer: Box<Answer>,
+    pub asked: Mutex<Vec<Vec<Part>>>,
+}
+
+pub(crate) const FAKE_BUDGET: usize = 60_000;
+
+impl Writer for Arc<FakeWriter> {
+    fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
+        let parts = prompt.all_parts();
+        self.asked.lock().unwrap().push(parts.clone());
+        let text = (self.answer)(&parts)?;
+        let input: usize = parts.iter().map(|part| part.text.len() / 4).sum();
+        Ok((text.clone(), Tokens::of(input as u64, (text.len() / 4) as u64, 0)))
+    }
+
+    fn budget(&self) -> usize {
+        FAKE_BUDGET
+    }
+}
+
+/// `answer` is what the test engine writes. Both profiles start on it; a test that chooses another engine sets it.
 pub(crate) fn rig(endpoints: plans::Endpoints, answer: impl Fn(&[Part]) -> Result<String, Code> + Send + Sync + 'static) -> Rig {
     let folder = crate::test_support::fresh_path("lw-engines");
     std::fs::create_dir_all(&folder).unwrap();
     let secrets = fake::system().secrets;
-    let models = ModelStore::new(folder.clone());
-    let language = Arc::new(fake::LanguageModel::answering(answer));
+    let writer = Arc::new(FakeWriter { answer: Box::new(answer), asked: Mutex::default() });
     let plans = plans::Plans::with(secrets.clone(), endpoints);
-    let engines = Engines::new(secrets.clone(), language.clone(), models.clone(), plans);
-    let (settings, servers, routes) = (Arc::new(Mutex::new(Settings::default())), Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let engines = Engines::new(secrets.clone(), plans);
+    engines.set_test(Arc::new(writer.clone()));
+    let mut chosen = Settings::default();
+    chosen.summary.engine = Choice::Test;
+    chosen.format.engine = Choice::Test;
+    let (settings, servers, routes) = (Arc::new(Mutex::new(chosen)), Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
     let (read_settings, read_servers, log) = (settings.clone(), servers.clone(), routes.clone());
     engines.set_source(Source {
         settings: Arc::new(move || read_settings.lock().unwrap().clone()),
@@ -149,7 +177,7 @@ pub(crate) fn rig(endpoints: plans::Endpoints, answer: impl Fn(&[Part]) -> Resul
             Err(UNREACHABLE)
         }),
     });
-    Rig { engines, secrets, models, language, settings, servers, routes, folder }
+    Rig { engines, secrets, writer, settings, servers, routes, folder }
 }
 
 fn server(base: &str, anthropic: bool) -> ProviderServer {
@@ -238,39 +266,31 @@ fn a_server_with_only_an_anthropic_side_gets_messages_with_x_api_key() {
 }
 
 #[test]
-fn when_the_engine_fails_the_local_one_stands_in_only_if_the_person_asked() {
+fn a_failure_of_the_engine_is_the_answer_and_no_engine_sends_nothing() {
     let down = Fake::start(|_| Reply(500, "{}".into()));
-    let rig = rig(plans::Endpoints::default(), |_| Ok("desde este dispositivo".into()));
+    let rig = rig(plans::Endpoints::default(), |_| Ok("x".into()));
     rig.servers.lock().unwrap().push(server(&down.base, false));
     give_key(&rig, "p-test", "sk-test-3");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
-    // No fallback: the failure is the answer.
     assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(FAILED));
-    // The fallback needs the model on this device as well.
-    rig.settings.lock().unwrap().fallback_local = true;
-    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(FAILED), "the model is not there");
-    rig.models.pretend_local();
-    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "desde este dispositivo");
-    // The local model got the meeting's text as untrusted parts, never as markup of its own.
-    let asked = rig.language.asked.lock().unwrap().clone();
+    let sent = down.requests().len();
+    choose(&rig, Choice::Unset);
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(UNSET));
+    assert_eq!(rig.engines.test(Role::Summary).err(), Some(UNSET));
+    assert_eq!(down.requests().len(), sent, "with no engine chosen nothing goes out");
+    assert!(rig.writer.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_meeting_text_reaches_the_engine_as_quoted_data() {
+    let rig = rig(plans::Endpoints::default(), |_| Ok("x".into()));
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "x");
+    let asked = rig.writer.asked.lock().unwrap().clone();
     let parts = &asked[0];
     assert!(parts[0].trusted && parts[0].text.starts_with("You write summaries."));
     let meeting: Vec<_> = parts.iter().filter(|part| !part.trusted).collect();
     assert_eq!(meeting.len(), 1);
-    assert!(meeting[0].text.contains("hola") && !meeting[0].text.contains("<<<") && !meeting[0].text.contains(">>>"));
-    // A rejected key falls back the same way, and the local engine itself has nothing to fall back to.
-    rig.secrets.delete(SecretName { service: PROVIDER_KEYS, account: "p-test" }).unwrap();
-    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "desde este dispositivo");
-    choose(&rig, Choice::Local);
-    let local = rig.engines.run(Role::Summary, |engine| engine.complete(&prompt()));
-    assert_eq!(local.unwrap(), "desde este dispositivo");
-}
-
-#[test]
-fn the_local_engine_without_its_model_says_so() {
-    let rig = rig(plans::Endpoints::default(), |_| Ok("x".into()));
-    choose(&rig, Choice::Local);
-    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(NO_LOCAL_MODEL));
+    assert!(meeting[0].text.contains("hola"));
 }
 
 #[test]
@@ -288,7 +308,7 @@ fn the_call_leaves_through_the_device_of_the_setting_and_does_not_leave_without_
 }
 
 #[test]
-fn a_test_of_the_engine_reports_its_time_and_never_falls_back() {
+fn a_test_of_the_engine_reports_whether_it_answers() {
     let fake_server = Fake::start(|_| chat_reply("ok"));
     let rig = rig(plans::Endpoints::default(), |_| Ok("local".into()));
     rig.servers.lock().unwrap().push(server(&fake_server.base, false));
@@ -296,8 +316,6 @@ fn a_test_of_the_engine_reports_its_time_and_never_falls_back() {
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
     assert!(rig.engines.test(Role::Summary).is_ok());
     drop(fake_server);
-    rig.settings.lock().unwrap().fallback_local = true;
-    rig.models.pretend_local();
     assert_eq!(rig.engines.test(Role::Summary).err(), Some(UNREACHABLE), "the test shows whether this engine answers");
 }
 
@@ -668,15 +686,12 @@ fn a_bad_connection_while_the_person_types_the_code_does_not_end_the_sign_in() {
 }
 
 #[test]
-fn a_plan_that_is_signed_out_says_so_and_the_local_engine_can_stand_in() {
+fn a_plan_that_is_signed_out_says_so() {
     let auth = Fake::start(|_| Reply(404, "{}".into()));
     let github = Fake::start(|_| Reply(404, "{}".into()));
     let rig = rig(plan_endpoints(&auth, &github, "http://127.0.0.1:1"), |_| Ok("local".into()));
     choose(&rig, Choice::Plan { plan: Plan::Copilot, model: None });
     assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(SIGNED_OUT));
-    rig.settings.lock().unwrap().fallback_local = true;
-    rig.models.pretend_local();
-    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "local");
 }
 
 // --- The profiles: effort, defaults and model lists ---------------------------------------------------------------
@@ -915,11 +930,6 @@ fn a_plan_under_the_limit_is_not_called_when_the_person_chose_to_stop_and_only_t
     rig.settings.lock().unwrap().plan_limit = PlanLimit { action: LimitAction::Stop, percent: 20 };
     assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(PLAN_LOW));
     assert_eq!(calls(&api), 1);
-    // This device writes instead when the person asked for that.
-    rig.settings.lock().unwrap().fallback_local = true;
-    rig.models.pretend_local();
-    assert!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).is_err(), "the local model of this rig answers with an error");
-    assert_eq!((calls(&api), rig.language.asked.lock().unwrap().len()), (1, 1));
     // A lower limit lets it through again, and with the limit off the bell has nothing to say.
     rig.settings.lock().unwrap().plan_limit = PlanLimit { action: LimitAction::Stop, percent: 10 };
     assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "ok");

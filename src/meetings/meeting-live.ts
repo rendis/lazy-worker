@@ -173,7 +173,7 @@ export class LiveModel {
   queued = false;
   /** Nothing new came since the summary, so the press changed nothing. Said for a few seconds. */
   upToDate = false;
-  /** Why the live text correction does not work, if it does not (`meetingsLocalMissing`: the model of this device). */
+  /** Why the live text correction does not work, if it does not (`meetingsEngineUnset`: no engine chosen yet). */
   formatCode: string | null = null;
   private queuedTimer: ReturnType<typeof setTimeout> | undefined;
   private upToDateTimer: ReturnType<typeof setTimeout> | undefined;

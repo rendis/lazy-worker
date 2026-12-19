@@ -10,16 +10,13 @@ export type Need = { kind: MeetingModelKind; job: Message; model: MeetingsModelS
 
 /**
  * The models of what is chosen, each with its job: the speech models and the voices always (a recording waits for them),
- * the model of this device once the person chose it for the summaries, the screens while shared screens are on, and the
- * search model always. The voices and the search model offer no choice, so the app downloads them by itself at launch.
+ * the screens while shared screens are on, and the search model always. The voices and the search model offer no choice, so the app downloads them by itself at launch.
  */
 export function needs(settings: MeetingsSettings, models: MeetingsState["models"] | undefined): Need[] {
   if (!models) return [];
-  const local = (settings.summary.engine.kind === "local" || settings.format.engine.kind === "local") && models.local.status !== "missing";
   const list: [MeetingModelKind, Message, boolean][] = [
     ...speechModels(settings).map(kind => [kind, "needSpeech", true] as [MeetingModelKind, Message, boolean]),
     ["voices", "needVoices", true],
-    ...(local ? [["local", "needLocal", false] as [MeetingModelKind, Message, boolean]] : []),
     ...(settings.sharedScreens ? [["screens", "needScreens", false] as [MeetingModelKind, Message, boolean]] : []),
     ["embedding", "needSearch", false],
   ];

@@ -38,7 +38,8 @@ type Host = {
   signIn(from: HTMLElement, plan: MeetingPlan): void;
   /** Opens the models of a plan that is signed in: which one writes, and with how much effort. */
   chooseModels(from: HTMLElement, plan: MeetingPlan): void;
-  addProvider(from: HTMLElement): void;
+  /** Adds a provider: from the catalog, or straight to the form of one template (`openrouter`, `ollama`, `lmstudio`). */
+  addProvider(from: HTMLElement, template?: string): void;
   /** What keeps the summaries from working now, apart from a model. */
   engineProblem(): Message | undefined;
   refresh(): Promise<void>;
@@ -101,7 +102,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     void Promise.all(kinds.map(act)).then(() => host.refresh()).catch(host.fail);
   // A name never breaks at its hyphen ("Qwen3-VL"): the non-breaking hyphen keeps it whole when the line wraps.
   const names = (kinds: MeetingModelKind[]) => kinds.map(kind => (models()?.[kind].name ?? "").replace(/-/g, "\u2011")).join(" + ");
-  const chosen = () => summariesChosen(settings(), models());
+  const chosen = () => summariesChosen(settings());
 
   type Spec = {
     id: Job; glyph: string; title: Message;
@@ -255,14 +256,14 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   };
   const summary = row({
     id: "summary", glyph: "sparkles", title: "jobsSummary", info: "jobsInfoSummary",
-    all: () => ["local"],
-    active: () => (settings().summary.engine.kind === "local" && chosen() ? ["local"] : []),
+    all: () => [],
+    active: () => [],
     line: () => {
       const problem = host.engineProblem();
       const engine = settings().summary.engine;
       if (problem) return t(problem);
       if (!chosen()) return t("jobsUnchosen");
-      if (engine.kind === "local") return fill(t("jobsLocalLine"), { model: names(["local"]) });
+      if (engine.kind === "unset") return t("jobsUnchosen");
       if (engine.kind === "plan") {
         // A plan says its model, its effort and how much of it is left: what the person pays with.
         const effort = settings().summary.effort;
@@ -415,6 +416,9 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
 }
 
 /** One line of the list: who may do a job, with what it means for the person. Every option declares the same. */
+/** The provider templates that run a model on this device, which the person loads there: the app recommends none. */
+const OWN_SERVERS = ["ollama", "lmstudio"];
+
 type Option = {
   id: string; group: Message; glyph: string; name: string; note: string;
   tags: { text: string; tone?: "good" }[];
@@ -449,7 +453,7 @@ function mountPicker(host: Host) {
   const settings = () => host.settings();
   const models = () => host.state()?.models;
   const choice = () => job === "speech" ? settings().transcriptionEngine ?? "whisper"
-    : JSON.stringify(settings().summary.engine) + summariesChosen(settings(), models());
+    : JSON.stringify(settings().summary.engine) + summariesChosen(settings());
 
   function speechOptions(): Option[] {
     const all = models();
@@ -467,19 +471,7 @@ function mountPicker(host: Host) {
     const state = host.state();
     if (!state) return [];
     const engine = settings().summary.engine;
-    const isChosen = summariesChosen(settings(), state.models);
-    const local = state.models.local;
-    const options: Option[] = [{
-      id: "local", group: "jobsGroupDevice", glyph: "hard-drive", name: local.name,
-      note: [t("jobsLocalNote"), local.fit === "short" ? t("meetingsModelMemoryShort") : ""].filter(Boolean).join(" "),
-      tags: [{ text: size(local.bytes) }], chosen: engine.kind === "local" && isChosen,
-      pick: from => {
-        if (engine.kind === "local" && isChosen) return dialog.close();
-        // From another engine the change starts the download; from "not chosen" the engine is already this one.
-        if (engine.kind === "local") void desktop.downloadMeetingModel("local").then(() => host.refresh()).catch(host.fail);
-        else host.useEngine({ kind: "local" }, from);
-      },
-    }];
+    const options: Option[] = [];
     for (const plan of Object.keys(state.plans) as MeetingPlan[]) {
       const mine = state.plans[plan];
       if (!mine) continue;
@@ -494,17 +486,31 @@ function mountPicker(host: Host) {
         pick: from => (mine.signedIn ? host.chooseModels(from, plan) : host.signIn(from, plan)),
       });
     }
-    for (const server of host.servers().filter(host.usable)) {
+    // A server of AI apps, in its group: one on this device (Ollama, LM Studio) runs the model that the person loads there.
+    const servers = host.servers().filter(host.usable);
+    const serverOption = (server: ProviderServerState, group: Message): Option => {
       const on = engine.kind === "provider" && engine.server === server.id;
-      options.push({
-        id: `server:${server.id}`, group: "jobsGroupKey", glyph: "key-round", name: server.name, note: on ? modelName(engine.model) : t("jobsKeyNote"), tags: [], chosen: on,
+      return {
+        id: `server:${server.id}`, group, glyph: server.icon || "key-round", name: server.name, note: on ? modelName(engine.model) : t("jobsKeyNote"), tags: [], chosen: on,
         pick: from => (on ? dialog.close() : host.useEngine({ kind: "provider", server: server.id }, from)),
-      });
-    }
+      };
+    };
+    // A template with no server yet opens its form straight away.
+    const addOption = (template: string, group: Message, name: string, note: Message): Option => ({
+      id: `add:${template}`, group, glyph: template, name, note: t(note), tags: [], chosen: false, end: t("jobsAddShort"), endIcon: "plus",
+      pick: from => host.addProvider(from, template),
+    });
+    const own = (server: ProviderServerState) => OWN_SERVERS.includes(server.template);
+    options.push(...servers.filter(server => !own(server)).map(server => serverOption(server, "jobsGroupKey")));
+    if (!servers.some(server => server.template === "openrouter")) options.push(addOption("openrouter", "jobsGroupKey", "OpenRouter", "jobsOpenRouterNote"));
     options.push({
       id: "add", group: "jobsGroupKey", glyph: "plus", name: t("jobsAddProvider"), note: t("jobsAddProviderNote"), tags: [], chosen: false,
       pick: from => host.addProvider(from),
     });
+    for (const [template, name] of [["ollama", "Ollama"], ["lmstudio", "LM Studio"]] as const) {
+      const mine = servers.filter(server => server.template === template);
+      options.push(...(mine.length ? mine.map(server => serverOption(server, "jobsGroupOwnServer")) : [addOption(template, "jobsGroupOwnServer", name, "jobsOwnServerNote")]));
+    }
     return options;
   }
 

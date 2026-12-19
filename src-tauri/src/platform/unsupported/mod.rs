@@ -379,10 +379,6 @@ impl MeetingSupport for Unsupported {
     fn support(&self) -> Support {
         Support::Unsupported(Reason::System)
     }
-
-    fn memory(&self) -> Option<u64> {
-        None
-    }
 }
 
 impl FloatingWindow for Unsupported {
@@ -633,9 +629,6 @@ pub mod secure {
 }
 
 impl LanguageModel for Unsupported {
-    fn open(&self, _: std::fs::File) -> Result<Box<dyn Writing>, Code> {
-        Err(UNSUPPORTED)
-    }
     fn open_embedding(&self, _: std::fs::File) -> Result<Box<dyn crate::platform::Embedding>, Code> {
         Err(UNSUPPORTED)
     }

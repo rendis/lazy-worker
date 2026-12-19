@@ -1,15 +1,15 @@
-//! The macOS adapter of `LanguageModel`: the local engine helper (`src/platform/macos/llm/helper`), a program of its
+//! The macOS adapter of `LanguageModel`: the model helper (`src/platform/macos/llm/helper`), a program of its
 //! own that runs inside the App Sandbox with no network (`poc/meetings/p4-helper`). The app starts it with an empty
 //! environment, its standard input and output as pipes, and the model file as descriptor 3. It talks to it in the
 //! bounded frames of `meetings-wire` (`llm`). No socket, no file name, nothing of a meeting on the disk.
 
 use crate::platform::{
-    language_model::{Completion, Embedding, LanguageModel, Part, Writing},
+    language_model::{Embedding, LanguageModel},
     Code, UNSUPPORTED,
 };
 use super::helper_link::Link;
 use meetings_wire::{
-    llm::{read_answer, write_look, write_request, LlmAnswer, LlmRequest, MAX_EMBED_TEXTS, MAX_OUTPUT_TOKENS},
+    llm::{read_answer, write_look, write_request, LlmAnswer, LlmRequest, MAX_EMBED_TEXTS},
     FIRST_MODEL_FD,
 };
 use std::{
@@ -26,15 +26,10 @@ use std::{
 
 pub const FAILED: Code = "meetingsEngineFailed";
 const LOAD_FAILED: Code = "meetingsModelLoadFailed";
-/// The local model that writes did not start, most often for want of free memory. Its words name that model, never the
-/// transcription, which has a model of its own.
-const LOCAL_LOAD_FAILED: Code = "meetingsLocalLoadFailed";
 /// A helper that runs without the sandbox could reach the network, so the app never uses it.
 const UNSAFE: Code = "meetingsHelperUnsafe";
-/// An 8 GB model loads in seconds, minutes when the disk is cold.
+/// A 3 GB model loads in seconds, minutes when the disk is cold.
 const LOAD_WAIT: Duration = Duration::from_secs(180);
-/// A long summary of a long meeting on a busy device. A request that takes longer means the helper is stuck.
-const WRITE_WAIT: Duration = Duration::from_secs(900);
 /// A batch of texts to embed takes a second at most. A helper that takes longer is stuck.
 const EMBED_WAIT: Duration = Duration::from_secs(120);
 
@@ -59,18 +54,13 @@ fn program() -> Option<PathBuf> {
 struct Helper;
 
 impl LanguageModel for Helper {
-    fn open(&self, model: File) -> Result<Box<dyn Writing>, Code> {
-        Ok(Box::new(start(&[&model], None).map_err(|code| if code == LOAD_FAILED { LOCAL_LOAD_FAILED } else { code })?))
-    }
-
     fn open_embedding(&self, model: File) -> Result<Box<dyn Embedding>, Code> {
-        Ok(Box::new(start(&[&model], Some("embed"))?))
+        Ok(Box::new(start(&[&model], "embed")?))
     }
 }
 
-/// Starts the helper on `models`, which arrive as descriptors 3 and up in this order. With `mode` it loads them as that kind
-/// (`embed`, `vision`), with none as a model that writes.
-fn start(models: &[&File], mode: Option<&str>) -> Result<Session, Code> {
+/// Starts the helper on `models`, which arrive as descriptors 3 and up in this order, loaded as `mode` (`embed`, `vision`).
+fn start(models: &[&File], mode: &str) -> Result<Session, Code> {
     let program = program().ok_or(UNSUPPORTED)?;
     // Copies above the numbers that the helper gets, so no copy sits on one of them.
     let held = models
@@ -85,7 +75,7 @@ fn start(models: &[&File], mode: Option<&str>) -> Result<Session, Code> {
         .ok_or(LOAD_FAILED)?;
     let sources: Vec<i32> = held.iter().map(AsRawFd::as_raw_fd).collect();
     let mut command = crate::spawn::command(program);
-    command.env_clear().args(mode).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.env_clear().arg(mode).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     // SAFETY: the closure makes system calls only. `dup2` gives each model its fixed number, without close-on-exec.
     unsafe {
         command.pre_exec(move || {
@@ -122,18 +112,6 @@ fn frame(request: &LlmRequest) -> Result<Vec<u8>, Code> {
     let mut bytes = Vec::new();
     write_request(&mut bytes, request).map_err(|_| FAILED)?;
     Ok(bytes)
-}
-
-impl Writing for Session {
-    fn complete(&mut self, parts: &[Part], max_tokens: u32) -> Result<Completion, Code> {
-        let request = LlmRequest::Complete { parts: parts.to_vec(), max_tokens: max_tokens.min(MAX_OUTPUT_TOKENS) };
-        // A helper that does not answer in time is killed by the link, and the caller opens a new session.
-        match self.link.ask(frame(&request)?, WRITE_WAIT) {
-            Some(LlmAnswer::Done { text, prompt_tokens, output_tokens }) => Ok(Completion { text, prompt_tokens, output_tokens }),
-            Some(LlmAnswer::Failed { code }) => Err(if code == "meetingsEngineTooLong" { "meetingsEngineTooLong" } else { FAILED }),
-            _ => Err(FAILED),
-        }
-    }
 }
 
 impl Embedding for Session {
@@ -178,7 +156,7 @@ const LOOK_WAIT: Duration = Duration::from_secs(120);
 
 /// Loads Qwen3-VL (`vision`) and its projector. It waits for the model, so it takes seconds.
 pub fn open_eyes(vision: &File, projector: &File) -> Result<Eyes, Code> {
-    Ok(Eyes { session: start(&[vision, projector], Some("vision"))? })
+    Ok(Eyes { session: start(&[vision, projector], "vision")? })
 }
 
 impl Eyes {

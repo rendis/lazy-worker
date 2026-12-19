@@ -3,8 +3,6 @@
 //!
 //! - Speech: Whisper large-v3-turbo (ggml), from `ggerganov/whisper.cpp` at a pinned commit (`poc/meetings/p1-models`).
 //!   Cohere Transcribe 2.0 Nano is an optional local model from Cohere Labs.
-//! - The local engine: Gemma 4 E4B (Q8_0 text model, no picture file), from `ggml-org/gemma-4-E4B-it-GGUF` at the commit
-//!   that `poc/meetings/p1-models/models.lock` pins. It comes only when the person picks it as the engine or the fallback.
 //! - Search: EmbeddingGemma 300M (Q8_0), from `ggml-org/embeddinggemma-300M-GGUF` at a pinned commit. It comes when the
 //!   person turns on search by meaning.
 //! - Voices: the pyannote segmentation model and the WeSpeaker ResNet34 embedding model, from the official
@@ -22,7 +20,7 @@
 //! hash of the whole file decides at the end. Before a recording the app checks each file once more through the
 //! descriptor that it hands to the helper (`open_for`), and a file that does not match is deleted.
 
-use super::{model::{Fit, ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES}, settings::TranscriptionEngine};
+use super::{model::{ModelKind, ModelState, ModelStatus, Models}, settings::TranscriptionEngine};
 use crate::platform::{meeting_screen::ScreenModels, Code, Language, ModelFiles, SpeakerModels, SpeechFiles};
 use sha2::{Digest, Sha256};
 use std::{
@@ -146,37 +144,6 @@ pub const VOICE_ACTIVITY: Item = Item {
     archive: None,
 };
 
-/// Gemma 4 E4B, the local engine (`meetings::engine`). The official ggml-org repository, pinned like the others.
-pub const LOCAL: Item = Item {
-    file: "engine/gemma-4-E4B-it-Q8_0.gguf",
-    url: "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q8_0.gguf",
-    sha256: "49008e7cc7edadf154c8748904a89ee86eb6905d220aac568f6b7b92ca6aa0c6",
-    size: LOCAL_BYTES,
-    archive: None,
-};
-
-pub const LOCAL_FILES: [&Item; 1] = [&LOCAL];
-
-/// The same Gemma 4 E4B in 4 bits (Q4_0), from the same commit of the same repository: about half the memory, for a device
-/// with less than `COMPACT_BELOW`. The full model takes about 8 GB while it works, next to Whisper and the meeting program.
-pub const LOCAL_COMPACT: Item = Item {
-    file: "engine/gemma-4-E4B-it-Q4_0.gguf",
-    url: "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf",
-    sha256: "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
-    size: 4_590_807_392,
-    archive: None,
-};
-
-const LOCAL_COMPACT_FILES: [&Item; 1] = [&LOCAL_COMPACT];
-
-/// A device with less memory than this gets the compact local model. Not measured yet: the full model (8 GB), Whisper (about
-/// 2 GB) and Qwen3-VL (3.85 GB) beside the meeting program and a browser do not fit 16 GB with room, and the 16 GB check of
-/// the build log is still owed. Change it when that check measures it.
-pub const COMPACT_BELOW: u64 = 24 << 30;
-
-/// A device with less memory than this is told that even the compact local model may slow it during a meeting.
-pub const SHORT_BELOW: u64 = 16 << 30;
-
 /// EmbeddingGemma 300M, which finds meetings by meaning (`meetings::search`). The official ggml-org repository at the
 /// commit that the lock file pins. Ungated.
 pub const EMBEDDING: Item = Item {
@@ -253,7 +220,6 @@ pub fn name(kind: ModelKind) -> &'static str {
         ModelKind::Transcription => "Whisper large-v3 turbo",
         ModelKind::CohereNano => "Cohere Transcribe 2.0 Nano",
         ModelKind::Voices => "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD",
-        ModelKind::Local => "Gemma 4 E4B",
         ModelKind::Embedding => "EmbeddingGemma 300M",
         ModelKind::Screens => "Qwen3-VL 4B · YuNet",
     }
@@ -264,7 +230,6 @@ fn items(kind: ModelKind) -> &'static [&'static Item] {
         ModelKind::Transcription => &TRANSCRIPTION,
         ModelKind::CohereNano => &COHERE,
         ModelKind::Voices => &VOICE_FILES,
-        ModelKind::Local => &LOCAL_FILES,
         ModelKind::Embedding => &EMBEDDING_FILES,
         ModelKind::Screens => &SCREEN_FILES,
     }
@@ -306,58 +271,21 @@ pub struct ModelStore {
     dir: PathBuf,
     shared: Mutex<Shared>,
     finished: Mutex<Option<OnFinished>>,
-    /// The memory of this device, which picks the local model: `None` when it is not known, which takes the full one.
-    memory: Option<u64>,
 }
 
 impl ModelStore {
-    /// A store that takes the full local model.
-    #[cfg(test)]
     pub fn new(dir: PathBuf) -> Arc<Self> {
-        Self::new_for(dir, None)
-    }
-
-    /// A store for a device with `memory` bytes, which picks the local model that fits it.
-    pub fn new_for(dir: PathBuf, memory: Option<u64>) -> Arc<Self> {
-        Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default(), memory })
-    }
-
-    /// How the local model fits this device's memory.
-    pub fn fit(&self) -> Fit {
-        match self.memory {
-            Some(bytes) if bytes < SHORT_BELOW => Fit::Short,
-            Some(bytes) if bytes < COMPACT_BELOW => Fit::Compact,
-            _ => Fit::Full,
-        }
-    }
-
-    /// The file of the local model: the one on disk when there is one, so a model that came before stays in use, else the
-    /// one that fits this device's memory.
-    fn local_files(&self) -> &'static [&'static Item] {
-        if self.present(&LOCAL) {
-            &LOCAL_FILES
-        } else if self.present(&LOCAL_COMPACT) || self.fit() != Fit::Full {
-            &LOCAL_COMPACT_FILES
-        } else {
-            &LOCAL_FILES
-        }
+        Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default() })
     }
 
     /// The files of `kind` on this device.
     fn items(&self, kind: ModelKind) -> &'static [&'static Item] {
-        match kind {
-            ModelKind::Local => self.local_files(),
-            other => items(other),
-        }
+        items(kind)
     }
 
-    /// Every file that `kind` may hold, which a deletion removes: both sizes of the local model.
+    /// Every file that `kind` may hold, which a deletion removes.
     fn every_item(&self, kind: ModelKind) -> &'static [&'static Item] {
-        const BOTH: [&Item; 2] = [&LOCAL, &LOCAL_COMPACT];
-        match kind {
-            ModelKind::Local => &BOTH,
-            other => items(other),
-        }
+        items(kind)
     }
 
     fn total(&self, kind: ModelKind) -> u64 {
@@ -375,11 +303,6 @@ impl ModelStore {
 
     fn present(&self, item: &Item) -> bool {
         fs::metadata(self.path(item)).is_ok_and(|meta| meta.is_file() && meta.len() == item.size)
-    }
-
-    /// Whether the local engine's model is on this device.
-    pub fn local_ready(&self) -> bool {
-        self.has(ModelKind::Local)
     }
 
     /// Whether the model of search is on this device.
@@ -400,7 +323,7 @@ impl ModelStore {
             _ => (ModelStatus::Missing, 0),
         };
         let disk = self.items(kind).iter().map(|item| fs::metadata(self.path(item)).map_or(0, |meta| meta.len())).sum::<u64>() + self.parts(kind);
-        ModelState { name: name(kind), fit: (kind == ModelKind::Local).then(|| self.fit()), status, bytes, done, disk, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
+        ModelState { name: name(kind), status, bytes, done, disk, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
     }
 
     pub fn state(&self) -> Models {
@@ -409,7 +332,6 @@ impl ModelStore {
             transcription: self.model_state(&shared, ModelKind::Transcription),
             cohere_nano: self.model_state(&shared, ModelKind::CohereNano),
             voices: self.model_state(&shared, ModelKind::Voices),
-            local: self.model_state(&shared, ModelKind::Local),
             embedding: self.model_state(&shared, ModelKind::Embedding),
             screens: self.model_state(&shared, ModelKind::Screens),
         }
@@ -607,23 +529,6 @@ impl ModelStore {
     /// wrong file is deleted. `MISSING` when a file is not there: the meeting then keeps the voices of the transcriber.
     pub fn open_speakers(&self) -> Result<SpeakerModels, Code> {
         Ok(SpeakerModels { files: SPEAKERS.iter().map(|item| self.open_checked(item)).collect::<Result<_, _>>()? })
-    }
-
-    /// Opens the model of the local engine for the helper, after checking it against its hash through the same
-    /// descriptor. A wrong file is deleted.
-    pub fn open_local(&self) -> Result<File, Code> {
-        self.open_checked(self.local_files()[0])
-    }
-
-    /// A test double of the 8 GB model: a sparse file of the pinned size that counts as checked.
-    #[cfg(test)]
-    pub fn pretend_local(&self) {
-        let path = self.path(self.local_files()[0]);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let file = File::create(&path).unwrap();
-        file.set_len(self.local_files()[0].size).unwrap();
-        let meta = file.metadata().unwrap();
-        self.shared.lock().unwrap().verified.insert(path, (meta.len(), meta.modified().unwrap()));
     }
 
     /// Opens the model of search for the helper, after checking it against its hash through the same descriptor. A
@@ -1022,43 +927,6 @@ mod tests {
         assert!(store.present(&VOICE_EMBEDDING));
         assert_eq!(store.open_checked(&VOICE_EMBEDDING).err(), Some(CORRUPT));
         assert!(!path.exists(), "the wrong file is gone");
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_local_model_is_the_one_the_lock_file_pins_and_is_missing_until_it_is_there() {
-        let p1 = lock("poc/meetings/p1-models/models.lock");
-        let gemma = p1["files"].as_array().unwrap().iter().find(|f| f["file"] == "gemma-4-e4b/gemma-4-E4B-it-Q8_0.gguf").unwrap();
-        assert_eq!((gemma["url"].as_str(), gemma["sha256"].as_str(), gemma["size"].as_u64()), (Some(LOCAL.url), Some(LOCAL.sha256), Some(LOCAL.size)));
-        let dir = folder("local");
-        let store = ModelStore::new(dir.clone());
-        assert_eq!(store.state().local.status, ModelStatus::Missing);
-        assert_eq!(store.state().local.bytes, LOCAL_BYTES);
-        assert_eq!(store.open_local().err(), Some(MISSING));
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_device_with_less_memory_gets_the_compact_local_model_and_keeps_the_one_it_has() {
-        let dir = folder("fit");
-        let full = ModelStore::new_for(dir.clone(), Some(64 << 30));
-        let compact = ModelStore::new_for(dir.clone(), Some(16 << 30));
-        assert_eq!((full.fit(), full.state().local.bytes, full.state().local.fit), (Fit::Full, LOCAL.size, Some(Fit::Full)));
-        assert_eq!((compact.fit(), compact.state().local.bytes), (Fit::Compact, LOCAL_COMPACT.size));
-        assert_eq!(ModelStore::new_for(dir.clone(), Some(8 << 30)).fit(), Fit::Short);
-        assert_eq!(ModelStore::new_for(dir.clone(), None).fit(), Fit::Full);
-        assert_eq!(full.state().transcription.fit, None);
-        // A full model already on the disk stays in use on a device that would download the compact one.
-        full.pretend_local();
-        assert!(compact.local_ready());
-        assert_eq!(compact.state().local.bytes, LOCAL.size);
-        // Delete takes away either size.
-        compact.delete(ModelKind::Local).unwrap();
-        assert!(!full.local_ready());
-        compact.pretend_local();
-        assert!(fs::metadata(dir.join(LOCAL_COMPACT.file)).is_ok());
-        full.delete(ModelKind::Local).unwrap();
-        assert!(fs::metadata(dir.join(LOCAL_COMPACT.file)).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 

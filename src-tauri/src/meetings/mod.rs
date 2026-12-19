@@ -6,7 +6,7 @@
 //! - `vault`: the encrypted file where every meeting lives (S1), behind Touch ID and the Keychain.
 //! - `capture`, `detect`, `recorder`: what this device hears of a meeting, how it notices one, and the recording (S2).
 //! - `models`, `transcribe`: the models that are downloaded on demand, and the transcript and voices of a recording (S3).
-//! - `engine`, `summary`: the AI engine (a plan, a provider server of Proxy, or Gemma on this device) and the live formatting
+//! - `engine`, `summary`: the AI engine (a plan, or a provider server of Proxy, Ollama and LM Studio included) and the live formatting
 //!   and the summaries it writes from transcript text (S5).
 //! - this file: the tool (`Meetings`, its status for the header) and `run`, which answers every `Meetings*` request
 //!   of `dispatch::Request`. A request whose stage is not built answers `NOT_YET`.
@@ -170,7 +170,7 @@ impl Meetings {
         models: std::path::PathBuf,
     ) -> Self {
         let recorder = Recorder::new(audio.clone(), vault.clone());
-        let models = ModelStore::new_for(models, support.memory());
+        let models = ModelStore::new(models);
         let files = models.clone();
         let enrolling = models.clone();
         let voice = voice::Enrollment::new(
@@ -192,7 +192,7 @@ impl Meetings {
         // Missing models are told once through the warning of the screens, and the names still work.
         screens.set_models(Arc::new(move || screen_models.open_screens().map(Some)));
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
-        let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
+        let engines = engine::Engines::new(secrets.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
         // A meeting deleted (or kept as its summary only) loses at once what is kept outside the vault for it: the audio of its
         // end pass, and the lines that its summary worker holds.
@@ -378,7 +378,9 @@ fn run_profile(
 /// The model that a profile names, where its engine lists models (a plan or a provider server).
 fn run_model(engine: &settings::Engine) -> Option<&str> {
     match engine {
-        settings::Engine::Local => None,
+        settings::Engine::Unset => None,
+        #[cfg(test)]
+        settings::Engine::Test => None,
         settings::Engine::Plan { model, .. } => model.as_deref(),
         settings::Engine::Provider { model, .. } => Some(model),
     }
@@ -433,7 +435,13 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             save(controller, |current| match role {
                 settings::Role::Format => current.format = profile,
                 settings::Role::Summary => current.summary = profile,
-            })
+            })?;
+            // The meetings that waited for an engine get their summaries now, with no lock of the app held.
+            if role == settings::Role::Summary {
+                let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+                std::thread::spawn(move || summaries.resume());
+            }
+            Ok(Value::Null)
         }
         SetMeetingLiveFormat { on } => save(controller, |current| current.live_format = on),
         SetMeetingAutoOrganize { on } => save(controller, |current| current.auto_organize = on),
@@ -978,7 +986,7 @@ mod tests {
         assert_eq!(check_listed(&listed, "deep", Some(Effort::High)), Err("badRequest"));
         assert_eq!(check_listed(&listed, "fast", Some(Effort::Low)), Err("badRequest"));
         assert_eq!(check_listed(&listed, "made-up", None), Err("badRequest"));
-        assert_eq!(run_model(&Engine::Local), None);
+        assert_eq!(run_model(&Engine::Unset), None);
         assert_eq!(run_model(&Engine::Plan { plan: Plan::Copilot, model: None }), None);
         assert_eq!(run_model(&Engine::Plan { plan: Plan::Copilot, model: Some("deep".into()) }), Some("deep"));
         assert_eq!(run_model(&Engine::Provider { server: "s".into(), model: "m".into() }), Some("m"));

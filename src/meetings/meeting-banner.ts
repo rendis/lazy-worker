@@ -4,8 +4,12 @@ import { summariesChosen } from "../bridge/meeting-summaries";
 import type { Message } from "../i18n/messages";
 import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
-import { actionButton, notice, progressBar } from "../ui/ui";
+import { actionButton, iconButton, notice, progressBar } from "../ui/ui";
 import { canRecord, needs, progressOf } from "./meeting-readiness";
+
+/** The person closed the line that says nobody writes the summaries: a dot on Meetings in the sidebar says it from then on. */
+const ENGINE_NOTICE_CLOSED = "meetings.engineNoticeClosed";
+export const engineNoticeClosed = () => localStorage.getItem(ENGINE_NOTICE_CLOSED) === "closed";
 
 type Host = {
   translate(key: Message): string;
@@ -20,6 +24,8 @@ type Host = {
   chooseSummaries(from: HTMLElement): void;
   /** Explains the microphone and asks for it, or opens System Settings when macOS no longer asks. */
   allowMicrophone(from: HTMLElement): void;
+  /** The line about the summaries was closed: the rest of Meetings shows it another way. */
+  closed(): void;
   /** Opens the table of everything Meetings does and with what. */
   openJobs(from: HTMLElement): void;
   refresh(): Promise<void>;
@@ -67,7 +73,12 @@ export function mountBanner(host: Host) {
   // The one choice that waits for the person.
   const summariesText = h("span");
   const choose = actionButton({ icon: "sparkles", label: bind(h("span"), "prepChoose") });
-  const second = collapse(notice({ icon: "sparkles", role: "status", text: summariesText, action: choose }));
+  // Nobody writes the summaries yet: the line closes, and the sidebar keeps a quiet dot. A problem of the engine stays.
+  const close = iconButton({ icon: "x", label: t("prepCloseEngine"), onClick: () => {
+    localStorage.setItem(ENGINE_NOTICE_CLOSED, "closed");
+    host.closed();
+  } });
+  const second = collapse(notice({ icon: "sparkles", role: "status", text: summariesText, action: h("span", { class: "meetings-prep-end" }, choose, close.root) }));
   second.root.classList.add("meetings-prep-summaries");
 
   const strip = h("div", { class: "meetings-prep", "data-ui-strip": "" }, first, micRow.root, second.root);
@@ -91,8 +102,13 @@ export function mountBanner(host: Host) {
     if (!state || !host.shown() || (state.vault.exists && state.vault.locked)) return false;
     const settings = host.settings();
     const progress = progressOf(needs(settings, state.models));
-    const summaries = !summariesChosen(settings, state.models) || host.engineProblem() !== undefined;
+    const summaries = summariesWanted();
     return progress.open.length > 0 || summaries || state.microphone !== "allowed";
+  }
+
+  /** The line about the summaries shows for a problem of the engine, or while nobody writes them and it was not closed. */
+  function summariesWanted(): boolean {
+    return host.engineProblem() !== undefined || (!summariesChosen(host.settings()) && !engineNoticeClosed());
   }
 
   function render(): void {
@@ -102,7 +118,7 @@ export function mountBanner(host: Host) {
     const progress = progressOf(all);
     const essentials = progressOf(all.filter(need => need.essential));
     const record = canRecord(all);
-    const summaries = !!state && (!summariesChosen(settings, state.models) || host.engineProblem() !== undefined);
+    const summaries = !!state && summariesWanted();
     const visible = wanted();
     outer.set(visible);
     if (!visible || !state) return;
@@ -130,6 +146,7 @@ export function mountBanner(host: Host) {
     second.set(summaries);
     const problem = host.engineProblem();
     setText(summariesText, t(problem ?? "prepSummaries"));
+    setHidden(close.root, problem !== undefined);
   }
 
   return {

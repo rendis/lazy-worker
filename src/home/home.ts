@@ -73,7 +73,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
       // A vault also opens without a recording (a voice to read, a notes document), so only a meeting in the library
       // counts. The library is read only while unlocked, so the step remembers that it saw one.
       if (meetings?.some(item => item.seconds > 0)) localStorage.setItem(RECORDED, "recorded");
-      items.push({ id: "summaries", done: summariesChosen(app.meetings, state.models) }, { id: "record", done: localStorage.getItem(RECORDED) === "recorded" });
+      items.push({ id: "summaries", done: summariesChosen(app.meetings) }, { id: "record", done: localStorage.getItem(RECORDED) === "recorded" });
     }
     items.push({ id: "quick", done: app.quick });
     if (app.accessibility !== undefined) items.push({ id: "accessibility", done: app.accessibility });

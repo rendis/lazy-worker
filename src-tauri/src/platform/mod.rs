@@ -132,7 +132,7 @@ pub use app_mirror::{valid_bundle_id, AppMirror, MirrorPermission, MirrorProcess
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::Terminal;
-pub use language_model::{Embedding, LanguageModel, Part as PromptPart, Writing};
+pub use language_model::{Embedding, LanguageModel};
 #[allow(unused_imports)]
 pub use speakers::{Diarizing, Match, SpeakerModels, Speakers, Turn};
 #[allow(unused_imports)]

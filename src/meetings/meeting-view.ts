@@ -32,7 +32,8 @@ type Host = {
   /** Opens the table of the jobs, where the model of this device is downloaded. */
   openJobs?(from: HTMLElement): void;
   /** The summary or the live text is set to the model of this device, which is not downloaded yet. */
-  localMissing?(): boolean;
+  /** Nobody writes the summaries yet. */
+  engineUnset?(): boolean;
 };
 
 const NOTES_DELAY = 1200;
@@ -408,12 +409,12 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     refresh.disabled = working || model.queued || !model.meeting;
     refresh.dataset.busy = String(working || model.queued);
     progress.draw(model, working);
-    // The wait for the model of this device is said here, in a line of the page, and never over the text in a toast.
-    const waitingModel = host.localMissing?.() === true && !model.working.format;
-    const correcting = formatWords({ working: model.working.format, code: model.formatCode }, t) || (waitingModel ? t("liveLocalWait") : "");
+    // The wait for an engine is said here, in a line of the page, and never over the text in a toast.
+    const waitingEngine = host.engineUnset?.() === true && !model.working.format;
+    const correcting = formatWords({ working: model.working.format, code: model.formatCode }, t) || (waitingEngine ? t("liveFormatOff") : "");
     if (correcting !== "") setText(formatText, correcting);
     formatBox.set(correcting !== "");
-    setHidden(formatOpen, !host.openJobs || model.working.format || (model.formatCode !== "meetingsLocalMissing" && !waitingModel));
+    setHidden(formatOpen, !host.openJobs || model.working.format || (model.formatCode !== "meetingsEngineUnset" && !waitingEngine));
     formatLine.dataset.state = model.formatCode && !model.working.format ? "failed" : "working";
     setText(age, model.queued && !working ? t("liveQueued") : working ? t("liveUpdating") : model.upToDate ? t("liveUpToDate") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
     // A narrow pane cuts the words with an ellipsis; the whole text is the tip.

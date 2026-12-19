@@ -5,8 +5,8 @@ import { runSpend, runTokens } from "./run-estimate.ts";
 const all = { summary: true, classify: true };
 const copilot = (multiplier: number) => ({ id: "m", name: "M", efforts: [], cost: { multiplier, input: null, output: null } });
 
-test("a run on this device costs nothing", () => {
-  assert.deepEqual(runSpend("local", undefined, 40_000, all), { kind: "free" });
+test("a run with no engine chosen has nothing to say", () => {
+  assert.deepEqual(runSpend("unset", undefined, 40_000, all), { kind: "none" });
 });
 
 test("a plan counts one use for each ticked step, times what the model costs", () => {

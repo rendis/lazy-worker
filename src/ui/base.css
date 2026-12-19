@@ -432,4 +432,11 @@ p, h1, h2 { margin: 0; }
   opacity: 1;
   transform: scale(1);
 }
+/* The tool waits for the person (Meetings: nobody writes the summaries yet): the pending dot, over the running one. */
+.tool-nav-button[data-attention]::after {
+  opacity: 1;
+  transform: scale(1);
+  background: var(--dot-pending);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-pending) 14%, transparent);
+}
 

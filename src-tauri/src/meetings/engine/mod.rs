@@ -1,33 +1,29 @@
 //! The AI engine of Meetings (stage S5): one engine at a time writes the summaries from transcript text.
 //!
-//! - `Prompt`: the instructions (ours, trusted) and the parts that come from a meeting (untrusted). The local model
-//!   tokenizes an untrusted part with special tokens off; a remote engine gets it between `<<<` and `>>>`, which the
-//!   instructions call data. The engine only ever gets transcript text, never audio or a picture.
+//! - `Prompt`: the instructions (ours, trusted) and the parts that come from a meeting (untrusted). The engine gets an
+//!   untrusted part between `<<<` and `>>>`, which the instructions call data. It only ever gets transcript text, never
+//!   audio or a picture.
 //! - `chat`: the calls to a service over HTTPS, from this app through `upstream::client`, directly or through the
 //!   Pass-through of a paired device (`Output::Device`). No engine program is run.
 //! - `plans`: the sign-in of a plan (ChatGPT, Copilot) and its tokens, kept in the Keychain and renewed by themselves.
-//! - `local`: Gemma 4 E4B on this device, in a sandboxed helper with no network (`platform::LanguageModel`).
 //! - `spend`: what the calls of a meeting used (calls, tokens, credits), told to the caller of `Engines::run_metered`.
 //! - `usage`: how much of a plan is left, as its service says it, and `Settings::plan_limit`: what to do when little is.
 //! - `effort`: which models think, how each service takes the effort, and the suggested pick of each job.
-//! - `Engines`: picks the engine of the profile of a job (`Role::Format` or `Role::Summary`), and the local one when it does not answer and the person asked for
-//!   that. Model output is text only: nothing here runs it or follows it.
+//! - `Engines`: picks the engine of the profile of a job (`Role::Format` or `Role::Summary`). Until the person chooses one,
+//!   there is none (`UNSET`): the meeting is recorded and transcribed, and its summary waits. Model output is text only:
+//!   nothing here runs it or follows it.
 
 pub mod chat;
 pub mod effort;
-pub mod local;
 pub mod plans;
 pub mod spend;
 pub mod usage;
 
 pub use spend::{Spent, Tokens};
 
-use super::{
-    models::ModelStore,
-    settings::{Effort, Engine as Choice, LimitAction, Output, Plan, Role, Settings},
-};
+use super::settings::{Effort, Engine as Choice, LimitAction, Output, Plan, Role, Settings};
 use crate::{
-    platform::{Code, LanguageModel, PromptPart as Part, SecretName, SecretStore},
+    platform::{Code, SecretName, SecretStore},
     providers::{EngineRoute, ProviderServer},
 };
 use serde::Serialize;
@@ -51,24 +47,31 @@ pub const TOO_LONG: Code = "meetingsEngineTooLong";
 pub const FORBIDDEN: Code = "meetingsEngineForbidden";
 /// The answer stopped at the limit of its length, so it is cut.
 pub const TRUNCATED: Code = "meetingsEngineTruncated";
-pub const NO_LOCAL_MODEL: Code = "meetingsLocalMissing";
+/// Nobody writes the summaries yet: the person has not chosen an engine. Nothing was sent.
+pub const UNSET: Code = "meetingsEngineUnset";
 /// The plan has less left than the person's limit, and they asked to stop using it then. Nothing was sent.
 pub const PLAN_LOW: Code = "meetingsPlanLow";
 /// How old the known usage of a plan may be when a call decides on it.
 pub const USAGE_AGE: Duration = Duration::from_secs(10 * 60);
 const USAGE_CALL: Duration = Duration::from_secs(20);
 
-/// How many characters of transcript one call takes. The local model has a 32 K token window and shares the device with a
-/// call, so it takes less; a service takes a long meeting in one call (a window of 100 K tokens is about 300 K characters).
-pub const LOCAL_BUDGET: usize = 60_000;
+/// How many characters of transcript one call takes: a service takes a long meeting in one call (a window of 100 K tokens is
+/// about 300 K characters).
 pub const REMOTE_BUDGET: usize = 300_000;
+
+/// A part of a prompt: ours (trusted), or from a meeting (untrusted, quoted as data).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub trusted: bool,
+    pub text: String,
+}
 
 /// What to ask an engine: instructions, then the parts of the meeting.
 #[derive(Clone, Debug)]
 pub struct Prompt {
     pub system: String,
     pub parts: Vec<Part>,
-    /// The bound for the local model. A service gets its own, which also covers thinking (`chat::Chat::cap`).
+    /// The least bound of the answer. A service may get a larger one, which also covers thinking (`chat::Chat::cap`).
     pub max_tokens: u32,
     /// The JSON schema of the answer, for a service that documents structured outputs. Others get the shape in the prose.
     pub schema: Option<serde_json::Value>,
@@ -104,9 +107,9 @@ impl Prompt {
             .collect()
     }
 
-    /// The parts for the local model: the same text, with the untrusted parts still marked, so they are tokenized with
-    /// special tokens off.
-    pub fn local_parts(&self) -> Vec<Part> {
+    /// The instructions and the parts, each untrusted one between its quotes, as one list: what a test engine reads.
+    #[cfg(test)]
+    pub fn all_parts(&self) -> Vec<Part> {
         let mut parts = vec![Part { trusted: true, text: format!("{}\n\n", self.system) }];
         for part in &self.parts {
             if part.trusted {
@@ -174,9 +177,10 @@ impl Source {
 
 pub struct Engines {
     secrets: Arc<dyn SecretStore>,
-    models: Arc<ModelStore>,
-    local: Arc<local::Local>,
     plans: Arc<plans::Plans>,
+    /// The engine of `Choice::Test`: a function of the prompt, in place of a service.
+    #[cfg(test)]
+    test: Mutex<Option<Arc<dyn Writer>>>,
     source: Mutex<Source>,
     /// The model list of Copilot as the service gave it (with the price of each model), read once and again at each listing.
     copilot_models: Mutex<Option<Vec<effort::ModelChoice>>>,
@@ -230,9 +234,22 @@ pub struct Tested {
 }
 
 impl Engines {
-    pub fn new(secrets: Arc<dyn SecretStore>, language_model: Arc<dyn LanguageModel>, models: Arc<ModelStore>, plans: Arc<plans::Plans>) -> Arc<Self> {
-        let local = local::Local::new(language_model, models.clone());
-        Arc::new(Self { secrets, models, local, plans, source: Mutex::new(Source::default()), copilot_models: Mutex::new(None), copilot_failed: Mutex::new(None) })
+    pub fn new(secrets: Arc<dyn SecretStore>, plans: Arc<plans::Plans>) -> Arc<Self> {
+        Arc::new(Self {
+            secrets,
+            plans,
+            #[cfg(test)]
+            test: Mutex::new(None),
+            source: Mutex::new(Source::default()),
+            copilot_models: Mutex::new(None),
+            copilot_failed: Mutex::new(None),
+        })
+    }
+
+    /// The engine that `Choice::Test` names.
+    #[cfg(test)]
+    pub fn set_test(&self, writer: Arc<dyn Writer>) {
+        *self.test.lock().unwrap() = Some(writer);
     }
 
     pub fn set_source(&self, source: Source) {
@@ -252,23 +269,24 @@ impl Engines {
         self.source.lock().unwrap().clone()
     }
 
-    /// The service of an engine, ready to call. `None` is the local model, which makes no call. A plan that names no model
-    /// gets the suggested one of the job.
-    fn remote(&self, source: &Source, settings: &Settings, engine: &Choice, role: Role, effort: Option<Effort>) -> Result<Option<chat::Chat>, Code> {
-        // The way out concerns a call to a service. The model on this device makes no call.
+    /// The service of an engine, ready to call. A plan that names no model gets the suggested one of the job. With no engine
+    /// chosen there is nothing to call (`UNSET`).
+    fn remote(&self, source: &Source, settings: &Settings, engine: &Choice, role: Role, effort: Option<Effort>) -> Result<chat::Chat, Code> {
         let proxy = || match &settings.output {
             Output::Direct => Ok(None),
             Output::Device { device } => (source.route)(device).map(Some),
         };
         match engine {
-            Choice::Local => Ok(None),
+            Choice::Unset => Err(UNSET),
+            #[cfg(test)]
+            Choice::Test => Err(UNSET),
             Choice::Plan { plan, model } => {
                 let place = match plan {
                     Plan::Chatgpt => chat::Place::Chatgpt,
                     Plan::Copilot => chat::Place::Copilot,
                 };
                 let model = self.plan_model(*plan, model.as_deref(), role);
-                Ok(Some(chat::Chat::plan(self.plans.clone(), *plan, place, &model, proxy()?, effort)))
+                Ok(chat::Chat::plan(self.plans.clone(), *plan, place, &model, proxy()?, effort))
             }
             Choice::Provider { server, model } => {
                 let servers = (source.servers)();
@@ -278,7 +296,7 @@ impl Engines {
                 if needs_key && key.is_none() {
                     return Err(KEY_REJECTED);
                 }
-                chat::Chat::provider(found, model, key, proxy()?, effort).map(Some)
+                chat::Chat::provider(found, model, key, proxy()?, effort)
             }
         }
     }
@@ -318,7 +336,9 @@ impl Engines {
     /// What the engine of a profile is called in the use of a meeting, its model, and the price of that model when known.
     fn described(&self, source: &Source, engine: &Choice, role: Role) -> (String, String, Option<effort::Cost>) {
         match engine {
-            Choice::Local => ("local".into(), "gemma-4-e4b".into(), None),
+            Choice::Unset => (String::new(), String::new(), None),
+            #[cfg(test)]
+            Choice::Test => ("test".into(), "fake".into(), None),
             Choice::Plan { plan, model } => {
                 let model = self.plan_model(*plan, model.as_deref(), role);
                 let cost = (*plan == Plan::Copilot).then(|| self.copilot_list().into_iter().find(|entry| entry.id == model).and_then(|entry| entry.cost)).flatten();
@@ -334,15 +354,11 @@ impl Engines {
     /// The engine of the profile of a job, ready to write. Nothing is sent yet.
     fn resolve(&self, source: &Source, settings: &Settings, role: Role) -> Result<Box<dyn Writer>, Code> {
         let profile = settings.profile(role);
-        Ok(match self.remote(source, settings, &profile.engine, role, profile.effort)? {
-            Some(chat) => Box::new(chat),
-            None => Box::new(self.local.clone()),
-        })
-    }
-
-    /// Whether the local engine can stand in: the person asked for it, and its model is on this device.
-    fn fallback(&self, settings: &Settings, role: Role) -> bool {
-        settings.fallback_local && settings.profile(role).engine != Choice::Local && self.models.local_ready()
+        #[cfg(test)]
+        if profile.engine == Choice::Test {
+            return self.test.lock().unwrap().clone().map(|writer| Box::new(Shared(writer)) as Box<dyn Writer>).ok_or(UNSET);
+        }
+        Ok(Box::new(self.remote(source, settings, &profile.engine, role, profile.effort)?))
     }
 
     /// Runs `work` with the engine of the profile of `role` (`run_metered` without the count).
@@ -351,10 +367,9 @@ impl Engines {
         self.run_metered(role, None, work).0
     }
 
-    /// Runs `work` with the engine of the profile of `role`, or with `profile` when it is given ("Regenerar resumen"). When
-    /// that engine fails and the person asked for it, `work` runs again with the local engine. Closures size their prompts from
-    /// `Writer::budget`, so each engine gets what it can take. Also answers what each call used, those of a failed run and of
-    /// its fallback included; the caller keeps them (`spend::add`).
+    /// Runs `work` with the engine of the profile of `role`, or with `profile` when it is given ("Regenerar resumen"). Closures
+    /// size their prompts from `Writer::budget`, so each engine gets what it can take. Also answers what each call used, those
+    /// of a failed run included; the caller keeps them (`spend::add`).
     pub fn run_metered<T>(&self, role: Role, profile: Option<&super::settings::Profile>, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> (Result<T, Code>, Vec<Spent>) {
         self.run_job(role, role.job(), profile, work)
     }
@@ -374,13 +389,9 @@ impl Engines {
             let (name, model, cost) = self.described(&source, engine, role);
             work(&Metered { inner, job, engine: name, model, cost, spent: &spent })
         };
-        let first = match self.held_back(&source, &settings, role) {
+        let result = match self.held_back(&source, &settings, role) {
             Some(code) => Err(code),
             None => self.resolve(&source, &settings, role).and_then(|engine| metered(engine.as_ref(), &settings.profile(role).engine)),
-        };
-        let result = match first {
-            Err(_) if self.fallback(&settings, role) => metered(&self.local, &Choice::Local),
-            result => result,
         };
         (result, spent.into_inner().unwrap())
     }
@@ -453,8 +464,8 @@ impl Engines {
             .map(|(plan, usage)| (plan, usage, settings.plan_limit.action))
     }
 
-    /// "Probar conexión": one short question to the engine of the profile of `role`, with no fallback, so it shows whether
-    /// this engine answers before a meeting needs it.
+    /// "Probar conexión": one short question to the engine of the profile of `role`, so it shows whether this engine answers
+    /// before a meeting needs it.
     pub fn test(&self, role: Role) -> Result<Tested, Code> {
         let source = self.source();
         let settings = (source.settings)();
@@ -475,7 +486,7 @@ impl Engines {
             Choice::Provider { server, .. } => Choice::Provider { server: server.clone(), model: String::new() },
             other => other.clone(),
         };
-        let models = self.remote(&source, &settings, &listed, Role::Summary, None)?.ok_or(NO_LOCAL_MODEL).and_then(|chat| chat.list_models())?;
+        let models = self.remote(&source, &settings, &listed, Role::Summary, None)?.list_models()?;
         if matches!(engine, Choice::Plan { plan: Plan::Copilot, .. }) {
             *self.copilot_models.lock().unwrap() = Some(models.clone());
         }
@@ -483,7 +494,22 @@ impl Engines {
     }
 }
 
+/// A writer shared by the engines of the tests.
+#[cfg(test)]
+struct Shared(Arc<dyn Writer>);
+
+#[cfg(test)]
+impl Writer for Shared {
+    fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
+        self.0.counted(prompt)
+    }
+
+    fn budget(&self) -> usize {
+        self.0.budget()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
-mod real_tests;
+pub(crate) mod real_tests;
