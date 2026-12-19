@@ -251,9 +251,13 @@ To review saved names, open **Meetings settings → Voice → Known voices → M
 
 Transcription always runs on this device. The engine only gets the text of the meeting, never the audio and never a picture.
 
-- **With your plan:** ChatGPT or Copilot. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it. Right after you sign in, and from **Change** in the row of a job at any time, you choose the model that writes and its effort, for the summaries and for the live text apart. The list comes from the service, with what each model costs, and a mark on the suggested one. The heading of Meetings shows how much of the plan is left and when it renews. Under **When a plan runs low** you choose what happens: nothing, a warning in the bell, or **Stop using it**, and then a summary waits or this device writes it.
+- **With your plan:** ChatGPT or Copilot. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it. Right after you sign in, and from **Change** in the row of a job at any time, you choose the model that writes and its effort, for the summaries and for the live text apart. The list comes from the service, with what each model costs, and a mark on the suggested one. The heading of Meetings shows how much of the plan is left and when it renews. Under **When a plan runs low** you choose what happens: nothing, a warning in the bell, or **Stop using it**, and then a summary waits until the plan has room again.
 - **Your providers:** the same list as [AI apps](#ai-apps), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
-- **On this device:** Gemma 4 E4B, about 8 GB, downloaded once. Nothing leaves the device. Turn on **If the engine does not answer, use this device** so a meeting is never left without a summary.
+- **Your own server:** Ollama or LM Studio, with the model you load. Nothing leaves the device. Lazy Worker recommends no model: the list shows how much each one reads, and a model that reads too little for a job, or does not write text, says why and cannot be chosen. With **Turn your model server on and off** (on by default), the app turns the server on when it is off and turns it off after 5 minutes without use. It never turns off a server you turned on, or one that another app is using.
+
+Until you choose an engine, Meetings still records and transcribes, and a line in Meetings says who should write the summaries. The meetings that waited are summarized once you choose.
+
+To compare engines on a meeting you already have, press **Regenerate summary**, pick another model and tick **Keep it as a trial**. The new summary shows beside the current one: **Use this one** replaces it, **Discard** keeps the current one.
 
 With a cloud engine, the meeting text goes to that provider. In **Meetings settings → AI → How it connects**, choose **Direct** or **Another device**. Use another device only where you have permission.
 
