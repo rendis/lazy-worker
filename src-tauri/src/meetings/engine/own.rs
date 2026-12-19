@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     meetings::settings::Role,
-    platform::{Code, Secret},
+    platform::{Code, ModelServer, ModelServers, Secret, StartedServer},
     providers::{upstream_client, upstream_target, KeyHeader, ProviderServer},
 };
 use reqwest::{
@@ -30,9 +30,11 @@ use reqwest::{
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
+    collections::{HashMap, HashSet},
     io::Read,
-    sync::{Mutex, OnceLock},
-    time::Duration,
+    sync::{Arc, Mutex, OnceLock},
+    thread,
+    time::{Duration, Instant},
 };
 
 /// A long summary on a slow model, the load of the model included.
@@ -55,6 +57,12 @@ const MOST_CHARS: usize = 48_000;
 /// The most lines one statement cites, and the most entries of any other list of an answer.
 const MOST_SOURCES: u32 = 12;
 const MOST_ITEMS: u32 = 24;
+/// How long a server that the app started takes to answer, at most.
+const START_WAIT: Duration = Duration::from_secs(60);
+/// How long a server goes unused before the app gives back what it took: the models it loaded, and the server it started.
+const IDLE: Duration = Duration::from_secs(5 * 60);
+/// How often the app looks for an idle server.
+const SWEEP: Duration = Duration::from_secs(30);
 /// How long Ollama keeps the model after a call, so the next window of the same meeting finds it loaded.
 const KEEP_ALIVE: &str = "10m";
 
@@ -97,6 +105,15 @@ pub enum Kind {
     LmStudio,
 }
 
+impl From<Kind> for ModelServer {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Ollama => ModelServer::Ollama,
+            Kind::LmStudio => ModelServer::LmStudio,
+        }
+    }
+}
+
 impl Kind {
     pub fn of(template: &str) -> Option<Self> {
         match template {
@@ -113,33 +130,20 @@ fn loaded_by_us() -> &'static Mutex<Vec<(String, String)>> {
     LOADED.get_or_init(Mutex::default)
 }
 
-pub struct Own {
+fn client(timeout: Duration) -> Result<Client, Code> {
+    upstream_client(None, timeout).map_err(|_| FAILED)
+}
+
+/// One server of the person's: how it is reached.
+#[derive(Clone)]
+struct Server {
     kind: Kind,
     /// The server's address with no path, such as `http://127.0.0.1:11434`.
     origin: String,
-    model: String,
-    role: Role,
     key: Option<(Secret, KeyHeader)>,
-    /// The context of this engine once it is known (`ready`): the model's, bounded by `WANTED_CONTEXT`.
-    context: Mutex<Option<u32>>,
-    /// Ollama: the model thinks, so a call turns its thinking off.
-    thinks: Mutex<bool>,
 }
 
-impl Own {
-    pub fn new(kind: Kind, server: &ProviderServer, model: &str, key: Option<Secret>, role: Role) -> Result<Self, Code> {
-        let origin = match (&server.anthropic_url, &server.responses_url) {
-            (Some(url), _) => url.trim_end_matches('/').to_owned(),
-            (None, Some(url)) => url.trim_end_matches('/').trim_end_matches("/v1").to_owned(),
-            (None, None) => return Err(NO_SERVER),
-        };
-        Ok(Self { kind, origin, model: model.to_owned(), role, key: key.map(|key| (key, server.key_header)), context: Mutex::new(None), thinks: Mutex::new(false) })
-    }
-
-    fn client(timeout: Duration) -> Result<Client, Code> {
-        upstream_client(None, timeout).map_err(|_| FAILED)
-    }
-
+impl Server {
     fn url(&self, path: &str) -> Result<reqwest::Url, Code> {
         upstream_target(&self.origin, path, None).map_err(|_| NO_SERVER)
     }
@@ -165,16 +169,139 @@ impl Own {
         let response = self.authorize(client.post(self.url(path)?).json(body))?.send().map_err(sent)?;
         parse(checked(response)?)
     }
+}
+
+/// What the app keeps of each own server it used, by address: the server it started, the models it used there, and when.
+struct Kept {
+    server: Server,
+    started: Option<Box<dyn StartedServer>>,
+    models: HashSet<String>,
+    used: Instant,
+    /// Calls that run now: an idle server has none.
+    busy: usize,
+}
+
+fn kept() -> &'static Mutex<HashMap<String, Kept>> {
+    static KEPT: OnceLock<Mutex<HashMap<String, Kept>>> = OnceLock::new();
+    KEPT.get_or_init(|| {
+        // One watch for every server, from the first use on.
+        let _ = thread::Builder::new().name("own-model-servers".into()).spawn(|| loop {
+            thread::sleep(SWEEP);
+            sweep(false);
+        });
+        Mutex::default()
+    })
+}
+
+/// A call to a server: it is busy until the call ends, and used when it ends.
+struct InUse(String);
+
+impl InUse {
+    fn new(server: &Server, model: &str) -> Self {
+        let mut all = kept().lock().unwrap();
+        let entry = all.entry(server.origin.clone()).or_insert_with(|| Kept { server: server.clone(), started: None, models: HashSet::new(), used: Instant::now(), busy: 0 });
+        entry.busy += 1;
+        entry.models.insert(model.to_owned());
+        Self(server.origin.clone())
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        if let Some(entry) = kept().lock().unwrap().get_mut(&self.0) {
+            entry.busy = entry.busy.saturating_sub(1);
+            entry.used = Instant::now();
+        }
+    }
+}
+
+/// Gives back what the app took on each server that nothing used for `IDLE`, or on every server when the app ends: the
+/// models it loaded, and a server that it started, once no other model is loaded there (someone else uses it).
+pub fn sweep(all_now: bool) {
+    let idle: Vec<String> = {
+        let all = kept().lock().unwrap();
+        all.iter().filter(|(_, entry)| entry.busy == 0 && (all_now || entry.used.elapsed() >= IDLE)).map(|(origin, _)| origin.clone()).collect()
+    };
+    for origin in idle {
+        let Some(mut entry) = kept().lock().unwrap().remove(&origin) else { continue };
+        let Ok(client) = client(TIMEOUT_LIST) else { continue };
+        let others = match entry.server.kind {
+            Kind::Ollama => {
+                for model in &entry.models {
+                    let _ = entry.server.post(&client, "/api/generate", &json!({"model": model, "keep_alive": 0}));
+                }
+                entry.server.get(&client, "/api/ps").map(|running| running["models"].as_array().is_some_and(|models| !models.is_empty()))
+            }
+            Kind::LmStudio => {
+                let ours: Vec<String> = {
+                    let mut loaded = loaded_by_us().lock().unwrap();
+                    let (ours, rest): (Vec<_>, Vec<_>) = loaded.drain(..).partition(|(server, _)| *server == origin);
+                    *loaded = rest;
+                    ours.into_iter().map(|(_, instance)| instance).collect()
+                };
+                for instance in &ours {
+                    let _ = entry.server.post(&client, "/api/v1/models/unload", &json!({"instance_id": instance}));
+                }
+                entry.server.get(&client, "/api/v1/models").map(|listed| lmstudio_models(&listed).iter().any(|model| !lmstudio_loaded(model).is_empty()))
+            }
+        };
+        match (entry.started.as_mut(), others) {
+            // Another model is loaded: someone else uses the server. It stays, and is looked at again.
+            (Some(_), Ok(true)) if !all_now => {
+                let mut all = kept().lock().unwrap();
+                match all.get_mut(&origin) {
+                    // A call began meanwhile: it keeps the server that the app started.
+                    Some(now) => now.started = entry.started.take(),
+                    None => {
+                        entry.models.clear();
+                        entry.used = Instant::now();
+                        all.insert(origin, entry);
+                    }
+                }
+            }
+            (Some(_), Ok(true)) => {}
+            (Some(started), _) => started.stop(),
+            (None, _) => {}
+        }
+    }
+}
+
+pub struct Own {
+    server: Server,
+    model: String,
+    role: Role,
+    /// Starts the server when it does not run, with the person's leave (`Settings::own_server_start`).
+    starter: Option<Arc<dyn ModelServers>>,
+    /// The context of this engine once it is known (`ready`): the model's, bounded by `WANTED_CONTEXT`.
+    context: Mutex<Option<u32>>,
+    /// Ollama: the model thinks, so a call turns its thinking off.
+    thinks: Mutex<bool>,
+}
+
+impl Own {
+    pub fn new(kind: Kind, server: &ProviderServer, model: &str, key: Option<Secret>, role: Role, starter: Option<Arc<dyn ModelServers>>) -> Result<Self, Code> {
+        let origin = match (&server.anthropic_url, &server.responses_url) {
+            (Some(url), _) => url.trim_end_matches('/').to_owned(),
+            (None, Some(url)) => url.trim_end_matches('/').trim_end_matches("/v1").to_owned(),
+            (None, None) => return Err(NO_SERVER),
+        };
+        let server = Server { kind, origin, key: key.map(|key| (key, server.key_header)) };
+        Ok(Self { server, model: model.to_owned(), role, starter, context: Mutex::new(None), thinks: Mutex::new(false) })
+    }
+
+    fn client(timeout: Duration) -> Result<Client, Code> {
+        client(timeout)
+    }
 
     /// What the model can do: Ollama's `/api/show`, or the model's entry in LM Studio's list.
     fn fit_of(&self, client: &Client, model: &str) -> Result<(OwnFit, Option<Value>), Code> {
-        match self.kind {
+        match self.server.kind {
             Kind::Ollama => {
-                let shown = self.post(client, "/api/show", &json!({"model": model}))?;
+                let shown = self.server.post(client, "/api/show", &json!({"model": model}))?;
                 Ok((ollama_fit(&shown), Some(shown)))
             }
             Kind::LmStudio => {
-                let listed = self.get(client, "/api/v1/models")?;
+                let listed = self.server.get(client, "/api/v1/models")?;
                 let entry = lmstudio_models(&listed).into_iter().find(|entry| entry["key"].as_str() == Some(model)).ok_or(MODEL_MISSING)?;
                 Ok((lmstudio_fit(&entry), Some(entry)))
             }
@@ -187,22 +314,28 @@ impl Own {
         if let Some(context) = *self.context.lock().unwrap() {
             return Ok(context);
         }
-        let (fit, entry) = self.fit_of(client, &self.model)?;
+        let (fit, entry) = match self.fit_of(client, &self.model) {
+            Err(UNREACHABLE) if self.starter.is_some() => {
+                self.start(client)?;
+                self.fit_of(client, &self.model)?
+            }
+            other => other?,
+        };
         if let Some(why) = fit.for_role(self.role) {
             return Err(why);
         }
         let mut context = fit.context.min(WANTED_CONTEXT);
-        if self.kind == Kind::Ollama {
+        if self.server.kind == Kind::Ollama {
             *self.thinks.lock().unwrap() = entry.as_ref().is_some_and(|shown| capabilities(shown).iter().any(|name| name == "thinking"));
         }
-        if self.kind == Kind::LmStudio {
+        if self.server.kind == Kind::LmStudio {
             let loaded = entry.as_ref().map(lmstudio_loaded).unwrap_or_default();
             context = match loaded.into_iter().max() {
                 Some(theirs) => theirs,
                 None => {
-                    let answer = self.post(client, "/api/v1/models/load", &json!({"model": self.model, "context_length": context, "echo_load_config": true}))?;
+                    let answer = self.server.post(client, "/api/v1/models/load", &json!({"model": self.model, "context_length": context, "echo_load_config": true}))?;
                     if let Some(instance) = answer["instance_id"].as_str() {
-                        loaded_by_us().lock().unwrap().push((self.origin.clone(), instance.to_owned()));
+                        loaded_by_us().lock().unwrap().push((self.server.origin.clone(), instance.to_owned()));
                     }
                     answer.pointer("/load_config/context_length").and_then(Value::as_u64).map_or(context, |loaded| loaded as u32)
                 }
@@ -216,12 +349,37 @@ impl Own {
         Ok(context)
     }
 
+    /// Starts the server, once for every call that finds it off, and waits until it answers.
+    fn start(&self, client: &Client) -> Result<(), Code> {
+        let starter = self.starter.as_ref().ok_or(UNREACHABLE)?;
+        {
+            let mut all = kept().lock().unwrap();
+            let entry = all.entry(self.server.origin.clone()).or_insert_with(|| Kept { server: self.server.clone(), started: None, models: HashSet::new(), used: Instant::now(), busy: 0 });
+            if entry.started.is_none() {
+                entry.started = Some(starter.start(self.server.kind.into())?);
+            }
+        }
+        let probe = match self.server.kind {
+            Kind::Ollama => "/api/version",
+            Kind::LmStudio => "/api/v1/models",
+        };
+        let deadline = Instant::now() + START_WAIT;
+        while Instant::now() < deadline {
+            if self.server.get(client, probe).is_ok() {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        Err(UNREACHABLE)
+    }
+
     fn call(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
         let client = Self::client(TIMEOUT_CALL)?;
+        let _in_use = InUse::new(&self.server, &self.model);
         let context = self.ready(&client)?;
         let user = prompt.user_text();
         let messages = json!([{"role": "system", "content": prompt.system}, {"role": "user", "content": user}]);
-        let (text, tokens) = match self.kind {
+        let (text, tokens) = match self.server.kind {
             Kind::Ollama => {
                 let thinks = *self.thinks.lock().unwrap();
                 let mut body = json!({
@@ -236,7 +394,7 @@ impl Own {
                 if let Some(schema) = &prompt.schema {
                     body["format"] = bounded(schema.clone());
                 }
-                let answer = self.post(&client, "/api/chat", &body)?;
+                let answer = self.server.post(&client, "/api/chat", &body)?;
                 let tokens = Tokens {
                     known: answer.get("prompt_eval_count").is_some(),
                     input: answer["prompt_eval_count"].as_u64().unwrap_or(0),
@@ -257,7 +415,7 @@ impl Own {
                 if let Some(schema) = &prompt.schema {
                     body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "meeting_summary", "strict": true, "schema": bounded(schema.clone())}});
                 }
-                let response = self.authorize(client.post(self.url("/v1/chat/completions")?).json(&body))?.send().map_err(sent)?;
+                let response = self.server.authorize(client.post(self.server.url("/v1/chat/completions")?).json(&body))?.send().map_err(sent)?;
                 let raw = read(checked(response)?)?;
                 if let Some(code) = stopped(&raw, false) {
                     return Err(code);
@@ -289,15 +447,20 @@ impl Service for Own {
     /// Every model of the server, each with what it can do for each job.
     fn list_models(&self) -> Result<Vec<ModelChoice>, Code> {
         let client = Self::client(TIMEOUT_LIST)?;
+        // A server that is off is started for its list too, and given back after `IDLE` like after a call.
+        let probe = if self.server.kind == Kind::Ollama { "/api/version" } else { "/api/v1/models" };
+        if matches!(self.server.get(&client, probe), Err(UNREACHABLE)) && self.starter.is_some() {
+            self.start(&client)?;
+        }
         let choice = |id: &str, name: &str, fit: OwnFit| ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts: Vec::new(), cost: None, own: Some(fit) };
-        let models = match self.kind {
+        let models = match self.server.kind {
             Kind::Ollama => {
-                let tags = self.get(&client, "/api/tags")?;
+                let tags = self.server.get(&client, "/api/tags")?;
                 let names: Vec<String> = tags["models"].as_array().into_iter().flatten().filter_map(|entry| entry["name"].as_str().map(str::to_owned)).collect();
                 names.iter().filter_map(|name| self.fit_of(&client, name).ok().map(|(fit, _)| choice(name, name, fit))).collect::<Vec<_>>()
             }
             Kind::LmStudio => {
-                let listed = self.get(&client, "/api/v1/models")?;
+                let listed = self.server.get(&client, "/api/v1/models")?;
                 lmstudio_models(&listed)
                     .iter()
                     .filter_map(|entry| {
@@ -430,10 +593,22 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_is_off_is_started_only_with_leave_and_says_when_it_is_not_installed() {
+        // Port 9 of this machine answers nothing.
+        let server = ProviderServer { anthropic_url: Some("http://127.0.0.1:9".into()), ..crate::providers::sample_server() };
+        let prompt = Prompt::new("Answer ok", 8).trusted("test");
+        let without = Own::new(Kind::Ollama, &server, "m", None, Role::Format, None).unwrap();
+        assert_eq!(without.counted(&prompt).unwrap_err(), UNREACHABLE);
+        let fake = crate::platform::fake::ModelServers { refuse: Some(crate::platform::SERVER_NOT_INSTALLED), ..Default::default() };
+        let missing = Own::new(Kind::Ollama, &server, "m", None, Role::Format, Some(Arc::new(fake))).unwrap();
+        assert_eq!(missing.counted(&prompt).unwrap_err(), crate::platform::SERVER_NOT_INSTALLED);
+    }
+
+    #[test]
     fn the_budget_follows_the_context_and_never_passes_what_a_small_model_reads_well() {
         let server = ProviderServer { anthropic_url: Some("http://127.0.0.1:11434".into()), ..crate::providers::sample_server() };
-        let own = Own::new(Kind::Ollama, &server, "m", None, Role::Summary).unwrap();
-        assert_eq!(own.origin, "http://127.0.0.1:11434");
+        let own = Own::new(Kind::Ollama, &server, "m", None, Role::Summary, None).unwrap();
+        assert_eq!(own.server.origin, "http://127.0.0.1:11434");
         assert_eq!(own.budget(), MOST_CHARS);
         *own.context.lock().unwrap() = Some(SUMMARY_CONTEXT);
         assert_eq!(own.budget(), (SUMMARY_CONTEXT - RESERVED_TOKENS) as usize * CHARS_PER_TOKEN);

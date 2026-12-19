@@ -166,6 +166,7 @@ impl Meetings {
         transcriber: Arc<dyn platform::Transcriber>,
         speakers: Arc<dyn platform::Speakers>,
         language_model: Arc<dyn platform::LanguageModel>,
+        model_servers: Arc<dyn platform::ModelServers>,
         secrets: Arc<dyn platform::SecretStore>,
         models: std::path::PathBuf,
     ) -> Self {
@@ -192,7 +193,7 @@ impl Meetings {
         // Missing models are told once through the warning of the screens, and the names still work.
         screens.set_models(Arc::new(move || screen_models.open_screens().map(Some)));
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
-        let engines = engine::Engines::new(secrets.clone(), engine::plans::Plans::new(secrets));
+        let engines = engine::Engines::new(secrets.clone(), engine::plans::Plans::new(secrets), model_servers);
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
         // A meeting deleted (or kept as its summary only) loses at once what is kept outside the vault for it: the audio of its
         // end pass, and the lines that its summary worker holds.
@@ -935,7 +936,7 @@ mod tests {
     fn meetings(support: Support) -> Meetings {
         let system = fake::system();
         let vault = Vault::new(crate::test_support::temp_root().join("lw-meetings-unused"), system.secrets.clone(), system.verification, system.session_activity);
-        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.meeting_screen, system.transcriber, system.speakers, system.language_model, system.secrets, crate::test_support::temp_root().join("lw-meetings-models-unused"))
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.meeting_screen, system.transcriber, system.speakers, system.language_model, system.model_servers, system.secrets, crate::test_support::temp_root().join("lw-meetings-models-unused"))
     }
 
     #[test]

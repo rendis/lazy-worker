@@ -381,6 +381,7 @@ fn main() {
                     system.transcriber.clone(),
                     system.speakers.clone(),
                     system.language_model.clone(),
+                    system.model_servers.clone(),
                     system.secrets.clone(),
                     directory.join("models"),
                 ),
@@ -774,6 +775,8 @@ fn main() {
             if let Some(service) = app.try_state::<remote::service::Service>() {
                 service.stop();
             }
+            // A model server that the app started for a summary ends with the app.
+            meetings::engine::own::sweep(true);
             let controller = app.state::<Controller>();
             // A meeting that runs keeps the length it had, and the capture helper ends with its pipes.
             let recorder = controller.lock().ok().map(|tools| tools.meetings.recorder());

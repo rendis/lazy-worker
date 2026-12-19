@@ -296,6 +296,10 @@ pub struct Settings {
     /// from ours is kept. On disk it sits at the root of the preferences (`preferences::save`), so a version that does not
     /// know it still reads the rest.
     pub organize_criteria: Option<String>,
+    /// Start the person's own model server (Ollama, LM Studio) when a job needs it and it does not run, and stop it again
+    /// when the app started it and nothing else uses it. On by default. On disk it sits at the root of the preferences
+    /// (`preferences::save`), so a version that does not know it still reads the rest.
+    pub own_server_start: bool,
     // Conexión
     pub output: Output,
     // Privacidad
@@ -328,6 +332,7 @@ impl Default for Settings {
             plan_limit: PlanLimit::default(),
             live_format: false,
             auto_organize: true,
+            own_server_start: true,
             organize_criteria: None,
             output: Output::default(),
             hide_on_capture: true,

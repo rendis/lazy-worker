@@ -416,6 +416,8 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let live_format = saved.remove("meetingLiveFormat").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And whether the library organizes itself after a meeting.
     let auto_organize = saved.remove("meetingAutoOrganize").and_then(|value| serde_json::from_value::<bool>(value).ok());
+    // And whether the app starts the person's own model server.
+    let own_start = saved.remove("meetingOwnServerStart").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And the person's own base criteria of "Reorganize".
     let criteria = saved.remove("meetingOrganizeCriteria").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
     let mut preferences = read_parts(saved)?;
@@ -427,6 +429,9 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     }
     if let Some(on) = auto_organize {
         preferences.meetings.auto_organize = on;
+    }
+    if let Some(on) = own_start {
+        preferences.meetings.own_server_start = on;
     }
     if let Some(engine) = engine {
         preferences.meetings.transcription_engine = engine;
@@ -489,6 +494,8 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingLiveFormat"] = live_format;
     let auto_organize = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("autoOrganize")).ok_or("saveFailed")?;
     saved["meetingAutoOrganize"] = auto_organize;
+    let own_start = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownServerStart")).ok_or("saveFailed")?;
+    saved["meetingOwnServerStart"] = own_start;
     let criteria = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("organizeCriteria")).ok_or("saveFailed")?;
     saved["meetingOrganizeCriteria"] = criteria;
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
@@ -757,6 +764,21 @@ mod tests {
         assert!(disk["meetings"].get("liveFormat").is_none(), "the Meetings part holds only what the last stable release reads");
         assert_eq!(disk["meetingLiveFormat"], true);
         assert!(load(&path).unwrap().meetings.live_format);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn starting_the_own_server_is_on_by_default_and_kept_at_the_root() {
+        let directory = crate::remote::testing::scratch("preferences-own-start");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert!(chosen.meetings.own_server_start);
+        chosen.meetings.own_server_start = false;
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("ownServerStart").is_none());
+        assert_eq!(disk["meetingOwnServerStart"], false);
+        assert!(!load(&path).unwrap().meetings.own_server_start);
         fs::remove_dir_all(directory).unwrap();
     }
 

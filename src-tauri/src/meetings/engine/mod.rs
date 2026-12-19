@@ -183,6 +183,8 @@ impl Source {
 
 pub struct Engines {
     secrets: Arc<dyn SecretStore>,
+    /// Starts the person's own model server when it does not run (`own`).
+    model_servers: Arc<dyn crate::platform::ModelServers>,
     plans: Arc<plans::Plans>,
     /// The engine of `Choice::Test`: a function of the prompt, in place of a service.
     #[cfg(test)]
@@ -240,9 +242,10 @@ pub struct Tested {
 }
 
 impl Engines {
-    pub fn new(secrets: Arc<dyn SecretStore>, plans: Arc<plans::Plans>) -> Arc<Self> {
+    pub fn new(secrets: Arc<dyn SecretStore>, plans: Arc<plans::Plans>, model_servers: Arc<dyn crate::platform::ModelServers>) -> Arc<Self> {
         Arc::new(Self {
             secrets,
+            model_servers,
             plans,
             #[cfg(test)]
             test: Mutex::new(None),
@@ -304,7 +307,8 @@ impl Engines {
                 }
                 // The person's own server is on this machine and speaks its own API; effort is not one of its settings.
                 if let Some(kind) = own::Kind::of(&found.template) {
-                    return Ok(Box::new(own::Own::new(kind, found, model, key, role)?));
+                    let starter = settings.own_server_start.then(|| self.model_servers.clone());
+                    return Ok(Box::new(own::Own::new(kind, found, model, key, role, starter)?));
                 }
                 Ok(Box::new(chat::Chat::provider(found, model, key, proxy()?, effort)?))
             }

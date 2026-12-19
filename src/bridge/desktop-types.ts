@@ -424,6 +424,8 @@ export type MeetingsSettings = {
   liveFormat: boolean;
   /** A finished meeting gets its type, tags, and folder by itself (on by default). Off, they wait as suggestions. */
   autoOrganize: boolean;
+  /** Start the person's own model server (Ollama, LM Studio) when a job needs it, and stop it again when the app started it and nothing else uses it. */
+  ownServerStart: boolean;
   /** The person's own base criteria of Reorganize; `null` is ours (`MeetingEstimate.ours`). Only a text that differs from ours is kept, at most 2000 characters. */
   organizeCriteria: string | null;
   planLimit: MeetingPlanLimit;
@@ -895,6 +897,7 @@ export const defaults: Preferences = {
     summary: previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "unset" }, effort: null },
     liveFormat: false,
     autoOrganize: true,
+    ownServerStart: true,
     organizeCriteria: null,
     planLimit: { action: "warn", percent: 20 },
     output: { kind: "direct" },

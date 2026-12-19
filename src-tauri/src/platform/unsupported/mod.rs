@@ -45,6 +45,7 @@ pub fn system() -> System {
         transcriber: transcriber(),
         speakers: Arc::new(Unsupported),
         language_model: language_model(),
+        model_servers: Arc::new(Unsupported),
         verification: verification(),
         session_activity: session_activity(),
         install: install(),
@@ -631,5 +632,11 @@ pub mod secure {
 impl LanguageModel for Unsupported {
     fn open_embedding(&self, _: std::fs::File) -> Result<Box<dyn crate::platform::Embedding>, Code> {
         Err(UNSUPPORTED)
+    }
+}
+
+impl crate::platform::ModelServers for Unsupported {
+    fn start(&self, _: crate::platform::ModelServer) -> Result<Box<dyn crate::platform::StartedServer>, Code> {
+        Err(crate::platform::SERVER_NOT_INSTALLED)
     }
 }

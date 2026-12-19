@@ -30,6 +30,7 @@ mod settings;
 mod ssh_server;
 mod terminal;
 mod language_model;
+mod model_servers;
 mod speakers;
 mod transcriber;
 mod user_session;
@@ -63,6 +64,7 @@ pub use settings::SystemSettings;
 pub use ssh_server::SshServer;
 pub use terminal::Terminal;
 pub use language_model::LanguageModel;
+pub use model_servers::ModelServers;
 pub use speakers::Speakers;
 pub use transcriber::Transcriber;
 pub use verification::Verification;
@@ -103,6 +105,7 @@ pub fn system() -> System {
         transcriber: Arc::new(Transcriber::default()),
         speakers: Arc::new(Speakers::default()),
         language_model: Arc::new(LanguageModel::default()),
+        model_servers: Arc::new(ModelServers::default()),
         verification: Arc::new(Verification::default()),
         session_activity: Arc::new(SessionActivity::default()),
         install: Arc::new(Install::default()),

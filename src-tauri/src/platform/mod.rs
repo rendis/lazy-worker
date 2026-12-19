@@ -43,6 +43,7 @@ mod settings;
 mod ssh_server;
 mod terminal;
 mod language_model;
+mod model_servers;
 mod speakers;
 mod transcriber;
 mod user_session;
@@ -133,6 +134,7 @@ pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::Terminal;
 pub use language_model::{Embedding, LanguageModel};
+pub use model_servers::{ModelServer, ModelServers, StartedServer, SERVER_NOT_INSTALLED};
 #[allow(unused_imports)]
 pub use speakers::{Diarizing, Match, SpeakerModels, Speakers, Turn};
 #[allow(unused_imports)]
@@ -231,6 +233,7 @@ pub struct System {
     pub transcriber: Arc<dyn Transcriber>,
     pub speakers: Arc<dyn Speakers>,
     pub language_model: Arc<dyn LanguageModel>,
+    pub model_servers: Arc<dyn ModelServers>,
     pub verification: Arc<dyn UserVerification>,
     pub session_activity: Arc<dyn SessionActivity>,
     pub install: Arc<dyn Install>,

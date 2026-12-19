@@ -31,6 +31,7 @@ mod ssh_server;
 mod terminal;
 mod helper_link;
 mod language_model;
+mod model_servers;
 mod speakers;
 mod transcriber;
 mod user_session;
@@ -72,6 +73,7 @@ pub fn system() -> System {
         transcriber: transcriber::adapter(),
         speakers: speakers::adapter(),
         language_model: language_model::adapter(),
+        model_servers: model_servers::adapter(),
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),
         install: install::adapter(),

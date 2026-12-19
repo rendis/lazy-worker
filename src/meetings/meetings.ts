@@ -575,6 +575,12 @@ export function mountMeetings(host: Host) {
   track(autoOrganizeNote, false);
   renders.push(autoOrganizeNote);
 
+  // Whether the app starts and stops the person's own model server: shown only while a job uses one.
+  const ownStart = subRow("meetingsOwnStart", "meetingsOwnStartNote");
+  ownStart.root.append(toggle(ownStart.label, () => settings.ownServerStart, on => change(current => ({ ...current, ownServerStart: on }))));
+  const usesOwn = () => [settings.summary.engine, settings.format.engine].some(engine => engine.kind === "provider" && ["ollama", "lmstudio"].includes(servers.find(server => server.id === engine.server)?.template ?? ""));
+  renders.push(() => setHidden(ownStart.root, !usesOwn()));
+
   // How often the running summary updates by itself: off, a preset, or a duration of the person's own. "Actualizar resumen"
   // and the end of the meeting update it either way.
   const cadence = subRow("meetingsLiveSummary", "meetingsLiveSummaryNote");
@@ -962,7 +968,7 @@ export function mountMeetings(host: Host) {
         part("meetingsGroupFloating", demoRow)) },
       { id: "summaries", title: "meetingsTabSummaries", panel: pane(
         part("meetingsSectionEngines", cloud.root, engines),
-        part("meetingsSectionJobs", formatTask.root, liveFormat.root, summaryTask.root, autoOrganize.root),
+        part("meetingsSectionJobs", formatTask.root, liveFormat.root, summaryTask.root, ownStart.root, autoOrganize.root),
         part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
         part("meetingsSectionModels", limit.root),
         part("meetingsAdvancedConnection", connection)) },
