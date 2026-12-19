@@ -510,6 +510,10 @@ async fn run(
             | Request::RefreshMeetingPlanUsage
             | Request::RecoverMeetings { .. }
             | Request::RegenerateMeetingSummary { .. }
+            | Request::TryMeetingSummary { .. }
+            | Request::GetMeetingTrial { .. }
+            | Request::KeepMeetingTrial { .. }
+            | Request::DropMeetingTrial { .. }
             | Request::ProcessMeetingAgain { .. }
             | Request::RejectMeetingName { .. }
             | Request::RenameMeetingVoice { .. }

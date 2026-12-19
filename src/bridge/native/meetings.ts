@@ -5,7 +5,7 @@ import type {
   MeetingOrganization, MeetingOrganizeOp, MeetingEstimate, MeetingProposal, MeetingReorganizeStep,
   MeetingChange, MeetingDocument, MeetingEngine, MeetingFilter, MeetingFolder, MeetingLibrary, MeetingModel,
   MeetingModelKind, MeetingPlan, MeetingPlanFlow, MeetingRole, MeetingsPlans, MeetingsSettings, MeetingsState,
-  MeetingVoice, MeetingVoices, SearchAnswer, VoiceInput, VoiceReading,
+  MeetingVoice, MeetingVoices, SearchAnswer, VoiceInput, VoiceReading, MeetingTrial,
 } from "../desktop-types";
 import { previewPicture } from "../meeting-library-sample";
 import type { MeetingSource } from "../meeting-types";
@@ -214,6 +214,26 @@ export const meetingsBridge = {
   async regenerateMeetingSummary(id: string, options: { engine?: MeetingEngine; model?: string; effort?: "low" | "medium" | "high" } = {}): Promise<void> {
     if (native) return call("regenerateMeetingSummary", { id, ...options });
     return preview.meetings.regenerateMeetingSummary(id);
+  },
+  /** "Guardarlo como prueba" (Local-only): a summary with another engine, beside the summary of the meeting; it replaces nothing. */
+  async tryMeetingSummary(id: string, options: { engine?: MeetingEngine; model?: string; effort?: "low" | "medium" | "high" } = {}): Promise<void> {
+    if (native) return call("tryMeetingSummary", { id, ...options });
+    return preview.meetings.tryMeetingSummary(id, options.engine);
+  },
+  /** The trial summary of a meeting, while it is written and once it is ready; `null` when there is none. */
+  async getMeetingTrial(id: string): Promise<MeetingTrial | null> {
+    if (native) return call("getMeetingTrial", { id });
+    return preview.meetings.getMeetingTrial(id);
+  },
+  /** "Usar este": the trial summary becomes the summary of the meeting. */
+  async keepMeetingTrial(id: string): Promise<void> {
+    if (native) return call("keepMeetingTrial", { id });
+    return preview.meetings.keepMeetingTrial(id);
+  },
+  /** "Descartar": the trial summary goes. */
+  async dropMeetingTrial(id: string): Promise<void> {
+    if (native) return call("dropMeetingTrial", { id });
+    return preview.meetings.dropMeetingTrial(id);
   },
   /**
    * "Procesar de nuevo": what the app does after a meeting ends, again (Local-only): the final summary with its title proposal

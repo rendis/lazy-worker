@@ -261,7 +261,27 @@ pub struct Summaries {
     /// Meetings that `resume` took up in this process. Each is tried once per launch: work that failed (a vault that takes
     /// no write, say) is never paid for again on the minute timer.
     resumed: Mutex<HashSet<String>>,
+    /// The trial summaries ("Guardarlo como prueba"), by meeting, in memory only.
+    trials: Mutex<HashMap<String, Trial>>,
     organizer: Arc<Organizer>,
+}
+
+/// A trial summary of a finished meeting: written with the engine that the person chose for it, beside the summary of the
+/// meeting, which it never replaces by itself. It lives in memory until the person keeps it or drops it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trial {
+    /// `working`, `ready` or `failed`.
+    pub state: &'static str,
+    pub code: Option<Code>,
+    pub summary: Option<Summary>,
+    /// The engine, model and effort that write it.
+    pub profile: Profile,
+    #[serde(skip)]
+    since: Stand,
+    /// Which run wrote it: a run that was dropped, or followed by another, writes nothing.
+    #[serde(skip)]
+    run: u64,
 }
 
 fn now() -> u64 {
@@ -283,6 +303,7 @@ impl Summaries {
             tracks: Mutex::default(),
             busy: Mutex::default(),
             resumed: Mutex::default(),
+            trials: Mutex::default(),
             organizer: Organizer::new(engines, vault),
         })
     }
@@ -551,6 +572,70 @@ impl Summaries {
             return Err(STILL_RECORDING);
         }
         self.finalize_again(meeting, Some(profile), redo)
+    }
+
+    /// "Guardarlo como prueba": a trial summary of a finished meeting with `profile`, in the background (`trial` says how it
+    /// goes). A trial that is written already is left to finish.
+    pub fn try_summary(self: &Arc<Self>, meeting: &str, profile: Profile) -> Result<(), Code> {
+        static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if self.recording(meeting) {
+            return Err(STILL_RECORDING);
+        }
+        let (read, since) = self.vault.read_standing(meeting)?;
+        if read.summary_only || read.segments.is_empty() {
+            return Err(NO_TRANSCRIPT);
+        }
+        let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        {
+            let mut trials = self.trials.lock().unwrap();
+            if trials.get(meeting).is_some_and(|trial| trial.state == "working") {
+                return Ok(());
+            }
+            trials.insert(meeting.to_owned(), Trial { state: "working", code: None, summary: None, profile: profile.clone(), since, run });
+        }
+        let (this, meeting) = (self.clone(), meeting.to_owned());
+        thread::Builder::new()
+            .name("meeting-summary-trial".into())
+            .spawn(move || {
+                let gone = || this.gone(&meeting, since, None);
+                let (segments, names, marked, style) = this.prepared(&meeting, read.segments);
+                let written = this.metered(&meeting, Role::Summary, Some(&profile), &gone, |engine| final_summary(engine, &style, &segments, &names, &marked, &|_, _| {}));
+                if let Some(trial) = this.trials.lock().unwrap().get_mut(&meeting).filter(|trial| trial.run == run) {
+                    match written {
+                        Ok(summary) => {
+                            trial.state = "ready";
+                            trial.summary = Some(summary);
+                        }
+                        Err(code) => {
+                            trial.state = "failed";
+                            trial.code = Some(code);
+                        }
+                    }
+                }
+            })
+            .map_err(|_| "workerUnavailable")?;
+        Ok(())
+    }
+
+    /// The trial summary of a meeting, if any.
+    pub fn trial(&self, meeting: &str) -> Option<Trial> {
+        self.trials.lock().unwrap().get(meeting).cloned()
+    }
+
+    /// "Usar este": the trial summary that is ready becomes the summary of the meeting, and the trial goes.
+    pub fn keep_trial(&self, meeting: &str) -> Result<(), Code> {
+        let trial = self.trials.lock().unwrap().get(meeting).filter(|trial| trial.state == "ready").cloned().ok_or(GONE)?;
+        let summary = trial.summary.ok_or(GONE)?;
+        let written = self.vault.put_summary(meeting, trial.since, &summary.to_value())?;
+        self.trials.lock().unwrap().remove(meeting);
+        let summary = serde_json::from_value::<Summary>(written).unwrap_or(summary);
+        self.emit(Event::Summary { meeting: meeting.to_owned(), summary });
+        Ok(())
+    }
+
+    /// "Descartar": the trial summary goes; one that is still written is never kept.
+    pub fn drop_trial(&self, meeting: &str) {
+        self.trials.lock().unwrap().remove(meeting);
     }
 
     /// `process_again_with` the saved profile, as of the call, everything redone.
@@ -942,13 +1027,19 @@ impl Summaries {
     /// The final summary of the whole transcript, and the title that comes from it. `since` is where the transcript stood
     /// when `segments` were read: nothing is sent or written once the meeting let it go, and the summary follows the lines of
     /// an end pass that landed meanwhile (`Vault::put_summary`).
-    fn finalize(&self, meeting: &str, mut segments: Vec<Segment>, since: Stand, profile: Option<&Profile>, redo: Redo, track: Option<&Track>) -> Result<(), Code> {
+    /// What a final summary reads: the lines in order, the names of the voices, the lines that the person marked, and the style.
+    fn prepared(&self, meeting: &str, mut segments: Vec<Segment>) -> (Vec<Segment>, Roster, Vec<u64>, prompt::Style) {
         segments.sort_by_key(|segment| (segment.start_ms, segment.id));
         let names = self.roster(meeting, &segments);
         let (marks, marked_lines, daily) = self.vault.read(meeting).map(|read| (read.marks, read.marked, is_daily(read.item.kind.as_deref()))).unwrap_or_default();
         let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks, &marked_lines);
         let settings = self.settings();
         let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone(), daily };
+        (segments, names, marked, style)
+    }
+
+    fn finalize(&self, meeting: &str, segments: Vec<Segment>, since: Stand, profile: Option<&Profile>, redo: Redo, track: Option<&Track>) -> Result<(), Code> {
+        let (segments, names, marked, style) = self.prepared(meeting, segments);
         self.state(meeting, "final", "working", None);
         let progress = self.stage(meeting, "final");
         progress("sending", None);

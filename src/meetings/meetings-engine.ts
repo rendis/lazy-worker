@@ -58,7 +58,7 @@ export type EnginePickerHost = {
 
 type View = "add" | "form" | "plan" | "models";
 /** What a run of the summary does again: the summary (with its title proposal) and the classification. */
-export type RunRedo = { summary: boolean; title: boolean; classify: boolean };
+export type RunRedo = { summary: boolean; title: boolean; classify: boolean; trial?: boolean };
 /**
  * "Procesar de nuevo" and "Regenerar": the model view of the summary for one run only. Nothing is saved: `run` gets the
  * profile and what to do again, and the settings stay as they are.
@@ -551,13 +551,23 @@ export function mountEnginePicker(host: EnginePickerHost) {
         if (current === models) redraw(`redo:${key}`);
       });
       return h("label", { class: "meetings-run-option", "data-checked": String(input.checked) }, input, icon(glyph), h("span", { class: "meetings-run-option-words" }, h("span", { class: "meetings-run-option-name" }, t(words)), h("span", { class: "meetings-run-option-hint" }, t(hint))));
-    });
+    }).filter((_, index) => run.redo.trial !== true || index === 0);
+    // "Guardarlo como prueba": the summary is written beside the one the meeting keeps, which stays until the person chooses.
+    if (run.redo.trial !== undefined) {
+      const input = h("input", { type: "checkbox", "data-models-focus": "redo:trial" });
+      input.checked = run.redo.trial;
+      input.addEventListener("change", () => {
+        run.redo.trial = input.checked;
+        if (current === models) redraw("redo:trial");
+      });
+      rows.push(h("label", { class: "meetings-run-option", "data-checked": String(input.checked) }, input, icon("flask-conical"), h("span", { class: "meetings-run-option-words" }, h("span", { class: "meetings-run-option-name" }, t("runTrial")), h("span", { class: "meetings-run-option-hint" }, t("runTrialHint")))));
+    }
     return [
       h("p", { class: "meetings-run-meeting" }, run.meeting),
       ...(run.lead ? [h("p", { class: "setting-note meetings-run-lead" }, run.lead)] : []),
       h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("runRedo"))),
       h("div", { class: "meetings-run-options", role: "group", "aria-label": t("runRedo") }, ...rows),
-      ...(run.edited && run.redo.summary ? [notice({ text: t("runEdited"), tone: "pending", class: "meetings-run-edited" })] : []),
+      ...(run.edited && run.redo.summary && !run.redo.trial ? [notice({ text: t("runEdited"), tone: "pending", class: "meetings-run-edited" })] : []),
     ];
   }
 
@@ -596,7 +606,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const detail = fill(t("runTokensTip"), { input: count(input), output: count(output) });
     const estimate = tip({ text: detail, class: "setting-note meetings-run-estimate", attributes: { tabindex: "0", "aria-label": `${words}. ${detail}` } }, h("span", {}, words));
     const cancel = iconButton({ icon: "x", label: t("cancel"), class: "meetings-run-cancel", onClick: () => dialog.close() });
-    const go = actionButton({ tone: "primary", icon: "refresh-cw", label: h("span", {}, run.action), onClick: saveModels });
+    const go = actionButton({ tone: "primary", icon: run.redo.trial ? "flask-conical" : "refresh-cw", label: h("span", {}, run.redo.trial ? t("runTrialAction") : run.action), onClick: saveModels });
     go.disabled = !ready(current.chosen.summary) || (!run.redo.summary && !run.redo.classify);
     return [h("div", { class: "meetings-run-foot" }, estimate, cancel.root, go)];
   }

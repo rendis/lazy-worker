@@ -533,6 +533,32 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             summaries.regenerate(&meeting, profile)?;
             Ok(Value::Null)
         }
+        TryMeetingSummary { id: meeting, engine, model, effort } => {
+            id(&meeting)?;
+            let (summaries, profile) = run_profile(controller, engine, model, effort)?;
+            readable(controller)?;
+            summaries.try_summary(&meeting, profile)?;
+            Ok(Value::Null)
+        }
+        GetMeetingTrial { id: meeting } => {
+            id(&meeting)?;
+            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            readable(controller)?;
+            json(summaries.trial(&meeting))
+        }
+        KeepMeetingTrial { id: meeting } => {
+            id(&meeting)?;
+            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            readable(controller)?;
+            summaries.keep_trial(&meeting)?;
+            Ok(Value::Null)
+        }
+        DropMeetingTrial { id: meeting } => {
+            id(&meeting)?;
+            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            summaries.drop_trial(&meeting);
+            Ok(Value::Null)
+        }
         ProcessMeetingAgain { id: meeting, engine, model, effort, summary, classify, title } => {
             id(&meeting)?;
             let (summaries, profile) = run_profile(controller, engine, model, effort)?;

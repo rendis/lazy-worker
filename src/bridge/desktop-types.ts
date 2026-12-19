@@ -389,6 +389,8 @@ export type MeetingEngine = { kind: "unset" } | { kind: "plan"; plan: MeetingPla
 export type MeetingEffort = "low" | "medium" | "high";
 /** An engine and how much it thinks (`null`: the model's own). The two jobs each have one: `format` (live formatting) and `summary`. */
 export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | null };
+/** A trial summary ("Guardarlo como prueba"): written beside the summary of the meeting, kept in memory until "Usar este" or "Descartar". */
+export type MeetingTrial = { state: "working" | "ready" | "failed"; code: string | null; summary: LiveSummary | null; profile: MeetingProfile };
 export type MeetingRole = "format" | "summary";
 /** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
 export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost; own?: MeetingOwnFit };

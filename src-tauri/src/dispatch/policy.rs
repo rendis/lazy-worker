@@ -295,6 +295,10 @@ impl Request {
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
+            | Self::TryMeetingSummary { .. }
+            | Self::GetMeetingTrial { .. }
+            | Self::KeepMeetingTrial { .. }
+            | Self::DropMeetingTrial { .. }
             | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
@@ -582,6 +586,10 @@ impl Request {
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
+            | Self::TryMeetingSummary { .. }
+            | Self::GetMeetingTrial { .. }
+            | Self::KeepMeetingTrial { .. }
+            | Self::DropMeetingTrial { .. }
             | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
@@ -883,6 +891,10 @@ impl Request {
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
+            | Self::TryMeetingSummary { .. }
+            | Self::GetMeetingTrial { .. }
+            | Self::KeepMeetingTrial { .. }
+            | Self::DropMeetingTrial { .. }
             | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }

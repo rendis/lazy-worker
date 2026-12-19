@@ -93,6 +93,10 @@ pub(super) async fn run(
         | Request::SignOutMeetingPlan { .. }
         | Request::UpdateMeetingSummary { .. }
             | Request::RegenerateMeetingSummary { .. }
+            | Request::TryMeetingSummary { .. }
+            | Request::GetMeetingTrial { .. }
+            | Request::KeepMeetingTrial { .. }
+            | Request::DropMeetingTrial { .. }
             | Request::ProcessMeetingAgain { .. }
             | Request::ListMeetingModels { .. }
         | Request::DownloadMeetingModel { .. }

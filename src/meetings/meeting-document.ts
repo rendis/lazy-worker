@@ -1,12 +1,12 @@
 import "./meeting-document.css";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingPicture, type MeetingProfile, type MeetingsSettings } from "../bridge/desktop";
+import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingPicture, type MeetingProfile, type MeetingsSettings, type MeetingTrial } from "../bridge/desktop";
 import type { ContributionKind } from "../bridge/meeting-types";
 import { collapse, disclosure, fill, h, icon, labels, setAttribute, setText, tipped } from "../ui/dom";
 import { actionButton, hoverCard, iconButton, notice, suggestionBar, tip } from "../ui/ui";
 import {
-  assemble, disassemble, fromSummary, SECTIONS, summaryEditor, type Counts, type Layout, type RowKind, type SummaryEditor, type Titles,
+  assemble, disassemble, fromSummary, SECTIONS, summaryEditor, type Counts, type EditorHooks, type Layout, type RowKind, type SummaryEditor, type Titles,
 } from "./meeting-editor";
 import { createPeople } from "./speaker-chips";
 import { mountDocumentOrganize } from "./meeting-organize";
@@ -600,7 +600,21 @@ export function mountMeetingDocument(host: Host) {
     tasksSection.toggleAttribute("data-empty", tasksList.count === 0);
     setHidden(tasksSection, tasksList.count === 0 && !editable);
   }
-  const ordered = [progress.root, status, tasksSection, summarySection];
+  // "Guardarlo como prueba": the trial summary beside the one the meeting keeps, until "Usar este" or "Descartar".
+  let trial: MeetingTrial | null = null;
+  let trialViews: SummaryEditor[] = [];
+  let trialPoll = 0;
+  const trialNote = h("p", { class: "setting-note doc-trial-note", role: "status" });
+  const trialDrop = actionButton({ tone: "secondary", icon: "x", label: bind(h("span"), "docTrialDrop"), onClick: () => void dropTrial().catch(failed) });
+  const trialUse = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "docTrialUse"), onClick: () => void useTrial().catch(failed) });
+  const trialCurrent = h("div", { class: "doc-editor" });
+  const trialNew = h("div", { class: "doc-editor" });
+  const trialNewHead = h("h3", { class: "section-label doc-trial-head" });
+  const trialGrid = h("div", { class: "doc-trial-grid" },
+    h("div", { class: "doc-trial-column" }, bind(h("h3", { class: "section-label doc-trial-head" }), "docTrialCurrent"), trialCurrent),
+    h("div", { class: "doc-trial-column", "data-trial": "" }, trialNewHead, trialNew));
+  const trialSection = h("section", { class: "doc-section doc-trial", hidden: true }, h("div", { class: "doc-trial-bar" }, trialNote, trialDrop, trialUse), trialGrid);
+  const ordered = [progress.root, status, trialSection, tasksSection, summarySection];
 
   const notes = h("textarea", { class: "doc-notes", rows: "3", spellcheck: "true", "aria-labelledby": "doc-notes-title" });
   notes.addEventListener("input", () => {
@@ -1193,7 +1207,13 @@ export function mountMeetingDocument(host: Host) {
     editor = summaryEditor(summaryBox, built.blocks, editable, t("docSummary"), () => {
       docDirty = true;
       queue({});
-    }, {
+    }, editorHooks(editable));
+    host.refreshIcons();
+  }
+
+  /** How a summary draws its people, sources and marks; a read-only one offers no action that edits. */
+  function editorHooks(canEdit: boolean): EditorHooks {
+    return {
       source: (ids, unsourced) => source(ids, unsourced),
       chip: voice => chips.chip(voice),
       name: voice => chips.name(voice),
@@ -1232,7 +1252,7 @@ export function mountMeetingDocument(host: Host) {
         const voice = owner ? /^@\{([a-z0-9]{1,14})\}$/.exec(owner)?.[1] : undefined;
         if (voice) return h("span", { class: "summary-outcome-owner", contenteditable: "false" }, chips.chip(voice));
         if (owner) return h("span", { class: "summary-outcome-owner", contenteditable: "false" }, owner);
-        if (!editable) return null;
+        if (!canEdit) return null;
         const assign = h("button", { type: "button", class: "summary-outcome-assign" }, icon("user-round-plus"), h("span", {}, t("docOwnerAdd")));
         assign.addEventListener("click", () => tasksList.assign(text.trim(), sources));
         return tip({ text: t("docOutcomeAssignTip"), class: "summary-outcome-owner", attributes: { contenteditable: "false" } }, assign);
@@ -1242,8 +1262,7 @@ export function mountMeetingDocument(host: Host) {
         link.addEventListener("click", go);
         return link;
       },
-    });
-    host.refreshIcons();
+    };
   }
 
   /**
@@ -1305,12 +1324,12 @@ export function mountMeetingDocument(host: Host) {
       title: t(classify ? "docProcessAgain" : "docRegenerate"), meeting: title.value || meetingTitle(meeting, t),
       lead: t(classify ? "docProcessAgainLead" : "docRegenerateLead"),
       edited: !!(meeting.edited || meeting.summaryDoc), chars,
-      redo: { summary: true, title: true, classify },
+      redo: { summary: true, title: true, classify, ...(classify ? {} : { trial: false }) },
       fixed: classify ? undefined : { summary: true, classify: false },
       action: t("docRedoAction"),
       run: (profile, redo) => {
         tabs.select("summary");
-        runAgain(profile, redo).catch((error: unknown) => failed(error));
+        (redo.trial ? startTrial(profile) : runAgain(profile, redo)).catch((error: unknown) => failed(error));
       },
     });
     if (!opened) failed("meetingsEngineFailed");
@@ -1402,6 +1421,10 @@ export function mountMeetingDocument(host: Host) {
     const changedDocument = meeting?.id !== next.id;
     if (changedDocument) organize.reset();
     meeting = next;
+    if (changedDocument) {
+      trial = null;
+      void loadTrial();
+    }
     segments = new Map(next.segments.map(line => [line.id, line]));
     if (changedDocument || title !== document.activeElement) {
       // A title that is still the recorder's shows as "Reunión de Zoom"; nothing is saved until the person types.
@@ -1425,6 +1448,77 @@ export function mountMeetingDocument(host: Host) {
     showStatus();
     setHidden(splitTip, tabs.selected() === "transcript");
     host.refreshIcons();
+  }
+
+  /** Draws the trial: a line while it is written or when it failed; both summaries side by side once it is ready. */
+  function showTrial(): void {
+    for (const view of trialViews) view.destroy();
+    trialViews = [];
+    trialCurrent.replaceChildren();
+    trialNew.replaceChildren();
+    const ready = trial?.state === "ready" && !!trial.summary && !!meeting;
+    setHidden(trialSection, !trial);
+    setHidden(trialGrid, !ready);
+    setHidden(trialUse, !ready);
+    summaryPanel.toggleAttribute("data-trial", ready);
+    setText(trialNote, trial?.state === "working" ? t("docTrialWorking") : trial?.state === "failed" ? `${t("docTrialFailed")} ${t(failureKey(trial.code))}` : "");
+    setHidden(trialNote, ready);
+    if (!ready || !meeting || !trial?.summary) return;
+    const engine = trial.profile.engine;
+    const model = engine.kind === "unset" ? "" : engine.model ?? "";
+    setText(trialNewHead, model ? `${t("docTrialNew")} · ${modelName(model)}` : t("docTrialNew"));
+    const names = new Map(Object.entries(meeting.voices.names));
+    const daily = meeting.kind === DAILY;
+    const kept = meeting.summaryDoc ? disassemble(meeting.summaryDoc, titles()) : fromSummary(meeting.summary, titles(), names, daily);
+    const tried = fromSummary(trial.summary, titles(), names, daily);
+    trialViews = [
+      summaryEditor(trialCurrent, kept.blocks, false, t("docTrialCurrent"), () => {}, editorHooks(false)),
+      summaryEditor(trialNew, tried.blocks, false, t("docTrialNew"), () => {}, editorHooks(false)),
+    ];
+    host.refreshIcons();
+  }
+
+  /** Reads the trial of the meeting, and again while it is written. */
+  async function loadTrial(): Promise<void> {
+    window.clearTimeout(trialPoll);
+    if (!meeting) return;
+    const id = meeting.id;
+    const next = await desktop.getMeetingTrial(id).catch(() => null);
+    if (meeting?.id !== id) return;
+    trial = next;
+    showTrial();
+    if (trial?.state === "working") trialPoll = window.setTimeout(() => void loadTrial(), POLL_MS);
+  }
+
+  async function startTrial(profile: MeetingProfile): Promise<void> {
+    if (!meeting) return;
+    await desktop.tryMeetingSummary(meeting.id, runProfile(profile));
+    await loadTrial();
+  }
+
+  /** "Usar este": the trial becomes the summary; a summary that the person edited gives way, as with "Regenerar". */
+  async function useTrial(): Promise<void> {
+    if (!meeting) return;
+    const id = meeting.id;
+    if (!await canLeave() || meeting?.id !== id) return;
+    if (meeting.summaryDoc || meeting.edited) await desktop.updateMeeting(id, { resetSummary: true });
+    await desktop.keepMeetingTrial(id);
+    trial = null;
+    showTrial();
+    // The kept summary shows at once: nothing of the person waits, `canLeave` saved it.
+    const next = await desktop.getMeeting(id);
+    if (meeting?.id !== id) return;
+    show(next);
+    opensIn();
+    summaryIn();
+  }
+
+  async function dropTrial(): Promise<void> {
+    if (!meeting) return;
+    window.clearTimeout(trialPoll);
+    await desktop.dropMeetingTrial(meeting.id);
+    trial = null;
+    showTrial();
   }
 
   async function reload(): Promise<void> {

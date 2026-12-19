@@ -4,6 +4,7 @@ import {
   type MeetingChange, type MeetingDocument, type MeetingFilter, type MeetingFolder, type MeetingLibrary, type MeetingModel,
   type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingVoice, type MeetingVoices, type MeetingsModelState,
   type MeetingsPlans, type MeetingsSettings, type MeetingsState, type SearchAnswer, type VoiceInput, type VoiceReading,
+  type MeetingEngine, type MeetingTrial,
 } from "../desktop-types";
 import { organization, organize, reorganize } from "./organization";
 import { PreviewLibrary, sampleKnownVoices } from "../meeting-library-sample";
@@ -373,6 +374,47 @@ export async function updateMeetingSummary(): Promise<void> {
 export async function regenerateMeetingSummary(id: string): Promise<void> {
   previewGate("regenerateMeetingSummary");
   previewLibraryOpen().regenerate(id);
+}
+
+/** The sample trials: the summary of the meeting with another overview, ready after a moment. */
+const previewTrials = new Map<string, MeetingTrial & { at: number }>();
+
+export async function tryMeetingSummary(id: string, engine?: MeetingEngine): Promise<void> {
+  previewGate("tryMeetingSummary");
+  const profile = { engine: engine ?? { kind: "unset" as const }, effort: null };
+  previewTrials.set(id, { state: "working", code: null, summary: null, profile, at: Date.now() });
+}
+
+export async function getMeetingTrial(id: string): Promise<MeetingTrial | null> {
+  previewGate("getMeetingTrial");
+  const trial = previewTrials.get(id);
+  if (!trial) return null;
+  if (trial.state === "working" && Date.now() - trial.at > 2500) {
+    const kept = (await getMeeting(id)).summary;
+    trial.state = "ready";
+    trial.summary = kept ? { ...kept, overview: previewTrialOverview(), updatedAt: Date.now() } : null;
+  }
+  const { at: _at, ...shown } = trial;
+  return shown;
+}
+
+function previewTrialOverview(): string {
+  return loadPreviewPreferences().language === "es"
+    ? "El equipo acordó lanzar la versión el lunes 15 y dejar la demo para la próxima semana. Ana prepara las notas de versión."
+    : "The team agreed to ship the release on Monday the 15th and move the demo to next week. Ana prepares the release notes.";
+}
+
+export async function keepMeetingTrial(id: string): Promise<void> {
+  previewGate("keepMeetingTrial");
+  const trial = previewTrials.get(id);
+  if (trial?.state !== "ready" || !trial.summary) throw "meetingsNotFound";
+  previewLibraryOpen().putSummary(id, trial.summary);
+  previewTrials.delete(id);
+}
+
+export async function dropMeetingTrial(id: string): Promise<void> {
+  previewGate("dropMeetingTrial");
+  previewTrials.delete(id);
 }
 
 export async function processMeetingAgain(id: string, summary = true): Promise<void> {

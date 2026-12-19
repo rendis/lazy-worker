@@ -454,6 +454,15 @@ pub enum Request {
     /// "Regenerar resumen": the final summary of a finished meeting again, with the saved Resumen profile where a field is
     /// left out. The summary that the person edited stays.
     RegenerateMeetingSummary { id: String, engine: Option<meetings::settings::Engine>, model: Option<String>, effort: Option<meetings::settings::Effort> },
+    /// "Guardarlo como prueba": a summary of a finished meeting with another engine, model or effort, kept beside the summary
+    /// of the meeting until the person keeps it (`KeepMeetingTrial`) or drops it. It never replaces anything by itself.
+    TryMeetingSummary { id: String, engine: Option<meetings::settings::Engine>, model: Option<String>, effort: Option<meetings::settings::Effort> },
+    /// The trial summary of a meeting, while it is written and once it is ready; `null` when there is none.
+    GetMeetingTrial { id: String },
+    /// "Usar este": the trial summary becomes the summary of the meeting.
+    KeepMeetingTrial { id: String },
+    /// "Descartar": the trial summary goes.
+    DropMeetingTrial { id: String },
     /// "Procesar de nuevo": runs everything that the app does after a meeting ends once more: the final summary now, and later
     /// the type, tags, folder and title. `engine`, `model` and `effort` choose the profile of this run only (the saved Resumen
     /// profile where a field is left out); the settings never change. `summary`, `classify` and `title` false leave the summary,
