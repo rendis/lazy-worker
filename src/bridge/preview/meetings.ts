@@ -1,7 +1,7 @@
 // The sample device of Meetings: models, plans, the vault, the library, and the voice of the person.
 import {
   type MeetingEstimate, type MeetingOrganization, type MeetingOrganizeOp, type MeetingProposal, type MeetingReorganizeStep,
-  type MeetingChange, type MeetingDocument, type MeetingFilter, type MeetingFolder, type MeetingLibrary, type MeetingModel,
+  type MeetingChange, type MeetingDocument, type MeetingFilter, type MeetingFolder, type MeetingLibrary, type MeetingModel, type MeetingBalance, type MeetingEffort,
   type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingVoice, type MeetingVoices, type MeetingsModelState,
   type MeetingsPlans, type MeetingsSettings, type MeetingsState, type SearchAnswer, type VoiceInput, type VoiceReading,
   type MeetingEngine, type MeetingTrial,
@@ -317,6 +317,12 @@ export async function testMeetingEngine(): Promise<{ millis: number }> {
   return { millis: 640 };
 }
 
+export async function getMeetingBalance(server: string): Promise<MeetingBalance | null> {
+  previewGate("getMeetingBalance");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  return server.endsWith("openrouter") ? { credits: 23.85, freeLeft: 1000, freeLimit: 1000 } : null;
+}
+
 export async function listMeetingModels(from: { plan: MeetingPlan } | { server: string }): Promise<MeetingModel[]> {
   previewGate("listMeetingModels");
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -331,6 +337,19 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
       { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"], cost: cost(1) },
       { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high"], cost: cost(1) },
       { id: "claude-opus-5.5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"], cost: cost(3) },
+    ];
+  }
+  // OpenRouter says the price of each model, whether it is free and whether it keeps no prompt.
+  if ("server" in from && from.server.endsWith("openrouter")) {
+    const model = (id: string, name: string, input: number, output: number, zdr: boolean, efforts: MeetingEffort[] = []): MeetingModel =>
+      ({ id, name, efforts, cost: { multiplier: null, input, output }, router: { free: input === 0 && output === 0, zdr } });
+    return [
+      model("z-ai/glm-5.3:free", "Z.ai: GLM 5.3 (free)", 0, 0, true, ["low", "high"]),
+      model("prime-intellect/intellect-4:free", "Prime Intellect: Intellect 4 (free)", 0, 0, false),
+      model("mistralai/mistral-nemo", "Mistral: Mistral Nemo", 0.02, 0.04, true),
+      model("mistralai/ministral-14b-2512", "Mistral: Ministral 3 14B", 0.2, 0.2, true),
+      model("deepseek/deepseek-v4.1-flash", "DeepSeek: V4.1 Flash", 0.25, 1, false, ["low", "medium", "high"]),
+      model("anthropic/claude-sonnet-5.5", "Anthropic: Claude Sonnet 5.5", 3, 15, true, ["low", "medium", "high"]),
     ];
   }
   // The person's own server lists every model it holds, each with what it can do for each job.

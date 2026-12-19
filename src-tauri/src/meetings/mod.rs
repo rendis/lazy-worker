@@ -496,6 +496,11 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             };
             json(engines.list_models(&engine)?)
         }
+        GetMeetingBalance { server } => {
+            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            settings::Engine::Provider { server: server.clone(), model: "list".into() }.validate()?;
+            json(engines.balance(&server)?)
+        }
         StartMeetingPlanSignIn { plan } => {
             let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
             json(engines.plans().start(plan)?)
@@ -1005,8 +1010,8 @@ mod tests {
     fn a_model_for_one_run_must_be_listed_with_an_effort_it_takes() {
         use settings::{Effort, Engine, Plan};
         let listed = vec![
-            engine::effort::ModelChoice { id: "fast".into(), name: "Fast".into(), efforts: Vec::new(), cost: None, own: None },
-            engine::effort::ModelChoice { id: "deep".into(), name: "Deep".into(), efforts: vec![Effort::Low, Effort::Medium], cost: None, own: None },
+            engine::effort::ModelChoice { id: "fast".into(), name: "Fast".into(), efforts: Vec::new(), cost: None, own: None, router: None },
+            engine::effort::ModelChoice { id: "deep".into(), name: "Deep".into(), efforts: vec![Effort::Low, Effort::Medium], cost: None, own: None, router: None },
         ];
         assert_eq!(check_listed(&listed, "deep", Some(Effort::Medium)), Ok(()));
         assert_eq!(check_listed(&listed, "deep", None), Ok(()));

@@ -99,6 +99,7 @@ pub(super) async fn run(
             | Request::DropMeetingTrial { .. }
             | Request::ProcessMeetingAgain { .. }
             | Request::ListMeetingModels { .. }
+            | Request::GetMeetingBalance { .. }
         | Request::DownloadMeetingModel { .. }
         | Request::PauseMeetingModel { .. }
         | Request::CancelMeetingModel { .. }

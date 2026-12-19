@@ -885,6 +885,8 @@ export function mountMeetings(host: Host) {
     profile: role => settings[role],
     usable,
     useProfiles: (profiles: Record<MeetingRole, MeetingProfile>) => change(current => ({ ...current, ...profiles })),
+    zeroRetention: () => settings.openrouterZdr,
+    setZeroRetention: on => change(current => ({ ...current, openrouterZdr: on })),
     refreshUsage,
     state: () => state,
     refresh: () => api.refresh(),

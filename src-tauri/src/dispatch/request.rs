@@ -451,6 +451,8 @@ pub enum Request {
     TestMeetingEngine { role: meetings::settings::Role },
     /// The models that a plan (`plan`) or a provider server (`server`) lists for the account, with the efforts each takes.
     ListMeetingModels { plan: Option<meetings::settings::Plan>, server: Option<String> },
+    /// What is left on the account of a provider server of Meetings (OpenRouter's credits and free requests).
+    GetMeetingBalance { server: String },
     /// "Regenerar resumen": the final summary of a finished meeting again, with the saved Resumen profile where a field is
     /// left out. The summary that the person edited stays.
     RegenerateMeetingSummary { id: String, engine: Option<meetings::settings::Engine>, model: Option<String>, effort: Option<meetings::settings::Effort> },

@@ -3,7 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Language } from "../../i18n/messages";
 import type {
   MeetingOrganization, MeetingOrganizeOp, MeetingEstimate, MeetingProposal, MeetingReorganizeStep,
-  MeetingChange, MeetingDocument, MeetingEngine, MeetingFilter, MeetingFolder, MeetingLibrary, MeetingModel,
+  MeetingChange, MeetingDocument, MeetingEngine, MeetingFilter, MeetingFolder, MeetingLibrary, MeetingModel, MeetingBalance,
   MeetingModelKind, MeetingPlan, MeetingPlanFlow, MeetingRole, MeetingsPlans, MeetingsSettings, MeetingsState,
   MeetingVoice, MeetingVoices, SearchAnswer, VoiceInput, VoiceReading, MeetingTrial,
 } from "../desktop-types";
@@ -167,6 +167,11 @@ export const meetingsBridge = {
   async listMeetingModels(from: { plan: MeetingPlan } | { server: string }): Promise<MeetingModel[]> {
     if (native) return call("listMeetingModels", from);
     return preview.meetings.listMeetingModels(from);
+  },
+  /** What is left on the account of a provider server: OpenRouter's credits and free requests, `null` elsewhere. */
+  async getMeetingBalance(server: string): Promise<MeetingBalance | null> {
+    if (native) return call("getMeetingBalance", { server });
+    return preview.meetings.getMeetingBalance(server);
   },
   /** Starts the sign-in of a plan and answers the code that the person types. The app waits for them and finishes by itself. */
   async startMeetingPlanSignIn(plan: MeetingPlan): Promise<MeetingPlanFlow> {

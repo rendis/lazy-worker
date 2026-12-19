@@ -300,6 +300,10 @@ pub struct Settings {
     /// when the app started it and nothing else uses it. On by default. On disk it sits at the root of the preferences
     /// (`preferences::save`), so a version that does not know it still reads the rest.
     pub own_server_start: bool,
+    /// Send OpenRouter's calls only to endpoints with zero data retention (`provider.zdr`), and list only the models that have
+    /// one. Off by default. On disk it sits at the root of the preferences (`preferences::save`), so a version that does not
+    /// know it still reads the rest.
+    pub openrouter_zdr: bool,
     // Conexión
     pub output: Output,
     // Privacidad
@@ -333,6 +337,7 @@ impl Default for Settings {
             live_format: false,
             auto_organize: true,
             own_server_start: true,
+            openrouter_zdr: false,
             organize_criteria: None,
             output: Output::default(),
             hide_on_capture: true,

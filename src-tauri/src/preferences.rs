@@ -418,6 +418,8 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let auto_organize = saved.remove("meetingAutoOrganize").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And whether the app starts the person's own model server.
     let own_start = saved.remove("meetingOwnServerStart").and_then(|value| serde_json::from_value::<bool>(value).ok());
+    // And whether OpenRouter is used only with zero data retention.
+    let zdr = saved.remove("meetingOpenRouterZdr").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And the person's own base criteria of "Reorganize".
     let criteria = saved.remove("meetingOrganizeCriteria").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
     let mut preferences = read_parts(saved)?;
@@ -432,6 +434,9 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     }
     if let Some(on) = own_start {
         preferences.meetings.own_server_start = on;
+    }
+    if let Some(on) = zdr {
+        preferences.meetings.openrouter_zdr = on;
     }
     if let Some(engine) = engine {
         preferences.meetings.transcription_engine = engine;
@@ -496,6 +501,8 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingAutoOrganize"] = auto_organize;
     let own_start = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownServerStart")).ok_or("saveFailed")?;
     saved["meetingOwnServerStart"] = own_start;
+    let zdr = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("openrouterZdr")).ok_or("saveFailed")?;
+    saved["meetingOpenRouterZdr"] = zdr;
     let criteria = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("organizeCriteria")).ok_or("saveFailed")?;
     saved["meetingOrganizeCriteria"] = criteria;
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
@@ -779,6 +786,21 @@ mod tests {
         assert!(disk["meetings"].get("ownServerStart").is_none());
         assert_eq!(disk["meetingOwnServerStart"], false);
         assert!(!load(&path).unwrap().meetings.own_server_start);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn zero_retention_on_openrouter_is_off_by_default_and_kept_at_the_root() {
+        let directory = crate::remote::testing::scratch("preferences-openrouter-zdr");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert!(!chosen.meetings.openrouter_zdr);
+        chosen.meetings.openrouter_zdr = true;
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("openrouterZdr").is_none());
+        assert_eq!(disk["meetingOpenRouterZdr"], true);
+        assert!(load(&path).unwrap().meetings.openrouter_zdr);
         fs::remove_dir_all(directory).unwrap();
     }
 

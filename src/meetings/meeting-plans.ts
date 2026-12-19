@@ -1,4 +1,4 @@
-import type { MeetingEffort, MeetingModel, MeetingPlan, MeetingUsage } from "../bridge/desktop";
+import type { MeetingBalance, MeetingEffort, MeetingModel, MeetingPlan, MeetingUsage } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { fill, h, setAttribute } from "../ui/dom";
 import { setHidden } from "../ui/motion";
@@ -56,6 +56,19 @@ export function costText(model: MeetingModel | undefined, t: Translate, language
   }
   if (cost.multiplier === null) return "";
   return cost.multiplier === 0 ? t("meetingsCostIncluded") : fill(t("meetingsCostMultiplier"), { n: number(cost.multiplier, language) });
+}
+
+/** What is left on an OpenRouter account: "US$23.85 left · 1,000 of 1,000 free requests today". Empty while nothing is known. */
+export function balanceText(balance: MeetingBalance, t: Translate, language: string): string {
+  const parts: string[] = [];
+  if (balance.credits !== null) {
+    const money = new Intl.NumberFormat(language, { style: "currency", currency: "USD", currencyDisplay: "symbol" }).format(balance.credits);
+    parts.push(fill(t("meetingsRouterCredits"), { credits: money }));
+  }
+  if (balance.freeLeft !== null && balance.freeLimit !== null) {
+    parts.push(fill(t("meetingsRouterFreeLeft"), { left: number(balance.freeLeft, language), limit: number(balance.freeLimit, language) }));
+  }
+  return parts.join(" · ");
 }
 
 /** How much of a plan is left and when it renews: "41% of the plan's credits left · renews 1 Jan". Empty while not known. Its longest text has about 50 characters. */

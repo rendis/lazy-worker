@@ -493,6 +493,7 @@ async fn run(
             | Request::HideMeetingWindow
             | Request::KeepOnlyMeetingSummary { .. }
             | Request::ListMeetingModels { .. }
+            | Request::GetMeetingBalance { .. }
             | Request::ListMeetingVoices
             | Request::ListMeetings { .. }
             | Request::ListMyMeetingVoiceInputs

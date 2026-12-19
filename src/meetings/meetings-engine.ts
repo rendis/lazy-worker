@@ -1,5 +1,5 @@
 import {
-  desktop, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsState, type ProviderServer,
+  desktop, type MeetingBalance, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsState, type ProviderServer,
   type ProviderServerState, type ProviderTemplate, type ProviderTest,
 } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
@@ -16,7 +16,7 @@ const OWN_SUMMARY_CONTEXT = 16_384;
 const OWN_FORMAT_CONTEXT = 4_096;
 /** The person's own servers: their models are read with what each can do, in the models window, never a list of ours. */
 const OWN_SERVERS = ["ollama", "lmstudio"];
-import { costText, costWeight, effortFor, effortMark, effortWord, planName as planWords, tokenPrices, usageText } from "./meeting-plans";
+import { balanceText, costText, costWeight, effortFor, effortMark, effortWord, planName as planWords, tokenPrices, usageText } from "./meeting-plans";
 
 /**
  * The window that adds an AI engine (mockups 13 to 15): the catalog of Proxy with the plans that sign in inside the app,
@@ -46,6 +46,9 @@ export type EnginePickerHost = {
   usable(server: ProviderServerState): boolean;
   /** Saves the engine and the effort of both jobs at once. */
   useProfiles(profiles: Record<MeetingRole, MeetingProfile>): void;
+  /** OpenRouter answers only from endpoints with zero data retention (a saved setting). */
+  zeroRetention(): boolean;
+  setZeroRetention(on: boolean): void;
   /** Asks the plans how much of each is left; the state follows. */
   refreshUsage(): void;
   state(): MeetingsState | undefined;
@@ -87,6 +90,12 @@ type Models = {
   lists: Map<string, { list?: MeetingModel[]; error?: Message }>;
   /** The dearest first; the list of the service comes the cheapest first. */
   dearFirst: boolean;
+  /** Only the free models of a list that says which ones are (OpenRouter). Not saved. */
+  freeOnly: boolean;
+  /** Only the models that take levels of effort. Not saved. */
+  effortOnly: boolean;
+  /** What is left on the account of each engine that says it (OpenRouter), once read. */
+  balances: Map<string, MeetingBalance | null>;
   apply?: () => void;
   /** One run of the summary: the view chooses for it and saves nothing. */
   run?: RunOptions & { redo: RunRedo };
@@ -278,7 +287,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
    * jobs move to that plan; a job that was on it keeps its model.
    */
   function openModels(role: MeetingRole, plan?: MeetingPlan, server?: string): void {
-    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false };
+    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, balances: new Map() };
     // A server of the person's own: the job moves to it, and the window lists its models with what each can do.
     if (server) {
       const engine = current.chosen[role].engine;
@@ -305,6 +314,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
     desktop.listMeetingModels(from).then(list => {
       current.lists.set(key, { list });
       settle(current);
+      // OpenRouter says what is left on the account: its credits and the free requests of the day.
+      if ("server" in from && from.server && list.some(model => model.router)) {
+        void desktop.getMeetingBalance(from.server).then(balance => {
+          current.balances.set(key, balance);
+          if (models === current) applyModels();
+        }, () => {});
+      }
       if (models === current && view === "models") showModels();
     }, (error: unknown) => {
       current.lists.set(key, { error: typeof error === "string" ? errorKey(error, "meetingsEngineFailed") : "meetingsEngineFailed" });
@@ -323,16 +339,24 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const wanted = modelOf(engine) || (engine.kind === "provider" ? rememberedModels()[engine.server] : undefined);
       // A model that the person typed for a server stays, even when the list does not hold it.
       if (engine.kind === "provider" && engine.model) continue;
-      // A model of the person's own server that cannot do the job is never taken for it.
-      const usable = list.filter(entry => !entry.own?.[job]);
-      const model = list.find(entry => entry.id === wanted && !entry.own?.[job]) ?? list.find(entry => entry.id === suggestedModel(job, engine, list)) ?? usable[0];
+      // A model of the person's own server that cannot do the job is never taken for it, nor one of OpenRouter that keeps the
+      // prompt while the person asks for zero retention.
+      const usable = list.filter(entry => !entry.own?.[job] && !keepsPrompt(entry));
+      const model = usable.find(entry => entry.id === wanted) ?? usable.find(entry => entry.id === suggestedModel(job, engine, list)) ?? usable[0];
       if (!model) continue;
       current.chosen[job] = { engine: { ...engine, model: model.id }, effort: effortFor(model, chosen.effort, suggestedEffort(job, engine)) };
     }
   }
 
-  /** Whether a job can be saved as chosen: a server needs its model. */
-  const ready = (profile: MeetingProfile) => profile.engine.kind === "plan" || (profile.engine.kind === "provider" && Boolean(profile.engine.model));
+  /** An OpenRouter model with no endpoint of zero data retention, while the person asks for it: it is not listed, nor taken. */
+  const keepsPrompt = (model: MeetingModel | undefined) => host.zeroRetention() && model?.router?.zdr === false;
+  /** Whether a job can be saved as chosen: a server needs its model, and with zero retention asked one that keeps no prompt. */
+  const ready = (profile: MeetingProfile) => {
+    const engine = profile.engine;
+    if (engine.kind === "plan") return true;
+    if (engine.kind !== "provider" || !engine.model) return false;
+    return !keepsPrompt(models?.lists.get(keyOf(engine))?.list?.find(entry => entry.id === engine.model));
+  };
 
   function saveModels(): void {
     const current = models;
@@ -405,7 +429,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const parts: HTMLElement[] = run ? [...runHead(run, current), h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("runWho")), h("span", { class: "meetings-run-once" }, t("runOnce"))), whoRow] : [jobs, whoRow];
     current.apply = () => {
       const now = current.chosen[current.role].engine;
-      setText(usage, now.kind === "plan" ? usageText(host.state()?.plans[now.plan].usage, t, host.language()) : "");
+      const balance = now.kind === "provider" ? current.balances.get(keyOf(now)) : undefined;
+      setText(usage, now.kind === "plan" ? usageText(host.state()?.plans[now.plan].usage, t, host.language()) : balance ? balanceText(balance, t, host.language()) : "");
     };
 
     // The window keeps one size whatever the engine: the search, the list box and the effort are always there. While a
@@ -425,6 +450,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     }
     // The models of the person's own server that cannot do this job go last, each with why.
     ordered.sort((a, b) => Number(Boolean(a.own?.[role])) - Number(Boolean(b.own?.[role])));
+    // OpenRouter's list says which models are free and which keep no prompt: two filters beside the search show only those.
+    const router = (list ?? []).some(model => model.router);
+    const filtered = (model: MeetingModel) => !router || ((!current.freeOnly || model.router?.free === true) && (!current.effortOnly || model.efforts.length > 0) && !keepsPrompt(model));
     const rows = ordered.map(model => {
       const prices = byTokens ? tokenPrices(model, host.language()) : undefined;
       const blocked = model.own?.[role] ?? undefined;
@@ -433,6 +461,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
         h("span", { class: "meetings-model-name" }, model.name),
         model.id === suggested ? suggestedMark(model, suggestedEffort(role, engine)) : undefined,
+        router && model.efforts.length ? tip({ text: t("meetingsModelTakesEffort"), class: "meetings-model-effort-tip" }, h("span", { class: "meetings-model-effort", "aria-label": t("meetingsModelTakesEffort") }, icon("brain"))) : undefined,
         cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined,
         prices ? h("span", { class: "meetings-model-price", "aria-label": costText(model, t, host.language()) }, h("span", {}, prices.input), h("span", {}, prices.output)) : undefined);
       row.addEventListener("click", () => {
@@ -440,6 +469,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         current.chosen[role] = { engine: { ...engine, model: model.id } as MeetingEngine, effort: effortFor(model, chosen.effort, suggestedEffort(role, engine)) };
         redraw(`model:${model.id}`);
       });
+      setHidden(row, !filtered(model));
       return { model, row };
     });
     const none = h("p", { class: "setting-note meetings-model-none", hidden: "" }, t("meetingsModelsNone"));
@@ -460,16 +490,17 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const search = textField({ class: "meetings-model-search", attributes: { type: "search", placeholder: t("meetingsModelsSearch"), "aria-label": t("meetingsModelsSearch") } }) as HTMLInputElement;
     search.disabled = !list;
     // The rows that do not match fold away, and the list keeps its place.
-    search.addEventListener("input", () => {
+    const narrow = () => {
       const words = search.value.trim().toLowerCase();
       let shown = 0;
       for (const { model, row } of rows) {
-        const match = !words || model.name.toLowerCase().includes(words) || model.id.toLowerCase().includes(words);
+        const match = filtered(model) && (!words || model.name.toLowerCase().includes(words) || model.id.toLowerCase().includes(words));
         setHidden(row, !match);
         if (match) shown += 1;
       }
-      setHidden(none, shown > 0);
-    });
+      setHidden(none, shown > 0 || !list);
+    };
+    search.addEventListener("input", narrow);
     // The order by cost sits beside the search, and keeps its place when a list says no cost.
     const order = iconButton({
       icon: current.dearFirst ? "arrow-down-wide-narrow" : "arrow-up-narrow-wide", label: t(current.dearFirst ? "meetingsModelsDearFirst" : "meetingsModelsCheapFirst"),
@@ -483,7 +514,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
     order.button.disabled = !priced;
     // With no engine there is no list to choose from: one line says so, in place of a search and an empty box.
     if (run && engine.kind === "unset") parts.push(status!);
-    else parts.push(h("div", { class: "meetings-model-tools" }, search, order.root), box);
+    else parts.push(h("div", { class: "meetings-model-tools" }, search, ...(router ? routerFilters(current) : []), order.root), box);
+    if (router) narrow();
 
     // The effort of the chosen model: its levels take input, the others wait, and a model with none says so.
     const takes = list?.find(entry => entry.id === picked)?.efforts ?? [];
@@ -527,6 +559,27 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   function applyModels(): void {
     models?.apply?.();
+  }
+
+  /** OpenRouter's two filters, as pressed icons with a tip: only the free models, and only the ones with zero data retention. The second is saved, and OpenRouter keeps every call to it. */
+  function routerFilters(current: Models): HTMLElement[] {
+    const free = iconButton({ icon: "gift", label: t("meetingsRouterFree"), attributes: { "aria-pressed": String(current.freeOnly), "data-models-focus": "free" },
+      onClick: () => {
+        current.freeOnly = !current.freeOnly;
+        redraw("free");
+      } });
+    const zdr = iconButton({ icon: "shield-check", label: t("meetingsRouterZdr"), attributes: { "aria-pressed": String(host.zeroRetention()), "data-models-focus": "zdr" },
+      onClick: () => {
+        host.setZeroRetention(!host.zeroRetention());
+        settle(current);
+        redraw("zdr");
+      } });
+    const effort = iconButton({ icon: "brain", label: t("meetingsRouterEffort"), attributes: { "aria-pressed": String(current.effortOnly), "data-models-focus": "effort-only" },
+      onClick: () => {
+        current.effortOnly = !current.effortOnly;
+        redraw("effort-only");
+      } });
+    return [free.root, zdr.root, effort.root];
   }
 
   /** "Sugerido" on the suggested model, with the bars of its suggested effort when the model takes one; the tip says both. */
@@ -576,11 +629,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
    * the middle without a scroll of the person, inside the list only, so the window keeps its top. Rows snap (`meetings.css`).
    */
   function wholeRows(box: HTMLElement): void {
-    const rows = [...box.querySelectorAll<HTMLElement>(".meetings-model")];
+    // The rows that a filter folds away take no room; the names of the price columns stay on top.
+    const rows = [...box.querySelectorAll<HTMLElement>(".meetings-model")].filter(row => !row.hidden);
     if (rows.length < 2) return;
     box.style.removeProperty("height");
     const style = getComputedStyle(box);
-    const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const head = box.querySelector<HTMLElement>(".meetings-model-head")?.offsetHeight ?? 0;
+    const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + head;
     const frame = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
     const gap = parseFloat(style.rowGap) || 0;
     // Offsets, not boxes: the window may still be scaling in.
@@ -615,7 +670,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function openRun(from: HTMLElement, options: RunOptions): void {
     openWith(from, undefined, () => {
       const current: Models = {
-        role: "summary", chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false,
+        role: "summary", chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, balances: new Map(),
         run: { ...options, redo: { ...options.redo } },
       };
       models = current;

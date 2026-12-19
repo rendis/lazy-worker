@@ -255,6 +255,8 @@ Transcription always runs on this device. The engine only gets the text of the m
 - **Your providers:** the same list as [AI apps](#ai-apps), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
 - **Your own server:** Ollama or LM Studio, with the model you load. Nothing leaves the device. Lazy Worker recommends no model: the list shows how much each one reads, and a model that reads too little for a job, or does not write text, says why and cannot be chosen. With **Turn your model server on and off** (on by default), the app turns the server on when it is off and turns it off after 5 minutes without use. It never turns off a server you turned on, or one that another app is using.
 
+With **OpenRouter**, the list of models says your credits left and the free requests of the day, with the price of each model. Beside the search, the list orders by price and three filters show **Only free models**, **Only zero data retention** and **Only models with levels of effort** (a brain marks each model that takes them). Zero data retention stays on, and then OpenRouter sends your meetings only to servers that keep nothing.
+
 Until you choose an engine, Meetings still records and transcribes, and a line in Meetings says who should write the summaries. The meetings that waited are summarized once you choose.
 
 To compare engines on a meeting you already have, press **Regenerate summary**, pick another model and tick **Keep it as a trial**. The new summary shows beside the current one: **Use this one** replaces it, **Discard** keeps the current one.

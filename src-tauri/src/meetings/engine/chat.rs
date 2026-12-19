@@ -19,8 +19,8 @@
 //! An error is a code of ours, never the provider's text. No header, body or key goes to a log.
 
 use super::{
-    effort::{self, ModelChoice},
-    plans::Plans, Prompt, Tokens, Writer, BUSY, FAILED, FORBIDDEN, KEY_REJECTED, NO_SERVER, REMOTE_BUDGET, SIGNED_OUT, TIMEOUT, TOO_LONG, TRUNCATED, UNREACHABLE,
+    effort::{self, Balance, ModelChoice},
+    plans::Plans, Prompt, Tokens, Writer, BUSY, FAILED, FORBIDDEN, KEY_REJECTED, NO_SERVER, NO_ZDR, REMOTE_BUDGET, SIGNED_OUT, TIMEOUT, TOO_LONG, TRUNCATED, UNREACHABLE,
 };
 use crate::{
     meetings::settings::{Effort, Plan},
@@ -120,6 +120,8 @@ pub struct Chat {
     template: String,
     /// How much the model thinks, sent the way its service documents (`apply_effort`). `None` leaves the model's own.
     effort: Option<Effort>,
+    /// OpenRouter routes every call only to an endpoint with zero data retention (`provider.zdr`).
+    zdr: bool,
 }
 
 impl Chat {
@@ -146,7 +148,14 @@ impl Chat {
         // The newer version is the one that the structured outputs page documents; other servers may know only the first.
         let anthropic_version = if template == "anthropic" { "2026-10-21" } else { "2023-06-01" };
         let effort = effort.filter(|_| effort::supported(template, model));
-        Ok(Self { wire, base, model: model.to_owned(), auth, headers, route, cap, structured: documented, anthropic_version, template: template.to_owned(), effort })
+        Ok(Self { wire, base, model: model.to_owned(), auth, headers, route, cap, structured: documented, anthropic_version, template: template.to_owned(), effort, zdr: false })
+    }
+
+    /// With `on`, an OpenRouter call goes only to an endpoint that keeps no prompt, and fails with `NO_ZDR` when the model
+    /// has none (https://openrouter.ai/docs/guides/features/zdr, read 2026-12-19). Other services ignore it.
+    pub fn zero_retention(mut self, on: bool) -> Self {
+        self.zdr = on && self.template == "openrouter";
+        self
     }
 
     pub fn plan(plans: Arc<Plans>, plan: Plan, place: Place, model: &str, route: Option<EngineRoute>, effort: Option<Effort>) -> Self {
@@ -160,7 +169,7 @@ impl Chat {
         // VS Code sends it. The view offers only the levels that the list of the plan names for the model.
         Self {
             wire, base, model: model.to_owned(), auth: Auth::Plan(plans, plan), headers: Vec::new(), route, cap, structured: false,
-            anthropic_version: "2023-06-01", template: template.to_owned(), effort,
+            anthropic_version: "2023-06-01", template: template.to_owned(), effort, zdr: false,
         }
     }
 
@@ -186,8 +195,57 @@ impl Chat {
             request = request.header(name.as_str(), value.as_str());
         }
         let response = check_status(self.authorize(request, used, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
-        let models = parse_models(&read_body(response)?, &self.template);
+        let mut models = parse_models(&read_body(response)?, &self.template);
+        if self.template == "openrouter" {
+            // The models with an endpoint that keeps no prompt.
+            let url = upstream_target(&base, "/endpoints/zdr", None).map_err(|_| NO_SERVER)?;
+            let response = check_status(self.authorize(client.get(url), used, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
+            let kept = zdr_models(&read_body(response)?);
+            for model in &mut models {
+                if let Some(router) = &mut model.router {
+                    router.zdr = kept.contains(&model.id);
+                }
+            }
+        }
         if models.is_empty() { Err(FAILED) } else { Ok(models) }
+    }
+
+    /// What is left on an OpenRouter account: the credits bought less the credits used (`GET /credits`), else what the key may
+    /// still spend (`GET /key`, `limit_remaining`), and the requests to free models left today (`free_model_daily_requests`).
+    /// https://openrouter.ai/docs/api/reference/limits, read 2026-12-19. A part the key may not read (403) is left out.
+    pub fn balance(&self) -> Result<Option<Balance>, Code> {
+        if self.template != "openrouter" {
+            return Ok(None);
+        }
+        let client = upstream_client(self.route.as_ref().map(EngineRoute::proxy), TIMEOUT_LIST).map_err(|_| FAILED)?;
+        let read = |path: &str| -> Result<Option<Value>, Code> {
+            let url = upstream_target(&self.base, path, None).map_err(|_| NO_SERVER)?;
+            let mut request = client.get(url);
+            for (name, value) in &self.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            let response = self.authorize(request, &mut None, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
+            match check_status(response) {
+                Ok(response) => Ok(serde_json::from_slice::<Value>(&read_body(response)?).ok().and_then(|value| value.get("data").cloned())),
+                Err(FORBIDDEN) => Ok(None),
+                Err(code) => Err(code),
+            }
+        };
+        let money = |value: Option<&Value>| value.and_then(Value::as_f64).filter(|number| number.is_finite());
+        let key = read("/key")?;
+        let credits = read("/credits")?.and_then(|data| Some(money(data.get("total_credits"))? - money(data.get("total_usage"))?));
+        let key_left = key.as_ref().and_then(|data| money(data.get("limit_remaining")));
+        let free = key.as_ref().and_then(|data| data.get("free_model_daily_requests"));
+        let count = |name: &str| free.and_then(|free| free.get(name)).and_then(Value::as_u64);
+        Ok(Some(Balance {
+            // The account's credits, and no more than what the key may still spend.
+            credits: match (credits, key_left) {
+                (Some(credits), Some(left)) => Some(credits.min(left).max(0.0)),
+                (one, other) => one.or(other).map(|left| left.max(0.0)),
+            },
+            free_left: count("remaining"),
+            free_limit: count("limit"),
+        }))
     }
 
     /// Runs `attempt`, and once more after renewing the token of a plan that the service refused (HTTP 401): an access
@@ -264,6 +322,9 @@ impl Chat {
         if let Some(effort) = effort {
             self.apply_effort(&mut body, effort);
         }
+        if self.zdr {
+            body["provider"] = json!({"zdr": true});
+        }
         let base = match &self.auth {
             Auth::Plan(plans, _) if self.base.is_empty() => plans.copilot_base(client)?,
             _ => self.base.clone(),
@@ -275,6 +336,10 @@ impl Chat {
         }
         request = self.authorize(request, used, false)?;
         let response = request.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
+        // With zero data retention asked, OpenRouter says 404 when no endpoint of the model keeps no prompt.
+        if self.zdr && response.status().as_u16() == 404 {
+            return Err(NO_ZDR);
+        }
         let response = check_status(response)?;
         let (text, tokens) = match &self.wire {
             Wire::Responses => read_stream(response)?,
@@ -377,6 +442,10 @@ impl super::Service for Chat {
     fn list_models(&self) -> Result<Vec<ModelChoice>, Code> {
         Chat::list_models(self)
     }
+
+    fn balance(&self) -> Result<Option<Balance>, Code> {
+        Chat::balance(self)
+    }
 }
 
 impl Writer for Chat {
@@ -446,6 +515,7 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else { return Vec::new() };
     let Some(list) = value.get("data").or_else(|| value.get("models")).and_then(Value::as_array) else { return Vec::new() };
     let copilot = template == "copilot";
+    let router = template == "openrouter";
     let levels = |named: &dyn Fn(Effort) -> bool| [Effort::Low, Effort::Medium, Effort::High].into_iter().filter(|effort| named(*effort)).collect::<Vec<_>>();
     let mut seen = std::collections::HashSet::new();
     let mut models: Vec<ModelChoice> = list
@@ -462,6 +532,11 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
             if copilot && !copilot_serves(entry) {
                 return None;
             }
+            // OpenRouter lists models that write only pictures or sound too; a summary needs text.
+            let writes = entry.pointer("/architecture/output_modalities").and_then(Value::as_array);
+            if router && writes.is_some_and(|kinds| !kinds.iter().any(|kind| kind.as_str() == Some("text"))) {
+                return None;
+            }
             // Copilot names a model in `name` beside its `id`; elsewhere `name` may be the id itself.
             let named: &[&str] = if copilot { &["display_name", "displayName", "name"] } else { &["display_name", "displayName"] };
             let name = named.iter().find_map(|key| entry.get(key).and_then(Value::as_str)).filter(|name| !name.trim().is_empty()).unwrap_or(id);
@@ -471,18 +546,44 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
                     let named = entry.pointer("/capabilities/supports/reasoning_effort").and_then(Value::as_array);
                     levels(&|effort| named.is_some_and(|named| named.iter().any(|level| level.as_str() == Some(effort.as_str()))))
                 }
+                // OpenRouter names the levels of each model (`reasoning.supported_efforts`); a model that names none takes none.
+                (None, false) if router => {
+                    let named = entry.pointer("/reasoning/supported_efforts").and_then(Value::as_array);
+                    levels(&|effort| named.is_some_and(|named| named.iter().any(|level| level.as_str() == Some(effort.as_str()))))
+                }
                 (None, false) => effort::choices(template, id),
             };
-            let cost = if copilot { entry.get("billing").and_then(copilot_cost) } else { None };
-            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost, own: None })
+            let cost = if copilot { entry.get("billing").and_then(copilot_cost) } else if router { router_cost(entry) } else { None };
+            // The zero data retention of each model comes from its own list (`fetch_models`).
+            let free = id.ends_with(":free") || cost.is_some_and(|cost| cost.input == Some(0.0) && cost.output == Some(0.0));
+            let router = router.then_some(effort::Router { free, zdr: false });
+            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost, own: None, router })
         })
         .collect();
-    if copilot {
+    if copilot || router {
         // The cheapest first; a model with no cost in the list goes last. The order of the service breaks a tie.
         let weight = |model: &ModelChoice| model.cost.map_or(f64::MAX, |cost| cost.weight());
         models.sort_by(|a, b| weight(a).total_cmp(&weight(b)));
     }
     models
+}
+
+/// What an OpenRouter model costs, in credits (US dollars) for a million tokens: its `pricing` names US dollars for one token,
+/// as text. A negative price (a router that picks the model itself) says nothing.
+fn router_cost(entry: &Value) -> Option<effort::Cost> {
+    let price = |name: &str| {
+        let text = entry.get("pricing")?.get(name)?.as_str()?;
+        text.parse::<f64>().ok().filter(|price| price.is_finite() && *price >= 0.0).map(|price| price * 1_000_000.0)
+    };
+    let (input, output) = (price("prompt"), price("completion"));
+    (input.is_some() || output.is_some()).then_some(effort::Cost { multiplier: None, input, output })
+}
+
+/// The models of OpenRouter's list of endpoints with zero data retention (`{"data": [{"model_id"}]}`).
+fn zdr_models(body: &[u8]) -> std::collections::HashSet<String> {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else { return Default::default() };
+    let list = value.get("data").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    list.iter().filter_map(|entry| entry.get("model_id").and_then(Value::as_str)).map(str::to_owned).collect()
 }
 
 /// Whether Copilot offers the model for a chat on Chat Completions, the wire of this engine: a chat model, shown in its
@@ -684,6 +785,38 @@ mod tests {
         assert_eq!((round(models[0].cost), round(models[1].cost)), (Some((250.0, 2000.0)), Some((3000.0, 15000.0))));
         // Another service has no cost in its list.
         assert!(parse_models(br#"{"data":[{"id":"gpt-6.1-sol","billing":{"multiplier":1}}]}"#, "openai")[0].cost.is_none());
+    }
+
+    #[test]
+    fn openrouter_lists_what_each_model_costs_and_whether_it_is_free_and_leaves_out_one_that_writes_no_text() {
+        let body = json!({"data": [
+            {"id": "anthropic/claude-sonnet-5.5", "pricing": {"prompt": "0.000003", "completion": "0.000015"}, "architecture": {"output_modalities": ["text"]},
+             "reasoning": {"supported_efforts": ["max", "high", "low"]}},
+            {"id": "z-ai/glm-5.3:free", "pricing": {"prompt": "0", "completion": "0"}},
+            {"id": "mistralai/mistral-nemo", "pricing": {"prompt": "0", "completion": "0"}},
+            {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}},
+            {"id": "google/lyria-4", "pricing": {"prompt": "0.00001", "completion": "0"}, "architecture": {"output_modalities": ["audio"]}},
+        ]});
+        let models = parse_models(body.to_string().as_bytes(), "openrouter");
+        assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), vec!["z-ai/glm-5.3:free", "mistralai/mistral-nemo", "anthropic/claude-sonnet-5.5", "openrouter/auto"], "the cheapest first, a model with no price last");
+        assert_eq!(models[2].cost, Some(effort::Cost { multiplier: None, input: Some(3.0), output: Some(15.0) }), "US dollars for a token become credits for a million");
+        assert_eq!(models.iter().map(|model| model.router.unwrap().free).collect::<Vec<_>>(), vec![true, true, false, false]);
+        assert!(models.iter().all(|model| !model.router.unwrap().zdr), "zero retention comes from its own list");
+        assert!(models[3].cost.is_none(), "a negative price says nothing");
+        assert_eq!(models[2].efforts, vec![Effort::Low, Effort::High], "the levels that the model names, of the ones the app offers");
+        assert!(models[0].efforts.is_empty(), "a model that names no level takes none");
+        assert_eq!(zdr_models(br#"{"data":[{"model_id":"z-ai/glm-5.3:free"},{"model_id":"z-ai/glm-5.3:free"},{"name":"x"}]}"#).len(), 1);
+    }
+
+    #[test]
+    fn zero_retention_is_asked_only_of_openrouter() {
+        let mut server = crate::providers::sample_server();
+        server.responses_url = Some("https://openrouter.ai/api/v1".into());
+        server.template = "openrouter".into();
+        assert!(Chat::provider(&server, "m", None, None, None).unwrap().zero_retention(true).zdr);
+        assert!(!Chat::provider(&server, "m", None, None, None).unwrap().zero_retention(false).zdr);
+        server.template = "openai".into();
+        assert!(!Chat::provider(&server, "m", None, None, None).unwrap().zero_retention(true).zdr, "another service ignores it");
     }
 
     #[test]

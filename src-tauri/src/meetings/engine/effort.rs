@@ -31,6 +31,27 @@ pub struct ModelChoice {
     /// What a model of the person's own server (Ollama, LM Studio) can do for each job.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own: Option<super::own::OwnFit>,
+    /// What OpenRouter's lists say of the model: whether it is free, and whether it has an endpoint with zero data retention.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub router: Option<Router>,
+}
+
+/// What OpenRouter says of a model: `free` costs nothing (an id that ends in `:free`, or a price of 0 in and out), and `zdr`
+/// has an endpoint that keeps no prompt (`GET /api/v1/endpoints/zdr`, read 2026-12-19).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Router {
+    pub free: bool,
+    pub zdr: bool,
+}
+
+/// What is left on an OpenRouter account: its credits (1 credit is 1 US dollar), and the requests to free models left today
+/// of the day's limit. A part the key may not read stays `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Balance {
+    pub credits: Option<f64>,
+    pub free_left: Option<u64>,
+    pub free_limit: Option<u64>,
 }
 
 /// What a model costs in a Copilot plan, as its model list says it. A plan bills by request (`multiplier`) or by tokens
@@ -174,7 +195,7 @@ mod tests {
     }
 
     fn priced(id: &str, input: f64, output: f64) -> ModelChoice {
-        ModelChoice { id: id.into(), name: id.into(), efforts: Vec::new(), cost: Some(Cost { multiplier: None, input: Some(input), output: Some(output) }), own: None }
+        ModelChoice { id: id.into(), name: id.into(), efforts: Vec::new(), cost: Some(Cost { multiplier: None, input: Some(input), output: Some(output) }), own: None, router: None }
     }
 
     #[test]
@@ -187,7 +208,7 @@ mod tests {
         assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
         // A cheaper model that only reasons is no pick for a light job, and a model with no price is not compared.
         list.push(priced("deepseek-r1", 5.0, 20.0));
-        list.push(ModelChoice { id: "free".into(), name: "free".into(), efforts: Vec::new(), cost: None, own: None });
+        list.push(ModelChoice { id: "free".into(), name: "free".into(), efforts: Vec::new(), cost: None, own: None, router: None });
         assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
         assert_eq!(practical(&[]), None);
         // Without a list, Copilot formats with the cheap model and writes summaries with the main one.

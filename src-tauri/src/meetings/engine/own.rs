@@ -452,7 +452,7 @@ impl Service for Own {
         if matches!(self.server.get(&client, probe), Err(UNREACHABLE)) && self.starter.is_some() {
             self.start(&client)?;
         }
-        let choice = |id: &str, name: &str, fit: OwnFit| ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts: Vec::new(), cost: None, own: Some(fit) };
+        let choice = |id: &str, name: &str, fit: OwnFit| ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts: Vec::new(), cost: None, own: Some(fit), router: None };
         let models = match self.server.kind {
             Kind::Ollama => {
                 let tags = self.server.get(&client, "/api/tags")?;

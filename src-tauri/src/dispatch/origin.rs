@@ -191,6 +191,7 @@ pub(super) fn floating_may(request: &Request) -> bool {
             | Request::SetMeetingSpeechModel { .. }
             | Request::RegenerateMeetingSummary { .. }
             | Request::ListMeetingModels { .. }
+            | Request::GetMeetingBalance { .. }
             | Request::SetMeetingWindow { .. }
             | Request::OpenFloatingMenu { .. }
             | Request::UpdateFloatingMenu { .. }

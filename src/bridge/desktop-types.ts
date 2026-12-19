@@ -393,7 +393,11 @@ export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | nu
 export type MeetingTrial = { state: "working" | "ready" | "failed"; code: string | null; summary: LiveSummary | null; profile: MeetingProfile };
 export type MeetingRole = "format" | "summary";
 /** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
-export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost; own?: MeetingOwnFit };
+export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost; own?: MeetingOwnFit; router?: MeetingRouter };
+/** What OpenRouter says of a model: it costs nothing, and it has an endpoint that keeps no prompt (zero data retention). */
+export type MeetingRouter = { free: boolean; zdr: boolean };
+/** What is left on an OpenRouter account: its credits in US dollars, and the requests to free models left today of the day's limit. `null` is not known. */
+export type MeetingBalance = { credits: number | null; freeLeft: number | null; freeLimit: number | null };
 /** What a model of the person's own server (Ollama, LM Studio) can do: its longest context in tokens, and why each job may not use it. */
 export type MeetingOwnFit = { context: number; format: string | null; summary: string | null };
 /** What a model costs in a Copilot plan, as its list says it: `multiplier` premium requests for one request (0 is included), or credits for a million tokens read (`input`) and written (`output`). */
@@ -428,6 +432,8 @@ export type MeetingsSettings = {
   autoOrganize: boolean;
   /** Start the person's own model server (Ollama, LM Studio) when a job needs it, and stop it again when the app started it and nothing else uses it. */
   ownServerStart: boolean;
+  /** OpenRouter answers only from endpoints with zero data retention, and its list shows only the models that have one. */
+  openrouterZdr: boolean;
   /** The person's own base criteria of Reorganize; `null` is ours (`MeetingEstimate.ours`). Only a text that differs from ours is kept, at most 2000 characters. */
   organizeCriteria: string | null;
   planLimit: MeetingPlanLimit;
@@ -901,6 +907,7 @@ export const defaults: Preferences = {
     liveFormat: false,
     autoOrganize: true,
     ownServerStart: true,
+    openrouterZdr: false,
     organizeCriteria: null,
     planLimit: { action: "warn", percent: 20 },
     output: { kind: "direct" },

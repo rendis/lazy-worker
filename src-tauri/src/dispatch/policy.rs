@@ -301,6 +301,7 @@ impl Request {
             | Self::DropMeetingTrial { .. }
             | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
+            | Self::GetMeetingBalance { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::PauseMeetingModel { .. }
             | Self::CancelMeetingModel { .. }
@@ -592,6 +593,7 @@ impl Request {
             | Self::DropMeetingTrial { .. }
             | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
+            | Self::GetMeetingBalance { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::PauseMeetingModel { .. }
             | Self::CancelMeetingModel { .. }
@@ -897,6 +899,7 @@ impl Request {
             | Self::DropMeetingTrial { .. }
             | Self::ProcessMeetingAgain { .. }
             | Self::ListMeetingModels { .. }
+            | Self::GetMeetingBalance { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::PauseMeetingModel { .. }
             | Self::CancelMeetingModel { .. }

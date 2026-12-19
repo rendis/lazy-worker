@@ -655,6 +655,7 @@
 .meetings-model-tools { display: flex; align-items: center; gap: var(--space-s); }
 .meetings-model-search { flex: 1 1 auto; min-width: 0; }
 .meetings-model-order-off { visibility: hidden; }
+.meetings-model-tools .icon-button[aria-pressed="true"] { border-color: var(--choice); background: var(--choice); color: var(--choice-ink); }
 /* A list billed by tokens: two numbers in two columns, named once at the top of the box. */
 .meetings-model-head, .meetings-model-price { display: grid; grid-template-columns: 62px 62px; justify-items: end; column-gap: 6px; font-variant-numeric: tabular-nums; }
 .meetings-model-head { position: sticky; top: -4px; z-index: 1; grid-template-columns: minmax(0, 1fr) 62px 62px; align-items: center; min-height: 26px; padding: 0 10px 0 32px; border-bottom: 1px solid var(--hairline); background: var(--panel); color: var(--secondary); font-size: var(--text-xs); }
@@ -664,6 +665,10 @@
 .meetings-model-list { display: grid; align-content: start; gap: 2px; height: clamp(96px, calc(100vh - 470px), 248px); overflow: auto; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-m); scroll-snap-type: y mandatory; scroll-padding-block: 4px; }
 /* A scroll ends on a whole row: the list is sized to whole rows (`wholeRows`). */
 .meetings-model-list > .meetings-model { scroll-snap-align: start; }
+/* A row snaps under the names of the price columns, which stay on top. */
+.meetings-model-list:has(> .meetings-model-head) { scroll-padding-top: 30px; }
+.meetings-model-effort { display: inline-flex; color: var(--secondary); }
+.meetings-model-effort svg { width: 14px; height: 14px; }
 .meetings-model {
   display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px 5px 6px;
   border: 0; border-radius: var(--radius-s); background: none; color: var(--text); font: inherit; font-size: var(--text-s); text-align: start;

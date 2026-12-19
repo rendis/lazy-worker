@@ -46,6 +46,8 @@ pub const NO_SERVER: Code = "meetingsEngineNoServer";
 pub const TOO_LONG: Code = "meetingsEngineTooLong";
 /// The service refused the account (HTTP 403): no permission for the model, or the app is not approved. The sign-in stays.
 pub const FORBIDDEN: Code = "meetingsEngineForbidden";
+/// OpenRouter has no endpoint of the model that keeps no prompt, and the person asked for zero data retention. Nothing was sent.
+pub const NO_ZDR: Code = "meetingsEngineNoZdr";
 /// The answer stopped at the limit of its length, so it is cut.
 pub const TRUNCATED: Code = "meetingsEngineTruncated";
 /// Nobody writes the summaries yet: the person has not chosen an engine. Nothing was sent.
@@ -144,6 +146,10 @@ pub trait Writer: Send + Sync {
 /// An engine that also lists its models: a plan, a provider server, or the person's own server (`own`).
 pub trait Service: Writer {
     fn list_models(&self) -> Result<Vec<effort::ModelChoice>, Code>;
+    /// What is left on the account, where the service says it (OpenRouter). `None` elsewhere.
+    fn balance(&self) -> Result<Option<effort::Balance>, Code> {
+        Ok(None)
+    }
 }
 
 /// A way out through another device. It ends the listener of the route when it drops.
@@ -310,7 +316,7 @@ impl Engines {
                     let starter = settings.own_server_start.then(|| self.model_servers.clone());
                     return Ok(Box::new(own::Own::new(kind, found, model, key, role, starter)?));
                 }
-                Ok(Box::new(chat::Chat::provider(found, model, key, proxy()?, effort)?))
+                Ok(Box::new(chat::Chat::provider(found, model, key, proxy()?, effort)?.zero_retention(settings.openrouter_zdr)))
             }
         }
     }
@@ -505,6 +511,14 @@ impl Engines {
             *self.copilot_models.lock().unwrap() = Some(models.clone());
         }
         Ok(models)
+    }
+
+    /// What is left on the account of a provider server, where its service says it (OpenRouter).
+    pub fn balance(&self, server: &str) -> Result<Option<effort::Balance>, Code> {
+        let source = self.source();
+        let settings = (source.settings)();
+        let engine = Choice::Provider { server: server.to_owned(), model: String::new() };
+        self.remote(&source, &settings, &engine, Role::Summary, None)?.balance()
     }
 }
 
