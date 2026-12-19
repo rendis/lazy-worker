@@ -304,7 +304,7 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
       if ([...runs.values()].some(run => busy(run) || run.phase === "failed")) return;
       runs.clear();
       ctx.render();
-    }, 20_000);
+    }, 5_000);
   }
 
   return { renderUpdates, versionOf, updateDevice: device => { if (!busy(runs.get(device.id))) void update(device); }, runOf };
