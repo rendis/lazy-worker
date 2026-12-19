@@ -28,6 +28,9 @@ pub struct ModelChoice {
     /// What the model costs in its plan, when the service's list says it (Copilot).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<Cost>,
+    /// What a model of the person's own server (Ollama, LM Studio) can do for each job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own: Option<super::own::OwnFit>,
 }
 
 /// What a model costs in a Copilot plan, as its model list says it. A plan bills by request (`multiplier`) or by tokens
@@ -171,7 +174,7 @@ mod tests {
     }
 
     fn priced(id: &str, input: f64, output: f64) -> ModelChoice {
-        ModelChoice { id: id.into(), name: id.into(), efforts: Vec::new(), cost: Some(Cost { multiplier: None, input: Some(input), output: Some(output) }) }
+        ModelChoice { id: id.into(), name: id.into(), efforts: Vec::new(), cost: Some(Cost { multiplier: None, input: Some(input), output: Some(output) }), own: None }
     }
 
     #[test]
@@ -184,7 +187,7 @@ mod tests {
         assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
         // A cheaper model that only reasons is no pick for a light job, and a model with no price is not compared.
         list.push(priced("deepseek-r1", 5.0, 20.0));
-        list.push(ModelChoice { id: "free".into(), name: "free".into(), efforts: Vec::new(), cost: None });
+        list.push(ModelChoice { id: "free".into(), name: "free".into(), efforts: Vec::new(), cost: None, own: None });
         assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
         assert_eq!(practical(&[]), None);
         // Without a list, Copilot formats with the cheap model and writes summaries with the main one.

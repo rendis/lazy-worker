@@ -10,6 +10,12 @@ import { actionButton, chip as chipOf, copyButton, iconButton, notice, segments,
 import { mountWindow } from "../ui/windows";
 import { durations, reducedMotion, setHidden } from "../ui/motion";
 import { runSpend, runTokens } from "./run-estimate";
+
+/** The least context each job takes from a model of the person's own server (`engine/own.rs`). */
+const OWN_SUMMARY_CONTEXT = 16_384;
+const OWN_FORMAT_CONTEXT = 4_096;
+/** The person's own servers: their models are read with what each can do, in the models window, never a list of ours. */
+const OWN_SERVERS = ["ollama", "lmstudio"];
 import { costText, costWeight, effortFor, effortMark, effortWord, planName as planWords, tokenPrices, usageText } from "./meeting-plans";
 
 /**
@@ -271,8 +277,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
    * Opens the model and effort of the two jobs, on the one that `role` names. With a plan, as after its sign-in, both
    * jobs move to that plan; a job that was on it keeps its model.
    */
-  function openModels(role: MeetingRole, plan?: MeetingPlan): void {
+  function openModels(role: MeetingRole, plan?: MeetingPlan, server?: string): void {
     const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false };
+    // A server of the person's own: the job moves to it, and the window lists its models with what each can do.
+    if (server) {
+      const engine = current.chosen[role].engine;
+      if (engine.kind !== "provider" || engine.server !== server) current.chosen[role] = { engine: { kind: "provider", server, model: "" }, effort: null };
+    }
     if (plan) {
       for (const job of roles) {
         const engine = current.chosen[job].engine;
@@ -312,7 +323,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const wanted = modelOf(engine) || (engine.kind === "provider" ? rememberedModels()[engine.server] : undefined);
       // A model that the person typed for a server stays, even when the list does not hold it.
       if (engine.kind === "provider" && engine.model) continue;
-      const model = list.find(entry => entry.id === wanted) ?? list.find(entry => entry.id === suggestedModel(job, engine, list)) ?? list[0];
+      // A model of the person's own server that cannot do the job is never taken for it.
+      const usable = list.filter(entry => !entry.own?.[job]);
+      const model = list.find(entry => entry.id === wanted && !entry.own?.[job]) ?? list.find(entry => entry.id === suggestedModel(job, engine, list)) ?? usable[0];
+      if (!model) continue;
       current.chosen[job] = { engine: { ...engine, model: model.id }, effort: effortFor(model, chosen.effort, suggestedEffort(job, engine)) };
     }
   }
@@ -409,16 +423,20 @@ export function mountEnginePicker(host: EnginePickerHost) {
     if (priced && current.dearFirst) {
       ordered.sort((a, b) => (costWeight(b) ?? -1) - (costWeight(a) ?? -1));
     }
+    // The models of the person's own server that cannot do this job go last, each with why.
+    ordered.sort((a, b) => Number(Boolean(a.own?.[role])) - Number(Boolean(b.own?.[role])));
     const rows = ordered.map(model => {
       const prices = byTokens ? tokenPrices(model, host.language()) : undefined;
-      const cost = byTokens ? "" : costText(model, t, host.language());
-      const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "data-models-focus": `model:${model.id}`, "data-prices": byTokens ? "" : undefined },
+      const blocked = model.own?.[role] ?? undefined;
+      const cost = blocked ? ownBlocked(blocked, role) : model.own ? fill(t("meetingsOwnContext"), { count: contextWords(model.own.context) }) : byTokens ? "" : costText(model, t, host.language());
+      const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "aria-disabled": blocked ? "true" : undefined, "data-blocked": blocked ? "" : undefined, "data-models-focus": `model:${model.id}`, "data-prices": byTokens ? "" : undefined },
         h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
         h("span", { class: "meetings-model-name" }, model.name),
         model.id === suggested ? suggestedMark(model, suggestedEffort(role, engine)) : undefined,
         cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined,
         prices ? h("span", { class: "meetings-model-price", "aria-label": costText(model, t, host.language()) }, h("span", {}, prices.input), h("span", {}, prices.output)) : undefined);
       row.addEventListener("click", () => {
+        if (blocked) return;
         current.chosen[role] = { engine: { ...engine, model: model.id } as MeetingEngine, effort: effortFor(model, chosen.effort, suggestedEffort(role, engine)) };
         redraw(`model:${model.id}`);
       });
@@ -494,6 +512,17 @@ export function mountEnginePicker(host: EnginePickerHost) {
     if (!run) wholeRows(box);
     applyModels();
     host.refreshIcons();
+  }
+
+  /** Why a model of the person's own server cannot do a job, in their words. */
+  function ownBlocked(code: string, job: MeetingRole): string {
+    if (code === "meetingsOwnShortContext") return fill(t("meetingsOwnNeeds"), { count: contextWords(job === "summary" ? OWN_SUMMARY_CONTEXT : OWN_FORMAT_CONTEXT) });
+    return t(code === "meetingsOwnNotText" ? "meetingsOwnNotTextShort" : code as Message);
+  }
+
+  /** A context in thousands of tokens: "262 K". */
+  function contextWords(tokens: number): string {
+    return `${Math.round(tokens / 1024).toLocaleString(host.language())} K`;
   }
 
   function applyModels(): void {
@@ -602,6 +631,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   /** A server of Proxy: only its model is asked, and its list loads with the key that is already in the Keychain. */
   function openExisting(server: ProviderServerState): void {
+    if (OWN_SERVERS.includes(server.template)) return openModels(role ?? "summary", undefined, server.id);
     const template = templateOf(server.template) ?? { id: server.template, name: server.name, icon: server.icon, anthropicUrl: server.anthropicUrl, responsesUrl: server.responsesUrl, models: { opus: "", sonnet: "", haiku: "", codex: "" }, modelList: [], needsKey: true, workspace: false, keyHeader: server.keyHeader, extraEnv: [], family: null, plan: null };
     form = blank(template, server);
     const current = role ? host.engine(role) : undefined;
@@ -667,7 +697,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   async function save(): Promise<void> {
     const current = form;
-    if (!current || current.busy || !current.checked?.ok || !current.model) return;
+    const own = OWN_SERVERS.includes(current?.template.id ?? "");
+    if (!current || current.busy || !current.checked?.ok || (!current.model && !own)) return;
     current.busy = true;
     current.error = null;
     applyForm();
@@ -680,9 +711,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
         const typed = current.key.trim();
         if (typed) await desktop.setProviderKey(id, typed);
       }
+      current.key = "";
+      if (own) {
+        // Its model is chosen next, from its own list, with what each one can do.
+        await host.reloadServers();
+        return openModels(role ?? "summary", undefined, id);
+      }
       remember(id, current.model);
       if (role) host.choose(role, { kind: "provider", server: id, model: current.model });
-      current.key = "";
       await host.reloadServers();
       dialog.close();
     } catch (error) {
@@ -751,13 +787,15 @@ export function mountEnginePicker(host: EnginePickerHost) {
         rows.push(h("p", { class: "setting-note meetings-form-note" }, t("meetingsFormKeyNoneNeeded")));
       }
     }
+    const own = OWN_SERVERS.includes(template.id);
     const modelNote = h("span", { class: "setting-note meetings-model-note" });
     const picker = new ModelPicker(t, value => {
       current.model = value;
       current.error = null;
       applyForm();
     });
-    rows.push(row("box", t("meetingsFormModel"), picker.root, modelNote));
+    // The model of an own server is chosen after, from its list with what each can do.
+    if (!own) rows.push(row("box", t("meetingsFormModel"), picker.root, modelNote));
     const status = h("p", { class: "setting-note meetings-form-error", role: "status" });
     const saveButton = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsFormSave")), class: "meetings-form-save", onClick: () => void save() });
     rows.push(status, h("div", { class: "meetings-form-actions" }, saveButton));
@@ -788,7 +826,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         const message = current.error ? t(current.error) : "";
         setText(status, message);
         setHidden(status, !message);
-        saveButton.disabled = !open || !current.model || current.busy;
+        saveButton.disabled = !open || (!current.model && !own) || current.busy;
       },
     };
     applyForm();

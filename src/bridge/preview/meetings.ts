@@ -331,6 +331,15 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
       { id: "claude-opus-5.5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"], cost: cost(3) },
     ];
   }
+  // The person's own server lists every model it holds, each with what it can do for each job.
+  if ("server" in from && from.server === "p-ollama") {
+    return [
+      { id: "ministral-3:8b", name: "ministral-3:8b", efforts: [], own: { context: 262_144, format: null, summary: null } },
+      { id: "qwen3.5:9b", name: "qwen3.5:9b", efforts: [], own: { context: 262_144, format: null, summary: null } },
+      { id: "smollm2:135m", name: "smollm2:135m", efforts: [], own: { context: 8192, format: null, summary: "meetingsOwnShortContext" } },
+      { id: "nomic-embed-text", name: "nomic-embed-text", efforts: [], own: { context: 2048, format: "meetingsOwnNotText", summary: "meetingsOwnNotText" } },
+    ];
+  }
   return [
     { id: "fast-model", name: "Fast model", efforts: [] },
     { id: "main-model", name: "Main model", efforts: ["low", "medium", "high"] },

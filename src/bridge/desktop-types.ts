@@ -391,7 +391,9 @@ export type MeetingEffort = "low" | "medium" | "high";
 export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | null };
 export type MeetingRole = "format" | "summary";
 /** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
-export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost };
+export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost; own?: MeetingOwnFit };
+/** What a model of the person's own server (Ollama, LM Studio) can do: its longest context in tokens, and why each job may not use it. */
+export type MeetingOwnFit = { context: number; format: string | null; summary: string | null };
 /** What a model costs in a Copilot plan, as its list says it: `multiplier` premium requests for one request (0 is included), or credits for a million tokens read (`input`) and written (`output`). */
 export type MeetingModelCost = { multiplier: number | null; input: number | null; output: number | null };
 /** How much of a plan is left: the measure with the least left. `resetsAt` is in seconds since the Unix epoch. */

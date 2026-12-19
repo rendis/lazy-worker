@@ -978,8 +978,8 @@ mod tests {
     fn a_model_for_one_run_must_be_listed_with_an_effort_it_takes() {
         use settings::{Effort, Engine, Plan};
         let listed = vec![
-            engine::effort::ModelChoice { id: "fast".into(), name: "Fast".into(), efforts: Vec::new(), cost: None },
-            engine::effort::ModelChoice { id: "deep".into(), name: "Deep".into(), efforts: vec![Effort::Low, Effort::Medium], cost: None },
+            engine::effort::ModelChoice { id: "fast".into(), name: "Fast".into(), efforts: Vec::new(), cost: None, own: None },
+            engine::effort::ModelChoice { id: "deep".into(), name: "Deep".into(), efforts: vec![Effort::Low, Effort::Medium], cost: None, own: None },
         ];
         assert_eq!(check_listed(&listed, "deep", Some(Effort::Medium)), Ok(()));
         assert_eq!(check_listed(&listed, "deep", None), Ok(()));

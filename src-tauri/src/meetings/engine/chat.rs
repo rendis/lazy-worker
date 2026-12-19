@@ -2,7 +2,7 @@
 //! proxy from the environment, plain HTTP to this machine only). Three wires:
 //!
 //! - Chat Completions (`POST {base}/chat/completions`): every OpenAI-compatible server (OpenRouter, Kimi, GLM, DeepSeek,
-//!   Gemini's compatible endpoint, Ollama, LM Studio, ...) and GitHub Copilot. The address is the `responses_url` of the
+//!   Gemini's compatible endpoint, ...) and GitHub Copilot. Ollama and LM Studio use their own APIs (`own.rs`). The address is the `responses_url` of the
 //!   server in Proxy, which is the same `/v1` base. OpenAI's own API takes `max_completion_tokens`.
 //! - Messages (`POST {base}/v1/messages`): a server that has only an Anthropic side, such as Anthropic's own API.
 //! - Responses over a stream (`POST /responses` of the ChatGPT backend that Codex uses): ChatGPT with a plan. It needs
@@ -373,6 +373,12 @@ impl Chat {
     }
 }
 
+impl super::Service for Chat {
+    fn list_models(&self) -> Result<Vec<ModelChoice>, Code> {
+        Chat::list_models(self)
+    }
+}
+
 impl Writer for Chat {
     fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
         let client = upstream_client(self.route.as_ref().map(EngineRoute::proxy), TIMEOUT_CALL).map_err(|_| FAILED)?;
@@ -405,7 +411,7 @@ fn check_status(response: Response) -> Result<Response, Code> {
 }
 
 /// Whether an error body says that the prompt does not fit the window. Only looked at, never kept or logged.
-fn names_context_limit(body: &[u8]) -> bool {
+pub(super) fn names_context_limit(body: &[u8]) -> bool {
     let Ok(value) = serde_json::from_slice::<Value>(body) else { return false };
     let error = value.get("error").unwrap_or(&value);
     if error.get("code").and_then(Value::as_str) == Some("context_length_exceeded") {
@@ -416,7 +422,7 @@ fn names_context_limit(body: &[u8]) -> bool {
 }
 
 /// Why an answer that came with status 200 stopped, when it stopped for a reason that is no answer.
-fn stopped(body: &[u8], messages: bool) -> Option<Code> {
+pub(super) fn stopped(body: &[u8], messages: bool) -> Option<Code> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let reason = if messages { value.get("stop_reason") } else { value.pointer("/choices/0/finish_reason") }?.as_str()?;
     match reason {
@@ -468,7 +474,7 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
                 (None, false) => effort::choices(template, id),
             };
             let cost = if copilot { entry.get("billing").and_then(copilot_cost) } else { None };
-            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost })
+            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost, own: None })
         })
         .collect();
     if copilot {

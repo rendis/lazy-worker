@@ -15,6 +15,7 @@
 
 pub mod chat;
 pub mod effort;
+pub mod own;
 pub mod plans;
 pub mod spend;
 pub mod usage;
@@ -138,6 +139,11 @@ pub trait Writer: Send + Sync {
     }
     /// How many characters of transcript one call takes.
     fn budget(&self) -> usize;
+}
+
+/// An engine that also lists its models: a plan, a provider server, or the person's own server (`own`).
+pub trait Service: Writer {
+    fn list_models(&self) -> Result<Vec<effort::ModelChoice>, Code>;
 }
 
 /// A way out through another device. It ends the listener of the route when it drops.
@@ -271,7 +277,7 @@ impl Engines {
 
     /// The service of an engine, ready to call. A plan that names no model gets the suggested one of the job. With no engine
     /// chosen there is nothing to call (`UNSET`).
-    fn remote(&self, source: &Source, settings: &Settings, engine: &Choice, role: Role, effort: Option<Effort>) -> Result<chat::Chat, Code> {
+    fn remote(&self, source: &Source, settings: &Settings, engine: &Choice, role: Role, effort: Option<Effort>) -> Result<Box<dyn Service>, Code> {
         let proxy = || match &settings.output {
             Output::Direct => Ok(None),
             Output::Device { device } => (source.route)(device).map(Some),
@@ -286,7 +292,7 @@ impl Engines {
                     Plan::Copilot => chat::Place::Copilot,
                 };
                 let model = self.plan_model(*plan, model.as_deref(), role);
-                Ok(chat::Chat::plan(self.plans.clone(), *plan, place, &model, proxy()?, effort))
+                Ok(Box::new(chat::Chat::plan(self.plans.clone(), *plan, place, &model, proxy()?, effort)))
             }
             Choice::Provider { server, model } => {
                 let servers = (source.servers)();
@@ -296,7 +302,11 @@ impl Engines {
                 if needs_key && key.is_none() {
                     return Err(KEY_REJECTED);
                 }
-                chat::Chat::provider(found, model, key, proxy()?, effort)
+                // The person's own server is on this machine and speaks its own API; effort is not one of its settings.
+                if let Some(kind) = own::Kind::of(&found.template) {
+                    return Ok(Box::new(own::Own::new(kind, found, model, key, role)?));
+                }
+                Ok(Box::new(chat::Chat::provider(found, model, key, proxy()?, effort)?))
             }
         }
     }
@@ -358,7 +368,7 @@ impl Engines {
         if profile.engine == Choice::Test {
             return self.test.lock().unwrap().clone().map(|writer| Box::new(Shared(writer)) as Box<dyn Writer>).ok_or(UNSET);
         }
-        Ok(Box::new(self.remote(source, settings, &profile.engine, role, profile.effort)?))
+        Ok(self.remote(source, settings, &profile.engine, role, profile.effort)?)
     }
 
     /// Runs `work` with the engine of the profile of `role` (`run_metered` without the count).
@@ -491,6 +501,18 @@ impl Engines {
             *self.copilot_models.lock().unwrap() = Some(models.clone());
         }
         Ok(models)
+    }
+}
+
+/// The engine of the real tests (`real_tests::real_engine`), whichever wire it speaks.
+#[cfg(test)]
+impl Writer for Box<dyn Writer> {
+    fn counted(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
+        (**self).counted(prompt)
+    }
+
+    fn budget(&self) -> usize {
+        (**self).budget()
     }
 }
 
