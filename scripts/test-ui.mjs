@@ -595,7 +595,7 @@ async function run() {
         await strip.waitFor({ state: "visible", timeout: 5000 });
         await p.waitForFunction(() => document.querySelector(".meetings-prep")?.textContent?.includes("when this finishes"), null, { timeout: 5000 }).catch(() => {});
         assert((await strip.textContent())?.includes("You can record when this finishes"), "the strip says when recording will be possible");
-        await p.locator(".meetings-prep-summaries button").click();
+        await p.locator(".meetings-prep-summaries .access-action").click();
         await p.locator("#meetings-pick-window, .meetings-pick-window").first().waitFor({ state: "visible", timeout: 5000 });
         await checkNoHorizontalOverflow(p, "meetings strip");
       });

@@ -857,7 +857,8 @@ export type DevicesOverview = {
 // The sample workspace is already set up unless the preview is testing a fresh profile.
 const preparedPreview = !new URLSearchParams(location.search).has("first-use");
 /** `?meetings=copilot`: the sample writes its summaries with a Copilot plan (Claude Sonnet 5.5, medium effort). */
-const previewCopilot = new URLSearchParams(location.search).get("meetings") === "copilot";
+// `?meetings=copilot` has the Copilot plan as the engine, and `?meetings=models-ready` too, since nothing may be missing there.
+const previewCopilot = ["copilot", "models-ready"].includes(new URLSearchParams(location.search).get("meetings") ?? "");
 
 export const defaults: Preferences = {
   language: "system",

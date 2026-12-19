@@ -31,7 +31,8 @@ let previewRecording: Sample | undefined;
 const elapsed = (recording: Sample) => (recording.pausedAt ?? Date.now()) - recording.startedAt;
 let nextMeeting = 32768;
 /** The plans of a sample device: a plan signs in four seconds after its code shows. */
-const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: previewQuery.get("meetings") === "copilot" };
+// `?meetings=models-ready` is signed in to Copilot too: it writes the summaries there (`desktop-types.ts`).
+const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: ["copilot", "models-ready"].includes(previewQuery.get("meetings") ?? "") };
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 /**
  * The sample models: `?meetings=models-ready` has them all, and `?meetings=models-missing` has none of the transcription,
