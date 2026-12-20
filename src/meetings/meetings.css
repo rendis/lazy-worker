@@ -475,7 +475,9 @@
    of the settings. A row is its icon, its name over who does it, then four places that never move: its state or its
    progress, the controls of a download, its choice, and More. Each place only fades, so no state shifts another. */
 .meetings-jobs-window { width: min(920px, 100%); height: min(496px, 100%); }
-.meetings-jobs-body { min-height: 0; overflow: hidden auto; padding-inline: 10px; margin-inline: -10px; }
+/* The scroll bar always keeps its space, in the window's own padding, so opening Advanced mode never moves the rows sideways
+   (WebKit does not reserve it for the app's own scroll bar with `scrollbar-gutter`, so the bar is always there, as in `main`). */
+.meetings-jobs-body { min-height: 0; overflow: hidden scroll; padding-inline: 10px calc(14px - var(--scrollbar)); margin-inline: -10px -14px; }
 .meetings-jobs { display: grid; container-type: inline-size; }
 .meetings-jobs-head { display: flex; align-items: flex-end; gap: var(--space-l); padding-bottom: var(--space-m); }
 .meetings-jobs-names { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }

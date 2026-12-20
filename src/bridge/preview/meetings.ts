@@ -48,7 +48,7 @@ const previewModels: Record<MeetingModelKind, PreviewModel> = {
   cohereNano: { name: "Cohere Transcribe 2.0 Nano", bytes: 915_603_715, seconds: previewModelsMissing ? 24 : 3, ready: previewModelsReady, moved: 0, running: undefined },
   transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: previewStart },
   voices: { name: "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD", bytes: 55_732_265, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: previewStart },
-  embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: previewModelsMissing ? 20 : 2, ready: previewModelsReady, moved: 0, running: previewStart },
+  embedding: { name: "EmbeddingGemma 300M (Gemma 3)", bytes: 333_590_944, seconds: previewModelsMissing ? 20 : 2, ready: previewModelsReady, moved: 0, running: previewStart },
   screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
 };
 function previewModel(kind: MeetingModelKind): MeetingsModelState {

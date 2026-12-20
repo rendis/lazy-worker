@@ -223,7 +223,7 @@ pub fn name(kind: ModelKind) -> &'static str {
         ModelKind::Transcription => "Whisper large-v3 turbo",
         ModelKind::CohereNano => "Cohere Transcribe 2.0 Nano",
         ModelKind::Voices => "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD",
-        ModelKind::Embedding => "EmbeddingGemma 300M",
+        ModelKind::Embedding => "EmbeddingGemma 300M (Gemma 3)",
         ModelKind::Screens => "Qwen3-VL 4B · YuNet",
     }
 }
