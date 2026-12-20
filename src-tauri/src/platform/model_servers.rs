@@ -18,6 +18,7 @@ pub trait StartedServer: Send {
 }
 
 pub trait ModelServers: Send + Sync {
-    /// Starts the server's own program, which listens on its own address. `SERVER_NOT_INSTALLED` when this device has none.
-    fn start(&self, server: ModelServer) -> Result<Box<dyn StartedServer>, Code>;
+    /// Starts the server's own program on this device, listening on `port` of 127.0.0.1 (the address the person set for it).
+    /// `SERVER_NOT_INSTALLED` when this device has none.
+    fn start(&self, server: ModelServer, port: u16) -> Result<Box<dyn StartedServer>, Code>;
 }

@@ -58,7 +58,11 @@ type Status = "idle" | "missing" | "downloading" | "paused" | "ready";
  * job, so a new provider or model is one more line of it and never a new screen.
  */
 export function mountJobs(host: Host) {
-  const picker = mountPicker(host);
+  // The page of the models takes the whole view: the table and its list close before it opens.
+  const picker = mountPicker({ ...host, chooseModels: (from, plan) => {
+    dialog.close();
+    host.chooseModels(from, plan);
+  } });
   const inWindow = table(host, picker.open);
   const inSettings = table(host, picker.open);
   const shell = document.getElementById("meetings-jobs-window")!;
@@ -483,7 +487,12 @@ function mountPicker(host: Host) {
         tags: plan === "chatgpt" ? [{ text: t("setupTagRecommended"), tone: "good" }] : [], chosen: on && mine.signedIn,
         // A plan that is signed in opens its models, also the one in use: that is where its model and effort change.
         // A sign-in leads there by itself once it ends.
-        pick: from => (mine.signedIn ? host.chooseModels(from, plan) : host.signIn(from, plan)),
+        // The page takes the whole view: the list closes first, so nothing stays over it.
+        pick: from => {
+          if (!mine.signedIn) return host.signIn(from, plan);
+          dialog.close();
+          host.chooseModels(from, plan);
+        },
       });
     }
     // A server of AI apps, in its group: one on this device (Ollama, LM Studio) runs the model that the person loads there.

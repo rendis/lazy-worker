@@ -1067,6 +1067,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
       if (role) host.choose(role, { kind: "provider", server: id, model: current.model });
       await host.reloadServers();
       dialog.close();
+      // The open page shows what was just saved, so "Use these models" does not put the earlier choice back.
+      if (role && page) {
+        const engine: MeetingEngine = { kind: "provider", server: id, model: current.model };
+        page.models.chosen[role] = { engine, effort: null };
+        load(page.models, engine);
+        showPage();
+      }
     } catch (error) {
       current.error = errorKey(error, "saveFailed");
       current.busy = false;

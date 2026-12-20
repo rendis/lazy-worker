@@ -17,7 +17,7 @@ impl platform::StartedServer for Started {
 }
 
 impl platform::ModelServers for ModelServers {
-    fn start(&self, server: ModelServer) -> Result<Box<dyn platform::StartedServer>, Code> {
+    fn start(&self, server: ModelServer, _port: u16) -> Result<Box<dyn platform::StartedServer>, Code> {
         if let Some(code) = self.refuse {
             return Err(code);
         }

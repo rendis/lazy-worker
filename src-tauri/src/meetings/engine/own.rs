@@ -171,7 +171,8 @@ impl Server {
     }
 }
 
-/// What the app keeps of each own server it used, by address: the server it started, the models it used there, and when.
+/// What the app keeps of each own server it used, by address: the server it started, the models it loaded there (never one
+/// that was loaded before), and when it was last used.
 struct Kept {
     server: Server,
     started: Option<Box<dyn StartedServer>>,
@@ -197,11 +198,10 @@ fn kept() -> &'static Mutex<HashMap<String, Kept>> {
 struct InUse(String);
 
 impl InUse {
-    fn new(server: &Server, model: &str) -> Self {
+    fn new(server: &Server) -> Self {
         let mut all = kept().lock().unwrap();
         let entry = all.entry(server.origin.clone()).or_insert_with(|| Kept { server: server.clone(), started: None, models: HashSet::new(), used: Instant::now(), busy: 0 });
         entry.busy += 1;
-        entry.models.insert(model.to_owned());
         Self(server.origin.clone())
     }
 }
@@ -276,6 +276,9 @@ pub struct Own {
     context: Mutex<Option<u32>>,
     /// Ollama: the model thinks, so a call turns its thinking off.
     thinks: Mutex<bool>,
+    /// Ollama: the app loaded the model, so it says how long the model stays and unloads it when idle. A model that was loaded
+    /// before keeps the person's own setting.
+    ours: Mutex<bool>,
 }
 
 impl Own {
@@ -286,7 +289,7 @@ impl Own {
             (None, None) => return Err(NO_SERVER),
         };
         let server = Server { kind, origin, key: key.map(|key| (key, server.key_header)) };
-        Ok(Self { server, model: model.to_owned(), role, starter, context: Mutex::new(None), thinks: Mutex::new(false) })
+        Ok(Self { server, model: model.to_owned(), role, starter, context: Mutex::new(None), thinks: Mutex::new(false), ours: Mutex::new(false) })
     }
 
     fn client(timeout: Duration) -> Result<Client, Code> {
@@ -327,6 +330,16 @@ impl Own {
         let mut context = fit.context.min(WANTED_CONTEXT);
         if self.server.kind == Kind::Ollama {
             *self.thinks.lock().unwrap() = entry.as_ref().is_some_and(|shown| capabilities(shown).iter().any(|name| name == "thinking"));
+            // A model that is loaded already is someone else's: it is used as it is, and never unloaded by the app.
+            let loaded = self.server.get(client, "/api/ps").map(|running| ollama_running(&running).iter().any(|name| *name == self.model)).unwrap_or(false);
+            let mut all = kept().lock().unwrap();
+            let ours = all.get(&self.server.origin).is_some_and(|kept| kept.models.contains(&self.model));
+            if !loaded || ours {
+                *self.ours.lock().unwrap() = true;
+                if let Some(kept) = all.get_mut(&self.server.origin) {
+                    kept.models.insert(self.model.clone());
+                }
+            }
         }
         if self.server.kind == Kind::LmStudio {
             let loaded = entry.as_ref().map(lmstudio_loaded).unwrap_or_default();
@@ -352,11 +365,22 @@ impl Own {
     /// Starts the server, once for every call that finds it off, and waits until it answers.
     fn start(&self, client: &Client) -> Result<(), Code> {
         let starter = self.starter.as_ref().ok_or(UNREACHABLE)?;
-        {
+        // Only a server on this device can be started, on the port the person set for it.
+        let url = self.server.url("/")?;
+        let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]" | "::1"));
+        let port = url.port_or_known_default().filter(|_| local).ok_or(UNREACHABLE)?;
+        let running = kept().lock().unwrap().get(&self.server.origin).is_some_and(|entry| entry.started.is_some());
+        if !running {
+            // Started with no lock held: the program may take a moment, and other calls and the sweep go on meanwhile.
+            let mut started = starter.start(self.server.kind.into(), port)?;
             let mut all = kept().lock().unwrap();
             let entry = all.entry(self.server.origin.clone()).or_insert_with(|| Kept { server: self.server.clone(), started: None, models: HashSet::new(), used: Instant::now(), busy: 0 });
             if entry.started.is_none() {
-                entry.started = Some(starter.start(self.server.kind.into())?);
+                entry.started = Some(started);
+            } else {
+                // Another call started it first: one is enough.
+                drop(all);
+                started.stop();
             }
         }
         let probe = match self.server.kind {
@@ -375,7 +399,7 @@ impl Own {
 
     fn call(&self, prompt: &Prompt) -> Result<(String, Tokens), Code> {
         let client = Self::client(TIMEOUT_CALL)?;
-        let _in_use = InUse::new(&self.server, &self.model);
+        let _in_use = InUse::new(&self.server);
         let context = self.ready(&client)?;
         let user = prompt.user_text();
         let messages = json!([{"role": "system", "content": prompt.system}, {"role": "user", "content": user}]);
@@ -383,13 +407,16 @@ impl Own {
             Kind::Ollama => {
                 let thinks = *self.thinks.lock().unwrap();
                 let mut body = json!({
-                    "model": self.model, "messages": messages, "stream": false, "keep_alive": KEEP_ALIVE,
+                    "model": self.model, "messages": messages, "stream": false,
                     // No penalty: a model's own file may set one (Qwen 3.5 ships presence_penalty 1.5), and a penalty on
                     // repeated tokens pushes a JSON answer off its keys.
                     "options": {"num_ctx": context, "num_predict": prompt.max_tokens, "temperature": 0, "repeat_penalty": 1.0, "presence_penalty": 0.0, "frequency_penalty": 0.0},
                 });
                 if thinks {
                     body["think"] = json!(false);
+                }
+                if *self.ours.lock().unwrap() {
+                    body["keep_alive"] = json!(KEEP_ALIVE);
                 }
                 if let Some(schema) = &prompt.schema {
                     body["format"] = bounded(schema.clone());
@@ -401,8 +428,9 @@ impl Own {
                     output: answer["eval_count"].as_u64().unwrap_or(0),
                     cached: answer["prompt_eval_cached_count"].as_u64().unwrap_or(0),
                 };
-                // Ollama cuts a prompt longer than its context and says nothing: a prompt that filled it was cut.
-                if tokens.input + u64::from(prompt.max_tokens) > u64::from(context) {
+                // Ollama cuts a prompt longer than its context, or shifts it out while it writes, and says nothing: a call whose
+                // prompt and answer filled the context lost part of it. One that fit is kept, however large its bound was.
+                if tokens.input + tokens.output >= u64::from(context) {
                     return Err(TOO_LONG);
                 }
                 if answer["done_reason"].as_str() == Some("length") {
@@ -530,6 +558,11 @@ fn bounded(mut schema: Value) -> Value {
     schema
 }
 
+/// The names of the models that Ollama has loaded now (`/api/ps`).
+fn ollama_running(running: &Value) -> Vec<&str> {
+    running["models"].as_array().into_iter().flatten().filter_map(|entry| entry["name"].as_str().or_else(|| entry["model"].as_str())).collect()
+}
+
 fn capabilities(shown: &Value) -> Vec<String> {
     shown["capabilities"].as_array().into_iter().flatten().filter_map(|name| name.as_str().map(str::to_owned)).collect()
 }
@@ -613,4 +646,84 @@ mod tests {
         *own.context.lock().unwrap() = Some(SUMMARY_CONTEXT);
         assert_eq!(own.budget(), (SUMMARY_CONTEXT - RESERVED_TOKENS) as usize * CHARS_PER_TOKEN);
     }
+
+    /// An Ollama on a port of this machine that answers what the app asks, and keeps each request it got (path and body).
+    /// The requests a fake server got: each path and its body.
+    type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+
+    fn fake_ollama(loaded: &'static [&'static str], prompt_tokens: u64) -> (String, Seen) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let seen: Seen = Arc::default();
+        let log = seen.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let path = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+                log.lock().unwrap().push((path.clone(), serde_json::from_slice(&body).unwrap_or(Value::Null)));
+                let answer = match path.as_str() {
+                    "/api/show" => json!({"capabilities": ["completion"], "model_info": {"llama.context_length": 131_072}}),
+                    "/api/ps" => json!({"models": loaded.iter().map(|name| json!({"name": name})).collect::<Vec<_>>()}),
+                    "/api/chat" => json!({"message": {"content": "ok"}, "done_reason": "stop", "prompt_eval_count": prompt_tokens, "eval_count": 2000}),
+                    _ => json!({}),
+                };
+                let text = answer.to_string();
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+            }
+        });
+        (origin, seen)
+    }
+
+    fn own_on(origin: &str, model: &str) -> Own {
+        let server = ProviderServer { anthropic_url: Some(origin.to_owned()), ..crate::providers::sample_server() };
+        Own::new(Kind::Ollama, &server, model, None, Role::Summary, None).unwrap()
+    }
+
+    #[test]
+    fn a_model_that_was_loaded_before_keeps_its_own_setting_and_is_never_unloaded_but_one_the_app_loaded_is() {
+        let prompt = Prompt::new("Answer ok", 8000).trusted("hello");
+        let (theirs, seen) = fake_ollama(&["qwen3.5:9b"], 6000);
+        own_on(&theirs, "qwen3.5:9b").counted(&prompt).unwrap();
+        sweep(true);
+        let calls = seen.lock().unwrap().clone();
+        let chat = calls.iter().find(|(path, _)| path == "/api/chat").unwrap();
+        assert!(chat.1.get("keep_alive").is_none(), "the person's own keep-alive stands");
+        assert!(!calls.iter().any(|(path, _)| path == "/api/generate"), "nothing of theirs is unloaded");
+
+        let (mine, seen) = fake_ollama(&[], 6000);
+        own_on(&mine, "ministral-3:8b").counted(&prompt).unwrap();
+        sweep(true);
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls.iter().find(|(path, _)| path == "/api/chat").unwrap().1["keep_alive"], json!(KEEP_ALIVE));
+        assert!(calls.iter().any(|(path, body)| path == "/api/generate" && body["model"] == "ministral-3:8b" && body["keep_alive"] == 0), "what the app loaded, it unloads");
+    }
+
+    #[test]
+    fn an_answer_that_fit_the_context_is_kept_however_large_its_bound_and_one_that_filled_it_is_too_long() {
+        // 24,000 tokens in and a bound of 8,000 pass the context of 32,768 only on paper: 2,000 were written, nothing was cut.
+        let prompt = Prompt::new("Answer ok", 8000).trusted("hello");
+        let (fit, _) = fake_ollama(&[], 24_000);
+        assert_eq!(own_on(&fit, "m").counted(&prompt).map(|(text, _)| text), Ok("ok".to_owned()));
+        let (full, _) = fake_ollama(&[], u64::from(WANTED_CONTEXT) - 1000);
+        assert_eq!(own_on(&full, "m").counted(&prompt).unwrap_err(), TOO_LONG);
+        sweep(true);
+    }
+
 }

@@ -38,16 +38,20 @@ fn quiet(program: &PathBuf, args: &[&str]) -> std::process::Command {
 }
 
 impl ModelServers for Servers {
-    fn start(&self, server: ModelServer) -> Result<Box<dyn StartedServer>, Code> {
+    fn start(&self, server: ModelServer, port: u16) -> Result<Box<dyn StartedServer>, Code> {
         match server {
             ModelServer::Ollama => {
                 let program = ollama().ok_or(SERVER_NOT_INSTALLED)?;
-                let child = quiet(&program, &["serve"]).spawn().map_err(|_| SERVER_NOT_INSTALLED)?;
+                // `ollama serve` listens where OLLAMA_HOST says (https://docs.ollama.com/faq), so on the person's port.
+                let mut command = quiet(&program, &["serve"]);
+                command.env("OLLAMA_HOST", format!("127.0.0.1:{port}"));
+                let child = command.spawn().map_err(|_| SERVER_NOT_INSTALLED)?;
                 Ok(Box::new(OllamaServer(Some(child))))
             }
             ModelServer::LmStudio => {
                 let program = lms().ok_or(SERVER_NOT_INSTALLED)?;
-                let started = quiet(&program, &["server", "start"]).status().map_err(|_| SERVER_NOT_INSTALLED)?;
+                let port = port.to_string();
+                let started = quiet(&program, &["server", "start", "--port", &port]).status().map_err(|_| SERVER_NOT_INSTALLED)?;
                 if !started.success() {
                     return Err(SERVER_NOT_INSTALLED);
                 }

@@ -97,8 +97,9 @@ pub enum Plan {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Engine {
     /// Not chosen yet: meetings are recorded and transcribed, and their summaries wait until the person picks an engine.
-    /// Nothing leaves the device.
+    /// Nothing leaves the device. A file of a version with Gemma on this device says `local`: it waits for a choice too.
     #[default]
+    #[serde(alias = "local")]
     Unset,
     /// A function of the prompt in place of a service (`Engines::set_test`).
     #[cfg(test)]
@@ -284,6 +285,10 @@ pub struct Settings {
     /// What to do when a plan has little left. On disk it sits at the root of the preferences (`preferences::save`), so a
     /// version that does not know it still reads the rest.
     pub plan_limit: PlanLimit,
+    /// What a file of a version with Gemma on this device holds (write the summary here when the engine fails). It is read and
+    /// dropped, so the rest of the settings still loads.
+    #[serde(skip_serializing)]
+    pub fallback_local: Option<bool>,
     /// Correct the text while the meeting runs (more calls and credit). Off, the formatting runs once when the meeting ends.
     /// On disk it sits at the root of the preferences (`preferences::save`), so a version that does not know it still reads
     /// the rest.
@@ -334,6 +339,7 @@ impl Default for Settings {
             format: Profile::default(),
             summary: Profile::default(),
             plan_limit: PlanLimit::default(),
+            fallback_local: None,
             live_format: false,
             auto_organize: true,
             own_server_start: true,
@@ -543,6 +549,19 @@ mod tests {
         let valid = |seconds| Settings { live_summary_seconds: seconds, ..Settings::default() }.validate().is_ok();
         assert!(valid(0) && valid(LIVE_SUMMARY_MIN) && valid(LIVE_SUMMARY_MAX));
         assert!(!valid(LIVE_SUMMARY_MIN - 1) && !valid(LIVE_SUMMARY_MAX + 1));
+    }
+
+    #[test]
+    fn a_file_of_the_version_with_gemma_keeps_every_other_setting_and_waits_for_an_engine() {
+        let old: Settings = serde_json::from_value(json!({
+            "ownerName": "Rey", "fallbackLocal": true,
+            "format": {"engine": {"kind": "local"}}, "summary": {"engine": {"kind": "local"}, "effort": null},
+        })).unwrap();
+        assert_eq!(old.owner_name.as_deref(), Some("Rey"));
+        assert_eq!((old.format.engine.clone(), old.summary.engine.clone()), (Engine::Unset, Engine::Unset));
+        let saved = serde_json::to_value(&old).unwrap();
+        assert!(saved.get("fallbackLocal").is_none(), "the old flag is not written again");
+        assert_eq!(saved["summary"]["engine"]["kind"], "unset");
     }
 
     #[test]

@@ -636,7 +636,7 @@ impl LanguageModel for Unsupported {
 }
 
 impl crate::platform::ModelServers for Unsupported {
-    fn start(&self, _: crate::platform::ModelServer) -> Result<Box<dyn crate::platform::StartedServer>, Code> {
+    fn start(&self, _: crate::platform::ModelServer, _: u16) -> Result<Box<dyn crate::platform::StartedServer>, Code> {
         Err(crate::platform::SERVER_NOT_INSTALLED)
     }
 }

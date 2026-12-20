@@ -1501,8 +1501,10 @@ export function mountMeetingDocument(host: Host) {
     if (!meeting) return;
     const id = meeting.id;
     if (!await canLeave() || meeting?.id !== id) return;
-    if (meeting.summaryDoc || meeting.edited) await desktop.updateMeeting(id, { resetSummary: true });
+    // The trial is kept first: the edited summary gives way only once it is, so a refusal loses nothing of the person.
+    const edited = !!meeting.summaryDoc || meeting.edited;
     await desktop.keepMeetingTrial(id);
+    if (edited) await desktop.updateMeeting(id, { resetSummary: true });
     trial = null;
     showTrial();
     // The kept summary shows at once: nothing of the person waits, `canLeave` saved it.

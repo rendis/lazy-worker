@@ -197,10 +197,17 @@ impl Chat {
         let response = check_status(self.authorize(request, used, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
         let mut models = parse_models(&read_body(response)?, &self.template);
         if self.template == "openrouter" {
-            // The models with an endpoint that keeps no prompt.
+            // The models with an endpoint that keeps no prompt. A list that does not come counts none as such, and the models
+            // stay: each call with zero retention on still asks OpenRouter for it (`provider.zdr`).
             let url = upstream_target(&base, "/endpoints/zdr", None).map_err(|_| NO_SERVER)?;
-            let response = check_status(self.authorize(client.get(url), used, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
-            let kept = zdr_models(&read_body(response)?);
+            let kept = self
+                .authorize(client.get(url), used, true)?
+                .send()
+                .ok()
+                .and_then(|response| check_status(response).ok())
+                .and_then(|response| read_body(response).ok())
+                .map(|body| zdr_models(&body))
+                .unwrap_or_default();
             for model in &mut models {
                 if let Some(router) = &mut model.router {
                     router.zdr = kept.contains(&model.id);
@@ -824,6 +831,38 @@ mod tests {
         assert_eq!((sonnet.context, sonnet.about.as_deref()), (Some(1_000_000), Some("Sonnet for everyday work. It reads code well.")), "its context, and its description on one line");
         assert_eq!(about(&json!({"description": format!("{}. {}", "a".repeat(200), "b".repeat(200))})).as_deref(), Some(format!("{}.", "a".repeat(200)).as_str()), "a long one ends on a sentence");
         assert_eq!(zdr_models(br#"{"data":[{"model_id":"z-ai/glm-5.3:free"},{"model_id":"z-ai/glm-5.3:free"},{"name":"x"}]}"#).len(), 1);
+    }
+
+    #[test]
+    fn openrouter_keeps_its_models_when_the_zero_retention_list_fails() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/api/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                }
+                let (status, body) = if first.contains("/endpoints/zdr") {
+                    ("500 Internal Server Error", "{}".to_owned())
+                } else {
+                    ("200 OK", json!({"data": [{"id": "z-ai/glm-5.3:free", "pricing": {"prompt": "0", "completion": "0"}}]}).to_string())
+                };
+                let mut stream = stream;
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let server = ProviderServer { template: "openrouter".into(), responses_url: Some(base), anthropic_url: None, ..crate::providers::sample_server() };
+        let models = Chat::provider(&server, "list", None, None, None).unwrap().list_models().unwrap();
+        assert_eq!(models.len(), 1);
+        assert!(!models[0].router.as_ref().unwrap().zdr);
     }
 
     #[test]

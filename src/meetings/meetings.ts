@@ -890,10 +890,19 @@ export function mountMeetings(host: Host) {
     ownStart: () => settings.ownServerStart,
     setOwnStart: on => change(current => ({ ...current, ownServerStart: on })),
     openPage: () => {
+      // The page leads back to where it was opened from: the settings, or the library with its meeting.
+      const from = tabs.selected();
+      if (from !== "models") pageFrom = from === "settings" ? "settings" : "library";
+      // Opened from elsewhere in the app (Home's table of jobs), Meetings comes to the front with the page.
+      host.openMeetings?.();
       tabs.select("models");
       return modelsPanel;
     },
     closePage: () => {
+      if (pageFrom === "library") {
+        tabs.select("library");
+        return;
+      }
       settingsTabs.select("summaries");
       openSettings(true);
     },
@@ -908,6 +917,8 @@ export function mountMeetings(host: Host) {
   });
 
   // What Meetings does and with what: the one place where it is set, as a window and as the first block of this page.
+  /** Where the page of the models was opened from, and leads back to. */
+  let pageFrom: "settings" | "library" = "settings";
   /** The table of jobs opened by itself in this launch. */
   let greeted = false;
   /**
