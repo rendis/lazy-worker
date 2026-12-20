@@ -679,7 +679,9 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       const tipped = tipOf({ text: "", class: "app-waiting-tip" }, waiting);
       setHidden(tipped, true);
       const root = h("div", { class: "device-row app-row", "data-use": app.use || undefined, "data-bundle-id": app.bundleId },
-        appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), route.root, controls.failure.root, controls.help), tipped, ...controls.nodes);
+        appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name)), controls.failure.root, controls.help), tipped, ...controls.nodes,
+        // The route takes a line of its own under the row: the controls never leave its words one a line.
+        route.root);
       return {
         root,
         update(current) {

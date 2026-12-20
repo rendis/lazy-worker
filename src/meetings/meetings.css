@@ -84,8 +84,9 @@
 .meetings-plan-chip { min-width: 150px; justify-content: space-between; }
 .meetings-plan-chip .lucide:last-child { margin-inline-start: auto; }
 
-.meetings-form-row { min-height: 56px; }
-.meetings-form-row > :last-child { width: min(320px, 58%); }
+/* The control column has a set width: a control that wraps (the key, its check and its button) never takes the label's room. */
+.meetings-form-row { min-height: 56px; grid-template-columns: 20px minmax(0, 1fr) min(320px, 58%); }
+.meetings-form-row > :last-child { width: 100%; }
 .meetings-form-row .provider-field { width: 100%; }
 .meetings-form-row .model-picker { width: 100%; }
 .meetings-form-note { margin: 4px 2px 6px; }

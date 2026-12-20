@@ -880,6 +880,10 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 /* Its words wrap rather than cut: the column of the name is narrow in the 1040 px window. */
 .app-route { display: flex; align-items: flex-start; gap: 6px; min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.35; }
 .app-route > .lucide { flex: none; width: 13px; height: 13px; margin-top: 1px; }
+/* The route of an app is a line of its own under its row, lined up with the name, so the controls never squeeze its words. */
+.app-row { flex-wrap: wrap; row-gap: 0; }
+.app-row > .app-route { flex: 1 0 100%; align-items: center; margin: -8px 0 4px 38px; }
+.app-route > .tip { flex: none; }
 .app-route > span:first-of-type { min-width: 0; }
 
 /* Update all: a notice under the heading of the devices this one controls, its question in place, then one line per
