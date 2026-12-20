@@ -263,7 +263,11 @@ Until you choose an engine, Meetings still records and transcribes, and a line i
 
 To compare engines on a meeting you already have, press **Regenerate summary**, pick another model and tick **Keep it as a trial**. The new summary shows beside the current one: **Use this one** replaces it, **Discard** keeps the current one.
 
-With a cloud engine, the meeting text goes to that provider. In **Meetings settings → AI → How it connects**, choose **Direct** or **Another device**. Use another device only where you have permission.
+With a cloud engine, the meeting text goes to that provider. **Meetings settings → AI → Way out** says where everything Meetings sends to the internet leaves from: the AI, the ChatGPT and Copilot sign-in and its renewals, and the model downloads. Ollama and LM Studio stay on this device, and the audio never leaves it.
+
+- Select **Connection: This device** to open the list. **This device** uses its own internet. Each paired device shows whether its **Shared internet** is on. When it is off and you control that device, turn it on right there with its power button; otherwise the card tells you to turn it on there, in **AI apps → Share my internet**.
+- Once you choose a device, every job in the AI tab ends with a line **Via {device}**. Your keys stay on this device and travel encrypted: the other device only sees which service you reach.
+- When that device is offline or its Shared internet is off, nothing leaves through this device's internet. Summaries wait and finish by themselves when it is back, and a line in Meetings says why. **Use this device** asks first, then sends everything through this device from then on.
 
 In **Meetings settings → AI → How often**, choose an interval or select **Custom** for any interval from 30 seconds to 4 hours. **Off** updates the summary on request and at the end of the meeting. Each cloud update uses your plan or key.
 

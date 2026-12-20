@@ -302,7 +302,7 @@ fn the_call_leaves_through_the_device_of_the_setting_and_does_not_leave_without_
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
     rig.settings.lock().unwrap().output = Output::Device { device: "0123456789abcdef0123456789abcdef".into() };
     // The way out through the device is asked for, and when it cannot open nothing goes out directly.
-    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(UNREACHABLE));
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(EXIT_OFFLINE));
     assert_eq!(*rig.routes.lock().unwrap(), vec!["0123456789abcdef0123456789abcdef".to_owned()]);
     assert!(direct.requests().is_empty());
 }
@@ -939,4 +939,15 @@ fn a_plan_under_the_limit_is_not_called_when_the_person_chose_to_stop_and_only_t
     assert!(rig.settings.lock().unwrap().validate().is_ok());
     rig.settings.lock().unwrap().plan_limit.percent = 100;
     assert!(rig.settings.lock().unwrap().validate().is_err());
+}
+
+#[test]
+fn with_a_device_that_cannot_be_reached_a_sign_in_waits_and_never_leaves_this_device() {
+    let rig = rig(plans::Endpoints::default(), |_| Ok(String::new()));
+    assert!(matches!(rig.engines.exit(), Ok(None)), "the setting says direct: this device's own network");
+    rig.settings.lock().unwrap().output = Output::Device { device: "studio".into() };
+    assert!(matches!(rig.engines.exit(), Err(EXIT_OFFLINE)));
+    // The sign-in and the renewal of a plan ask for the same way out, and stop where it cannot open.
+    assert_eq!(rig.engines.plans().start(Plan::Copilot).err(), Some(EXIT_OFFLINE));
+    assert_eq!(rig.routes.lock().unwrap().as_slice(), ["studio", "studio"]);
 }

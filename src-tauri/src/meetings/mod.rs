@@ -195,6 +195,8 @@ impl Meetings {
         screens.set_models(Arc::new(move || screen_models.open_screens().map(Some)));
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), engine::plans::Plans::new(secrets), model_servers);
+        // The downloads of models leave the same way as the calls of the engine.
+        models.set_exit(engines.exit_fn());
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
         // The engine of shared screens judges each new frame on a thread of its own; what the call used is kept in the meeting.
         let (looking, used) = (engines.clone(), vault.clone());

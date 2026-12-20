@@ -206,6 +206,8 @@ pub struct Plans {
     nudge: AtomicBool,
     /// One read of the usage at a time, so two callers that find it old ask the service once.
     measuring: Mutex<()>,
+    /// Where the sign-in and the renewals leave: the way the setting of Meetings names (`Engines::exit`).
+    exit: Mutex<super::Exit>,
 }
 
 fn account(plan: Plan) -> &'static str {
@@ -225,7 +227,25 @@ impl Plans {
     }
 
     pub fn with(secrets: Arc<dyn SecretStore>, endpoints: Endpoints) -> Arc<Self> {
-        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()), renewing: Mutex::new(()), nudge: AtomicBool::new(false), measuring: Mutex::new(()) })
+        Arc::new(Self {
+            secrets,
+            endpoints,
+            inner: Mutex::new(Inner::default()),
+            renewing: Mutex::new(()),
+            nudge: AtomicBool::new(false),
+            measuring: Mutex::new(()),
+            exit: Mutex::new(Arc::new(|| Ok(None))),
+        })
+    }
+
+    pub fn set_exit(&self, exit: super::Exit) {
+        *self.exit.lock().unwrap() = exit;
+    }
+
+    /// The way out for one request, held while it runs.
+    fn way_out(&self) -> Result<Option<crate::providers::EngineRoute>, Code> {
+        let exit = self.exit.lock().unwrap().clone();
+        exit()
     }
 
     pub fn chatgpt_api(&self) -> String {
@@ -308,7 +328,8 @@ impl Plans {
             self.forget(plan);
             return Err(SIGNED_OUT);
         };
-        let client = upstream_client(None, CALL).map_err(|_| FAILED)?;
+        let route = self.way_out()?;
+        let client = upstream_client(route.as_ref().map(crate::providers::EngineRoute::proxy), CALL).map_err(|_| FAILED)?;
         let renewed = match plan {
             Plan::Chatgpt => self.renew_chatgpt(&client, &refresh, &stored)?,
             Plan::Copilot => self.renew_copilot(&client, &refresh, &stored)?,
@@ -360,7 +381,8 @@ impl Plans {
     /// new start replaces the one that waits.
     pub fn start(self: &Arc<Self>, plan: Plan) -> Result<FlowView, Code> {
         self.nudge.store(false, Ordering::Relaxed);
-        let client = upstream_client(None, CALL).map_err(|_| FAILED)?;
+        let route = self.way_out()?;
+        let client = upstream_client(route.as_ref().map(crate::providers::EngineRoute::proxy), CALL).map_err(|_| FAILED)?;
         let (code, wait) = match plan {
             Plan::Chatgpt => self.chatgpt_code(&client)?,
             Plan::Copilot => self.copilot_code(&client)?,
@@ -376,6 +398,8 @@ impl Plans {
         thread::Builder::new()
             .name("meetings-plan-sign-in".into())
             .spawn(move || {
+                // The way out stays open while the person signs in.
+                let _route = route;
                 let result = this.wait_for(id, plan, &client, &code, wait);
                 this.finish(id, result);
             })

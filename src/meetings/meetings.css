@@ -848,3 +848,23 @@
   .meetings-models-body { grid-template-columns: minmax(0, 1fr); }
   .meetings-models-detail { position: static; }
 }
+
+/* Connection: where everything that Meetings sends to the internet leaves. */
+.meetings-exit-button[data-warning] { border-color: color-mix(in srgb, var(--dot-pending) 55%, var(--line)); }
+.meetings-exit-button > svg:last-child { width: 14px; height: 14px; opacity: .7; }
+.meetings-exit-body { display: grid; gap: 14px; min-height: 0; overflow: auto; }
+.meetings-exit-body > p { margin: 0; }
+.meetings-exit-list { display: grid; gap: 10px; }
+/* A device that cannot be chosen now dims its words, and its power button and its tip stay clear. */
+.meetings-exit-list .choice-card[aria-disabled="true"] { opacity: 1; }
+.meetings-exit-list .choice-card[aria-disabled="true"] :is(.choice-card-icon, .choice-card-title, .choice-card-note, .choice-card-mark) { opacity: .55; }
+.meetings-exit-list .choice-card { padding: 14px 16px; grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; row-gap: 2px; }
+.meetings-exit-list .choice-card-icon { grid-row: span 2; }
+.meetings-exit-list .choice-card-foot { grid-column: 2; margin-top: 4px; min-height: 0; }
+.meetings-exit-foot { display: flex; align-items: center; gap: 10px; color: var(--secondary); }
+.meetings-exit-hint:empty { display: none; }
+.meetings-exit-privacy { display: flex; gap: 8px; align-items: flex-start; }
+.meetings-exit-privacy > svg { flex: none; width: 15px; height: 15px; margin-top: 2px; }
+.meetings-task-via { display: flex; align-items: center; gap: 5px; margin-top: 2px; color: var(--secondary); }
+.meetings-task-via > svg { width: 13px; height: 13px; }
+.meetings-exit-window { height: auto; max-height: min(600px, 100%); }

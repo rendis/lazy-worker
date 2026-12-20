@@ -264,11 +264,17 @@ pub struct ModelStore {
     dir: PathBuf,
     shared: Mutex<Shared>,
     finished: Mutex<Option<OnFinished>>,
+    /// Where the downloads leave: the way the setting of Meetings names. Unset, they leave this device's own network.
+    exit: Mutex<Option<crate::meetings::engine::Exit>>,
 }
 
 impl ModelStore {
     pub fn new(dir: PathBuf) -> Arc<Self> {
-        Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default() })
+        Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default(), exit: Mutex::default() })
+    }
+
+    pub fn set_exit(&self, exit: crate::meetings::engine::Exit) {
+        *self.exit.lock().unwrap() = Some(exit);
     }
 
     /// Deletes the files of models that the app no longer uses (`RETIRED`), so they do not keep the space of the device.
@@ -460,7 +466,10 @@ impl ModelStore {
             fs::create_dir_all(folder).map_err(|_| DOWNLOAD_FAILED)?;
         }
         let part = target.with_extension("part");
-        let client = client()?;
+        // The way out stays open for the whole download.
+        let exit = self.exit.lock().unwrap().clone();
+        let route = exit.map_or(Ok(None), |exit| exit())?;
+        let client = client(route.as_ref().map(crate::providers::EngineRoute::proxy))?;
         match &item.archive {
             None => {
                 // A cut connection leaves the part, and the next try asks for the rest. A try that moves no byte ends it.
@@ -576,9 +585,16 @@ impl ModelStore {
     }
 }
 
-fn client() -> Result<reqwest::blocking::Client, Code> {
+/// `proxy` is the way out through another device (`Engines::exit`), or `None` for this device's own network. The proxy of the
+/// environment is never used.
+fn client(proxy: Option<&str>) -> Result<reqwest::blocking::Client, Code> {
     crate::providers::install_crypto();
-    reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder().no_proxy();
+    let builder = match proxy {
+        Some(address) => builder.proxy(reqwest::Proxy::all(format!("http://{address}")).map_err(|_| DOWNLOAD_FAILED)?),
+        None => builder,
+    };
+    builder
         // Public files from the official hosts. A redirect (to their CDN) may only stay on HTTPS.
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.url().scheme() == "https" && attempt.previous().len() < 5 {
@@ -1031,6 +1047,21 @@ mod tests {
         }));
         store.download(ModelKind::Voices).unwrap();
         assert_eq!(heard.recv_timeout(crate::test_support::WAIT_BOUND), Ok((ModelKind::Voices, Ok(()), 0)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_download_waits_when_its_way_out_cannot_open_and_never_leaves_this_device() {
+        let dir = folder("exit");
+        let store = ModelStore::new(dir.clone());
+        store.set_exit(Arc::new(|| Err(crate::meetings::engine::EXIT_OFFLINE)));
+        let (told, heard) = std::sync::mpsc::channel();
+        store.set_finished(Arc::new(move |kind, ended, _| {
+            let _ = told.send((kind, ended));
+        }));
+        store.download(ModelKind::Screens).unwrap();
+        assert_eq!(heard.recv_timeout(crate::test_support::WAIT_BOUND), Ok((ModelKind::Screens, Err(crate::meetings::engine::EXIT_OFFLINE))));
+        assert!(!store.path(&SCREEN_FACES).with_extension("part").exists(), "nothing was asked of any host");
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -4,7 +4,7 @@ import { summariesChosen } from "../bridge/meeting-summaries";
 import type { Message } from "../i18n/messages";
 import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
-import { actionButton, iconButton, notice, progressBar } from "../ui/ui";
+import { actionButton, confirmCard, iconButton, notice, progressBar } from "../ui/ui";
 import { canRecord, needs, progressOf } from "./meeting-readiness";
 
 /** The person closed the line that says nobody writes the summaries: a dot on Meetings in the sidebar says it from then on. */
@@ -28,6 +28,10 @@ type Host = {
   closed(): void;
   /** Opens the table of everything Meetings does and with what. */
   openJobs(from: HTMLElement): void;
+  /** Why the device that Meetings leaves through does not work now, in words that say what to do, or nothing. */
+  exitProblem(): string | undefined;
+  /** Meetings leaves through this device from now on. */
+  useHere(): void;
   refresh(): Promise<void>;
   fail(error: unknown): void;
 };
@@ -81,7 +85,19 @@ export function mountBanner(host: Host) {
   const second = collapse(notice({ icon: "sparkles", role: "status", text: summariesText, action: h("span", { class: "meetings-prep-end" }, choose, close.root) }));
   second.root.classList.add("meetings-prep-summaries");
 
-  const strip = h("div", { class: "meetings-prep", "data-ui-strip": "" }, first, micRow.root, second.root);
+  // The device that Meetings leaves through is away: the work waits, and one button, asked at the button, leaves here instead.
+  const exitText = h("span");
+  const useHere = actionButton({ icon: "laptop", label: bind(h("span"), "meetingsExitUseHere") });
+  const useHereAsk = confirmCard({
+    question: bind(h("span"), "meetingsExitUseHereAsk"), detail: bind(h("span"), "meetingsExitUseHereDetail"),
+    yes: bind(h("span"), "meetingsExitUseHere"), yesIcon: "laptop", tone: "warning",
+    onYes: () => host.useHere(),
+  });
+  useHere.addEventListener("click", () => useHereAsk.open(useHere));
+  const exitRow = collapse(notice({ icon: "wifi-off", role: "status", tone: "warning", text: exitText, action: useHere }));
+  exitRow.root.classList.add("meetings-prep-exit");
+
+  const strip = h("div", { class: "meetings-prep", "data-ui-strip": "" }, first, micRow.root, second.root, exitRow.root);
   const outer = collapse(strip);
   outer.root.classList.add("meetings-prep-box");
 
@@ -103,7 +119,7 @@ export function mountBanner(host: Host) {
     const settings = host.settings();
     const progress = progressOf(needs(settings, state.models));
     const summaries = summariesWanted();
-    return progress.open.length > 0 || summaries || state.microphone !== "allowed";
+    return progress.open.length > 0 || summaries || state.microphone !== "allowed" || host.exitProblem() !== undefined;
   }
 
   /** The line about the summaries shows for a problem of the engine, or while nobody writes them and it was not closed. */
@@ -143,6 +159,9 @@ export function mountBanner(host: Host) {
     setText(readyText, t(key));
     ready.dataset.state = record ? "ready" : "waiting";
 
+    const away = host.exitProblem();
+    exitRow.set(away !== undefined);
+    if (away !== undefined) setText(exitText, away);
     second.set(summaries);
     const problem = host.engineProblem();
     setText(summariesText, t(problem ?? "prepSummaries"));

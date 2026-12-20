@@ -41,7 +41,7 @@ pub mod people;
 pub mod prompt;
 
 use super::{
-    engine::{Engines, Prompt, Tokens, Writer, TOO_LONG, TRUNCATED, UNSET},
+    engine::{Engines, Prompt, Tokens, Writer, EXIT_OFFLINE, TOO_LONG, TRUNCATED, UNSET},
     export::Language,
     organize::Organizer,
     settings::{Engine as Choice, Profile, Role, Settings, SummaryLanguage},
@@ -808,9 +808,11 @@ impl Summaries {
                 match self.finalize(meeting, read.segments, since, None, Redo::ALL, Some(track)) {
                     Ok(_) => track.state.lock().unwrap().final_ok = true,
                     Err(_) if self.gone(meeting, since, Some(track)) => {}
-                    // No engine yet: the meeting keeps its flag, and its summary is written once one is chosen (`resume`).
-                    Err(UNSET) => {
-                        self.state(meeting, "final", "failed", Some(UNSET));
+                    // No engine yet, or the device that Meetings leaves through is away: the meeting keeps its flag, and its summary
+                    // is written once an engine is chosen or the device answers again (`resume`, each minute).
+                    Err(code @ (UNSET | EXIT_OFFLINE)) => {
+                        self.state(meeting, "final", "failed", Some(code));
+                        self.resumed.lock().unwrap().remove(meeting);
                         track.state.lock().unwrap().finalized = true;
                         return;
                     }

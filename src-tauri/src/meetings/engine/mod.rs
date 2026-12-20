@@ -39,6 +39,8 @@ pub const PROVIDER_KEYS: &str = "com.rendis.lazyworker.provider";
 pub const SIGNED_OUT: Code = "meetingsEngineSignedOut";
 pub const KEY_REJECTED: Code = "meetingsEngineKeyRejected";
 pub const UNREACHABLE: Code = "meetingsEngineUnreachable";
+/// The device that Meetings leaves through cannot be reached now. Nothing leaves this device's own network in its place.
+pub const EXIT_OFFLINE: Code = "meetingsExitOffline";
 pub const TIMEOUT: Code = "meetingsEngineTimeout";
 pub const BUSY: Code = "meetingsEngineBusy";
 pub const FAILED: Code = "meetingsEngineFailed";
@@ -183,6 +185,9 @@ pub trait Service: Writer {
 
 /// A way out through another device. It ends the listener of the route when it drops.
 pub type Route = Arc<dyn Fn(&str) -> Result<EngineRoute, Code> + Send + Sync>;
+/// The way out of one request of Meetings to the internet, as the setting says: `None` is this device's own network. The
+/// route is held for as long as the request runs.
+pub type Exit = Arc<dyn Fn() -> Result<Option<EngineRoute>, Code> + Send + Sync>;
 
 /// What the engines read from the app: the settings, and the provider servers of Proxy. Both are read each time, so a change
 /// takes effect at the next call.
@@ -278,7 +283,7 @@ pub struct Tested {
 
 impl Engines {
     pub fn new(secrets: Arc<dyn SecretStore>, plans: Arc<plans::Plans>, model_servers: Arc<dyn crate::platform::ModelServers>) -> Arc<Self> {
-        Arc::new(Self {
+        let engines = Arc::new(Self {
             secrets,
             model_servers,
             plans,
@@ -287,7 +292,27 @@ impl Engines {
             source: Mutex::new(Source::default()),
             copilot_models: Mutex::new(None),
             copilot_failed: Mutex::new(None),
-        })
+        });
+        // The sign-in and the renewals of a plan leave the same way as its calls.
+        engines.plans.set_exit(engines.exit_fn());
+        engines
+    }
+
+    /// The way out that the setting names now, for a request of Meetings to the internet. A device that cannot be reached
+    /// is `EXIT_OFFLINE`: the request waits, and never leaves this device's own network in its place.
+    pub fn exit(&self) -> Result<Option<EngineRoute>, Code> {
+        let source = self.source();
+        let output = (source.settings)().output;
+        match output {
+            Output::Direct => Ok(None),
+            Output::Device { device } => (source.route)(&device).map(Some).map_err(|_| EXIT_OFFLINE),
+        }
+    }
+
+    /// `exit` for those that do not hold the engines: the downloads of models and the plans.
+    pub fn exit_fn(self: &Arc<Self>) -> Exit {
+        let weak = Arc::downgrade(self);
+        Arc::new(move || weak.upgrade().ok_or(EXIT_OFFLINE)?.exit())
     }
 
     /// The engine that `Choice::Test` names.
@@ -318,7 +343,7 @@ impl Engines {
     fn remote(&self, source: &Source, settings: &Settings, engine: &Choice, role: Role, effort: Option<Effort>) -> Result<Box<dyn Service>, Code> {
         let proxy = || match &settings.output {
             Output::Direct => Ok(None),
-            Output::Device { device } => (source.route)(device).map(Some),
+            Output::Device { device } => (source.route)(device).map(Some).map_err(|_| EXIT_OFFLINE),
         };
         match engine {
             Choice::Unset => Err(UNSET),

@@ -836,6 +836,14 @@
           <span data-ui="actionButton" id="meetings-myvoice-done" data-ui-icon="check" data-ui-words="meetingsVoiceDone"></span>
         </footer>
       </template>
+      <template data-ui="window" id="meetings-exit-window" class="meetings-exit-window" data-ui-icon="globe" data-ui-title="meetingsExitTitle">
+        <div class="meetings-exit-body">
+        <p class="setting-note" data-text="meetingsExitAbout"></p>
+        <div id="meetings-exit-list" class="meetings-exit-list" role="radiogroup" aria-label="Meetings connection" data-label="meetingsExitTitle"></div>
+        <p id="meetings-exit-none" class="setting-note meetings-exit-none"><span data-text="meetingsExitNone"></span> <button type="button" id="meetings-exit-pair" class="paired-link"><span data-text="meetingsExitPair"></span></button></p>
+        <p class="setting-note meetings-exit-privacy"><span data-text="meetingsExitPrivacy"></span></p>
+        </div>
+      </template>
       <template data-ui="window" id="meetings-instructions-window" class="meetings-instructions-window" data-ui-icon="sparkles" data-ui-title="meetingsInstructions">
         <p class="setting-note" data-text="meetingsInstructionsAbout"></p>
         <textarea id="meetings-instructions-text" class="meetings-instructions-text" rows="12" maxlength="4000" spellcheck="false"></textarea>

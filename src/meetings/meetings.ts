@@ -7,7 +7,7 @@ import { messages, type Language, type Message } from "../i18n/messages";
 
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
-import { mountEnginePicker, planGlyph, rememberedModel } from "./meetings-engine";
+import { mountEnginePicker, OWN_SERVERS, planGlyph, rememberedModel } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
 import { mountMeetingPages } from "./meetings-pages";
 import { costText, effortMark, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
@@ -21,6 +21,7 @@ import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, 
 import { tabset } from "../ui/tabs";
 import { actionButton, confirmCard, setOpening, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
+import { exitButton, mountExit, type ExitDevice } from "./meeting-exit";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
 import { mountPreparation } from "./meeting-preparation";
@@ -52,7 +53,7 @@ type Host = {
   remote: boolean;
 };
 
-type Device = { id: string; name: string };
+type Device = ExitDevice;
 
 export function mountMeetings(host: Host) {
   const t = host.translate;
@@ -410,7 +411,10 @@ export function mountMeetings(host: Host) {
     const label = bind(h("span", { class: "setting-label" }), titleKey);
     // What the job is, then who does it now: the engine, its model with what it costs, and the effort.
     const now = h("span", { class: "meetings-task-now" });
-    const note = h("span", { class: "setting-note" }, bind(h("span"), noteKey), now);
+    // Last, on a line of its own: the device that the job leaves through, when it is not this one.
+    const viaWords = h("span");
+    const via = h("span", { class: "meetings-task-via" }, icon("monitor"), viaWords);
+    const note = h("span", { class: "setting-note" }, bind(h("span"), noteKey), now, via);
     const set = (apply: (current: { engine: MeetingEngine; effort: MeetingEffort | null }) => { engine: MeetingEngine; effort: MeetingEffort | null }) =>
       change(current => ({ ...current, [role]: apply(current[role]) }));
     // One page chooses the service, the model and the effort of the job: it has room for what each list says of its models.
@@ -466,6 +470,11 @@ export function mountMeetings(host: Host) {
 
     const render = () => {
       const saved = settings[role];
+      // Ollama and LM Studio run on this device, so nothing of theirs goes out.
+      const local = saved.engine.kind === "provider" && OWN_SERVERS.includes(servers.find(server => server.id === (saved.engine as { server: string }).server)?.template ?? "");
+      const leaves = exit.via();
+      setHidden(via, leaves === undefined || saved.engine.kind === "unset" || local);
+      if (leaves !== undefined) setText(viaWords, fill(t("meetingsExitVia"), { device: leaves }));
       const engineName = (engine: MeetingEngine) => engine.kind === "unset" ? t("meetingsEngineNone")
         : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name ?? engine.server;
@@ -689,6 +698,16 @@ export function mountMeetings(host: Host) {
   /** A small heading inside a pane, for a group of its rows. */
   const subhead = (key: Message) => bind(h("h3", { class: "meetings-subhead" }), key);
   const connection = h("div", { class: "meetings-rows" });
+  const exit = mountExit({
+    translate: t, settings: () => settings, devices: () => devices,
+    choose: output => change(current => ({ ...current, output })),
+    openDevices: () => host.openDevices(),
+    changed: () => {
+      for (const apply of renders) apply();
+      banner.render();
+    },
+    fail: error => host.fail(error),
+  });
 
   // --- Whether the chosen engines can work -----------------------------------------------------------------------------
 
@@ -714,62 +733,18 @@ export function mountMeetings(host: Host) {
   }
 
   {
-    const output = row("arrow-up-right", "meetingsOutput", "meetingsOutputNote");
-    const outputChoice = choice(output.label, [["direct", "meetingsOutputDirect", "globe"], ["device", "meetingsOutputDevice", "laptop"]] as const,
-      () => settings.output.kind, kind => {
-        // Another device needs one that this device controls.
-        if (kind === "device" && devices.length === 0 && settings.output.kind !== "device") return;
-        change(current => ({
-          ...current,
-          // The device is the one chosen before, or the first that this device controls.
-          output: kind === "direct" ? { kind } : { kind, device: settings.output.kind === "device" ? settings.output.device : devices[0]?.id ?? "" },
-        }));
-      });
-    output.root.append(outputChoice.root);
-    // Each option says in plain words what it is. Without a paired device the second one is off and says why, with a way to pair one.
-    const directButton = outputChoice.buttons.get("direct")!;
-    const deviceButton = outputChoice.buttons.get("device")!;
-    directButton.classList.add("reason");
-    deviceButton.classList.add("reason");
-    const pair = h("button", { type: "button", class: "paired-link" }, bind(h("span"), "meetingsOutputPairDevices"), icon("arrow-right"));
-    pair.addEventListener("click", () => host.openDevices());
-    const pairNote = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), h("span", {}, bind(h("span"), "meetingsOutputNoDevice"), " ", pair));
-    const pairBox = h("div", { class: "collapse", inert: true }, h("div", {}, pairNote));
+    // Where everything that Meetings sends to the internet leaves: one button that names it and opens the window.
+    const output = row("globe", "meetingsOutput", "meetingsOutputNote");
+    const exitControl = exitButton(from => exit.open(from));
+    output.root.append(exitControl.button);
     renders.push(() => {
-      directButton.setAttribute("data-tip", t("meetingsOutputDirectTip"));
-      const none = devices.length === 0 && settings.output.kind !== "device";
-      deviceButton.setAttribute("data-tip", t(none ? "meetingsOutputNoDeviceTip" : "meetingsOutputDeviceTip"));
-      setAttribute(deviceButton, "aria-disabled", String(none));
-      deviceButton.toggleAttribute("data-blocked", none);
-      pairBox.toggleAttribute("data-open", none);
-      pairBox.inert = !none;
+      const problem = exit.problem();
+      const via = exit.via();
+      exitControl.set(exit.where(), problem !== undefined);
+      exitControl.button.disabled = !enabled;
+      if (output.note) setText(output.note, problem ?? (via === undefined ? t("meetingsOutputNote") : fill(t("meetingsExitNoteDevice"), { device: via })));
+      output.note?.classList.toggle("meetings-important", problem !== undefined);
     });
-
-    const device = row("laptop", "meetingsDevice", "meetingsDeviceNote");
-    const deviceSelect = h("select", { "aria-labelledby": device.label.id });
-    deviceSelect.addEventListener("change", () => change(current => ({ ...current, output: { kind: "device", device: deviceSelect.value } })));
-    device.root.append(h("span", { class: "group-by-control" }, deviceSelect, icon("chevron-down")));
-    const deviceBox = h("div", { class: "collapse", inert: true }, h("div", {}, device.root));
-    const warning = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), bind(h("span"), "meetingsOutputWarning"));
-    const warningBox = h("div", { class: "collapse", inert: true }, h("div", {}, warning));
-    renders.push(() => {
-      const chosen = settings.output.kind === "device" ? settings.output.device : undefined;
-      const options = devices.map(item => h("option", { value: item.id }, item.name));
-      // A device that is gone shows as unavailable, and nothing is chosen for the person.
-      if (chosen !== undefined && !devices.some(item => item.id === chosen)) {
-        options.unshift(h("option", { value: chosen, disabled: true }, t("meetingsDeviceNone")));
-      }
-      if (options.length === 0) options.push(h("option", { value: "", disabled: true }, t("meetingsDeviceNone")));
-      deviceSelect.replaceChildren(...options);
-      deviceSelect.value = chosen ?? options[0].value;
-      deviceSelect.disabled = !enabled;
-      const open = settings.output.kind === "device";
-      for (const box of [deviceBox, warningBox]) {
-        box.toggleAttribute("data-open", open);
-        box.inert = !open;
-      }
-    });
-
     const test = row("activity", "meetingsTest", "meetingsTestNote");
     // The answer shows next to the button: how long the engine took, or why it did not answer.
     const testState = h("span", { class: "meetings-model-status", role: "status", "aria-live": "polite" });
@@ -790,7 +765,7 @@ export function mountMeetings(host: Host) {
     });
     test.root.append(h("span", { class: "meetings-end" }, testState, testButton));
     renders.push(() => { testButton.disabled = !enabled; });
-    connection.append(output.root, pairBox, deviceBox, test.root, warningBox);
+    connection.append(output.root, test.root);
   }
 
   // --- Privacy -------------------------------------------------------------------------------------------------------
@@ -1139,6 +1114,8 @@ export function mountMeetings(host: Host) {
   // The same readiness, said in plain words at the top of the library: what downloads, that recording works, and the one choice that waits.
   const banner = mountBanner({
     translate: t, language: host.language, settings: () => settings, state: () => state, engineProblem,
+    exitProblem: () => exit.problem(),
+    useHere: () => change(current => ({ ...current, output: { kind: "direct" } })),
     shown: () => enabled && supported === true && !host.remote,
     chooseSummaries: from => jobs.pick("summary", from),
     closed: () => {
@@ -1492,6 +1469,7 @@ export function mountMeetings(host: Host) {
       jobs.retranslate();
       status.retranslate();
       banner.retranslate();
+      exit.retranslate();
       prep.retranslate();
       if (tabs.selected() === "finish") void pages.updateFinish();
       pages.drawRecovery();
@@ -1544,7 +1522,8 @@ export function mountMeetings(host: Host) {
       accessibility = nextAccessibility;
       servers = nextServers;
       voices = nextVoices.length;
-      devices = (overview?.devices ?? []).map(({ id, name }) => ({ id, name }));
+      devices = (overview?.devices ?? []).map(({ id, name, online }) => ({ id, name, online }));
+      exit.refresh();
       for (const apply of renders) apply();
       showSupport();
       showRecording();

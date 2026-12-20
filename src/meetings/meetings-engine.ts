@@ -17,7 +17,7 @@ const OWN_FORMAT_CONTEXT = 4_096;
 /** The most the app asks a model of the person's own server to read at once (`engine/own.rs`). */
 const OWN_WANTED_CONTEXT = 32_768;
 /** The person's own servers: their models are read with what each can do, in the models window, never a list of ours. */
-const OWN_SERVERS = ["ollama", "lmstudio"];
+export const OWN_SERVERS = ["ollama", "lmstudio"];
 import { balanceText, costText, costWeight, effortFor, effortMark, effortWord, planName as planWords, tokenPrices, usageText } from "./meeting-plans";
 
 /**
