@@ -56,8 +56,8 @@ const SHAPE: &str = r#"Answer with one JSON object and nothing else. It has thes
 "type" is the key of the one type of the list that fits this meeting best, or null when none fits.
 "newType" is null, except when the meeting is clearly of a kind that no type of the list covers and that will come again: then {"en": the name in English, "es": the name in Spanish}. It is only a proposal for the person. Leave it null when in doubt.
 "tags" are names copied exactly from the list of existing tags, for the subjects of this meeting. Reuse an existing tag whenever one fits, even when it is worded differently. An empty array when none fits.
-"newTags" are tags that do not exist yet: an array of {"name": a short lowercase noun phrase, "lines": the line ids that back it}. Add one only when no existing tag fits AND the subject carries real weight: it is backed by at least two different line ids taken from the "sources" of the summary. Never more than three. Usually none.
-"title" is a short title made from the content, under 70 characters, with no date."#;
+"newTags" are tags that do not exist yet: an array of {"name": a short lowercase noun phrase, "lines": the line ids that back it}. Add one only when no existing tag fits AND the subject carries real weight: it is backed by at least two different line ids taken from the "sources" of the summary. Never more than three. A good new tag names the client, system, project or product the meeting is about, as the summary writes it ("globex", "atlas", "data lake"), never a generic activity ("reunión", "requerimientos", "seguimiento").
+"title" is a short title made from the content, under 70 characters, with no date. It names the system, project or client the meeting is about and what it settled, and never opens with a generic word ("Reunión de", "Revisión de", "Meeting about")."#;
 
 fn language_name(language: SummaryLanguage) -> &'static str {
     match language {
