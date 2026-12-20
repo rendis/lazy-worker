@@ -132,9 +132,12 @@ type Form = {
   round: number;
 };
 
-/** The model that the person used with each server of Proxy, so choosing it again needs no search. */
-const remembered = "lazy-worker.meetings.models";
-export function rememberedModels(): Record<string, string> {
+/**
+ * The model that the person used with each server of Proxy for each job, so choosing it again needs no search. Per job: the
+ * live text wants a cheap, fast model and the summary a capable one, so one job never brings the other's model along.
+ */
+const remembered = "lazy-worker.meetings.models-by-job";
+function rememberedModels(): Record<string, string> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(remembered) ?? "{}");
     return value && typeof value === "object" ? value as Record<string, string> : {};
@@ -142,9 +145,12 @@ export function rememberedModels(): Record<string, string> {
     return {};
   }
 }
-export function remember(server: string, model: string): void {
+export function rememberedModel(server: string, role: MeetingRole): string | undefined {
+  return rememberedModels()[`${role}:${server}`];
+}
+export function remember(server: string, role: MeetingRole, model: string): void {
   try {
-    localStorage.setItem(remembered, JSON.stringify({ ...rememberedModels(), [server]: model }));
+    localStorage.setItem(remembered, JSON.stringify({ ...rememberedModels(), [`${role}:${server}`]: model }));
   } catch {
     // Without storage the next choice asks again.
   }
@@ -366,7 +372,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const engine = chosen.engine;
       const list = current.lists.get(keyOf(engine))?.list;
       if (engine.kind === "unset" || !list?.length) continue;
-      const wanted = modelOf(engine) || (engine.kind === "provider" ? rememberedModels()[engine.server] : undefined);
+      const wanted = modelOf(engine) || (engine.kind === "provider" ? rememberedModel(engine.server, job) : undefined);
       // A model that the person typed for a server stays, even when the list does not hold it.
       if (engine.kind === "provider" && engine.model) continue;
       // A model of the person's own server that cannot do the job is never taken for it, nor one of OpenRouter that keeps the
@@ -407,7 +413,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     for (const job of roles) {
       const chosen = shown.models.chosen[job];
       if (!ready(shown.models, chosen)) continue;
-      if (chosen.engine.kind === "provider") remember(chosen.engine.server, chosen.engine.model);
+      if (chosen.engine.kind === "provider") remember(chosen.engine.server, job, chosen.engine.model);
       next[job] = chosen;
     }
     host.useProfiles(next);
@@ -987,7 +993,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const template = templateOf(server.template) ?? { id: server.template, name: server.name, icon: server.icon, anthropicUrl: server.anthropicUrl, responsesUrl: server.responsesUrl, models: { opus: "", sonnet: "", haiku: "", codex: "" }, modelList: [], needsKey: true, workspace: false, keyHeader: server.keyHeader, extraEnv: [], family: null, plan: null };
     form = blank(template, server);
     const current = role ? host.engine(role) : undefined;
-    form.model = current?.kind === "provider" && current.server === server.id ? current.model : rememberedModels()[server.id] ?? "";
+    form.model = current?.kind === "provider" && current.server === server.id ? current.model : rememberedModel(server.id, role ?? "summary") ?? "";
     showForm();
     void check();
   }
@@ -1069,7 +1075,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
         await host.reloadServers();
         return openModels(role ?? "summary", undefined, id);
       }
-      remember(id, current.model);
+      // A model typed with no job in mind is where both jobs start on this server.
+      for (const job of role ? [role] : roles) remember(id, job, current.model);
       if (role) host.choose(role, { kind: "provider", server: id, model: current.model });
       await host.reloadServers();
       dialog.close();

@@ -7,7 +7,7 @@ import { messages, type Language, type Message } from "../i18n/messages";
 
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
-import { mountEnginePicker, planGlyph, rememberedModels } from "./meetings-engine";
+import { mountEnginePicker, planGlyph, rememberedModel } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
 import { mountMeetingPages } from "./meetings-pages";
 import { costText, effortMark, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
@@ -950,10 +950,11 @@ export function mountMeetings(host: Host) {
         return;
       }
       const server = servers.find(item => item.id === engine.server);
-      const model = rememberedModels()[engine.server];
-      if (model) {
-        chooseEngine("format", { kind: "provider", server: engine.server, model });
-        chooseEngine("summary", { kind: "provider", server: engine.server, model });
+      const format = rememberedModel(engine.server, "format");
+      const summary = rememberedModel(engine.server, "summary");
+      if (format && summary) {
+        chooseEngine("format", { kind: "provider", server: engine.server, model: format });
+        chooseEngine("summary", { kind: "provider", server: engine.server, model: summary });
       } else if (server) picker.openServer(from, "summary", server);
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
