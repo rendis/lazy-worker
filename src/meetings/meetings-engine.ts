@@ -291,9 +291,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
     : host.servers().find(server => server.id === engine.server)?.name ?? engine.server);
   const modelOf = (engine: MeetingEngine) => (engine.kind === "unset" ? "" : engine.model ?? "");
   const suggestedEffort = (role: MeetingRole, engine: MeetingEngine): MeetingEffort => (engine.kind === "plan" ? host.state()?.suggested.effort[role][engine.plan] ?? "low" : "low");
-  /** The model that the app suggests for a job on an engine: the cheapest of a list with costs for the live text, a light job; else the one of the plan. */
-  const suggestedModel = (role: MeetingRole, engine: MeetingEngine, list: MeetingModel[]) => (engine.kind !== "plan" ? undefined
-    : role === "format" && list[0]?.cost ? list[0].id : host.state()?.suggested[role][engine.plan]);
+  /**
+   * The model that the app suggests for a job on an engine: on a plan, the cheapest of a list with costs for the live text, a
+   * light job, else the one of the plan; on OpenRouter, the tested one of the job. No other engine has one.
+   */
+  const suggestedModel = (role: MeetingRole, engine: MeetingEngine, list: MeetingModel[]) => {
+    if (engine.kind === "provider") return host.servers().find(server => server.id === engine.server)?.template === "openrouter" ? host.state()?.suggested.openrouter[role] : undefined;
+    return engine.kind !== "plan" ? undefined : role === "format" && list[0]?.cost ? list[0].id : host.state()?.suggested[role][engine.plan];
+  };
 
   /**
    * Opens the model and effort of the two jobs, on the one that `role` names. With a plan, as after its sign-in, both

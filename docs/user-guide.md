@@ -257,7 +257,7 @@ Transcription always runs on this device. The engine only gets the text of the m
 
 **Change** in the row of a job opens the **AI models** page. At the top you pick the job (live text or summaries) and the service, with what is left of your plan or your OpenRouter credits. Below, a search and the filters the service's list allows: **Free**, **Included** (in your Copilot plan), **With effort**, or **Work for summaries** on your own server. The list shows what each model reads and costs, ordered by price when the service says prices, and the chosen model shows in full beside it: what it is, what it reads, its price, zero data retention, its effort, and what a 30-minute meeting would cost. **Use these models** saves both jobs and goes back to the settings.
 
-With **OpenRouter**, **Only zero data retention** stays on once you turn it on: OpenRouter then sends your meetings only to servers that keep nothing, and the other models are hidden.
+With **OpenRouter**, **Only zero data retention** stays on once you turn it on: OpenRouter then sends your meetings only to servers that keep nothing, and the other models are hidden. On OpenRouter, **Suggested** marks the models tested on real meetings: Claude Haiku 5.5 for the live text and GPT-6.2 Sol for summaries.
 
 Until you choose an engine, Meetings still records and transcribes, and a line in Meetings says who should write the summaries. The meetings that waited are summarized once you choose.
 

@@ -164,18 +164,33 @@ pub struct SuggestedEffort {
     pub summary: EffortByPlan,
 }
 
-/// The suggested model and effort of each plan for each job, which the settings name next to "Restablecer sugerido".
+/// The models suggested on OpenRouter, at low effort: those of the evaluation on six recorded meetings and one with a reversed
+/// decision (2026-12-19), where GPT-6.2 Sol wrote the best summary and Claude Haiku 5.5, twenty times cheaper, still a usable
+/// one. Both have endpoints of zero data retention.
+pub const OPENROUTER_MODEL: &str = "openai/gpt-6.2-sol";
+pub const OPENROUTER_FAST_MODEL: &str = "anthropic/claude-haiku-5.5";
+
+/// The suggested model of one engine for each job.
+#[derive(Serialize)]
+pub struct ByJob {
+    pub format: &'static str,
+    pub summary: &'static str,
+}
+
+/// The suggested model and effort of each plan for each job, which the settings name next to "Restablecer sugerido", and the
+/// suggested models of OpenRouter.
 #[derive(Serialize)]
 pub struct Suggested {
     pub format: ByPlan,
     pub summary: ByPlan,
     pub effort: SuggestedEffort,
+    pub openrouter: ByJob,
 }
 
 pub fn suggested() -> Suggested {
     let by_plan = |role| ByPlan { chatgpt: suggested_model(Plan::Chatgpt, role), copilot: suggested_model(Plan::Copilot, role) };
     let effort = |role| EffortByPlan { chatgpt: suggested_effort(Plan::Chatgpt, role), copilot: suggested_effort(Plan::Copilot, role) };
-    Suggested { format: by_plan(Role::Format), summary: by_plan(Role::Summary), effort: SuggestedEffort { format: effort(Role::Format), summary: effort(Role::Summary) } }
+    Suggested { format: by_plan(Role::Format), summary: by_plan(Role::Summary), effort: SuggestedEffort { format: effort(Role::Format), summary: effort(Role::Summary) }, openrouter: ByJob { format: OPENROUTER_FAST_MODEL, summary: OPENROUTER_MODEL } }
 }
 
 /// A plan that names no model gets the suggested one of the job. Other engines name their model already.
