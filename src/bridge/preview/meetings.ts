@@ -182,7 +182,7 @@ export async function getMeetingsState(): Promise<MeetingsState> {
     suggested: {
       format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" },
       effort: { format: { chatgpt: "low", copilot: "low" }, summary: { chatgpt: "low", copilot: "medium" } },
-      openrouter: { format: "anthropic/claude-haiku-5.5", summary: "openai/gpt-6.2-sol" },
+      openrouter: { format: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"], summary: ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"] },
     },
     plans: previewPlanState(),
     microphone: previewMicrophone,
@@ -352,6 +352,7 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
       model("anthropic/claude-haiku-5.5", "Anthropic: Claude Haiku 5.5", 0.1, 0.5, true, ["low", "medium", "high"], 1_000_000, "Anthropic's small, fast model for high-volume, cost-sensitive work such as summarization."),
       model("deepseek/deepseek-v4.1-flash", "DeepSeek: V4.1 Flash", 0.019, 0.095, false, ["low", "high"], 1_048_576, "DeepSeek's December update for coding agents and computer use."),
       model("anthropic/claude-sonnet-5.5", "Anthropic: Claude Sonnet 5.5", 2, 10, true, ["low", "medium", "high"], 1_000_000, "Anthropic's Sonnet-class model for well-scoped everyday work."),
+      model("openai/gpt-6-luna", "OpenAI: GPT-6 Luna", 0.1, 0.5, true, ["low", "medium", "high"], 1_050_000, "The fast, cost-efficient model of the GPT-6 series, below GPT-6 Sol."),
       model("openai/gpt-6.2-sol", "OpenAI: GPT-6.2 Sol", 2, 10, true, ["low", "medium", "high"], 1_050_000, "OpenAI's frontier model for complex professional work and long documents."),
     ];
   }

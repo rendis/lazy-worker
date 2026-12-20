@@ -466,7 +466,7 @@ export type MeetingsState = {
   /** The original text of the summary instructions. */
   summaryInstructions: string;
   /** The model that each plan suggests for each job, and the effort that goes with it. */
-  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string>; effort: Record<MeetingRole, Record<MeetingPlan, MeetingEffort>>; openrouter: Record<MeetingRole, string> };
+  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string>; effort: Record<MeetingRole, Record<MeetingPlan, MeetingEffort>>; openrouter: Record<MeetingRole, string[]> };
   /** Whether the system lets Lazy Worker use the microphone. */
   microphone: "allowed" | "notAsked" | "denied";
   /** Whether the system already lets the app read the screen. A recording that keeps shared screens explains it first. */

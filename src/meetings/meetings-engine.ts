@@ -292,12 +292,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
   const modelOf = (engine: MeetingEngine) => (engine.kind === "unset" ? "" : engine.model ?? "");
   const suggestedEffort = (role: MeetingRole, engine: MeetingEngine): MeetingEffort => (engine.kind === "plan" ? host.state()?.suggested.effort[role][engine.plan] ?? "low" : "low");
   /**
-   * The model that the app suggests for a job on an engine: on a plan, the cheapest of a list with costs for the live text, a
-   * light job, else the one of the plan; on OpenRouter, the tested one of the job. No other engine has one.
+   * The models that the app suggests for a job on an engine, the first one first: on a plan, the cheapest of a list with costs
+   * for the live text, a light job, else the one of the plan; on OpenRouter, those tested for the job. No other engine has one.
    */
-  const suggestedModel = (role: MeetingRole, engine: MeetingEngine, list: MeetingModel[]) => {
-    if (engine.kind === "provider") return host.servers().find(server => server.id === engine.server)?.template === "openrouter" ? host.state()?.suggested.openrouter[role] : undefined;
-    return engine.kind !== "plan" ? undefined : role === "format" && list[0]?.cost ? list[0].id : host.state()?.suggested[role][engine.plan];
+  const suggestedModels = (role: MeetingRole, engine: MeetingEngine, list: MeetingModel[]): string[] => {
+    if (engine.kind === "provider") return host.servers().find(server => server.id === engine.server)?.template === "openrouter" ? host.state()?.suggested.openrouter[role] ?? [] : [];
+    const one = engine.kind !== "plan" ? undefined : role === "format" && list[0]?.cost ? list[0].id : host.state()?.suggested[role][engine.plan];
+    return one ? [one] : [];
   };
 
   /**
@@ -371,7 +372,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       // A model of the person's own server that cannot do the job is never taken for it, nor one of OpenRouter that keeps the
       // prompt while the person asks for zero retention.
       const usable = list.filter(entry => !entry.own?.[job] && !keepsPrompt(entry));
-      const model = usable.find(entry => entry.id === wanted) ?? usable.find(entry => entry.id === suggestedModel(job, engine, list)) ?? usable[0];
+      const model = usable.find(entry => entry.id === wanted) ?? suggestedModels(job, engine, list).map(id => usable.find(entry => entry.id === id)).find(Boolean) ?? usable[0];
       if (!model) continue;
       current.chosen[job] = { engine: { ...engine, model: model.id }, effort: effortFor(model, chosen.effort, suggestedEffort(job, engine)) };
     }
@@ -467,7 +468,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const listed = current.lists.get(keyOf(engine));
     const list = engine.kind === "unset" ? undefined : listed?.list;
     const picked = modelOf(engine);
-    const suggested = list ? suggestedModel(role, engine, list) : undefined;
+    const suggested = list ? suggestedModels(role, engine, list) : [];
     // One list of the engine's models: the whole name, what it costs at the end, the suggested one marked.
     // A list billed by tokens shows two numbers in two columns, named once at the top of the box, in place of a sentence
     // in every row. The person orders it by cost; a model with no cost stays last.
@@ -489,7 +490,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const row = h("button", { type: "button", role: "option", class: "meetings-model", "aria-selected": String(model.id === picked), "aria-disabled": blocked ? "true" : undefined, "data-blocked": blocked ? "" : undefined, "data-models-focus": `model:${model.id}`, "data-prices": byTokens ? "" : undefined },
         h("span", { class: "meetings-model-check", "aria-hidden": "true" }, model.id === picked ? icon("check") : undefined),
         h("span", { class: "meetings-model-name" }, model.name),
-        model.id === suggested ? suggestedMark(model, suggestedEffort(role, engine)) : undefined,
+        suggested.includes(model.id) ? suggestedMark(model, suggestedEffort(role, engine)) : undefined,
         router && model.efforts.length ? tip({ text: t("meetingsModelTakesEffort"), class: "meetings-model-effort-tip" }, h("span", { class: "meetings-model-effort", "aria-label": t("meetingsModelTakesEffort") }, icon("brain"))) : undefined,
         cost ? h("span", { class: "meetings-model-cost" }, cost) : undefined,
         prices ? h("span", { class: "meetings-model-price", "aria-label": costText(model, t, host.language()) }, h("span", {}, prices.input), h("span", {}, prices.output)) : undefined);
@@ -643,7 +644,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     // The models: what the list says decides the columns and the filters.
     const all = list ?? [];
     const picked = modelOf(engine);
-    const suggested = list ? suggestedModel(role, engine, list) : undefined;
+    const suggested = list ? suggestedModels(role, engine, list) : [];
     const byTokens = all.some(model => tokenPrices(model, language));
     const priced = all.some(model => costWeight(model) !== undefined);
     const byUses = !byTokens && all.some(model => model.cost?.multiplier !== null && model.cost?.multiplier !== undefined);
@@ -710,7 +711,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const blocked = model.own?.[role];
       const [maker, rest] = router && model.name.includes(": ") ? [model.name.slice(0, model.name.indexOf(": ")), model.name.slice(model.name.indexOf(": ") + 2)] : [undefined, model.name];
       const context = model.router?.context ? fill(t("meetingsOwnContext"), { count: contextWords(model.router.context) }) : undefined;
-      const sub = [maker, context, model.id === suggested ? t("meetingsModelSuggested") : undefined].filter(Boolean).join(" · ");
+      const sub = [maker, context, suggested.includes(model.id) ? t("meetingsModelSuggested") : undefined].filter(Boolean).join(" · ");
       const row = h("button", { type: "button", role: "option", class: "meetings-models-row", "aria-selected": String(model.id === picked), "aria-disabled": blocked ? "true" : undefined, "data-blocked": blocked ? "" : undefined, "data-models-focus": `model:${model.id}` },
         h("span", { class: "meetings-models-pick", "aria-hidden": "true" }),
         h("span", { class: "meetings-models-name" }, h("span", {}, rest), sub ? h("span", { class: "meetings-models-sub" }, sub) : undefined),
