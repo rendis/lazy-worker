@@ -61,6 +61,9 @@ fn retry_after(attempt: u32) -> Duration {
     })
 }
 
+/// The folder of the retired summary model (`ModelStore::remove_retired`).
+const RETIRED: &str = "engine";
+
 const GO: u8 = 0;
 const PAUSE: u8 = 1;
 const CANCEL: u8 = 2;
@@ -276,6 +279,14 @@ pub struct ModelStore {
 impl ModelStore {
     pub fn new(dir: PathBuf) -> Arc<Self> {
         Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default() })
+    }
+
+    /// Deletes the files of models that the app no longer uses, so they do not keep the space of the device. `engine/` held
+    /// only Gemma 4 E4B (Q8_0 and Q4_0, with their `.part`), the summary model that Meetings shipped until it let the person
+    /// choose the engine. The models of search and of shared screens are elsewhere and stay.
+    pub fn remove_retired(&self) {
+        // A folder that cannot be removed now is tried again at the next start.
+        let _ = fs::remove_dir_all(self.dir.join(RETIRED));
     }
 
     /// The files of `kind` on this device.
@@ -912,6 +923,22 @@ mod tests {
         assert_eq!(extract(&archive, "pkg/model.onnx").unwrap(), b"onnx bytes");
         assert!(extract(&archive, "model.onnx").is_err());
         assert!(extract(b"not an archive", "pkg/model.onnx").is_err());
+    }
+
+    #[test]
+    fn the_retired_summary_model_is_removed_and_the_models_in_use_stay() {
+        let dir = folder("retired");
+        fs::create_dir_all(dir.join("engine")).unwrap();
+        fs::write(dir.join("engine/gemma-4-E4B-it-Q8_0.gguf"), b"old").unwrap();
+        fs::write(dir.join("engine/gemma-4-E4B-it-Q4_0.part"), b"old").unwrap();
+        fs::create_dir_all(dir.join("search")).unwrap();
+        fs::write(dir.join(EMBEDDING.file), b"in use").unwrap();
+        let store = ModelStore::new(dir.clone());
+        store.remove_retired();
+        assert!(!dir.join("engine").exists());
+        assert!(dir.join(EMBEDDING.file).exists());
+        store.remove_retired();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

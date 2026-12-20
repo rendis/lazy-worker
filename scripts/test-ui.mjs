@@ -631,8 +631,12 @@ async function run() {
       });
       // The microphone is named in the strip with its Allow, which explains first and then asks.
       await open("?first-use", async p => {
-        await p.waitForTimeout(800);
-        if (await p.locator("#meetings-jobs-window[data-open]").count()) { await p.keyboard.press("Escape"); await p.waitForTimeout(400); }
+        // The first use opens the window of the summary jobs once; it can come after a slow boot, so wait for it, not a time.
+        const jobs = p.locator("#meetings-jobs-window[data-open]");
+        if (await jobs.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) {
+          await p.keyboard.press("Escape");
+          await jobs.waitFor({ state: "detached", timeout: 3000 });
+        }
         const mic = p.locator(".meetings-prep-mic");
         await mic.waitFor({ state: "visible", timeout: 5000 });
         assert((await mic.innerText()).includes("Microphone: not allowed yet"), "the strip names the missing permission in words");
