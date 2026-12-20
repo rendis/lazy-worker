@@ -10,10 +10,10 @@
 //! - Voice activity: the Silero VAD model that the same releases carry (`asr-models/silero_vad.onnx`), which tells speech
 //!   from noise before the transcriber hears a chunk.
 //!
-//! - Shared screens: Qwen3-VL 4B Instruct (Q4_K_M with its Q8_0 projector) from `Qwen/Qwen3-VL-4B-Instruct-GGUF`, which
-//!   says whether a window shows shared content and where, and the YuNet face detector (`face_detection_yunet_2023mar.onnx`
-//!   of OpenCV Zoo, MIT), the gate that drops a picture with a face. Both at pinned commits. They come when the person
-//!   turns on shared screens, and they load only while a recording with shared screens runs.
+//! - Shared screens: the YuNet face detector (`face_detection_yunet_2023mar.onnx` of OpenCV Zoo, MIT, at a pinned commit),
+//!   the gate that drops a picture with a face. It comes when the person turns on shared screens, and loads only while a
+//!   recording with shared screens runs. Whether a window shows shared content, and where, is the engine's job
+//!   (`Role::Slides`).
 //!
 //! A download writes `<file>.part`, checks size and hash, then renames, so a half file never counts. A download that is
 //! cut (a stall, a lost connection) leaves its `.part`, and the next try asks the host for the rest with `Range`; the
@@ -62,7 +62,16 @@ fn retry_after(attempt: u32) -> Duration {
 }
 
 /// The folder of the retired summary model (`ModelStore::remove_retired`).
-const RETIRED: &str = "engine";
+/// The files and folders of models that the app no longer uses, relative to the models folder. `engine/` held only Gemma 4 E4B
+/// (Q8_0 and Q4_0, with their `.part`), the summary model that Meetings shipped until it let the person choose the engine. The
+/// two `screens/` files are Qwen3-VL 4B and its projector, which looked at shared screens until the engine did.
+const RETIRED: &[&str] = &[
+    "engine",
+    "screens/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+    "screens/Qwen3VL-4B-Instruct-Q4_K_M.part",
+    "screens/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+    "screens/mmproj-Qwen3VL-4B-Instruct-Q8_0.part",
+];
 
 const GO: u8 = 0;
 const PAUSE: u8 = 1;
@@ -159,25 +168,6 @@ pub const EMBEDDING: Item = Item {
 
 pub const EMBEDDING_FILES: [&Item; 1] = [&EMBEDDING];
 
-/// Qwen3-VL 4B Instruct, Q4_K_M: the model that reads a frame of a meeting window. Commit `1cd86afb` of the official
-/// repository, read on 30 Nov 2026 (the hash is the one that Hugging Face lists for the file).
-pub const SCREEN_VISION: Item = Item {
-    file: "screens/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
-    url: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
-    sha256: "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a",
-    size: 2_497_281_664,
-    archive: None,
-};
-
-/// The projector that lets Qwen3-VL read a picture (Q8_0), from the same commit.
-pub const SCREEN_PROJECTOR: Item = Item {
-    file: "screens/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
-    url: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
-    sha256: "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d",
-    size: 453_974_304,
-    archive: None,
-};
-
 /// YuNet, the face detector of the gate, from OpenCV Zoo at commit `3cc26e7f`.
 pub const SCREEN_FACES: Item = Item {
     file: "screens/face_detection_yunet_2023mar.onnx",
@@ -187,7 +177,7 @@ pub const SCREEN_FACES: Item = Item {
     archive: None,
 };
 
-pub const SCREEN_FILES: [&Item; 3] = [&SCREEN_VISION, &SCREEN_PROJECTOR, &SCREEN_FACES];
+pub const SCREEN_FILES: [&Item; 1] = [&SCREEN_FACES];
 /// The models of who speaks when (`platform::Speakers`): FluidAudio's offline diarization as Core ML models, pyannote
 /// community-1 segmentation, a filter bank, WeSpeaker ResNet34 and PLDA, from the commit that FluidAudio v0.18.5 reads.
 /// They are files of the folders that Core ML compiled, in the order of `meetings_wire::speakers::MODEL_FILES`.
@@ -224,7 +214,7 @@ pub fn name(kind: ModelKind) -> &'static str {
         ModelKind::CohereNano => "Cohere Transcribe 2.0 Nano",
         ModelKind::Voices => "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD",
         ModelKind::Embedding => "EmbeddingGemma 300M (Gemma 3)",
-        ModelKind::Screens => "Qwen3-VL 4B · YuNet",
+        ModelKind::Screens => "YuNet",
     }
 }
 
@@ -281,12 +271,12 @@ impl ModelStore {
         Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default() })
     }
 
-    /// Deletes the files of models that the app no longer uses, so they do not keep the space of the device. `engine/` held
-    /// only Gemma 4 E4B (Q8_0 and Q4_0, with their `.part`), the summary model that Meetings shipped until it let the person
-    /// choose the engine. The models of search and of shared screens are elsewhere and stay.
+    /// Deletes the files of models that the app no longer uses (`RETIRED`), so they do not keep the space of the device.
     pub fn remove_retired(&self) {
-        // A folder that cannot be removed now is tried again at the next start.
-        let _ = fs::remove_dir_all(self.dir.join(RETIRED));
+        // What cannot be removed now is tried again at the next start.
+        for path in RETIRED.iter().map(|path| self.dir.join(path)) {
+            let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        }
     }
 
     /// The files of `kind` on this device.
@@ -548,10 +538,10 @@ impl ModelStore {
         self.open_checked(&EMBEDDING)
     }
 
-    /// Opens the three files of shared screens for the helpers, each checked against its hash through the same
-    /// descriptor. A wrong file is deleted. `MISSING` when the person has not downloaded them: pictures then stay off.
+    /// Opens the face gate of shared screens for its helper, checked against its hash through the same descriptor. A wrong
+    /// file is deleted. `MISSING` when the person has not downloaded it: pictures then stay off.
     pub fn open_screens(&self) -> Result<ScreenModels, Code> {
-        Ok(ScreenModels { vision: self.open_checked(&SCREEN_VISION)?, projector: self.open_checked(&SCREEN_PROJECTOR)?, faces: self.open_checked(&SCREEN_FACES)? })
+        Ok(ScreenModels { faces: self.open_checked(&SCREEN_FACES)? })
     }
 
     /// A test double of the model of search: a sparse file of the pinned size that counts as checked.
@@ -926,16 +916,23 @@ mod tests {
     }
 
     #[test]
-    fn the_retired_summary_model_is_removed_and_the_models_in_use_stay() {
+    fn the_retired_models_are_removed_and_the_models_in_use_stay() {
         let dir = folder("retired");
         fs::create_dir_all(dir.join("engine")).unwrap();
         fs::write(dir.join("engine/gemma-4-E4B-it-Q8_0.gguf"), b"old").unwrap();
         fs::write(dir.join("engine/gemma-4-E4B-it-Q4_0.part"), b"old").unwrap();
         fs::create_dir_all(dir.join("search")).unwrap();
         fs::write(dir.join(EMBEDDING.file), b"in use").unwrap();
+        fs::create_dir_all(dir.join("screens")).unwrap();
+        fs::write(dir.join("screens/Qwen3VL-4B-Instruct-Q4_K_M.gguf"), b"old").unwrap();
+        fs::write(dir.join("screens/mmproj-Qwen3VL-4B-Instruct-Q8_0.part"), b"old").unwrap();
+        fs::write(dir.join(SCREEN_FACES.file), b"in use").unwrap();
         let store = ModelStore::new(dir.clone());
         store.remove_retired();
         assert!(!dir.join("engine").exists());
+        assert!(!dir.join("screens/Qwen3VL-4B-Instruct-Q4_K_M.gguf").exists());
+        assert!(!dir.join("screens/mmproj-Qwen3VL-4B-Instruct-Q8_0.part").exists());
+        assert!(dir.join(SCREEN_FACES.file).exists());
         assert!(dir.join(EMBEDDING.file).exists());
         store.remove_retired();
         let _ = fs::remove_dir_all(dir);

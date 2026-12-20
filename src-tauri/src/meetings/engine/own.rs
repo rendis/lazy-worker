@@ -72,6 +72,8 @@ pub const MODEL_MISSING: Code = "meetingsOwnModelMissing";
 pub const NOT_TEXT: Code = "meetingsOwnNotText";
 /// The model reads too little at once for the job.
 pub const SHORT_CONTEXT: Code = "meetingsOwnShortContext";
+/// The model does not see images, which shared screens need.
+pub const NO_VISION: Code = "meetingsOwnNoVision";
 
 /// What a model of the person's server can do, and why a job may not use it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -83,18 +85,22 @@ pub struct OwnFit {
     pub format: Option<Code>,
     /// Why the summaries may not use it, or nothing.
     pub summary: Option<Code>,
+    /// Why shared screens may not use it, or nothing.
+    pub slides: Option<Code>,
 }
 
 impl OwnFit {
-    pub fn new(writes: bool, context: u32) -> Self {
+    pub fn new(writes: bool, sees: bool, context: u32) -> Self {
         let why = |least: u32| if !writes { Some(NOT_TEXT) } else if context < least { Some(SHORT_CONTEXT) } else { None };
-        Self { context, format: why(FORMAT_CONTEXT), summary: why(SUMMARY_CONTEXT) }
+        let slides = why(FORMAT_CONTEXT).or(if sees { None } else { Some(NO_VISION) });
+        Self { context, format: why(FORMAT_CONTEXT), summary: why(SUMMARY_CONTEXT), slides }
     }
 
     fn for_role(&self, role: Role) -> Option<Code> {
         match role {
             Role::Format => self.format,
             Role::Summary => self.summary,
+            Role::Slides => self.slides,
         }
     }
 }
@@ -402,7 +408,14 @@ impl Own {
         let _in_use = InUse::new(&self.server);
         let context = self.ready(&client)?;
         let user = prompt.user_text();
-        let messages = json!([{"role": "system", "content": prompt.system}, {"role": "user", "content": user}]);
+        // Ollama takes pictures as base64 beside the text of the message; LM Studio as an OpenAI-compatible content part.
+        let messages = match self.server.kind {
+            Kind::Ollama => match prompt.image_base64() {
+                Some(data) => json!([{"role": "system", "content": prompt.system}, {"role": "user", "content": user, "images": [data]}]),
+                None => json!([{"role": "system", "content": prompt.system}, {"role": "user", "content": user}]),
+            },
+            Kind::LmStudio => json!([{"role": "system", "content": prompt.system}, {"role": "user", "content": prompt.chat_content()}]),
+        };
         let (text, tokens) = match self.server.kind {
             Kind::Ollama => {
                 let thinks = *self.thinks.lock().unwrap();
@@ -480,7 +493,7 @@ impl Service for Own {
         if matches!(self.server.get(&client, probe), Err(UNREACHABLE)) && self.starter.is_some() {
             self.start(&client)?;
         }
-        let choice = |id: &str, name: &str, fit: OwnFit| ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts: Vec::new(), cost: None, own: Some(fit), router: None };
+        let choice = |id: &str, name: &str, fit: OwnFit| ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts: Vec::new(), cost: None, own: Some(fit), router: None, sees: None };
         let models = match self.server.kind {
             Kind::Ollama => {
                 let tags = self.server.get(&client, "/api/tags")?;
@@ -567,27 +580,30 @@ fn capabilities(shown: &Value) -> Vec<String> {
     shown["capabilities"].as_array().into_iter().flatten().filter_map(|name| name.as_str().map(str::to_owned)).collect()
 }
 
-/// Ollama's `/api/show`: `capabilities` holds `completion` for a model that writes, and `model_info` holds
-/// `<architecture>.context_length`.
+/// Ollama's `/api/show`: `capabilities` holds `completion` for a model that writes and `vision` for one that sees images,
+/// and `model_info` holds `<architecture>.context_length`.
 pub fn ollama_fit(shown: &Value) -> OwnFit {
-    let writes = capabilities(shown).iter().any(|name| name == "completion");
+    let capabilities = capabilities(shown);
+    let writes = capabilities.iter().any(|name| name == "completion");
+    let sees = capabilities.iter().any(|name| name == "vision");
     let context = shown["model_info"]
         .as_object()
         .and_then(|info| info.iter().find(|(name, _)| name.ends_with(".context_length")).and_then(|(_, value)| value.as_u64()))
         .unwrap_or(0);
-    OwnFit::new(writes, context.min(u64::from(u32::MAX)) as u32)
+    OwnFit::new(writes, sees, context.min(u64::from(u32::MAX)) as u32)
 }
 
 fn lmstudio_models(listed: &Value) -> Vec<Value> {
     listed["models"].as_array().cloned().unwrap_or_default()
 }
 
-/// An entry of LM Studio's `/api/v1/models`: `type` is `llm` for a model that writes, `max_context_length` its longest
-/// context.
+/// An entry of LM Studio's `/api/v1/models`: `type` is `llm` for a model that writes, `capabilities.vision` for one that sees
+/// images, `max_context_length` its longest context.
 pub fn lmstudio_fit(entry: &Value) -> OwnFit {
     let writes = entry["type"].as_str() == Some("llm");
+    let sees = entry.pointer("/capabilities/vision").and_then(Value::as_bool) == Some(true);
     let context = entry["max_context_length"].as_u64().unwrap_or(0);
-    OwnFit::new(writes, context.min(u64::from(u32::MAX)) as u32)
+    OwnFit::new(writes, sees, context.min(u64::from(u32::MAX)) as u32)
 }
 
 /// The contexts of the copies of a model that LM Studio has loaded now.
@@ -602,13 +618,16 @@ mod tests {
     #[test]
     fn a_model_that_writes_with_room_serves_both_jobs_and_the_list_says_why_another_does_not() {
         let shown = json!({"capabilities": ["completion", "thinking"], "model_info": {"mistral3.context_length": 262_144, "general.architecture": "mistral3"}});
-        assert_eq!(ollama_fit(&shown), OwnFit { context: 262_144, format: None, summary: None });
+        assert_eq!(ollama_fit(&shown), OwnFit { context: 262_144, format: None, summary: None, slides: Some(NO_VISION) });
+        let seeing = json!({"capabilities": ["completion", "vision"], "model_info": {"gemma3.context_length": 131_072}});
+        assert_eq!(ollama_fit(&seeing).slides, None);
         let small = json!({"capabilities": ["completion"], "model_info": {"llama.context_length": 8192}});
-        assert_eq!(ollama_fit(&small), OwnFit { context: 8192, format: None, summary: Some(SHORT_CONTEXT) });
+        assert_eq!(ollama_fit(&small), OwnFit { context: 8192, format: None, summary: Some(SHORT_CONTEXT), slides: Some(NO_VISION) });
         let embedding = json!({"capabilities": ["embedding"], "model_info": {"bert.context_length": 2048}});
-        assert_eq!(ollama_fit(&embedding), OwnFit { context: 2048, format: Some(NOT_TEXT), summary: Some(NOT_TEXT) });
+        assert_eq!(ollama_fit(&embedding), OwnFit { context: 2048, format: Some(NOT_TEXT), summary: Some(NOT_TEXT), slides: Some(NOT_TEXT) });
         let entry = json!({"type": "llm", "key": "mistralai/ministral-3-8b", "max_context_length": 262_144, "loaded_instances": [{"id": "a", "config": {"context_length": 4096}}]});
-        assert_eq!(lmstudio_fit(&entry), OwnFit { context: 262_144, format: None, summary: None });
+        assert_eq!(lmstudio_fit(&entry), OwnFit { context: 262_144, format: None, summary: None, slides: Some(NO_VISION) });
+        assert_eq!(lmstudio_fit(&json!({"type": "llm", "max_context_length": 131_072, "capabilities": {"vision": true}})).slides, None);
         assert_eq!(lmstudio_loaded(&entry), vec![4096]);
         assert_eq!(lmstudio_fit(&json!({"type": "embedding", "max_context_length": 2048})).summary, Some(NOT_TEXT));
     }

@@ -391,15 +391,16 @@ export type MeetingEffort = "low" | "medium" | "high";
 export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | null };
 /** A trial summary ("Guardarlo como prueba"): written beside the summary of the meeting, kept in memory until "Usar este" or "Descartar". */
 export type MeetingTrial = { state: "working" | "ready" | "failed"; code: string | null; summary: LiveSummary | null; profile: MeetingProfile };
-export type MeetingRole = "format" | "summary";
+export type MeetingRole = "format" | "summary" | "slides";
 /** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
-export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost; own?: MeetingOwnFit; router?: MeetingRouter };
+/** `sees`: whether the model reads images, when its service says so (shared screens need it); absent when unknown. */
+export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[]; cost?: MeetingModelCost; own?: MeetingOwnFit; router?: MeetingRouter; sees?: boolean };
 /** What OpenRouter says of a model: it costs nothing, it has an endpoint that keeps no prompt (zero data retention), what it reads, and what it is. */
 export type MeetingRouter = { free: boolean; zdr: boolean; /** The most tokens it reads. */ context?: number; /** The first words of OpenRouter's description of it (text only). */ about?: string };
 /** What is left on an OpenRouter account: its credits in US dollars, and the requests to free models left today of the day's limit. `null` is not known. */
 export type MeetingBalance = { credits: number | null; freeLeft: number | null; freeLimit: number | null };
 /** What a model of the person's own server (Ollama, LM Studio) can do: its longest context in tokens, and why each job may not use it. */
-export type MeetingOwnFit = { context: number; format: string | null; summary: string | null };
+export type MeetingOwnFit = { context: number; format: string | null; summary: string | null; slides: string | null };
 /** What a model costs in a Copilot plan, as its list says it: `multiplier` premium requests for one request (0 is included), or credits for a million tokens read (`input`) and written (`output`). */
 export type MeetingModelCost = { multiplier: number | null; input: number | null; output: number | null };
 /** How much of a plan is left: the measure with the least left. `resetsAt` is in seconds since the Unix epoch. */
@@ -426,6 +427,8 @@ export type MeetingsSettings = {
   format: MeetingProfile;
   /** The running summary, the final summary and the title. An older file called it `engine`. */
   summary: MeetingProfile;
+  /** What looks at the frames of shared screens: a model that reads images. Without one no frame is taken. */
+  slides: MeetingProfile;
   /** Correct the text while the meeting runs (more requests and credit). Off, the text is corrected once when the meeting ends. */
   liveFormat: boolean;
   /** A finished meeting gets its type, tags, and folder by itself (on by default). Off, they wait as suggestions. */
@@ -466,7 +469,7 @@ export type MeetingsState = {
   /** The original text of the summary instructions. */
   summaryInstructions: string;
   /** The model that each plan suggests for each job, and the effort that goes with it. */
-  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string>; effort: Record<MeetingRole, Record<MeetingPlan, MeetingEffort>>; openrouter: Record<MeetingRole, string[]> };
+  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string>; slides: Record<MeetingPlan, string>; effort: Record<MeetingRole, Record<MeetingPlan, MeetingEffort>>; openrouter: Record<MeetingRole, string[]> };
   /** Whether the system lets Lazy Worker use the microphone. */
   microphone: "allowed" | "notAsked" | "denied";
   /** Whether the system already lets the app read the screen. A recording that keeps shared screens explains it first. */
@@ -904,6 +907,7 @@ export const defaults: Preferences = {
     ownerName: null,
     format: { engine: { kind: "unset" }, effort: null },
     summary: previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "unset" }, effort: null },
+    slides: { engine: { kind: "unset" }, effort: null },
     liveFormat: false,
     autoOrganize: true,
     ownServerStart: true,

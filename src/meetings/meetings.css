@@ -509,6 +509,7 @@
 .meetings-job-run { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
 .meetings-job-choice { display: flex; justify-content: flex-end; }
 .meetings-job-more { display: flex; justify-content: flex-end; }
+.meetings-job-controls { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
 /* A lit row glows a little past its edges, so the light frames the icon and the button instead of touching them. The
    window body gives that margin room (it clips at its padding), and the light is a layer under the row, so nothing moves. */
 .meetings-job { isolation: isolate; }

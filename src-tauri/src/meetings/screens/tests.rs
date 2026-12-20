@@ -10,7 +10,10 @@ use crate::{
         Source,
     },
 };
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
+
+/// What the engine says of each frame in a test: a frame that is not named is clearly shared content in `STAGE`.
+pub(crate) type Answers = HashMap<u64, super::Seen>;
 
 struct Folder(PathBuf);
 
@@ -64,13 +67,15 @@ fn fixture(shared_screens: bool, propose_names: bool, script: Vec<Message>) -> F
 
 /// The same, with the answer of the store of models (`None`: no models, no complaint).
 fn fixture_with(shared_screens: bool, propose_names: bool, script: Vec<Message>, models: Option<Code>) -> Fixture {
-    prepared(shared_screens, propose_names, script, models, Arc::new(MeetingAudio::default()), |_, _| {})
+    prepared(shared_screens, propose_names, script, Some(Answers::new()), models, Arc::new(MeetingAudio::default()), |_, _| {})
 }
 
 fn prepared(
     shared_screens: bool,
     propose_names: bool,
     script: Vec<Message>,
+    // `None`: no engine of shared screens is chosen.
+    answers: Option<Answers>,
     models: Option<Code>,
     audio: Arc<MeetingAudio>,
     prepare: impl FnOnce(&Recorder, Arc<Vault>),
@@ -80,7 +85,10 @@ fn prepared(
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     let recorder = Recorder::new(audio, vault.clone());
     prepare(&recorder, vault.clone());
-    let settings = Settings { shared_screens, propose_names, require_touch_id: false, ..Settings::default() };
+    use crate::meetings::settings::{Engine, Plan, Profile};
+    let engine = if answers.is_some() { Engine::Plan { plan: Plan::Copilot, model: None } } else { Engine::Unset };
+    let (slides, answers) = (Profile { engine, effort: None }, answers.unwrap_or_default());
+    let settings = Settings { shared_screens, propose_names, require_touch_id: false, slides: slides.clone(), ..Settings::default() };
     recorder.set_settings(Arc::new(move || settings.clone()));
     let naming = Naming::new(vault.clone());
     let app = if matches!(script.first(), Some(Message::Event(ScreenEvent::Window(Layout::Teams)))) { "teams" } else { "zoom" };
@@ -90,7 +98,9 @@ fn prepared(
     if let Some(code) = models {
         screens.set_models(Arc::new(move || Err(code)));
     }
-    let reading = Settings { shared_screens, propose_names, ..Settings::default() };
+    // The engine answers at once, before the window's next message: the order of a test is the order of its script.
+    screens.set_eyes(Arc::new(move |_, glance, reply| reply(answers.get(&glance.frame).cloned().unwrap_or(Ok(Some(Analysis { shared: true, people: false, rect: Some(STAGE) }))))));
+    let reading = Settings { shared_screens, propose_names, slides, ..Settings::default() };
     screens.set_settings(Arc::new(move || reading.clone()));
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
@@ -131,14 +141,14 @@ fn thumb(frame: u64, seed: u32) -> Thumb {
     Thumb { frame, width, height, rgba }
 }
 
-fn shared(rect: Rect) -> ScreenEvent {
-    ScreenEvent::Analysis { frame: 0, answer: Some(Analysis { shared: true, people: false, rect: Some(rect) }) }
+/// The frame that the adapter shows the engine (its faces covered).
+pub(crate) fn glance(frame: u64) -> Message {
+    Message::Glance(Picture { frame, width: 4, height: 2, rgba: vec![128; 32] })
 }
 
-/// The model's answer and the face gate for `frame`.
-fn answers(frame: u64, rect: Rect, scores: Option<Vec<f32>>) -> Vec<Message> {
-    let ScreenEvent::Analysis { answer, .. } = shared(rect) else { unreachable!() };
-    vec![Message::Event(ScreenEvent::Analysis { frame, answer }), Message::Event(ScreenEvent::Faces { frame, scores })]
+/// The frame for the engine and the face gate for `frame`. The engine's answer comes from the fixture's `Answers`.
+fn answers(frame: u64, scores: Option<Vec<f32>>) -> Vec<Message> {
+    vec![glance(frame), Message::Event(ScreenEvent::Faces { frame, scores })]
 }
 
 const STAGE: Rect = Rect { x: 0.05, y: 0.22, w: 0.9, h: 0.76 };
@@ -158,7 +168,7 @@ fn the_call_window_names_the_meeting() {
 #[test]
 fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_of_it() {
     let mut script = vec![Message::Event(ScreenEvent::Ready), Message::Event(ScreenEvent::Window(Layout::Zoom)), Message::Frame(thumb(1, 1))];
-    script.extend(answers(1, STAGE, Some(vec![])));
+    script.extend(answers(1, Some(vec![])));
     script.push(Message::Picture(cut(1)));
     let f = fixture(true, false, script);
     wait_for("the picture", || !f.events.lock().unwrap().is_empty());
@@ -186,27 +196,25 @@ fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_o
 fn an_answer_that_is_not_a_clear_yes_never_cuts_a_picture() {
     // Each frame is another slide; each one ends at a different step: no answer, not shared, people in it, a bad box,
     // a face, a doubtful face, no gate. Then one clear frame.
-    let people = ScreenEvent::Analysis { frame: 3, answer: Some(Analysis { shared: true, people: true, rect: Some(STAGE) }) };
-    let not_shared = ScreenEvent::Analysis { frame: 2, answer: Some(Analysis { shared: false, people: false, rect: None }) };
-    let bad_box = ScreenEvent::Analysis { frame: 4, answer: Some(Analysis { shared: true, people: false, rect: Some(Rect::new(0.5, 0.5, 0.9, 0.9)) }) };
-    let mut script = vec![
-        Message::Frame(thumb(1, 1)),
-        Message::Event(ScreenEvent::Analysis { frame: 1, answer: None }),
-        Message::Frame(thumb(2, 2)),
-        Message::Event(not_shared),
-        Message::Frame(thumb(3, 3)),
-        Message::Event(people),
-        Message::Frame(thumb(4, 4)),
-        Message::Event(bad_box),
-    ];
+    let said = Answers::from([
+        (1, Ok(None)),
+        (2, Ok(Some(Analysis { shared: false, people: false, rect: None }))),
+        (3, Ok(Some(Analysis { shared: true, people: true, rect: Some(STAGE) }))),
+        (4, Ok(Some(Analysis { shared: true, people: false, rect: Some(Rect::new(0.5, 0.5, 0.9, 0.9)) }))),
+    ]);
+    let mut script = Vec::new();
+    for frame in 1..=4u64 {
+        script.push(Message::Frame(thumb(frame, frame as u32)));
+        script.push(glance(frame));
+    }
     for (frame, scores) in [(5u64, Some(vec![0.9])), (6, Some(vec![0.31])), (7, None)] {
         script.push(Message::Frame(thumb(frame, frame as u32)));
-        script.extend(answers(frame, STAGE, scores));
+        script.extend(answers(frame, scores));
     }
     script.push(Message::Frame(thumb(8, 8)));
-    script.extend(answers(8, STAGE, Some(vec![0.1])));
+    script.extend(answers(8, Some(vec![0.1])));
     script.push(Message::Picture(cut(8)));
-    let f = fixture(true, false, script);
+    let f = prepared(true, false, script, Some(said), None, Arc::new(MeetingAudio::default()), |_, _| {});
     wait_for("the one picture", || !f.events.lock().unwrap().is_empty());
     assert_eq!(keeps(&f), vec![8], "only the frame that was clearly shared content with no face was cut");
     assert_eq!(f.vault.read(&f.meeting).unwrap().pictures.len(), 1);
@@ -217,11 +225,11 @@ fn an_answer_that_is_not_a_clear_yes_never_cuts_a_picture() {
 fn a_window_that_did_not_change_is_not_analyzed_and_a_same_slide_is_not_kept_twice() {
     // Frame 2 is frame 1 again (a ring or a cursor changed nothing of the picture); frame 3 is another slide.
     let mut script = vec![Message::Frame(thumb(1, 1))];
-    script.extend(answers(1, STAGE, Some(vec![])));
+    script.extend(answers(1, Some(vec![])));
     script.push(Message::Picture(cut(1)));
     script.push(Message::Frame(thumb(2, 1)));
     script.push(Message::Frame(thumb(3, 2)));
-    script.extend(answers(3, STAGE, Some(vec![])));
+    script.extend(answers(3, Some(vec![])));
     script.push(Message::Picture(cut(3)));
     let f = fixture(true, false, script);
     wait_for("two pictures", || f.events.lock().unwrap().len() == 2);
@@ -287,9 +295,9 @@ fn missing_screen_models_are_told_once_and_the_session_still_opens() {
 
 /// Play the native model test's decoded meeting into the watcher. The last marker is a barrier:
 /// no check races a frame that the watcher has not processed yet.
-pub(crate) fn check_video(mut script: Vec<Message>, expected: Picture, audio: Arc<MeetingAudio>, prepare: impl FnOnce(&Recorder, Arc<Vault>)) -> Fixture {
+pub(crate) fn check_video(mut script: Vec<Message>, answers: Answers, expected: Picture, audio: Arc<MeetingAudio>, prepare: impl FnOnce(&Recorder, Arc<Vault>)) -> Fixture {
     script.push(Message::Event(ScreenEvent::Call { open: true, title: Some("End of video".into()) }));
-    let f = prepared(true, false, script, None, audio, prepare);
+    let f = prepared(true, false, script, Some(answers), None, audio, prepare);
     wait_for("the end of the video", || f.vault.read(&f.meeting).unwrap().item.suggested_title.as_deref() == Some("End of video"));
     let commands = f.screen.commands.all();
     let analyzed: Vec<_> = commands.iter().filter_map(|c| if let Command::Analyze { frame } = c { Some(*frame) } else { None }).collect();
@@ -302,4 +310,33 @@ pub(crate) fn check_video(mut script: Vec<Message>, expected: Picture, audio: Ar
     assert_eq!((width, height), (expected.width, expected.height));
     assert!(rgba == expected.rgba, "the vault must return the exact cut");
     f
+}
+
+#[test]
+fn an_engine_that_fails_is_said_once_and_without_an_engine_no_frame_is_judged() {
+    // Two frames the engine fails on, then a clear one: the person hears of the failure once, and the clear one is kept.
+    let mut script = Vec::new();
+    for frame in 1..=2u64 {
+        script.push(Message::Frame(thumb(frame, frame as u32)));
+        script.push(glance(frame));
+    }
+    script.push(Message::Frame(thumb(3, 3)));
+    script.extend(answers(3, Some(vec![])));
+    script.push(Message::Picture(cut(3)));
+    let failing = Answers::from([(1, Err(super::look::FAILED)), (2, Err(super::look::FAILED))]);
+    let f = prepared(true, false, script, Some(failing), None, Arc::new(MeetingAudio::default()), |_, _| {});
+    wait_for("the picture", || !f.events.lock().unwrap().is_empty());
+    assert_eq!(f.warnings.lock().unwrap().as_slice(), [super::look::FAILED]);
+    assert_eq!(keeps(&f), vec![3]);
+    f.recorder.stop();
+    // No engine: said once, the window is watched without frames, and none is analyzed.
+    let script = vec![Message::Frame(thumb(1, 1)), glance(1)];
+    let f = prepared(true, false, script, None, None, Arc::new(MeetingAudio::default()), |_, _| {});
+    wait_for("the warning", || !f.warnings.lock().unwrap().is_empty());
+    assert_eq!(f.warnings.lock().unwrap().as_slice(), [super::NO_ENGINE]);
+    thread::sleep(Duration::from_millis(200));
+    let commands = f.screen.commands.all();
+    assert!(matches!(&commands[0], Command::Watch { pictures: false, .. }), "{commands:?}");
+    assert!(!commands.iter().any(|command| matches!(command, Command::Analyze { .. })));
+    f.recorder.stop();
 }

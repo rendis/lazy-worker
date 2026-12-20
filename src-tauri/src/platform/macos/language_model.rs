@@ -9,7 +9,7 @@ use crate::platform::{
 };
 use super::helper_link::Link;
 use meetings_wire::{
-    llm::{read_answer, write_look, write_request, LlmAnswer, LlmRequest, MAX_EMBED_TEXTS},
+    llm::{read_answer, write_request, LlmAnswer, LlmRequest, MAX_EMBED_TEXTS},
     FIRST_MODEL_FD,
 };
 use std::{
@@ -136,37 +136,5 @@ impl Drop for Session {
     /// A helper that does not end when asked is killed. Its model goes with it.
     fn drop(&mut self) {
         self.link.stop(frame(&LlmRequest::Quit).unwrap_or_default());
-    }
-}
-
-/// What Qwen3-VL said of a picture, as the helper checked it: `rect` is `[x, y, width, height]` as fractions.
-pub struct Seen {
-    pub shared: bool,
-    pub people: bool,
-    pub rect: Option<[f32; 4]>,
-}
-
-/// The vision model of shared screens, loaded in a helper of its own (`vision` mode). It keeps no picture.
-pub struct Eyes {
-    session: Session,
-}
-
-/// A picture that is not read in this time is dropped: a helper that takes longer is stuck, and is killed.
-const LOOK_WAIT: Duration = Duration::from_secs(120);
-
-/// Loads Qwen3-VL (`vision`) and its projector. It waits for the model, so it takes seconds.
-pub fn open_eyes(vision: &File, projector: &File) -> Result<Eyes, Code> {
-    Ok(Eyes { session: start(&[vision, projector], "vision")? })
-}
-
-impl Eyes {
-    /// Reads one picture of `width` by `height` pixels of red, green, blue.
-    pub fn look(&mut self, width: u32, height: u32, rgb: &[u8]) -> Result<Seen, Code> {
-        let mut bytes = Vec::with_capacity(rgb.len() + 13);
-        write_look(&mut bytes, width, height, rgb).map_err(|_| FAILED)?;
-        match self.session.link.ask(bytes, LOOK_WAIT) {
-            Some(LlmAnswer::Seen { shared, people, rect }) => Ok(Seen { shared, people, rect }),
-            _ => Err(FAILED),
-        }
     }
 }

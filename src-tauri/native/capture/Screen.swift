@@ -13,19 +13,20 @@
 //   {"cmd":"watch","bundles":[..],"browsers":[..],"pictures":true}   find the window of those programs
 //   {"cmd":"read"}                                                    one reading of the window now (frame 0)
 //   {"cmd":"keep","frame":N,"x":..,"y":..,"w":..,"h":..}               the cut of frame N (fractions of the window)
-//   {"cmd":"analyze","frame":N}                                       the model's look at frame N: the frame goes to the app as kind 6
+//   {"cmd":"analyze","frame":N}                                       the engine's look at frame N: the frame goes to the app as kind 6
 //   {"cmd":"screen","frame":N,"x":..,"y":..,"w":..,"h":..}             the face gate on the cut of frame N: the cut goes to the app as kind 7
 //   {"cmd":"stop"}  {"cmd":"quit"}
 // Helper to app:
-//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"call"(open, title or none)|"denied"|"failed"|"dropped"(frame), "analysis"(frame, answer: {shared, people, box} or none), "faces"(frame, scores or none)}. "dropped" answers a
-//           `keep` that sends no picture, so the app does not wait for it.
+//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"call"(open, title or none)|"denied"|"failed"|"dropped"(frame), "faces"(frame, scores or none)}. "dropped" answers a
+//           `keep` or an `analyze` that sends no picture, so the app does not wait for it.
 //   kind 5: a small frame (like a picture, at most thumbWidth wide), sent for each frame that changed, to be hashed.
 //   kind 3: a look (JSON) of a reading for a name (frame 0): frame, layout, w, h, faces, tiles, texts [{t, r}], highlight. Rectangles are
 //           [x, y, w, h] as fractions of the window from its top left.
 //   kind 4: a picture: frame u64, width u32, height u32, then red, green, blue, alpha bytes.
-//   kind 6: the frame for the vision model, in the shape of a picture (at most 1024 wide, 1024 by 768 pixels). Kind 7: the cut of a frame for
-//           the face gate (at most 1280 wide, 1300000 pixels). The models run in the app's helpers, not here: this program only
-//           reads the window. The app answers its own caller, so nothing but a failure to cut sends an `analysis` or `faces` event here.
+//   kind 6: the frame for the engine, in the shape of a picture: the faces and upper bodies that Vision finds on the whole frame are
+//           filled grey first, then it is cut down to at most 512 pixels on a side, so a face that Vision missed is too small to
+//           know. The app sends it to the engine the person chose. Kind 7: the cut of a frame for the face gate (at most 1280 wide,
+//           1300000 pixels), read by the app's helper. Nothing but a failure to cut sends a `faces` event here.
 
 import CoreGraphics
 import CoreImage
@@ -86,6 +87,34 @@ func describe(_ image: CGImage, accurate: Bool, tiles wantTiles: Bool, faces wan
     if wantFaces { described.faces = (faces.results ?? []).map { topLeft($0.boundingBox) } }
     if wantTiles { described.tiles = (rectangles.results ?? []).map { topLeft($0.boundingBox) } }
     return described
+}
+
+// MARK: - the frame for the engine
+
+/// The longest side of the frame that leaves this device for the engine. At 512 the engine still finds a slide's box (20 of
+/// 21 real frames of Zoom, Teams and Meet with Claude Haiku 5.5, 2026-12-20), and a face is a few pixels.
+let glanceSide = 512
+
+/// The frame with every face (its box grown by half) and every upper body that Vision finds filled grey, on the whole
+/// frame before it is made small. `nil` when Vision cannot read it: the frame then never leaves.
+func coverPeople(_ image: CGImage) -> CGImage? {
+    let faces = VNDetectFaceRectanglesRequest()
+    let bodies = VNDetectHumanRectanglesRequest()
+    bodies.upperBodyOnly = true
+    do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([faces, bodies]) } catch { return nil }
+    let (width, height) = (image.width, image.height)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    let frame = CGRect(x: 0, y: 0, width: width, height: height)
+    context.draw(image, in: frame)
+    context.setFillColor(CGColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1))
+    // Vision's boxes are fractions from the bottom left, as the context's own space.
+    let boxes = (faces.results ?? []).map { $0.boundingBox.insetBy(dx: -$0.boundingBox.width * 0.5, dy: -$0.boundingBox.height * 0.5) } + (bodies.results ?? []).map { $0.boundingBox }
+    for box in boxes {
+        context.fill(CGRect(x: box.minX * Double(width), y: box.minY * Double(height), width: box.width * Double(width), height: box.height * Double(height)).intersection(frame))
+    }
+    return context.makeImage()
 }
 
 // MARK: - the mark of the speaker
@@ -435,13 +464,15 @@ final class ScreenWatcher {
         wire.send(kind: 5, payload, droppable: true)
     }
 
-    /// The app asks the model about a frame. The frame is pinned for the model and for the cut that may follow, and a copy of
-    /// at most 1024 pixels wide goes to the app, whose helper holds the model. A frame that is gone has no answer.
+    /// The app asks the engine about a frame. The frame is pinned for the cut that may follow, and a copy with its people
+    /// covered, at most `glanceSide` pixels on a side, goes to the app. A frame that is gone, or that cannot be covered, is dropped.
     func analyze(frame: UInt64) {
         work.async {
             if let held = self.held, held.number == frame { self.pinned = held }
-            guard let pinned = self.pinned, pinned.number == frame, let bytes = rgbaBytes(pinned.image, maxWidth: 1024, maxPixels: 1024 * 768) else {
-                wire.event(["event": "analysis", "frame": frame])
+            guard let pinned = self.pinned, pinned.number == frame, let covered = coverPeople(pinned.image),
+                  let bytes = rgbaBytes(covered, maxWidth: min(glanceSide, glanceSide * covered.width / max(1, covered.height)))
+            else {
+                wire.event(["event": "dropped", "frame": frame])
                 return
             }
             wire.send(kind: 6, Self.picture(frame: frame, bytes), droppable: false)

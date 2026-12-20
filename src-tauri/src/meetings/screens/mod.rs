@@ -3,7 +3,8 @@
 //! While a meeting is recorded (and not paused), one thread watches the window of the meeting program through the
 //! platform (`MeetingScreen`):
 //! - **Pictures** (setting "Pantallas compartidas"): the platform sends a small picture of each frame, `change` hashes it
-//!   (a perceptual hash), and only a window that changed is analyzed by the platform's vision model (`Command::Analyze`).
+//!   (a perceptual hash), and only a window that changed is shown to the engine of shared screens (`Command::Analyze` gives
+//!   the frame with the faces it found covered, at most 512 pixels wide; `look` asks the engine on a thread of its own).
 //!   `rule` takes its answer as untrusted data: shared content, no people, a box inside the window. The platform then
 //!   looks for faces in that cut (`Command::Screen`, the gate: a face, a doubtful score or no answer drops the frame),
 //!   `change` says whether the cut is a new picture, and only then the platform cuts the area out of the frame it holds.
@@ -12,7 +13,8 @@
 //! - **Names** (setting "Proponer nombres de voces", Zoom and Meet): every few seconds the window is read once, the
 //!   name on the tile that the program marks is a sighting for `naming`, and the frame is gone at once.
 //!
-//! The pictures never go to the AI engine, and nothing here reaches a log, a title or a notification. The system's
+//! The kept pictures never go to the AI engine (only the covered glance does), and nothing here reaches a log, a title or a
+//! notification. The system's
 //! permission to read other programs' windows is asked when the watch starts, which only happens while the person
 //! records with a setting on.
 //!
@@ -20,6 +22,7 @@
 //! recording stops or pauses, or when both settings are off.
 
 pub mod change;
+pub mod look;
 pub mod picture;
 pub mod protocol;
 pub mod reading;
@@ -39,7 +42,10 @@ use crate::platform::{
 use change::{Fingerprint, Fingerprinter, Kept, Verdict};
 use serde::Serialize;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -73,6 +79,8 @@ const READ_WAIT: Duration = Duration::from_secs(15);
 pub const DENIED: Code = "meetingsScreenDenied";
 /// The models of the pictures are not on this device (the store says `meetingsModelsMissing`): the person downloads them in the settings.
 pub const MODELS_MISSING: Code = "meetingsScreenModelsMissing";
+/// No engine of shared screens is chosen, so no frame can be judged.
+pub const NO_ENGINE: Code = "meetingsSlidesNoEngine";
 const MODELS_MISSING_FILES: Code = super::models::MISSING;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -124,8 +132,21 @@ fn status_word(status: &Status) -> &'static str {
 type Events = Arc<dyn Fn(Event) + Send + Sync>;
 type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
 type Warn = Arc<dyn Fn(Code) + Send + Sync>;
+/// Whether frames are taken: the setting is on and an engine is chosen to judge them.
+fn pictures(settings: &Settings) -> bool {
+    settings.shared_screens && settings.slides.engine != super::settings::Engine::Unset
+}
+
 /// Opens the model files of the pictures, or says which are missing. `Ok(None)` for no models at all (tests).
 type Models = Arc<dyn Fn() -> Result<Option<ScreenModels>, Code> + Send + Sync>;
+/// The engine's answer about a frame, or why there is none.
+pub type Seen = Result<Option<Analysis>, Code>;
+/// The engine's answer about a frame, as its thread sends it back.
+type Answer = (u64, Seen);
+/// Asks the engine of shared screens about a frame of a meeting (`look::ask`, with what the call used kept in the meeting),
+/// and gives the answer to the reply. The app asks on a thread of its own, so the window is still followed while the engine
+/// thinks; a reply that never comes frees the way after `ANALYZE_WAIT`.
+pub type Eyes = Arc<dyn Fn(String, Picture, Box<dyn FnOnce(Seen) + Send>) + Send + Sync>;
 
 pub struct Screens {
     screen: Arc<dyn MeetingScreen>,
@@ -136,6 +157,7 @@ pub struct Screens {
     events: Mutex<Events>,
     warn: Mutex<Warn>,
     models: Mutex<Models>,
+    eyes: Mutex<Option<Eyes>>,
     status: Mutex<(String, Status)>,
     analyze_every: Mutex<Duration>,
 }
@@ -169,6 +191,10 @@ struct Following {
     analyzed_at: Instant,
     /// The frame in analysis or at the face gate.
     pending: Option<Pending>,
+    /// The engine's answers, from the thread that asked it: the frame, and the answer or why there is none.
+    answers: (Sender<Answer>, Receiver<Answer>),
+    /// The engine failed once for this recording and the person was told.
+    told_eyes: bool,
     /// The pictures kept lately, the hash of the one in flight, and the older ones that it replaces.
     kept: Kept,
     in_flight: Option<(Fingerprint, Vec<usize>)>,
@@ -194,6 +220,7 @@ impl Screens {
             events: Mutex::new(Arc::new(|_| {})),
             warn: Mutex::new(Arc::new(|_| {})),
             models: Mutex::new(Arc::new(|| Ok(None))),
+            eyes: Mutex::default(),
             status: Mutex::default(),
             analyze_every: Mutex::new(ANALYZE_EVERY),
         });
@@ -219,6 +246,11 @@ impl Screens {
     /// Where the model files of the pictures come from. Without them (or when they are missing) no picture is ever kept.
     pub fn set_models(&self, models: Models) {
         *self.models.lock().unwrap() = models;
+    }
+
+    /// How a frame is shown to the engine of shared screens. Without it no frame is judged, so no picture is kept.
+    pub fn set_eyes(&self, eyes: Eyes) {
+        *self.eyes.lock().unwrap() = Some(eyes);
     }
 
     pub fn set_warning(&self, warn: Warn) {
@@ -262,7 +294,7 @@ impl Screens {
         loop {
             let settings = self.settings();
             let want = self.recorder.watching().filter(|_| settings.shared_screens || settings.propose_names);
-            let key = want.as_ref().map(|watch| (watch.id.clone(), settings.shared_screens, settings.propose_names));
+            let key = want.as_ref().map(|watch| (watch.id.clone(), pictures(&settings), settings.propose_names));
             // Another recording, a setting that changed, or none: the session ends here (its helper stops capturing).
             if following.as_ref().map(|current| &current.key) != key.as_ref() {
                 following = None;
@@ -330,14 +362,28 @@ impl Screens {
                 }
                 self.handle(current, message);
             }
+            while let Ok((frame, answer)) = current.answers.1.try_recv() {
+                let answer = answer.unwrap_or_else(|code| {
+                    if !std::mem::replace(&mut current.told_eyes, true) {
+                        self.warn(code);
+                    }
+                    None
+                });
+                self.analysis(current, frame, answer.as_ref());
+            }
             self.advance(current);
             self.read_names(current);
         }
     }
 
     fn follow(&self, watch: &Watching, settings: &Settings) -> Result<Following, Code> {
-        // The models only matter for pictures. A missing file is told once, and the session still serves the names.
-        let models = if settings.shared_screens {
+        // Without an engine that looks at the frames, no frame is taken: told once, and the names still work. The models
+        // only matter for pictures. A missing file is told once, and the session still serves the names.
+        let pictures = pictures(settings);
+        if settings.shared_screens && !pictures {
+            self.warn(NO_ENGINE);
+        }
+        let models = if pictures {
             let opened = (self.models.lock().unwrap().clone())();
             match opened {
                 Ok(models) => models,
@@ -351,12 +397,12 @@ impl Screens {
             None
         };
         let session = self.screen.open(models)?;
-        session.send(Command::Watch { apps: watch.apps.clone(), browsers: watch.browsers.clone(), pictures: settings.shared_screens })?;
+        session.send(Command::Watch { apps: watch.apps.clone(), browsers: watch.browsers.clone(), pictures })?;
         Ok(Following {
-            key: (watch.id.clone(), settings.shared_screens, settings.propose_names),
+            key: (watch.id.clone(), pictures, settings.propose_names),
             meeting: watch.id.clone(),
             session,
-            pictures: settings.shared_screens,
+            pictures,
             names: settings.propose_names,
             layout: None,
             next_picture: 1,
@@ -366,6 +412,8 @@ impl Screens {
             analyzed: None,
             analyzed_at: Instant::now() - ANALYZE_EVERY,
             pending: None,
+            answers: channel(),
+            told_eyes: false,
             kept: Kept::default(),
             in_flight: None,
             reading: None,
@@ -418,8 +466,12 @@ impl Screens {
                 if current.keeping.is_some_and(|(asked, ..)| asked == frame) {
                     current.keeping = None;
                 }
+                // A frame that could not be shown to the engine frees the way for the next one.
+                if current.pending.as_ref().is_some_and(|pending| pending.area.is_none() && pending.thumb.frame == frame) {
+                    current.pending = None;
+                }
             }
-            Message::Event(ScreenEvent::Analysis { frame, answer }) => self.analysis(current, frame, answer.as_ref()),
+            Message::Glance(glance) => self.glance(current, glance),
             Message::Event(ScreenEvent::Faces { frame, scores }) => self.faces(current, frame, scores.as_deref()),
             Message::Frame(thumb) => {
                 if current.pictures {
@@ -485,7 +537,22 @@ impl Screens {
         }
     }
 
-    /// The model's answer: the area to look for faces in, or the end of this frame.
+    /// The frame to show the engine came: the engine is asked, and its answer comes back through `answers`.
+    fn glance(&self, current: &mut Following, glance: Picture) {
+        if !current.pending.as_ref().is_some_and(|pending| pending.area.is_none() && pending.thumb.frame == glance.frame) {
+            return;
+        }
+        let Some(eyes) = self.eyes.lock().unwrap().clone() else {
+            current.pending = None;
+            return;
+        };
+        let (answers, frame) = (current.answers.0.clone(), glance.frame);
+        eyes(current.meeting.clone(), glance, Box::new(move |seen| {
+            let _ = answers.send((frame, seen));
+        }));
+    }
+
+    /// The engine's answer: the area to look for faces in, or the end of this frame.
     fn analysis(&self, current: &mut Following, frame: u64, answer: Option<&Analysis>) {
         let Some(pending) = current.pending.as_mut().filter(|pending| pending.area.is_none() && pending.thumb.frame == frame) else { return };
         match rule::shared_area(answer) {

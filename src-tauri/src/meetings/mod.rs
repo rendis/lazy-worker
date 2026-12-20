@@ -196,6 +196,17 @@ impl Meetings {
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), engine::plans::Plans::new(secrets), model_servers);
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
+        // The engine of shared screens judges each new frame on a thread of its own; what the call used is kept in the meeting.
+        let (looking, used) = (engines.clone(), vault.clone());
+        screens.set_eyes(Arc::new(move |meeting, glance, reply| {
+            let (looking, used) = (looking.clone(), used.clone());
+            // A thread that cannot start drops the reply: the frame is let go after its wait.
+            let _ = std::thread::Builder::new().name("meeting-eyes".into()).spawn(move || {
+                let (answer, spent) = looking.run_metered(settings::Role::Slides, None, |writer| screens::look::ask(writer, &glance));
+                let _ = used.add_usage(&meeting, spent);
+                reply(answer);
+            });
+        }));
         // A meeting deleted (or kept as its summary only) loses at once what is kept outside the vault for it: the audio of its
         // end pass, and the lines that its summary worker holds.
         let (heard, summarized) = (Arc::downgrade(&transcription), Arc::downgrade(&summaries));
@@ -434,10 +445,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         SetMeetingEngine { role, profile } => {
             profile.engine.validate()?;
-            save(controller, |current| match role {
-                settings::Role::Format => current.format = profile,
-                settings::Role::Summary => current.summary = profile,
-            })?;
+            save(controller, |current| *current.profile_mut(role) = profile)?;
             // The meetings that waited for an engine get their summaries now, with no lock of the app held.
             if role == settings::Role::Summary {
                 let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
@@ -1011,8 +1019,8 @@ mod tests {
     fn a_model_for_one_run_must_be_listed_with_an_effort_it_takes() {
         use settings::{Effort, Engine, Plan};
         let listed = vec![
-            engine::effort::ModelChoice { id: "fast".into(), name: "Fast".into(), efforts: Vec::new(), cost: None, own: None, router: None },
-            engine::effort::ModelChoice { id: "deep".into(), name: "Deep".into(), efforts: vec![Effort::Low, Effort::Medium], cost: None, own: None, router: None },
+            engine::effort::ModelChoice { id: "fast".into(), name: "Fast".into(), efforts: Vec::new(), cost: None, own: None, router: None, sees: None },
+            engine::effort::ModelChoice { id: "deep".into(), name: "Deep".into(), efforts: vec![Effort::Low, Effort::Medium], cost: None, own: None, router: None, sees: None },
         ];
         assert_eq!(check_listed(&listed, "deep", Some(Effort::Medium)), Ok(()));
         assert_eq!(check_listed(&listed, "deep", None), Ok(()));

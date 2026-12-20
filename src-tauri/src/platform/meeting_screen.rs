@@ -97,7 +97,7 @@ pub struct Thumb {
     pub rgba: Vec<u8>,
 }
 
-/// What the adapter's model says of a frame. The caller treats it as untrusted data.
+/// What the engine says of a frame (`meetings::screens::look`). It is untrusted data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Analysis {
     /// The frame shows content that somebody shares (a slide, a document, a program), not only the meeting.
@@ -128,7 +128,8 @@ pub enum Command {
     /// The cut of this frame, as a `Picture`. The adapter keeps nothing of the frame afterwards, and measures later
     /// changes against this cut.
     Keep { frame: u64, rect: Rect },
-    /// Asks the adapter's model about a frame: `Event::Analysis`.
+    /// Asks for the frame to show the engine: a `Message::Glance` with the faces that the adapter found covered, at most
+    /// 512 pixels wide, or `Event::Dropped` when it cannot.
     Analyze { frame: u64 },
     /// Looks for faces in the cut `rect` of a frame, the gate before a picture is kept: `Event::Faces`.
     Screen { frame: u64, rect: Rect },
@@ -151,8 +152,6 @@ pub enum Event {
     Denied,
     /// The adapter dropped the cut that was asked for (the frame was replaced, or the cut was empty): no `Picture` follows.
     Dropped(u64),
-    /// The answer to `Analyze`: `None` when the adapter has no answer (no model, or it failed).
-    Analysis { frame: u64, answer: Option<Analysis> },
     /// The answer to `Screen`: the score (`0.0..=1.0`) of each face found, or `None` when it cannot look (then the caller
     /// drops the frame: a picture is never kept without this gate).
     Faces { frame: u64, scores: Option<Vec<f32>> },
@@ -165,6 +164,8 @@ pub enum Message {
     Look(Look),
     Frame(Thumb),
     Picture(Picture),
+    /// The answer to `Analyze`: the frame to show the engine, faces covered.
+    Glance(Picture),
     Event(Event),
     /// The session is over.
     Ended,
@@ -176,19 +177,16 @@ pub trait ScreenSession: Send + Sync {
     fn receive(&self, wait: Duration) -> Option<Message>;
 }
 
-/// The model files that read a frame, already opened and checked by the caller. The adapter hands them on and never opens
-/// a file by name. The models load when the first frame is analyzed, and go after a while without work or with the session.
+/// The model file of the face gate, already opened and checked by the caller. The adapter hands it on and never opens a file
+/// by name. It loads with the first cut, and goes after a while without work or with the session.
 pub struct ScreenModels {
-    /// The vision model that says what is shared and where (Qwen3-VL 4B), and the file that lets it read a picture.
-    pub vision: File,
-    pub projector: File,
     /// The face detector of the gate (YuNet).
     pub faces: File,
 }
 
 pub trait MeetingScreen: Send + Sync {
     /// Opens a session. Asking the system's permission to read windows happens at `Command::Watch`, never here. Without
-    /// `models` the session answers every `Analyze` and `Screen` with no answer, so no picture is ever kept.
+    /// `models` the session answers every `Screen` with no answer, so no picture is ever kept.
     fn open(&self, models: Option<ScreenModels>) -> Result<Box<dyn ScreenSession>, Code>;
 
     /// Whether the system already lets this app read the screen, without asking. The app explains the permission before

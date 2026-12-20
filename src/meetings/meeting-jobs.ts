@@ -38,6 +38,8 @@ type Host = {
   signIn(from: HTMLElement, plan: MeetingPlan): void;
   /** Opens the models of a plan that is signed in: which one writes, and with how much effort. */
   chooseModels(from: HTMLElement, plan: MeetingPlan): void;
+  /** Opens the models page on the slides: the model that reads images and finds the shared content. */
+  chooseSlides(from: HTMLElement): void;
   /** Adds a provider: from the catalog, or straight to the form of one template (`openrouter`, `ollama`, `lmstudio`). */
   addProvider(from: HTMLElement, template?: string): void;
   /** What keeps the summaries from working now, apart from a model. */
@@ -301,16 +303,34 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     const sharedScreens = slidesSwitch.input.checked;
     host.change(current => ({ ...current, sharedScreens, firstUseDone: true }));
   });
+  // The model that looks at the frames is the person's choice, as the summaries' is: with the switch on, the row says it and offers it.
+  const slidesWords = choiceWords();
+  const slidesChoose = actionButton({ icon: "list-checks", label: slidesWords, onClick: () => host.chooseSlides(slidesChoose) });
+  const slidesUnchosen = () => settings().sharedScreens && settings().slides.engine.kind === "unset";
+  const slidesEngine = () => {
+    const { engine, effort } = settings().slides;
+    if (engine.kind === "unset") return t("jobsSlidesUnchosen");
+    if (engine.kind === "plan") {
+      const word = effort ? fill(t("meetingsEffortWord"), { effort: t(effort === "low" ? "meetingsEffortLow" : effort === "medium" ? "meetingsEffortMedium" : "meetingsEffortHigh").toLowerCase() }) : "";
+      return [planName(engine.plan, t), named(engine.model ?? host.state()?.suggested.slides[engine.plan]), word].filter(Boolean).join(" · ");
+    }
+    return [host.servers().find(server => server.id === engine.server)?.name, named(engine.model)].filter(Boolean).join(" · ");
+  };
   const slides = row({
     id: "slides", glyph: "monitor", title: "needScreens", info: "jobsInfoSlides",
     all: () => ["screens"],
     active: () => (settings().sharedScreens ? ["screens"] : []),
-    line: () => fill(t("jobsSlidesLine"), { model: names(["screens"]) }),
+    line: () => (settings().sharedScreens ? `${slidesEngine()} · ${fill(t("jobsSlidesLine"), { model: names(["screens"]) })}` : fill(t("jobsSlidesLine"), { model: names(["screens"]) })),
+    warn: () => slidesUnchosen(),
     idle: () => off("screens"),
-    control: slidesSwitch.root,
+    control: h("span", { class: "meetings-job-controls" }, slidesChoose, slidesSwitch.root),
     draw: () => {
       slidesSwitch.input.checked = settings().sharedScreens;
       slidesSwitch.input.disabled = !host.enabled();
+      setText(slidesWords, t(settings().slides.engine.kind === "unset" ? "statusChoose" : "jobsChange"));
+      slidesChoose.toggleAttribute("data-attention", slidesUnchosen());
+      slidesChoose.disabled = !host.enabled();
+      setHidden(slidesChoose, !settings().sharedScreens);
     },
   });
 

@@ -286,7 +286,7 @@ impl Chat {
                 "/chat/completions",
                 json!({
                     "model": self.model,
-                    "messages": [{"role": "system", "content": prompt.system}, {"role": "user", "content": user}],
+                    "messages": [{"role": "system", "content": prompt.system}, {"role": "user", "content": prompt.chat_content()}],
                     "stream": false,
                 }),
             ),
@@ -295,7 +295,10 @@ impl Chat {
                 json!({
                     "model": self.model,
                     "system": prompt.system,
-                    "messages": [{"role": "user", "content": user}],
+                    "messages": [{"role": "user", "content": match prompt.image_base64() {
+                        Some(data) => json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}, {"type": "text", "text": user}]),
+                        None => json!(user),
+                    }}],
                 }),
             ),
             Wire::Responses => (
@@ -303,7 +306,10 @@ impl Chat {
                 json!({
                     "model": self.model,
                     "instructions": prompt.system,
-                    "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": user}]}],
+                    "input": [{"type": "message", "role": "user", "content": match prompt.image_url() {
+                        Some(url) => json!([{"type": "input_text", "text": user}, {"type": "input_image", "image_url": url}]),
+                        None => json!([{"type": "input_text", "text": user}]),
+                    }}],
                     "store": false,
                     "stream": true,
                 }),
@@ -342,6 +348,10 @@ impl Chat {
             request = request.header(name.as_str(), value.as_str());
         }
         request = self.authorize(request, used, false)?;
+        // Copilot takes a picture only when the request says it carries one (LiteLLM's `github_copilot` transformation).
+        if prompt.image.is_some() && matches!(self.auth, Auth::Plan(_, Plan::Copilot)) {
+            request = request.header("copilot-vision-request", "true");
+        }
         let response = request.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
         // With zero data retention asked, OpenRouter says 404 when no endpoint of the model keeps no prompt.
         if self.zdr && response.status().as_u16() == 404 {
@@ -564,7 +574,12 @@ pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
             // The zero data retention of each model comes from its own list (`fetch_models`).
             let free = id.ends_with(":free") || cost.is_some_and(|cost| cost.input == Some(0.0) && cost.output == Some(0.0));
             let router = router.then(|| effort::Router { free, zdr: false, context: entry.get("context_length").and_then(Value::as_u64), about: about(entry) });
-            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost, own: None, router })
+            let sees = if copilot {
+                entry.pointer("/capabilities/supports/vision").and_then(Value::as_bool).or(Some(false))
+            } else {
+                entry.pointer("/architecture/input_modalities").and_then(Value::as_array).map(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("image")))
+            };
+            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts, cost, own: None, router, sees })
         })
         .collect();
     if copilot || router {

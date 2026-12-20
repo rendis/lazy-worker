@@ -319,7 +319,7 @@ fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_
 /// Run the video fixture as a call with the two real voice clips. The clock is in the
 /// injected timestamps. Throttle delivery in short bursts so a replay cannot flood capture.
 /// LW_MEETING_TEST_HOUR=1 extends the same call to an hour of audio, accelerated.
-pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>, expected: crate::platform::meeting_screen::Picture) {
+pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>, answers: crate::meetings::screens::tests::Answers, expected: crate::platform::meeting_screen::Picture) {
     use crate::meetings::{screens::tests::{check_video, wait_for}, settings::{Retention, TranscriptionEngine}};
     use crate::platform::Route;
 
@@ -348,7 +348,7 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
     let (notify, states) = std::sync::mpsc::channel();
     let written_ms = Arc::new(AtomicU64::new(0));
     let progress = written_ms.clone();
-    let f = check_video(script, expected, audio.clone(), |recorder, vault| {
+    let f = check_video(script, answers, expected, audio.clone(), |recorder, vault| {
         let files: Files = Arc::new(move |settings| store.open_for(settings.transcription_engine, settings.language()));
         let transcription = Transcription::new(crate::platform::system().transcriber, vault, files);
         transcription.set_settings(Arc::new(move || Settings { transcription_engine: engine, spoken_language: SpokenLanguage::Auto, ..Settings::default() }));

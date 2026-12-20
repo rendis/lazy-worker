@@ -49,7 +49,7 @@ const previewModels: Record<MeetingModelKind, PreviewModel> = {
   transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: previewStart },
   voices: { name: "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD", bytes: 55_732_265, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: previewStart },
   embedding: { name: "EmbeddingGemma 300M (Gemma 3)", bytes: 333_590_944, seconds: previewModelsMissing ? 20 : 2, ready: previewModelsReady, moved: 0, running: previewStart },
-  screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
+  screens: { name: "YuNet", bytes: 232_589, seconds: 1, ready: previewModelsReady, moved: 0, running: undefined },
 };
 function previewModel(kind: MeetingModelKind): MeetingsModelState {
   const model = previewModels[kind];
@@ -180,9 +180,9 @@ export async function getMeetingsState(): Promise<MeetingsState> {
       screens: previewModel("screens"),
     },
     suggested: {
-      format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" },
-      effort: { format: { chatgpt: "low", copilot: "low" }, summary: { chatgpt: "low", copilot: "medium" } },
-      openrouter: { format: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"], summary: ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"] },
+      format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" }, slides: { chatgpt: "gpt-6.2-sol", copilot: "claude-haiku-5.5" },
+      effort: { format: { chatgpt: "low", copilot: "low" }, summary: { chatgpt: "low", copilot: "medium" }, slides: { chatgpt: "low", copilot: "low" } },
+      openrouter: { format: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"], summary: ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"], slides: ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"] },
     },
     plans: previewPlanState(),
     microphone: previewMicrophone,
@@ -332,18 +332,18 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
     // `?usage=low` shows an account billed by tokens: two prices for a million tokens.
     const cost = (multiplier: number) => (previewQuery.get("usage") === "low" ? { multiplier: null, input: multiplier * 200 + 10, output: multiplier * 1000 + 50 } : { multiplier, input: null, output: null });
     return [
-      { id: "gpt-5-mini", name: "GPT-5 mini", efforts: ["low", "medium", "high"], cost: cost(0) },
-      { id: "gpt-4.1", name: "GPT-4.1", efforts: [], cost: cost(0) },
-      { id: "claude-haiku-5.5", name: "Claude Haiku 5.5", efforts: ["low", "medium"], cost: cost(0.33) },
-      { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"], cost: cost(1) },
-      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high"], cost: cost(1) },
-      { id: "claude-opus-5.5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"], cost: cost(3) },
+      { id: "gpt-5-mini", name: "GPT-5 mini", efforts: ["low", "medium", "high"], cost: cost(0), sees: true },
+      { id: "gpt-4.1", name: "GPT-4.1", efforts: [], cost: cost(0), sees: false },
+      { id: "claude-haiku-5.5", name: "Claude Haiku 5.5", efforts: ["low", "medium"], cost: cost(0.33), sees: true },
+      { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"], cost: cost(1), sees: true },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high"], cost: cost(1), sees: true },
+      { id: "claude-opus-5.5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"], cost: cost(3), sees: true },
     ];
   }
   // OpenRouter says the price of each model, whether it is free and whether it keeps no prompt.
   if ("server" in from && from.server.endsWith("openrouter")) {
     const model = (id: string, name: string, input: number, output: number, zdr: boolean, efforts: MeetingEffort[], context: number, about: string): MeetingModel =>
-      ({ id, name, efforts, cost: { multiplier: null, input, output }, router: { free: input === 0 && output === 0, zdr, context, about } });
+      ({ id, name, efforts, cost: { multiplier: null, input, output }, router: { free: input === 0 && output === 0, zdr, context, about }, sees: !/glm|intellect|nemo|deepseek/.test(id) });
     return [
       model("z-ai/glm-5.3:free", "Z.ai: GLM 5.3 (free)", 0, 0, true, ["low", "high"], 1_048_576, "GLM-5.3 is a large reasoning model from Z.ai, built for complex software engineering and long tasks of agents."),
       model("prime-intellect/intellect-4:free", "Prime Intellect: Intellect 4 (free)", 0, 0, false, ["low", "high"], 1_048_576, "INTELLECT-4 is a 284B-parameter model from Prime Intellect, post-trained for long-running tasks."),
@@ -359,10 +359,10 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
   // The person's own server lists every model it holds, each with what it can do for each job.
   if ("server" in from && from.server === "p-ollama") {
     return [
-      { id: "ministral-3:8b", name: "ministral-3:8b", efforts: [], own: { context: 262_144, format: null, summary: null } },
-      { id: "qwen3.5:9b", name: "qwen3.5:9b", efforts: [], own: { context: 262_144, format: null, summary: null } },
-      { id: "smollm2:135m", name: "smollm2:135m", efforts: [], own: { context: 8192, format: null, summary: "meetingsOwnShortContext" } },
-      { id: "nomic-embed-text", name: "nomic-embed-text", efforts: [], own: { context: 2048, format: "meetingsOwnNotText", summary: "meetingsOwnNotText" } },
+      { id: "ministral-3:8b", name: "ministral-3:8b", efforts: [], own: { context: 262_144, format: null, summary: null, slides: null } },
+      { id: "qwen3.5:9b", name: "qwen3.5:9b", efforts: [], own: { context: 262_144, format: null, summary: null, slides: "meetingsOwnNoVision" } },
+      { id: "smollm2:135m", name: "smollm2:135m", efforts: [], own: { context: 8192, format: null, summary: "meetingsOwnShortContext", slides: "meetingsOwnNoVision" } },
+      { id: "nomic-embed-text", name: "nomic-embed-text", efforts: [], own: { context: 2048, format: "meetingsOwnNotText", summary: "meetingsOwnNotText", slides: "meetingsOwnNotText" } },
     ];
   }
   return [

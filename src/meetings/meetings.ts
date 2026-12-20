@@ -289,7 +289,7 @@ export function mountMeetings(host: Host) {
 
   /** The jobs that an engine does now, in words: "Used for: Summaries, Live text". Empty when none does. */
   const usedBy = (mine: (engine: MeetingEngine) => boolean): string => {
-    const jobs = [mine(settings.summary.engine) ? t("meetingsTaskSummary") : "", mine(settings.format.engine) ? t("meetingsTaskFormat") : ""].filter(Boolean);
+    const jobs = [mine(settings.summary.engine) ? t("meetingsTaskSummary") : "", mine(settings.format.engine) ? t("meetingsTaskFormat") : "", mine(settings.slides.engine) ? t("meetingsTaskSlides") : ""].filter(Boolean);
     return jobs.length ? fill(t("meetingsUsedFor"), { jobs: jobs.join(", ") }) : "";
   };
 
@@ -534,6 +534,7 @@ export function mountMeetings(host: Host) {
 
   const formatTask = task("format", "type", "meetingsTaskFormat", "meetingsFormatNote");
   const summaryTask = task("summary", "sparkles", "meetingsTaskSummary", "meetingsSummaryEngineNote");
+  const slidesTask = task("slides", "monitor", "meetingsTaskSlides", "meetingsSlidesEngineNote");
 
   /** A line under a task: no icon of its own, it lines up with the name above. */
   function subRow(titleKey: Message, noteKey?: Message) {
@@ -959,6 +960,7 @@ export function mountMeetings(host: Host) {
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
     chooseModels: (from, plan) => picker.openModels(from, plan),
+    chooseSlides: from => picker.openModels(from, undefined, "slides"),
     addProvider: (from, template) => picker.openAdd(from, "summary", template),
     engineProblem,
     refresh: () => api.refresh(),
@@ -992,7 +994,7 @@ export function mountMeetings(host: Host) {
         part("meetingsGroupFloating", demoRow)) },
       { id: "summaries", title: "meetingsTabSummaries", panel: pane(
         part("meetingsSectionEngines", cloud.root, engines),
-        part("meetingsSectionJobs", formatTask.root, liveFormat.root, summaryTask.root, ownStart.root, autoOrganize.root),
+        part("meetingsSectionJobs", formatTask.root, liveFormat.root, summaryTask.root, slidesTask.root, ownStart.root, autoOrganize.root),
         part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
         part("meetingsSectionModels", limit.root),
         part("meetingsAdvancedConnection", connection)) },
@@ -1191,7 +1193,7 @@ export function mountMeetings(host: Host) {
         return { plan, name: planName(plan, t), usage, low: isLow(usage, settings.planLimit) };
       });
     },
-    jobs: () => [formatTask.said(), summaryTask.said()],
+    jobs: () => [formatTask.said(), summaryTask.said(), slidesTask.said()],
     icon: name => icon(name),
     glyph: plan => anyIcon(planGlyph[plan]),
     open: () => api.showSummaries(),

@@ -37,8 +37,7 @@ pub const MAX_EMBEDDING: usize = 1024;
 
 pub const REQUEST: u8 = 1;
 pub const ANSWER: u8 = 2;
-/// Kind of a request that carries a picture (`encode_pixels`): the face detector of the model helper and the picture
-/// request of the engine helper.
+/// Kind of a request that carries a picture (`encode_pixels`): the face detector of the model helper.
 pub const PIXELS: u8 = 3;
 /// The most pixels a picture of a request may hold. Three bytes each, so it fits one frame.
 pub const MAX_IMAGE_PIXELS: usize = 1_300_000;

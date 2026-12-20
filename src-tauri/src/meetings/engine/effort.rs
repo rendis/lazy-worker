@@ -34,6 +34,10 @@ pub struct ModelChoice {
     /// What OpenRouter's lists say of the model: whether it is free, and whether it has an endpoint with zero data retention.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub router: Option<Router>,
+    /// Whether the model sees images, when the service's list says it (OpenRouter's `input_modalities`, Copilot's
+    /// `supports.vision`). Shared screens offer only a model that may see them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sees: Option<bool>,
 }
 
 /// What OpenRouter says of a model: `free` costs nothing (an id that ends in `:free`, or a price of 0 in and out), and `zdr`
@@ -117,6 +121,10 @@ pub fn suggested_model(plan: Plan, role: Role) -> &'static str {
         (Plan::Chatgpt, Role::Summary) => CHATGPT_MODEL,
         (Plan::Copilot, Role::Format) => COPILOT_FAST_MODEL,
         (Plan::Copilot, Role::Summary) => COPILOT_MODEL,
+        // Shared screens (21 real frames of Zoom, Teams and Meet, 2026-12-20): Claude Haiku 5.5 found all 21, GPT-6.2 Sol 18 and
+        // GPT-6 Luna 16, so ChatGPT takes Sol.
+        (Plan::Chatgpt, Role::Slides) => CHATGPT_MODEL,
+        (Plan::Copilot, Role::Slides) => COPILOT_FAST_MODEL,
     }
 }
 
@@ -162,6 +170,7 @@ pub struct EffortByPlan {
 pub struct SuggestedEffort {
     pub format: EffortByPlan,
     pub summary: EffortByPlan,
+    pub slides: EffortByPlan,
 }
 
 /// The models suggested on OpenRouter, at low effort, the first one taken by default. For summaries, the three of the evaluation
@@ -170,12 +179,15 @@ pub struct SuggestedEffort {
 /// endpoints of zero data retention.
 pub const OPENROUTER_SUMMARY: &[&str] = &["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"];
 pub const OPENROUTER_FORMAT: &[&str] = &["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"];
+/// For shared screens, the two that found all 21 real frames of Zoom, Teams and Meet (2026-12-20), the cheap one first.
+pub const OPENROUTER_SLIDES: &[&str] = &["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"];
 
 /// The suggested models of one engine for each job, the first one first.
 #[derive(Serialize)]
 pub struct ByJob {
     pub format: &'static [&'static str],
     pub summary: &'static [&'static str],
+    pub slides: &'static [&'static str],
 }
 
 /// The suggested model and effort of each plan for each job, which the settings name next to "Restablecer sugerido", and the
@@ -184,6 +196,7 @@ pub struct ByJob {
 pub struct Suggested {
     pub format: ByPlan,
     pub summary: ByPlan,
+    pub slides: ByPlan,
     pub effort: SuggestedEffort,
     pub openrouter: ByJob,
 }
@@ -191,7 +204,13 @@ pub struct Suggested {
 pub fn suggested() -> Suggested {
     let by_plan = |role| ByPlan { chatgpt: suggested_model(Plan::Chatgpt, role), copilot: suggested_model(Plan::Copilot, role) };
     let effort = |role| EffortByPlan { chatgpt: suggested_effort(Plan::Chatgpt, role), copilot: suggested_effort(Plan::Copilot, role) };
-    Suggested { format: by_plan(Role::Format), summary: by_plan(Role::Summary), effort: SuggestedEffort { format: effort(Role::Format), summary: effort(Role::Summary) }, openrouter: ByJob { format: OPENROUTER_FORMAT, summary: OPENROUTER_SUMMARY } }
+    Suggested {
+        format: by_plan(Role::Format),
+        summary: by_plan(Role::Summary),
+        slides: by_plan(Role::Slides),
+        effort: SuggestedEffort { format: effort(Role::Format), summary: effort(Role::Summary), slides: effort(Role::Slides) },
+        openrouter: ByJob { format: OPENROUTER_FORMAT, summary: OPENROUTER_SUMMARY, slides: OPENROUTER_SLIDES },
+    }
 }
 
 /// A plan that names no model gets the suggested one of the job. Other engines name their model already.
@@ -217,7 +236,7 @@ mod tests {
     }
 
     fn priced(id: &str, input: f64, output: f64) -> ModelChoice {
-        ModelChoice { id: id.into(), name: id.into(), efforts: Vec::new(), cost: Some(Cost { multiplier: None, input: Some(input), output: Some(output) }), own: None, router: None }
+        ModelChoice { id: id.into(), name: id.into(), efforts: Vec::new(), cost: Some(Cost { multiplier: None, input: Some(input), output: Some(output) }), own: None, router: None, sees: None }
     }
 
     #[test]
@@ -230,7 +249,7 @@ mod tests {
         assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
         // A cheaper model that only reasons is no pick for a light job, and a model with no price is not compared.
         list.push(priced("deepseek-r1", 5.0, 20.0));
-        list.push(ModelChoice { id: "free".into(), name: "free".into(), efforts: Vec::new(), cost: None, own: None, router: None });
+        list.push(ModelChoice { id: "free".into(), name: "free".into(), efforts: Vec::new(), cost: None, own: None, router: None, sees: None });
         assert_eq!(practical(&list).map(|model| model.id.as_str()), Some("claude-haiku-5.5"));
         assert_eq!(practical(&[]), None);
         // Without a list, Copilot formats with the cheap model and writes summaries with the main one.

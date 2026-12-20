@@ -129,7 +129,7 @@ impl Effort {
     }
 }
 
-/// The two jobs of the engine. Each has a profile of its own.
+/// The jobs of the engine. Each has a profile of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
@@ -137,6 +137,8 @@ pub enum Role {
     Format,
     /// The running summary, the final summary and the title.
     Summary,
+    /// Whether a frame of the meeting window shows shared content, and where: it needs a model that sees images.
+    Slides,
 }
 
 impl Role {
@@ -145,6 +147,7 @@ impl Role {
         match self {
             Role::Format => "format",
             Role::Summary => "summary",
+            Role::Slides => "slides",
         }
     }
 }
@@ -282,6 +285,9 @@ pub struct Settings {
     /// The engine of the summaries. An older file called it `engine`.
     #[serde(alias = "engine", deserialize_with = "profile_or_engine")]
     pub summary: Profile,
+    /// The engine that looks at the frames of shared screens. On disk it sits at the root of the preferences
+    /// (`preferences::save`), so a version that does not know it still reads the rest.
+    pub slides: Profile,
     /// What to do when a plan has little left. On disk it sits at the root of the preferences (`preferences::save`), so a
     /// version that does not know it still reads the rest.
     pub plan_limit: PlanLimit,
@@ -328,6 +334,7 @@ impl Default for Settings {
             floating_mode: FloatingMode::default(),
             live_summary_seconds: 600,
             live_summary_minutes: None,
+            slides: Profile::default(),
             shared_screens: true,
             propose_names: true,
             summary_language: SummaryLanguage::default(),
@@ -415,10 +422,19 @@ impl Settings {
         }
     }
 
+    pub fn profile_mut(&mut self, role: Role) -> &mut Profile {
+        match role {
+            Role::Format => &mut self.format,
+            Role::Summary => &mut self.summary,
+            Role::Slides => &mut self.slides,
+        }
+    }
+
     pub fn profile(&self, role: Role) -> &Profile {
         match role {
             Role::Format => &self.format,
             Role::Summary => &self.summary,
+            Role::Slides => &self.slides,
         }
     }
 

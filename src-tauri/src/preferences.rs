@@ -420,6 +420,8 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let own_start = saved.remove("meetingOwnServerStart").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And whether OpenRouter is used only with zero data retention.
     let zdr = saved.remove("meetingOpenRouterZdr").and_then(|value| serde_json::from_value::<bool>(value).ok());
+    // And the engine of the shared screens.
+    let slides = saved.remove("meetingSlides").and_then(|value| serde_json::from_value(value).ok());
     // And the person's own base criteria of "Reorganize".
     let criteria = saved.remove("meetingOrganizeCriteria").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
     let mut preferences = read_parts(saved)?;
@@ -428,6 +430,9 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     }
     if let Some(on) = live_format {
         preferences.meetings.live_format = on;
+    }
+    if let Some(slides) = slides {
+        preferences.meetings.slides = slides;
     }
     if let Some(on) = auto_organize {
         preferences.meetings.auto_organize = on;
@@ -505,6 +510,8 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingOpenRouterZdr"] = zdr;
     let criteria = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("organizeCriteria")).ok_or("saveFailed")?;
     saved["meetingOrganizeCriteria"] = criteria;
+    let slides = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("slides")).ok_or("saveFailed")?;
+    saved["meetingSlides"] = slides;
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {

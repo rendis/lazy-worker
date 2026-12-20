@@ -7,17 +7,15 @@
 //! - From the helper, kind 2: a JSON event (`ready`, `window`, `nowindow`, `denied`, `dropped`, `analysis`, `faces`, `failed`), kind 3: a JSON look (a reading), kind 5: a small frame (a picture of at most 512 pixels wide), and
 //!   kind 4: a picture (frame `u64`, width `u32`, height `u32`, then the pixels as red, green, blue, alpha). A frame of
 //!   another kind, or one that breaks a limit of its kind, is skipped.
-//! - Two more kinds answer `analyze` and `screen`, in the shape of a picture: kind 6 is the frame for the vision model,
-//!   and kind 7 the cut for the face gate. They never reach the caller: this adapter reads them with the models of
-//!   `ScreenModels` and answers with `Event::Analysis` and `Event::Faces`. The models run in helpers of their own, start
-//!   with the first picture and end after `IDLE` without work or with the session; the pictures stay in memory for the call.
+//! - Two more kinds answer `analyze` and `screen`, in the shape of a picture: kind 6 is the frame for the engine, with the
+//!   faces and bodies that Vision found covered and at most 512 pixels wide, which goes to the caller as `Message::Glance`;
+//!   kind 7 is the cut for the face gate, which never reaches the caller: this adapter reads it with the model of
+//!   `ScreenModels` and answers with `Event::Faces`. The model runs in a helper of its own, starts with the first cut and
+//!   ends after `IDLE` without work or with the session; the pictures stay in memory for the call.
 
-use super::{
-    language_model::{open_eyes, Eyes},
-    transcriber::{open_faces, Faces},
-};
+use super::transcriber::{open_faces, Faces};
 use crate::platform::{
-    meeting_screen::{Analysis, Command, Event, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenModels, ScreenSession, Text, Thumb},
+    meeting_screen::{Command, Event, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenModels, ScreenSession, Text, Thumb},
     Code,
 };
 use serde_json::Value;
@@ -47,11 +45,11 @@ const MAX_TEXT_CHARS: usize = 200;
 
 pub const FAILED: Code = "meetingScreenFailed";
 
-/// The models of the pictures leave memory after this long without a picture to read.
+/// The face gate leaves memory after this long without a cut to read.
 const IDLE: Duration = Duration::from_secs(120);
-/// After a model fails to load, the next try waits this long, and the pictures in between have no answer.
+/// After the face gate fails to load, the next try waits this long, and the cuts in between have no answer.
 const RETRY_LOAD: Duration = Duration::from_secs(60);
-/// Pictures that wait for the models. One is asked at a time, so a longer queue only means the caller lost count.
+/// Cuts that wait for the face gate. One is asked at a time, so a longer queue only means the caller lost count.
 const JOBS: usize = 4;
 
 pub fn adapter() -> Arc<dyn MeetingScreen> {
@@ -91,7 +89,7 @@ impl MeetingScreen for Helper {
             while let Ok(Some(inbound)) = read_inbound(&mut stdout) {
                 let sent = match inbound {
                     Inbound::Message(message) => sender.send(message).is_ok(),
-                    Inbound::Frame(picture) => ask(vision.as_ref(), Job::Analyze(picture), &sender),
+                    Inbound::Frame(picture) => sender.send(Message::Glance(picture)).is_ok(),
                     Inbound::Cut(picture) => ask(vision.as_ref(), Job::Faces(picture), &sender),
                 };
                 if !sent {
@@ -147,7 +145,7 @@ impl Drop for Session {
     }
 }
 
-/// What the helper's stream holds: a message for the caller, or a picture for the models.
+/// What the helper's stream holds: a message for the caller, the frame for the engine, or a cut for the face gate.
 enum Inbound {
     Message(Message),
     Frame(Picture),
@@ -155,21 +153,18 @@ enum Inbound {
 }
 
 enum Job {
-    Analyze(Picture),
     Faces(Picture),
 }
 
 impl Job {
-    /// What the caller hears when the models cannot answer: no answer, so the frame is dropped.
+    /// What the caller hears when the gate cannot answer: no answer, so the frame is dropped.
     fn unanswered(&self) -> Message {
-        Message::Event(match self {
-            Job::Analyze(picture) => Event::Analysis { frame: picture.frame, answer: None },
-            Job::Faces(picture) => Event::Faces { frame: picture.frame, scores: None },
-        })
+        let Job::Faces(picture) = self;
+        Message::Event(Event::Faces { frame: picture.frame, scores: None })
     }
 }
 
-/// Hands a picture to the models. Without models, or when the queue is full, the caller gets "no answer" at once.
+/// Hands a cut to the face gate. Without the model, or when the queue is full, the caller gets "no answer" at once.
 /// `false` when the caller is gone.
 fn ask(vision: Option<&SyncSender<Job>>, job: Job, out: &SyncSender<Message>) -> bool {
     let unanswered = job.unanswered();
@@ -179,22 +174,20 @@ fn ask(vision: Option<&SyncSender<Job>>, job: Job, out: &SyncSender<Message>) ->
     }
 }
 
-/// The thread of the models. It loads each model when the first picture for it comes, keeps it while pictures come, and
-/// lets it go after `IDLE` without one and when the session ends (the jobs' sender goes). A model that fails to load is not
-/// tried again for `RETRY_LOAD`.
+/// The thread of the face gate. It loads the model when the first cut comes, keeps it while cuts come, and lets it go after
+/// `IDLE` without one and when the session ends (the jobs' sender goes). A model that fails to load is not tried again for
+/// `RETRY_LOAD`.
 fn spawn_vision(models: ScreenModels, out: SyncSender<Message>) -> SyncSender<Job> {
     let (jobs, queue) = sync_channel::<Job>(JOBS);
     thread::Builder::new()
         .name("meeting-vision".into())
         .spawn(move || {
-            let mut eyes: Option<Eyes> = None;
             let mut faces: Option<Faces> = None;
             let mut failed: Option<Instant> = None;
             loop {
                 let job = match queue.recv_timeout(IDLE) {
                     Ok(job) => job,
                     Err(RecvTimeoutError::Timeout) => {
-                        eyes = None;
                         faces = None;
                         continue;
                     }
@@ -202,19 +195,6 @@ fn spawn_vision(models: ScreenModels, out: SyncSender<Message>) -> SyncSender<Jo
                 };
                 let blocked = failed.is_some_and(|at| at.elapsed() < RETRY_LOAD);
                 let message = match &job {
-                    Job::Analyze(picture) if !blocked => {
-                        if eyes.is_none() {
-                            eyes = open_eyes(&models.vision, &models.projector).ok();
-                        }
-                        let answer = eyes.as_mut().and_then(|eyes| look(eyes, picture));
-                        if eyes.is_none() {
-                            failed = Some(Instant::now());
-                        } else if answer.is_none() {
-                            // A helper that failed a request may be gone: the next picture opens it again.
-                            eyes = None;
-                        }
-                        Message::Event(Event::Analysis { frame: picture.frame, answer })
-                    }
                     Job::Faces(picture) if !blocked => {
                         if faces.is_none() {
                             faces = open_faces(&models.faces).ok();
@@ -242,12 +222,6 @@ fn spawn_vision(models: ScreenModels, out: SyncSender<Message>) -> SyncSender<Jo
 fn rgb(picture: &Picture) -> Option<Vec<u8>> {
     let pixels = u64::from(picture.width) * u64::from(picture.height);
     (pixels > 0 && pixels <= meetings_wire::MAX_IMAGE_PIXELS as u64).then(|| picture.rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect())
-}
-
-fn look(eyes: &mut Eyes, picture: &Picture) -> Option<Analysis> {
-    let seen = eyes.look(picture.width, picture.height, &rgb(picture)?).ok()?;
-    let rect = seen.rect.map(|[x, y, w, h]| Rect::new(x, y, w, h));
-    Some(Analysis { shared: seen.shared, people: seen.people, rect })
 }
 
 fn scan(faces: &mut Faces, picture: &Picture) -> Option<Vec<f32>> {
@@ -302,7 +276,7 @@ fn parse(kind: u8, payload: &[u8]) -> Option<Inbound> {
         3 => reading(payload).map(|look| Inbound::Message(Message::Look(look))),
         4 => picture(payload).map(|picture| Inbound::Message(Message::Picture(picture))),
         5 => thumb(payload).map(|thumb| Inbound::Message(Message::Frame(thumb))),
-        6 => picture(payload).map(Inbound::Frame),
+        6 => glance(payload).map(Inbound::Frame),
         7 => picture(payload).map(Inbound::Cut),
         _ => None,
     }
@@ -326,12 +300,6 @@ fn event(payload: &[u8]) -> Option<Event> {
         "call" => Some(Event::Call { open: value["open"].as_bool()?, title: value["title"].as_str().and_then(meeting_name) }),
         "denied" => Some(Event::Denied),
         "dropped" => Some(Event::Dropped(value["frame"].as_u64()?)),
-        "analysis" => {
-            let answer = value["answer"].as_object().and_then(|answer| {
-                Some(Analysis { shared: answer.get("shared")?.as_bool()?, people: answer.get("people")?.as_bool()?, rect: answer.get("box").and_then(rect) })
-            });
-            Some(Event::Analysis { frame: value["frame"].as_u64()?, answer })
-        }
         "faces" => {
             let scores = value["scores"].as_array().map(|list| list.iter().take(MAX_FACE_SCORES).map(|score| score.as_f64().filter(|n| n.is_finite()).map_or(1.0, |n| n.clamp(0.0, 1.0) as f32)).collect());
             Some(Event::Faces { frame: value["frame"].as_u64()?, scores })
@@ -399,6 +367,12 @@ fn thumb(payload: &[u8]) -> Option<Thumb> {
     (picture.width <= 512 && picture.height <= 512).then_some(Thumb { frame: picture.frame, width: picture.width, height: picture.height, rgba: picture.rgba })
 }
 
+/// The frame for the engine: a picture of at most 512 pixels wide (`meetings::screens::look::GLANCE_WIDTH`), so a face the
+/// helper missed is too small to know.
+fn glance(payload: &[u8]) -> Option<Picture> {
+    picture(payload).filter(|picture| picture.width <= 512 && picture.height <= 512)
+}
+
 fn picture(payload: &[u8]) -> Option<Picture> {
     let (head, rgba) = payload.split_at_checked(16)?;
     let frame = u64::from_le_bytes(head[..8].try_into().ok()?);
@@ -438,8 +412,6 @@ mod tests {
         bytes.extend(json(r#"{"event":"denied"}"#));
         bytes.extend(json(r#"{"event":"dropped","frame":7}"#));
         bytes.extend(json(r#"{"event":"dropped"}"#));
-        bytes.extend(json(r#"{"event":"analysis","frame":4,"answer":{"shared":true,"people":false,"box":[0.1,0.2,0.8,0.7]}}"#));
-        bytes.extend(json(r#"{"event":"analysis","frame":5,"answer":{"shared":"yes"}}"#));
         bytes.extend(json(r#"{"event":"faces","frame":6,"scores":[0.9,"x"]}"#));
         bytes.extend(json(r#"{"event":"faces","frame":7}"#));
         bytes.extend(json(r#"{"event":"failed","code":"x"}"#));
@@ -448,7 +420,7 @@ mod tests {
         while let Some(Message::Event(event)) = read_message(&mut input).unwrap() {
             events.push(event);
         }
-        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Call { open: true, title: Some("Weeklysync".into()) }, Event::Call { open: false, title: None }, Event::Denied, Event::Dropped(7), Event::Analysis { frame: 4, answer: Some(Analysis { shared: true, people: false, rect: Some(Rect::new(0.1, 0.2, 0.8, 0.7)) }) }, Event::Analysis { frame: 5, answer: None }, Event::Faces { frame: 6, scores: Some(vec![0.9, 1.0]) }, Event::Faces { frame: 7, scores: None }, Event::Failed(FAILED)]);
+        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Call { open: true, title: Some("Weeklysync".into()) }, Event::Call { open: false, title: None }, Event::Denied, Event::Dropped(7), Event::Faces { frame: 6, scores: Some(vec![0.9, 1.0]) }, Event::Faces { frame: 7, scores: None }, Event::Failed(FAILED)]);
     }
 
     #[test]
@@ -482,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_and_a_cut_are_for_the_models_and_never_reach_the_caller() {
+    fn a_frame_goes_to_the_caller_as_a_glance_and_a_cut_is_for_the_face_gate() {
         let mut payload = Vec::new();
         payload.extend_from_slice(&9u64.to_le_bytes());
         payload.extend_from_slice(&1u32.to_le_bytes());
@@ -497,18 +469,24 @@ mod tests {
         assert!(matches!(read_inbound(&mut input).unwrap(), Some(Inbound::Message(Message::Event(Event::NoWindow)))));
         assert_eq!(rgb(&Picture { frame: 1, width: 1, height: 1, rgba: vec![10, 20, 30, 255] }), Some(vec![10, 20, 30]));
         assert_eq!(rgb(&Picture { frame: 1, width: 2000, height: 2000, rgba: vec![0; 2000 * 2000 * 4] }), None, "over the limit of the helpers");
+        // A frame for the engine wider than a glance is no glance.
+        let mut wide = Vec::new();
+        wide.extend_from_slice(&1u64.to_le_bytes());
+        wide.extend_from_slice(&513u32.to_le_bytes());
+        wide.extend_from_slice(&1u32.to_le_bytes());
+        wide.extend_from_slice(&vec![0; 513 * 4]);
+        assert!(read_inbound(&mut Cursor::new(frame(6, &wide))).unwrap().is_none());
     }
 
     #[test]
     fn without_models_or_room_the_caller_hears_no_answer_at_once() {
         let (out, heard) = sync_channel(4);
         let picture = || Picture { frame: 3, width: 1, height: 1, rgba: vec![0, 0, 0, 255] };
-        assert!(ask(None, Job::Analyze(picture()), &out));
         assert!(ask(None, Job::Faces(picture()), &out));
         let (jobs, _queue) = sync_channel(1);
         assert!(ask(Some(&jobs), Job::Faces(picture()), &out), "the first fits");
         assert!(ask(Some(&jobs), Job::Faces(picture()), &out), "the second finds the queue full");
-        assert_eq!(heard.try_recv().unwrap(), Message::Event(Event::Analysis { frame: 3, answer: None }));
+        // Without the model, and with the queue full: no answer, at once, each time.
         assert_eq!(heard.try_recv().unwrap(), Message::Event(Event::Faces { frame: 3, scores: None }));
         assert_eq!(heard.try_recv().unwrap(), Message::Event(Event::Faces { frame: 3, scores: None }));
         assert!(heard.try_recv().is_err());
@@ -546,6 +524,7 @@ mod tests {
 #[cfg(test)]
 mod real_tests {
     use super::*;
+    use crate::platform::meeting_screen::Analysis;
     use image::{imageops, Rgba, RgbaImage};
     use std::{fs::File, path::PathBuf};
 
@@ -558,15 +537,8 @@ mod real_tests {
         opened
     }
 
-    /// The model under test: the pinned 4B, or with `LW_SCREEN_MODEL=2b` the 2B of the same family, to compare them.
     fn models() -> Option<ScreenModels> {
-        let size = if std::env::var("LW_SCREEN_MODEL").is_ok_and(|size| size == "2b") { "2B" } else { "4B" };
-        let folder = format!("qwen3-vl-{}", size.to_lowercase());
-        Some(ScreenModels {
-            vision: cached(&folder, &format!("Qwen3VL-{size}-Instruct-Q4_K_M.gguf"))?,
-            projector: cached(&folder, &format!("mmproj-Qwen3VL-{size}-Instruct-Q8_0.gguf"))?,
-            faces: cached("yunet", "face_detection_yunet_2023mar.onnx")?,
-        })
+        Some(ScreenModels { faces: cached("yunet", "face_detection_yunet_2023mar.onnx")? })
     }
 
     fn load(path: &str) -> RgbaImage {
@@ -631,12 +603,6 @@ mod real_tests {
         (frame, if content.is_some() { rect } else { Rect::default() })
     }
 
-    /// What the helper of the capture program sends for a frame: at most 1024 wide.
-    fn for_model(frame: &RgbaImage, frame_number: u64) -> Picture {
-        let scaled = imageops::resize(frame, 1024, frame.height() * 1024 / frame.width(), imageops::FilterType::Triangle);
-        Picture { frame: frame_number, width: scaled.width(), height: scaled.height(), rgba: scaled.into_raw() }
-    }
-
     fn cut(frame: &RgbaImage, rect: Rect) -> Picture {
         let (w, h) = (frame.width() as f32, frame.height() as f32);
         let part = imageops::crop_imm(frame, (rect.x * w) as u32, (rect.y * h) as u32, (rect.w * w) as u32, (rect.h * h) as u32).to_image();
@@ -652,157 +618,6 @@ mod real_tests {
             Message::Event(event) => event,
             other => panic!("{other:?}"),
         }
-    }
-
-    fn resident(program: &str) -> u64 {
-        let output = std::process::Command::new("/bin/ps").args(["-axo", "rss=,comm="]).output().expect("ps");
-        String::from_utf8_lossy(&output.stdout).lines().filter(|line| line.contains(program)).filter_map(|line| line.split_whitespace().next()?.parse::<u64>().ok()).sum::<u64>() / 1024
-    }
-
-    #[test]
-    #[ignore = "needs the cached models and the built helpers"]
-    fn qwen_reads_a_teams_like_window_and_yunet_sees_no_face_in_it() {
-        let Some(models) = models() else { return };
-        let (jobs, heard) = {
-            let (out, heard) = sync_channel(8);
-            (spawn_vision(models, out), heard)
-        };
-        let slide = load("poc/meetings/p6-format/build/slide.png");
-        let (shared_frame, truth) = teams(Some(&slide));
-        let (idle_frame, _) = teams(None);
-        for (label, frame) in [("slide", &shared_frame), ("slide again", &shared_frame), ("only people", &idle_frame)] {
-            let started = Instant::now();
-            jobs.send(Job::Analyze(for_model(frame, 1))).unwrap();
-            let Event::Analysis { answer, .. } = next_event(&heard) else { panic!("analysis") };
-            eprintln!("qwen {label}: {:?} in {:?} (resident {} MB)", answer, started.elapsed(), resident("meetings-llm"));
-            if label == "only people" {
-                assert!(answer.is_some_and(|answer| !answer.shared), "no content is shared");
-            } else {
-                let answer = answer.expect("an answer");
-                assert!(answer.shared && !answer.people, "{answer:?}");
-                let rect = answer.rect.expect("a box");
-                eprintln!("  box {rect:?} against {truth:?}: overlap {:.2}", overlap(rect, truth));
-                assert!(overlap(rect, truth) > 0.5);
-            }
-        }
-        // The gate on the cut of the slide, on the whole frame, and on the clay figure.
-        let hero = load("docs/images/hero.jpg");
-        for (label, picture) in [("cut of the slide", cut(&shared_frame, truth)), ("whole window", for_model(&shared_frame, 9)), ("clay figure", Picture { frame: 9, width: hero.width(), height: hero.height(), rgba: hero.into_raw() })] {
-            let started = Instant::now();
-            jobs.send(Job::Faces(picture)).unwrap();
-            let Event::Faces { scores, .. } = next_event(&heard) else { panic!("faces") };
-            eprintln!("yunet {label}: {:?} in {:?} (resident {} MB)", scores, started.elapsed(), resident("meetings-models"));
-            let scores = scores.expect("a gate");
-            if label != "clay figure" {
-                assert!(crate::meetings::screens::rule::faces_clear(Some(&scores)).is_ok(), "no face in {label}");
-            }
-        }
-    }
-
-    /// A 1600 by 900 window with the participants in a strip on top and the shared content under it, as Zoom lays it out.
-    fn zoom(content: &RgbaImage) -> (RgbaImage, Rect) {
-        let mut frame = RgbaImage::from_pixel(1600, 900, Rgba([20, 20, 20, 255]));
-        for n in 0..5u32 {
-            fill(&mut frame, 380 + n * 170, 12, 160, 96, [48, 48, 48, 255]);
-            disc(&mut frame, (460 + n * 170) as i32, 60, 30, [90 + n as u8 * 30, 130, 180, 255]);
-        }
-        fill(&mut frame, 0, 850, 1600, 50, [34, 34, 34, 255]);
-        let scaled = imageops::resize(content, 1240, 698, imageops::FilterType::Lanczos3);
-        imageops::overlay(&mut frame, &scaled, 180, 130);
-        (frame, Rect::new(180.0 / 1600.0, 130.0 / 900.0, 1240.0 / 1600.0, 698.0 / 900.0))
-    }
-
-    /// Compares the screen models on the same windows: `LW_SCREEN_MODEL=2b` or `4b` (default). It prints, for each
-    /// window, what the model said, how well its box covers the content, and its time; then the totals. It asserts nothing.
-    #[test]
-    #[ignore = "a measurement: needs the cached models and the built helpers"]
-    fn screen_model_benchmark() {
-        let Some(first) = models() else { return };
-        // A fresh helper with its model loaded: the first answer loads it, so it is asked once before any measure.
-        let start = |models: ScreenModels, warm: &RgbaImage| {
-            let (out, heard) = sync_channel(8);
-            let jobs = spawn_vision(models, out);
-            jobs.send(Job::Analyze(for_model(warm, 0))).unwrap();
-            next_event(&heard);
-            (jobs, heard)
-        };
-        // `LW_SCREEN_SLIDES`: a folder of slides to add (its `.png` files), outside the repository.
-        let slides: Vec<PathBuf> = std::env::var_os("LW_SCREEN_SLIDES").into_iter().flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
-            .map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|kind| kind == "png")).collect();
-        let contents = [
-            "docs/design/redesign/vidrio/capturas/light-reuniones.png",
-            "docs/design/redesign/vidrio/capturas/dark-inicio.png",
-            "docs/design/redesign/vidrio/capturas/dark-ia.png",
-            "docs/design/redesign/vidrio/capturas/light-despierto.png",
-            "docs/design/meetings/mockups/02-meeting.png",
-            "docs/design/meetings/mockups/05-list.png",
-            "docs/design/redesign/directions/B-monocromo.png",
-        ];
-        let mut windows: Vec<(String, RgbaImage, Option<Rect>)> = Vec::new();
-        let mut pictures: Vec<(String, RgbaImage)> = slides.iter().map(|path| (path.file_name().unwrap().to_string_lossy().into_owned(), image::open(path).expect("a slide").to_rgba8())).collect();
-        pictures.sort_by(|a, b| a.0.cmp(&b.0));
-        pictures.extend(contents.iter().map(|path| (path.rsplit('/').next().unwrap().to_owned(), load(path))));
-        for (name, picture) in &pictures {
-            let (name, picture) = (name.as_str(), picture);
-            let (frame, truth) = teams(Some(picture));
-            windows.push((format!("teams {name}"), frame, Some(truth)));
-            let (frame, truth) = zoom(picture);
-            windows.push((format!("zoom {name}"), frame, Some(truth)));
-        }
-        windows.push(("teams only people".into(), teams(None).0, None));
-        // `LW_SCREEN_EXPORT`: a folder that gets each window as the model sees it and `truth.tsv` (name, x, y, w, h, or
-        // only the name for a window with nothing shared), to ask another program the same question. Nothing is measured then.
-        if let Some(folder) = std::env::var_os("LW_SCREEN_EXPORT").map(PathBuf::from) {
-            let mut truths = String::new();
-            for (number, (label, frame, truth)) in (1..).zip(&windows) {
-                let picture = for_model(frame, number);
-                let name = format!("{number:02}.png");
-                RgbaImage::from_raw(picture.width, picture.height, picture.rgba).unwrap().save(folder.join(&name)).expect("a picture written");
-                truths += &match truth {
-                    Some(rect) => format!("{name}\t{label}\t{}\t{}\t{}\t{}\n", rect.x, rect.y, rect.w, rect.h),
-                    None => format!("{name}\t{label}\n"),
-                };
-            }
-            std::fs::write(folder.join("truth.tsv"), truths).expect("the truths written");
-            return;
-        }
-        let (mut right, mut overlaps, mut times, mut silent) = (0, Vec::new(), Vec::new(), 0);
-        let (mut jobs, mut heard) = start(first, &windows[1].1);
-        for (number, (label, frame, truth)) in (1..).zip(&windows) {
-            let picture = for_model(frame, number);
-            let started = Instant::now();
-            jobs.send(Job::Analyze(picture)).unwrap();
-            let Event::Analysis { answer, .. } = next_event(&heard) else { panic!("analysis") };
-            let took = started.elapsed();
-            if answer.is_none() {
-                // No answer (the model wrote no valid object, or its program failed): the app drops that frame. The
-                // next window gets a fresh helper, so one failure does not spoil the rest of the measure.
-                silent += 1;
-                (jobs, heard) = start(models().expect("the models"), &windows[1].1);
-            }
-            times.push(took.as_secs_f32());
-            let shared = answer.as_ref().is_some_and(|answer| answer.shared);
-            let area = crate::meetings::screens::rule::shared_area(answer.as_ref());
-            let cover = match (truth, &area) {
-                (Some(truth), Ok(area)) => Some(overlap(*area, *truth)),
-                _ => None,
-            };
-            let ok = match truth {
-                Some(_) => cover.is_some_and(|cover| cover > 0.5),
-                None => !shared,
-            };
-            right += ok as u32;
-            if let Some(cover) = cover {
-                overlaps.push(cover);
-            }
-            eprintln!("{} {label}: shared {shared}, people {:?}, kept {}, overlap {:?}, {:.1} s", if ok { "ok  " } else { "MISS" },
-                answer.as_ref().map(|answer| answer.people), area.is_ok(), cover.map(|cover| (cover * 100.0).round() / 100.0), took.as_secs_f32());
-        }
-        overlaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        eprintln!("no answer on {silent} windows");
-        eprintln!("TOTAL {} of {} right; overlap mean {:.2}, least {:.2}; time mean {:.1} s, most {:.1} s; resident {} MB",
-            right, windows.len(), overlaps.iter().sum::<f32>() / overlaps.len().max(1) as f32, overlaps.first().copied().unwrap_or(0.0),
-            times.iter().sum::<f32>() / times.len() as f32, times.iter().cloned().fold(0.0, f32::max), resident("meetings-llm"));
     }
 
     /// Round-trip the simulated call through a real H.264 stream. Keep test media in pipes,
@@ -835,7 +650,7 @@ mod real_tests {
     /// Use a public test portrait only. The first frame is a slide, the second its duplicate,
     /// the third a shared portrait, and the fourth a gallery of participants.
     #[test]
-    #[ignore = "needs LW_MEETING_TEST_PORTRAIT, ffmpeg, the cached models and the built helpers"]
+    #[ignore = "needs LW_MEETING_TEST_PORTRAIT, ffmpeg, the cached YuNet and the built helpers"]
     fn a_shared_video_saves_only_the_slide_through_the_real_face_gate() {
         use crate::meetings::screens::rule;
         let Some(path) = std::env::var_os("LW_MEETING_TEST_PORTRAIT") else {
@@ -851,8 +666,9 @@ mod real_tests {
         let (idle, _) = teams(None);
         let frames = video(&[&shared, &shared, &with_face, &idle]);
         let (out, heard) = sync_channel(8);
-        let jobs = spawn_vision(models().expect("Qwen3-VL and YuNet"), out);
+        let jobs = spawn_vision(models().expect("YuNet"), out);
         let mut script = vec![Message::Event(Event::Window(Layout::Teams))];
+        let mut said = crate::meetings::screens::tests::Answers::new();
         let mut slide_cut = None;
         for (number, window) in (1..).zip(&frames) {
             // Match thumbWidth in the ScreenCaptureKit helper.
@@ -861,26 +677,15 @@ mod real_tests {
             if number == 2 {
                 continue;
             }
-            // Exercise the second gate independently even if Qwen would reject the portrait.
-            // Give the watcher an optimistic first answer on this one frame.
-            let area = if number == 3 {
-                script.push(Message::Event(Event::Analysis { frame: number, answer: Some(Analysis { shared: true, people: false, rect: Some(truth) }) }));
-                truth
-            } else {
-                jobs.send(Job::Analyze(for_model(window, number))).unwrap();
-                let Event::Analysis { frame, answer } = next_event(&heard) else { panic!("expected an analysis") };
-                assert_eq!(frame, number);
-                let area = rule::shared_area(answer.as_ref());
-                script.push(Message::Event(Event::Analysis { frame, answer }));
-                if number == 4 {
-                    assert_eq!(area, Err(rule::Dropped::NotShared));
-                    continue;
-                }
-                let area = area.unwrap();
-                assert!(overlap(area, truth) > 0.5 && area.right() <= 1230.0 / 1600.0, "the slide must exclude the participant strip");
-                area
-            };
-            let mut part = cut(window, area);
+            // The engine's answer is scripted: what it says of a frame is its own test (`screens::look`). The gallery is not
+            // shared, and the portrait frame gets an optimistic answer so the real face gate is what stops it.
+            script.push(crate::meetings::screens::tests::glance(number));
+            if number == 4 {
+                said.insert(number, Ok(Some(Analysis { shared: false, people: false, rect: None })));
+                continue;
+            }
+            said.insert(number, Ok(Some(Analysis { shared: true, people: false, rect: Some(truth) })));
+            let mut part = cut(window, truth);
             part.frame = number;
             jobs.send(Job::Faces(part.clone())).unwrap();
             let Event::Faces { frame, scores } = next_event(&heard) else { panic!("expected face scores") };
@@ -897,6 +702,6 @@ mod real_tests {
             }
         }
         drop(jobs);
-        crate::meetings::transcribe::real_tests::record_video(script, slide_cut.unwrap());
+        crate::meetings::transcribe::real_tests::record_video(script, said, slide_cut.unwrap());
     }
 }

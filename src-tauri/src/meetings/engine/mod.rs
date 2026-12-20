@@ -78,11 +78,40 @@ pub struct Prompt {
     pub max_tokens: u32,
     /// The JSON schema of the answer, for a service that documents structured outputs. Others get the shape in the prose.
     pub schema: Option<serde_json::Value>,
+    /// A picture to look at, as a PNG file: a frame of a meeting window, whose faces were covered on this device. It is data,
+    /// like an untrusted part. Only a model that sees images gets it (`Role::Slides`).
+    pub image: Option<Vec<u8>>,
 }
 
 impl Prompt {
     pub fn new(system: impl Into<String>, max_tokens: u32) -> Self {
-        Self { system: system.into(), parts: Vec::new(), max_tokens, schema: None }
+        Self { system: system.into(), parts: Vec::new(), max_tokens, schema: None, image: None }
+    }
+
+    /// A picture to look at, as a PNG file.
+    pub fn image(mut self, png: Vec<u8>) -> Self {
+        self.image = Some(png);
+        self
+    }
+
+    /// The picture as base64, for a wire that takes it so.
+    pub fn image_base64(&self) -> Option<String> {
+        use base64::Engine as _;
+        self.image.as_deref().map(|png| base64::engine::general_purpose::STANDARD.encode(png))
+    }
+
+    /// The picture as a data URL, for a wire that takes it so.
+    pub fn image_url(&self) -> Option<String> {
+        self.image_base64().map(|data| format!("data:image/png;base64,{data}"))
+    }
+
+    /// The user turn as the content parts of an OpenAI-compatible chat: the text, then the picture when there is one.
+    pub fn chat_content(&self) -> serde_json::Value {
+        let text = self.user_text();
+        match self.image_url() {
+            Some(url) => serde_json::json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}]),
+            None => serde_json::json!(text),
+        }
     }
 
     pub fn structured(mut self, schema: serde_json::Value) -> Self {
@@ -399,10 +428,7 @@ impl Engines {
         let source = self.source();
         let mut settings = (source.settings)();
         if let Some(profile) = profile {
-            match role {
-                Role::Format => settings.format = profile.clone(),
-                Role::Summary => settings.summary = profile.clone(),
-            }
+            *settings.profile_mut(role) = profile.clone();
         }
         let spent = Mutex::new(Vec::new());
         let metered = |inner: &dyn Writer, engine: &Choice| {

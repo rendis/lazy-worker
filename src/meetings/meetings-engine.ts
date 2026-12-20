@@ -289,8 +289,16 @@ export function mountEnginePicker(host: EnginePickerHost) {
   // --- The model and effort of a plan --------------------------------------------------------------------------------
 
   const planName = (plan: MeetingPlan) => planWords(plan, t);
-  const roles = ["format", "summary"] as const;
-  const roleIcon: Record<MeetingRole, string> = { format: "type", summary: "sparkles" };
+  const roles = ["format", "summary", "slides"] as const;
+  const roleIcon: Record<MeetingRole, string> = { format: "type", summary: "sparkles", slides: "monitor" };
+  /** The words of each job on the page: its tab, its filter of own models, its column, and what a model can or cannot do for it. */
+  const jobWords: Record<MeetingRole, { tab: Message; onlyFit: Message; task: Message; fits: Message; not: Message; none: Message }> = {
+    format: { tab: "meetingsModelsFormat", onlyFit: "meetingsModelsOnlyFitFormat", task: "meetingsTaskFormat", fits: "meetingsModelFitsFormat", not: "meetingsModelNotFormat", none: "meetingsModelNoFormat" },
+    summary: { tab: "meetingsModelsSummary", onlyFit: "meetingsModelsOnlyFitSummary", task: "meetingsTaskSummary", fits: "meetingsModelFitsSummary", not: "meetingsModelNotSummary", none: "meetingsModelNoSummary" },
+    slides: { tab: "meetingsModelsSlides", onlyFit: "meetingsModelsOnlyFitSlides", task: "meetingsTaskSlides", fits: "meetingsModelFitsSlides", not: "meetingsModelNotSlides", none: "meetingsModelNoSlides" },
+  };
+  /** Whether a model can do a job: an own server's model that the server says cannot, or one that reads no images for the slides, cannot. */
+  const unfit = (model: MeetingModel, job: MeetingRole) => Boolean(model.own?.[job]) || (job === "slides" && model.sees === false);
   const keyOf = (engine: MeetingEngine) => (engine.kind === "unset" ? "unset" : engine.kind === "plan" ? `plan:${engine.plan}` : `provider:${engine.server}`);
   const sourceOf = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
   const engineName = (engine: MeetingEngine) => (engine.kind === "unset" ? t("meetingsEngineNone") : engine.kind === "plan" ? planName(engine.plan)
@@ -308,18 +316,19 @@ export function mountEnginePicker(host: EnginePickerHost) {
   };
 
   /**
-   * Opens the model and effort of the two jobs, on the one that `role` names. With a plan, as after its sign-in, both
-   * jobs move to that plan; a job that was on it keeps its model.
+   * Opens the model and effort of the jobs, on the one that `role` names. With a plan, as after its sign-in, the live text
+   * and the summaries move to that plan; a job that was on it keeps its model.
    */
   function openModels(role: MeetingRole, plan?: MeetingPlan, server?: string): void {
-    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, includedOnly: false, fitOnly: true, balances: new Map() };
+    const current: Models = { role, chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") }, slides: { ...host.profile("slides") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, includedOnly: false, fitOnly: true, balances: new Map() };
     // A server of the person's own: the job moves to it, and the window lists its models with what each can do.
     if (server) {
       const engine = current.chosen[role].engine;
       if (engine.kind !== "provider" || engine.server !== server) current.chosen[role] = { engine: { kind: "provider", server, model: "" }, effort: null };
     }
+    // The slides are never moved: a frame of a meeting goes out only to a model the person chose for it.
     if (plan) {
-      for (const job of roles) {
+      for (const job of ["format", "summary"] as const) {
         const engine = current.chosen[job].engine;
         if (engine.kind !== "plan" || engine.plan !== plan) current.chosen[job] = { engine: { kind: "plan", plan }, effort: null };
       }
@@ -377,7 +386,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       if (engine.kind === "provider" && engine.model) continue;
       // A model of the person's own server that cannot do the job is never taken for it, nor one of OpenRouter that keeps the
       // prompt while the person asks for zero retention.
-      const usable = list.filter(entry => !entry.own?.[job] && !keepsPrompt(entry));
+      const usable = list.filter(entry => !unfit(entry, job) && !keepsPrompt(entry));
       const model = usable.find(entry => entry.id === wanted) ?? suggestedModels(job, engine, list).map(id => usable.find(entry => entry.id === id)).find(Boolean) ?? usable[0];
       if (!model) continue;
       current.chosen[job] = { engine: { ...engine, model: model.id }, effort: effortFor(model, chosen.effort, suggestedEffort(job, engine)) };
@@ -409,7 +418,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function savePage(): void {
     const shown = page;
     if (!shown) return;
-    const next = { summary: host.profile("summary"), format: host.profile("format") };
+    const next = { summary: host.profile("summary"), format: host.profile("format"), slides: host.profile("slides") };
     for (const job of roles) {
       const chosen = shown.models.chosen[job];
       if (!ready(shown.models, chosen)) continue;
@@ -595,7 +604,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const keep = scroller?.scrollTop ?? 0;
 
     // The job: both choose the same way, one at a time.
-    const jobs = segments({ name: "job", fit: true, icons: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, icon: roleIcon[job], label: t(job === "summary" ? "meetingsModelsSummary" : "meetingsModelsFormat") })) });
+    const jobs = segments({ name: "job", fit: true, icons: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, icon: roleIcon[job], label: t(jobWords[job].tab) })) });
     [...jobs.querySelectorAll("button")].forEach((button, at) => {
       button.setAttribute("aria-pressed", String(roles[at] === role));
       button.setAttribute("data-models-focus", `job:${roles[at]}`);
@@ -655,17 +664,18 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const priced = all.some(model => costWeight(model) !== undefined);
     const byUses = !byTokens && all.some(model => model.cost?.multiplier !== null && model.cost?.multiplier !== undefined);
     const mixed = (has: (model: MeetingModel) => boolean) => all.some(has) && !all.every(has);
-    const fits = (model: MeetingModel) => !model.own?.[role];
+    const fits = (model: MeetingModel) => !unfit(model, role);
     const included = (model: MeetingModel) => model.cost?.multiplier === 0;
     const takesEffort = (model: MeetingModel) => model.efforts.length > 0;
     type Filter = { key: string; glyph: string; word: Message; on: boolean; has: (model: MeetingModel) => boolean; flip: () => boolean };
     const filters: Filter[] = [];
     if (router && mixed(model => model.router?.free === true)) filters.push({ key: "free", glyph: "gift", word: "meetingsModelsOnlyFree", on: current.freeOnly, has: model => model.router?.free === true, flip: () => (current.freeOnly = !current.freeOnly) });
     if (byUses && mixed(included)) filters.push({ key: "included", glyph: "circle-check", word: "meetingsModelsOnlyIncluded", on: current.includedOnly, has: included, flip: () => (current.includedOnly = !current.includedOnly) });
-    if (all.some(model => model.own) && mixed(fits)) filters.push({ key: "fits", glyph: "circle-check", word: role === "summary" ? "meetingsModelsOnlyFitSummary" : "meetingsModelsOnlyFitFormat", on: current.fitOnly, has: fits, flip: () => (current.fitOnly = !current.fitOnly) });
+    if (all.some(model => model.own) && mixed(fits)) filters.push({ key: "fits", glyph: "circle-check", word: jobWords[role].onlyFit, on: current.fitOnly, has: fits, flip: () => (current.fitOnly = !current.fitOnly) });
     if (mixed(takesEffort)) filters.push({ key: "effort", glyph: "brain", word: "meetingsModelsOnlyEffort", on: current.effortOnly, has: takesEffort, flip: () => (current.effortOnly = !current.effortOnly) });
-    // Zero retention is not a filter but a setting: a model that keeps the prompt is never listed while it is on.
-    const base = all.filter(model => !keepsPrompt(model));
+    // Zero retention is not a filter but a setting: a model that keeps the prompt is never listed while it is on. A service's
+    // model that reads no images is not listed for the slides (an own server's shows, marked, as for every job).
+    const base = all.filter(model => !keepsPrompt(model) && !(role === "slides" && model.sees === false && !model.own));
     const passes = (model: MeetingModel) => filters.every(filter => !filter.on || filter.has(model));
     const ordered = [...base];
     if (priced) ordered.sort((a, b) => current.dearFirst ? (costWeight(b) ?? -1) - (costWeight(a) ?? -1) : (costWeight(a) ?? Infinity) - (costWeight(b) ?? Infinity));
@@ -704,9 +714,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     if (all.some(model => model.own)) {
       columns.push({ head: t("meetingsModelsReads"), class: "number", cell: model => model.own ? contextWords(model.own.context) : "" });
       for (const job of roles) {
-        columns.push({ head: t(job === "summary" ? "meetingsTaskSummary" : "meetingsTaskFormat"), class: "mark", cell: model => {
+        columns.push({ head: t(jobWords[job].task), class: "mark", cell: model => {
           const why = model.own?.[job];
-          return mark(!why, why ? ownBlocked(why, job) : t(job === "summary" ? "meetingsModelFitsSummary" : "meetingsModelFitsFormat"));
+          return mark(!why, why ? ownBlocked(why, job) : t(jobWords[job].fits));
         } });
       }
     }
@@ -714,7 +724,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const template = ["20px", "minmax(0, 1fr)", ...columns.map(column => (column.class === "mark" ? "76px" : byUses ? "96px" : "64px")), ...(badges ? ["40px"] : [])].join(" ");
     const head = h("div", { class: "meetings-models-head", "aria-hidden": "true" }, h("span"), h("span", {}, t("meetingsModel")), ...columns.map(column => h("span", { class: column.class }, column.head)), ...(badges ? [h("span")] : []));
     const rows = ordered.map(model => {
-      const blocked = model.own?.[role];
+      const blocked = unfit(model, role);
       const [maker, rest] = router && model.name.includes(": ") ? [model.name.slice(0, model.name.indexOf(": ")), model.name.slice(model.name.indexOf(": ") + 2)] : [undefined, model.name];
       const context = model.router?.context ? fill(t("meetingsOwnContext"), { count: contextWords(model.router.context) }) : undefined;
       const sub = [maker, context, suggested.includes(model.id) ? t("meetingsModelSuggested") : undefined].filter(Boolean).join(" · ");
@@ -809,10 +819,12 @@ export function mountEnginePicker(host: EnginePickerHost) {
     if (model.own) {
       for (const job of roles) {
         const why = model.own[job];
-        lines.push(why ? line("circle-x", fill(t(job === "summary" ? "meetingsModelNotSummary" : "meetingsModelNotFormat"), { why: ownBlocked(why, job) }), "bad")
-          : line("circle-check", t(job === "summary" ? "meetingsModelFitsSummary" : "meetingsModelFitsFormat"), "ok"));
+        lines.push(why ? line("circle-x", fill(t(jobWords[job].not), { why: ownBlocked(why, job) }), "bad")
+          : line("circle-check", t(jobWords[job].fits), "ok"));
       }
     }
+    // What leaves the device for the slides, said where the model is chosen.
+    if (role === "slides" && !model.own) lines.push(line("eye-off", t("meetingsSlidesSent")));
     lines.push(line("brain", t(model.efforts.length ? "meetingsModelTakesEffort" : "meetingsEffortNone")));
     const effort = model.efforts.length ? segments({ name: "effort", fit: true, class: "meetings-choice meetings-models-effort", label: t("meetingsEffort"), choices: effortWords.map(([value, word]) => ({ value, label: [effortMark(value), h("span", {}, t(word))] })) }) : undefined;
     [...(effort?.querySelectorAll("button") ?? [])].forEach((button, at) => {
@@ -825,11 +837,12 @@ export function mountEnginePicker(host: EnginePickerHost) {
         showPage(`effort:${value}`);
       });
     });
-    const blocked = model.own?.[role];
-    const words = blocked ? "" : spendWords(runSpend(engine.kind === "unset" ? "unset" : engine.kind, model, HALF_HOUR_CHARS, { summary: role === "summary", classify: role === "summary" }));
+    const blocked = unfit(model, role);
+    // A look at a slide is a picture and a short answer: no estimate of a half hour of text fits it.
+    const words = blocked || role === "slides" ? "" : spendWords(runSpend(engine.kind === "unset" ? "unset" : engine.kind, model, HALF_HOUR_CHARS, { summary: role === "summary", classify: role === "summary" }));
     if (blocked) {
       use.disabled = true;
-      use.replaceChildren(icon("ban"), h("span", {}, t(role === "summary" ? "meetingsModelNoSummary" : "meetingsModelNoFormat")));
+      use.replaceChildren(icon("ban"), h("span", {}, t(jobWords[role].none)));
     }
     return h("aside", { class: "meetings-models-detail", "aria-label": t("meetingsModel") },
       h("h3", { class: "meetings-models-title" }, model.name),
@@ -865,6 +878,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   /** Why a model of the person's own server cannot do a job, in their words. */
   function ownBlocked(code: string, job: MeetingRole): string {
     if (code === "meetingsOwnShortContext") return fill(t("meetingsOwnNeeds"), { count: contextWords(job === "summary" ? OWN_SUMMARY_CONTEXT : OWN_FORMAT_CONTEXT) });
+    if (code === "meetingsOwnNoVision") return t("meetingsOwnNoVisionShort");
     return t(code === "meetingsOwnNotText" ? "meetingsOwnNotTextShort" : code as Message);
   }
 
@@ -963,7 +977,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function openRun(from: HTMLElement, options: RunOptions): void {
     openWith(from, undefined, () => {
       const current: Models = {
-        role: "summary", chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, includedOnly: false, fitOnly: true, balances: new Map(),
+        role: "summary", chosen: { summary: { ...host.profile("summary") }, format: { ...host.profile("format") }, slides: { ...host.profile("slides") } }, lists: new Map(), dearFirst: false, freeOnly: false, effortOnly: false, includedOnly: false, fitOnly: true, balances: new Map(),
         run: { ...options, redo: { ...options.redo } },
       };
       models = current;
