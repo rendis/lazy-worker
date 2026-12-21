@@ -376,7 +376,10 @@ impl Summaries {
             let resumed = self.resumed.lock().unwrap();
             unfinished.iter().any(|(meeting, _)| !resumed.contains(meeting))
         };
-        if !waiting || self.engines.exit().is_err() {
+        // Only an engine that leaves this device waits for the device: Ollama and LM Studio work here all the same.
+        let settings = self.settings();
+        let leaves = self.engines.leaves(&settings.summary.engine) || self.engines.leaves(&settings.format.engine);
+        if !waiting || (leaves && self.engines.exit().is_err()) {
             return;
         }
         for (meeting, _) in unfinished {

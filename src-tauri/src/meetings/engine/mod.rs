@@ -309,6 +309,21 @@ impl Engines {
         }
     }
 
+    /// Whether `engine` sends anything to the internet: a plan or a provider does, the person's own server (Ollama, LM
+    /// Studio) and no engine do not. Only an engine that leaves needs the way out.
+    pub fn leaves(&self, engine: &Choice) -> bool {
+        match engine {
+            Choice::Unset => false,
+            #[cfg(test)]
+            Choice::Test => true,
+            Choice::Plan { .. } => true,
+            Choice::Provider { server, .. } => {
+                let servers = (self.source().servers)();
+                servers.iter().find(|candidate| candidate.id == *server).is_none_or(|found| own::Kind::of(&found.template).is_none())
+            }
+        }
+    }
+
     /// `exit` for those that do not hold the engines: the downloads of models and the plans.
     pub fn exit_fn(self: &Arc<Self>) -> Exit {
         let weak = Arc::downgrade(self);
