@@ -240,6 +240,11 @@ impl EngineRoute {
     pub fn proxy(&self) -> &str {
         &self.proxy
     }
+
+    /// True when the relay failed to reach the paired device/hub or the exit refused the stream.
+    pub fn failed(&self) -> bool {
+        self._relay.route_failed()
+    }
 }
 
 /// The handoff sockets live in a private folder of the user's temp folder, or in `/tmp` when that

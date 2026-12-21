@@ -331,9 +331,10 @@ impl Plans {
         let route = self.way_out()?;
         let client = upstream_client(route.as_ref().map(crate::providers::EngineRoute::proxy), CALL).map_err(|_| FAILED)?;
         let renewed = match plan {
-            Plan::Chatgpt => self.renew_chatgpt(&client, &refresh, &stored)?,
-            Plan::Copilot => self.renew_copilot(&client, &refresh, &stored)?,
-        };
+            Plan::Chatgpt => self.renew_chatgpt(&client, &refresh, &stored),
+            Plan::Copilot => self.renew_copilot(&client, &refresh, &stored),
+        }
+        .map_err(|code| if route.as_ref().is_some_and(crate::providers::EngineRoute::failed) { super::EXIT_OFFLINE } else { code })?;
         // A Keychain that refuses leaves the tokens in memory for this session.
         let _ = self.save(plan, renewed);
         Ok(())
@@ -384,9 +385,10 @@ impl Plans {
         let route = self.way_out()?;
         let client = upstream_client(route.as_ref().map(crate::providers::EngineRoute::proxy), CALL).map_err(|_| FAILED)?;
         let (code, wait) = match plan {
-            Plan::Chatgpt => self.chatgpt_code(&client)?,
-            Plan::Copilot => self.copilot_code(&client)?,
-        };
+            Plan::Chatgpt => self.chatgpt_code(&client),
+            Plan::Copilot => self.copilot_code(&client),
+        }
+        .map_err(|code| if route.as_ref().is_some_and(crate::providers::EngineRoute::failed) { super::EXIT_OFFLINE } else { code })?;
         let id = {
             let mut inner = self.inner.lock().unwrap();
             inner.next += 1;

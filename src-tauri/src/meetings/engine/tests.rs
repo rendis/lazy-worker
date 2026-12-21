@@ -119,7 +119,7 @@ pub(crate) struct Rig {
     pub writer: Arc<FakeWriter>,
     pub settings: Arc<Mutex<Settings>>,
     pub servers: Arc<Mutex<Vec<ProviderServer>>>,
-    pub routes: Arc<Mutex<Vec<String>>>,
+    pub routes: Arc<Mutex<Vec<Output>>>,
     folder: std::path::PathBuf,
 }
 
@@ -172,8 +172,8 @@ pub(crate) fn rig(endpoints: plans::Endpoints, answer: impl Fn(&[Part]) -> Resul
     engines.set_source(Source {
         settings: Arc::new(move || read_settings.lock().unwrap().clone()),
         servers: Arc::new(move || read_servers.lock().unwrap().clone()),
-        route: Arc::new(move |device| {
-            log.lock().unwrap().push(device.to_owned());
+        route: Arc::new(move |output| {
+            log.lock().unwrap().push(output.clone());
             Err(UNREACHABLE)
         }),
     });
@@ -303,7 +303,7 @@ fn the_call_leaves_through_the_device_of_the_setting_and_does_not_leave_without_
     rig.settings.lock().unwrap().output = Output::Device { device: "0123456789abcdef0123456789abcdef".into() };
     // The way out through the device is asked for, and when it cannot open nothing goes out directly.
     assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(EXIT_OFFLINE));
-    assert_eq!(*rig.routes.lock().unwrap(), vec!["0123456789abcdef0123456789abcdef".to_owned()]);
+    assert_eq!(*rig.routes.lock().unwrap(), vec![Output::Device { device: "0123456789abcdef0123456789abcdef".into() }]);
     assert!(direct.requests().is_empty());
 }
 
@@ -949,5 +949,175 @@ fn with_a_device_that_cannot_be_reached_a_sign_in_waits_and_never_leaves_this_de
     assert!(matches!(rig.engines.exit(), Err(EXIT_OFFLINE)));
     // The sign-in and the renewal of a plan ask for the same way out, and stop where it cannot open.
     assert_eq!(rig.engines.plans().start(Plan::Copilot).err(), Some(EXIT_OFFLINE));
-    assert_eq!(rig.routes.lock().unwrap().as_slice(), ["studio", "studio"]);
+    assert_eq!(rig.routes.lock().unwrap().as_slice(), [Output::Device { device: "studio".into() }, Output::Device { device: "studio".into() }]);
+}
+
+#[test]
+fn hub_direct_and_bridged_outputs_carry_engine_calls_tests_models_and_plans_without_direct_fallback() {
+    use crate::remote::{
+        hub_channels::{BridgedShares, HubChannels, HubShares, HubStreams, BridgedStreams},
+        mux,
+        stream::Service as Shared,
+    };
+    use std::{os::unix::net::UnixStream, sync::atomic::{AtomicBool, AtomicUsize, Ordering}};
+
+    const HUB: &str = "0123456789abcdef0123456789abcdef";
+    const VIA: &str = "fedcba9876543210fedcba9876543210";
+
+    // A fake upstream that should NEVER be hit directly when Hub is offline or revoked.
+    let direct = Fake::start(|_| chat_reply("direct-leak"));
+    let rig = rig(plans::Endpoints::default(), |_| Err("unused"));
+    rig.servers.lock().unwrap().push(server(&direct.base, false));
+    give_key(&rig, "p-test", "sk-hub-test");
+    choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
+
+    let channels = Arc::new(HubChannels::with(None, Duration::from_secs(2)));
+    let providers = providers::Providers::new(
+        Box::new(providers::MemoryKeys::default()),
+        providers::launches::Store::memory(),
+        fake::system().processes,
+    );
+    let hub_calls = Arc::new(AtomicUsize::new(0));
+    let bridged_calls = Arc::new(AtomicUsize::new(0));
+    let refuse_mid_call = Arc::new(AtomicBool::new(false));
+
+    // Helper: opens a mock Hub mux link serving HTTP responses over the Hub pass-through tunnel.
+    let start_link = |service: Shared, counter: Arc<AtomicUsize>, refuse: Arc<AtomicBool>, answer_text: &'static str| {
+        let (app, hub_end) = UnixStream::pair().unwrap();
+        let holder = channels.clone();
+        let svc = service.clone();
+        let held = thread::spawn(move || holder.hold(HUB, svc, app));
+        let served = mux::Link::start(
+            hub_end,
+            Some(Arc::new(move |mut stream: crate::platform::Duplex| {
+                // Hub answers the stream status line first (`HubChannels::open`), then serves the HTTP request.
+                if refuse.load(Ordering::SeqCst) {
+                    let _ = stream.write_all(b"{\"error\":\"passThroughOff\"}\n");
+                    let _ = stream.flush();
+                    return;
+                }
+                if stream.write_all(b"{\"ok\":\"stream\"}\n").and_then(|()| stream.flush()).is_err() {
+                    return;
+                }
+                let mut head = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+                let req = String::from_utf8_lossy(&head);
+                let body = if req.contains("/models") {
+                    json!({"data": [{"id": "m", "name": "Hub Model"}]}).to_string()
+                } else {
+                    json!({"choices": [{"message": {"role": "assistant", "content": answer_text}}]}).to_string()
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.flush();
+            })),
+        )
+        .unwrap();
+        wait_for(|| channels.ready(HUB, &service));
+        (served, held)
+    };
+
+    // Wire route opener with the same checks as `Service::hub_pass_through_streams`.
+    let route_channels = channels.clone();
+    let route_providers = providers.clone();
+    rig.engines.set_route(Arc::new(move |output| match output {
+        Output::Hub { hub, via } => {
+            let shared = route_channels.shares(hub).ok_or("hubNotShared")?;
+            let svc = match via.as_deref() {
+                Some(via) => {
+                    if !shared.bridged_from(via).is_some_and(|b| b.pass_through) {
+                        return Err("hubNotShared");
+                    }
+                    Shared::bridged(via, Shared::PassThrough)
+                }
+                None => {
+                    if !shared.pass_through {
+                        return Err("hubNotShared");
+                    }
+                    if !shared.pass_through_on {
+                        return Err("passThroughOffOn");
+                    }
+                    Shared::PassThrough
+                }
+            };
+            if !route_channels.ready(hub, &svc) {
+                return Err("hubChannelUnavailable");
+            }
+            let streams: Arc<dyn providers::DeviceStreams> = match via {
+                None => Arc::new(HubStreams(route_channels.clone())),
+                Some(via) => Arc::new(BridgedStreams(route_channels.clone(), via.clone())),
+            };
+            route_providers.open_route(hub, streams)
+        }
+        _ => Err("unreachable"),
+    }));
+
+    // 1. Direct Hub offline/unshared: engine, test, list_models, and plan sign-in all return EXIT_OFFLINE with zero direct leak.
+    rig.settings.lock().unwrap().output = Output::Hub { hub: HUB.into(), via: None };
+    assert_eq!(rig.engines.run(Role::Summary, |e| e.complete(&prompt())), Err(EXIT_OFFLINE));
+    assert_eq!(rig.engines.test(Role::Summary).err(), Some(EXIT_OFFLINE));
+    assert_eq!(rig.engines.list_models(&Choice::Provider { server: "p-test".into(), model: "m".into() }).err(), Some(EXIT_OFFLINE));
+    assert_eq!(rig.engines.plans().start(Plan::Copilot).err(), Some(EXIT_OFFLINE));
+    assert!(direct.requests().is_empty(), "zero direct traffic while Hub is unshared");
+
+    // 2. Hub announces Pass-through + link comes up: completion, test, and model listing all go through Hub.
+    channels.set_shares(
+        HUB,
+        HubShares {
+            pass_through: true,
+            pass_through_on: true,
+            bridged: vec![BridgedShares { device: VIA.into(), name: "Office".into(), pass_through: true, providers: Vec::new() }],
+            ..Default::default()
+        },
+    );
+    let (direct_link, direct_held) = start_link(Shared::PassThrough, hub_calls.clone(), refuse_mid_call.clone(), "via-hub");
+    assert_eq!(rig.engines.run(Role::Summary, |e| e.complete(&prompt())).unwrap(), "via-hub");
+    assert!(rig.engines.test(Role::Summary).is_ok());
+    let listed = rig.engines.list_models(&Choice::Provider { server: "p-test".into(), model: "m".into() }).unwrap();
+    assert_eq!(listed[0].id, "m");
+    assert_eq!(hub_calls.load(Ordering::SeqCst), 3);
+    assert!(direct.requests().is_empty(), "every request went through Hub, never directly");
+
+    // 3. Mid-call refusal on Hub returns EXIT_OFFLINE (so summaries keep waiting and retry), never leaks direct.
+    refuse_mid_call.store(true, Ordering::SeqCst);
+    assert_eq!(rig.engines.run(Role::Summary, |e| e.complete(&prompt())), Err(EXIT_OFFLINE));
+    assert!(direct.requests().is_empty());
+    refuse_mid_call.store(false, Ordering::SeqCst);
+
+    // 4. Bridged Hub (`via`): fails when bridged link is down, succeeds once bridged link is up.
+    rig.settings.lock().unwrap().output = Output::Hub { hub: HUB.into(), via: Some(VIA.into()) };
+    assert_eq!(rig.engines.run(Role::Summary, |e| e.complete(&prompt())), Err(EXIT_OFFLINE));
+    let (bridged_link, bridged_held) = start_link(Shared::bridged(VIA, Shared::PassThrough), bridged_calls.clone(), refuse_mid_call.clone(), "via-bridge");
+    assert_eq!(rig.engines.run(Role::Summary, |e| e.complete(&prompt())).unwrap(), "via-bridge");
+    assert_eq!(bridged_calls.load(Ordering::SeqCst), 1);
+    assert!(direct.requests().is_empty());
+
+    // 5. Revoking/forgetting Hub immediately blocks again with zero direct leak.
+    channels.forget(HUB);
+    assert_eq!(rig.engines.run(Role::Summary, |e| e.complete(&prompt())), Err(EXIT_OFFLINE));
+    rig.settings.lock().unwrap().output = Output::Hub { hub: HUB.into(), via: None };
+    assert_eq!(rig.engines.run(Role::Summary, |e| e.complete(&prompt())), Err(EXIT_OFFLINE));
+    assert!(direct.requests().is_empty());
+
+    // 6. Local own server (Ollama) still stays local and ignores Hub exit being down.
+    let mut own = providers::sample_server();
+    own.id = "o-local".into();
+    own.template = "ollama".into();
+    rig.servers.lock().unwrap().push(own);
+    assert!(!rig.engines.leaves(&Choice::Provider { server: "o-local".into(), model: "llama".into() }));
+
+    direct_link.close();
+    bridged_link.close();
+    let _ = direct_held.join();
+    let _ = bridged_held.join();
 }

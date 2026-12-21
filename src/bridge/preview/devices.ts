@@ -229,7 +229,7 @@ function previewDeviceList(now: number): DevicesOverview {
       socket: { listening: true, error: null },
       warnings: previewWarningList().map(warning => ({ ...warning })),
     },
-    devices: [
+    devices: previewQuery.has("hub-only") ? [] : [
       {
         id: "studio", name: "iMac del estudio", kind: "desktop", online: true,
         user: "studio", host: "imac-del-estudio.local", port: 22, added: now - 12 * 86400,

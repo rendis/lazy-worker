@@ -209,17 +209,32 @@ impl HubChannels {
 
     /// Holds the link that `hub` opened for `service`, until it ends. It blocks the thread of that
     /// socket connection, which keeps it listed, so losing Control, a removal, or Cut all ends it.
+    #[cfg(test)]
     pub fn hold(&self, hub: &str, service: Service, stream: UnixStream) {
+        self.hold_with(hub, service, stream, |_| {});
+    }
+
+    /// Like `hold`, calling `on_change(true)` once the link is live and `on_change(false)` when it ends.
+    pub fn hold_with(&self, hub: &str, service: Service, stream: UnixStream, on_change: impl Fn(bool)) {
         let Ok(link) = mux::Link::start(stream, None) else { return };
         let key = (hub.to_owned(), service);
         let replaced = self.lock().links.insert(key.clone(), link.clone());
         if let Some(old) = replaced {
             old.close();
         }
+        on_change(true);
         link.wait();
-        let mut inner = self.lock();
-        if inner.links.get(&key).is_some_and(|listed| Arc::ptr_eq(listed, &link)) {
-            inner.links.remove(&key);
+        let removed = {
+            let mut inner = self.lock();
+            if inner.links.get(&key).is_some_and(|listed| Arc::ptr_eq(listed, &link)) {
+                inner.links.remove(&key);
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            on_change(false);
         }
     }
 

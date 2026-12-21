@@ -410,6 +410,11 @@ export type MeetingModelCost = { multiplier: number | null; input: number | null
 export type MeetingUsage = { left: number; window: "credits" | "session" | "week"; resetsAt: number | null; unlimited: boolean };
 /** What happens when a plan has less than `percent` left: nothing, the bell says it, or the plan is not used. */
 export type MeetingPlanLimit = { action: "off" | "warn" | "stop"; percent: number };
+/** Where everything Meetings sends to the internet leaves: this device, a controlled device, or a Hub (direct or bridged). */
+export type MeetingsOutput =
+  | { kind: "direct" }
+  | { kind: "device"; device: string }
+  | { kind: "hub"; hub: string; via?: string };
 export type MeetingsSettings = {
   transcriptionEngine: "whisper" | "cohereNano";
   onStart: "ask" | "record";
@@ -447,7 +452,7 @@ export type MeetingsSettings = {
   /** The person's own base criteria of Reorganize; `null` is ours (`MeetingEstimate.ours`). Only a text that differs from ours is kept, at most 2000 characters. */
   organizeCriteria: string | null;
   planLimit: MeetingPlanLimit;
-  output: { kind: "direct" } | { kind: "device"; device: string };
+  output: MeetingsOutput;
   hideOnCapture: boolean;
   requireTouchId: boolean;
   relock: "screenLock" | "idle10";

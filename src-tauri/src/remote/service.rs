@@ -156,8 +156,20 @@ impl Handler for Dispatcher {
     /// it (`hub_channels`).
     fn hub_link(&self, peer: &str, service: &super::stream::Service) -> Result<StreamServe, &'static str> {
         let channels = self.0.try_state::<Service>().ok_or("hubUnavailable")?.running()?.hub_channels.clone();
-        let (peer, service) = (peer.to_owned(), service.clone());
-        Ok(Box::new(move |stream| channels.hold(&peer, service, stream.into_inner())))
+        let (app, peer, service) = (self.0.clone(), peer.to_owned(), service.clone());
+        Ok(Box::new(move |stream| {
+            channels.hold_with(&peer, service, stream.into_inner(), |up| {
+                let _ = tauri::Emitter::emit_to(&app, "main", super::hub_channels::CHANGED_EVENT, ());
+                if up {
+                    if let Some(summaries) = app
+                        .try_state::<crate::Controller>()
+                        .and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.summaries()))
+                    {
+                        std::thread::spawn(move || summaries.resume());
+                    }
+                }
+            });
+        }))
     }
 }
 
@@ -1409,6 +1421,34 @@ impl Service {
         })
     }
 
+    /// Streams for the Shared internet of a hub that controls this device, or another device that the hub bridges (`via`).
+    /// Refuses when the hub is not permitted, no longer shares Pass-through, has Pass-through off, or its link is down.
+    pub fn hub_pass_through_streams(&self, hub: &str, via: Option<&str>) -> Result<Arc<dyn crate::providers::DeviceStreams>, &'static str> {
+        use super::stream::Service as Shared;
+        let shared = self.hub_share(hub).ok_or("hubNotShared")?;
+        let service = match via {
+            Some(via) => {
+                if !shared.bridged_from(via).is_some_and(|bridged| bridged.pass_through) {
+                    return Err("hubNotShared");
+                }
+                Shared::bridged(via, Shared::PassThrough)
+            }
+            None => {
+                if !shared.pass_through {
+                    return Err("hubNotShared");
+                }
+                if !shared.pass_through_on {
+                    return Err("passThroughOffOn");
+                }
+                Shared::PassThrough
+            }
+        };
+        if !self.hub_ready(hub, &service) {
+            return Err("hubChannelUnavailable");
+        }
+        self.hub_streams_via(via.map(str::to_owned))
+    }
+
     /// Writes the line of a peer again, as its access says.
     fn rewrite_line(&self, running: &Running, id: &str) -> Result<(), &'static str> {
         let peer = running.peers.get(id).ok_or("notPaired")?;
@@ -2380,6 +2420,86 @@ mod tests {
         service.set_hub_shares(ID_B, shares).unwrap();
         service.remove_peer(ID_B).unwrap();
         assert!(service.hub_shares().is_empty());
+        fs::remove_dir_all(short).unwrap();
+    }
+
+    #[test]
+    fn hub_pass_through_streams_checks_permission_share_power_and_link_readiness() {
+        use crate::remote::{
+            hub_channels::{BridgedShares, HubShares},
+            mux,
+            stream::Service as Shared,
+        };
+        let short = crate::remote::testing::scratch("svc-hub-pt");
+        let layout = Layout::for_paths(short.clone(), None);
+        let service = Service::for_test(&layout, short.clone(), Deny);
+        let running = service.running().unwrap();
+        // Receiver has zero controlled devices, only a controlling Hub (ID_B).
+        assert!(service.remote_devices().is_empty());
+        running.peers.insert(peer(ID_B, "Hub")).unwrap();
+        running.peers.set_permissions(ID_B, crate::capabilities::Level::Full).unwrap();
+
+        // Before shares arrive: refused.
+        assert_eq!(service.hub_pass_through_streams(ID_B, None).err(), Some("hubNotShared"));
+
+        // Direct share with Pass-through off: refused.
+        service
+            .set_hub_shares(ID_B, HubShares { pass_through: true, pass_through_on: false, ..Default::default() })
+            .unwrap();
+        assert_eq!(service.hub_pass_through_streams(ID_B, None).err(), Some("passThroughOffOn"));
+
+        // Direct share on + bridged share on, but no links up yet: refused (`hubChannelUnavailable`).
+        let via_id = ID_A;
+        service
+            .set_hub_shares(
+                ID_B,
+                HubShares {
+                    pass_through: true,
+                    pass_through_on: true,
+                    bridged: vec![BridgedShares { device: via_id.into(), name: "Office iMac".into(), pass_through: true, providers: Vec::new() }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(service.hub_pass_through_streams(ID_B, None).err(), Some("hubChannelUnavailable"));
+        assert_eq!(service.hub_pass_through_streams(ID_B, Some(via_id)).err(), Some("hubChannelUnavailable"));
+
+        // Open direct Hub link: direct succeeds, bridged still refuses until bridged link is up.
+        let (app_direct, hub_direct) = UnixStream::pair().unwrap();
+        let direct_channels = running.hub_channels.clone();
+        let direct_held = std::thread::spawn(move || direct_channels.hold(ID_B, Shared::PassThrough, app_direct));
+        let direct_link = mux::Link::start(hub_direct, None).unwrap();
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
+        while !service.hub_ready(ID_B, &Shared::PassThrough) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(service.hub_pass_through_streams(ID_B, None).is_ok());
+        assert_eq!(service.hub_pass_through_streams(ID_B, Some(via_id)).err(), Some("hubChannelUnavailable"));
+
+        // Open bridged Hub link: bridged succeeds too.
+        let bridged_svc = Shared::bridged(via_id, Shared::PassThrough);
+        let (app_bridged, hub_bridged) = UnixStream::pair().unwrap();
+        let bridged_channels = running.hub_channels.clone();
+        let bridged_svc_thread = bridged_svc.clone();
+        let bridged_held = std::thread::spawn(move || bridged_channels.hold(ID_B, bridged_svc_thread, app_bridged));
+        let bridged_link = mux::Link::start(hub_bridged, None).unwrap();
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
+        while !service.hub_ready(ID_B, &bridged_svc) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(service.hub_pass_through_streams(ID_B, Some(via_id)).is_ok());
+
+        // Revoking Hub permission drops shares & links immediately.
+        service.set_permissions(ID_B, crate::capabilities::Level::from_legacy(false, false, false, false)).unwrap();
+        assert_eq!(service.hub_pass_through_streams(ID_B, None).err(), Some("hubNotShared"));
+        assert_eq!(service.hub_pass_through_streams(ID_B, Some(via_id)).err(), Some("hubNotShared"));
+
+        direct_link.close();
+        bridged_link.close();
+        let _ = direct_held.join();
+        let _ = bridged_held.join();
         fs::remove_dir_all(short).unwrap();
     }
 

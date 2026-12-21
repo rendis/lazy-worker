@@ -91,6 +91,8 @@ struct Shared {
     next: AtomicU64,
     /// For the listener of a copied line: when a connection last came or ended.
     used: Mutex<Option<Used>>,
+    /// True once a connection could not reach the device or was refused by it (exit offline/off/revoked).
+    route_failed: AtomicBool,
 }
 
 impl Shared {
@@ -175,6 +177,7 @@ impl Relay {
             open: Mutex::default(),
             next: AtomicU64::new(0),
             used: Mutex::default(),
+            route_failed: AtomicBool::new(false),
         });
         let accepting = shared.clone();
         let listener = thread::spawn(move || accept(listener, accepting));
@@ -195,6 +198,11 @@ impl Relay {
     /// The connections a keyless listener logged, newest first. A keyed one logs none.
     pub fn log(&self) -> Vec<crate::proxy::LogEntry> {
         self.shared.log.lock().map(|log| log.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Whether a stream through this relay failed to open or was refused by the device/hub.
+    pub fn route_failed(&self) -> bool {
+        self.shared.route_failed.load(Ordering::SeqCst)
     }
 }
 
@@ -394,6 +402,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     let DeviceStream { reader, mut writer, end } = match shared.streams.open(&shared.device, StreamTarget::PassThrough) {
         Ok(opened) => opened,
         Err(code) => {
+            shared.route_failed.store(true, Ordering::SeqCst);
             shared.record(&target, "unreachable", Some(code));
             return answer_status(&mut client, "502 Bad Gateway", "Lazy Worker could not reach the other computer.");
         }
@@ -408,6 +417,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         .and_then(|()| writer.write_all(&rest))
         .and_then(|()| writer.flush());
     if sent.is_err() {
+        shared.route_failed.store(true, Ordering::SeqCst);
         shared.record(&target, "unreachable", Some(end.reason()));
         end.close();
         return answer_status(&mut client, "502 Bad Gateway", "Lazy Worker could not reach the other computer.");
@@ -426,6 +436,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     let _ = (&mut reader).take(MAX_ANSWER).read_until(b'\n', &mut line);
     if let Err((status, message, code)) = device_answer(&line) {
         let _ = answered.send(());
+        shared.route_failed.store(true, Ordering::SeqCst);
         // A stream that said nothing ended in ssh, which tells why.
         let reason = code.unwrap_or_else(|| end.reason());
         end.close();

@@ -427,6 +427,11 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let slides = saved.remove("meetingSlides").and_then(|value| serde_json::from_value(value).ok());
     // And the person's own base criteria of "Reorganize".
     let criteria = saved.remove("meetingOrganizeCriteria").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
+    // And a Meetings output through a hub (older builds only know Direct and Device inside Meetings).
+    let meeting_output = saved
+        .remove("meetingOutput")
+        .and_then(|value| serde_json::from_value::<crate::meetings::settings::Output>(value).ok())
+        .filter(|output| output.validate().is_ok());
     // And which desktop AI apps enforce opening through Lazy Worker (kept at root so older stable builds ignore it).
     let enforce_apps = saved.remove("proxyEnforceApps").and_then(|value| serde_json::from_value::<Vec<String>>(value).ok());
     let mut preferences = read_parts(saved)?;
@@ -469,6 +474,9 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     }
     if let Some(owner) = owner {
         preferences.meetings.owner_name = owner;
+    }
+    if let Some(output) = meeting_output {
+        preferences.meetings.output = output;
     }
     // A hand edit or a later build may have written a name that this one refuses to save: read it as this build keeps it,
     // so it never blocks every save of the Meetings settings.
@@ -534,6 +542,12 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingOrganizeCriteria"] = criteria;
     let slides = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("slides")).ok_or("saveFailed")?;
     saved["meetingSlides"] = slides;
+    // Older builds only read Direct and Device inside `meetings.output`: hoist Hub outputs to root and leave a fail-closed
+    // Device placeholder in `meetings.output` so a downgrade preserves every other setting and never leaks direct traffic.
+    if let crate::meetings::settings::Output::Hub { hub, .. } = &preferences.meetings.output {
+        let output = saved["meetings"].as_object_mut().and_then(|fields| fields.insert("output".into(), serde_json::json!({ "kind": "device", "device": hub }))).ok_or("saveFailed")?;
+        saved["meetingOutput"] = output;
+    }
     let mut enforce_apps: Vec<String> = Vec::new();
     if let Some(apps) = saved["proxy"].as_object_mut().and_then(|proxy| proxy.get_mut("apps")).and_then(|apps| apps.as_array_mut()) {
         for entry in apps {
@@ -1027,5 +1041,56 @@ mod tests {
         assert!(loaded.proxy.apps.iter().find(|a| a.id == "claude-app").unwrap().enforce_app_launch);
         assert!(!loaded.proxy.apps.iter().find(|a| a.id == "codex-app").unwrap().enforce_app_launch);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hub_meeting_output_persists_at_root_and_stays_downgrade_safe_without_direct_fallback() {
+        use crate::meetings::settings::Output;
+        let directory = crate::remote::testing::scratch("preferences-meeting-hub-output");
+        let path = directory.join("preferences.json");
+
+        // Direct Hub output round-trips across restart and stays downgrade-safe.
+        let mut chosen = load(&path).unwrap();
+        chosen.meetings.output = Output::Hub { hub: "0123456789abcdef0123456789abcdef".into(), via: None };
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(disk["meetingOutput"], serde_json::json!({"kind": "hub", "hub": "0123456789abcdef0123456789abcdef"}));
+        assert_eq!(
+            disk["meetings"]["output"],
+            serde_json::json!({"kind": "device", "device": "0123456789abcdef0123456789abcdef"}),
+            "older readers see a fail-closed device placeholder, never direct"
+        );
+        assert_eq!(load(&path).unwrap().meetings.output, chosen.meetings.output);
+
+        // Bridged Hub output round-trips across restart too.
+        chosen.meetings.output = Output::Hub {
+            hub: "0123456789abcdef0123456789abcdef".into(),
+            via: Some("fedcba9876543210fedcba9876543210".into()),
+        };
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            disk["meetingOutput"],
+            serde_json::json!({"kind": "hub", "hub": "0123456789abcdef0123456789abcdef", "via": "fedcba9876543210fedcba9876543210"})
+        );
+        assert_eq!(load(&path).unwrap().meetings.output, chosen.meetings.output);
+
+        // Switching back to Direct or Device removes `meetingOutput` and restores standard storage.
+        chosen.meetings.output = Output::Direct;
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk.get("meetingOutput").is_none());
+        assert_eq!(disk["meetings"]["output"], serde_json::json!({"kind": "direct"}));
+        assert_eq!(load(&path).unwrap().meetings.output, Output::Direct);
+
+        // A hand-edited invalid `meetingOutput` (e.g. self-bridged or bad id) is ignored on load so future saves still work.
+        let mut corrupt = disk;
+        corrupt["meetingOutput"] = serde_json::json!({"kind": "hub", "hub": "hub-1", "via": "hub-1"});
+        fs::write(&path, serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.meetings.output, Output::Direct);
+        assert_eq!(loaded.meetings.validate(), Ok(()));
+
+        fs::remove_dir_all(directory).unwrap();
     }
 }

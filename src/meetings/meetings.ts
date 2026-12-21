@@ -1,5 +1,5 @@
 import "./meetings.css";
-import { desktop, defaults, type ActivityAccessibility, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
+import { desktop, defaults, type ActivityAccessibility, type HubShareList, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
 import { speechModels } from "../bridge/meeting-asr";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
@@ -21,7 +21,7 @@ import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, 
 import { tabset } from "../ui/tabs";
 import { actionButton, confirmCard, setOpening, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
-import { exitButton, mountExit, type ExitDevice } from "./meeting-exit";
+import { exitButton, exitIndicator, mountExit, type ExitController, type ExitDevice } from "./meeting-exit";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
 import { mountPreparation } from "./meeting-preparation";
@@ -72,6 +72,9 @@ export function mountMeetings(host: Host) {
   let devices: Device[] = [];
   // Whether `devices` was read at least once: until then, a chosen device missing from it is not yet known to be gone.
   let devicesKnown = false;
+  let controllers: ExitController[] = [];
+  let hubs: HubShareList[] = [];
+  let hubsKnown = false;
   /** The provider servers of this device, which Proxy lists too. The engine button names the one that is chosen. */
   let servers: ProviderServerState[] = [];
   /** What `render` shows again after a change: the controls and the texts that depend on a value. */
@@ -441,6 +444,8 @@ export function mountMeetings(host: Host) {
     let listedFor = "";
     /** Why the list of the engine did not load, shown under the task until it loads. */
     let unlisted: Message | undefined;
+    /** Output key for which an `unlisted` failure was already retried once the exit became usable. */
+    let retriedOutput = "";
     const source = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
     const current = () => {
       const engine = settings[role].engine;
@@ -453,9 +458,9 @@ export function mountMeetings(host: Host) {
       const has = saved.engine.kind !== "unset";
       // Ollama and LM Studio run on this device, so nothing of theirs goes out.
       const local = saved.engine.kind === "provider" && OWN_SERVERS.includes(servers.find(server => server.id === (saved.engine as { server: string }).server)?.template ?? "");
-      const leaves = exit.via();
+      const leaves = exit.viaLine();
       setHidden(via, leaves === undefined || !has || !on || local);
-      if (leaves !== undefined) setText(viaWords, fill(t("meetingsExitVia"), { device: leaves }));
+      if (leaves !== undefined) setText(viaWords, leaves);
       const engineName = (engine: MeetingEngine) => engine.kind === "unset" ? t("meetingsEngineNone")
         : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name ?? engine.server;
@@ -468,14 +473,22 @@ export function mountMeetings(host: Host) {
       const signedOut = saved.engine.kind === "plan" && state?.plans[saved.engine.plan].signedIn === false;
       const from = signedOut ? undefined : source(saved.engine);
       const key = JSON.stringify(from ?? null);
-      if (key !== listedFor) {
-        listedFor = key;
-        listed = [];
+      const outputKey = JSON.stringify(settings.output);
+      const recover = from !== undefined && unlisted !== undefined && !local && exit.usable() && retriedOutput !== outputKey;
+      if (key !== listedFor || recover) {
+        if (key !== listedFor) {
+          listedFor = key;
+          listed = [];
+          retriedOutput = "";
+        } else {
+          retriedOutput = outputKey;
+        }
         unlisted = undefined;
         if (from) {
           void desktop.listMeetingModels(from).then(found => {
             if (listedFor === key) {
               listed = found;
+              retriedOutput = "";
               for (const apply of renders) apply();
             }
           }, (error: unknown) => {
@@ -676,8 +689,26 @@ export function mountMeetings(host: Host) {
   /** A small heading inside a pane, for a group of its rows. */
   const subhead = (key: Message) => bind(h("h3", { class: "meetings-subhead" }), key);
   const connection = h("div", { class: "meetings-rows" });
+  /** Reads what hubs currently share with this device. A remote device window never reads it. */
+  async function readHubs(): Promise<void> {
+    if (host.remote) return;
+    try {
+      hubs = await desktop.getHubShares();
+      hubsKnown = true;
+    } catch {
+      return;
+    }
+    exit.refresh();
+    for (const apply of renders) apply();
+    banner.render();
+  }
+  if (!host.remote) {
+    void desktop.onHubSharesChanged(() => void readHubs());
+  }
+
   const exit = mountExit({
     translate: t, settings: () => settings, devices: () => devices, devicesKnown: () => devicesKnown,
+    controllers: () => controllers, hubs: () => hubs, hubsKnown: () => hubsKnown, refreshHubs: readHubs,
     choose: output => change(current => ({ ...current, output })),
     openDevices: () => host.openDevices(),
     changed: () => {
@@ -1169,7 +1200,15 @@ export function mountMeetings(host: Host) {
   });
   renders.push(meter.render);
   // Before the Record button, so the order of the keyboard is the order of the line.
-  library.root.querySelector(".lib-heading-actions")!.before(h("div", { class: "meetings-heading-tools" }, controls));
+  const exitPill = exitIndicator(from => exit.open(from));
+  hideNow(exitPill.root, host.remote);
+  renders.push(() => {
+    exitPill.set(exit.indicator());
+    exitPill.button.disabled = !enabled;
+  });
+  const headingActions = library.root.querySelector(".lib-heading-actions")!;
+  headingActions.before(h("div", { class: "meetings-heading-tools" }, controls));
+  headingActions.prepend(exitPill.root);
   // The plan meter sits at the end of the line of the tabs, where there is room, so the title line stays one line.
   library.root.querySelector(".lib-table-tools")!.append(meter.root);
   actions.prepend(statusSlot);
@@ -1499,13 +1538,14 @@ export function mountMeetings(host: Host) {
     /** Reads what only this device knows. A window that controls another device reads none of it. */
     async refresh(): Promise<void> {
       if (host.remote) return;
-      const [nextState, nextVoices, overview, nextServers, nextAccessibility] = await Promise.all([
+      const [nextState, nextVoices, overview, nextHubs, nextServers, nextAccessibility] = await Promise.all([
         desktop.getMeetingsState().then(current => {
           if (current.vault.locked) pages.clearPrivatePages();
           return current;
         }),
         desktop.listMeetingVoices().catch(() => []),
         desktop.getDevices().catch(() => undefined),
+        desktop.getHubShares().catch(() => undefined),
         desktop.getProviderServers().catch(() => servers),
         desktop.getActivityAccessibility().catch(() => accessibility),
       ]);
@@ -1517,7 +1557,12 @@ export function mountMeetings(host: Host) {
       // A read that failed keeps the list it had, so a chosen device is never said to be gone for it.
       if (overview) {
         devices = overview.devices.map(({ id, name, online }) => ({ id, name, online }));
+        controllers = overview.thisDevice.controllers.map(({ id, name }) => ({ id, name }));
         devicesKnown = true;
+      }
+      if (nextHubs) {
+        hubs = nextHubs;
+        hubsKnown = true;
       }
       exit.refresh();
       for (const apply of renders) apply();

@@ -4,7 +4,7 @@
 //!   untrusted part between `<<<` and `>>>`, which the instructions call data. It only ever gets transcript text, never
 //!   audio or a picture.
 //! - `chat`: the calls to a service over HTTPS, from this app through `upstream::client`, directly or through the
-//!   Pass-through of a paired device (`Output::Device`). No engine program is run.
+//!   Pass-through of a paired device (`Output::Device`) or a hub (`Output::Hub`, direct or bridged). No engine program is run.
 //! - `plans`: the sign-in of a plan (ChatGPT, Copilot) and its tokens, kept in the Keychain and renewed by themselves.
 //! - `spend`: what the calls of a meeting used (calls, tokens, credits), told to the caller of `Engines::run_metered`.
 //! - `usage`: how much of a plan is left, as its service says it, and `Settings::plan_limit`: what to do when little is.
@@ -183,8 +183,8 @@ pub trait Service: Writer {
     }
 }
 
-/// A way out through another device. It ends the listener of the route when it drops.
-pub type Route = Arc<dyn Fn(&str) -> Result<EngineRoute, Code> + Send + Sync>;
+/// A way out through another device or a hub. It ends the listener of the route when it drops.
+pub type Route = Arc<dyn Fn(&Output) -> Result<EngineRoute, Code> + Send + Sync>;
 /// The way out of one request of Meetings to the internet, as the setting says: `None` is this device's own network. The
 /// route is held for as long as the request runs.
 pub type Exit = Arc<dyn Fn() -> Result<Option<EngineRoute>, Code> + Send + Sync>;
@@ -298,14 +298,17 @@ impl Engines {
         engines
     }
 
-    /// The way out that the setting names now, for a request of Meetings to the internet. A device that cannot be reached
-    /// is `EXIT_OFFLINE`: the request waits, and never leaves this device's own network in its place.
+    /// The way out that the setting names now, for a request of Meetings to the internet. A device or hub that cannot be
+    /// reached is `EXIT_OFFLINE`: the request waits, and never leaves this device's own network in its place.
     pub fn exit(&self) -> Result<Option<EngineRoute>, Code> {
         let source = self.source();
-        let output = (source.settings)().output;
+        Self::open_exit(&source, &(source.settings)().output)
+    }
+
+    fn open_exit(source: &Source, output: &Output) -> Result<Option<EngineRoute>, Code> {
         match output {
             Output::Direct => Ok(None),
-            Output::Device { device } => (source.route)(&device).map(Some).map_err(|_| EXIT_OFFLINE),
+            Output::Device { .. } | Output::Hub { .. } => (source.route)(output).map(Some).map_err(|_| EXIT_OFFLINE),
         }
     }
 
@@ -356,10 +359,7 @@ impl Engines {
     /// The service of an engine, ready to call. A plan that names no model gets the suggested one of the job. With no engine
     /// chosen there is nothing to call (`UNSET`).
     fn remote(&self, source: &Source, settings: &Settings, engine: &Choice, role: Role, effort: Option<Effort>) -> Result<Box<dyn Service>, Code> {
-        let proxy = || match &settings.output {
-            Output::Direct => Ok(None),
-            Output::Device { device } => (source.route)(device).map(Some).map_err(|_| EXIT_OFFLINE),
-        };
+        let proxy = || Self::open_exit(source, &settings.output);
         match engine {
             Choice::Unset => Err(UNSET),
             #[cfg(test)]
@@ -501,12 +501,9 @@ impl Engines {
     }
 
     fn usage_of(&self, source: &Source, settings: &Settings, plan: Plan, max_age: Duration) -> Option<usage::Usage> {
-        let route = match &settings.output {
-            Output::Direct => None,
-            Output::Device { device } => match (source.route)(device) {
-                Ok(route) => Some(route),
-                Err(_) => return self.plans.usage(plan),
-            },
+        let route = match Self::open_exit(source, &settings.output) {
+            Ok(route) => route,
+            Err(_) => return self.plans.usage(plan),
         };
         let client = crate::providers::upstream_client(route.as_ref().map(EngineRoute::proxy), USAGE_CALL).ok()?;
         self.plans.read_usage(plan, &client, max_age)

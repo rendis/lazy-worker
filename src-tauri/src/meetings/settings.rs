@@ -211,6 +211,12 @@ pub enum Output {
     Direct,
     /// Through a paired device: its key and its way out stay there.
     Device { device: String },
+    /// Through the Shared internet of a hub that controls this device, or another device that the hub bridges (`via`).
+    Hub {
+        hub: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
 }
 
 /// When the vault asks for Touch ID again.
@@ -475,13 +481,30 @@ impl Settings {
         if self.organize_criteria.as_deref().is_some_and(|text| !super::organize::reorganize::valid_criteria(text)) {
             return Err("saveFailed");
         }
-        if let Output::Device { device } = &self.output {
-            word(device)?;
-        }
+        self.output.validate()?;
         if !(PLAN_LIMIT_MIN..=PLAN_LIMIT_MAX).contains(&self.plan_limit.percent) {
             return Err("saveFailed");
         }
         Ok(())
+    }
+}
+
+impl Output {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Direct => Ok(()),
+            Self::Device { device } => word(device),
+            Self::Hub { hub, via } => {
+                word(hub)?;
+                if let Some(via) = via {
+                    word(via)?;
+                    if via == hub {
+                        return Err("saveFailed");
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 }
 
@@ -615,5 +638,29 @@ mod tests {
         assert!(engine(&"x".repeat(NAME_MAX + 1), "model").validate().is_err());
         let device = |id: &str| Settings { output: Output::Device { device: id.into() }, ..Settings::default() };
         assert!(device("../x").validate().is_err());
+        let hub = |id: &str, via: Option<&str>| Settings {
+            output: Output::Hub { hub: id.into(), via: via.map(str::to_owned) },
+            ..Settings::default()
+        };
+        assert_eq!(hub("hub-1", None).validate(), Ok(()));
+        assert_eq!(hub("hub-1", Some("dev-2")).validate(), Ok(()));
+        assert!(hub("", None).validate().is_err());
+        assert!(hub("../x", None).validate().is_err());
+        assert!(hub("hub-1", Some("")).validate().is_err());
+        assert!(hub("hub-1", Some("../x")).validate().is_err());
+        assert!(hub("hub-1", Some("hub-1")).validate().is_err());
+    }
+
+    #[test]
+    fn hub_output_round_trips_direct_and_bridged_and_omits_absent_via() {
+        let direct = Output::Hub { hub: "hub-1".into(), via: None };
+        let direct_json = serde_json::to_value(&direct).unwrap();
+        assert_eq!(direct_json, json!({"kind": "hub", "hub": "hub-1"}));
+        assert_eq!(serde_json::from_value::<Output>(direct_json).unwrap(), direct);
+
+        let bridged = Output::Hub { hub: "hub-1".into(), via: Some("dev-2".into()) };
+        let bridged_json = serde_json::to_value(&bridged).unwrap();
+        assert_eq!(bridged_json, json!({"kind": "hub", "hub": "hub-1", "via": "dev-2"}));
+        assert_eq!(serde_json::from_value::<Output>(bridged_json).unwrap(), bridged);
     }
 }

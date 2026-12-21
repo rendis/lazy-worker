@@ -393,6 +393,10 @@ pub(super) async fn run(
                     if let Some(guard) = app.try_state::<super::AppGuard>() {
                         guard.check_pending();
                     }
+                    if let Ok(tools) = controller.lock() {
+                        let summaries = tools.meetings.summaries();
+                        std::thread::spawn(move || summaries.resume());
+                    }
                 }
                 outcome.map(|_| Value::Null)
             }
@@ -566,6 +570,9 @@ pub(super) async fn run(
                         mailbox.revoke_peer(&id);
                     }
                 }
+                if lost.contains(&Capability::Hub) {
+                    let _ = tauri::Emitter::emit_to(app, "main", crate::remote::hub_channels::CHANGED_EVENT, ());
+                }
                 Ok(Value::Null)
             }
             #[cfg(not(unix))]
@@ -606,6 +613,7 @@ pub(super) async fn run(
                     crate::actions::forget_peer(&app, Some(&id));
                     // So does its mailbox.
                     crate::remote::mailbox::forget(&app, &crate::remote::mailbox::Party::Peer(id.clone()));
+                    let _ = tauri::Emitter::emit_to(&app, "main", crate::remote::hub_channels::CHANGED_EVENT, ());
                     if leaving {
                         let _ = tauri::Emitter::emit_to(&app, "main", "peers-changed", ());
                     }
@@ -725,6 +733,7 @@ pub(super) async fn run(
                     for peer in peers {
                         crate::remote::mailbox::forget(&app, &crate::remote::mailbox::Party::Peer(peer));
                     }
+                    let _ = tauri::Emitter::emit_to(&app, "main", crate::remote::hub_channels::CHANGED_EVENT, ());
                     cut
                 }
             })

@@ -235,12 +235,17 @@ export async function setHubShare(id: string, share: HubShare): Promise<void> {
 }
 
 export async function getHubShares(): Promise<HubShareList[]> {
-  if (!previewQuery.has("hub-samples")) return [];
+  const override = (window as unknown as { __lwPreviewHubShares?: HubShareList[] }).__lwPreviewHubShares;
+  if (override !== undefined) return override;
+  if (!previewQuery.has("hub-samples") && !previewQuery.has("hub-only")) return [];
   const controller = previewControllerList()[0];
   if (!controller) return [];
   const kimi: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
   const deepseek: ProviderModels = { opus: "deepseek-v4-pro", sonnet: "deepseek-v4-pro", haiku: "deepseek-v4-flash", codex: "", codexReview: null, codexSubagent: null };
   const passThroughOn = !previewQuery.has("hub-off");
+  const passThroughReady = !previewQuery.has("hub-offline");
+  const bridgedPassThrough = previewQuery.has("hub-bridge");
+  const bridgedReady = !previewQuery.has("hub-bridge-offline");
   return [{
     hub: controller.id, name: controller.name,
     shares: {
@@ -251,12 +256,13 @@ export async function getHubShares(): Promise<HubShareList[]> {
       ],
       // A server of another Mac that the hub controls, which the hub bridges.
       bridged: [{
-        device: "00000000000000000000000000000b1d", name: "Office iMac", passThrough: false,
+        device: "00000000000000000000000000000b1d", name: "Office iMac", passThrough: bridgedPassThrough,
         providers: [{ id: "p-office-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models: kimi }],
       }],
     },
     ready: {
-      passthrough: true, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false,
+      passthrough: passThroughReady, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false,
+      ...(bridgedPassThrough ? { "via:00000000000000000000000000000b1d:passthrough": bridgedReady } : {}),
       "via:00000000000000000000000000000b1d:provider:p-office-kimi": true,
     },
   }];

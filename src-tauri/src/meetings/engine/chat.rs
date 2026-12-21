@@ -194,7 +194,7 @@ impl Chat {
         for (name, value) in &self.headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        let response = check_status(self.authorize(request, used, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
+        let response = self.status(self.authorize(request, used, true)?.send().map_err(|error| self.send_error(&error))?)?;
         let mut models = parse_models(&read_body(response)?, &self.template);
         if self.template == "openrouter" {
             // The models with an endpoint that keeps no prompt. A list that does not come counts none as such, and the models
@@ -231,8 +231,8 @@ impl Chat {
             for (name, value) in &self.headers {
                 request = request.header(name.as_str(), value.as_str());
             }
-            let response = self.authorize(request, &mut None, true)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
-            match check_status(response) {
+            let response = self.authorize(request, &mut None, true)?.send().map_err(|error| self.send_error(&error))?;
+            match self.status(response) {
                 Ok(response) => Ok(serde_json::from_slice::<Value>(&read_body(response)?).ok().and_then(|value| value.get("data").cloned())),
                 Err(FORBIDDEN) => Ok(None),
                 Err(code) => Err(code),
@@ -352,12 +352,12 @@ impl Chat {
         if prompt.image.is_some() && matches!(self.auth, Auth::Plan(_, Plan::Copilot)) {
             request = request.header("copilot-vision-request", "true");
         }
-        let response = request.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
+        let response = request.send().map_err(|error| self.send_error(&error))?;
         // With zero data retention asked, OpenRouter says 404 when no endpoint of the model keeps no prompt.
         if self.zdr && response.status().as_u16() == 404 {
             return Err(NO_ZDR);
         }
-        let response = check_status(response)?;
+        let response = self.status(response)?;
         let (text, tokens) = match &self.wire {
             Wire::Responses => read_stream(response)?,
             wire => {
@@ -438,6 +438,20 @@ impl Chat {
 
     fn is_messages(&self) -> bool {
         matches!(self.wire, Wire::Messages)
+    }
+
+    fn send_error(&self, error: &reqwest::Error) -> Code {
+        if self.route.as_ref().is_some_and(EngineRoute::failed) {
+            return super::EXIT_OFFLINE;
+        }
+        if error.is_timeout() { TIMEOUT } else { UNREACHABLE }
+    }
+
+    fn status(&self, response: Response) -> Result<Response, Code> {
+        if !response.status().is_success() && self.route.as_ref().is_some_and(EngineRoute::failed) {
+            return Err(super::EXIT_OFFLINE);
+        }
+        check_status(response)
     }
 
     /// One call. When a server refuses it (HTTP 400), the same call without the structured field, and then without the

@@ -644,11 +644,21 @@ fn main() {
                 if open_applications {
                     app.state::<remote::service::Service>().arm_quick_applications();
                 }
-                // The engine of Meetings may leave through the Pass-through of a paired device (Conexión): its way out is a
-                // listener of that call, which ends with it.
+                // The engine of Meetings may leave through the Pass-through of a paired device or a hub (Conexión):
+                // its way out is a listener of that call, which ends with it.
                 {
                     let (handle, providers) = (app.handle().clone(), restoring.clone());
-                    let route: meetings::engine::Route = Arc::new(move |device| providers.open_route(device, handle.state::<remote::service::Service>().device_streams()?));
+                    let route: meetings::engine::Route = Arc::new(move |output| {
+                        let service = handle.state::<remote::service::Service>();
+                        match output {
+                            meetings::settings::Output::Direct => Err("badRequest"),
+                            meetings::settings::Output::Device { device } => providers.open_route(device, service.device_streams()?),
+                            meetings::settings::Output::Hub { hub, via } => {
+                                let streams = service.hub_pass_through_streams(hub, via.as_deref())?;
+                                providers.open_route(hub, streams)
+                            }
+                        }
+                    });
                     if let Ok(tools) = app.state::<Controller>().lock() {
                         tools.meetings.engines().set_route(route);
                     }

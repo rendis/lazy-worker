@@ -671,6 +671,92 @@ async function run() {
         assert(await p.locator(".turn-answers button").count() >= 2, "a suggested name offers confirm and reject in the transcript");
         await checkNoHorizontalOverflow(p, "meetings document");
       });
+      // Reported case: zero controlled devices, only a Hub sharing Shared internet (direct + bridged).
+      // Verifies header connection pill, modal, bidirectional sync with Settings, persistence, drop/recovery without direct fallback, and narrow layout.
+      await open("?hub-only&hub-bridge", async p => {
+        const pill = p.locator(".meetings-exit-indicator");
+        await pill.waitFor({ state: "visible", timeout: 5000 });
+        assert(await pill.getAttribute("data-state") === "direct", "initial header indicator is direct");
+        assert((await pill.innerText()).includes("This device"), "initial header indicator names This device");
+
+        // Open modal directly from header indicator.
+        await pill.click();
+        const modal = p.locator("#meetings-exit-window[data-open]");
+        await modal.waitFor({ state: "visible", timeout: 5000 });
+        assert(await p.locator("#meetings-exit-none").isHidden(), "empty paired-device notice hides when a Hub shares Shared internet");
+        const hubCards = p.locator('#meetings-exit-list [data-exit-kind="hub"]');
+        assert(await hubCards.count() === 2, "modal lists both direct Hub and bridged Hub pass-through without controlled devices");
+        assert(await hubCards.first().locator("button.route-power").count() === 0, "receiver gets no power button over the Hub");
+
+        // Pick direct Hub -> header turns green, Settings matches, persists across reload.
+        await hubCards.first().click();
+        await p.waitForFunction(() => document.querySelector(".meetings-exit-indicator")?.getAttribute("data-state") === "ready", null, { timeout: 3000 });
+        assert((await pill.innerText()).includes("Via "), "header indicator shows Via <Hub> when verified ready");
+        await p.locator("#meetings-exit-close").click();
+        await modal.waitFor({ state: "hidden", timeout: 3000 });
+
+        // Check Settings › AI › Way out matches and change to bridged Hub from there.
+        await p.locator(".meetings-gear").click();
+        await p.locator("#meetings-settings-tab-summaries").click();
+        const settingsExit = p.locator(".meetings-exit-button");
+        await settingsExit.waitFor({ state: "visible", timeout: 3000 });
+        assert((await settingsExit.innerText()).includes("Connection:"), "Settings exit button shows selected Hub");
+        await settingsExit.click();
+        await modal.waitFor({ state: "visible", timeout: 3000 });
+        await p.locator('#meetings-exit-list [data-exit-kind="hub"]').nth(1).click();
+        await p.locator("#meetings-exit-close").click();
+        assert((await settingsExit.innerText()).includes("Office iMac via"), "Settings exit button reflects bridged Hub route");
+
+        // Return to library: header indicator updated immediately and tooltip names intermediary + Change connection.
+        await p.keyboard.press("Escape");
+        await pill.waitFor({ state: "visible", timeout: 3000 });
+        assert(await pill.getAttribute("data-state") === "ready", "bridged Hub indicator is ready");
+        assert((await pill.innerText()).includes("Via Office iMac"), "bridged Hub indicator shows destination name");
+        const tipText = (await p.locator(".meetings-exit-tip").getAttribute("data-tip")) ?? "";
+        assert(tipText.includes("Office iMac via") && tipText.includes("Change connection"), `tooltip includes intermediary and action: ${tipText}`);
+
+        // Persists across reload.
+        await p.reload({ waitUntil: "domcontentloaded" });
+        await p.locator('.sidebar [data-view="meetings"]').click();
+        await pill.waitFor({ state: "visible", timeout: 5000 });
+        await p.waitForFunction(() => document.querySelector(".meetings-exit-indicator")?.getAttribute("data-state") === "ready", null, { timeout: 5000 });
+        assert((await pill.innerText()).includes("Via Office iMac"), "Hub exit persists across reload");
+
+        // Live drop / revoke: switches to red offline state, never auto-switches to direct, recovers when share returns.
+        await p.evaluate(() => {
+          window.__lwPreviewHubShares = [];
+          window.dispatchEvent(new Event("hub-shares-changed"));
+        });
+        await p.waitForFunction(() => document.querySelector(".meetings-exit-indicator")?.getAttribute("data-state") === "offline", null, { timeout: 3000 });
+        assert((await pill.innerText()).includes("Offline"), "lost Hub shows Offline in red");
+        await p.locator(".meetings-prep-exit").waitFor({ state: "visible", timeout: 3000 });
+        await p.evaluate(() => {
+          delete window.__lwPreviewHubShares;
+          window.dispatchEvent(new Event("hub-shares-changed"));
+        });
+        await p.waitForFunction(() => document.querySelector(".meetings-exit-indicator")?.getAttribute("data-state") === "ready", null, { timeout: 3000 });
+
+        // Narrow and wide widths: indicator truncates cleanly and never overlaps or hides Record.
+        for (const width of [1040, 1440]) {
+          await p.setViewportSize({ width, height: 640 });
+          await p.waitForTimeout(150);
+          const layout = await p.evaluate(() => {
+            const indicator = document.querySelector(".meetings-exit-indicator")?.getBoundingClientRect();
+            const record = document.querySelector(".lib-record")?.getBoundingClientRect();
+            return { indicator, record };
+          });
+          assert(layout.indicator && layout.record && layout.indicator.width > 60 && layout.record.width > 50, `indicator and Record visible at ${width}px`);
+          assert(layout.indicator.right <= layout.record.left + 1, `indicator stays to the left of Record without overlap at ${width}px`);
+          await checkNoHorizontalOverflow(p, `meetings hub exit ${width}px`);
+        }
+
+        // Switch back to This device from header indicator -> neutral direct state.
+        await pill.click();
+        await modal.waitFor({ state: "visible", timeout: 3000 });
+        await p.locator("#meetings-exit-list .choice-card").first().click();
+        await p.locator("#meetings-exit-close").click();
+        await p.waitForFunction(() => document.querySelector(".meetings-exit-indicator")?.getAttribute("data-state") === "direct", null, { timeout: 3000 });
+      });
     }
     console.log("  ok  Meetings: preparation strip, compact header with Details, tasks on top, inline voice answer");
 
