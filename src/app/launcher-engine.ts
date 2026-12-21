@@ -122,9 +122,9 @@ function queryPreferenceBoost(
   return best;
 }
 
-/** The action Enter runs by default: the first one that is not destructive, so Turn off and Quit are never the default. */
+/** The action Enter runs by default: the first one that is not destructive or opted out, so Close/Turn off/Quit are never the default. */
 export function safeActionIndex(actions: readonly LauncherItemAction[]): number {
-  const index = actions.findIndex(action => action.tone !== "danger");
+  const index = actions.findIndex(action => action.tone !== "danger" && !action.noDefault);
   return index === -1 ? 0 : index;
 }
 
@@ -162,8 +162,8 @@ function preferredActionIndex(
   for (let i = 0; i < item.actions.length; i++) {
     if (i === safe) continue;
     const act = item.actions[i];
-    // Never auto-promote destructive actions (Quit/Turn off) or plain "Open in app" links above primary actions.
-    if (act.tone === "danger" || act.exec.kind === "openInApp") continue;
+    // Never auto-promote destructive actions (Quit/Turn off), opted-out defaults, or plain "Open in app" links above primary actions.
+    if (act.tone === "danger" || act.noDefault || act.exec.kind === "openInApp") continue;
     const count = counts[act.id] ?? 0;
     if (count >= 2 && count > bestCount) {
       bestCount = count;
@@ -171,11 +171,6 @@ function preferredActionIndex(
     }
   }
   return bestIdx;
-}
-
-function shortDeviceName(name: string, max = 14): string {
-  const trimmed = name.trim();
-  return trimmed.length > max ? `${trimmed.slice(0, max - 1).trimEnd()}…` : trimmed;
 }
 
 export type VerbIntent =
@@ -223,6 +218,10 @@ export type LauncherItemAction = {
   glyph: string;
   intents: readonly VerbIntent[];
   tone?: "primary" | "secondary" | "danger";
+  /** True when Enter should skip this action as default even though it is not destructive (e.g. closing a mirror window). */
+  noDefault?: boolean;
+  /** True when the label must stay visible even while another pill is active (e.g. "30 min" / "1 h" sharing one icon). */
+  keepLabel?: boolean;
   /** Whether executing this action closes the launcher right away (vs keeping it open briefly for feedback). */
   closes: boolean;
   /** Whether closing should return focus to the previously active app (false when opening another window/app). */
@@ -285,7 +284,6 @@ export type LauncherWords = {
   closeMirror: string;
   openHere: string;
   openThere: string;
-  openOn: (device: string) => string;
   quit: string;
   open: string;
   copy: string;
@@ -491,7 +489,8 @@ function remoteAppActions(
       label: w.closeMirror,
       glyph: "x",
       intents: ["quit", "off"],
-      tone: "danger",
+      tone: "secondary",
+      noDefault: true,
       closes: false,
       restoresFocus: false,
       exec: { kind: "endMirror", deviceId: device.id, bundleId: app.bundleId, appName: app.name },
@@ -512,7 +511,7 @@ function remoteAppActions(
   if (canOpen) {
     actions.push({
       id: "open-there",
-      label: w.openOn(shortDeviceName(device.name)),
+      label: w.openThere,
       glyph: "external-link",
       intents: ["open"],
       tone: actions.length === 0 ? "primary" : "secondary",
@@ -816,6 +815,7 @@ export function buildItems(
             glyph: "timer",
             intents: ["on"] as const,
             tone: "secondary" as const,
+            keepLabel: true,
             closes: false,
             restoresFocus: true,
             exec: { kind: "startCaffeinateFor", seconds, name: spec.name } as const,

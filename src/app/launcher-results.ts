@@ -75,7 +75,6 @@ export function launcherWords(t: (key: Message) => string): LauncherWords {
     closeMirror: t("launcherCloseMirror"),
     openHere: t("launcherOpenHere"),
     openThere: t("launcherOpenThere"),
-    openOn: device => t("launcherOpenOn").replace("{device}", device),
     quit: t("launcherQuit"),
     open: t("open"),
     copy: t("copy"),
@@ -324,9 +323,11 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       const buttons = shown.map((action, at) => {
         const button = h("button", {
           type: "button", class: "ln-act", tabindex: "-1",
+          title: action.label, "aria-label": action.label,
           ...(at === first ? { "data-primary": "true" } : {}),
           ...(action.tone ? { "data-tone": action.tone } : {}),
-        }, icon(action.glyph), h("span", {}, action.label)) as HTMLButtonElement;
+          ...(action.keepLabel ? { "data-keep-label": "true" } : {}),
+        }, icon(action.glyph), h("span", { class: "ln-act-label" }, h("span", {}, action.label))) as HTMLButtonElement;
         button.addEventListener("mousedown", event => event.preventDefault());
         button.addEventListener("click", event => {
           event.stopPropagation();
@@ -347,12 +348,12 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       });
       // A device is named only on a row about another device: what is on this one needs no name.
       const origin = match.item.origin.kind === "remote" && match.item.section !== "devices"
-        ? h("span", { class: "ln-origin", "data-kind": "remote" }, icon("laptop"), h("span", {}, match.item.origin.label)) : undefined;
+        ? h("span", { class: "ln-origin", "data-kind": "remote", title: match.item.origin.label }, icon("laptop"), h("span", { class: "ln-origin-text" }, match.item.origin.label)) : undefined;
       const row = h("div", { id: `ln-row-${rowIndex}`, class: "ln-row", role: "option", "aria-selected": String(rowIndex === selectedRow) },
         renderIcon(match),
         h("div", { class: "ln-meta" },
-          h("span", { class: "ln-title" }, match.item.title),
-          h("div", { class: "ln-sub-line" }, origin, match.item.subtitle ? h("span", { class: "ln-sub" }, match.item.subtitle) : undefined)),
+          h("div", { class: "ln-title-line" }, h("span", { class: "ln-title" }, match.item.title), origin),
+          match.item.subtitle ? h("div", { class: "ln-sub-line" }, h("span", { class: "ln-sub" }, match.item.subtitle)) : undefined),
         h("div", { class: "ln-actions" }, ...buttons, ...(openButton ? [openButton] : [])));
 
       row.addEventListener("pointermove", event => {

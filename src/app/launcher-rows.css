@@ -155,12 +155,23 @@
 .ln-meta {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
+.ln-title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .ln-title {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 14px;
   font-weight: 560;
   line-height: 1.25;
@@ -175,6 +186,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .ln-origin {
@@ -188,7 +200,10 @@
   font-weight: 560;
   line-height: 1;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 3 auto;
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
   border: 1px solid var(--hairline);
   background: var(--glass);
   color: var(--secondary);
@@ -200,10 +215,24 @@
   color: var(--text);
 }
 
+.ln-row:not([aria-selected="true"]) .ln-origin[data-kind="remote"] {
+  background: var(--glass);
+  border-color: var(--hairline);
+  color: var(--secondary);
+}
+
 .ln-origin .lucide {
   width: 10px;
   height: 10px;
   opacity: .82;
+  flex-shrink: 0;
+}
+
+.ln-origin-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .ln-sub {
@@ -216,7 +245,7 @@
   min-width: 0;
 }
 
-/* Inline action pills */
+/* Inline action pills: icons stay compact and only the active action expands its label as Tab moves across them. */
 .ln-actions {
   display: flex;
   align-items: center;
@@ -227,9 +256,11 @@
 .ln-act {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: 0;
+  min-width: 28px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 6px;
   border-radius: 7px;
   border: 1px solid var(--hairline);
   background: var(--glass);
@@ -242,6 +273,7 @@
   transition: background-color var(--motion-fast, 120ms) ease,
     border-color var(--motion-fast, 120ms) ease,
     color var(--motion-fast, 120ms) ease,
+    padding 180ms cubic-bezier(.22, 1, .36, 1),
     transform 80ms ease;
 }
 
@@ -249,6 +281,33 @@
   width: 13px;
   height: 13px;
   flex-shrink: 0;
+}
+
+.ln-act-label {
+  display: inline-grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition: grid-template-columns 180ms cubic-bezier(.22, 1, .36, 1),
+    opacity 140ms ease,
+    margin-left 180ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.ln-act-label > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ln-act[data-active="true"],
+.ln-act[data-keep-label="true"] {
+  padding: 0 10px;
+}
+
+.ln-act[data-active="true"] .ln-act-label,
+.ln-act[data-keep-label="true"] .ln-act-label {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  margin-left: 5px;
 }
 
 .ln-act:hover {
@@ -273,10 +332,20 @@
   border-color: var(--accent-hover);
 }
 
-/* A destructive action is never filled: chosen by name, it keeps the same selected look as any other. */
-.ln-act[data-tone="danger"]:not([data-active="true"]) {
+/* A destructive action stays clearly marked in warning tone both collapsed and when focused via Tab. */
+.ln-act[data-tone="danger"] {
   color: var(--warning);
   border-color: var(--warning-border);
+  background: var(--warning-panel);
+}
+
+.ln-act[data-tone="danger"][data-active="true"] {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+}
+
+.ln-act[data-tone="danger"]:hover {
+  color: var(--warning);
+  border-color: var(--warning);
   background: var(--warning-panel);
 }
 
@@ -394,6 +463,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ln-row,
   .ln-act,
+  .ln-act-label,
   .ln-open {
     transition: none;
   }

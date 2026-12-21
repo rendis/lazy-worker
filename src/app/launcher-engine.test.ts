@@ -19,7 +19,6 @@ const words: LauncherWords = {
   closeMirror: "Cerrar espejo",
   openHere: "Abrir aquí",
   openThere: "Abrir allí",
-  openOn: device => `Abrir en ${device}`,
   quit: "Cerrar",
   open: "Abrir",
   copy: "Copiar",
@@ -160,13 +159,13 @@ test("typing Teams lists Teams across all connected devices with explicit origin
       { kind: "remote", label: "MacBook Trabajo" },
     ],
   );
-  // Open Teams on Mac Mini shows Mirror here, Open on Mac Mini, and Quit.
+  // Open Teams on Mac Mini shows Open here, Open there, and Quit.
   assert.deepEqual(
     matches[0].actions.map(a => a.id),
     ["use-here", "open-there", "quit-there", "view-remote-app"],
   );
-  assert.equal(matches[0].actions[1].label, "Abrir en Mac Mini");
-  // Closed Teams on MacBook Trabajo shows Mirror here, Open on MacBook…, and Open in app deep link.
+  assert.equal(matches[0].actions[1].label, "Abrir allí");
+  // Closed Teams on MacBook Trabajo shows Open here, Open there, and Open in app deep link.
   assert.deepEqual(
     matches[1].actions.map(a => a.id),
     ["use-here", "open-there", "view-remote-app"],
@@ -314,8 +313,9 @@ test("Keep awake offers one-press timed starts only while it is off", () => {
   off.statuses.caffeinate = { mode: "off", supported: true, secondsLeft: null, elapsedSeconds: null, error: null };
   const item = buildItems(off, words).find(entry => entry.id === "tool:caffeinate")!;
   assert.deepEqual(item.actions.map(action => action.id), ["turn-on", "turn-on-30", "turn-on-60", "open-tool"]);
-  const timed = item.actions.filter(action => action.exec.kind === "startCaffeinateFor").map(action => action.exec);
-  assert.deepEqual(timed, [
+  const timed = item.actions.filter(action => action.exec.kind === "startCaffeinateFor");
+  assert.ok(timed.every(action => action.keepLabel === true));
+  assert.deepEqual(timed.map(action => action.exec), [
     { kind: "startCaffeinateFor", seconds: 1800, name: "Mantener despierto" },
     { kind: "startCaffeinateFor", seconds: 3600, name: "Mantener despierto" },
   ]);
@@ -345,6 +345,17 @@ test("'See in Lazy Worker' is a key and an icon, never one of the pills of a row
   if (record) assert.ok(shownActions(record.actions).some(action => action.id === "record-meeting"));
   const help = buildItems(sampleSnapshot(), words, [], [{ id: "pair", title: "Emparejar", subtitle: "", keywords: [] }]).find(entry => entry.id === "help:pair")!;
   assert.deepEqual(shownActions(help.actions).map(action => action.exec.kind), ["openInApp"]);
+});
+
+test("a mirrored remote app keeps Close here neutral and defaults Enter to Open there", () => {
+  const snap = sampleSnapshot();
+  snap.mirrors = [{ deviceId: "mac-mini", bundleId: "com.microsoft.teams2" }];
+  const matches = filterItems(buildItems(snap, words), "");
+  const teams = matches.find(m => m.item.id === "remote-app:mac-mini:com.microsoft.teams2")!;
+  assert.ok(teams);
+  assert.equal(teams.actions[0].id, "end-mirror");
+  assert.equal(teams.actions[0].tone, "secondary");
+  assert.equal(teams.actions[teams.defaultActionIndex].id, "open-there");
 });
 
 test("a destructive action still never leads, and nothing the launcher could not run was added", () => {
