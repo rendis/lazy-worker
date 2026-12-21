@@ -70,6 +70,8 @@ export function mountMeetings(host: Host) {
   /** The Accessibility permission, which the screen cover needs to read the capture signal. */
   let accessibility: ActivityAccessibility = "unsupported";
   let devices: Device[] = [];
+  // Whether `devices` was read at least once: until then, a chosen device missing from it is not yet known to be gone.
+  let devicesKnown = false;
   /** The provider servers of this device, which Proxy lists too. The engine button names the one that is chosen. */
   let servers: ProviderServerState[] = [];
   /** What `render` shows again after a change: the controls and the texts that depend on a value. */
@@ -699,7 +701,7 @@ export function mountMeetings(host: Host) {
   const subhead = (key: Message) => bind(h("h3", { class: "meetings-subhead" }), key);
   const connection = h("div", { class: "meetings-rows" });
   const exit = mountExit({
-    translate: t, settings: () => settings, devices: () => devices,
+    translate: t, settings: () => settings, devices: () => devices, devicesKnown: () => devicesKnown,
     choose: output => change(current => ({ ...current, output })),
     openDevices: () => host.openDevices(),
     changed: () => {
@@ -1522,7 +1524,11 @@ export function mountMeetings(host: Host) {
       accessibility = nextAccessibility;
       servers = nextServers;
       voices = nextVoices.length;
-      devices = (overview?.devices ?? []).map(({ id, name, online }) => ({ id, name, online }));
+      // A read that failed keeps the list it had, so a chosen device is never said to be gone for it.
+      if (overview) {
+        devices = overview.devices.map(({ id, name, online }) => ({ id, name, online }));
+        devicesKnown = true;
+      }
       exit.refresh();
       for (const apply of renders) apply();
       showSupport();

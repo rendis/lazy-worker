@@ -18,6 +18,8 @@ type Host = {
   translate(key: Message): string;
   settings(): MeetingsSettings;
   devices(): ExitDevice[];
+  /** Whether the list of devices was read at least once. */
+  devicesKnown(): boolean;
   choose(output: Output): void;
   openDevices(): void;
   /** Something about the way out changed: the views that show it draw again. */
@@ -71,9 +73,12 @@ export function mountExit(host: Host) {
     const id = chosen();
     if (id === undefined) return undefined;
     const device = deviceOf(id);
-    if (!device) return t("meetingsExitAwayGone");
+    // Only a list that was read says a device is gone: before it, nothing is said.
+    if (!device) return host.devicesKnown() ? t("meetingsExitAwayGone") : undefined;
     const named = (key: Message) => fill(t(key), { device: device.name });
     if (device.online === false) return named("meetingsExitAwayOffline");
+    // A device that did not say what it shares may not let Meetings through: the work may wait, so it is said.
+    if (shared.get(id)?.read === "failed") return named("meetingsExitAwayUnknown");
     const there = sharedOf(id);
     if (!there) return undefined;
     if (!there.control) return named("meetingsExitAwayControl");

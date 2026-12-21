@@ -370,6 +370,15 @@ impl Summaries {
             return;
         }
         let Ok(unfinished) = self.vault.unfinished() else { return };
+        // While the device that Meetings leaves through does not answer, nothing is tried: one look at the way out a minute,
+        // not one try per meeting that fails, says so again and again.
+        let waiting = {
+            let resumed = self.resumed.lock().unwrap();
+            unfinished.iter().any(|(meeting, _)| !resumed.contains(meeting))
+        };
+        if !waiting || self.engines.exit().is_err() {
+            return;
+        }
         for (meeting, _) in unfinished {
             if self.resumed.lock().unwrap().contains(&meeting) {
                 continue;
