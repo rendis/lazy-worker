@@ -14,7 +14,7 @@ function makeContext(overrides: Partial<ProxyState> = {}, servers: ProviderServe
     log: [],
     subject: null,
     pickerApp: null,
-    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false },
+    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false, claudeAppManaged: false, codexAppManaged: false },
     lost: [],
     reopening: null,
     reopenError: null,
@@ -131,7 +131,7 @@ test("reasonWords groups connection failure codes cleanly", () => {
 });
 
 test("blocked validates install, legacy {server} placeholder, remote lock, and local providers", () => {
-  const uninstalled = makeContext({ installs: { claudeApp: false, claudeCode: false, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false } });
+  const uninstalled = makeContext({ installs: { claudeApp: false, claudeCode: false, codexApp: true, codexCode: true, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false, claudeAppManaged: false, codexAppManaged: false } });
   assert.equal(blocked(uninstalled, app({ id: "claude-code" })), "proxyNotDetected");
 
   const customWithPlaceholder = app({ id: "custom-1", name: "My CLI", command: "tool --proxy {server}" });
@@ -188,30 +188,39 @@ test("cardStatus prioritizes lost launches, stream limits, TLS inspection, and r
   assert.equal(hubStatus.text, "streamsFull");
 
   const runningCtx = makeContext({
-    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: true, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false },
+    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: true, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false, claudeAppManaged: true, codexAppManaged: false },
   });
   const runningStatus = cardStatus(runningCtx, app({ id: "claude-app" }));
   assert.equal(runningStatus.running, true);
-  assert.equal(runningStatus.text, "statusOpenNow");
+  assert.equal(runningStatus.managed, true);
+  assert.equal(runningStatus.text, "statusManagedByApp");
+
+  const externalDirectCtx = makeContext({
+    installs: { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: true, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false, claudeAppManaged: false, codexAppManaged: false },
+  });
+  const externalDirectStatus = cardStatus(externalDirectCtx, app({ id: "claude-app" }));
+  assert.equal(externalDirectStatus.running, true);
+  assert.equal(externalDirectStatus.external, true);
+  assert.equal(externalDirectStatus.text, "statusOpenedOutside");
 });
 
 test("a desktop app that runs without its connection offers Close and reopen; one that runs through it, or direct, does not", () => {
   const running = { claudeApp: true, claudeCode: true, codexApp: true, codexCode: true, claudeAppRunning: true, codexAppRunning: false };
   const through = app({ id: "claude-app", route: { kind: "devicePlan", device: "dev-1" } });
   const open = makeContext({
-    installs: { ...running, claudeAppRouted: false, codexAppRouted: false },
+    installs: { ...running, claudeAppRouted: false, codexAppRouted: false, claudeAppManaged: false, codexAppManaged: false },
     pairedDevices: [{ id: "dev-1" }] as ProxyState["pairedDevices"],
     sharedCache: new Map([["dev-1", { servers: [], passThrough: true, control: true }]]) as unknown as ProxyState["sharedCache"],
   });
   assert.equal(needsRestart(open, through), true);
   assert.equal(reopenable(open, through), true);
   const status = cardStatus(open, through);
-  assert.equal(status.text, "statusRestartNeeded");
+  assert.equal(status.text, "statusExternalNoRoute");
   assert.equal(status.warning, true);
   // Already opened through that connection: nothing to restart.
-  const routed = makeContext({ ...open.state, installs: { ...running, claudeAppRouted: true, codexAppRouted: false } });
+  const routed = makeContext({ ...open.state, installs: { ...running, claudeAppRouted: true, codexAppRouted: false, claudeAppManaged: true, codexAppManaged: false } });
   assert.equal(needsRestart(routed, through), false);
-  assert.equal(cardStatus(routed, through).text, "statusOpenNow");
+  assert.equal(cardStatus(routed, through).text, "statusManagedByApp");
   // This device is the connection: the app runs as it is.
   assert.equal(needsRestart(open, app({ id: "claude-app", route: { kind: "plan" } })), false);
   // A terminal tool opens as many times as asked, and an app that is not running has nothing to close.

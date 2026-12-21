@@ -180,6 +180,9 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
   }).observe(sidebar, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "hidden"] });
   // While the sidebar folds, opens, is dragged, or the window changes size, the pill follows its entry frame by frame.
   new ResizeObserver(() => place(true)).observe(sidebar);
+  sidebar.addEventListener("transitionend", event => {
+    if (event.target === document.getElementById("help-nav-button") && event.propertyName === "margin-bottom") place(true);
+  });
 
   render();
   return next => {

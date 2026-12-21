@@ -17,6 +17,7 @@ use crate::{
 #[cfg(test)]
 use crate::{capabilities::Granted, devices::FilesMode};
 mod actions;
+pub(crate) mod app_guard;
 mod device_ops;
 mod files;
 mod launch;
@@ -32,6 +33,7 @@ mod settings;
 mod tools;
 
 pub(crate) use launch::{quick_start_through_devices, restore_place};
+pub(crate) use app_guard::AppGuard;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

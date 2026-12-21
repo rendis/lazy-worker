@@ -35,8 +35,11 @@ pub(super) async fn run(
                 (tools.activity.preferences().proxy, tools.providers.clone())
             };
             let routed = |id: &str| settings.apps.iter().find(|entry| entry.id == id).is_some_and(|entry| providers.routed_through(id, &entry.route));
+            let managed = |id: &str| settings.apps.iter().find(|entry| entry.id == id).is_some_and(|entry| providers.managed(id, &entry.route));
             installs.claude_app_routed = installs.claude_app_running && routed("claude-app");
             installs.codex_app_routed = installs.codex_app_running && routed("codex-app");
+            installs.claude_app_managed = installs.claude_app_running && managed("claude-app");
+            installs.codex_app_managed = installs.codex_app_running && managed("codex-app");
             json(installs)
         }
         Request::OpenProxyInstallPage { client } => open_install_page(app.state::<crate::platform::System>().web_page.as_ref(), &client),
@@ -50,22 +53,43 @@ pub(super) async fn run(
         }
         Request::SetRemotePower { allowed } => update(app, controller, |p| p.proxy.remote_power = allowed),
         Request::LaunchProxyApp { id } => {
-            let settings = locked("proxyLaunchFailed")?.activity.preferences().proxy;
+            let (settings, providers) = {
+                let tools = locked("proxyLaunchFailed")?;
+                (tools.activity.preferences().proxy, tools.providers.clone())
+            };
             #[cfg(unix)]
             match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
                 Some(proxy::Route::DevicePlan { device }) => {
-                    return super::launch::pass_through_route(app, controller, &settings, &id, super::launch::Through::Device(device), super::launch::Mode::Open).await.map(|_| Value::Null)
+                    let permit = app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id));
+                    return super::launch::pass_through_route(app, controller, &settings, &id, super::launch::Through::Device(device), super::launch::Mode::Open, permit).await.map(|_| Value::Null)
                 }
                 Some(proxy::Route::HubPassThrough { hub, via }) => {
-                    return super::launch::pass_through_route(app, controller, &settings, &id, super::launch::Through::Hub(hub, via), super::launch::Mode::Open).await.map(|_| Value::Null)
+                    let permit = app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id));
+                    return super::launch::pass_through_route(app, controller, &settings, &id, super::launch::Through::Hub(hub, via), super::launch::Mode::Open, permit).await.map(|_| Value::Null)
                 }
                 _ => {}
             }
-            json(
-                tauri::async_runtime::spawn_blocking(move || proxy::launch(&settings, &id))
-                    .await
-                    .map_err(|_| "proxyLaunchFailed")??,
-            )
+            let is_desktop = proxy::BuiltIn::of(&id).is_some_and(proxy::BuiltIn::is_app);
+            // If a direct desktop app was already opened externally, `open` only brings it to front: do not claim its PID as ours.
+            let was_running = is_desktop && proxy::desktop_bundle(&id).and_then(proxy::running_app_pid).is_some();
+            let mut permit = (is_desktop && !was_running)
+                .then(|| app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id)))
+                .flatten();
+            let launch_id = id.clone();
+            tauri::async_runtime::spawn_blocking(move || proxy::launch(&settings, &launch_id))
+                .await
+                .map_err(|_| "proxyLaunchFailed")??;
+            if is_desktop && !was_running {
+                if let Some(p) = permit.as_mut() {
+                    p.arm_grace();
+                }
+                providers.watch_direct_launch(
+                    id,
+                    std::sync::Arc::new(proxy::SystemDesktop),
+                    permit.map(|p| Box::new(p) as Box<dyn Send>),
+                );
+            }
+            json(())
         }
         Request::GetLostLaunches => {
             #[cfg(unix)]
@@ -94,11 +118,12 @@ pub(super) async fn run(
                     _ => return Err("reopenNothing"),
                 };
                 let route = route.ok_or("reopenNothing")?;
+                let permit = app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id));
                 let client = id.clone();
                 tauri::async_runtime::spawn_blocking(move || providers.quit_to_reopen(&client, &route, &proxy::SystemDesktop))
                     .await
                     .map_err(|_| "proxyLaunchFailed")??;
-                return super::launch::pass_through_route(app, controller, &settings, &id, through, super::launch::Mode::Open).await.map(|_| Value::Null);
+                return super::launch::pass_through_route(app, controller, &settings, &id, through, super::launch::Mode::Open, permit).await.map(|_| Value::Null);
             }
             #[cfg(not(unix))]
             {

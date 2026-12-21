@@ -405,32 +405,33 @@ export function mountMeetings(host: Host) {
     }).catch(() => {});
   }
 
-  /** The engine of one job in a row: who does it now in words (engine, model with its cost, effort), Change, which opens
-      the window that chooses the three, and a way back to what the app suggests. The model list comes from the service
-      of the engine. */
+  /** The engine of one job in a row: who does it now in words (engine, model with its cost, effort), Change, its on/off
+      switch, and a direct trash icon to clear the model. Matches the floating setup modal (`meeting-jobs.ts`). */
   const efforts = [["low", "meetingsEffortLow"], ["medium", "meetingsEffortMedium"], ["high", "meetingsEffortHigh"]] as const;
+  const roleFlag: Record<MeetingRole, "formatEnabled" | "summariesEnabled" | "sharedScreens"> = {
+    format: "formatEnabled",
+    summary: "summariesEnabled",
+    slides: "sharedScreens",
+  };
   function task(role: MeetingRole, glyph: string, titleKey: Message, noteKey: Message) {
-    const label = bind(h("span", { class: "setting-label" }), titleKey);
+    const label = bind(h("span", { class: "setting-label", id: uid() }), titleKey);
     // What the job is, then who does it now: the engine, its model with what it costs, and the effort.
     const now = h("span", { class: "meetings-task-now" });
     // Last, on a line of its own: the device that the job leaves through, when it is not this one.
     const viaWords = h("span");
     const via = h("span", { class: "meetings-task-via" }, icon("monitor"), viaWords);
     const note = h("span", { class: "setting-note" }, bind(h("span"), noteKey), now, via);
-    const set = (apply: (current: { engine: MeetingEngine; effort: MeetingEffort | null }) => { engine: MeetingEngine; effort: MeetingEffort | null }) =>
-      change(current => ({ ...current, [role]: apply(current[role]) }));
+    const flag = roleFlag[role];
     // One page chooses the service, the model and the effort of the job: it has room for what each list says of its models.
-    const choose: HTMLButtonElement = actionButton({ icon: "sliders-horizontal", label: bind(h("span"), "jobsChange"), attributes: { "data-models-open": role }, onClick: () => picker.openModels(choose, undefined, role) });
-    const resetIcon = iconButton({
-      icon: "rotate-ccw", label: t("meetingsResetSuggested"),
-      onClick: () => {
-        const suggested = suggestion();
-        if (suggested) set(() => suggested.target);
-      },
+    const chooseLabel = bind(h("span"), "jobsChange");
+    const choose: HTMLButtonElement = actionButton({ icon: "sliders-horizontal", label: chooseLabel, attributes: { "data-models-open": role }, onClick: () => picker.openModels(choose, undefined, role) });
+    const power = toggle(label, () => settings[flag], on => change(current => ({ ...current, [flag]: on, firstUseDone: true })));
+    const removeIcon = iconButton({
+      icon: "trash-2", label: t("jobsRemoveModel"),
+      onClick: () => change(current => ({ ...current, [role]: { engine: { kind: "unset" }, effort: null } })),
     });
-    const { button: reset, root: resetTip } = resetIcon;
-    track(() => reset.setAttribute("aria-label", t("meetingsResetSuggested")));
-    const controls = h("span", { class: "meetings-end meetings-task-controls" }, choose, resetTip);
+    const { button: remove, root: removeTip } = removeIcon;
+    const controls = h("span", { class: "meetings-end meetings-task-controls" }, choose, power, removeTip);
     const root = settingRow({ icon: glyph, label, note, class: "meetings-row meetings-task-row", control: controls });
 
     /** Who does the job now, for the card of the plan meter. */
@@ -445,44 +446,25 @@ export function mountMeetings(host: Host) {
       const engine = settings[role].engine;
       return engine.kind === "unset" ? undefined : engine.kind === "provider" ? engine.model : engine.model ?? "";
     };
-    /** The efforts the chosen model takes. A plan on a model that the list does not hold, or a list that has not arrived, offers all three for ChatGPT only. */
-    const takesOf = (chosen: string | undefined): readonly MeetingEffort[] => {
-      const known = listed.find(entry => entry.id === chosen);
-      const engine = settings[role].engine;
-      return known ? known.efforts : engine.kind === "plan" && engine.plan === "chatgpt" ? ["low", "medium", "high"] : [];
-    };
-    /** The profile that the app suggests for what is chosen now, and the words that say it. */
-    function suggestion(): { target: { engine: MeetingEngine; effort: MeetingEffort | null }; text: string } | undefined {
-      const engine = settings[role].engine;
-      if (engine.kind === "unset") return undefined;
-      const wanted = suggestedEffort(role, engine);
-      const word = t(efforts.find(([value]) => value === wanted)![1]).toLowerCase();
-      if (engine.kind === "plan") {
-        // A list that says what each model costs comes the cheapest first, and the live text is a light job.
-        const id = role === "format" && listed[0]?.cost ? listed[0].id : state?.suggested[role][engine.plan] ?? "";
-        const name = listed.find(entry => entry.id === id)?.name ?? id;
-        const takes = takesOf(id).includes(wanted);
-        return {
-          target: { engine: { kind: "plan", plan: engine.plan, model: id }, effort: takes ? wanted : null },
-          text: fill(t(takes ? "meetingsSuggestedFull" : "meetingsSuggestedModel"), { model: name, effort: word }),
-        };
-      }
-      return takesOf(engine.model).includes(wanted) ? { target: { engine, effort: wanted }, text: fill(t("meetingsSuggestedEffort"), { effort: word }) } : undefined;
-    }
 
     const render = () => {
       const saved = settings[role];
+      const on = settings[flag];
+      const has = saved.engine.kind !== "unset";
       // Ollama and LM Studio run on this device, so nothing of theirs goes out.
       const local = saved.engine.kind === "provider" && OWN_SERVERS.includes(servers.find(server => server.id === (saved.engine as { server: string }).server)?.template ?? "");
       const leaves = exit.via();
-      setHidden(via, leaves === undefined || saved.engine.kind === "unset" || local);
+      setHidden(via, leaves === undefined || !has || !on || local);
       if (leaves !== undefined) setText(viaWords, fill(t("meetingsExitVia"), { device: leaves }));
       const engineName = (engine: MeetingEngine) => engine.kind === "unset" ? t("meetingsEngineNone")
         : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name ?? engine.server;
+      setText(chooseLabel, t(has ? "jobsChange" : "statusChoose"));
       choose.disabled = !enabled;
+      choose.toggleAttribute("data-attention", on && !has);
+      root.toggleAttribute("data-dim", !on);
 
-      // A plan whose sign-in ended offers nothing: its model, effort and suggestion wait for a new sign-in.
+      // A plan whose sign-in ended offers nothing: its model and effort wait for a new sign-in.
       const signedOut = saved.engine.kind === "plan" && state?.plans[saved.engine.plan].signedIn === false;
       const from = signedOut ? undefined : source(saved.engine);
       const key = JSON.stringify(from ?? null);
@@ -510,7 +492,7 @@ export function mountMeetings(host: Host) {
       const id = current() || (saved.engine.kind === "plan" ? state?.suggested[role][saved.engine.plan] ?? "" : "");
       const model = listed.find(entry => entry.id === id);
       const words = [engineName(saved.engine)];
-      if (saved.engine.kind !== "unset") words.push(model?.name ?? id, costText(model, t, host.language()));
+      if (has) words.push(model?.name ?? id, costText(model, t, host.language()));
       const why = unlisted ? fill(t("meetingsModelsUnlisted"), { reason: t(unlisted) }) : "";
       said = {
         label: t(titleKey), glyph, engine: words[0], model: words[1] ?? "", cost: words[2] ?? "", effort: saved.effort,
@@ -529,15 +511,8 @@ export function mountMeetings(host: Host) {
         now.replaceChildren(...pieces, ...(why ? [h("span", {}, why)] : []));
       }
 
-      // The suggestion, and whether the profile is already it. A plan with no model saved uses the suggested one.
-      const suggestedNow = suggestion();
-      const target = suggestedNow?.target.engine;
-      const sameEngine = target !== undefined && (saved.engine.kind === "plan" && target.kind === "plan"
-        ? saved.engine.plan === target.plan && (saved.engine.model ?? target.model) === target.model
-        : JSON.stringify(target) === JSON.stringify(saved.engine));
-      const same = suggestedNow !== undefined && sameEngine && suggestedNow.target.effort === saved.effort;
-      reset.disabled = !enabled || signedOut || same || suggestedNow === undefined;
-      resetTip.setAttribute("data-tip", same || suggestedNow === undefined ? t("meetingsResetSuggestedDone") : `${t("meetingsResetSuggested")} · ${suggestedNow.text}`);
+      remove.disabled = !enabled || !has;
+      removeIcon.setLabel(t(has ? "jobsRemoveModel" : "jobsRemoveModelNone"));
     };
     renders.push(render);
     return { root, said: () => said };
@@ -557,7 +532,7 @@ export function mountMeetings(host: Host) {
 
   // Whether the text is corrected while the meeting runs. Off is the default: one pass at the end. Turning it on explains what it
   // costs first, in place, and only the answer changes the setting.
-  const liveFormat = subRow("meetingsLiveFormat", "meetingsLiveFormatNote");
+  const liveFormat = row("type", "meetingsLiveFormat", "meetingsLiveFormatNote", undefined, "label");
   const liveFormatAsk = confirmCard({
     question: bind(h("span"), "meetingsLiveFormatAsk"), detail: bind(h("span"), "meetingsLiveFormatDetail"), yes: bind(h("span"), "meetingsLiveFormatTurnOn"), tone: "primary", yesIcon: "type",
     onYes: () => change(current => ({ ...current, liveFormat: true })),
@@ -571,12 +546,13 @@ export function mountMeetings(host: Host) {
     // The switch stays off until the person answers.
     liveFormatAsk.open(liveFormatSwitch);
     for (const apply of renders) apply();
-  });
+  }, () => !settings.formatEnabled);
   liveFormat.root.append(liveFormatSwitch);
   const liveFormatNote = () => setText(liveFormat.note!, t(settings.liveFormat ? "meetingsLiveFormatNoteOn" : "meetingsLiveFormatNote"));
   track(liveFormatNote, false);
   renders.push(() => {
-    if (settings.liveFormat) liveFormatAsk.close();
+    if (settings.liveFormat || !settings.formatEnabled) liveFormatAsk.close();
+    liveFormat.root.toggleAttribute("data-dim", !settings.formatEnabled);
     liveFormatNote();
   });
 
@@ -713,13 +689,26 @@ export function mountMeetings(host: Host) {
 
   // --- Whether the chosen engines can work -----------------------------------------------------------------------------
 
+  /** The first enabled AI job whose chosen service cannot work right now, with its reason. */
+  function engineProblemEntry(): { job: "format" | "summary" | "slides"; reason: Message } | undefined {
+    if (!state) return undefined;
+    const entries: { job: "format" | "summary" | "slides"; engine: typeof settings.summary.engine }[] = [
+      ...(settings.formatEnabled ? [{ job: "format" as const, engine: settings.format.engine }] : []),
+      ...(settings.summariesEnabled ? [{ job: "summary" as const, engine: settings.summary.engine }] : []),
+      ...(settings.sharedScreens ? [{ job: "slides" as const, engine: settings.slides.engine }] : []),
+    ];
+    for (const { job, engine } of entries) {
+      if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return { job, reason: "problemSignedOut" };
+    }
+    for (const { job, engine } of entries) {
+      if (engine.kind === "provider" && !servers.some(server => server.id === engine.server)) return { job, reason: "problemProvider" };
+    }
+    return undefined;
+  }
+
   /** What keeps a chosen service from working, apart from a model: a plan whose sign-in ended, a provider that is gone. */
   function engineProblem(): Message | undefined {
-    if (!state) return undefined;
-    const engines = [settings.format.engine, settings.summary.engine];
-    if (engines.some(engine => engine.kind === "plan" && !state!.plans[engine.plan].signedIn)) return "problemSignedOut";
-    if (engines.some(engine => engine.kind === "provider" && !servers.some(server => server.id === engine.server))) return "problemProvider";
-    return undefined;
+    return engineProblemEntry()?.reason;
   }
 
 
@@ -907,7 +896,7 @@ export function mountMeetings(host: Host) {
     if (greeted || !state || !enabled || supported !== true || settings.firstUseDone || body.closest("[hidden]") || tabs.selected() !== "library") return;
     greeted = true;
     change(current => ({ ...current, firstUseDone: true }));
-    if (!summariesChosen(settings)) jobs.open(status.chip, "summary");
+    if (settings.summariesEnabled && !summariesChosen(settings)) jobs.open(status.chip, "summary");
   }
   const jobs = mountJobs({
     translate: t,
@@ -937,7 +926,7 @@ export function mountMeetings(host: Host) {
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
     chooseModels: (from, plan) => picker.openModels(from, plan),
-    chooseSlides: from => picker.openModels(from, undefined, "slides"),
+    chooseRole: (role, from) => picker.openModels(from, undefined, role),
     addProvider: (from, template) => picker.openAdd(from, "summary", template),
     engineProblem,
     refresh: () => api.refresh(),
@@ -962,7 +951,6 @@ export function mountMeetings(host: Host) {
   const settingsTabs = tabset({
     id: "meetings-settings", label: t("meetingsSettingsTabs"), labelKey: "meetingsSettingsTabs", translate: t, className: "settings-tabs",
     tabs: [
-      { id: "general", title: "meetingsTabGeneral", panel: pane(wide(jobs.block)) },
       { id: "voice", title: "meetingsTabVoice", panel: pane(
         part("meetingsGroupLanguages", spokenRow, pairRow, glossaryRow),
         part("meetingsGroupVoices", myVoiceRow, knownRow)) },
@@ -971,10 +959,11 @@ export function mountMeetings(host: Host) {
         part("meetingsGroupFloating", demoRow)) },
       { id: "summaries", title: "meetingsTabSummaries", panel: pane(
         part("meetingsSectionEngines", cloud.root, engines),
-        part("meetingsSectionJobs", formatTask.root, liveFormat.root, summaryTask.root, slidesTask.root, ownStart.root, autoOrganize.root),
-        part("meetingsSectionWriting", ...blocks.after, instructions.root, cadence.root, customBox.root, warningBox.root),
+        part("meetingsSectionJobs", formatTask.root, summaryTask.root, slidesTask.root, ownStart.root, autoOrganize.root),
+        part("meetingsSectionWriting", ...blocks.after, instructions.root, liveFormat.root, cadence.root, customBox.root, warningBox.root),
         part("meetingsSectionModels", limit.root),
-        part("meetingsAdvancedConnection", connection)) },
+        part("meetingsAdvancedConnection", connection),
+        wide(jobs.advancedBlock)) },
       { id: "privacy", title: "meetingsBlockPrivacy", panel: pane(
         part("meetingsGroupProtection", vaultLine, touchRow, relockRow, recoveryRow),
         part("meetingsGroupKept", ...keptRows)) },
@@ -1008,7 +997,7 @@ export function mountMeetings(host: Host) {
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
     settings: () => settings, change, live, record: () => record.click(),
     beforeLock: () => pages.prepareNotesForLock(), onLocked: () => pages.clearPrivatePages(),
-    summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings), choose: from => jobs.open(from, "summary") },
+    summaries: host.remote ? undefined : { chosen: () => !state || !settings.summariesEnabled || summariesChosen(settings), choose: from => jobs.open(from, "summary") },
   });
   renders.push(() => library.summariesChanged());
   // The page reads as the Settings view does: its title, the tabs under it, the same gutter at both sides.
@@ -1020,7 +1009,7 @@ export function mountMeetings(host: Host) {
   setHidden(settingsPanel, host.remote);
   let stopInProgress = false;
   /** Nobody writes the summaries yet: a recording goes on, and its summary waits. */
-  const engineUnset = () => !host.remote && !!state && !summariesChosen(settings);
+  const engineUnset = () => !host.remote && !!state && settings.summariesEnabled && !summariesChosen(settings);
   const prep = mountPreparation({
     translate: t,
     state: () => state,
@@ -1103,12 +1092,13 @@ export function mountMeetings(host: Host) {
   const status = mountStatus({
     translate: t, settings: () => settings, state: () => state, engineProblem,
     summariesBy: () => {
+      if (!settings.summariesEnabled) return undefined;
       const engine = settings.summary.engine;
       return engine.kind === "unset" ? undefined : engine.kind === "plan" ? planName(engine.plan, t)
         : servers.find(server => server.id === engine.server)?.name;
     },
-    // The status says what waits, so it opens on it: the summaries when they are what is missing.
-    open: from => jobs.open(from, engineProblem() || !summariesChosen(settings) ? "summary" : undefined),
+    // The status says what waits, so it opens on the offending job (or summaries when unchosen).
+    open: from => jobs.open(from, engineProblemEntry()?.job ?? (settings.summariesEnabled && !summariesChosen(settings) ? "summary" : undefined)),
     // Anything missing shows in the strip of the library, which says it in full: the header keeps its status for when nothing is.
     stripShown: () => banner.wanted(),
   });
@@ -1132,7 +1122,7 @@ export function mountMeetings(host: Host) {
   // Once the line about the summaries is closed, Meetings in the sidebar keeps a quiet dot while nobody writes them, and a
   // press on it opens the list of who writes them over the library. Nothing else asks.
   const sidebarEntries = [...document.querySelectorAll<HTMLButtonElement>('.sidebar [data-view="meetings"]')];
-  const attention = () => !host.remote && enabled && supported === true && !!state && !summariesChosen(settings) && engineNoticeClosed();
+  const attention = () => !host.remote && enabled && supported === true && !!state && settings.summariesEnabled && !summariesChosen(settings) && engineNoticeClosed();
   const attentionWords = sidebarEntries.map(entry => {
     const words = h("span", { class: "visually-hidden" });
     entry.append(words);

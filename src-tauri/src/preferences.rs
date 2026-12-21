@@ -414,6 +414,9 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let owner = saved.remove("meetingOwnerName").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
     // And whether the text is corrected while the meeting runs.
     let live_format = saved.remove("meetingLiveFormat").and_then(|value| serde_json::from_value::<bool>(value).ok());
+    // And whether AI text formatting and automatic summaries are on.
+    let format_enabled = saved.remove("meetingFormatEnabled").and_then(|value| serde_json::from_value::<bool>(value).ok());
+    let summaries_enabled = saved.remove("meetingSummariesEnabled").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And whether the library organizes itself after a meeting.
     let auto_organize = saved.remove("meetingAutoOrganize").and_then(|value| serde_json::from_value::<bool>(value).ok());
     // And whether the app starts the person's own model server.
@@ -424,12 +427,27 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let slides = saved.remove("meetingSlides").and_then(|value| serde_json::from_value(value).ok());
     // And the person's own base criteria of "Reorganize".
     let criteria = saved.remove("meetingOrganizeCriteria").and_then(|value| serde_json::from_value::<Option<String>>(value).ok());
+    // And which desktop AI apps enforce opening through Lazy Worker (kept at root so older stable builds ignore it).
+    let enforce_apps = saved.remove("proxyEnforceApps").and_then(|value| serde_json::from_value::<Vec<String>>(value).ok());
     let mut preferences = read_parts(saved)?;
+    if let Some(ids) = enforce_apps {
+        for app in &mut preferences.proxy.apps {
+            if ids.iter().any(|id| id == &app.id) {
+                app.enforce_app_launch = true;
+            }
+        }
+    }
     if let Some(criteria) = criteria {
         preferences.meetings.organize_criteria = criteria;
     }
     if let Some(on) = live_format {
         preferences.meetings.live_format = on;
+    }
+    if let Some(on) = format_enabled {
+        preferences.meetings.format_enabled = on;
+    }
+    if let Some(on) = summaries_enabled {
+        preferences.meetings.summaries_enabled = on;
     }
     if let Some(slides) = slides {
         preferences.meetings.slides = slides;
@@ -502,6 +520,10 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingOwnerName"] = owner;
     let live_format = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("liveFormat")).ok_or("saveFailed")?;
     saved["meetingLiveFormat"] = live_format;
+    let format_enabled = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("formatEnabled")).ok_or("saveFailed")?;
+    saved["meetingFormatEnabled"] = format_enabled;
+    let summaries_enabled = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("summariesEnabled")).ok_or("saveFailed")?;
+    saved["meetingSummariesEnabled"] = summaries_enabled;
     let auto_organize = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("autoOrganize")).ok_or("saveFailed")?;
     saved["meetingAutoOrganize"] = auto_organize;
     let own_start = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownServerStart")).ok_or("saveFailed")?;
@@ -512,6 +534,21 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     saved["meetingOrganizeCriteria"] = criteria;
     let slides = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("slides")).ok_or("saveFailed")?;
     saved["meetingSlides"] = slides;
+    let mut enforce_apps: Vec<String> = Vec::new();
+    if let Some(apps) = saved["proxy"].as_object_mut().and_then(|proxy| proxy.get_mut("apps")).and_then(|apps| apps.as_array_mut()) {
+        for entry in apps {
+            if let Some(obj) = entry.as_object_mut() {
+                if obj.remove("enforceAppLaunch").and_then(|v| v.as_bool()) == Some(true) {
+                    if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
+                        enforce_apps.push(id.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    if !enforce_apps.is_empty() {
+        saved["proxyEnforceApps"] = serde_json::json!(enforce_apps);
+    }
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {
@@ -944,5 +981,51 @@ mod tests {
         assert_eq!(read.update_channel, UpdateChannel::Beta);
         assert!(read_tolerant(b"not json").is_err());
         assert!(read_tolerant(b"[1]").is_ok());
+    }
+
+    #[test]
+    fn format_and_summaries_enabled_default_on_and_live_at_root() {
+        let directory = crate::remote::testing::scratch("preferences-meeting-ai-toggles");
+        let path = directory.join("preferences.json");
+        let mut prefs = load(&path).unwrap();
+        assert!(prefs.meetings.format_enabled && prefs.meetings.summaries_enabled);
+        prefs.meetings.format_enabled = false;
+        prefs.meetings.summaries_enabled = false;
+        save(&path, &prefs).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("formatEnabled").is_none());
+        assert!(disk["meetings"].get("summariesEnabled").is_none());
+        assert_eq!(disk["meetingFormatEnabled"], false);
+        assert_eq!(disk["meetingSummariesEnabled"], false);
+        let loaded = load(&path).unwrap();
+        assert!(!loaded.meetings.format_enabled && !loaded.meetings.summaries_enabled);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn proxy_enforce_apps_round_trips_at_root_without_adding_fields_to_proxy_apps() {
+        let dir = crate::test_support::temp_root().join(format!("lw-pref-enforce-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("preferences.json");
+
+        let mut prefs = Preferences::default();
+        for app in &mut prefs.proxy.apps {
+            if app.id == "claude-app" {
+                app.enforce_app_launch = true;
+            }
+        }
+        save(&path, &prefs).unwrap();
+
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["proxyEnforceApps"], serde_json::json!(["claude-app"]));
+        for entry in raw["proxy"]["apps"].as_array().unwrap() {
+            assert!(entry.get("enforceAppLaunch").is_none());
+        }
+
+        let loaded = load(&path).unwrap();
+        assert!(loaded.proxy.apps.iter().find(|a| a.id == "claude-app").unwrap().enforce_app_launch);
+        assert!(!loaded.proxy.apps.iter().find(|a| a.id == "codex-app").unwrap().enforce_app_launch);
+        let _ = fs::remove_dir_all(dir);
     }
 }

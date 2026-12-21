@@ -40,6 +40,8 @@ export function previewSnapshot(): LauncherSnapshot {
       codexAppRunning: false,
       claudeAppRouted: false,
       codexAppRouted: false,
+      claudeAppManaged: false,
+      codexAppManaged: false,
     },
     providers: [
       { id: "p-anthropic", name: "Anthropic", template: "anthropic", icon: "claude", on: true, hasKey: true },

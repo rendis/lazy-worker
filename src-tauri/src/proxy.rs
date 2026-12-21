@@ -134,6 +134,9 @@ pub struct ProxyApp {
     pub command: Option<String>,
     #[serde(default)]
     pub quick_start: bool,
+    /// When on, opening this desktop app outside Lazy Worker while its saved route uses Pass-through closes and reopens it through Lazy Worker.
+    #[serde(default)]
+    pub enforce_app_launch: bool,
     #[serde(default)]
     pub route: Route,
     #[serde(default)]
@@ -148,6 +151,7 @@ impl ProxyApp {
             icon: built_in.icon().into(),
             command: None,
             quick_start: false,
+            enforce_app_launch: false,
             route: Route::default(),
             models: ClientModels::default(),
         }
@@ -165,6 +169,8 @@ struct SavedApp {
     command: Option<String>,
     #[serde(default)]
     quick_start: bool,
+    #[serde(default)]
+    enforce_app_launch: bool,
     /// The form of a built-in Claude or Codex saved before each form had its own id.
     #[serde(default)]
     variant: Variant,
@@ -213,6 +219,7 @@ impl SavedApp {
             icon: self.icon,
             command: self.command,
             quick_start: self.quick_start,
+            enforce_app_launch: self.enforce_app_launch,
             route,
             models: self.models,
         };
@@ -345,6 +352,9 @@ impl ProxySettings {
                 && built_in.is_some_and(BuiltIn::is_app)
             {
                 app.route = Route::Plan;
+            }
+            if !built_in.is_some_and(BuiltIn::is_app) {
+                app.enforce_app_launch = false;
             }
             let models = &mut app.models;
             for model in [&mut models.opus, &mut models.sonnet, &mut models.haiku, &mut models.model] {

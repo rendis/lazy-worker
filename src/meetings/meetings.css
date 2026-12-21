@@ -474,7 +474,7 @@
 /* What Meetings does and with what (`meeting-jobs.ts`): one table of jobs, the same in its window and as the first block
    of the settings. A row is its icon, its name over who does it, then four places that never move: its state or its
    progress, the controls of a download, its choice, and More. Each place only fades, so no state shifts another. */
-.meetings-jobs-window { width: min(920px, 100%); height: min(496px, 100%); }
+.meetings-jobs-window { width: min(940px, 100%); height: min(560px, 100%); }
 /* The scroll bar always keeps its space, in the window's own padding, so opening Advanced mode never moves the rows sideways
    (WebKit does not reserve it for the app's own scroll bar with `scrollbar-gutter`, so the bar is always there, as in `main`). */
 .meetings-jobs-body { min-height: 0; overflow: hidden scroll; padding-inline: 10px calc(14px - var(--scrollbar)); margin-inline: -10px -14px; }
@@ -490,7 +490,7 @@
 .meetings-job {
   position: relative;
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 176px 62px 112px 30px;
+  grid-template-columns: 20px minmax(0, 1fr) 136px 56px 172px 32px;
   align-items: center;
   gap: var(--space-m);
   min-height: 60px;
@@ -508,7 +508,7 @@
 .meetings-job-status .progress-bar { width: 124px; }
 .meetings-job-run { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
 .meetings-job-choice { display: flex; justify-content: flex-end; }
-.meetings-job-more { display: flex; justify-content: flex-end; }
+.meetings-job-more { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .meetings-job-controls { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
 /* A lit row glows a little past its edges, so the light frames the icon and the button instead of touching them. The
    window body gives that margin room (it clips at its padding), and the light is a layer under the row, so nothing moves. */
@@ -524,8 +524,9 @@
 .meetings-page > .meetings-jobs { margin-bottom: 30px; }
 /* In a narrow pane (the settings keep the reading measure) the places tighten and the bar shortens, so the words keep
    their room; a state of two words takes two lines. */
+.meetings-jobs-advanced { border-top: 1px solid var(--hairline); }
 @container (max-width: 760px) {
-  .meetings-job { grid-template-columns: 20px minmax(0, 1fr) 176px 56px auto 26px; gap: var(--space-s); }
+  .meetings-job { grid-template-columns: 20px minmax(0, 1fr) 128px 50px auto 28px; gap: var(--space-s); }
   .meetings-job-status .progress-bar { width: 60px; }
   .meetings-job-choice { min-width: 44px; }
 }
@@ -650,8 +651,8 @@
 /* The models of a plan: each job is a menu of models and its effort. */
 .meetings-models-effort { min-width: 230px; }
 .meetings-plan-usage { margin-bottom: 4px; color: var(--secondary); }
-/* The select of the live text is as wide as its words, so its chevron stays inside it. */
-.meetings-form-row.meetings-models-select > :last-child { flex: none; width: auto; }
+/* The select of the live text is as wide as its words, aligned to the end so its chevron stays inside it. */
+.meetings-form-row.meetings-models-select > :last-child { flex: none; width: auto; justify-self: end; }
 /* The models of an engine: one list, each row a whole name with what it costs at the end. A list entry stays still under a press. */
 .meetings-models-jobs { width: 100%; }
 .meetings-model-tools { display: flex; align-items: center; gap: var(--space-s); }
@@ -679,7 +680,7 @@
 .meetings-model-check { display: grid; place-items: center; }
 .meetings-model-check .lucide { width: 15px; height: 15px; }
 .meetings-model-name { min-width: 0; overflow-wrap: anywhere; }
-.meetings-model-mark { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
+.meetings-model-mark { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border: 1px solid var(--pending-border); border-radius: 9px; background: var(--pending-badge); color: var(--pending-color); font-size: var(--text-xs); font-weight: 650; white-space: nowrap; }
 .meetings-model-mark .meetings-effort-mark { height: 10px; }
 .meetings-model-mark .meetings-effort-mark > :nth-child(1) { height: 4px; }
 .meetings-model-mark .meetings-effort-mark > :nth-child(2) { height: 7px; }
@@ -690,10 +691,12 @@
 .meetings-run-options { display: grid; gap: 2px; padding: 2px 0 4px; }
 .meetings-run-option {
   display: grid; grid-template-columns: 14px 16px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px 6px 8px; border: 1px solid transparent; border-radius: var(--radius-m);
-  color: var(--secondary); font-size: var(--text-s); cursor: pointer; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+  color: var(--secondary); font-size: var(--text-s); cursor: pointer; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }
 .meetings-run-option:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
 .meetings-run-option[data-checked="true"] { border-color: color-mix(in srgb, var(--choice) 32%, transparent); background: var(--choice-wash); color: var(--text); }
+.meetings-run-option[data-disabled="true"] { opacity: .45; cursor: default; }
+.meetings-run-option[data-disabled="true"]:hover { background: none; }
 .meetings-run-option:has(input:disabled) { cursor: default; }
 .meetings-run-option:has(input:focus-visible) { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 .meetings-run-option input { width: 14px; height: 14px; margin: 0; accent-color: var(--choice); }
@@ -726,7 +729,8 @@
 .meetings-model-wait .lucide { width: 20px; height: 20px; }
 .meetings-model-wait[data-tone="bad"] { color: var(--pending-color); }
 .meetings-model-wait[data-waiting] .lucide { animation: spin 1s linear infinite; }
-.meetings-models-who, .meetings-models-effort-row { min-height: 64px; }
+.meetings-models-who, .meetings-models-effort-row { min-height: 64px; padding-block: 8px; }
+.meetings-engine-scroll > .meetings-models-effort-row { border-bottom: 0; }
 .meetings-models-select .group-by-control select { max-width: 300px; text-overflow: ellipsis; }
 
 /* How much is left of the plan that writes the summaries, on the line of the pills: one small capsule with the plan, a
@@ -781,7 +785,10 @@
 .meetings-models-host { --page-gutter: clamp(32px, 4.4vw, 92px); height: 100%; overflow: hidden auto; padding: var(--main-pad-top) var(--page-gutter) 0; }
 .meetings-models-page { display: grid; gap: var(--space-m); padding-bottom: var(--scroll-end, 40px); }
 .meetings-models-page > .meetings-settings-title { margin: 0; }
-.meetings-models-page > .meetings-models-jobs { justify-self: start; width: auto; }
+.meetings-models-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s) var(--space-m); }
+.meetings-models-bar > .meetings-models-jobs { width: auto; }
+.meetings-models-actions { display: flex; align-items: center; gap: var(--space-s); margin-inline-start: auto; }
+.meetings-models-undo { width: 32px; height: 32px; }
 .meetings-models-service { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--glass); }
 .meetings-models-logo { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--panel); }
 .meetings-models-logo :is(.lucide, .brand-icon) { width: 20px; height: 20px; }
@@ -813,7 +820,13 @@
 .meetings-models-name { display: grid; gap: 1px; min-width: 0; }
 .meetings-models-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meetings-models-name > :first-child { font-weight: 600; }
-.meetings-models-sub { color: var(--secondary); font-size: var(--text-xs); }
+.meetings-models-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--secondary); font-size: var(--text-xs); }
+.meetings-models-suggested {
+  display: inline-flex; align-items: center;
+  padding: 1px 7px; border: 1px solid var(--pending-border); border-radius: 999px;
+  background: var(--pending-badge); color: var(--pending-color);
+  font-size: 11px; font-weight: 680; line-height: 1.4;
+}
 :is(.meetings-models-head, .meetings-models-row) > .number { justify-self: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 :is(.meetings-models-head, .meetings-models-row) > .mark { justify-self: center; }
 .meetings-models-free { color: var(--online); font-weight: 650; }
@@ -842,7 +855,6 @@
 .meetings-models-loads { display: flex; gap: 7px; margin: 0; }
 .meetings-models-loads .lucide { flex: none; width: 14px; height: 14px; margin-top: 2px; }
 .meetings-models-estimate { margin: 0; }
-.meetings-models-use { justify-self: stretch; justify-content: center; }
 /* A narrow window puts the chosen model under the list. */
 @media (max-width: 860px) {
   .meetings-models-body { grid-template-columns: minmax(0, 1fr); }
@@ -852,6 +864,33 @@
 /* Connection: where everything that Meetings sends to the internet leaves. */
 .meetings-exit-button[data-warning] { border-color: color-mix(in srgb, var(--dot-pending) 55%, var(--line)); }
 .meetings-exit-button > svg:last-child { width: 14px; height: 14px; opacity: .7; }
+/* Compact connection indicator right beside Record in the Meetings header. */
+.meetings-exit-tip { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: min(300px, 100%); }
+.meetings-exit-tip[hidden] { display: none; }
+.meetings-exit-indicator {
+  height: 36px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 11px 0 12px;
+  gap: 7px;
+  border-color: var(--hairline);
+  border-radius: var(--radius-xl);
+  background: var(--track);
+  font-size: var(--text-s);
+  font-weight: 560;
+}
+.meetings-exit-indicator:hover:enabled { border-color: var(--line); background: var(--glass-strong); }
+.meetings-exit-indicator > .lucide:first-child { flex: none; width: 15px; height: 15px; color: var(--secondary); }
+.meetings-exit-indicator > .lucide:last-child { flex: none; width: 14px; height: 14px; opacity: .7; }
+.meetings-exit-text { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; }
+.meetings-exit-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meetings-exit-suffix { flex: none; white-space: nowrap; }
+.meetings-exit-suffix:empty { display: none; }
+.meetings-exit-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--secondary) 65%, transparent); transition: background-color var(--motion-fade-in) ease; }
+.meetings-exit-indicator[data-state="ready"] .meetings-exit-dot { background: var(--dot-on); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-on) 15%, transparent); }
+.meetings-exit-indicator[data-state="checking"] .meetings-exit-dot { background: var(--dot-pending); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-pending) 16%, transparent); }
+.meetings-exit-indicator[data-state="offline"] { border-color: color-mix(in srgb, var(--warning-border) 75%, var(--hairline)); }
+.meetings-exit-indicator[data-state="offline"] .meetings-exit-dot { background: var(--launch); box-shadow: 0 0 0 3px color-mix(in srgb, var(--launch) 16%, transparent); }
 .meetings-exit-body { display: grid; gap: 14px; min-height: 0; overflow: auto; }
 .meetings-exit-body > p { margin: 0; }
 .meetings-exit-list { display: grid; gap: 10px; }
@@ -861,6 +900,7 @@
 .meetings-exit-list .choice-card { padding: 14px 16px; grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; row-gap: 2px; }
 .meetings-exit-list .choice-card-icon { grid-row: span 2; }
 .meetings-exit-list .choice-card-foot { grid-column: 2; margin-top: 4px; min-height: 0; }
+.meetings-exit-list .choice-card-foot:not(:has(.meetings-exit-hint:not(:empty), .route-power:not([hidden]))) { display: none; }
 .meetings-exit-foot { display: flex; align-items: center; gap: 10px; color: var(--secondary); }
 .meetings-exit-hint:empty { display: none; }
 .meetings-exit-privacy { display: flex; gap: 8px; align-items: flex-start; }

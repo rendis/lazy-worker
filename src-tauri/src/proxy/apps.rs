@@ -203,6 +203,9 @@ pub struct Installs {
     /// Whether each of them runs from a launch through the route its card has now, so it needs no restart to use it.
     pub claude_app_routed: bool,
     pub codex_app_routed: bool,
+    /// Whether each of them was opened by Lazy Worker on its current saved route (direct or Pass-through).
+    pub claude_app_managed: bool,
+    pub codex_app_managed: bool,
 }
 
 pub fn detect() -> Installs {

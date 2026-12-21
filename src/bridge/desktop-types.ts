@@ -22,6 +22,8 @@ export type ProxyApp = {
   /** True when the app has its own command. A remote device gets `command: null` and only this flag. */
   custom?: boolean;
   quickStart: boolean;
+  /** When on, opening this desktop app outside Lazy Worker while on a Pass-through route closes and reopens it via Lazy Worker. */
+  enforceAppLaunch?: boolean;
   /** Who answers and where the requests leave from. Only the person at this device changes it. */
   route: ClientRoute;
   /** The models the tool asks the provider for. An empty name keeps the one the server sets. */
@@ -105,6 +107,7 @@ export type ProxyInstalls = {
   claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;
   claudeAppRunning: boolean; codexAppRunning: boolean;
   claudeAppRouted: boolean; codexAppRouted: boolean;
+  claudeAppManaged: boolean; codexAppManaged: boolean;
 };
 /** How the gateway hands the key to the Anthropic side of a provider. The Responses side always uses Bearer. */
 export type ProviderKeyHeader = "bearer" | "xApiKey";
@@ -425,8 +428,12 @@ export type MeetingsSettings = {
   ownerName: string | null;
   /** Live formatting of the transcript. */
   format: MeetingProfile;
+  /** Whether AI formatting of the transcript runs (live or at the end). On by default. */
+  formatEnabled: boolean;
   /** The running summary, the final summary and the title. An older file called it `engine`. */
   summary: MeetingProfile;
+  /** Whether running and final summaries are written automatically. On by default. */
+  summariesEnabled: boolean;
   /** What looks at the frames of shared screens: a model that reads images. Without one no frame is taken. */
   slides: MeetingProfile;
   /** Correct the text while the meeting runs (more requests and credit). Off, the text is corrected once when the meeting ends. */
@@ -906,7 +913,9 @@ export const defaults: Preferences = {
     spokenPair: ["es", "en"],
     ownerName: null,
     format: { engine: { kind: "unset" }, effort: null },
+    formatEnabled: true,
     summary: previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "unset" }, effort: null },
+    summariesEnabled: true,
     slides: { engine: { kind: "unset" }, effort: null },
     liveFormat: false,
     autoOrganize: true,

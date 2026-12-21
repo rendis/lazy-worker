@@ -124,7 +124,8 @@ export function mountBanner(host: Host) {
 
   /** The line about the summaries shows for a problem of the engine, or while nobody writes them and it was not closed. */
   function summariesWanted(): boolean {
-    return host.engineProblem() !== undefined || (!summariesChosen(host.settings()) && !engineNoticeClosed());
+    const settings = host.settings();
+    return host.engineProblem() !== undefined || (settings.summariesEnabled && !summariesChosen(settings) && !engineNoticeClosed());
   }
 
   function render(): void {

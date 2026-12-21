@@ -769,6 +769,41 @@ impl Providers {
         self.0.launches.runs_through(client, route, &*self.0.processes)
     }
 
+    /// Whether the desktop client `client` was opened by Lazy Worker on its current saved `route` and that exact process still runs.
+    pub fn managed(&self, client: &str, route: &crate::proxy::Route) -> bool {
+        match route {
+            crate::proxy::Route::Plan => self.0.launches.runs_direct(client, &*self.0.processes),
+            crate::proxy::Route::DevicePlan { .. } | crate::proxy::Route::HubPassThrough { .. } => self.routed_through(client, route),
+            _ => false,
+        }
+    }
+
+    /// Remembers a direct desktop launch (`Route::Plan`) by its current process identity `(pid, started)`.
+    pub fn remember_direct(&self, client: &str, pid: i32) {
+        let Some(started) = launches::started(&*self.0.processes, pid) else { return };
+        self.0.launches.set_direct(client, pid, started);
+    }
+
+    /// Watches briefly for a directly opened desktop app (`Route::Plan`) to appear and remembers its `(pid, started)`.
+    /// Holds `permit` alive until the PID is claimed (or the timeout elapses) so an external-launch watcher never
+    /// mistakes this launch for an external one.
+    pub fn watch_direct_launch(&self, client: String, desktop: Arc<dyn Desktop>, permit: Option<Box<dyn Send>>) {
+        let Some(bundle) = crate::proxy::desktop_bundle(&client) else { return };
+        let weak = Arc::downgrade(&self.0);
+        thread::spawn(move || {
+            let _permit = permit;
+            let deadline = Instant::now() + APP_START_TIMEOUT;
+            while Instant::now() < deadline {
+                if let Some(pid) = desktop.pid(bundle) {
+                    let Some(inner) = weak.upgrade() else { return };
+                    Providers(inner).remember_direct(&client, pid);
+                    return;
+                }
+                thread::sleep(APP_POLL);
+            }
+        });
+    }
+
     /// For Reopen, which the person clicked and confirmed: asks the desktop app `client` to quit, as its own Quit does,
     /// and waits until it did. The caller opens it again through its saved `route`. Two apps qualify. One whose launch
     /// from before a restart lost its listener quits only if its process is the one given that launch. One that runs
@@ -785,35 +820,41 @@ impl Providers {
             .cloned();
         let bundle = crate::proxy::desktop_bundle(client).ok_or("proxyLaunchFailed")?;
         let processes = &*self.0.processes;
-        let Some(lost) = lost else {
-            if self.routed_through(client, route) {
-                return Err("reopenNothing");
-            }
-            let Some(pid) = desktop.pid(bundle) else { return Ok(()) };
-            desktop.quit(bundle, pid)?;
-            let deadline = Instant::now() + QUIT_WAIT;
-            while desktop.pid(bundle) == Some(pid) {
-                if Instant::now() >= deadline {
-                    return Err("reopenQuitTimeout");
+        if let Some(lost) = lost {
+            if launches::alive(processes, &lost.entry) && desktop.pid(bundle) == Some(lost.entry.pid) {
+                desktop.quit(bundle, lost.entry.pid)?;
+                let deadline = Instant::now() + QUIT_WAIT;
+                while launches::alive(processes, &lost.entry) {
+                    if Instant::now() >= deadline {
+                        return Err("reopenQuitTimeout");
+                    }
+                    thread::sleep(APP_POLL);
                 }
-                thread::sleep(APP_POLL);
-            }
-            return Ok(());
-        };
-        if launches::alive(processes, &lost.entry) && desktop.pid(bundle) == Some(lost.entry.pid) {
-            desktop.quit(bundle, lost.entry.pid)?;
-            let deadline = Instant::now() + QUIT_WAIT;
-            while launches::alive(processes, &lost.entry) {
-                if Instant::now() >= deadline {
-                    return Err("reopenQuitTimeout");
+                if let Ok(mut all) = self.0.lost.lock() {
+                    all.retain(|kept| kept.entry.launch != lost.entry.launch);
                 }
-                thread::sleep(APP_POLL);
+                self.0.launches.remove(&lost.entry.launch);
+                return Ok(());
             }
+            // The lost pre-restart process already exited (or a different PID is running now): drop the stale record
+            // and fall through so the current external process still gets cleanly quit.
+            if let Ok(mut all) = self.0.lost.lock() {
+                all.retain(|kept| kept.entry.launch != lost.entry.launch);
+            }
+            self.0.launches.remove(&lost.entry.launch);
         }
-        if let Ok(mut all) = self.0.lost.lock() {
-            all.retain(|kept| kept.entry.launch != lost.entry.launch);
+        if self.routed_through(client, route) {
+            return Err("reopenNothing");
         }
-        self.0.launches.remove(&lost.entry.launch);
+        let Some(pid) = desktop.pid(bundle) else { return Ok(()) };
+        desktop.quit(bundle, pid)?;
+        let deadline = Instant::now() + QUIT_WAIT;
+        while desktop.pid(bundle) == Some(pid) {
+            if Instant::now() >= deadline {
+                return Err("reopenQuitTimeout");
+            }
+            thread::sleep(APP_POLL);
+        }
         Ok(())
     }
 
@@ -945,6 +986,7 @@ impl Providers {
     /// the paired device `device`. Its Chromium network stack cannot send a key, so the listener of this
     /// launch takes connections without one and logs each. It lives while the app's process runs, so an
     /// app that runs already is refused: `open` would not give it the proxy.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn launch_pass_through_app(
         &self,
         device: &str,
@@ -952,6 +994,21 @@ impl Providers {
         name: &str,
         desktop: Arc<dyn Desktop>,
         streams: Arc<dyn DeviceStreams>,
+    ) -> Result<(), &'static str> {
+        self.launch_pass_through_app_with_permit(device, owner, name, desktop, streams, None)
+    }
+
+    /// Same as `launch_pass_through_app`, holding `permit` inside the background PID-claim thread until the app's
+    /// process is claimed or `APP_START_TIMEOUT` elapses. Sets `opened` only after `desktop.open` succeeds so pre-open
+    /// errors never leave a post-drop grace window behind.
+    pub fn launch_pass_through_app_with_permit(
+        &self,
+        device: &str,
+        owner: Owner,
+        name: &str,
+        desktop: Arc<dyn Desktop>,
+        streams: Arc<dyn DeviceStreams>,
+        permit: Option<(Box<dyn Send>, Arc<AtomicBool>)>,
     ) -> Result<(), &'static str> {
         let id = owner.client.as_str();
         let bundle = crate::proxy::desktop_bundle(id).ok_or("proxyLaunchFailed")?;
@@ -979,11 +1036,16 @@ impl Providers {
             self.cleanup(ended);
             return Err(error);
         }
+        let token = permit.map(|(token, opened)| {
+            opened.store(true, Ordering::Release);
+            token
+        });
         // The app's process shows a moment after `open` returns. One that never shows ends with the claim timeout.
         // Its launch is written down, so a restart of this app brings its listener back on the same port.
         let port = plan.args.first().and_then(|arg| arg.rsplit(':').next()).and_then(|port| port.parse().ok()).unwrap_or(0);
         let weak = Arc::downgrade(&self.0);
         thread::spawn(move || {
+            let _permit = token;
             let deadline = Instant::now() + APP_START_TIMEOUT;
             while Instant::now() < deadline {
                 if let Some(pid) = desktop.pid(bundle) {
@@ -1756,6 +1818,7 @@ mod tests {
             icon: "claude".into(),
             command: None,
             quick_start: false,
+            enforce_app_launch: false,
             route,
             models: Default::default(),
         }

@@ -53,14 +53,16 @@ export function mountStatus(host: Host) {
   }
 
   function render(): void {
-    const progress = progressOf(needs(host.settings(), host.state()?.models));
+    const settings = host.settings();
+    const progress = progressOf(needs(settings, host.state()?.models));
     const now = progress.moving ? "moving" : progress.paused ? "paused" : progress.open.length ? "missing"
-      : host.engineProblem() ? "attention" : host.state() && !summariesChosen(host.settings()) ? "unset" : "ready";
+      : host.engineProblem() ? "attention" : host.state() && settings.summariesEnabled && !summariesChosen(settings) ? "unset" : "ready";
     const percent = `${Math.floor(100 * progress.share)}%`;
     chip.dataset.state = now;
+    const who = host.summariesBy();
     setText(words, now === "moving" ? fill(t("statusPreparing"), { percent }) : now === "paused" ? fill(t("statusPaused"), { percent })
       : now === "missing" ? missingWords(progress.open) : now === "attention" ? t("statusAttention") : now === "unset" ? t("statusNoSummaries")
-      : fill(t("statusReadyWith"), { who: host.summariesBy() ?? "" }));
+      : who ? fill(t("statusReadyWith"), { who }) : t("jobsReadyPlain"));
     // What is missing is said in full by the strip of the library, so the status shows only when that is not there.
     setHidden(root, !host.state() || host.stripShown());
     setAttribute(chip, "data-tip", fill(t("statusChipTip"), { status: words.textContent ?? "" }));

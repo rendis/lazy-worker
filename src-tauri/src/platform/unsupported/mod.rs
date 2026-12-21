@@ -224,6 +224,13 @@ impl Applications for Unsupported {
     fn icon_png(&self, _: &Path, _: u32) -> Result<Vec<u8>, Code> {
         Err(UNSUPPORTED)
     }
+    fn watch_launches(
+        &self,
+        _: Vec<AppId>,
+        _: std::sync::Arc<dyn Fn(AppId, ProcessId) + Send + Sync>,
+    ) -> Result<Box<dyn Send + Sync>, Code> {
+        Err(UNSUPPORTED)
+    }
 }
 
 impl Documents for Unsupported {

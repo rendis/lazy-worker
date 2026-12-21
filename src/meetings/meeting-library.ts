@@ -175,7 +175,10 @@ export function mountLibrary(host: Host) {
   const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolderControl, "libNewFolder") : false, tip(sortControl, "libSortDate"), editable ? tip(organizeControl, "orgManage") : false, editable ? tip(reorganizeControl, "orgReorganize") : false, editable ? tip(lockControl, "libLockNow") : false);
   const liveItem = h("button", { type: "button", class: "lib-item lib-live", hidden: true }, h("span", { class: "live-dot", "aria-hidden": "true" }), bind(h("span"), "libInProgress"));
   const recentItem = h("button", { type: "button", class: "lib-item", "data-drop": "unfiled" }, icon("clock"), bind(h("span"), "libRecent"), countBadge());
-  const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
+  const expandAllControl = iconButton({ icon: "chevrons-up-down", label: t("libExpandFolders"), class: "lib-head-action" });
+  const collapseAllControl = iconButton({ icon: "chevrons-down-up", label: t("libCollapseFolders"), class: "lib-head-action" });
+  const folderHeadActions = h("span", { class: "lib-head-actions" }, tip(expandAllControl, "libExpandFolders"), tip(collapseAllControl, "libCollapseFolders"));
+  const foldersHead = h("div", { class: "lib-head lib-head-row", "data-drop": "root" }, bind(h("h3", { class: "lib-head-label" }), "libFolders"), folderHeadActions);
   const foldersBox = h("div", { class: "lib-tree", role: "tree" });
   const tagsBox = h("div", { class: "lib-tags" });
   const tagsHead = bind(h("h3", { class: "lib-head" }), "libTags");
@@ -302,20 +305,65 @@ export function mountLibrary(host: Host) {
     return h("div", { class: "lib-row-tree lib-editing" }, icon("folder"), input);
   }
 
+  function syncFolderActions(): void {
+    const show = sort === "folders" && data.folders.length > 0;
+    setHidden(folderHeadActions, !show);
+    if (!show) return;
+    const allOpen = data.folders.every(folder => open.has(folder.id));
+    const anyOpen = data.folders.some(folder => open.has(folder.id));
+    expandAllControl.button.disabled = allOpen;
+    collapseAllControl.button.disabled = !anyOpen;
+  }
+  function setAllFolders(expand: boolean): void {
+    open.clear();
+    if (expand) for (const folder of data.folders) open.add(folder.id);
+    store(STORE.open, [...open]);
+    for (const button of foldersBox.querySelectorAll<HTMLButtonElement>(".lib-folder[data-folder]")) {
+      setAttribute(button, "aria-expanded", String(expand));
+      const box = button.closest(".lib-node")?.querySelector<HTMLElement>(":scope > .collapse");
+      if (box) setCollapse(box, expand);
+    }
+    syncFolderActions();
+  }
+  expandAllControl.button.addEventListener("click", () => setAllFolders(true));
+  collapseAllControl.button.addEventListener("click", () => setAllFolders(false));
+
   function folderNode(folder: MeetingFolder, depth: number): HTMLElement {
     const children = data.folders.filter(other => other.parent === folder.id).sort(byName);
     const meetings = data.meetings.filter(item => item.folder === folder.id);
     const isOpen = open.has(folder.id) || (editing?.kind === "new" && editing.parent === folder.id);
+    const chevron = h("span", { class: "lib-chevron", "aria-hidden": "true" }, icon("chevron-right"));
     const toggle = h("button", { type: "button", class: "lib-folder", role: "treeitem", "aria-expanded": String(isOpen), "data-folder": folder.id },
-      icon("chevron-right"), icon("folder"), h("span", { class: "lib-name" }, folder.name));
+      chevron, icon("folder"), h("span", { class: "lib-name" }, folder.name));
     toggle.title = folder.name;
-    toggle.addEventListener("click", () => {
-      if (open.has(folder.id)) open.delete(folder.id);
-      else open.add(folder.id);
+    const setOpen = (next: boolean) => {
+      if (next) open.add(folder.id);
+      else open.delete(folder.id);
       store(STORE.open, [...open]);
-      setAttribute(toggle, "aria-expanded", String(open.has(folder.id)));
-      setCollapse(box.root, open.has(folder.id));
+      setAttribute(toggle, "aria-expanded", String(next));
+      setCollapse(box.root, next);
+      syncFolderActions();
+    };
+    // Single click selects the folder without changing its expansion; clicking the chevron or double-clicking toggles it.
+    toggle.addEventListener("click", event => {
+      if ((event.target as Element).closest(".lib-chevron")) {
+        setOpen(!open.has(folder.id));
+        return;
+      }
       go({ kind: "folder", id: folder.id });
+    });
+    toggle.addEventListener("dblclick", event => {
+      if ((event.target as Element).closest(".lib-chevron")) return;
+      setOpen(!open.has(folder.id));
+    });
+    toggle.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" && !open.has(folder.id)) {
+        event.preventDefault();
+        setOpen(true);
+      } else if (event.key === "ArrowLeft" && open.has(folder.id)) {
+        event.preventDefault();
+        setOpen(false);
+      }
     });
     // A folder row keeps only its name: a secondary click (or the menu key) opens its actions, as in the Finder.
     if (editable) withContextMenu(toggle, {
@@ -378,8 +426,9 @@ export function mountLibrary(host: Host) {
     setAttribute(sortButton, "aria-pressed", String(sort === "date"));
     sortControl.setLabel(t(sort === "date" ? "libSortFolders" : "libSortDate"));
     setHidden(lockNow, !host.settings().requireTouchId);
-    const head = foldersHead.querySelector<HTMLElement>("span")!;
+    const head = foldersHead.querySelector<HTMLElement>(".lib-head-label")!;
     setText(head, t(sort === "date" ? "libByDate" : "libFolders"));
+    syncFolderActions();
     if (sort === "date") {
       foldersBox.replaceChildren(...dateGroups(data.meetings).flatMap(group => [h("h4", { class: "lib-subhead" }, group.title), ...group.items.map(leaf)]));
     } else {
@@ -663,7 +712,10 @@ export function mountLibrary(host: Host) {
     else host.record();
   });
   reorganizeButton.addEventListener("click", () => void reorganize.open(reorganizeButton).catch(host.fail));
-  const head = h("div", { class: "lib-heading" }, pageIcon, h("div", { class: "lib-heading-line" }, heading, h("span", { class: "lib-heading-actions" }, recordButton)));
+  const titleGroup = h("div", { class: "lib-heading-title" }, pageIcon, heading);
+  let lastHeadingTitle: string | undefined;
+  let lastHeadingGlyph: string | undefined;
+  const head = h("div", { class: "lib-heading" }, titleGroup, h("div", { class: "lib-heading-line" }, h("span", { class: "lib-heading-actions" }, recordButton)));
   const allTab = h("button", { type: "button", "aria-pressed": "true" }, icon("table-2"), bind(h("span"), "libAllMeetings"));
   const favoritesTab = h("button", { type: "button", "aria-pressed": "false" }, icon("star"), bind(h("span"), "libFavoriteMeetings"));
   const taskCount = countBadge();
@@ -957,6 +1009,22 @@ export function mountLibrary(host: Host) {
     go({ kind: "tasks" });
   }
 
+  /** A folder id plus every nested subfolder under it, guarding against cycles. */
+  function folderBranch(rootId: string): Set<string> {
+    const ids = new Set<string>([rootId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const folder of data.folders) {
+        if (folder.parent !== null && ids.has(folder.parent) && !ids.has(folder.id)) {
+          ids.add(folder.id);
+          grew = true;
+        }
+      }
+    }
+    return ids;
+  }
+
   function scopeLabel(scope: View): string {
     if (scope.kind === "folder") return data.folders.find(folder => folder.id === scope.id)?.name ?? t("meetings");
     if (scope.kind === "tag") return `#${scope.tag}`;
@@ -1068,11 +1136,24 @@ export function mountLibrary(host: Host) {
       const tasks = view.kind === "tasks";
       const scope = view.kind === "search" ? previousScope : view;
       const glyph = scope.kind === "folder" ? "folder" : scope.kind === "tag" ? "tag" : "audio-lines";
-      if (pageIcon.dataset.icon !== glyph) {
-        pageIcon.dataset.icon = glyph;
-        pageIcon.replaceChildren(icon(glyph));
+      const nextTitle = scopeLabel(scope);
+      const drawTitle = () => {
+        if (pageIcon.dataset.icon !== glyph) {
+          pageIcon.dataset.icon = glyph;
+          pageIcon.replaceChildren(icon(glyph));
+        }
+        setText(heading, nextTitle);
+        host.refreshIcons();
+      };
+      if (lastHeadingTitle === undefined) {
+        lastHeadingTitle = nextTitle;
+        lastHeadingGlyph = glyph;
+        drawTitle();
+      } else if (nextTitle !== lastHeadingTitle || glyph !== lastHeadingGlyph) {
+        lastHeadingTitle = nextTitle;
+        lastHeadingGlyph = glyph;
+        fadeThrough(titleGroup, drawTitle);
       }
-      setText(heading, scopeLabel(scope));
       searchDisclosure.set(!tasks && !nothing);
       taskOps.filters.set(tasks);
       hideNow(recordButton, host.remote);
@@ -1089,7 +1170,10 @@ export function mountLibrary(host: Host) {
         : view.kind === "search" ? results()
         : nothing ? [emptyState]
         : view.kind === "recent" ? meetingTable(data.meetings.filter(item => item.folder === null))
-        : view.kind === "folder" ? meetingTable(data.meetings.filter(item => item.folder === (view as { id: string }).id))
+        : view.kind === "folder" ? (() => {
+          const branch = folderBranch((view as { id: string }).id);
+          return meetingTable(data.meetings.filter(item => item.folder !== null && branch.has(item.folder)));
+        })()
         : view.kind === "tag" ? meetingTable(data.meetings.filter(item => item.tags.includes((view as { tag: string }).tag)))
         : meetingTable(data.meetings);
       content.replaceChildren(...child);

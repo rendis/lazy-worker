@@ -92,6 +92,19 @@ export function runningApp(ctx: ProxyContext, app: ProxyApp): boolean {
   return false;
 }
 
+/** Whether a running desktop app was opened by Lazy Worker on its current saved route. */
+export function managedApp(ctx: ProxyContext, app: ProxyApp): boolean {
+  const s = ctx.state;
+  if (app.id === "claude-app") return Boolean(s.installs?.claudeAppManaged || s.installs?.claudeAppRouted);
+  if (app.id === "codex-app") return Boolean(s.installs?.codexAppManaged || s.installs?.codexAppRouted);
+  return false;
+}
+
+/** Whether "Force launch via Lazy Worker" applies to this client: desktop apps using another device's Pass-through. */
+export function enforceEligible(app: ProxyApp): boolean {
+  return isApp(app) && (app.route.kind === "devicePlan" || app.route.kind === "hubPassThrough");
+}
+
 /**
  * A desktop app that runs without the connection its card has now. It takes a connection only when it opens, so it has
  * to close and open again. One that runs through that connection, or one whose connection is this device, does not.
@@ -254,7 +267,7 @@ export function streamsStatus(ctx: ProxyContext, app: ProxyApp): { text: string;
 }
 
 /** The line under the chip: where it leaves from in gray, or what keeps it from opening in amber. */
-export function cardStatus(ctx: ProxyContext, current: ProxyApp): { text: string; warning: boolean; running?: boolean; tip?: string } {
+export function cardStatus(ctx: ProxyContext, current: ProxyApp): { text: string; warning: boolean; running?: boolean; managed?: boolean; external?: boolean; tip?: string } {
   const s = ctx.state;
   const t = ctx.host.translate;
   if (s.installs && !installed(ctx, current)) {
@@ -283,11 +296,22 @@ export function cardStatus(ctx: ProxyContext, current: ProxyApp): { text: string
   const tlsKey = tlsKeyOf(current.route);
   const tls = tlsKey ? tlsView(ctx, tlsKey) : undefined;
   if (tls?.state === "inspected") return { text: tls.text!, warning: true, tip: tls.text };
-  // A desktop app that is open without its connection says what to do; one that is open says so, whoever opened it.
+  // A desktop app that is open without its connection says what to do; one that is open says whether Lazy Worker opened it.
   if (needsRestart(ctx, current)) {
-    return { text: t("statusRestartNeeded"), warning: true, tip: t("clientAppRestartTip").replace("{tool}", () => title(current)) };
+    return { text: t("statusExternalNoRoute"), warning: true, external: true, tip: t("clientAppRestartTip").replace("{tool}", () => title(current)) };
   }
-  if (runningApp(ctx, current)) return { text: t("statusOpenNow"), warning: false, running: true };
+  if (runningApp(ctx, current)) {
+    if (managedApp(ctx, current)) {
+      return { text: t("statusManagedByApp"), warning: false, running: true, managed: true };
+    }
+    return {
+      text: t("statusOpenedOutside"),
+      warning: false,
+      running: true,
+      external: true,
+      tip: t("statusOpenedOutsideTip").replace("{tool}", () => title(current)),
+    };
+  }
   const { route } = current;
   if (route.kind === "plan") return { text: t("statusOpensAsUsual"), warning: false };
   if (route.kind === "provider") return { text: t("routeFromHere"), warning: false };

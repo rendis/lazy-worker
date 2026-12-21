@@ -59,8 +59,8 @@ pub(super) async fn route_line(
             let command = proxy::plan_command(settings, id)?;
             RouteLine { shown: command, secret: None, session: None, keyed: false }
         }
-        proxy::Route::DevicePlan { device } => pass_through_route(app, controller, settings, id, Through::Device(device), mode).await?.ok_or("proxyLaunchFailed")?,
-        proxy::Route::HubPassThrough { hub, via } => pass_through_route(app, controller, settings, id, Through::Hub(hub, via), mode).await?.ok_or("proxyLaunchFailed")?,
+        proxy::Route::DevicePlan { device } => pass_through_route(app, controller, settings, id, Through::Device(device), mode, None).await?.ok_or("proxyLaunchFailed")?,
+        proxy::Route::HubPassThrough { hub, via } => pass_through_route(app, controller, settings, id, Through::Hub(hub, via), mode, None).await?.ok_or("proxyLaunchFailed")?,
         proxy::Route::Provider { .. } | proxy::Route::DeviceProvider { .. } | proxy::Route::HubProvider { .. } => {
             provider_route(app, preferences, providers, id, None, mode).await?.ok_or("proxyLaunchFailed")?.into()
         }
@@ -211,6 +211,7 @@ pub(super) async fn pass_through_route(
     id: &str,
     through: Through,
     mode: Mode,
+    permit: Option<super::app_guard::LaunchPermit>,
 ) -> Result<Option<RouteLine>, &'static str> {
     use crate::providers::Scope;
     use crate::remote::service::Service;
@@ -263,15 +264,22 @@ pub(super) async fn pass_through_route(
                 let line = providers.launch_pass_through(&place, &client, &shell.to_string_lossy(), mode.delivery(&id, scope, &saved_route), streams)?;
                 Ok(line.map(RouteLine::from))
             }
-            (PassThroughForm::Desktop, Mode::Open) => providers
-                .launch_pass_through_app(
-                    &place,
-                    crate::providers::Owner { client: id.clone(), route: saved_route },
-                    &name,
-                    std::sync::Arc::new(proxy::SystemDesktop),
-                    streams,
-                )
-                .map(|()| None),
+            (PassThroughForm::Desktop, Mode::Open) => {
+                let guarded = permit.map(|p| {
+                    let flag = p.grace_flag();
+                    (Box::new(p) as Box<dyn Send>, flag)
+                });
+                providers
+                    .launch_pass_through_app_with_permit(
+                        &place,
+                        crate::providers::Owner { client: id.clone(), route: saved_route },
+                        &name,
+                        std::sync::Arc::new(proxy::SystemDesktop),
+                        streams,
+                        guarded,
+                    )
+                    .map(|()| None)
+            }
             (PassThroughForm::Desktop, Mode::Preview) => {
                 let shown = proxy::desktop_line(&id).ok_or("proxyLaunchFailed")?;
                 Ok(Some(RouteLine { shown, secret: None, session: None, keyed: false }))
@@ -337,9 +345,9 @@ pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(St
             while app.state::<Service>().hub_share(&device).is_none() && std::time::Instant::now() < deadline {
                 tokio_sleep(std::time::Duration::from_millis(500)).await;
             }
-            pass_through_route(&app, &controller, &settings, &id, Through::Hub(device.clone(), via), Mode::Open).await
+            pass_through_route(&app, &controller, &settings, &id, Through::Hub(device.clone(), via), Mode::Open, None).await
         } else {
-            pass_through_route(&app, &controller, &settings, &id, Through::Device(device.clone()), Mode::Open).await
+            pass_through_route(&app, &controller, &settings, &id, Through::Device(device.clone()), Mode::Open, None).await
         };
         let Err(code) = outcome else {
             continue;

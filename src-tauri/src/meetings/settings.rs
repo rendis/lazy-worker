@@ -282,9 +282,15 @@ pub struct Settings {
     // Inteligencia
     /// The engine of the live formatting.
     pub format: Profile,
+    /// Whether AI formatting of the transcript runs (live or at the end). On by default.
+    /// On disk it sits at the root of the preferences (`preferences::save`), so a version that does not know it still reads the rest.
+    pub format_enabled: bool,
     /// The engine of the summaries. An older file called it `engine`.
     #[serde(alias = "engine", deserialize_with = "profile_or_engine")]
     pub summary: Profile,
+    /// Whether running and final summaries are written automatically. On by default.
+    /// On disk it sits at the root of the preferences (`preferences::save`), so a version that does not know it still reads the rest.
+    pub summaries_enabled: bool,
     /// The engine that looks at the frames of shared screens. On disk it sits at the root of the preferences
     /// (`preferences::save`), so a version that does not know it still reads the rest.
     pub slides: Profile,
@@ -344,7 +350,9 @@ impl Default for Settings {
             spoken_pair: default_pair(),
             owner_name: None,
             format: Profile::default(),
+            format_enabled: true,
             summary: Profile::default(),
+            summaries_enabled: true,
             plan_limit: PlanLimit::default(),
             fallback_local: None,
             live_format: false,

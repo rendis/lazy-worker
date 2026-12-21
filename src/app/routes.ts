@@ -31,7 +31,6 @@ export function createRouter(host: RouterHost) {
     const check = (left: number): void => {
       const target = find();
       if (target && !target.closest("[hidden]")) {
-        target.scrollIntoView({ block: "center", behavior: "smooth" });
         spotlight(target);
         return;
       }
@@ -75,6 +74,23 @@ export function createRouter(host: RouterHost) {
           ?? document.querySelector<HTMLElement>('[data-module-view="meetings"] .view-header'));
         return;
       }
+    }
+
+    const aiEnforceMatch = /^proxy:enforce:([A-Za-z0-9._-]+)$/.exec(route);
+    if (aiEnforceMatch && !host.remote) {
+      const appId = aiEnforceMatch[1];
+      host.openView("proxy");
+      window.setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('[data-module-view="proxy"] [data-tab="client"]')?.click();
+        revealAndSpotlight(() => {
+          const escaped = CSS.escape(appId);
+          const chip = document.querySelector<HTMLElement>(`#proxy-apps [data-enforce-chip="${escaped}"]`);
+          if (chip && !chip.closest("[hidden]")) return chip;
+          const hit = document.querySelector<HTMLElement>(`#proxy-apps .tool-row [data-app="${escaped}"]`);
+          return hit?.closest<HTMLElement>(".tool-row") ?? null;
+        }, 220);
+      }, 280);
+      return;
     }
 
     const aiMatch = /^ai:([A-Za-z0-9._-]+)$/.exec(route);

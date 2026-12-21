@@ -403,16 +403,23 @@ fn main() {
             // after an update that resumed the running tools, it leaves them alone.
             #[cfg_attr(not(unix), allow(unused_variables))]
             let mut open_applications = false;
+            #[cfg_attr(not(unix), allow(unused_variables))]
+            let mut start_desktop_quick = false;
             if let Some(resumed) = resume::take(&directory) {
                 for tool in resumed {
                     tools.set_active(tool, true);
                 }
             } else if start_tools_on_launch {
                 open_applications = true;
+                start_desktop_quick = true;
                 tools.start_selected();
                 // Opening an app can wait for a shell, so it stays off the startup path.
+                // Desktop built-ins (Claude App, Codex App) run through `AppGuard` after `restore()`,
+                // so a panel restart preserves already-managed running apps and offline Pass-through apps wait.
                 let settings = tools.activity.preferences().proxy;
-                let (here, devices) = settings.quick_start_clients();
+                let (mut here, mut devices) = settings.quick_start_clients();
+                here.retain(|id| !proxy::BuiltIn::of(id).is_some_and(proxy::BuiltIn::is_app));
+                devices.retain(|(id, _)| !proxy::BuiltIn::of(id).is_some_and(proxy::BuiltIn::is_app));
                 through_devices = devices;
                 thread::spawn(move || {
                     for id in here {
@@ -646,13 +653,16 @@ fn main() {
                         tools.meetings.engines().set_route(route);
                     }
                 }
+                app.manage(dispatch::AppGuard::start(app.handle()));
                 // The listeners of desktop apps that still run come back on their ports. The ending Lazy
-                // Worker may hold a port for a moment, so this waits off the startup path.
+                // Worker may hold a port for a moment, so this waits off the startup path, and desktop Quick start
+                // and enforcement run right after restore finishes so a panel restart never disturbs managed apps.
                 let handle = app.handle().clone();
                 thread::spawn(move || {
                     let apps = handle.state::<Controller>().lock().map(|tools| tools.activity.preferences().proxy.apps).unwrap_or_default();
                     let service = handle.state::<remote::service::Service>();
                     restoring.restore(remembered, &apps, |route| dispatch::restore_place(&service, route), &proxy::SystemDesktop, RESTORE_WAIT);
+                    handle.state::<dispatch::AppGuard>().run_startup(start_desktop_quick);
                 });
                 // A client through the Pass-through of a device needs the service, so it opens after it.
                 if !through_devices.is_empty() {

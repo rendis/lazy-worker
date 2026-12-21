@@ -443,7 +443,14 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             settings.validate()?;
             // Only base criteria that differ from ours are kept.
             settings.organize_criteria = settings.organize_criteria.take().and_then(organize::reorganize::clean_criteria);
-            save(controller, |current| *current = settings)
+            let resume = (settings.summaries_enabled && settings.summary.engine != settings::Engine::Unset)
+                || (settings.format_enabled && settings.format.engine != settings::Engine::Unset);
+            save(controller, |current| *current = settings)?;
+            if resume {
+                let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+                std::thread::spawn(move || summaries.resume());
+            }
+            Ok(Value::Null)
         }
         SetMeetingEngine { role, profile } => {
             profile.engine.validate()?;

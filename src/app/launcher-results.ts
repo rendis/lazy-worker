@@ -158,7 +158,7 @@ export function emptySnapshot(): LauncherSnapshot {
     quickStart: { activity: false, caffeinate: false, proxy: false, canStartSelected: false, canStopSelected: false },
     meetings: { supported: false, floatingHidden: false, vaultUnlocked: false },
     proxyApps: [],
-    proxyInstalls: { claudeCode: false, claudeApp: false, codexCode: false, codexApp: false, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false },
+    proxyInstalls: { claudeCode: false, claudeApp: false, codexCode: false, codexApp: false, claudeAppRunning: false, codexAppRunning: false, claudeAppRouted: false, codexAppRouted: false, claudeAppManaged: false, codexAppManaged: false },
     providers: [],
     localActions: [],
     devices: [],

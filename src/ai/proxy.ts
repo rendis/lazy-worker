@@ -159,6 +159,8 @@ export function mountProxy(host: Host) {
 
   // A hub tells this Mac what it shares when its link comes up and on each change, so its group shows with no refresh.
   void desktop.onHubSharesChanged(() => void readHubs(ctx));
+  // Background auto-reopen or deferred Quick start refreshes desktop app status immediately.
+  void desktop.onProxyInstallsChanged(() => void refreshInstalls(ctx));
 
   /** Fills the modal's head for its subject, and shows that subject's panel. */
   function renderModal(): void {

@@ -574,6 +574,9 @@ impl Service {
                     service.learn_tailnets(&handle);
                     service.retry_leaves(&handle);
                     service.open_quick_applications(&handle);
+                    if let Some(guard) = handle.try_state::<crate::dispatch::AppGuard>() {
+                        guard.check_pending();
+                    }
                 }
             });
             // Remote Login that accepts passwords is a live notice in the bell until it is protected or off.
@@ -1679,6 +1682,24 @@ impl Service {
         let running = self.running()?;
         let marks = running.quick_apps.as_ref().map_err(|code| *code)?;
         marks.set(id, bundle_id, on, |id| self.device(id).is_some())
+    }
+
+    /// Whether a paired device currently answers or is already connected over SSH.
+    pub fn device_reachable(&self, id: &str) -> bool {
+        let Ok(running) = self.running() else { return false };
+        let Ok(store) = &running.controlled else { return false };
+        running.clients.connected(id) || (store.known_online(id) && store.refusal(id).is_none())
+    }
+
+    /// Triggers an asynchronous reachability probe for a paired device, if known.
+    pub fn probe_device(&self, id: &str) {
+        if let Ok(running) = self.running() {
+            if let Ok(store) = &running.controlled {
+                if let Some(device) = store.get(id) {
+                    store.online(&[device]);
+                }
+            }
+        }
     }
 
     /// Startup Quick start: takes the marks of this launch. Each device with marks is opened once, when it first

@@ -68,4 +68,11 @@ pub trait Applications: Send + Sync {
     fn quit(&self, app: &AppId, pid: ProcessId) -> Result<(), Code>;
     /// The icon of the app at `path` as a PNG of at most `max_px` on a side.
     fn icon_png(&self, path: &Path, max_px: u32) -> Result<Vec<u8>, Code>;
+    /// Watches for launches of any application whose bundle id is in `bundles`, invoking `on_launch` off the main
+    /// thread. Dropping the returned guard stops the watch.
+    fn watch_launches(
+        &self,
+        bundles: Vec<AppId>,
+        on_launch: std::sync::Arc<dyn Fn(AppId, ProcessId) + Send + Sync>,
+    ) -> Result<Box<dyn Send + Sync>, Code>;
 }

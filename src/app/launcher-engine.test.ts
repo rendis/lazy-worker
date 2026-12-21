@@ -101,6 +101,8 @@ function sampleSnapshot(): LauncherSnapshot {
       codexAppRunning: false,
       claudeAppRouted: false,
       codexAppRouted: false,
+      claudeAppManaged: false,
+      codexAppManaged: false,
     },
     providers: [
       { id: "p1", name: "Anthropic", template: "anthropic", icon: "claude", on: true, hasKey: true },

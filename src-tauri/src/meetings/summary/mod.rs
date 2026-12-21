@@ -199,6 +199,9 @@ struct Live {
     final_ok: bool,
     /// `resume` took the meeting up and holds `busy` for it until its final summary is over.
     resumed: bool,
+    /// Whether this track should run end formatting (always true for live recordings; gated on resumed tracks so an
+    /// already-tried format pass is not re-run when only summary is resumed later).
+    run_format: bool,
     /// Codes the person already heard for this meeting.
     warned: HashSet<Code>,
     status: Status,
@@ -227,6 +230,7 @@ impl Default for Live {
             final_pending: true,
             final_ok: false,
             resumed: false,
+            run_format: true,
             warned: HashSet::new(),
             status: Status::default(),
         }
@@ -260,7 +264,9 @@ pub struct Summaries {
     busy: Mutex<HashSet<String>>,
     /// Meetings that `resume` took up in this process. Each is tried once per launch: work that failed (a vault that takes
     /// no write, say) is never paid for again on the minute timer.
-    resumed: Mutex<HashSet<String>>,
+    /// Meetings already tried by `resume` in this run: `(summary_tried, format_tried)`, so a meeting formatted while
+    /// summary was `Unset` does not spin every 60s, yet still summarizes as soon as a summary engine is chosen.
+    resumed: Mutex<HashMap<String, (bool, bool)>>,
     /// The trial summaries ("Guardarlo como prueba"), by meeting, in memory only.
     trials: Mutex<HashMap<String, Trial>>,
     organizer: Arc<Organizer>,
@@ -366,24 +372,35 @@ impl Summaries {
     /// meeting per launch (`resumed`). A meeting that ended with no engine chosen waits with its flag, and nothing is tried
     /// until the person chooses one: then its summary is written. The app calls it each minute, and when an engine is chosen.
     pub fn resume(self: &Arc<Self>) {
-        if self.vault.is_locked() || !self.vault.takes_writes() || self.settings().summary.engine == Choice::Unset {
+        let settings = self.settings();
+        let can_summarize = settings.summaries_enabled && settings.summary.engine != Choice::Unset;
+        let can_format = settings.format_enabled && settings.format.engine != Choice::Unset;
+        if self.vault.is_locked() || !self.vault.takes_writes() || (!can_summarize && !can_format) {
             return;
         }
         let Ok(unfinished) = self.vault.unfinished() else { return };
         // While the device that Meetings leaves through does not answer, nothing is tried: one look at the way out a minute,
         // not one try per meeting that fails, says so again and again.
-        let waiting = {
-            let resumed = self.resumed.lock().unwrap();
-            unfinished.iter().any(|(meeting, _)| !resumed.contains(meeting))
+        let passes = |resumed: &HashMap<String, (bool, bool)>, meeting: &str, final_pending: bool| {
+            let (summary_tried, format_tried) = resumed.get(meeting).copied().unwrap_or((false, false));
+            (can_summarize && final_pending && !summary_tried, can_format && !format_tried)
         };
-        // Only an engine that leaves this device waits for the device: Ollama and LM Studio work here all the same.
-        let settings = self.settings();
-        let leaves = self.engines.leaves(&settings.summary.engine) || self.engines.leaves(&settings.format.engine);
-        if !waiting || (leaves && self.engines.exit().is_err()) {
+        let (need_summary, need_format) = {
+            let resumed = self.resumed.lock().unwrap();
+            unfinished.iter().fold((false, false), |(sum, fmt), (meeting, final_pending)| {
+                let (s, f) = passes(&resumed, meeting, *final_pending);
+                (sum || s, fmt || f)
+            })
+        };
+        // Only check the remote exit for the role(s) that actually have pending work, so local formatting is not blocked by an offline remote summary exit.
+        let leaves = (need_summary && self.engines.leaves(&settings.summary.engine))
+            || (need_format && self.engines.leaves(&settings.format.engine));
+        if (!need_summary && !need_format) || (leaves && self.engines.exit().is_err()) {
             return;
         }
-        for (meeting, _) in unfinished {
-            if self.resumed.lock().unwrap().contains(&meeting) {
+        for (meeting, final_pending) in unfinished {
+            let (want_summary, want_format) = passes(&self.resumed.lock().unwrap(), &meeting, final_pending);
+            if !want_summary && !want_format {
                 continue;
             }
             let track = Arc::new(Track::default());
@@ -404,13 +421,31 @@ impl Summaries {
                 self.busy.lock().unwrap().remove(&meeting);
                 continue;
             };
-            self.resumed.lock().unwrap().insert(meeting.clone());
+            let (run_summary, run_format) = {
+                let mut resumed = self.resumed.lock().unwrap();
+                let entry = resumed.entry(meeting.clone()).or_insert((false, false));
+                let run_summary = can_summarize && final_pending && !entry.0;
+                let run_format = can_format && !entry.1;
+                if run_summary {
+                    entry.0 = true;
+                }
+                if run_format {
+                    entry.1 = true;
+                }
+                (run_summary, run_format)
+            };
+            if !run_summary && !run_format {
+                self.tracks.lock().unwrap().remove(&meeting);
+                self.busy.lock().unwrap().remove(&meeting);
+                continue;
+            }
             {
                 let mut state = track.state.lock().unwrap();
                 state.segments = read.segments.iter().map(|segment| (segment.id, segment.clone())).collect();
                 state.formatted = read.formatted.iter().map(|line| line.id).collect();
                 state.masks = read.formatted.iter().map(|line| (line.id, line.text.clone())).collect();
-                state.final_pending = final_pending;
+                state.final_pending = run_summary;
+                state.run_format = run_format;
                 state.resumed = true;
             }
             let (this, guard, name) = (self.clone(), self.vault.recording(), meeting.clone());
@@ -728,7 +763,7 @@ impl Summaries {
             let settings = self.settings();
             // A summary that the person asked for goes first: formatting waits for the next turn of the loop.
             let asked = track.state.lock().unwrap().request;
-            if !asked && settings.live_format && Instant::now() >= retry_after {
+            if !asked && settings.format_enabled && settings.live_format && Instant::now() >= retry_after {
                 let schedule = LIVE;
                 let (pending, quiet) = self.pending(track);
                 if schedule.due(pending, last_pass.elapsed(), quiet) {
@@ -742,9 +777,9 @@ impl Summaries {
             let (request, due, early) = {
                 let mut state = track.state.lock().unwrap();
                 let fresh = state.segments.keys().any(|id| !state.summarized.contains(id));
-                let due = fresh && period(settings.live_summary_seconds).is_some_and(|every| state.last_summary.elapsed() >= every);
+                let due = settings.summaries_enabled && fresh && period(settings.live_summary_seconds).is_some_and(|every| state.last_summary.elapsed() >= every);
                 // A schedule that is off sends nothing before the person asks, the early pass included.
-                let early = fresh && !state.early && settings.live_summary_seconds > 0
+                let early = settings.summaries_enabled && fresh && !state.early && settings.live_summary_seconds > 0
                     && state.segments.values().map(|segment| segment.text.split_whitespace().count()).sum::<usize>() >= EARLY_WORDS;
                 (std::mem::take(&mut state.request), due, early)
             };
@@ -784,14 +819,21 @@ impl Summaries {
         if guard.is_some() && !track.state.lock().unwrap().gone {
             self.redo(meeting, track);
             // Formatting waits for the final summary and covers what waits (all of it when the live correction was off), in
-            // batches. The text that was heard of an incomplete meeting gets it too: it costs the same.
-            while self.pending(track).0 > 0 && !track.state.lock().unwrap().gone {
-                let result = self.format(meeting, track);
-                if self.format_result(meeting, track, result) {
-                    break;
+            // batches. On resumed tracks, only run and clear `format_pending` when formatting was requested for this run.
+            let (resumed, run_format) = {
+                let state = track.state.lock().unwrap();
+                (state.resumed, state.run_format)
+            };
+            let format_on = self.settings().format_enabled;
+            if format_on && run_format {
+                while self.pending(track).0 > 0 && !track.state.lock().unwrap().gone {
+                    let result = self.format(meeting, track);
+                    if self.format_result(meeting, track, result) {
+                        break;
+                    }
                 }
             }
-            if !track.state.lock().unwrap().gone {
+            if !track.state.lock().unwrap().gone && (!resumed || (format_on && run_format)) {
                 let _ = self.vault.edit_meta(meeting, |meta| meta.format_pending = false);
             }
         }
@@ -802,10 +844,29 @@ impl Summaries {
     /// has not replaced it yet, or there is none). Only the person may ask for a summary of partial evidence, and earlier
     /// notes stay as they are.
     fn conclude(&self, meeting: &str, track: &Track) {
-        let pending = {
+        let (pending, resumed) = {
             let state = track.state.lock().unwrap();
-            state.final_pending && !state.gone
+            (state.final_pending && !state.gone, state.resumed)
         };
+        let settings = self.settings();
+        if pending && !settings.summaries_enabled {
+            // Live recordings ending with summaries off clear `final_pending`; resumed tracks preserve it for later.
+            if !resumed {
+                let _ = self.vault.edit_meta(meeting, |meta| meta.final_pending = false);
+            } else if let Some(entry) = self.resumed.lock().unwrap().get_mut(meeting) {
+                entry.0 = false;
+            }
+            track.state.lock().unwrap().finalized = true;
+            return;
+        }
+        if pending && resumed && settings.summary.engine == Choice::Unset {
+            // Resumed while summary is unset: keep `final_pending` true and clear `summary_tried` so picking an engine resumes it.
+            if let Some(entry) = self.resumed.lock().unwrap().get_mut(meeting) {
+                entry.0 = false;
+            }
+            track.state.lock().unwrap().finalized = true;
+            return;
+        }
         let read = if pending { self.vault.read_standing(meeting).ok() } else { None };
         if let Some((read, since)) = read {
             let incomplete = {
@@ -824,7 +885,9 @@ impl Summaries {
                     // is written once an engine is chosen or the device answers again (`resume`, each minute).
                     Err(code @ (UNSET | EXIT_OFFLINE)) => {
                         self.state(meeting, "final", "failed", Some(code));
-                        self.resumed.lock().unwrap().remove(meeting);
+                        if let Some(entry) = self.resumed.lock().unwrap().get_mut(meeting) {
+                            entry.0 = false;
+                        }
                         track.state.lock().unwrap().finalized = true;
                         return;
                     }
@@ -842,6 +905,9 @@ impl Summaries {
     /// words and the person has not edited the summary. Otherwise the summary stands, its sources re-pointed by the vault.
     /// A summary that the person asked for meanwhile finishes first.
     fn redo(&self, meeting: &str, track: &Track) {
+        if !self.settings().summaries_enabled {
+            return;
+        }
         let (wanted, classify) = {
             let state = track.state.lock().unwrap();
             (state.replaced && state.changed >= REDO_SHARE && !state.incomplete && !state.gone, !state.final_ok)

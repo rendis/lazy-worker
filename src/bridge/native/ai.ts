@@ -12,6 +12,11 @@ export const aiBridge = {
   /** Calls `refresh` when a hub that controls this Mac tells it what it shares: when its link comes up, and on each change. */
   async onHubSharesChanged(refresh: () => void): Promise<void> {
     if (native) await listen("hub-shares-changed", refresh);
+    else window.addEventListener("hub-shares-changed", refresh);
+  },
+  /** Calls `refresh` when a desktop AI app is automatically reopened or launched in the background. */
+  async onProxyInstallsChanged(refresh: () => void): Promise<void> {
+    if (native) await listen("proxy-installs-changed", refresh);
   },
   async saveProxyRole(role: ProxySettings["role"]): Promise<void> {
     if (native) return call("setProxyRole", { role });
@@ -80,10 +85,13 @@ export const aiBridge = {
     // Close and reopen), and Codex Code installed with `?codex-code`.
     if (native) return call("detectProxyApps");
     const running = previewQuery.has("app-running") || preview.ai.reopened("claude-app");
+    const routed = running && (previewQuery.has("app-routed") || previewQuery.has("app-managed") || preview.ai.reopened("claude-app"));
+    const managed = routed;
     return {
       claudeCode: true, claudeApp: true, codexCode: previewQuery.has("codex-code"), codexApp: true,
       claudeAppRunning: running, codexAppRunning: false,
-      claudeAppRouted: running && (previewQuery.has("app-routed") || preview.ai.reopened("claude-app")), codexAppRouted: false,
+      claudeAppRouted: routed, codexAppRouted: false,
+      claudeAppManaged: managed, codexAppManaged: false,
     };
   },
   /** Opens a proxy client. One that leaves through the Pass-through of a device needs Control there and that Pass-through on. */

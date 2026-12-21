@@ -7,7 +7,7 @@ import { moreMenu } from "../ui/menus";
 import { errorKey, ModelPicker, modelName } from "../ui/model-picker";
 import { only, setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
-import { actionButton, confirmCard, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, textField, textLink, tip } from "../ui/ui";
+import { actionButton, confirmCard, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, switchControl, textField, textLink, tip } from "../ui/ui";
 import { card, enter, glide, leave, places } from "../ui/cards";
 import { disclosure, h, icon, setCollapse } from "../ui/dom";
 import type { ProxyContext } from "./proxy-context";
@@ -15,7 +15,7 @@ import { appIcon, element, routeFromKey, routeKey } from "./proxy-model";
 import { groupApps, providerName, wayOf, type ProviderGroup } from "./proxy-groups";
 import { readCopies, readLine, refreshInstalls, lineSignature } from "./proxy-reads";
 import { sharedOf, tlsView, tlsKeyOf, readRemoteModels, deviceName } from "./proxy-devices";
-import { blocked, cardStatus, command, countText, defaultCommand, hubStreams, installed, isApp, kind, nearShare, reasonText, reopenable, runningApp, title } from "./proxy-rules";
+import { blocked, cardStatus, command, countText, defaultCommand, enforceEligible, hubStreams, installed, isApp, kind, nearShare, reasonText, reopenable, runningApp, title } from "./proxy-rules";
 import { chipLabel, createRouteList } from "./proxy-routes";
 
 // The cards of the client tools in Open my apps and the panel that each one has in the app window.
@@ -134,7 +134,8 @@ function reopenApp(ctx: ProxyContext, app: ProxyApp): void {
   if (s.locked) return;
   s.reopening = undefined;
   s.reopenBusy = app.id;
-  void desktop.reopenProxyApp(app.id)
+  void ctx.host.saved()
+    .then(() => desktop.reopenProxyApp(app.id))
     .then(() => {
       s.launchedApp = app.id;
       window.setTimeout(() => {
@@ -309,17 +310,36 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   const statusTip = tip({ class: "proxy-card-status-tip" }, icon("triangle-alert"), status);
   // What kind of app it is, under its name: a command for the terminal, or an app of the desktop.
   const sub = h("span", { class: "visually-hidden proxy-card-sub" });
-  // A small bolt at the end of that line says the app is marked for Quick start.
-  const quickMark = tip({ class: "proxy-card-quick", text: t("quickLegend"), attributes: { role: "img", "aria-label": t("quickLegend") } }, icon("zap"));
+  // Inside its provider's card, an app reads as how it opens, in plain words: a desktop app, or a tool in the terminal.
+  const way = wayOf(app);
+  const wayWords = t(way === "app" ? "clientKindApp" : "clientKindTerminal");
+  // Desktop apps get Proposal C labelled toggle chips directly on the card: Quick start ("At open") and "Force via Lazy Worker".
+  const desktopApp = isApp(app);
+  // A small bolt at the end of the title line says a terminal tool is marked for Quick start.
+  const quickMark = desktopApp
+    ? undefined
+    : tip({ class: "proxy-card-quick", text: t("quickLegend"), attributes: { role: "img", "aria-label": t("quickLegend") } }, icon("zap"));
   // An app that is not installed offers its official install page in place of a disabled Open.
   const install = actionButton({
     icon: "book-open", label: h("span", {}, t("installHow")), class: "install-button", attributes: { "data-action": "install", "data-app": app.id },
   });
   const installTip = tip({ class: "proxy-install-tip", text: t("installHowTip"), attributes: { hidden: true } }, install);
   cardOpen.root.classList.add("proxy-card-open");
-  // Inside its provider's card, an app reads as how it opens, in plain words: a desktop app, or a tool in the terminal.
-  const way = wayOf(app);
-  const wayWords = t(way === "app" ? "clientKindApp" : "clientKindTerminal");
+  const quickChip = desktopApp
+    ? h("button", {
+      type: "button", class: "proxy-desktop-toggle", "data-action": "quick-toggle", "data-app": app.id,
+      "aria-pressed": "false", "aria-label": `${t("aiChipQuickStart")} — ${title(app)}`,
+    }, icon("zap"), h("span", {}, t("aiChipQuickStart")))
+    : undefined;
+  const quickChipTip = quickChip ? tip({ class: "proxy-desktop-tip" }, quickChip) : undefined;
+  const enforceChip = desktopApp
+    ? h("button", {
+      type: "button", class: "proxy-desktop-toggle", "data-action": "enforce-toggle", "data-app": app.id,
+      "data-enforce-chip": app.id, "aria-pressed": "false", "aria-label": `${t("aiChipEnforce")} — ${title(app)}`,
+    }, icon("shield-check"), h("span", {}, t("aiChipEnforce")))
+    : undefined;
+  const enforceChipTip = enforceChip ? tip({ class: "proxy-desktop-tip" }, enforceChip) : undefined;
+  const desktopBar = desktopApp ? h("div", { class: "proxy-desktop-controls" }, quickChipTip, enforceChipTip) : undefined;
   const { root, link } = card({
     id: `proxy-app-${app.id}`,
     className: "proxy-card proxy-app-card proxy-way",
@@ -327,9 +347,24 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
     icon: icon(way === "app" ? "app-window" : "terminal"),
     name: wayWords,
     afterName: quickMark,
-    middle: [sub, chipWrap, statusTip],
-    end: [h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, installTip, cardOpen.root)],
+    middle: [sub, chipWrap, statusTip, desktopBar],
+    end: [h("span", { class: "proxy-card-actions" }, !desktopApp && cardCopy.root, installTip, cardOpen.root)],
   });
+  root.toggleAttribute("data-desktop", desktopApp);
+  // Desktop apps also carry the Force launch switch inside their modal, synced with the card chip.
+  const enforceSwitch = desktopApp
+    ? switchControl({ attributes: { "data-action": "enforce", "data-app": app.id, "aria-label": `${t("enforceAppLaunch")} ${title(app)}` } })
+    : undefined;
+  const enforceNote = desktopApp ? h("p", { class: "setting-note" }) : undefined;
+  const enforceRow = desktopApp && enforceSwitch && enforceNote
+    ? settingRow({
+      icon: "shield-check",
+      label: h("span", { class: "route-head-title" }, h("span", { class: "setting-label" }, t("enforceAppLaunch")), infoTip({ text: t("enforceAppLaunchTip") })),
+      note: enforceNote,
+      control: enforceSwitch.root,
+      attributes: { "data-enforce-row": app.id },
+    })
+    : undefined;
   // Quick start lives in the app's window, so a card holds only what it is, where it goes, and its action.
   sub.id = `proxy-app-${app.id}-kind`;
   link.setAttribute("aria-describedby", sub.id);
@@ -359,6 +394,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
     modelsWrap,
     streamsRow,
     settingRow({ icon: "zap", label: h("span", { class: "setting-label" }, t("quickStart")), control: quick.root }),
+    enforceRow,
     terminal.trigger, terminal.root,
     h("footer", { class: "proxy-modal-footer" }, open.root));
 
@@ -393,10 +429,49 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       only([installTip, cardOpen.root, cardCopy.root], missing ? [installTip] : [cardOpen.root, cardCopy.root]);
       // A tool that is not installed shows no connection: it offers its install page in place of Open and Copy.
       setHidden(chipWrap, missing);
+      if (desktopBar) setHidden(desktopBar, missing);
       install.disabled = s.locked !== undefined;
-      quickMark.toggleAttribute("data-on", current.quickStart);
-      quickMark.tabIndex = current.quickStart ? 0 : -1;
-      quickMark.setAttribute("aria-hidden", String(!current.quickStart));
+      if (quickMark) {
+        quickMark.toggleAttribute("data-on", current.quickStart);
+        quickMark.tabIndex = current.quickStart ? 0 : -1;
+        quickMark.setAttribute("aria-hidden", String(!current.quickStart));
+      }
+      if (quickChip && quickChipTip) {
+        const quickOff = !present || off;
+        const quickTipText = off ? s.locked! : ctx.host.quickStartHint() || t("quickLegend");
+        quickChip.setAttribute("aria-pressed", String(current.quickStart));
+        quickChip.disabled = quickOff;
+        quickChip.setAttribute("aria-description", quickTipText);
+        quickChipTip.dataset.tip = quickTipText;
+        if (quickOff) {
+          quickChipTip.tabIndex = 0;
+          quickChipTip.setAttribute("aria-label", `${t("aiChipQuickStart")} — ${title(current)}. ${quickTipText}`);
+        } else {
+          quickChipTip.removeAttribute("tabindex");
+          quickChipTip.removeAttribute("aria-label");
+        }
+      }
+      if (enforceChip && enforceChipTip && enforceSwitch && enforceNote) {
+        const canEnforce = enforceEligible(current);
+        const enforceOn = canEnforce && Boolean(current.enforceAppLaunch);
+        const enforceOff = !present || off || !canEnforce;
+        const enforceTipText = off ? s.locked! : !canEnforce ? t("enforceNeedsProxy") : t("enforceAppLaunchTip");
+        enforceChip.setAttribute("aria-pressed", String(enforceOn));
+        enforceChip.disabled = enforceOff;
+        enforceChip.setAttribute("aria-description", enforceTipText);
+        enforceChipTip.dataset.tip = enforceTipText;
+        if (enforceOff) {
+          enforceChipTip.tabIndex = 0;
+          enforceChipTip.setAttribute("aria-label", `${t("aiChipEnforce")} — ${title(current)}. ${enforceTipText}`);
+        } else {
+          enforceChipTip.removeAttribute("tabindex");
+          enforceChipTip.removeAttribute("aria-label");
+        }
+        enforceSwitch.input.checked = enforceOn;
+        enforceSwitch.input.disabled = enforceOff;
+        const noteText = canEnforce ? t("enforceAppLaunchNote") : t("enforceNeedsProxy");
+        if (enforceNote.textContent !== noteText) enforceNote.textContent = noteText;
+      }
       const kindWord = t(isApp(current) ? "clientKindApp" : "clientKindTerminal");
       if (sub.textContent !== kindWord) sub.textContent = kindWord;
       if (off) chipTip.dataset.tip = s.locked!;
@@ -409,8 +484,9 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       const line = cardStatus(ctx, current);
       if (status.textContent !== line.text) status.textContent = line.text;
       statusTip.toggleAttribute("data-warning", line.warning);
-      // An open app lights up: its mark takes its brand color and its line a teal dot.
+      // An open app lights up: managed by Lazy Worker gets a green dot; opened outside gets amber.
       statusTip.toggleAttribute("data-running", line.running === true);
+      statusTip.toggleAttribute("data-external", line.external === true);
       root.toggleAttribute("data-running", line.running === true);
       if (line.tip) {
         statusTip.dataset.tip = line.tip;
@@ -512,6 +588,7 @@ export function mountClients(ctx: ProxyContext) {
     s.openingApp = app.id;
     ctx.calls.render();
     try {
+      await ctx.host.saved();
       if (["provider", "deviceProvider", "hubProvider"].includes(app.route.kind)) {
         await desktop.launchWithProvider(app.id, app.models.model || null);
       } else {
@@ -568,6 +645,7 @@ export function mountClients(ctx: ProxyContext) {
     const labels = [
       ctx.host.translate("open"), ctx.host.translate("proxyMissing"), ctx.host.translate("clientCommandTip"), ctx.host.translate("routeNormal"),
       ctx.host.translate("clientKindApp"), ctx.host.translate("clientKindTerminal"), ctx.host.translate("connectionChip"),
+      ctx.host.translate("aiChipQuickStart"), ctx.host.translate("aiChipEnforce"), ctx.host.translate("enforceAppLaunch"),
     ];
     let built = false;
     for (const group of groups) {
@@ -641,19 +719,30 @@ export function mountClients(ctx: ProxyContext) {
     const { action, app } = found;
     const control = event.target as HTMLInputElement;
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
-    if (event.type === "click" && ["quick", "route"].includes(action)) return;
+    if (event.type === "click" && ["quick", "enforce", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "route", "save", "revoke-copy", "reopen"];
+    const saving = ["quick", "quick-toggle", "enforce", "enforce-toggle", "route", "save", "revoke-copy", "reopen"];
     if (s.locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(ctx, app.id, current => ({ ...current, quickStart: control.checked }));
+      if (action === "enforce") updateApp(ctx, app.id, current => ({ ...current, enforceAppLaunch: control.checked }));
       // Another provider starts from its own models.
       const route = action === "route" ? routeFromKey(control.value) : undefined;
       if (route) {
-        updateApp(ctx, app.id, current => ({ ...current, route, models: noClientModels }));
+        const keepEnforce = route.kind === "devicePlan" || route.kind === "hubPassThrough";
+        updateApp(ctx, app.id, current => ({ ...current, route, models: noClientModels, enforceAppLaunch: keepEnforce ? current.enforceAppLaunch : false }));
         // A choice closes the list, and the focus goes back to its chip.
         ctx.calls.setPicker(undefined, true);
       }
+      return;
+    }
+    if (action === "quick-toggle") {
+      updateApp(ctx, app.id, current => ({ ...current, quickStart: !current.quickStart }));
+      return;
+    }
+    if (action === "enforce-toggle") {
+      if (!enforceEligible(app)) return;
+      updateApp(ctx, app.id, current => ({ ...current, enforceAppLaunch: !current.enforceAppLaunch }));
       return;
     }
     if (action === "pick") {

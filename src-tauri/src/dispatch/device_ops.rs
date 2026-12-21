@@ -390,6 +390,9 @@ pub(super) async fn run(
                 if outcome.is_ok() {
                     // The route lists show the group of the hub at once, with no refresh.
                     let _ = tauri::Emitter::emit_to(app, "main", crate::remote::hub_channels::CHANGED_EVENT, ());
+                    if let Some(guard) = app.try_state::<super::AppGuard>() {
+                        guard.check_pending();
+                    }
                 }
                 outcome.map(|_| Value::Null)
             }

@@ -395,12 +395,29 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   /** An OpenRouter model with no endpoint of zero data retention, while the person asks for it: it is not listed, nor taken. */
   const keepsPrompt = (model: MeetingModel | undefined) => host.zeroRetention() && model?.router?.zdr === false;
-  /** Whether a job can be saved as chosen: a server needs its model, and with zero retention asked one that keeps no prompt. */
-  const ready = (current: Models, profile: MeetingProfile) => {
+  /** Whether a job can be saved as chosen: a server needs its model, with zero retention asked one that keeps no prompt, and never an unfit model. */
+  const ready = (current: Models, profile: MeetingProfile, role?: MeetingRole) => {
     const engine = profile.engine;
+    if (engine.kind === "unset") return false;
+    const list = current.lists.get(keyOf(engine))?.list;
+    const model = list?.find(entry => entry.id === modelOf(engine));
+    if (role && model && unfit(model, role)) return false;
     if (engine.kind === "plan") return true;
     if (engine.kind !== "provider" || !engine.model) return false;
-    return !keepsPrompt(current.lists.get(keyOf(engine))?.list?.find(entry => entry.id === engine.model));
+    return !keepsPrompt(model);
+  };
+  /** Whether two profiles of a role pick the same engine, model (resolving a plan's implicit suggestion) and effort. */
+  const sameProfile = (current: Models, job: MeetingRole, a: MeetingProfile, b: MeetingProfile): boolean => {
+    if (a.engine.kind !== b.engine.kind || a.effort !== b.effort) return false;
+    if (a.engine.kind === "unset") return true;
+    if (a.engine.kind === "provider" && b.engine.kind === "provider") return a.engine.server === b.engine.server && a.engine.model === b.engine.model;
+    if (a.engine.kind === "plan" && b.engine.kind === "plan") {
+      if (a.engine.plan !== b.engine.plan) return false;
+      const list = current.lists.get(keyOf(a.engine))?.list;
+      const fallback = list ? suggestedModels(job, b.engine, list)[0] : undefined;
+      return (a.engine.model ?? fallback ?? "") === (b.engine.model ?? fallback ?? "");
+    }
+    return false;
   };
 
   /** Runs the summary once with what the window of a run chose. */
@@ -409,26 +426,43 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const run = current?.run;
     if (!current || !run) return;
     const chosen = current.chosen.summary;
-    if (!ready(current, chosen) || !Object.values(run.redo).some(Boolean)) return;
+    const effective = run.redo.trial ? { summary: true, title: false, classify: false, trial: true } : { ...run.redo };
+    if (!ready(current, chosen, "summary") || (!effective.summary && !effective.classify)) return;
     dialog.close();
-    run.run(chosen, { ...run.redo });
+    run.run(chosen, effective);
   }
 
-  /** Saves what the page chose for both jobs and leads back to the settings. */
+  /** Saves what the page chose for changed jobs and stays on the page with Save/Undo reset. */
   function savePage(): void {
     const shown = page;
     if (!shown) return;
     const next = { summary: host.profile("summary"), format: host.profile("format"), slides: host.profile("slides") };
     for (const job of roles) {
       const chosen = shown.models.chosen[job];
-      if (!ready(shown.models, chosen)) continue;
+      if (sameProfile(shown.models, job, chosen, next[job])) continue;
+      if (!ready(shown.models, chosen, job)) return;
       if (chosen.engine.kind === "provider") remember(chosen.engine.server, job, chosen.engine.model);
       next[job] = chosen;
     }
     host.useProfiles(next);
-    page = undefined;
-    host.closePage();
-    shown.after?.();
+    shown.models.chosen = { summary: { ...next.summary }, format: { ...next.format }, slides: { ...next.slides } };
+    const after = shown.after;
+    shown.after = undefined;
+    after?.();
+    showPage("save");
+  }
+
+  /** Reverts unsaved changes on the page back to the saved profiles of all three jobs. */
+  function undoPage(): void {
+    const shown = page;
+    if (!shown) return;
+    shown.models.chosen = {
+      summary: { ...host.profile("summary") },
+      format: { ...host.profile("format") },
+      slides: { ...host.profile("slides") },
+    };
+    for (const job of roles) load(shown.models, shown.models.chosen[job].engine);
+    showPage("undo");
   }
 
   const effortWords = [["low", "meetingsEffortLow"], ["medium", "meetingsEffortMedium"], ["high", "meetingsEffortHigh"]] as const;
@@ -603,7 +637,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const scroller = scrollerOf(shown.root);
     const keep = scroller?.scrollTop ?? 0;
 
-    // The job: both choose the same way, one at a time.
+    // The job: all three choose the same way, one at a time, with Undo and Save aligned at the far right.
     const jobs = segments({ name: "job", fit: true, icons: true, class: "meetings-choice meetings-models-jobs", label: t("meetingsModelChange"), choices: roles.map(job => ({ value: job, icon: roleIcon[job], label: t(jobWords[job].tab) })) });
     [...jobs.querySelectorAll("button")].forEach((button, at) => {
       button.setAttribute("aria-pressed", String(roles[at] === role));
@@ -613,6 +647,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
         showPage(`job:${roles[at]}`);
       });
     });
+    const dirtyRoles = roles.filter(job => !sameProfile(current, job, current.chosen[job], host.profile(job)));
+    const dirty = dirtyRoles.length > 0;
+    const canSave = dirty && dirtyRoles.every(job => ready(current, current.chosen[job], job));
+    const undo = iconButton({ icon: "undo-2", label: t("meetingsModelsUndo"), class: "meetings-models-undo", attributes: { "data-models-focus": "undo" }, onClick: undoPage });
+    undo.button.disabled = !dirty;
+    const save = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsFormSave")), class: "meetings-models-save", attributes: { "data-models-focus": "save" }, onClick: savePage });
+    save.disabled = !canSave;
+    const topBar = h("div", { class: "meetings-models-bar" }, jobs, h("div", { class: "meetings-models-actions" }, undo.root, save));
 
     // The service: its name chooses another, a line says what is left of it, and its switch, if it has one.
     const engines = enginesWith(engine);
@@ -727,10 +769,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
       const blocked = unfit(model, role);
       const [maker, rest] = router && model.name.includes(": ") ? [model.name.slice(0, model.name.indexOf(": ")), model.name.slice(model.name.indexOf(": ") + 2)] : [undefined, model.name];
       const context = model.router?.context ? fill(t("meetingsOwnContext"), { count: contextWords(model.router.context) }) : undefined;
-      const sub = [maker, context, suggested.includes(model.id) ? t("meetingsModelSuggested") : undefined].filter(Boolean).join(" · ");
+      const infoText = [maker, context].filter(Boolean).join(" · ");
+      const isSuggested = suggested.includes(model.id);
+      const subParts: HTMLElement[] = [];
+      if (isSuggested) subParts.push(h("span", { class: "meetings-models-suggested" }, t("meetingsModelSuggested")));
+      if (infoText) subParts.push(h("span", {}, infoText));
       const row = h("button", { type: "button", role: "option", class: "meetings-models-row", "aria-selected": String(model.id === picked), "aria-disabled": blocked ? "true" : undefined, "data-blocked": blocked ? "" : undefined, "data-models-focus": `model:${model.id}` },
         h("span", { class: "meetings-models-pick", "aria-hidden": "true" }),
-        h("span", { class: "meetings-models-name" }, h("span", {}, rest), sub ? h("span", { class: "meetings-models-sub" }, sub) : undefined),
+        h("span", { class: "meetings-models-name" }, h("span", {}, rest), subParts.length ? h("span", { class: "meetings-models-sub" }, ...subParts) : undefined),
         ...columns.map(column => h("span", { class: column.class }, column.cell(model))),
         ...(badges ? [h("span", { class: "meetings-models-badges" },
           model.router?.zdr ? tip({ text: t("meetingsModelZdr") }, h("span", { "aria-label": t("meetingsModelZdr") }, icon("shield-check"))) : undefined,
@@ -776,7 +822,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     search.input.addEventListener("input", narrow);
     narrow();
 
-    const parts: HTMLElement[] = [h("h2", { class: "meetings-settings-title", tabindex: "-1" }, t("meetingsModelsPage")), jobs, card];
+    const parts: HTMLElement[] = [h("h2", { class: "meetings-settings-title", tabindex: "-1" }, t("meetingsModelsPage")), topBar, card];
     if (engine.kind !== "unset") parts.push(h("div", { class: "meetings-models-tools" }, search.root, ...chips, ...(order ? [order] : [])));
     const model = list?.find(entry => entry.id === picked);
     parts.push(h("div", { class: "meetings-models-body" }, box, detail(current, model)));
@@ -795,17 +841,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
     return prices[side];
   }
 
-  /** The chosen model in full: what it is, what it reads and costs, what it can do, its effort, a meeting's estimate, and Use. */
+  /** The chosen model in full: what it is, what it reads and costs, what it can do, its effort, and a meeting's estimate. */
   function detail(current: Models, model: MeetingModel | undefined): HTMLElement {
     const role = current.role;
     const chosen = current.chosen[role];
     const engine = chosen.engine;
     const language = host.language();
-    const use = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsModelsUse")), class: "meetings-models-use", attributes: { "data-models-focus": "use" }, onClick: savePage });
-    const same = roles.every(job => JSON.stringify(current.chosen[job]) === JSON.stringify(host.profile(job)));
-    use.disabled = same || !roles.some(job => ready(current, current.chosen[job]));
-    if (same) use.replaceChildren(icon("check"), h("span", {}, t("meetingsModelsInUse")));
-    if (!model) return h("aside", { class: "meetings-models-detail", "aria-label": t("meetingsModel") }, engine.kind === "plan" ? use : undefined);
+    if (!model) return h("aside", { class: "meetings-models-detail", "aria-label": t("meetingsModel") });
     const fact = (label: string, value: string) => h("div", { class: "meetings-models-fact" }, h("span", {}, label), h("strong", {}, value));
     const facts: HTMLElement[] = [];
     const reads = model.own?.context ?? model.router?.context;
@@ -838,12 +880,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
       });
     });
     const blocked = unfit(model, role);
+    if (blocked) lines.push(line("ban", t(jobWords[role].none), "bad"));
     // A look at a slide is a picture and a short answer: no estimate of a half hour of text fits it.
     const words = blocked || role === "slides" ? "" : spendWords(runSpend(engine.kind === "unset" ? "unset" : engine.kind, model, HALF_HOUR_CHARS, { summary: role === "summary", classify: role === "summary" }));
-    if (blocked) {
-      use.disabled = true;
-      use.replaceChildren(icon("ban"), h("span", {}, t(jobWords[role].none)));
-    }
     return h("aside", { class: "meetings-models-detail", "aria-label": t("meetingsModel") },
       h("h3", { class: "meetings-models-title" }, model.name),
       model.id !== model.name ? h("p", { class: "meetings-models-id" }, model.id) : undefined,
@@ -852,8 +891,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       ...lines,
       effort,
       model.own && !blocked ? h("p", { class: "setting-note meetings-models-loads" }, icon("settings-2"), h("span", {}, fill(t("meetingsOwnLoads"), { count: contextWords(Math.min(model.own.context, OWN_WANTED_CONTEXT)) }))) : undefined,
-      words ? h("p", { class: "setting-note meetings-models-estimate" }, fill(t("meetingsModelsHalfHour"), { spend: words })) : undefined,
-      use);
+      words ? h("p", { class: "setting-note meetings-models-estimate" }, fill(t("meetingsModelsHalfHour"), { spend: words })) : undefined);
   }
 
   /** What one run costs, in a few words: free, included, uses of a plan, dollars, or calls. */
@@ -925,10 +963,19 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   /** The top of a run: the meeting, and what is done again, each a row that the person checks. */
   function runHead(run: NonNullable<Models["run"]>, current: Models): HTMLElement[] {
-    const rows = ([["summary", "sparkles", "runRedoSummary", "runRedoSummaryHint"], ["classify", "shapes", "runRedoClassify", "runRedoClassifyHint"], ["title", "text-cursor-input", "runRedoTitle", "runRedoTitleHint"]] as const).map(([key, glyph, words, hint]) => {
+    const trialOn = run.redo.trial === true;
+    const rows = ([
+      ["title", "text-cursor-input", "runRedoTitle", "runRedoTitleHint"],
+      ["classify", "shapes", "runRedoClassify", "runRedoClassifyHint"],
+      ["summary", "sparkles", "runRedoSummary", "runRedoSummaryHint"],
+    ] as const).map(([key, glyph, words, hint]) => {
+      const blockedByTrial = trialOn && key !== "summary";
+      const forcedByTrial = trialOn && key === "summary";
+      const checked = blockedByTrial ? false : forcedByTrial ? true : run.redo[key];
+      const disabled = blockedByTrial || forcedByTrial || run.fixed?.[key] !== undefined;
       const input = h("input", { type: "checkbox", "data-models-focus": `redo:${key}` });
-      input.checked = run.redo[key];
-      input.disabled = run.fixed?.[key] !== undefined;
+      input.checked = checked;
+      input.disabled = disabled;
       input.addEventListener("change", () => {
         run.redo[key] = input.checked;
         // The title is proposed by the summary and by the classification: with neither there is none to propose.
@@ -936,8 +983,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
         if (key === "title" && input.checked && !run.redo.summary && !run.redo.classify) run.redo.summary = true;
         if (current === models) redraw(`redo:${key}`);
       });
-      return h("label", { class: "meetings-run-option", "data-checked": String(input.checked) }, input, icon(glyph), h("span", { class: "meetings-run-option-words" }, h("span", { class: "meetings-run-option-name" }, t(words)), h("span", { class: "meetings-run-option-hint" }, t(hint))));
-    }).filter((_, index) => run.redo.trial !== true || index === 0);
+      return h("label", { class: "meetings-run-option", "data-checked": String(checked), "data-disabled": blockedByTrial ? "true" : undefined }, input, icon(glyph), h("span", { class: "meetings-run-option-words" }, h("span", { class: "meetings-run-option-name" }, t(words)), h("span", { class: "meetings-run-option-hint" }, t(hint))));
+    });
     // "Guardarlo como prueba": the summary is written beside the one the meeting keeps, which stays until the person chooses.
     if (run.redo.trial !== undefined) {
       const input = h("input", { type: "checkbox", "data-models-focus": "redo:trial" });
@@ -961,15 +1008,16 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function runFoot(run: NonNullable<Models["run"]>, current: Models, model: MeetingModel | undefined): HTMLElement[] {
     const engine = current.chosen.summary.engine;
     const language = host.language();
-    const spend = runSpend(engine.kind, model, run.chars, run.redo);
+    const effective = run.redo.trial ? { summary: true, title: false, classify: false, trial: true } : run.redo;
+    const spend = runSpend(engine.kind, model, run.chars, effective);
     const count = (n: number) => n.toLocaleString(language, { maximumFractionDigits: 1 });
     const words = spendWords(spend);
-    const { input, output } = runTokens(run.chars, run.redo);
+    const { input, output } = runTokens(run.chars, effective);
     const detail = fill(t("runTokensTip"), { input: count(input), output: count(output) });
     const estimate = tip({ text: detail, class: "setting-note meetings-run-estimate", attributes: { tabindex: "0", "aria-label": `${words}. ${detail}` } }, h("span", {}, words));
     const cancel = iconButton({ icon: "x", label: t("cancel"), class: "meetings-run-cancel", onClick: () => dialog.close() });
     const go = actionButton({ tone: "primary", icon: run.redo.trial ? "flask-conical" : "refresh-cw", label: h("span", {}, run.redo.trial ? t("runTrialAction") : run.action), onClick: saveModels });
-    go.disabled = !ready(current, current.chosen.summary) || (!run.redo.summary && !run.redo.classify);
+    go.disabled = !ready(current, current.chosen.summary, "summary") || (!effective.summary && !effective.classify);
     return [h("div", { class: "meetings-run-foot" }, estimate, cancel.root, go)];
   }
 

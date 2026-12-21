@@ -217,7 +217,7 @@ p, h1, h2 { margin: 0; }
 .sidebar-section, .nav-count { transition: opacity var(--motion-fast) ease; }
 .nav-count { margin-left: auto; color: var(--secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nav-shortcut { font-family: inherit; }
-.sidebar-favorites { min-height: 0; overflow: auto; padding-block: 2px; transition: opacity var(--motion-fast) ease, visibility 0s; }
+.sidebar-favorites { display: grid; gap: 5px; min-height: 0; overflow: auto; padding-block: 2px; transition: opacity var(--motion-fast) ease, visibility 0s; }
 .sidebar-favorites:empty { display: none; }
 .sidebar-favorites .nav-button { font-size: var(--text-s); min-height: 33px; }
 .sidebar-favorites .nav-button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -254,7 +254,7 @@ p, h1, h2 { margin: 0; }
 .nav-indicator[data-still] { transition: opacity var(--motion-fast) ease; }
 .sidebar .nav-button { z-index: 1; }
 .sidebar .nav-button > .lucide:first-child { transition: transform .14s var(--selection-easing); transform-origin: center; }
-.sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .sidebar .nav-button > .lucide { width: 17px; height: 17px; color: var(--secondary); }
 .sidebar .nav-button[aria-current="page"] > .lucide { color: var(--accent); }
 .sidebar { overflow-x: clip; }
@@ -275,7 +275,7 @@ p, h1, h2 { margin: 0; }
   transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--sidebar-motion);
 }
 .nav-button:hover { background: var(--track); }
-.devices-button { padding-inline-end: 32px; }
+.devices-button { margin-top: 5px; padding-inline-end: 32px; }
 /* Anchored by `left` in both widths, so it glides into the rail. There it takes the place of every dot of the rail: its
    center is the dot's, across and down, so a count and a dot read as one column whatever the count's width. */
 .devices-online {
@@ -307,19 +307,24 @@ p, h1, h2 { margin: 0; }
 .sidebar-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
   position: relative;
   margin-top: auto;
 }
 @media (min-width: 581px) {
   .sidebar-footer { padding-right: 34px; transition: padding var(--sidebar-motion); }
+  .sidebar-footer #help-nav-button {
+    transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--sidebar-motion), margin-bottom var(--sidebar-motion);
+  }
   .sidebar-footer #appearance-button {
     position: absolute;
     bottom: 3px;
     right: 0;
-    transition: right var(--sidebar-motion), background-color var(--motion-fast) ease;
+    transition: right var(--sidebar-motion), bottom var(--sidebar-motion), background-color var(--motion-fast) ease;
   }
-  .workspace[data-sidebar="collapsed"] .sidebar-footer { padding: 0 0 34px; }
-  .workspace[data-sidebar="collapsed"] #appearance-button { right: calc((var(--rail-entry) - 30px) / 2); }
+  .workspace[data-sidebar="collapsed"] .sidebar-footer { padding: 0; }
+  .workspace[data-sidebar="collapsed"] .sidebar-footer #help-nav-button { margin-bottom: 35px; }
+  .workspace[data-sidebar="collapsed"] #appearance-button { bottom: 41px; right: calc((var(--rail-entry) - 30px) / 2); }
 }
 #appearance-button .lucide { width: 16px; height: 16px; }
 :root[data-theme="light"] #appearance-button .lucide-sun,

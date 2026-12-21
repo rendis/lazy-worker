@@ -250,6 +250,28 @@ fn banner(entry: &Entry, spanish: bool) -> Option<(String, String)> {
         } else {
             (format!("{} sent you a file", param("device")), param("item").to_owned())
         }),
+        "proxyAppReopened" => Some(if spanish {
+            (
+                format!("{} se reabrió desde Lazy Worker", param("name")),
+                format!("Se abrió por fuera y se reconectó por {}. Haz clic para ajustar.", param("device")),
+            )
+        } else {
+            (
+                format!("{} reopened via Lazy Worker", param("name")),
+                format!("Opened outside Lazy Worker and reconnected via {}. Click to adjust.", param("device")),
+            )
+        }),
+        "proxyAppReopenFailed" => Some(if spanish {
+            (
+                format!("No se pudo reabrir {}", param("name")),
+                "Se cerró al detectarla por fuera, pero falló al reabrir con esta conexión.".into(),
+            )
+        } else {
+            (
+                format!("Could not reopen {}", param("name")),
+                "Closed after launching outside, but reopening with this connection failed.".into(),
+            )
+        }),
         _ => None,
     }
 }

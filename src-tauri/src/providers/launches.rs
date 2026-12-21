@@ -21,6 +21,8 @@ use std::{
 };
 
 pub const FILE: &str = "proxy-launches.json";
+/// Direct desktop app launches (Plan route) opened by Lazy Worker, kept apart so `proxy-launches.json` never changes shape.
+pub const DIRECT_FILE: &str = "proxy-direct.json";
 /// Launches the file keeps at most, and the bytes it may have, so a broken file costs nothing.
 const MAX_ENTRIES: usize = 64;
 const MAX_BYTES: u64 = 64 * 1024;
@@ -63,23 +65,48 @@ impl Remembered {
     }
 }
 
+/// One direct desktop launch opened by Lazy Worker on this device (`Route::Plan`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Direct {
+    pub client: String,
+    pub pid: i32,
+    pub started: (u64, u64),
+}
+
+impl Direct {
+    fn valid(&self) -> bool {
+        !self.client.is_empty()
+            && self.client.len() <= 64
+            && self.client.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            && self.pid > 1
+    }
+}
+
 /// The launches of this process, mirrored in the file.
 pub struct Store {
     path: Option<PathBuf>,
+    direct_path: Option<PathBuf>,
     entries: Mutex<Vec<Remembered>>,
+    direct: Mutex<Vec<Direct>>,
 }
 
 impl Store {
     /// A store that writes nothing, for tests.
     #[cfg(test)]
     pub fn memory() -> Self {
-        Self { path: None, entries: Mutex::default() }
+        Self { path: None, direct_path: None, entries: Mutex::default(), direct: Mutex::default() }
     }
 
     /// A store that writes `FILE` in `directory`, which `preferences::prepare` made. It starts with the
     /// launches that `load` read, since those that come back stay listed.
     pub fn at(directory: &Path, kept: Vec<Remembered>) -> Self {
-        Self { path: Some(directory.join(FILE)), entries: Mutex::new(kept) }
+        Self {
+            path: Some(directory.join(FILE)),
+            direct_path: Some(directory.join(DIRECT_FILE)),
+            entries: Mutex::new(kept),
+            direct: Mutex::new(load_direct(directory)),
+        }
     }
 
     pub fn add(&self, entry: Remembered) {
@@ -111,10 +138,39 @@ impl Store {
         self.entries.lock().is_ok_and(|entries| entries.iter().any(|entry| entry.client == client && entry.route == *route && alive(processes, entry)))
     }
 
+    /// Remembers a direct desktop launch of `client` with `(pid, started)`, replacing any earlier one for `client`.
+    pub fn set_direct(&self, client: &str, pid: i32, started: (u64, u64)) {
+        let entry = Direct { client: client.to_owned(), pid, started };
+        if !entry.valid() {
+            return;
+        }
+        let Ok(mut entries) = self.direct.lock() else { return };
+        entries.retain(|kept| kept.client != client);
+        if entries.len() < MAX_ENTRIES {
+            entries.push(entry);
+        }
+        Self::write_file(self.direct_path.as_deref(), &entries);
+    }
+
+    /// Whether a direct launch of `client` is written down and its exact process still runs.
+    pub fn runs_direct(&self, client: &str, processes: &dyn Processes) -> bool {
+        self.direct.lock().is_ok_and(|entries| {
+            entries.iter().any(|entry| {
+                entry.client == client
+                    && u32::try_from(entry.pid)
+                        .is_ok_and(|pid| processes.alive(&ProcessIdentity { pid: ProcessId(pid), started: entry.started }))
+            })
+        })
+    }
+
     /// Writes the list through a new file of mode 0600, then renames it over the old one.
     fn write(&self, entries: &[Remembered]) {
+        Self::write_file(self.path.as_deref(), entries);
+    }
+
+    fn write_file<T: Serialize>(path: Option<&Path>, entries: &[T]) {
         use std::os::unix::fs::OpenOptionsExt;
-        let Some(path) = &self.path else { return };
+        let Some(path) = path else { return };
         let Ok(data) = serde_json::to_vec(entries) else { return };
         let temporary = path.with_extension("tmp");
         let _ = std::fs::remove_file(&temporary);
@@ -130,6 +186,18 @@ impl Store {
             let _ = std::fs::remove_file(&temporary);
         }
     }
+}
+
+/// The direct desktop launches in `DIRECT_FILE`. Missing, oversized, or broken files read as empty.
+pub fn load_direct(directory: &Path) -> Vec<Direct> {
+    let path = directory.join(DIRECT_FILE);
+    let too_big = std::fs::metadata(&path).map_or(true, |meta| meta.len() > MAX_BYTES);
+    if too_big {
+        return Vec::new();
+    }
+    let Ok(data) = std::fs::read(&path) else { return Vec::new() };
+    let entries: Vec<Direct> = serde_json::from_slice(&data).unwrap_or_default();
+    entries.into_iter().filter(Direct::valid).take(MAX_ENTRIES).collect()
 }
 
 /// The launches in the file of `directory`. A file that is missing, too big, or broken reads as none,
@@ -217,5 +285,25 @@ mod tests {
         processes.end(process.pid);
         assert!(!alive(&processes, &Remembered { pid, started: start, ..entry("f1") }));
         assert_eq!(started(&processes, pid), None);
+    }
+
+    #[test]
+    fn direct_launch_persists_privately_and_matches_exact_process_identity() {
+        let dir = directory("direct");
+        let processes = crate::platform::fake::Processes::default();
+        let proc1 = processes.start(5101);
+        let store = Store::at(&dir, Vec::new());
+        store.set_direct("claude-app", 5101, proc1.started);
+        assert_eq!(crate::platform::file_mode(&dir.join(DIRECT_FILE)).unwrap(), 0o600);
+        assert!(store.runs_direct("claude-app", &processes));
+
+        // Reloading from disk keeps the identity.
+        let reloaded = Store::at(&dir, Vec::new());
+        assert!(reloaded.runs_direct("claude-app", &processes));
+
+        // A different process or dead process is not considered managed.
+        processes.end(proc1.pid);
+        assert!(!reloaded.runs_direct("claude-app", &processes));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

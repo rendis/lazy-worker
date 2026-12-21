@@ -3,8 +3,10 @@ use crate::platform::{self, AppId, AppLaunch, Code, InstalledApp, KnownApp, Proc
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
+
+type LaunchWatchCallback = (HashSet<AppId>, Arc<dyn Fn(AppId, ProcessId) + Send + Sync>);
 
 /// Installed and running apps that the test sets. Records each open, launch, and quit.
 #[derive(Default)]
@@ -16,6 +18,25 @@ pub struct Applications {
     pub opened: Calls<PathBuf>,
     pub launched: Calls<AppLaunch>,
     pub quit: Calls<(AppId, ProcessId)>,
+    watchers: Mutex<Vec<LaunchWatchCallback>>,
+}
+
+impl Applications {
+    /// Simulates an external launch of `app` with `pid`, notifying every registered watcher.
+    pub fn simulate_launch(&self, app: &AppId, pid: ProcessId) {
+        self.running.lock().unwrap().insert(app.clone(), pid);
+        let callbacks: Vec<Arc<dyn Fn(AppId, ProcessId) + Send + Sync>> = self
+            .watchers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(bundles, _)| bundles.contains(app))
+            .map(|(_, cb)| cb.clone())
+            .collect();
+        for cb in callbacks {
+            cb(app.clone(), pid);
+        }
+    }
 }
 
 fn known_key(app: KnownApp) -> &'static str {
@@ -75,6 +96,15 @@ impl platform::Applications for Applications {
 
     fn icon_png(&self, _: &Path, _: u32) -> Result<Vec<u8>, Code> {
         Err(platform::UNSUPPORTED)
+    }
+
+    fn watch_launches(
+        &self,
+        bundles: Vec<AppId>,
+        on_launch: Arc<dyn Fn(AppId, ProcessId) + Send + Sync>,
+    ) -> Result<Box<dyn Send + Sync>, Code> {
+        self.watchers.lock().unwrap().push((bundles.into_iter().collect(), on_launch));
+        Ok(Box::new(()))
     }
 }
 

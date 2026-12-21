@@ -507,7 +507,6 @@ export function mountMeetingDocument(host: Host) {
   // again, the warning of an edited summary, and what it sends. Nothing of the settings changes.
   const regenButton = iconButton({ icon: "refresh-cw", label: t("docRegenerate"), class: "doc-regenerate", onClick: () => askRun(regenButton.button, false) });
   const regenSplit = regenButton.root;
-  hideNow(regenSplit, true);
   // Its tip says what it redoes and what it keeps, so nobody has to guess the difference with "Process again".
   track(() => {
     regenButton.setLabel(t("docRegenerate"));
@@ -629,6 +628,19 @@ export function mountMeetingDocument(host: Host) {
   const notesPanel = h("div", { class: "doc-tab-notes" }, notesSection);
   const transcriptPanel = h("div", { class: "doc-tab-transcript" });
   const lossPanel = h("div", { class: "doc-loss", hidden: true });
+  /** Animated inline slot for tab-bar tools so showing/hiding glides smoothly and never clips open tips. */
+  function tabSlot(child: HTMLElement): { root: HTMLElement; set(open: boolean): void } {
+    const root = h("span", { class: "doc-tab-slot", inert: true }, h("span", {}, child));
+    return {
+      root,
+      set(open: boolean) {
+        root.toggleAttribute("data-open", open);
+        root.inert = !open;
+      },
+    };
+  }
+  const regenSlot = tabSlot(regenSplit);
+  const splitSlot = tabSlot(splitTip);
   const tabs = tabset({
     id: host.remote ? "remote-acta" : "acta", className: "doc-tabs", label: t("docSections"), labelKey: "docSections", translate: t,
     natural: true,
@@ -641,14 +653,14 @@ export function mountMeetingDocument(host: Host) {
       summaryPanel.inert = id !== "summary";
       notesPanel.inert = id !== "notes";
       transcriptPanel.inert = id !== "transcript";
-      setHidden(splitTip, id === "transcript");
+      splitSlot.set(id !== "transcript");
       showRegenerate();
       if (id === "transcript") dockTranscript();
       else if (!layout.hasAttribute("data-panel")) panel.inert = true;
     },
   });
   // Regenerate sits beside the tabs of the summary: a button of the page, and not a choice of the menu.
-  const tabEnd = h("div", { class: "doc-tab-end" }, regenSplit, splitTip);
+  const tabEnd = h("div", { class: "doc-tab-end" }, regenSlot.root, splitSlot.root);
   const tabBar = h("div", { class: "doc-tab-bar" }, tabs.bar, tabEnd);
   const titleLine = h("div", { class: "doc-title-line" }, title,
     editable && h("div", { class: "doc-title-tools" }, favoriteControl.root, menuBox, copyStatus));
@@ -1310,7 +1322,7 @@ export function mountMeetingDocument(host: Host) {
   /** Regenerate writes the summary again: it shows only on the tab of the summary, where it does something. */
   let hiddenRegen = true;
   function showRegenerate(): void {
-    setHidden(regenSplit, hiddenRegen || tabs.selected() !== "summary");
+    regenSlot.set(!hiddenRegen && tabs.selected() === "summary");
   }
 
   /**
@@ -1446,7 +1458,7 @@ export function mountMeetingDocument(host: Host) {
     showTasksSection();
     drawSegments();
     showStatus();
-    setHidden(splitTip, tabs.selected() === "transcript");
+    splitSlot.set(tabs.selected() !== "transcript");
     host.refreshIcons();
   }
 
