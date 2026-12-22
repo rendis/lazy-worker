@@ -833,6 +833,25 @@ mod tests {
     }
 
     #[test]
+    fn format_and_summaries_toggles_are_on_by_default_and_kept_at_the_root() {
+        let directory = crate::remote::testing::scratch("preferences-task-toggles");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        assert!(chosen.meetings.format_enabled && chosen.meetings.summaries_enabled);
+        chosen.meetings.format_enabled = false;
+        chosen.meetings.summaries_enabled = false;
+        save(&path, &chosen).unwrap();
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(disk["meetings"].get("formatEnabled").is_none());
+        assert!(disk["meetings"].get("summariesEnabled").is_none());
+        assert_eq!(disk["meetingFormatEnabled"], false);
+        assert_eq!(disk["meetingSummariesEnabled"], false);
+        let loaded = load(&path).unwrap();
+        assert!(!loaded.meetings.format_enabled && !loaded.meetings.summaries_enabled);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn starting_the_own_server_is_on_by_default_and_kept_at_the_root() {
         let directory = crate::remote::testing::scratch("preferences-own-start");
         let path = directory.join("preferences.json");
@@ -995,25 +1014,6 @@ mod tests {
         assert_eq!(read.update_channel, UpdateChannel::Beta);
         assert!(read_tolerant(b"not json").is_err());
         assert!(read_tolerant(b"[1]").is_ok());
-    }
-
-    #[test]
-    fn format_and_summaries_enabled_default_on_and_live_at_root() {
-        let directory = crate::remote::testing::scratch("preferences-meeting-ai-toggles");
-        let path = directory.join("preferences.json");
-        let mut prefs = load(&path).unwrap();
-        assert!(prefs.meetings.format_enabled && prefs.meetings.summaries_enabled);
-        prefs.meetings.format_enabled = false;
-        prefs.meetings.summaries_enabled = false;
-        save(&path, &prefs).unwrap();
-        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert!(disk["meetings"].get("formatEnabled").is_none());
-        assert!(disk["meetings"].get("summariesEnabled").is_none());
-        assert_eq!(disk["meetingFormatEnabled"], false);
-        assert_eq!(disk["meetingSummariesEnabled"], false);
-        let loaded = load(&path).unwrap();
-        assert!(!loaded.meetings.format_enabled && !loaded.meetings.summaries_enabled);
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

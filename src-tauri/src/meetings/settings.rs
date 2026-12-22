@@ -462,6 +462,7 @@ impl Settings {
     pub fn validate(&self) -> Result<(), &'static str> {
         self.format.engine.validate()?;
         self.summary.engine.validate()?;
+        self.slides.engine.validate()?;
         if self.spoken_pair.iter().any(|code| !PAIRABLE.contains(&code.as_str())) {
             return Err("saveFailed");
         }
@@ -551,6 +552,7 @@ mod tests {
         assert_eq!(settings.summary_language, SummaryLanguage::AsSpoken);
         assert_eq!(settings.spoken_language, SpokenLanguage::Auto);
         assert_eq!((settings.format.clone(), settings.summary.clone()), (Profile::default(), Profile::default()));
+        assert!(settings.format_enabled && settings.summaries_enabled);
         assert_eq!(settings.summary.engine, Engine::Unset, "nothing leaves the device until the person chooses");
         assert_eq!(settings.output, Output::Direct);
         assert!(settings.hide_on_capture && settings.require_touch_id);
@@ -642,25 +644,41 @@ mod tests {
             output: Output::Hub { hub: id.into(), via: via.map(str::to_owned) },
             ..Settings::default()
         };
-        assert_eq!(hub("hub-1", None).validate(), Ok(()));
-        assert_eq!(hub("hub-1", Some("dev-2")).validate(), Ok(()));
+        assert_eq!(hub("0123456789abcdef0123456789abcdef", None).validate(), Ok(()));
+        assert_eq!(
+            hub("0123456789abcdef0123456789abcdef", Some("fedcba9876543210fedcba9876543210")).validate(),
+            Ok(())
+        );
         assert!(hub("", None).validate().is_err());
         assert!(hub("../x", None).validate().is_err());
         assert!(hub("hub-1", Some("")).validate().is_err());
         assert!(hub("hub-1", Some("../x")).validate().is_err());
-        assert!(hub("hub-1", Some("hub-1")).validate().is_err());
+        assert!(hub("hub-1", Some("hub-1")).validate().is_err(), "a hub never bridges itself");
     }
 
     #[test]
     fn hub_output_round_trips_direct_and_bridged_and_omits_absent_via() {
-        let direct = Output::Hub { hub: "hub-1".into(), via: None };
-        let direct_json = serde_json::to_value(&direct).unwrap();
-        assert_eq!(direct_json, json!({"kind": "hub", "hub": "hub-1"}));
-        assert_eq!(serde_json::from_value::<Output>(direct_json).unwrap(), direct);
+        let direct = Settings {
+            output: Output::Hub { hub: "0123456789abcdef0123456789abcdef".into(), via: None },
+            ..Settings::default()
+        };
+        let value = serde_json::to_value(&direct).unwrap();
+        assert_eq!(value["output"], json!({"kind": "hub", "hub": "0123456789abcdef0123456789abcdef"}));
+        assert!(value["output"].get("via").is_none());
+        assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), direct);
 
-        let bridged = Output::Hub { hub: "hub-1".into(), via: Some("dev-2".into()) };
-        let bridged_json = serde_json::to_value(&bridged).unwrap();
-        assert_eq!(bridged_json, json!({"kind": "hub", "hub": "hub-1", "via": "dev-2"}));
-        assert_eq!(serde_json::from_value::<Output>(bridged_json).unwrap(), bridged);
+        let bridged = Settings {
+            output: Output::Hub {
+                hub: "0123456789abcdef0123456789abcdef".into(),
+                via: Some("fedcba9876543210fedcba9876543210".into()),
+            },
+            ..Settings::default()
+        };
+        let value = serde_json::to_value(&bridged).unwrap();
+        assert_eq!(
+            value["output"],
+            json!({"kind": "hub", "hub": "0123456789abcdef0123456789abcdef", "via": "fedcba9876543210fedcba9876543210"})
+        );
+        assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), bridged);
     }
 }

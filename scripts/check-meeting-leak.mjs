@@ -44,6 +44,7 @@ async function playwright() {
 
 /** Web storage in the sources of the meeting views: file, number of calls, and what they keep (never meeting content). */
 const STORAGE_USES = {
+  "meetings/meeting-banner.ts": 2, // the dismissed engine notice (read and write of the flag "closed")
   "meetings/library-store.ts": 2, // folder ids, fold state, sort key, side column open and its width (a number), Tasks filter
   "meetings/meeting-document.ts": 2, // the width of the transcript panel, a number (read and write)
   "meetings/meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
