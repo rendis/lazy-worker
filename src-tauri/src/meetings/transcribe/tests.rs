@@ -916,14 +916,18 @@ fn with_audio(f: &Fixture) -> Arc<audio::AudioStore> {
     store
 }
 
-/// Live, a chunk of up to 4 s is one phrase "en vivo"; the end pass hears windows of many seconds and answers one phrase
+// The fake also answers previews. A delayed preview can include the pre-roll, 3 s of speech and nearly
+// 2 s of silence. Only a window longer than a whole turn is unambiguously part of the end pass.
+const LIVE_TURN_MS: u64 = 5500;
+
+/// Live, a chunk is one phrase "en vivo"; the end pass hears windows of many seconds and answers one phrase
 /// for each 5.5 s turn in them ("final").
 fn live_and_pass(samples: &[f32], _: Language, _: bool) -> Heard {
-    let ms = samples.len() as u64 * 1000 / SAMPLE_RATE as u64;
-    if ms <= 4500 {
+    let ms = audio_ms(samples);
+    if ms <= LIVE_TURN_MS {
         return Heard { phrases: vec![phrase(0, ms.min(3000), "una frase dicha en vivo por la persona", None)], voices: vec![] };
     }
-    let phrases = (0..ms.div_ceil(5500)).map(|k| phrase(k * 5500, (k * 5500 + 3000).min(ms), &format!("la frase final número {k} de esta ventana"), None)).collect();
+    let phrases = (0..ms.div_ceil(LIVE_TURN_MS)).map(|k| phrase(k * LIVE_TURN_MS, (k * LIVE_TURN_MS + 3000).min(ms), &format!("la frase final número {k} de esta ventana"), None)).collect();
     Heard { phrases, voices: vec![] }
 }
 
@@ -1048,7 +1052,7 @@ fn the_beam_steps_down_only_on_sustained_slowness_after_a_warm_up_and_never_up_a
 fn holding_pass(hold: &Arc<std::sync::atomic::AtomicBool>, windows: &Arc<AtomicUsize>) -> impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'static {
     let (hold, windows) = (hold.clone(), windows.clone());
     move |samples, language, voices| {
-        if samples.len() > 4500 * SAMPLE_RATE as usize / 1000 {
+        if audio_ms(samples) > LIVE_TURN_MS {
             windows.fetch_add(1, Ordering::SeqCst);
             let started = std::time::Instant::now();
             while hold.load(Ordering::SeqCst) && started.elapsed() < crate::test_support::WAIT_BOUND {
@@ -1105,7 +1109,9 @@ fn an_end_pass_lets_its_helper_go_while_another_recording_runs_and_goes_on_after
     hold.store(false, Ordering::SeqCst);
     talk(&next, Speaker::You, 0, 3.0, 2.5);
     until(|| f.vault.read(&second).unwrap().segments.len() == 1);
-    thread::sleep(Duration::from_millis(100));
+    // The fake and each open session hold one reference. Wait for the first session to drop
+    // while the second is still live, even if its writer ran ahead of the end pass.
+    until(|| Arc::strong_count(&f.transcriber.tuned) == 2);
     assert_eq!(windows.load(Ordering::SeqCst), 1, "the pass waits for the recording before its next window");
     assert_eq!(f.transcriber.opened.lock().unwrap().len(), 2, "one helper per recording, none for the waiting pass");
     next.send(Signal::Ended { at_ms: 5500 }).unwrap();

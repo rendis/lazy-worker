@@ -271,7 +271,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A device that answers each stream with `answer`, after it read the request head. It keeps
+    /// A device that answers each stream with `answer`, after reading the full request. It keeps
     /// what each stream received.
     pub struct Fake {
         pub answer: Vec<u8>,
@@ -286,14 +286,17 @@ pub(crate) mod tests {
             let (ours, mut theirs) = UnixStream::pair().map_err(|_| "sshFailed")?;
             let (answer, received) = (self.answer.clone(), self.received.clone());
             thread::spawn(move || {
-                let mut data = Vec::new();
-                let mut chunk = [0; 4096];
-                while !data.windows(4).any(|window| window == b"\r\n\r\n") {
-                    match theirs.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => data.extend_from_slice(&chunk[..read]),
-                    }
-                }
+                // The relay writes the head and body separately. Closing after the head can
+                // break the second write before the relay gets to read the answer.
+                let (text, body) = read_head(&mut theirs).unwrap().unwrap();
+                let head = Head::parse(&text).unwrap();
+                let length = head.header("content-length").unwrap_or("0").parse::<usize>().unwrap();
+                let mut data = format!("{text}\r\n").into_bytes();
+                let total = data.len() + length;
+                data.extend_from_slice(&body);
+                let received_bytes = data.len();
+                data.resize(total, 0);
+                theirs.read_exact(&mut data[received_bytes..]).unwrap();
                 received.lock().unwrap().push(data);
                 let _ = theirs.write_all(&answer);
             });
@@ -354,6 +357,7 @@ pub(crate) mod tests {
         let sent = String::from_utf8(received.lock().unwrap()[0].clone()).unwrap();
         assert!(sent.starts_with("POST /anthropic/v1/messages?beta=true HTTP/1.1\r\n"), "{sent}");
         assert!(sent.contains("anthropic-version: 2023-06-01") && sent.contains("content-length: 13"), "{sent}");
+        assert_eq!(sent.split_once("\r\n\r\n").unwrap().1, body);
         for kept_here in [token.as_str(), "authorization", "x-api-key", "cookie", "host"] {
             assert!(!sent.to_ascii_lowercase().contains(kept_here), "{kept_here}: {sent}");
         }

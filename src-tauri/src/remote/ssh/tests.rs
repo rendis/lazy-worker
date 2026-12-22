@@ -184,7 +184,8 @@ fn a_host_block_holds_the_destination_and_no_value_can_add_a_line() {
 /// any call: only the alias and the one word.
 #[test]
 fn no_argument_names_the_device_the_account_or_the_service() {
-    let base = scratch("argv");
+    // Include the port digits in the fixture root, as can happen with a numeric process id.
+    let base = scratch("argv2222");
     let remote = base.join("remote");
     ensure_private_dir(&remote).unwrap();
     let layout = Layout::for_paths(remote.clone(), Some(base.join("c")));
@@ -195,6 +196,8 @@ fn no_argument_names_the_device_the_account_or_the_service() {
     let secret = ["cristobal", "macbook", "nakama", "2222", "dispatch", "pair", "stream", "mux", "screen", "passthrough", "provider", "hub", "shell", "-l", "-p"];
     let check = |args: Vec<String>, what: &str| {
         for arg in &args {
+            // Only the test root is supplied by the harness. Check every generated component.
+            let arg = arg.replace(base.to_str().unwrap(), "<root>");
             for word in secret {
                 assert!(!arg.contains(word), "{what}: {word} in {arg:?} of {args:?}");
             }

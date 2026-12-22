@@ -715,8 +715,13 @@ mod tests {
         Own::new(Kind::Ollama, &server, model, None, Role::Summary, None).unwrap()
     }
 
+    // sweep(true) drains the process-wide registry, including another test's servers.
+    // Keep each fake server alive through its own cleanup and assertions.
+    static MODEL_SWEEP: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_model_that_was_loaded_before_keeps_its_own_setting_and_is_never_unloaded_but_one_the_app_loaded_is() {
+        let _guard = MODEL_SWEEP.lock().unwrap();
         let prompt = Prompt::new("Answer ok", 8000).trusted("hello");
         let (theirs, seen) = fake_ollama(&["qwen3.5:9b"], 6000);
         own_on(&theirs, "qwen3.5:9b").counted(&prompt).unwrap();
@@ -736,6 +741,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_fit_the_context_is_kept_however_large_its_bound_and_one_that_filled_it_is_too_long() {
+        let _guard = MODEL_SWEEP.lock().unwrap();
         // 24,000 tokens in and a bound of 8,000 pass the context of 32,768 only on paper: 2,000 were written, nothing was cut.
         let prompt = Prompt::new("Answer ok", 8000).trusted("hello");
         let (fit, _) = fake_ollama(&[], 24_000);
