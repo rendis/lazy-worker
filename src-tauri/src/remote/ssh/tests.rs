@@ -858,6 +858,9 @@ fn a_pairing_sends_lw_and_its_first_line_and_its_host_file_goes_after() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "lw|{\"op\":\"pair\"}\n", "{}", String::from_utf8_lossy(&output.stderr));
     drop(call);
     assert!(!path.exists());
+    // What this side hears of the key of the host is the key of that sshd, whoever asks.
+    let heard = crate::remote::known_hosts::host_key(&layout, &destination).unwrap();
+    assert!(fs::read_to_string(base.join("host_key.pub")).unwrap().contains(&heard.key));
     drop(sshd);
     fs::remove_dir_all(base).unwrap();
 }

@@ -152,8 +152,8 @@ pub fn pair(
         return Err("pairingCodeInvalid");
     }
     let me = own()?;
-    let key = known_hosts::host_key(destination)?;
-    // The scanned key is pinned under a name that lasts only for this call.
+    let key = known_hosts::host_key(layout, destination)?;
+    // The key that the host gave is pinned under a name that lasts only for this call.
     let temporary = identity::random_id()?;
     known_hosts::pin(layout, &temporary, &key)?;
     let result = over_ssh(layout, destination, &temporary, code, &me, &key)

@@ -25,10 +25,6 @@ pub fn keygen() -> &'static str {
     "/usr/bin/ssh-keygen"
 }
 
-pub fn keyscan() -> &'static str {
-    "/usr/bin/ssh-keyscan"
-}
-
 /// The whole environment of these programs.
 pub fn environment() -> Vec<(&'static str, OsString)> {
     let mut list = vec![("PATH", OsString::from("/usr/bin:/bin:/usr/sbin:/sbin"))];

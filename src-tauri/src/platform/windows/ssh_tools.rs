@@ -52,11 +52,6 @@ pub fn keygen() -> &'static str {
     PATH.get_or_init(|| program("ssh-keygen.exe"))
 }
 
-pub fn keyscan() -> &'static str {
-    static PATH: OnceLock<String> = OnceLock::new();
-    PATH.get_or_init(|| program("ssh-keyscan.exe"))
-}
-
 /// The whole environment of these programs. Without `SystemRoot` no program of Windows opens a socket.
 pub fn environment() -> Vec<(&'static str, OsString)> {
     let mut list = vec![("SystemRoot", folder(GetSystemWindowsDirectoryW).into_os_string()), ("PATH", system_folder().into_os_string())];

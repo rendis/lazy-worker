@@ -4,7 +4,7 @@
 //! pairing binds it to the peer. Any other line makes `pin` refuse, because OpenSSH reads
 //! patterns, hashes, and markers that could widen which key it accepts for a peer.
 
-use super::{destination::Destination, identity::DeviceId, ssh, write_atomic, Layout};
+use super::{destination::Destination, identity::{self, DeviceId}, ssh, write_atomic, Layout};
 use std::{fs, sync::Mutex, time::Duration};
 
 const KEY_TYPES: [&str; 2] = ["ssh-ed25519", "ecdsa-sha2-nistp256"];
@@ -197,36 +197,58 @@ pub fn unpin(layout: &Layout, peer: &DeviceId) -> Result<(), &'static str> {
     write_atomic(&layout.known_hosts_file(), render(&kept).as_bytes())
 }
 
-/// Asks the host for its ed25519 key with `ssh-keyscan`. The answer is untrusted: anyone on the
-/// path can give it. It counts only after pairing binds it to the device that holds the key.
-pub fn host_key(destination: &Destination) -> Result<HostKey, &'static str> {
-    let mut command = ssh::tool(crate::platform::ssh_tools::keyscan());
-    let port = destination.port().to_string();
-    // The destination cannot start with a dash, and `--` ends the options before the host.
-    command.args([
-        "-T",
-        "5",
-        "-t",
-        "ed25519",
-        "-p",
-        &port,
-        "--",
-        destination.host(),
-    ]);
-    let done = ssh::execute(command, &[], Duration::from_secs(10))?;
-    if done.timed_out {
-        return Err("sshTimeout");
+/// The file where `host_key` hears the key. It goes when the call ends.
+struct Heard(std::path::PathBuf);
+
+impl Drop for Heard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
     }
-    parse_keyscan(&String::from_utf8_lossy(&done.stdout)).ok_or(if done.success {
-        "sshFailed"
-    } else {
-        "sshUnreachable"
+}
+
+/// Asks the host for its ed25519 key. The answer is untrusted: anyone on the path can give it. It counts only after
+/// pairing binds it to the device that holds the key.
+///
+/// `ssh` itself writes it to a file of this call, and offers no key of ours: the host refuses that login. The
+/// `ssh-keyscan` of Windows fails with a recent OpenSSH, because it proposes a key exchange that it was built without.
+pub fn host_key(layout: &Layout, destination: &Destination) -> Result<HostKey, &'static str> {
+    let file = layout.known_hosts_file().with_file_name(format!("host-key-{}", identity::random_id()?.as_str()));
+    super::ensure_private_dir(file.parent().ok_or("configPathInvalid")?)?;
+    let heard = Heard(file);
+    let mut command = ssh::tool(crate::platform::ssh_tools::client());
+    command.args(["-F", "none"]);
+    let known_hosts = format!("UserKnownHostsFile={}", ssh::quote(&heard.0, "")?);
+    let global = format!("GlobalKnownHostsFile={}", crate::platform::ssh_tools::NO_FILE);
+    for option in [
+        known_hosts.as_str(),
+        &global,
+        "StrictHostKeyChecking=accept-new",
+        "HashKnownHosts=no",
+        "CheckHostIP=no",
+        "HostKeyAlgorithms=ssh-ed25519",
+        "PreferredAuthentications=none",
+        "PubkeyAuthentication=no",
+        "IdentityAgent=none",
+        "BatchMode=yes",
+        "ClearAllForwardings=yes",
+        "AddressFamily=inet",
+        "ConnectTimeout=5",
+        "LogLevel=ERROR",
+    ] {
+        command.args(["-o", option]);
+    }
+    // The destination cannot start with a dash, and `--` ends the options before the host.
+    command.args(["-T", "-p", &destination.port().to_string(), "-l", destination.user(), "--", destination.host(), "exit"]);
+    let done = ssh::execute(command, &[], Duration::from_secs(10))?;
+    let known = fs::read_to_string(&heard.0).unwrap_or_default();
+    parse_host_key(&known).ok_or_else(|| {
+        if done.timed_out { "sshTimeout" } else { ssh::classify_stderr(&done.stderr) }
     })
 }
 
-/// Takes the first valid ed25519 line of `ssh-keyscan` output and ignores comments.
-fn parse_keyscan(output: &str) -> Option<HostKey> {
-    output
+/// Takes the first valid ed25519 line of a known hosts file and ignores comments.
+fn parse_host_key(known_hosts: &str) -> Option<HostKey> {
+    known_hosts
         .lines()
         .filter(|line| !line.starts_with('#'))
         .find_map(|line| {
@@ -357,17 +379,20 @@ mod tests {
     }
 
     #[test]
-    fn keyscan_refuses_a_closed_port_on_this_machine() {
+    fn a_closed_port_on_this_machine_gives_no_key_and_leaves_no_file() {
         // Nothing listens on port 1, so this stays on the loopback interface.
         let destination = Destination::new("me", "127.0.0.1", Some(1)).unwrap();
-        assert!(host_key(&destination).is_err());
+        let (base, layout) = layout();
+        assert_eq!(host_key(&layout, &destination), Err("sshRefused"));
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
-    fn keyscan_output_is_parsed_and_validated() {
+    fn the_key_of_a_host_is_parsed_and_validated() {
         let good = format!("# 192.168.1.2:22 SSH-2.0-OpenSSH_9.8\n192.168.1.2 ssh-ed25519 {ED}\n");
         assert_eq!(
-            parse_keyscan(&good),
+            parse_host_key(&good),
             Some(HostKey::new("ssh-ed25519", ED).unwrap())
         );
         for bad in [
@@ -377,7 +402,7 @@ mod tests {
             "h ssh-ed25519 AAAA\n",
             &format!("h ssh-ed25519 {ED} extra\n"),
         ] {
-            assert_eq!(parse_keyscan(bad), None, "{bad:?}");
+            assert_eq!(parse_host_key(bad), None, "{bad:?}");
         }
     }
 }

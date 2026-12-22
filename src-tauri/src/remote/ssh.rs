@@ -206,7 +206,7 @@ fn opt(name: &'static str, value: &str, required: bool) -> Opt {
 
 /// Quotes a path for the config file. A literal `%` is doubled because ssh expands `%` tokens.
 /// A path that could end the quote, start an expansion, or break the line is refused.
-fn quote(path: &Path, suffix: &str) -> Result<String, &'static str> {
+pub(super) fn quote(path: &Path, suffix: &str) -> Result<String, &'static str> {
     let text = ssh_tools::path_text(path).ok_or("configPathInvalid")?;
     let bad = |c: char| c.is_control() || matches!(c, '"' | '\\' | '$');
     if !path.is_absolute() || text.chars().any(bad) {
