@@ -17,7 +17,7 @@ export type Release = { version: string; date: string; changes: readonly Change[
 export const releases: readonly Release[] = [
   {
     version: "1.0.0",
-    date: "2026-12-21",
+    date: "2026-12-22",
     changes: [
       { en: "Open Boards from Home to sketch on an infinite canvas, connect notes and shapes, and replay a diagram in drawing order. Boards save automatically in an encrypted library on this device, and you can export and import them as .lwboard files or turn handwriting into text.",
         es: "Abre Pizarras desde Inicio para dibujar en un lienzo infinito, conectar notas y figuras y reproducir un diagrama en el orden en que lo dibujaste. Las pizarras se guardan automáticamente en una biblioteca cifrada en este dispositivo, y puedes exportarlas e importarlas como archivos .lwboard o pasar tu escritura a mano a texto.",
