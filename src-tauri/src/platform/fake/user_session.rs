@@ -40,6 +40,10 @@ impl platform::UserSession for UserSession {
         self.path.clone()
     }
 
+    fn find_command(&self, name: &str) -> Option<PathBuf> {
+        self.path.iter().map(|folder| folder.join(name)).find(|path| path.is_file())
+    }
+
     fn render_line(&self, run: &Run) -> Result<String, Code> {
         let mut words = vec![run.program.to_string_lossy().into_owned()];
         words.extend(run.args.iter().map(|arg| arg.to_string_lossy().into_owned()));

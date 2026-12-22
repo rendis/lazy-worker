@@ -1,6 +1,7 @@
 //! The Windows adapters, one file per intent. An intent that Windows has no adapter for answers `unsupported`, and its
 //! flag in `capabilities` stays off, so the webview says so instead of offering it.
 
+pub mod applications;
 pub mod child;
 mod clipboard;
 pub mod console;
@@ -30,12 +31,13 @@ pub mod user_session;
 mod web_page;
 
 pub use super::unsupported::meeting_window;
+pub use applications::known_app;
 pub use secrets::released;
 
 #[cfg(test)]
 pub use files::symlink;
 
-use super::{unsupported, Capabilities, Clipboard, DeviceInfo, Jobs, SecretStore, System, SystemSettings, Terminal, UserSession};
+use super::{unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Jobs, SecretStore, System, SystemSettings, Terminal, UserSession};
 use std::sync::Arc;
 
 /// The identifier of this build, from the configuration it was built with (`build.rs`). A test build has its own.
@@ -62,6 +64,7 @@ pub fn system() -> System {
         clipboard: clipboard(),
         settings: settings(),
         web_page: web_page::adapter(),
+        applications: applications(),
         capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, secrets: true, clipboard: true, settings: true, ..Capabilities::none() },
         ..unsupported::system()
     }
@@ -73,6 +76,10 @@ pub fn jobs() -> Arc<dyn Jobs> {
 
 pub fn secrets() -> Arc<dyn SecretStore> {
     secrets::adapter()
+}
+
+pub fn applications() -> Arc<dyn Applications> {
+    applications::adapter()
 }
 
 pub fn clipboard() -> Arc<dyn Clipboard> {

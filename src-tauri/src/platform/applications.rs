@@ -20,7 +20,7 @@ impl AppId {
     }
 }
 
-/// A desktop app that a built-in client opens.
+/// A desktop app that a built-in client opens. `platform::known_app` has its id on this system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KnownApp {
     ClaudeDesktop,
@@ -54,7 +54,8 @@ pub struct RunningApp {
 }
 
 pub trait Applications: Send + Sync {
-    fn known(&self, app: KnownApp) -> Option<AppId>;
+    /// Whether this device has the app.
+    fn installed(&self, app: &AppId) -> bool;
     fn scan(&self) -> Vec<InstalledApp>;
     fn running(&self) -> HashSet<AppId>;
     /// The open applications with their names and processes, by name. Empty where the system gives no list.
@@ -64,6 +65,8 @@ pub trait Applications: Send + Sync {
     /// Opens the app at a path that `scan` found.
     fn open(&self, path: &Path) -> Result<(), Code>;
     fn launch(&self, launch: &AppLaunch) -> Result<(), Code>;
+    /// The line that a person would type to start the app the same way.
+    fn line(&self, launch: &AppLaunch) -> Result<String, Code>;
     /// Asks the app to quit, as its own Quit command does.
     fn quit(&self, app: &AppId, pid: ProcessId) -> Result<(), Code>;
     /// The icon of the app at `path` as a PNG of at most `max_px` on a side.

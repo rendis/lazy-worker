@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn only_a_desktop_app_with_a_route_that_leaves_elsewhere_opens_by_it() {
-        let claude = "com.anthropic.claudefordesktop";
+        let claude = proxy::desktop_bundle("claude-app").unwrap();
         let through = Route::HubPassThrough { hub: "a".repeat(32), via: None };
         assert_eq!(client_of(&settings(through.clone()), claude), Some(("claude-app".into(), through)));
         // The plan from here opens as any application does.

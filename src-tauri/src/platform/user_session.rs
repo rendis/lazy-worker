@@ -13,6 +13,8 @@ pub trait UserSession: Send + Sync {
     fn keeps(&self, name: &str) -> bool;
     /// Where the login shell looks for commands.
     fn command_path(&self) -> Vec<PathBuf>;
+    /// The program that a command of this name starts in a terminal of the person.
+    fn find_command(&self, name: &str) -> Option<PathBuf>;
     /// The line a person pastes into a terminal of this system to start `run`.
     fn render_line(&self, run: &Run) -> Result<String, Code>;
 }

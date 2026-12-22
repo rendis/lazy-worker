@@ -15,7 +15,7 @@ import { appIcon, element, routeFromKey, routeKey } from "./proxy-model";
 import { groupApps, providerName, wayOf, type ProviderGroup } from "./proxy-groups";
 import { readCopies, readLine, refreshInstalls, lineSignature } from "./proxy-reads";
 import { sharedOf, tlsView, tlsKeyOf, readRemoteModels, deviceName } from "./proxy-devices";
-import { blocked, cardStatus, command, countText, defaultCommand, enforceEligible, hubStreams, installed, isApp, kind, nearShare, reasonText, reopenable, runningApp, title } from "./proxy-rules";
+import { blocked, cardStatus, command, countText, defaultCommand, enforceEligible, hubStreams, installed, isApp, isBuiltIn, kind, nearShare, reasonText, reopenable, runningApp, title } from "./proxy-rules";
 import { chipLabel, createRouteList } from "./proxy-routes";
 
 // The cards of the client tools in Open my apps and the panel that each one has in the app window.
@@ -170,7 +170,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
   const s = ctx.state;
   const routeBody = element("proxy-route-body");
   const routeTitle = element("proxy-route-title");
-  const custom = defaultCommand(app) === undefined;
+  const custom = !isBuiltIn(app);
   const t = ctx.host.translate;
   const toolKind = kind(app);
   const cardQuick = { input: quickInput(ctx, app) };

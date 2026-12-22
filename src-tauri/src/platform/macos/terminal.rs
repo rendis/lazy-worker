@@ -1,7 +1,7 @@
 //! The macOS adapter of `Terminal`: a private `.command` script that removes itself before it runs anything. The script
 //! is the only place where a command line is written as text, so every value in it is quoted.
 
-use crate::platform::{Code, Run, Setup, Terminal};
+use crate::platform::{unix::user_session::Session, Code, Run, Setup, Terminal};
 use std::{
     ffi::OsStr,
     fs::{self, OpenOptions},
@@ -62,13 +62,8 @@ fn text(script: &Path, run: &Run, setup: Setup) -> Result<String, Code> {
 /// The interactive login shell gives the line the `PATH` that the person has in a terminal. Clearing the screen first
 /// leaves only the interface of the tool in the window.
 fn person_text(script: &Path, line: &str) -> Result<String, Code> {
-    Ok(format!("#!{} -il\nrm -f -- {}\nprintf '\\033[3J\\033[H\\033[2J'\n{line}\n", assigning_shell(), quote(script.as_os_str())?))
-}
-
-/// The shell of the person when it accepts `NAME=value command`. For any other, zsh.
-fn assigning_shell() -> String {
-    let shell = super::user_session::adapter().login_shell().to_string_lossy().into_owned();
-    if shell.ends_with("/zsh") || shell.ends_with("/bash") { shell } else { "/bin/zsh".into() }
+    let shell = Session::of_this_user().assigning_shell();
+    Ok(format!("#!{} -il\nrm -f -- {}\nprintf '\\033[3J\\033[H\\033[2J'\n{line}\n", shell.display(), quote(script.as_os_str())?))
 }
 
 /// A new path for a script in `folder`. The title is the name of the file, which Terminal shows.
@@ -135,6 +130,11 @@ impl Terminal for Scripts {
     }
 
     fn open_line(&self, title: &str, line: &str) -> Result<(), Code> {
+        // `open` starts an app by itself. Any other line needs a terminal to show its interface.
+        if line.starts_with("open ") {
+            let opened = crate::spawn::command("/bin/sh").args(["-c", line]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            return opened.is_ok_and(|status| status.success()).then_some(()).ok_or(FAILED);
+        }
         let script = write(&folder(), title, |script| person_text(script, line))?;
         show(&script, Some("Terminal"))
     }

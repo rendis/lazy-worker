@@ -1,5 +1,5 @@
 use super::Calls;
-use crate::platform::{self, AppId, AppLaunch, Code, InstalledApp, KnownApp, ProcessId, RunningApp};
+use crate::platform::{self, AppId, AppLaunch, Code, InstalledApp, ProcessId, RunningApp};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -12,7 +12,6 @@ type LaunchWatchCallback = (HashSet<AppId>, Arc<dyn Fn(AppId, ProcessId) + Send 
 #[derive(Default)]
 pub struct Applications {
     pub installed: Vec<InstalledApp>,
-    pub known: HashMap<String, AppId>,
     /// The running apps and their processes. A launch adds one, a quit removes it.
     pub running: Mutex<HashMap<AppId, ProcessId>>,
     pub opened: Calls<PathBuf>,
@@ -39,16 +38,9 @@ impl Applications {
     }
 }
 
-fn known_key(app: KnownApp) -> &'static str {
-    match app {
-        KnownApp::ClaudeDesktop => "claude",
-        KnownApp::CodexDesktop => "codex",
-    }
-}
-
 impl platform::Applications for Applications {
-    fn known(&self, app: KnownApp) -> Option<AppId> {
-        self.known.get(known_key(app)).cloned()
+    fn installed(&self, app: &AppId) -> bool {
+        self.installed.iter().any(|installed| installed.id == *app)
     }
 
     fn scan(&self) -> Vec<InstalledApp> {
@@ -86,6 +78,10 @@ impl platform::Applications for Applications {
         let next = ProcessId(1000 + running.len() as u32);
         running.entry(launch.app.clone()).or_insert(next);
         Ok(())
+    }
+
+    fn line(&self, launch: &AppLaunch) -> Result<String, Code> {
+        Ok(format!("open {}", launch.app.as_str()))
     }
 
     fn quit(&self, app: &AppId, pid: ProcessId) -> Result<(), Code> {

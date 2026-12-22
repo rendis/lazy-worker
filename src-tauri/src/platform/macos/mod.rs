@@ -44,6 +44,7 @@ mod user_session;
 mod verification;
 mod whiteboard_host;
 
+pub use applications::known_app;
 pub use install::installed_identifier;
 #[cfg(test)]
 pub use super::unix::symlink;
@@ -59,7 +60,7 @@ pub fn system() -> System {
         jobs: jobs::adapter(),
         user_session: user_session::adapter(),
         terminal: terminal::adapter(),
-        applications: applications::adapter(),
+        applications: applications(),
         documents: documents::adapter(),
         secrets: secrets(),
         ssh_server: ssh_server::adapter(),
@@ -92,6 +93,10 @@ pub fn system() -> System {
         whiteboard_host: whiteboard_host::adapter(),
         capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, meetings, whiteboard: true, ..Capabilities::none() },
     }
+}
+
+pub fn applications() -> Arc<dyn super::Applications> {
+    applications::adapter()
 }
 
 pub fn clipboard() -> Arc<dyn super::Clipboard> {

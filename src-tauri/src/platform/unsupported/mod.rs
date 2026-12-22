@@ -69,6 +69,13 @@ pub fn terminal() -> Arc<dyn Terminal> {
 pub fn applications() -> Arc<dyn Applications> {
     Arc::new(Unsupported)
 }
+/// A name for each app of a system without an adapter, which never has one.
+pub fn known_app(app: KnownApp) -> &'static str {
+    match app {
+        KnownApp::ClaudeDesktop => "claude-desktop",
+        KnownApp::CodexDesktop => "codex-desktop",
+    }
+}
 pub fn documents() -> Arc<dyn Documents> {
     Arc::new(Unsupported)
 }
@@ -194,6 +201,9 @@ impl UserSession for Unsupported {
     fn command_path(&self) -> Vec<PathBuf> {
         Vec::new()
     }
+    fn find_command(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
     fn render_line(&self, _: &Run) -> Result<String, Code> {
         Err(UNSUPPORTED)
     }
@@ -209,8 +219,8 @@ impl Terminal for Unsupported {
 }
 
 impl Applications for Unsupported {
-    fn known(&self, _: KnownApp) -> Option<AppId> {
-        None
+    fn installed(&self, _: &AppId) -> bool {
+        false
     }
     fn scan(&self) -> Vec<InstalledApp> {
         Vec::new()
@@ -228,6 +238,9 @@ impl Applications for Unsupported {
         Err(UNSUPPORTED)
     }
     fn launch(&self, _: &AppLaunch) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn line(&self, _: &AppLaunch) -> Result<String, Code> {
         Err(UNSUPPORTED)
     }
     fn quit(&self, _: &AppId, _: ProcessId) -> Result<(), Code> {

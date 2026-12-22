@@ -31,17 +31,17 @@ pub fn adapter() -> Arc<dyn Processes> {
 struct Table;
 
 /// One line of the snapshot: the process, the one that started it, and the file name of its program.
-struct Entry {
-    pid: u32,
+pub(super) struct Entry {
+    pub pid: u32,
     parent: u32,
-    name: String,
+    pub name: String,
 }
 
 fn text(wide: &[u16]) -> OsString {
     OsString::from_wide(&wide[..wide.iter().position(|&unit| unit == 0).unwrap_or(wide.len())])
 }
 
-fn snapshot() -> Vec<Entry> {
+pub(super) fn snapshot() -> Vec<Entry> {
     // SAFETY: the call takes plain values and answers a handle or the invalid one.
     let list = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if list == INVALID_HANDLE_VALUE {
@@ -73,7 +73,7 @@ fn open(pid: u32, access: u32) -> Option<Handle> {
 }
 
 /// When a process started, or nothing when it is gone or not ours to ask.
-fn started(process: &Handle) -> Option<(u64, u64)> {
+pub(super) fn started(process: &Handle) -> Option<(u64, u64)> {
     // SAFETY: the struct is plain data, so all zeros is a valid value.
     let mut times: [FILETIME; 4] = unsafe { std::mem::zeroed() };
     let [created, exited, kernel, user] = &mut times;
@@ -98,6 +98,16 @@ fn runs(process: &Handle) -> Result<bool, Code> {
 
 const ASK: u32 = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
 
+/// A process of any user, to ask about it.
+pub(super) fn open_to_ask(pid: u32) -> Option<Handle> {
+    open(pid, ASK)
+}
+
+/// The process that started `entry`, or zero.
+pub(super) fn parent(entry: &Entry) -> ProcessId {
+    parent_of(entry, open_to_ask(entry.pid).as_ref().and_then(started))
+}
+
 /// The process that started `entry`, or none when it ended. Windows keeps the id after the end of the parent and may
 /// give it again, so a parent that started after its child is another process.
 fn parent_of(entry: &Entry, own: Option<(u64, u64)>) -> ProcessId {
@@ -118,6 +128,18 @@ fn info_of(entry: &Entry) -> Option<ProcessInfo> {
     let pid = ProcessId(entry.pid);
     // Windows has no sessions of processes: each one leads its own.
     Some(ProcessInfo { pid, parent: parent_of(entry, Some(started)), session: pid, started, name: entry.name.clone() })
+}
+
+/// The absolute path of the program of a process.
+pub(super) fn program(pid: u32) -> Option<PathBuf> {
+    let process = open(pid, ASK)?;
+    let mut buffer = vec![0u16; 32_768];
+    let mut length = buffer.len() as u32;
+    // SAFETY: the handle is open and the buffer is valid for the length that the call is told.
+    if unsafe { QueryFullProcessImageNameW(process.0, 0, buffer.as_mut_ptr(), &mut length) } == 0 {
+        return None;
+    }
+    Some(PathBuf::from(OsString::from_wide(&buffer[..length as usize])))
 }
 
 /// The command line a process started with, as the kernel keeps it.
@@ -193,14 +215,7 @@ impl Processes for Table {
     }
 
     fn program(&self, pid: ProcessId) -> Option<PathBuf> {
-        let process = open(pid.0, ASK)?;
-        let mut buffer = vec![0u16; 32_768];
-        let mut length = buffer.len() as u32;
-        // SAFETY: the handle is open and the buffer is valid for the length that the call is told.
-        if unsafe { QueryFullProcessImageNameW(process.0, 0, buffer.as_mut_ptr(), &mut length) } == 0 {
-            return None;
-        }
-        Some(PathBuf::from(OsString::from_wide(&buffer[..length as usize])))
+        program(pid.0)
     }
 
     fn arguments(&self, pid: ProcessId) -> Option<Vec<OsString>> {

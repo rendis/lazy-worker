@@ -56,12 +56,12 @@ export type ClientModels = { opus: string; sonnet: string; haiku: string; model:
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 /**
  * The built-in tools, in the order the Client view shows them. Each form is a client of its own. Keep the ids, names,
- * and commands equal to `BuiltIn` in `src-tauri/src/proxy/apps.rs`.
+ * and commands equal to `BuiltIn` in `src-tauri/src/proxy/apps.rs`. The system opens a desktop app, so it has no command.
  */
 export const builtInClients = [
-  { id: "claude-app", name: "Claude App", icon: "sparkles", tool: "claude", app: true, command: "open -a Claude" },
+  { id: "claude-app", name: "Claude App", icon: "sparkles", tool: "claude", app: true, command: undefined },
   { id: "claude-code", name: "Claude Code", icon: "sparkles", tool: "claude", app: false, command: "claude" },
-  { id: "codex-app", name: "Codex App", icon: "terminal", tool: "codex", app: true, command: "open -b com.openai.codex" },
+  { id: "codex-app", name: "Codex App", icon: "terminal", tool: "codex", app: true, command: undefined },
   { id: "codex-code", name: "Codex Code", icon: "terminal", tool: "codex", app: false, command: "codex" },
 ] as const;
 export type BuiltInClient = (typeof builtInClients)[number];

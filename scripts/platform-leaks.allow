@@ -7,8 +7,6 @@ src-tauri/src/meetings/recorder/tests.rs:1
 src-tauri/src/providers.rs:16
 src-tauri/src/providers/launch.rs:12
 src-tauri/src/providers/tls_check.rs:1
-src-tauri/src/proxy.rs:1
-src-tauri/src/proxy/apps.rs:8
 src-tauri/src/remote/access.rs:23
 src-tauri/src/remote/advert.rs:2
 src-tauri/src/remote/askpass.rs:7

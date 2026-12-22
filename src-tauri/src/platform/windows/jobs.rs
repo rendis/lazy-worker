@@ -1,6 +1,6 @@
 //! Jobs on Windows: a program inside a job object, which holds all that it starts. Ending the job ends them all.
 
-use super::identity::Handle;
+use super::{identity::Handle, user_session::find_program};
 use crate::platform::{Code, Io, Job, Jobs, ProcessId, Run};
 use std::{
     io::{PipeReader, Read},
@@ -35,19 +35,11 @@ pub fn adapter() -> Arc<dyn Jobs> {
 
 struct Objects;
 
-/// The file that `program` names. Windows starts a bare name only when it ends in `.exe`, and the tools that npm
-/// installs are `.cmd` files, so the names of `PATHEXT` are tried in each folder of the `PATH` of the run.
+/// The program that `name` starts for a child with `env`, which may have another path than this process.
 fn resolve(program: &Path, env: &[(String, String)]) -> PathBuf {
-    if program.components().count() != 1 || program.extension().is_some() {
-        return program.to_owned();
-    }
     let value = |name: &str| env.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str());
-    let endings = value("PATHEXT").unwrap_or(".COM;.EXE;.BAT;.CMD").to_lowercase();
-    std::env::split_paths(value("PATH").unwrap_or_default())
-        .filter(|folder| folder.is_absolute())
-        .flat_map(|folder| endings.split(';').filter(|ending| ending.starts_with('.')).map(|ending| folder.join(format!("{}{ending}", program.display()))).collect::<Vec<_>>())
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| program.to_owned())
+    let folders: Vec<PathBuf> = std::env::split_paths(value("PATH").unwrap_or_default()).collect();
+    find_program(program, &folders, value("PATHEXT")).unwrap_or_else(|| program.to_owned())
 }
 
 fn command(run: &Run) -> Command {

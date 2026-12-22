@@ -111,7 +111,7 @@ pub type Opener = dyn Fn(&str, &platform::Run) -> Result<(), &'static str> + Sen
 pub trait Desktop: Send + Sync {
     /// The process of the app with this bundle id, while one runs.
     fn pid(&self, bundle: &str) -> Option<i32>;
-    fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str>;
+    fn open(&self, launch: &platform::AppLaunch) -> Result<(), &'static str>;
     /// Asks the app with this bundle id and process to quit, as its Quit menu does.
     fn quit(&self, bundle: &str, pid: i32) -> Result<(), &'static str>;
 }
@@ -1715,18 +1715,18 @@ mod tests {
     #[derive(Default)]
     struct FakeDesktop {
         running: Mutex<Option<std::process::Child>>,
-        opened: Mutex<Vec<crate::proxy::DesktopLaunch>>,
+        opened: Mutex<Vec<platform::AppLaunch>>,
         quits: Mutex<Vec<i32>>,
     }
 
     impl Desktop for FakeDesktop {
         fn pid(&self, bundle: &str) -> Option<i32> {
-            assert_eq!(bundle, "com.anthropic.claudefordesktop");
+            assert_eq!(bundle, crate::proxy::desktop_bundle("claude-app").unwrap());
             let mut running = self.running.lock().unwrap();
             let alive = running.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)));
             alive.then(|| running.as_ref().unwrap().id() as i32)
         }
-        fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str> {
+        fn open(&self, launch: &platform::AppLaunch) -> Result<(), &'static str> {
             self.opened.lock().unwrap().push(launch.clone());
             *self.running.lock().unwrap() = Some(crate::test_support::sleeper());
             Ok(())
@@ -1761,9 +1761,9 @@ mod tests {
         let device = "0123456789abcdef0123456789abcdef";
         providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams.clone(), None).unwrap();
         let launch = desktop.opened.lock().unwrap()[0].clone();
-        assert_eq!(launch.bundle, "com.anthropic.claudefordesktop");
+        assert_eq!(launch.app.as_str(), crate::proxy::desktop_bundle("claude-app").unwrap());
         let port: u16 = launch.args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
-        assert!(launch.args.iter().chain(&launch.env).all(|value| !value.contains("lw_") && !value.contains('@')));
+        assert!(launch.args.iter().chain(launch.env.iter().map(|(_, value)| value)).all(|value| !value.contains("lw_") && !value.contains('@')));
 
         // No key: a desktop app cannot send one.
         let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -1968,7 +1968,7 @@ mod tests {
         assert!(!providers.routed_through("claude-app", &entry.route));
         providers.quit_to_reopen("claude-app", &entry.route, desktop.as_ref()).unwrap();
         assert_eq!(*desktop.quits.lock().unwrap(), vec![entry.pid]);
-        assert!(desktop.pid("com.anthropic.claudefordesktop").is_none());
+        assert!(desktop.pid(crate::proxy::desktop_bundle("claude-app").unwrap()).is_none());
         // Nothing runs now, so there is nothing to quit.
         providers.quit_to_reopen("claude-app", &entry.route, desktop.as_ref()).unwrap();
         assert_eq!(desktop.quits.lock().unwrap().len(), 1);

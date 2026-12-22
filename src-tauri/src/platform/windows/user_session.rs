@@ -3,7 +3,11 @@
 
 use super::{registry, ssh_tools::system_folder};
 use crate::platform::{Code, Io, Run, UserSession, UNSUPPORTED};
-use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// The variables that a started program keeps: what the programs of Windows need to run, and nothing that names a key
 /// or a proxy. Windows does not tell `Path` from `PATH`.
@@ -19,6 +23,21 @@ pub fn adapter() -> Arc<dyn UserSession> {
 }
 
 pub struct Session;
+
+/// The program that a bare `name` starts, looked for in each folder with each ending of `PATHEXT` in turn. Windows
+/// itself starts a bare name only when it ends in `.exe`, and the tools that npm installs are `.cmd` files.
+pub fn find_program(name: &Path, folders: &[PathBuf], endings: Option<&str>) -> Option<PathBuf> {
+    if name.components().count() != 1 || name.extension().is_some() {
+        return None;
+    }
+    let endings = endings.unwrap_or(".COM;.EXE;.BAT;.CMD").to_lowercase();
+    let endings: Vec<&str> = endings.split(';').filter(|ending| ending.starts_with('.')).collect();
+    folders
+        .iter()
+        .filter(|folder| folder.is_absolute())
+        .flat_map(|folder| endings.iter().map(move |ending| folder.join(format!("{}{ending}", name.display()))))
+        .find(|path| path.is_file())
+}
 
 /// The arguments that give one line to the shell.
 pub fn line_arguments(line: &str) -> Vec<OsString> {
@@ -84,6 +103,10 @@ impl UserSession for Session {
         folders
     }
 
+    fn find_command(&self, name: &str) -> Option<PathBuf> {
+        find_program(Path::new(name), &self.command_path(), std::env::var("PATHEXT").ok().as_deref())
+    }
+
     /// PowerShell 5.1 and 7 give a double quote inside a word to a program in different ways, so no line can hold one.
     fn render_line(&self, run: &Run) -> Result<String, Code> {
         let program = run.program.to_string_lossy();
@@ -144,6 +167,14 @@ mod tests {
         let system = system_folder().to_string_lossy().to_lowercase();
         let found = Session.command_path().iter().filter(|folder| folder.to_string_lossy().trim_end_matches('\\').to_lowercase() == system).count();
         assert_eq!(found, 1);
+    }
+
+    #[test]
+    fn a_command_is_found_by_its_bare_name() {
+        assert!(Session.find_command("whoami").is_some_and(|path| path.is_absolute()));
+        for name in ["", "no-such-command", r"..\whoami", "whoami.exe"] {
+            assert_eq!(Session.find_command(name), None, "{name}");
+        }
     }
 
     #[test]

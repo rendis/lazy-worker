@@ -1,12 +1,23 @@
 //! The session of the person on Unix: the login shell and home of the user database.
 
 use crate::platform::{Code, Io, Run, UserSession};
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io::Read,
+    path::PathBuf,
+    process::Stdio,
+    sync::OnceLock,
+    thread,
+    time::{Duration, Instant},
+};
 
 const FALLBACK_SHELL: &str = "/bin/zsh";
 /// The variables that a started program keeps, with every `LC_*`. A secret never reaches the environment of the app,
 /// and nothing else of it reaches a program.
 const KEPT: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"];
+
+const PATH_MARKER: &str = "__LAZY_WORKER_PATH__";
+const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A login shell and a home folder. A test makes one with its own.
 pub struct Session {
@@ -27,6 +38,58 @@ impl Session {
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()))
             .unwrap_or_else(|| PathBuf::from("/"));
         Self { shell, home }
+    }
+
+    /// The shell of the person when it accepts `NAME=value command`. For any other, zsh.
+    pub fn assigning_shell(&self) -> PathBuf {
+        let accepts = self.shell.ends_with("zsh") || self.shell.ends_with("bash");
+        if accepts { self.shell.clone() } else { FALLBACK_SHELL.into() }
+    }
+
+    /// An app that the desktop started has a short `PATH`. The login shell has the one the person sees in a terminal.
+    fn shell_path(&self) -> Vec<PathBuf> {
+        let Ok(mut child) = crate::spawn::command(self.assigning_shell())
+            .args(["-ilc", &format!("printf '\\n{PATH_MARKER}%s\\n' \"$PATH\"")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return Vec::new();
+        };
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let reader = thread::spawn(move || {
+            let mut output = String::new();
+            let _ = stdout.read_to_string(&mut output);
+            output
+        });
+        let deadline = Instant::now() + SHELL_TIMEOUT;
+        while matches!(child.try_wait(), Ok(None)) {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        let output = reader.join().unwrap_or_default();
+        output
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix(PATH_MARKER))
+            .map(|path| std::env::split_paths(path).collect())
+            .unwrap_or_default()
+    }
+
+    /// Where a command of the person is looked for: their own `PATH`, then the folders that the installers use.
+    fn search_path(&self) -> &'static [PathBuf] {
+        static PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
+        PATH.get_or_init(|| {
+            let mut folders = self.shell_path();
+            folders.extend([".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"].map(|folder| self.home.join(folder)));
+            folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+            folders
+        })
     }
 }
 
@@ -88,6 +151,13 @@ impl UserSession for Session {
 
     fn command_path(&self) -> Vec<PathBuf> {
         std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default()
+    }
+
+    fn find_command(&self, name: &str) -> Option<PathBuf> {
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
+        self.search_path().iter().map(|folder| folder.join(name)).find(|path| path.is_absolute() && path.is_file())
     }
 
     /// The variables, then the program and its arguments. An empty value stays bare.

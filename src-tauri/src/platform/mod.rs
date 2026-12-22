@@ -316,6 +316,16 @@ pub fn clipboard() -> Arc<dyn Clipboard> {
     imp::clipboard()
 }
 
+/// The applications of this system, the same adapter `System` holds, for code that opens one outside a request.
+pub fn applications() -> Arc<dyn Applications> {
+    imp::applications()
+}
+
+/// How this system names a desktop app that a built-in client opens, installed or not.
+pub fn known_app(app: KnownApp) -> &'static str {
+    imp::known_app(app)
+}
+
 /// The session of the person, the same adapter `System` holds, for code that runs outside the app or before it.
 pub fn user_session() -> Arc<dyn UserSession> {
     imp::user_session()
