@@ -1393,7 +1393,6 @@ mod tests {
 
     #[test]
     fn an_upload_is_private_and_clears_partial_files_that_a_crash_left() {
-        use std::os::unix::fs::PermissionsExt;
         let s = setup("files-stale", FilesMode::ReadWrite);
         let stale = s.shared.join(".lw-upload-00000000000000000000000000000000.part");
         let fresh = s.shared.join(".lw-upload-11111111111111111111111111111111.part");
@@ -1407,10 +1406,10 @@ mod tests {
         assert!(!stale.exists(), "a partial file past the idle time goes");
         assert!(fresh.exists(), "a recent one may belong to an upload of another moment");
         let part = s.shared.join(format!(".lw-upload-{id}.part"));
-        assert_eq!(fs::metadata(&part).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&part).unwrap(), 0o600);
         s.put(&id, 0, b"ok").unwrap();
         s.finish(&id).unwrap();
-        assert_eq!(fs::metadata(s.shared.join("new.bin")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&s.shared.join("new.bin")).unwrap(), 0o600);
         s.done();
     }
 
@@ -1565,7 +1564,7 @@ mod tests {
         .unwrap();
         assert_eq!(checked, [home.join("Lazy Worker").to_str().unwrap(), home.join("Documents").to_str().unwrap()]);
         assert!(home.join("Lazy Worker").is_dir());
-        assert_eq!(fs::metadata(home.join("Lazy Worker")).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&home.join("Lazy Worker")).unwrap(), 0o700);
         for bad in [vec![], vec!["/".to_owned()], vec!["relative".to_owned()], vec!["~/Nope".to_owned()], vec![home.join(".ssh").to_str().unwrap().to_owned()], vec!["/a\0b".to_owned()]] {
             assert_eq!(check_folders(&bad, Some(&home), &protected), Err("filesFolderInvalid"), "{bad:?}");
         }

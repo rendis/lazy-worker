@@ -2,8 +2,8 @@
 //!
 //! - `<intent>.rs` states the intent in domain terms. No signature names an OpenSSH flag or a
 //!   macOS name, and no file here uses a type from the rest of the crate.
-//! - `macos/` holds the macOS adapters, `unix/` the POSIX code they share with any later Unix
-//!   adapter, and `unsupported/` answers for a system without one.
+//! - `macos/` and `windows/` hold the adapters of each system, `unix/` the POSIX code that macOS shares with any
+//!   later Unix, and `unsupported/` answers for a system without one.
 //! - The local channel facts (`peer`, `this_user`, `channel_path`) are plain functions, not trait
 //!   objects: they sit on every connection, and tests use real sockets.
 //! - `fake/` holds one test fake per trait. Domain tests take `fake::system()`.
@@ -20,6 +20,7 @@ mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+pub mod echo;
 mod global_shortcut;
 mod install;
 mod jobs;
@@ -33,6 +34,7 @@ mod meeting_window;
 mod meetings;
 mod notifier;
 mod power;
+pub mod private;
 mod processes;
 mod screen;
 mod screen_cover;
@@ -60,7 +62,9 @@ mod unsupported;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as imp;
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+use windows as imp;
+#[cfg(not(any(target_os = "macos", windows)))]
 use unsupported as imp;
 
 // POSIX code that the Unix adapters share, and the channel facts every Unix answers alike.
@@ -68,11 +72,17 @@ use unsupported as imp;
 mod unix;
 #[cfg(unix)]
 use unix::local as channel;
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::channel;
+#[cfg(not(any(unix, windows)))]
 use unsupported::channel;
 #[cfg(unix)]
 use unix::secure as channel_secure;
-#[cfg(not(unix))]
+#[cfg(windows)]
+use windows::secure as channel_secure;
+#[cfg(not(any(unix, windows)))]
 use unsupported::secure as channel_secure;
 
 /// One end of a local channel. A Unix socket where there is one; a system without local channels
@@ -145,10 +155,10 @@ pub use verification::{UserVerification, VERIFY_DENIED, VERIFY_UNAVAILABLE};
 pub use whiteboard_host::{
     DisplayGeometry, HostEvent, HostWatch, OverlayInputMode, PointerPosition, WhiteboardHost,
 };
-// What the vault of Meetings needs to keep a secret off the disk and out of swap (see `unix/secure.rs`).
+// Files that only this user reads, and what the vault of Meetings needs to keep a secret off the disk and out of swap.
 #[cfg(test)]
-pub use channel_secure::{core_dump_limit, mode as file_mode};
-pub use channel_secure::{create_private_dir, disable_core_dumps, lock_memory, open_private, read_at, sync, write_at};
+pub use channel_secure::{core_dump_limit, mode as file_mode, open_to_everyone};
+pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, write_at};
 
 use serde::Serialize;
 use std::sync::Arc;

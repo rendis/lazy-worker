@@ -27,7 +27,7 @@ use std::{
     fs,
     io::{BufReader, Cursor, Read, Write},
     os::unix::{
-        fs::{FileTypeExt, MetadataExt, PermissionsExt},
+        fs::{FileTypeExt, MetadataExt},
         net::{UnixListener, UnixStream},
     },
     path::PathBuf,
@@ -375,7 +375,7 @@ impl Server {
             Err(_) => return Err("remoteIo"),
         }
         let listener = UnixListener::bind(&path).map_err(|_| "socketBindFailed")?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| "remoteIo")?;
+        crate::platform::make_private(&path).map_err(|_| "remoteIo")?;
         let shared = Arc::new(Shared {
             peers,
             log,

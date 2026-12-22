@@ -442,7 +442,7 @@ impl AuthorizedKeys {
         }
         let path = self.file();
         write_atomic(&path, &output).map_err(|_| "authorizedKeysIo")?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+        crate::platform::make_private(&path)
             .map_err(|_| "authorizedKeysIo")
     }
 }
@@ -587,7 +587,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     fn the_pairing_line_is_managed_like_a_peer_line_and_removed_with_them() {
         let (home, keys) = keys("ak-pairing");
         fs::create_dir(home.join(".ssh")).unwrap();
-        fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&home.join(".ssh")).unwrap();
         let foreign: &[u8] = b"ssh-ed25519 AAAA mine\n";
         fs::write(home.join(".ssh/authorized_keys"), foreign).unwrap();
         keys.install(&peer(ID_A, "A"), &[]).unwrap();
@@ -652,7 +652,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     fn install_creates_ssh_and_the_file_with_private_modes() {
         let (home, keys) = keys("ak-new");
         keys.install(&peer(ID_A, "A"), &[]).unwrap();
-        let mode = |path: PathBuf| fs::metadata(path).unwrap().mode() & 0o777;
+        let mode = |path: PathBuf| crate::platform::file_mode(&path).unwrap();
         assert_eq!(mode(home.join(".ssh")), 0o700);
         assert_eq!(mode(home.join(".ssh/authorized_keys")), 0o600);
         let text = String::from_utf8(contents(&home)).unwrap();
@@ -665,7 +665,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     fn foreign_lines_keep_their_exact_bytes_and_order() {
         let (home, keys) = keys("ak-foreign");
         fs::create_dir(home.join(".ssh")).unwrap();
-        fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&home.join(".ssh")).unwrap();
         let foreign: &[u8] = b"# my keys\n\nssh-rsa AAAAB3Nza me@laptop\r\n  command=\"x y\"   ssh-ed25519 AAAA\tcomment  \nssh-ed25519 \xff\xfe not utf8\n";
         let mut start = foreign.to_vec();
         start.extend_from_slice(b"ssh-ed25519 AAAA no-newline-at-end");
@@ -700,7 +700,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         let a = render(ID_A, KEY, &[], false, Path::new(HELPER)).unwrap();
         let b = render(ID_B, KEY, &[], false, Path::new(HELPER)).unwrap();
         fs::create_dir(home.join(".ssh")).unwrap();
-        fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&home.join(".ssh")).unwrap();
         let old = a.replace("10.0.0.0/8,", "");
         fs::write(
             home.join(".ssh/authorized_keys"),
@@ -739,7 +739,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
         let program = dir.join("lw");
         fs::write(&program, "x").unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::open_to_everyone(&program).unwrap();
         (fs::canonicalize(root).unwrap(), fs::canonicalize(program).unwrap())
     }
 
@@ -813,7 +813,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         let target = home.join("elsewhere");
         fs::write(&target, "x\n").unwrap();
         fs::create_dir(home.join(".ssh")).unwrap();
-        fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&home.join(".ssh")).unwrap();
         std::os::unix::fs::symlink(&target, home.join(".ssh/authorized_keys")).unwrap();
         assert_eq!(
             keys.install(&peer(ID_A, "A"), &[]),
@@ -896,7 +896,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         // No file hashes as an empty one.
         let empty = keys.foreign_digest(&paired, &[]).unwrap();
         fs::create_dir_all(home.join(".ssh")).unwrap();
-        fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&home.join(".ssh")).unwrap();
         let file = home.join(".ssh/authorized_keys");
         fs::write(&file, "ssh-ed25519 AAAAuser user@host\n# note\n").unwrap();
         let base = keys.foreign_digest(&paired, &[]).unwrap();

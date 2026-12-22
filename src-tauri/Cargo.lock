@@ -2398,6 +2398,7 @@ dependencies = [
  "unicode-normalization",
  "webrtc-audio-processing",
  "webrtc-audio-processing-config",
+ "windows-sys 0.61.2",
  "yamux",
  "zeroize",
 ]

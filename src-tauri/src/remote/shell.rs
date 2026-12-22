@@ -406,7 +406,7 @@ status=$?\nprintf '\\n[exit code %s] Press any key to close ' \"$status\"\nIFS= 
             let path = write_test_script(&dir, Path::new("/bin/sh"), &format!("printf %s {}", quote_text(command))).unwrap();
             let meta = fs::metadata(&path).unwrap();
             assert_eq!(meta.mode() & 0o777, 0o700);
-            assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+            assert_eq!(crate::platform::file_mode(&dir).unwrap(), 0o700);
             // The text is the script that Terminal would run, with the key wait left out.
             let text = fs::read_to_string(&path).unwrap();
             assert!(text.starts_with("#!/bin/bash\nrm -f -- '"), "{index}");
@@ -464,8 +464,8 @@ exec '/usr/bin/ssh' '-F' '/r s/ssh_config' '-t' '--' 'fe80::1%en0' 'shell'\n"
             id.as_str()
         );
         assert_eq!(written, expected);
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o700);
+        assert_eq!(crate::platform::file_mode(&dir).unwrap(), 0o700);
         // A second script never replaces the first.
         let second = write_script(&dir, id.as_str(), &command).unwrap();
         assert_ne!(path, second);

@@ -887,7 +887,7 @@ mod tests {
         peers::testing::{ID_A, ID_B},
         testing::scratch,
     };
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
 
     fn file(label: &str) -> (PathBuf, PathBuf) {
         let base = scratch(label);
@@ -902,7 +902,7 @@ mod tests {
         store.insert(device(ID_A, "Studio")).unwrap();
         store.insert(device(ID_B, "Office")).unwrap();
         store.insert(device(ID_A, "Studio 2")).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         let again = Store::open(path, offline()).unwrap();
         assert_eq!(again.list().len(), 2);
         assert_eq!(again.get(ID_A).unwrap().name, "Studio 2");
@@ -937,14 +937,14 @@ mod tests {
         ] {
             let (base, path) = file(&format!("ctl-bad-{}", label.replace(' ', "-")));
             fs::write(&path, &text).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::make_private(&path).unwrap();
             assert!(Store::open(path.clone(), offline()).is_err(), "{label}");
             assert_eq!(fs::read_to_string(&path).unwrap(), text, "{label}");
             fs::remove_dir_all(base).unwrap();
         }
         let (base, path) = file("ctl-open-mode");
         fs::write(&path, valid("")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         assert_eq!(Store::open(path, offline()).err(), Some("remoteFileUnsafe"));
         fs::remove_dir_all(base).unwrap();
     }
@@ -965,7 +965,7 @@ mod tests {
         ] {
             let (base, path) = file(&format!("ctl-old-share-{label}"));
             fs::write(&path, valid(old)).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::make_private(&path).unwrap();
             let store = Store::open(path.clone(), offline()).unwrap();
             assert!(store.get(ID_A).unwrap().share.is_default(), "{label}");
             // The next write stores the new form, which has nothing to say for the default.
@@ -976,14 +976,14 @@ mod tests {
         // What is kept back now is kept, and comes back after a restart.
         let (base, path) = file("ctl-new-share");
         fs::write(&path, valid("{\"noPassThrough\":true,\"noProviders\":[\"p-kimi\"]}")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
         assert_eq!(share, Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() });
         fs::remove_dir_all(base).unwrap();
         // A share that also kept back the Claude sign-in of a test build keeps the rest.
         let (base, path) = file("ctl-sign-in-share");
         fs::write(&path, valid("{\"noPassThrough\":true,\"noClaudePlan\":true}")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
         assert_eq!(share, Share { no_pass_through: true, ..Default::default() });
         fs::remove_dir_all(base).unwrap();
@@ -991,7 +991,7 @@ mod tests {
         for (label, bad) in [("mixed", "{\"noPassThrough\":true,\"passThrough\":true}"), ("id", "{\"noProviders\":[\"../key\"]}")] {
             let (base, path) = file(&format!("ctl-bad-share-{label}"));
             fs::write(&path, valid(bad)).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::make_private(&path).unwrap();
             assert!(Store::open(path, offline()).is_err(), "{label}");
             fs::remove_dir_all(base).unwrap();
         }
@@ -1212,7 +1212,7 @@ mod tests {
             "{{\"version\":1,\"devices\":[{{\"id\":\"{ID_A}\",\"name\":\"Studio\",\"kind\":\"desktop\",\"user\":\"me\",\"host\":\"192.168.1.20\",\"port\":22,\"added\":1}}]}}"
         );
         fs::write(&path, &text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let fake = Arc::new(Fake::default());
         let store = Store::open(path.clone(), fake.clone()).unwrap();
         let migrated = store.get(ID_A).unwrap();
@@ -1272,7 +1272,7 @@ mod tests {
         // A file that was edited by hand to hold a bad pin is refused.
         let text = fs::read_to_string(&path).unwrap().replace("com.apple.Notes", "bad id");
         fs::write(&path, text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         assert!(matches!(Store::open(path, offline()), Err("devicesFileInvalid")));
         fs::remove_dir_all(base).unwrap();
     }
@@ -1286,7 +1286,7 @@ mod tests {
         let without: String = text.lines().filter(|line| !line.contains("pinned")).collect::<Vec<_>>().join("\n");
         let cleaned = without.replace("\"added\": 1700000000,", "\"added\": 1700000000");
         fs::write(&path, cleaned).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         assert!(Store::open(path, offline()).unwrap().get(ID_A).unwrap().pinned.is_empty());
         fs::remove_dir_all(base).unwrap();
     }
@@ -1353,7 +1353,7 @@ mod tests {
             "{{\"version\":1,\"devices\":[{{\"id\":\"{ID_A}\",\"name\":\"Studio\",\"kind\":\"desktop\",\"user\":\"me\",\"host\":\"studio.local\",\"port\":22,\"lastAddress\":\"192.168.1.20\",\"added\":1}}]}}"
         );
         fs::write(&path, &text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let store = Store::open(path.clone(), offline()).unwrap();
         assert_eq!(store.get(ID_A).unwrap().tailnet_address, None);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);

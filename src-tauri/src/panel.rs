@@ -301,11 +301,10 @@ mod tests {
 
     #[test]
     fn the_size_file_is_private_and_reads_back() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = crate::remote::testing::scratch("panel-size");
         let path = directory.join("window.json");
         save(&path, Size { width: 1300.0, height: 820.0 });
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         let read: Size = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(read, Size { width: 1300.0, height: 820.0 });
         fs::remove_dir_all(directory).unwrap();

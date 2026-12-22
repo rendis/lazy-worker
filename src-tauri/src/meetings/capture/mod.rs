@@ -1,7 +1,6 @@
 //! Capture: from the audio the platform gives to the stream that the transcriber reads (stage S3).
 //!
-//! - `echo`: the canceller that removes the meeting from the microphone.
-//! - `pipeline`: puts the two channels on one clock, fills a hole, cancels the echo, and cuts frames.
+//! - `pipeline`: puts the two channels on one clock, fills a hole, cancels the echo (`platform::echo`), and cuts frames.
 //!
 //! # The stream for the transcriber
 //!
@@ -20,7 +19,6 @@
 //! - The queue is bounded (`QUEUE`). A reader that falls behind loses audio, never memory: the recorder drops the
 //!   signal it cannot queue.
 
-pub mod echo;
 pub mod losses;
 pub mod pipeline;
 

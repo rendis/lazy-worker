@@ -126,7 +126,6 @@ pub fn read_file(path: &Path) -> Result<String, &'static str> {
 mod tests {
     use super::*;
     use crate::remote::{pairing_key, peers::testing::KEY};
-    use std::os::unix::fs::PermissionsExt;
 
     const OTHER: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHKjGk2Wx4XBjjiB3D8MToO7hsZa2IGGUxDFhJHVv/Lo";
     const PATH: &str = "/tmp/sshauth.AbC123dEf456GhI";
@@ -224,21 +223,21 @@ mod tests {
         let dir = crate::remote::testing::scratch("user-auth");
         let good = dir.join("good");
         std::fs::write(&good, line(KEY)).unwrap();
-        std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&good).unwrap();
         assert_eq!(read_file(&good).as_deref(), Ok(line(KEY).as_str()));
         let open = dir.join("open");
         std::fs::write(&open, line(KEY)).unwrap();
-        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&open).unwrap();
         let linked = dir.join("linked");
         std::os::unix::fs::symlink(&good, &linked).unwrap();
         let hard = dir.join("hard");
         std::fs::hard_link(&good, &hard).unwrap();
         let long = dir.join("long");
         std::fs::write(&long, "a".repeat(MAX_FILE as usize + 1)).unwrap();
-        std::fs::set_permissions(&long, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&long).unwrap();
         let folder = dir.join("folder");
         std::fs::create_dir(&folder).unwrap();
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&folder).unwrap();
         for bad in [&open, &linked, &hard, &long, &folder, &dir.join("missing")] {
             assert_eq!(read_file(bad), Err("userAuthUnreadable"), "{}", bad.display());
         }

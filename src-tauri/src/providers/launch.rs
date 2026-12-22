@@ -30,10 +30,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
+    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -268,7 +265,7 @@ impl Handoff {
         let path = directory.join(format!("{launch}.sock"));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).map_err(|_| "providerLaunchFailed")?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|_| "providerLaunchFailed")?;
+        crate::platform::make_private(&path).map_err(|_| "providerLaunchFailed")?;
         listener.set_nonblocking(true).map_err(|_| "providerLaunchFailed")?;
         Ok(Self { path, listener })
     }
@@ -515,9 +512,9 @@ mod tests {
         let directory = crate::test_support::temp_root().join("launch-test");
         let handoff = Handoff::create(&directory, "abc123").unwrap();
         let socket = handoff.path().to_owned();
-        let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
+        let mode = crate::platform::file_mode(&socket).unwrap();
         assert_eq!(mode, 0o600);
-        assert_eq!(std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&directory).unwrap(), 0o700);
 
         let line = script_line(Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker"), &socket);
         assert!(line.starts_with("exec '/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker' provider-launch '"));

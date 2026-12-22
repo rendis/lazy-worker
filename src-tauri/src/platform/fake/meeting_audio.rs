@@ -1,5 +1,6 @@
 use super::Calls;
 use crate::platform::{
+    echo::{EchoCanceller, Passthrough},
     meeting_audio::{AudioSession, Channel, Command, Event, MeetingAudio as Intent, Message, MicrophoneAccess, Route},
     Code, SAMPLE_RATE,
 };
@@ -53,6 +54,11 @@ impl MeetingAudio {
 }
 
 impl Intent for MeetingAudio {
+    /// The engine of this system where there is one, so a test hears what a recording would.
+    fn echo_canceller(&self) -> Result<Box<dyn EchoCanceller>, Code> {
+        Ok(crate::platform::system().meeting_audio.echo_canceller().unwrap_or_else(|_| Box::new(Passthrough)))
+    }
+
     fn microphone_access(&self) -> MicrophoneAccess {
         *self.microphone.lock().unwrap()
     }

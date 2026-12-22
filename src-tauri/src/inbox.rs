@@ -214,10 +214,8 @@ impl Inbox {
     /// Reads the list. A missing or unreadable file starts an empty list.
     pub fn open(path: PathBuf) -> Self {
         // A list that an older version wrote with the default mode becomes private now, not at its next change.
-        #[cfg(unix)]
         if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            let _ = crate::platform::make_private(&path);
         }
         let store = fs::read(&path)
             .ok()
@@ -244,12 +242,7 @@ impl Inbox {
         let data = serde_json::to_vec_pretty(store).map_err(|_| "saveFailed")?;
         let temporary = path.with_extension("tmp");
         let _ = fs::remove_file(&temporary);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options
-            .open(&temporary)
+        let written = crate::platform::open_private(&temporary, true)
             .and_then(|mut file| file.write_all(&data).and_then(|()| file.sync_all()));
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
@@ -702,17 +695,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_list_is_readable_by_this_user_only_also_over_an_older_file() {
-        use std::os::unix::fs::PermissionsExt;
         let path = folder().join("notifications.json");
         // An older version wrote the list with the default mode.
         fs::write(&path, b"[]").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         fs::write(path.with_extension("tmp"), b"").unwrap();
-        fs::set_permissions(path.with_extension("tmp"), fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path.with_extension("tmp")).unwrap();
         let inbox = Inbox::open(path.clone());
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         inbox.add(entry("first"), Repeat::Allow).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         assert!(!path.with_extension("tmp").exists());
     }
 

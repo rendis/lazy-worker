@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, MutexGuard},
@@ -784,7 +784,7 @@ impl Mailbox {
                     } else {
                         snapshot(&path, &copy)?;
                     }
-                    let _ = fs::set_permissions(&copy, fs::Permissions::from_mode(0o600));
+                    let _ = crate::platform::make_private(&copy);
                     let size = fs::metadata(&copy).map_err(|_| "mailboxCopyFailed")?.len();
                     Ok((copy, size))
                 })();

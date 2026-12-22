@@ -251,7 +251,6 @@ mod platform {
     use std::{
         env, fs,
         io::Read,
-        os::unix::fs::PermissionsExt,
         path::PathBuf,
         process::Stdio,
         sync::OnceLock,
@@ -444,7 +443,7 @@ mod platform {
             &script,
             format!("#!{} -il\nprintf '\\033[3J\\033[H\\033[2J'\n{command}\n", shell()),
         )
-            .and_then(|()| fs::set_permissions(&script, fs::Permissions::from_mode(0o700)))
+            .and_then(|()| crate::platform::make_private(&script))
             .map_err(|_| "proxyLaunchFailed")?;
         let opened = crate::spawn::command("/usr/bin/open")
             .args(["-a", "Terminal"])

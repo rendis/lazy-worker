@@ -130,14 +130,14 @@ mod tests {
     fn a_small_png_is_kept_under_a_hash_name_and_read_back() {
         let base = scratch("icons");
         let icons = Icons::open(base.join("icons")).unwrap();
-        assert_eq!(fs::metadata(icons.dir()).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(icons.dir()).unwrap(), 0o700);
         assert_eq!(fs::metadata(icons.dir()).unwrap().uid(), our_uid());
         assert!(icons.cached(DEVICE, "com.apple.Safari", "17.0").is_none());
         let png = picture(128, 128);
         let path = icons.store(DEVICE, "com.apple.Safari", "17.0", &png).unwrap();
         assert_eq!(icons.cached(DEVICE, "com.apple.Safari", "17.0"), Some(path.clone()));
         assert_eq!(fs::read(&path).unwrap(), clean_png(&png).unwrap());
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         // The file is directly in the folder and its name is 64 hexadecimal characters and `.png`.
         assert_eq!(path.parent().unwrap(), icons.dir());
         let name = path.file_name().unwrap().to_str().unwrap();

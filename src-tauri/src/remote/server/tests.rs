@@ -165,7 +165,7 @@ fn setup_handler(limits: Limits, handler: impl Handler, fake: Fake) -> Setup {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir(&dir).unwrap();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::platform::make_private(&dir).unwrap();
     let peers = Arc::new(Peers::open(dir.join("peers.json")).unwrap());
     let log = Arc::new(Log::open(dir.join("log.jsonl")).unwrap());
     let socket = dir.join("app.sock");
@@ -895,7 +895,7 @@ fn an_oversize_line_ends_the_session() {
 #[test]
 fn the_socket_is_private_and_a_stale_one_of_ours_is_replaced() {
     let setup = setup("stale");
-    assert_eq!(fs::metadata(&setup.socket).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(crate::platform::file_mode(&setup.socket).unwrap(), 0o600);
     let again = Server::start(
         setup.socket.clone(),
         setup.peers.clone(),
@@ -941,7 +941,7 @@ fn a_directory_that_others_can_read_is_refused() {
     let setup = setup("mode");
     let open = setup.dir.join("open");
     fs::create_dir(&open).unwrap();
-    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::platform::open_to_everyone(&open).unwrap();
     let result = Server::start(
         open.join("a.sock"),
         setup.peers.clone(),

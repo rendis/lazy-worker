@@ -227,9 +227,8 @@ fn no_argument_names_the_device_the_account_or_the_service() {
     let text = fs::read_to_string(&file).unwrap();
     assert!(text.starts_with(&format!("Host lw-{}\n    HostName macbook-cristobal-nakama.local\n    User cristobal\n    Port 2222\n", "ab".repeat(16))), "{text}");
     assert!(text.ends_with("Host *\n    BatchMode yes\n"), "{text}");
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-    assert_eq!(fs::metadata(layout.hosts_dir()).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(crate::platform::file_mode(&file).unwrap(), 0o600);
+    assert_eq!(crate::platform::file_mode(&layout.hosts_dir()).unwrap(), 0o700);
     fs::remove_dir_all(base).unwrap();
 }
 
@@ -1016,7 +1015,6 @@ fn built_program() -> Option<PathBuf> {
 
 fn rig(label: &str) -> Option<Rig> {
     use crate::remote::{askpass, log::Log, pairing::Pairing, peers::Peers, server::Server};
-    use std::os::unix::fs::PermissionsExt;
     let built = built_program()?;
     // Every test that sets it names the same program, so tests may run at once.
     *askpass::TEST_PROGRAM.lock().ok()? = Some(built);
@@ -1024,7 +1022,7 @@ fn rig(label: &str) -> Option<Rig> {
     let base = PathBuf::from(format!("/tmp/lw-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     fs::create_dir(&base).ok()?;
-    fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).ok()?;
+    crate::platform::make_private(&base).ok()?;
     // The app socket sits where the built program looks for it from this home folder.
     let home = base.join("h");
     let remote = home.join("Library/Application Support").join(crate::remote::helper::IDENTIFIER).join("remote");

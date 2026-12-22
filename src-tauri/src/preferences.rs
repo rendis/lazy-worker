@@ -1,5 +1,6 @@
 use crate::{
     caffeinate::CaffeinateSettings,
+    platform,
     proxy::ProxySettings,
     run_for::{RunFor, RunMode},
 };
@@ -504,12 +505,10 @@ fn read_parts(saved: serde_json::Map<String, serde_json::Value>) -> Result<Prefe
 /// Makes the app's own folder when it is missing and closes it to other users, and closes the
 /// preferences file in it. Later it may hold names of servers or devices.
 pub fn prepare(directory: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::create_dir_all(directory)?;
-    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    platform::create_private_dir(directory)?;
     let path = directory.join("preferences.json");
     if path.exists() {
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        platform::make_private(&path)?;
     }
     Ok(())
 }
@@ -567,14 +566,9 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        use std::io::Write;
         let _ = fs::remove_file(&temporary);
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(|_| "saveFailed")?;
+        let mut file = platform::open_private(&temporary, true).map_err(|_| "saveFailed")?;
         file.write_all(&data).map_err(|_| "saveFailed")?;
     }
     fs::rename(temporary, path).map_err(|_| "saveFailed")
@@ -609,14 +603,13 @@ mod tests {
 
     #[test]
     fn the_folder_and_the_file_are_private() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = crate::remote::testing::scratch("preferences-private");
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::open_to_everyone(&directory).unwrap();
         let path = directory.join("preferences.json");
         fs::write(&path, "{}").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         prepare(&directory).unwrap();
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mode = |path: &Path| crate::platform::file_mode(path).unwrap();
         assert_eq!(mode(&directory), 0o700);
         assert_eq!(mode(&path), 0o600);
         fs::remove_file(&path).unwrap();

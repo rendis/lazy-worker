@@ -206,7 +206,6 @@ pub fn exclude_from_backup(directory: &Path) -> BackupExclusion {
 mod tests {
     use super::*;
     use crate::remote::{ensure_private_dir, testing::scratch};
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDiFbQEPp+zd0e6F/i0IEqDDrxYfKTFowPI3v8NSyB+I lazy-worker:x";
 
@@ -258,7 +257,7 @@ mod tests {
             first.backup,
             BackupExclusion::Excluded | BackupExclusion::Failed
         ));
-        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+        let mode = |path: &Path| crate::platform::file_mode(path).unwrap();
         assert_eq!(mode(layout.remote_dir()), 0o700);
         assert_eq!(mode(&layout.private_key()), 0o600);
         assert_eq!(mode(&layout.device_id_file()), 0o600);
@@ -297,9 +296,9 @@ mod tests {
         assert!(again.trim_end().ends_with(&format!("lazy-worker:{}", first.device_id.as_str())), "{again}");
 
         // Loose key permissions and a malformed id are refused, not repaired.
-        fs::set_permissions(layout.private_key(), fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&layout.private_key()).unwrap();
         assert_eq!(load_or_create(&layout).unwrap_err(), "identityKeyUnsafe");
-        fs::set_permissions(layout.private_key(), fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&layout.private_key()).unwrap();
         fs::write(layout.device_id_file(), "nope\n").unwrap();
         assert_eq!(load_or_create(&layout).unwrap_err(), "deviceIdInvalid");
         fs::remove_dir_all(base).unwrap();
@@ -316,7 +315,7 @@ mod tests {
         let layout = Layout::for_paths(remote, None);
         let id = "fedcba9876543210fedcba9876543210";
         fs::write(layout.device_id_file(), format!("{id}\n")).unwrap();
-        fs::set_permissions(layout.device_id_file(), fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&layout.device_id_file()).unwrap();
         // What an earlier version made: a plain key with no passphrase.
         let made = crate::spawn::command("/usr/bin/ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-C", &format!("lazy-worker:{id}"), "-f"])
@@ -329,7 +328,7 @@ mod tests {
         let identity = load_or_create(&layout).unwrap();
         assert_eq!(identity.public_key, before, "paired devices keep the same key");
         assert!(crate::remote::device_key::is_sealed(&layout.private_key()).unwrap());
-        assert_eq!(fs::metadata(layout.private_key()).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&layout.private_key()).unwrap(), 0o600);
         // ssh-keygen cannot open it without the passphrase.
         let opened = crate::spawn::command("/usr/bin/ssh-keygen")
             .args(["-y", "-P", "", "-f"])

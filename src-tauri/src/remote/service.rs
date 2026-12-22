@@ -2232,7 +2232,7 @@ mod tests {
         let _ = fs::remove_dir_all(&short);
         let layout = Layout::for_paths(short.clone(), None);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let service = Service::for_test(&layout, home.clone(), Deny);
         let running = service.running().unwrap();
         for id in [ID_A, ID_B] {
@@ -2293,7 +2293,7 @@ mod tests {
         let short = PathBuf::from(format!("/tmp/lw-svc-files-{}", std::process::id()));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         fs::create_dir(home.join("Shared")).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, home.clone(), Deny);
@@ -2360,12 +2360,9 @@ mod tests {
         let short = PathBuf::from(format!("/tmp/lw-svc-bad-{}", std::process::id()));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         fs::write(short.join("peers.json"), "garbage").unwrap();
-        fs::set_permissions(
-            short.join("peers.json"),
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
+        crate::platform::make_private(&short.join("peers.json"))
         .unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, short.clone(), Deny);
@@ -2381,7 +2378,7 @@ mod tests {
         let short = PathBuf::from(format!("/tmp/lw-svc-hub-{}", std::process::id()));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, short.clone(), Deny);
         let running = service.running().unwrap();
@@ -2507,7 +2504,7 @@ mod tests {
         let short = PathBuf::from(format!("/tmp/lw-svc-hubon-{}", std::process::id()));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, short.clone(), Deny);
         let running = service.running().unwrap();
@@ -2595,7 +2592,7 @@ mod tests {
         let short = PathBuf::from(format!("/tmp/lw-svc-icon-{}", std::process::id()));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, short.clone(), Deny);
         let running = service.running().unwrap();
@@ -2666,7 +2663,7 @@ mod tests {
         let short = PathBuf::from(format!("/tmp/lw-svc-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, home.clone(), Deny);
         let running = service.running().unwrap();
@@ -2874,7 +2871,7 @@ mod tests {
         let short = PathBuf::from(format!("/tmp/lw-svc-start-{}", std::process::id()));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         // The state of an earlier run: a grant that ended, one that has not, and the lines with `pty`
         // that builds before the shell passed through the app wrote.

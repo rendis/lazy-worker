@@ -48,10 +48,10 @@ pub mod user_auth;
 pub mod window;
 pub mod wire;
 
+use crate::platform::{self, private::Fault};
 use std::{
-    fs::{self, DirBuilder, OpenOptions},
+    fs,
     io::{ErrorKind, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
@@ -226,28 +226,25 @@ pub(crate) fn our_uid() -> u32 {
 /// Creates the directory with mode 0700. Fixes the mode of an existing one that we own and
 /// refuses one that someone else owns or that is a link.
 pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), &'static str> {
-    match DirBuilder::new().recursive(true).mode(0o700).create(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+    match fs::symlink_metadata(path) {
+        // The path is looked at before anything changes: a link never lends its target our permissions.
+        Ok(meta) if !meta.is_dir() => return Err("remoteDirInvalid"),
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => platform::create_private_dir(path).map_err(|_| "remoteIo")?,
         Err(_) => return Err("remoteIo"),
     }
-    let meta = fs::symlink_metadata(path).map_err(|_| "remoteIo")?;
-    if !meta.is_dir() {
-        return Err("remoteDirInvalid");
+    match platform::check_private(path) {
+        Ok(()) => Ok(()),
+        Err(Fault::Open) => platform::make_private(path).map_err(|_| "remoteIo"),
+        Err(Fault::Owner) => Err("remoteDirOwner"),
+        Err(Fault::Io) => Err("remoteIo"),
     }
-    if meta.uid() != our_uid() {
-        return Err("remoteDirOwner");
-    }
-    if meta.mode() & 0o077 != 0 {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|_| "remoteIo")?;
-    }
-    Ok(())
 }
 
 /// Checks a regular file that we own and that group and others cannot touch.
 pub(crate) fn check_private_file(path: &Path) -> Result<(), &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "remoteIo")?;
-    if !meta.is_file() || meta.uid() != our_uid() || meta.mode() & 0o077 != 0 {
+    if !meta.is_file() || platform::check_private(path).is_err() {
         return Err("remoteFileUnsafe");
     }
     Ok(())
@@ -267,11 +264,7 @@ fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf, &'static str> {
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let write = || -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
+        let mut file = platform::open_private(&temp, true)?;
         file.write_all(bytes)?;
         file.sync_all()
     };
@@ -417,8 +410,8 @@ mod tests {
         let socket = layout.socket_file();
         assert_eq!(socket, PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{}/app.sock", our_uid())));
         let directory = socket.parent().unwrap();
-        assert_eq!(fs::metadata(directory).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(directory).unwrap().uid(), our_uid());
+        assert_eq!(crate::platform::file_mode(directory).unwrap(), 0o700);
+        assert_eq!(platform::check_private(directory), Ok(()));
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -427,13 +420,13 @@ mod tests {
         let base = testing::scratch("open");
         let layout = Layout::open(&base, &crate::test_support::temp_root()).unwrap();
         assert_eq!(
-            fs::metadata(layout.remote_dir()).unwrap().mode() & 0o777,
+            crate::platform::file_mode(layout.remote_dir()).unwrap(),
             0o700
         );
         let control = layout.control_dir().expect("a socket directory fits");
         assert!(socket_fits(control));
-        assert_eq!(fs::metadata(control).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(control).unwrap().uid(), our_uid());
+        assert_eq!(crate::platform::file_mode(control).unwrap(), 0o700);
+        assert_eq!(platform::check_private(control), Ok(()));
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -442,10 +435,10 @@ mod tests {
         let base = testing::scratch("dir");
         let dir = base.join("a").join("remote");
         ensure_private_dir(&dir).unwrap();
-        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(crate::platform::file_mode(&dir).unwrap(), 0o700);
+        crate::platform::open_to_everyone(&dir).unwrap();
         ensure_private_dir(&dir).unwrap();
-        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&dir).unwrap(), 0o700);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -474,13 +467,13 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"one");
         write_atomic(&path, b"three").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"three");
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         assert_eq!(
             fs::read_dir(&base).unwrap().count(),
             1,
             "no temp file is left"
         );
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         assert_eq!(check_private_file(&path), Err("remoteFileUnsafe"));
         fs::remove_dir_all(base).unwrap();
     }

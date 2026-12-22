@@ -237,7 +237,7 @@ pub mod testing {
 mod tests {
     use super::{testing::*, *};
     use crate::remote::testing::scratch;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
 
     fn write_file(path: &std::path::Path, text: &str, mode: u32) {
         fs::write(path, text).unwrap();
@@ -256,7 +256,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         let again = Store::open(path).unwrap();
         assert_eq!(again.get(ID_A).unwrap().command, "echo hi");
         fs::remove_dir_all(dir).unwrap();

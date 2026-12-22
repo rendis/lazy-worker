@@ -6,6 +6,7 @@ mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+mod echo;
 mod global_shortcut;
 mod install;
 mod jobs;

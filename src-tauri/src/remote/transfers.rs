@@ -759,11 +759,10 @@ mod tests {
 
     #[test]
     fn a_file_that_opens_is_saved_in_a_private_folder_first_and_only_then_opened() {
-        use std::os::unix::fs::PermissionsExt;
         let s = setup("transfer-open");
         fs::write(s.shared.join("note.txt"), b"hello").unwrap();
         let folder = open_folder(&s.base).unwrap();
-        assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&folder).unwrap(), 0o700);
         assert_ne!(open_folder(&s.base).unwrap(), folder);
         s.transfers.queue_open("dev", &s.root, "note.txt", &folder).unwrap();
         let jobs = wait_for_end(&s.transfers);

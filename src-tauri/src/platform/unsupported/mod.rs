@@ -615,6 +615,19 @@ pub mod secure {
     pub fn create_private_dir(_: &Path) -> io::Result<()> {
         Err(unsupported())
     }
+    pub fn make_private(_: &Path) -> io::Result<()> {
+        Err(unsupported())
+    }
+    pub fn check_private(_: &Path) -> Result<(), super::super::private::Fault> {
+        Err(super::super::private::Fault::Io)
+    }
+    pub fn append_private(_: &Path) -> io::Result<File> {
+        Err(unsupported())
+    }
+    #[cfg(test)]
+    pub fn open_to_everyone(_: &Path) -> io::Result<()> {
+        Err(unsupported())
+    }
     pub fn open_private(_: &Path, _: bool) -> io::Result<File> {
         Err(unsupported())
     }
