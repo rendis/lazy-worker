@@ -280,7 +280,7 @@ fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &
         // A client that cannot share a connection has nothing to turn off.
         _ => list.push(opt("ControlMaster", "no", ssh_tools::SHARES_CONNECTIONS)),
     }
-    list.push(opt("LogLevel", "ERROR", false));
+    list.push(opt("LogLevel", ssh_tools::LOG_LEVEL, false));
     list.push(opt("VisualHostKey", "no", false));
     Ok(list)
 }

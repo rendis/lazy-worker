@@ -8,6 +8,8 @@ pub const NO_FILE: &str = "/dev/null";
 pub const SHARES_CONNECTIONS: bool = true;
 /// The system answers for a `.local` name at once.
 pub const NAMES_ARE_SLOW: bool = false;
+/// The least that still says why a connection failed.
+pub const LOG_LEVEL: &str = "ERROR";
 
 pub fn client() -> &'static str {
     CLIENT

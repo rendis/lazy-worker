@@ -8,6 +8,8 @@ pub const NO_FILE: &str = "NUL";
 pub const SHARES_CONNECTIONS: bool = false;
 /// Windows asks the DNS server for a `.local` name as well, and waits about 11 s for one that does not answer.
 pub const NAMES_ARE_SLOW: bool = true;
+/// The least that still says why a connection failed: at `ERROR` this ssh says nothing when the port is closed.
+pub const LOG_LEVEL: &str = "INFO";
 
 /// The folder that a call of the system names. The environment could name another one.
 fn folder(ask: unsafe extern "system" fn(*mut u16, u32) -> u32) -> PathBuf {

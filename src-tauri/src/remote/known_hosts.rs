@@ -218,6 +218,7 @@ pub fn host_key(layout: &Layout, destination: &Destination) -> Result<HostKey, &
     let mut command = ssh::tool(crate::platform::ssh_tools::client());
     command.args(["-F", "none"]);
     let known_hosts = format!("UserKnownHostsFile={}", ssh::quote(&heard.0, "")?);
+    let log_level = format!("LogLevel={}", crate::platform::ssh_tools::LOG_LEVEL);
     let global = format!("GlobalKnownHostsFile={}", crate::platform::ssh_tools::NO_FILE);
     for option in [
         known_hosts.as_str(),
@@ -233,7 +234,7 @@ pub fn host_key(layout: &Layout, destination: &Destination) -> Result<HostKey, &
         "ClearAllForwardings=yes",
         "AddressFamily=inet",
         "ConnectTimeout=5",
-        "LogLevel=ERROR",
+        &log_level,
     ] {
         command.args(["-o", option]);
     }
