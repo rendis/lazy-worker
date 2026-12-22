@@ -389,9 +389,12 @@ pub fn install(app: &App) -> tauri::Result<()> {
         &controls.activity,
         &controls.caffeinate,
         &controls.proxy,
-        &controls.meetings,
-        &controls.record,
-        &controls.window,
+    ])?;
+    // A system that records no meetings does not list them, as the panel does not.
+    if app.state::<crate::platform::System>().facts().can.meetings {
+        menu.append_items(&[&controls.meetings, &controls.record, &controls.window])?;
+    }
+    menu.append_items(&[
         &PredefinedMenuItem::separator(app)?,
         &controls.wb_screen,
         &controls.wb_board,
