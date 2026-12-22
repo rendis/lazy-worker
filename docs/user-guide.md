@@ -39,7 +39,7 @@ Use the wind-up key in the menu bar to open the panel, open the **Quick launcher
 
 ## Quick launcher
 
-<a href="../src/assets/clips/launcher-loop.mp4"><img src="../src/assets/clips/launcher-poster.jpg" width="560" alt="Watch Miga find a tool in Quick launcher and choose an action with Tab"></a>
+<img src="images/launcher.gif" width="560" alt="Without Quick launcher, Miga looks for a folder on a full shelf until the time runs out. With Quick launcher, she types a few letters, steps through three results and opens the folder.">
 
 Press **⌥Space** (Option + Space) from any app or full-screen Space to open the floating **Quick launcher** without bringing the Lazy Worker panel forward. You can also open it from the menu bar menu. **Keep awake**, when it is off, also shows **30 min** and **1 h** beside **Turn on**: one press turns it on for that long, and it does not change the settings you saved in Awake.
 
@@ -66,7 +66,7 @@ In **Settings**, turn on **Open Lazy Worker at login** to open the installed app
 
 ## Boards
 
-<a href="../src/assets/clips/whiteboard-loop.mp4"><img src="../src/assets/clips/whiteboard-poster.jpg" width="560" alt="Watch Miga draw a diagram on a board and mark the screen"></a>
+<img src="images/whiteboard.gif" width="560" alt="Without Boards, Miga cannot show the people on a call what she means. With Boards, she draws two shapes joined by an arrow on a board, then draws a ring and an arrow directly over the call.">
 
 Open **Home → Tools → Boards** or choose **Boards** in the sidebar. Select **New board** beside **New folder** to start an infinite canvas, or open an existing board by its thumbnail. Give it a title you can find later. Library search checks titles only. Use folders for projects, **Favorites** for boards you return to often and **Recents** to pick up where you left off.
 

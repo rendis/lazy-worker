@@ -89,6 +89,10 @@ const translations = {
     clipDevicesDesc: "Apps, files, screen, and secrets across Macs over SSH.",
     clipAiDesc: "Reach Claude Code, Codex & providers through your own Mac.",
     clipAwakeDesc: "Keep long jobs running and stay active on your schedule.",
+    clipLauncher: "Quick launcher",
+    clipLauncherDesc: "Find and run anything from any app with ⌥Space.",
+    clipBoards: "Boards",
+    clipBoardsDesc: "Draw on an infinite board, or directly over your screen.",
     privKicker: "Architecture & privacy",
     privTitle: "Built like local infrastructure, not a cloud wrapper.",
     privSub:
@@ -206,6 +210,10 @@ const translations = {
     clipDevicesDesc: "Apps, archivos, pantalla y secretos entre Macs por SSH.",
     clipAiDesc: "Usa Claude Code, Codex y proveedores desde tu propio Mac.",
     clipAwakeDesc: "Mantén procesos largos en marcha y activo según tu horario.",
+    clipLauncher: "Buscador rápido",
+    clipLauncherDesc: "Encuentra y ejecuta lo que necesites desde cualquier app con ⌥Espacio.",
+    clipBoards: "Pizarras",
+    clipBoardsDesc: "Dibuja en una pizarra infinita o directamente sobre tu pantalla.",
     privKicker: "Arquitectura y privacidad",
     privTitle: "Hecho como infraestructura local, no como un envoltorio en la nube.",
     privSub:
