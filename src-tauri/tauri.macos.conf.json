@@ -1,13 +1,4 @@
 {
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM2NEY4OTFEMDdCOTA3OTMKUldTVEI3a0hIWWxQTmlxVVdqTDBoSXZqb01LcVg0YW4rRVg4eGZCOTFtbkltTXcydUU0UWpQRzgK",
-      "endpoints": [
-        "https://github.com/rendis/lazy-worker/releases/latest/download/latest.json"
-      ],
-      "requireSignedVersion": true
-    }
-  },
   "bundle": {
     "resources": {
       "src/platform/macos/transcriber/helper/LICENSE-cohere-asr.txt": "LICENSE-cohere-asr.txt"

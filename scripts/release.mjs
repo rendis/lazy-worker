@@ -409,10 +409,12 @@ const keyOutput = run("security", ["find-generic-password", "-s", local.updaterK
   { quiet: true, allowFailure: true });
 if (!keyOutput) fail("could not read the updater key from the keychain.");
 const updaterKey = JSON.parse(keyOutput);
-const configuredKey = JSON.parse(read("src-tauri/tauri.macos.conf.json")).plugins.updater.pubkey;
-const previousKey = previous
-  ? JSON.parse(run("git", ["show", `v${previous}:src-tauri/tauri.macos.conf.json`], { quiet: true })).plugins.updater.pubkey
-  : configuredKey;
+const configuredKey = JSON.parse(read("src-tauri/tauri.conf.json")).plugins.updater.pubkey;
+// Releases before Windows kept the updater in the file of macOS.
+const updaterOf = tag => ["tauri.conf.json", "tauri.macos.conf.json"]
+  .map(file => JSON.parse(run("git", ["show", `${tag}:src-tauri/${file}`], { quiet: true })).plugins?.updater)
+  .find(Boolean);
+const previousKey = previous ? updaterOf(`v${previous}`).pubkey : configuredKey;
 if (updaterKey.publicKey !== configuredKey || configuredKey !== previousKey) {
   fail(previous ? `the updater key must match the one release ${previous} used.` : "the updater key must match the configured one.");
 }
@@ -622,7 +624,7 @@ if (previous) {
       const app = path.join(install, "Lazy Worker.app");
       const binary = path.join(app, "Contents/MacOS/lazy-worker");
       if (plist(app, "CFBundleShortVersionString") !== previous) fail(`the ${arch} baseline is not version ${previous}.`);
-      await runAsync(verifier, [path.join(root, "src-tauri/tauri.macos.conf.json"), previous, binary, platform, endpoint, version])
+      await runAsync(verifier, [path.join(root, "src-tauri/tauri.conf.json"), previous, binary, platform, endpoint, version])
         .catch(error => fail(`the ${arch} update rehearsal failed: ${error.message}`));
       if (plist(app, "CFBundleShortVersionString") !== version) fail(`the ${arch} rehearsal did not install ${version}.`);
       for (const name of ["lazy-worker", "activity-helper", "app-mirror-helper"]) {

@@ -284,7 +284,9 @@ fn channel(app: &AppHandle) -> UpdateChannel {
 /// beta wrote stays readable: a beta only writes what the last stable release reads (AGENTS.md), and the preferences
 /// take a default for a part they cannot read.
 fn updater(app: &AppHandle, channel: UpdateChannel, back: &Arc<AtomicBool>) -> tauri_plugin_updater::Result<Updater> {
-    let builder = app.updater_builder().timeout(Duration::from_secs(30));
+    // On Windows the installer ends this app itself, so the tools that run are noted then.
+    let ending = app.clone();
+    let builder = app.updater_builder().timeout(Duration::from_secs(30)).on_before_exit(move || crate::remember_running(&ending));
     match channel {
         UpdateChannel::Stable if running_beta(app) => {
             let back = Arc::clone(back);
@@ -311,7 +313,12 @@ fn running_beta(app: &AppHandle) -> bool {
 
 async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     let back = Arc::new(AtomicBool::new(false));
-    let available = updater(app, channel(app), &back)?.check().await?;
+    let available = match updater(app, channel(app), &back)?.check().await {
+        Ok(available) => available,
+        // The newest release has nothing for this kind of device.
+        Err(tauri_plugin_updater::Error::TargetNotFound(_) | tauri_plugin_updater::Error::TargetsNotFound(_)) => None,
+        Err(error) => return Err(error),
+    };
     let back = available.is_some() && back.load(Ordering::Relaxed);
 
     let state = app.state::<Mutex<Updates>>();
