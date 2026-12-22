@@ -248,7 +248,11 @@ export function createRouter(host: RouterHost) {
     document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
     // The update lights its row once the view and the tab are in, so the eye finds Restart to update.
     if (route === "settings") {
-      window.setTimeout(() => spotlight(document.getElementById("settings-update-restart")?.closest<HTMLElement>(".settings-row") ?? document.body), 420);
+      window.setTimeout(() => {
+        const row = document.getElementById("settings-update-restart")!.closest<HTMLElement>(".settings-row")!;
+        unfold(row);
+        spotlight(row);
+      }, 420);
     }
   }
 
