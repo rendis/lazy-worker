@@ -1,7 +1,7 @@
 import { desktop } from "../bridge/desktop";
 import type { ActivityAccessibility } from "../bridge/desktop-types";
 import type { Message } from "../i18n/messages";
-import { h, icon, labels } from "../ui/dom";
+import { h, icon, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
 import { rememberExplained, wasExplained } from "../ui/permission";
 import { actionButton, infoTip, permissionState, setPermissionState } from "../ui/ui";
@@ -51,7 +51,7 @@ const actionWords: Record<PermissionAction, { glyph: string; words: Message }> =
  */
 export function mountPermissions(
   host: PermissionsHost, column: HTMLElement,
-  /** `only` lists just those permissions (the first run asks for the ones a person is likely to need now), and `headings: false` draws them as one list with no group titles. */
+  /** `only` lists just those permissions (the first run asks for the ones a person is likely to need now), and `headings: false` draws them as one list with no sections. */
   options: { only?: readonly PermissionId[]; headings?: boolean } = {},
 ) {
   const { bind, retranslate } = labels(host.translate);
@@ -60,7 +60,8 @@ export function mountPermissions(
 
   type Built = { id: PermissionId; root: HTMLElement; state: HTMLElement; buttons: Partial<Record<PermissionAction, HTMLButtonElement>> };
   const rows: Built[] = [];
-  const headings = new Map<PermissionGroup, HTMLElement>();
+  /** The section of each group, which folds as every section of Settings does (`settings.ts`), and the line that says what it holds. */
+  const groups = new Map<PermissionGroup, { root: HTMLElement; summary: HTMLElement }>();
 
   function build(id: PermissionId): Built {
     const state = permissionState({ attributes: { "data-permission-state": id } });
@@ -84,16 +85,19 @@ export function mountPermissions(
   for (const group of ["meetings", "activity", "devices", "general"] as const) {
     const ids = permissionIds.filter(id => groupOf[id] === group && (!host.remote || id === "accessibility") && (!options.only || options.only.includes(id)));
     if (!ids.length) continue;
-    if (options.headings !== false) {
-      const heading = bind(h("h2", { "data-permission-group": group, hidden: true }), groupTitles[group]);
-      headings.set(group, heading);
-      column.append(heading);
+    const built = ids.map(build);
+    rows.push(...built);
+    const roots = built.map(row => row.root);
+    if (options.headings === false) {
+      column.append(...roots);
+      continue;
     }
-    for (const id of ids) {
-      const row = build(id);
-      rows.push(row);
-      column.append(row.root);
-    }
+    const summary = h("p");
+    const root = h("section", { class: "settings-section", "data-permission-group": group, hidden: true },
+      h("div", { class: "settings-section-head" }, h("h2", {}, bind(h("span"), groupTitles[group])), summary),
+      h("div", { class: "collapse", id: `settings-permissions-${group}`, inert: true }, h("div", {}, ...roots)));
+    groups.set(group, { root, summary });
+    column.append(root);
   }
 
   function current(): Reads {
@@ -102,11 +106,15 @@ export function mountPermissions(
 
   function render(): void {
     const now = current();
-    const visible = new Set<PermissionGroup>();
+    const listed = new Map<PermissionGroup, string[]>();
+    let pending: PermissionGroup | undefined;
     for (const row of rows) {
       const shown = describe(row.id, now);
       setHidden(row.root, !shown.visible);
-      if (shown.visible) visible.add(groupOf[row.id]);
+      const group = groupOf[row.id];
+      if (shown.visible) listed.set(group, [...listed.get(group) ?? [], host.translate(titles[row.id])]);
+      // The permission that lights the dot of the tab lights its section too.
+      if (row.id === "accessibility" && shown.state?.kind === "missing") pending = group;
       setHidden(row.state, !shown.state);
       if (shown.state) setPermissionState(row.state, shown.state.kind, host.translate(shown.state.words));
       for (const [action, button] of Object.entries(row.buttons) as [PermissionAction, HTMLButtonElement][]) {
@@ -115,7 +123,11 @@ export function mountPermissions(
       }
     }
     // A group with no row is not shown.
-    for (const [group, heading] of headings) setHidden(heading, !visible.has(group));
+    for (const [group, { root, summary }] of groups) {
+      setHidden(root, !listed.has(group));
+      summary.toggleAttribute("data-pending", group === pending);
+      setText(summary, group === pending ? host.translate("accessibilityPending") : (listed.get(group) ?? []).join(", "));
+    }
   }
 
   /** Reads what macOS lets an app read without asking. It never opens a prompt. */

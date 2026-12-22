@@ -1,7 +1,7 @@
 //! The Windows adapter of `LoginItem`: a value of the `Run` key of this user, which Task Manager and Settings list.
 
 use super::registry;
-use crate::platform::{Code, LoginItem};
+use crate::platform::{login_item::AT_LOGIN, Code, LoginItem};
 use std::sync::Arc;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -29,7 +29,7 @@ impl LoginItem for RunKey {
             let program = std::env::current_exe().map_err(|_| "loginLaunchSaveFailed")?;
             let program = program.to_str().ok_or("loginLaunchSaveFailed")?;
             // The person turns it on here, so an older "off" of Task Manager no longer stands.
-            registry::write_text(RUN, self.0, &format!("\"{program}\"")).and_then(|()| registry::delete(APPROVED, self.0))
+            registry::write_text(RUN, self.0, &format!("\"{program}\" {AT_LOGIN}")).and_then(|()| registry::delete(APPROVED, self.0))
         } else {
             registry::delete(RUN, self.0).and_then(|()| registry::delete(APPROVED, self.0))
         };
@@ -49,7 +49,7 @@ mod tests {
         item.set(true).unwrap();
         assert_eq!(item.enabled(), Ok(true));
         let command = registry::read_text(registry::USER, RUN, item.0).unwrap();
-        assert!(command.to_str().unwrap().starts_with('"') && command.to_str().unwrap().ends_with(".exe\""));
+        assert!(command.to_str().unwrap().starts_with('"') && command.to_str().unwrap().ends_with(".exe\" --at-login"));
         item.set(false).unwrap();
         assert_eq!(item.enabled(), Ok(false));
     }

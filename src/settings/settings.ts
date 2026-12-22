@@ -16,6 +16,9 @@ import { mountPermissions } from "./permissions";
 type SettingsKey = "language" | "theme" | "hideWhileSharing" | "launcherWhileSharing" | "boardsWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel" | "autoUpdate" | ShortcutKey;
 type SettingsSection = "notifications" | "permissions" | "about";
 
+const modeWords: Record<NotificationMode, Message> = { off: "notificationsOff", app: "notificationsApp", system: "notificationsSystem" };
+const soundWords: Record<SoundName, Message> = { tink: "soundTink", pop: "soundPop", glass: "soundGlass" };
+
 /** What the frame gives Settings: the words, the settings, the permission, and the notice of the view. */
 export type SettingsHost = {
   translate(key: Message): string;
@@ -98,26 +101,13 @@ export function mountSettings(host: SettingsHost) {
   tabs.bar.toggleAttribute("data-fit", true);
   settingsPreferences.prepend(tabs.bar, tabs.panels);
 
-  // The titled sections of General fold, one open at a time. The whole line of a title opens it, and its words stay the name.
-  const sections: Disclosure[] = [];
-  for (const section of element("settings-panel-general").querySelectorAll<HTMLElement>(".settings-section")) {
-    const title = section.querySelector("h2")!;
-    const trigger = disclosureTrigger([...title.childNodes], { class: "settings-section-trigger", chevron: "end" });
-    title.append(trigger);
-    const fold = mountDisclosure(trigger, section.querySelector<HTMLElement>(".collapse")!, open => {
-      if (open) for (const other of sections) if (other !== fold) other.set(false);
-    });
-    sections.push(fold);
-    // A window that controls another device has this section alone.
-    if (remote) fold.set(!section.hasAttribute("data-local-only"));
-  }
-
   // Permissions and privacy: the rows of what macOS lets the person decide, after the section about sharing the screen.
   const permissions = mountPermissions({
     translate: host.translate, remote, accessibility: host.accessibility, accessibilityOpening: host.accessibilityOpening,
     openAccessibility: host.openAccessibility, openRoute: host.openRoute, notificationMode: () => host.preferences().notifications.mode,
     fail: host.fail, errorMessage: host.errorMessage,
   }, element("permission-column"));
+  for (const panel of settingsPreferences.querySelectorAll<HTMLElement>(".settings-panel")) foldSections(panel);
   // Where the switch cannot be turned on, it says why and leads to the fix.
   const sharingMissing = permissionMissing({ feature: "hideWhileSharing" });
   element("sharing-missing").append(sharingMissing.root);
@@ -127,9 +117,35 @@ export function mountSettings(host: SettingsHost) {
     if (!settingsPreferences.closest("[data-module-view]")?.hasAttribute("hidden")) void permissions.refresh();
   });
 
+  /** The sections of a tab fold, one open at a time. The whole line of a title opens it, and its words stay the name. */
+  function foldSections(panel: HTMLElement): void {
+    const folds: Disclosure[] = [];
+    for (const section of panel.querySelectorAll<HTMLElement>(".settings-section")) {
+      const title = section.querySelector("h2")!;
+      const trigger = disclosureTrigger([...title.childNodes], { class: "settings-section-trigger", chevron: "end" });
+      title.append(trigger);
+      const fold = mountDisclosure(trigger, section.querySelector<HTMLElement>(".collapse")!, open => {
+        if (open) for (const other of folds) if (other !== fold) other.set(false);
+      });
+      folds.push(fold);
+    }
+    // A window that controls another device leaves out the sections of the viewer: the first one it has is the open one.
+    const own = remote ? folds.filter(fold => !fold.trigger.closest("[data-local-only]")) : folds;
+    if (!own.some(fold => fold.open)) own[0]?.set(true);
+  }
+
+  /** What the line of a section says: what it holds, or, with the pending dot, what waits for the person in it. */
+  function summarize(fold: string, key: Message, waiting = false): void {
+    const line = element(fold).closest(".settings-section")!.querySelector<HTMLElement>(".settings-section-head > p")!;
+    line.dataset.text = key;
+    line.toggleAttribute("data-pending", waiting);
+    setText(line, host.translate(key));
+  }
+
   /** A section of Settings whose content waits for the person carries the pending dot on its tab, with its word for assistive technology. */
   function pending(id: SettingsSection, text: string): void {
     tabs.summary(id, text, text ? "pending" : false);
+    if (id === "about") summarize("settings-updates", text ? "settingsUpdateWaits" : "settingsUpdatesSummary", text !== "");
   }
 
   // Layout belongs to this viewer. A remote window must never change the other device's preferences.
@@ -208,6 +224,7 @@ export function mountSettings(host: SettingsHost) {
     notificationPermissionAction.toggleAttribute("data-attention", shown && state === "denied");
     setCollapse(notificationPermission, shown);
     pending("notifications", shown ? host.translate(state === "denied" ? "notificationsBlocked" : "notificationsAsk") : "");
+    summarize("settings-alerts", shown ? "accessibilityPending" : modeWords[host.preferences().notifications.mode], shown);
   }
 
   async function refreshNotificationPermission(): Promise<void> {
@@ -384,6 +401,7 @@ export function mountSettings(host: SettingsHost) {
           setAttribute(button, "aria-pressed", String(button.dataset.soundName === soundName));
         }
         notificationSound.checked = sound;
+        summarize("settings-sound", sound ? soundWords[soundName] : "off");
         setCollapse(notificationSoundSection, mode !== "off");
         renderNotificationPermission();
       }

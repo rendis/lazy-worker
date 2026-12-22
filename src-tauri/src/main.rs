@@ -263,13 +263,14 @@ struct FirstRun(bool);
 /// The file that says the setup of the first run has not closed yet. `SetSeenVersion`, sent when it closes, removes it.
 pub(crate) const SETUP_PENDING: &str = "setup-pending";
 
-/// Records the running tools, so the launch after an update starts them again.
+/// Records the running tools and whether the panel is open, so the launch after an update brings both back.
 fn remember_running(app: &tauri::AppHandle) {
     let Ok(directory) = app.path().app_config_dir() else {
         return;
     };
+    let panel_open = app.get_webview_window("main").is_some_and(|panel| panel.is_visible().unwrap_or(false));
     if let Ok(mut tools) = app.state::<Controller>().lock() {
-        resume::remember(&directory, &tools.running());
+        resume::remember(&directory, &tools.running(), panel_open);
     };
 }
 
@@ -409,8 +410,12 @@ fn main() {
             // after an update that resumed the running tools, it leaves them alone.
             let mut open_applications = false;
             let mut start_desktop_quick = false;
-            if let Some(resumed) = resume::take(&directory) {
-                for tool in resumed {
+            let resumed = resume::take(&directory);
+            // The panel opens when the person opens the app. After an update it is as it was, and at login only the
+            // menu bar item shows.
+            let opens_panel = resumed.as_ref().map_or_else(|| !system.login_item.opened_app(), |resumed| resumed.panel_open);
+            if let Some(resumed) = resumed {
+                for tool in resumed.tools {
                     tools.set_active(tool, true);
                 }
             } else if start_tools_on_launch {
@@ -614,11 +619,15 @@ fn main() {
             app.manage(launcher::Launcher::new());
             app.manage(whiteboard::Host::new());
             app.manage(whiteboard::screen_assets::ScreenAssets::default());
-            // The panel is made hidden and shows once its page has painted.
+            // The panel is made hidden and shows once its page has painted, when this launch opens it.
             if let Some(panel) = app.get_webview_window("main") {
                 // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame.
                 let _ = panel.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
-                reveal::created(app.handle(), "main");
+                if opens_panel {
+                    reveal::created(app.handle(), "main");
+                } else {
+                    reveal::created_closed(app.handle(), "main");
+                }
             }
             let notifications = inbox::Inbox::open(directory.join("notifications.json"));
             // What a past run stated is stated again while it is still true.
@@ -718,6 +727,7 @@ fn main() {
                 Err(code) => eprintln!("Lazy Worker: the actions are off ({code})"),
             }
             let tray_app = {
+                app.state::<platform::System>().login_item.renew();
                 panel::install(app)?;
                 tray::install(app)?;
                 app.manage(Mutex::new(presentation::Presentation::default()));

@@ -1,7 +1,7 @@
 //! The macOS adapter of `LoginItem`: a LaunchAgent of this user that opens the installed app.
 
 use super::installed_identifier;
-use crate::platform::{Code, LoginItem};
+use crate::platform::{login_item::AT_LOGIN, Code, LoginItem};
 use serde::Serialize;
 use std::{
     fs,
@@ -15,7 +15,7 @@ use std::{
 struct LaunchAgent<'a> {
     label: &'a str,
     associated_bundle_identifiers: [&'a str; 1],
-    program_arguments: [&'a str; 3],
+    program_arguments: [&'a str; 5],
     run_at_load: bool,
 }
 
@@ -24,7 +24,7 @@ impl<'a> LaunchAgent<'a> {
         Self {
             label,
             associated_bundle_identifiers: [bundle_id],
-            program_arguments: ["/usr/bin/open", "-a", bundle_path],
+            program_arguments: ["/usr/bin/open", "-a", bundle_path, "--args", AT_LOGIN],
             run_at_load: true,
         }
     }
@@ -73,9 +73,29 @@ impl LoginItem for Agent {
         let bundle_id = label.trim_end_matches(".login");
         write_agent(&path, &LaunchAgent::new(&label, bundle_id, bundle)).map_err(|_| "loginLaunchSaveFailed")
     }
+
+    /// Adds `AT_LOGIN` to the agent that an earlier version wrote, which opened the app as the person does. Its app stays
+    /// the same, and an agent that already has it, or that is not there, is left alone.
+    fn renew(&self) {
+        let Some((_, path)) = agent() else { return };
+        let Some(agent) = fs::read(&path).ok().and_then(|data| with_mark(&data)) else { return };
+        if let Err(error) = write_agent(&path, &agent) {
+            eprintln!("Could not renew the launch at login: {error}");
+        }
+    }
 }
 
-fn write_agent(path: &std::path::Path, agent: &LaunchAgent<'_>) -> io::Result<()> {
+fn with_mark(data: &[u8]) -> Option<plist::Value> {
+    let mut agent: plist::Value = plist::from_bytes(data).ok()?;
+    let arguments = agent.as_dictionary_mut()?.get_mut("ProgramArguments")?.as_array_mut()?;
+    if arguments.len() != 3 {
+        return None;
+    }
+    arguments.extend(["--args", AT_LOGIN].map(plist::Value::from));
+    Some(agent)
+}
+
+fn write_agent(path: &std::path::Path, agent: &impl Serialize) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory)?;
     }
@@ -103,9 +123,19 @@ mod tests {
             json!({
                 "Label": "test.login",
                 "AssociatedBundleIdentifiers": ["test"],
-                "ProgramArguments": ["/usr/bin/open", "-a", bundle],
+                "ProgramArguments": ["/usr/bin/open", "-a", bundle, "--args", "--at-login"],
                 "RunAtLoad": true
             })
         );
+        assert!(with_mark(&data).is_none(), "an agent with the mark is left alone");
+
+        // The agent of an earlier version gets the mark and keeps the rest.
+        let mut old = decoded.clone();
+        old["ProgramArguments"].as_array_mut().unwrap().truncate(3);
+        let mut data = Vec::new();
+        plist::to_writer_xml(&mut data, &old).unwrap();
+        let mut renewed = Vec::new();
+        plist::to_writer_xml(&mut renewed, &with_mark(&data).unwrap()).unwrap();
+        assert_eq!(plist::from_bytes::<serde_json::Value>(&renewed).unwrap(), decoded);
     }
 }

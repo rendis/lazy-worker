@@ -399,7 +399,7 @@
           <div class="module-body settings-preferences" id="settings-preferences">
             <!-- Tabs over one pane of rows, as in System Settings: every row is its words at the start and its control at the end. -->
             <div class="settings-panel" id="settings-panel-general">
-              <!-- Each section folds under its title, one open at a time, and says what it holds while closed. -->
+              <!-- In every tab each section folds under its title, one open at a time, and says what it holds while closed. -->
               <div class="settings-column" data-local-only>
                 <section class="settings-section" data-local-only>
                   <div class="settings-section-head">
@@ -536,88 +536,116 @@
             </div>
             <div class="settings-panel" id="settings-panel-notifications" data-local-only>
               <div class="settings-column">
-                <div class="settings-row settings-notifications">
-                  <div class="settings-text">
-                    <p class="settings-title" id="notifications-label"><i data-lucide="bell"></i><span data-text="notificationsWhere">Where to tell you</span></p>
-                    <p class="settings-switch-description" id="notifications-description" data-text="notificationsDescription">Where the app tells you about messages, problems and updates.</p>
+                <section class="settings-section">
+                  <div class="settings-section-head">
+                    <h2><span data-text="notificationsAlerts">Alerts</span></h2>
+                    <p data-text="notificationsSystem">Also in macOS</p>
                   </div>
-                  <div data-ui="segments" data-ui-name="notification-mode" data-ui-fit role="group" aria-labelledby="notifications-label" aria-describedby="notifications-description">
-                    <span data-ui-choice data-ui-value="off" data-ui-icon="bell-off" data-ui-words="notificationsOff"></span>
-                    <span data-ui-choice data-ui-value="app" data-ui-icon="app-window" data-ui-words="notificationsApp"></span>
-                    <span data-ui-choice data-ui-value="system" data-ui-icon="bell" data-ui-words="notificationsSystem" aria-pressed="true"></span>
-                  </div>
-                </div>
-                <div class="collapse settings-fold" id="notification-permission" inert>
-                  <div>
-                    <div data-ui="notice" class="notification-permission" id="notification-permission-box" role="status" data-ui-icon="triangle-alert">
-                      <span id="notification-permission-text"></span>
-                      <span data-ui="actionButton" id="notification-permission-action" data-ui-icon="bell"></span>
+                  <div class="collapse" id="settings-alerts" data-open>
+                    <div>
+                      <div class="settings-row settings-notifications">
+                        <div class="settings-text">
+                          <p class="settings-title" id="notifications-label"><i data-lucide="bell"></i><span data-text="notificationsWhere">Where to tell you</span></p>
+                          <p class="settings-switch-description" id="notifications-description" data-text="notificationsDescription">Where the app tells you about messages, problems and updates.</p>
+                        </div>
+                        <div data-ui="segments" data-ui-name="notification-mode" data-ui-fit role="group" aria-labelledby="notifications-label" aria-describedby="notifications-description">
+                          <span data-ui-choice data-ui-value="off" data-ui-icon="bell-off" data-ui-words="notificationsOff"></span>
+                          <span data-ui-choice data-ui-value="app" data-ui-icon="app-window" data-ui-words="notificationsApp"></span>
+                          <span data-ui-choice data-ui-value="system" data-ui-icon="bell" data-ui-words="notificationsSystem" aria-pressed="true"></span>
+                        </div>
+                      </div>
+                      <div class="collapse settings-fold" id="notification-permission" inert>
+                        <div>
+                          <div data-ui="notice" class="notification-permission" id="notification-permission-box" role="status" data-ui-icon="triangle-alert">
+                            <span id="notification-permission-text"></span>
+                            <span data-ui="actionButton" id="notification-permission-action" data-ui-icon="bell"></span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </section>
               </div>
+              <!-- With no alerts there is nothing to hear, so the whole section folds away. -->
               <div class="collapse settings-fold" id="notification-sound-section" data-open>
                 <div>
-                  <div class="settings-row notification-sound-row">
-                    <div class="settings-text">
-                      <label class="settings-title" for="notification-sound"><i data-lucide="volume-2"></i><span data-text="notificationSound">Sound</span></label>
-                      <p class="settings-switch-description" id="notification-sound-description" data-text="notificationSoundDescription">A soft sound when something arrives.</p>
+                  <section class="settings-section">
+                    <div class="settings-section-head">
+                      <h2><span data-text="notificationSound">Sound</span></h2>
+                      <p data-text="soundPop">Pop</p>
                     </div>
-                    <div data-ui="segments" data-ui-name="sound-name" role="group" data-label="notificationSoundName" aria-label="Notification sound">
-                      <span data-ui-choice data-ui-value="tink">Tink</span>
-                      <span data-ui-choice data-ui-value="pop" aria-pressed="true">Pop</span>
-                      <span data-ui-choice data-ui-value="glass">Glass</span>
+                    <div class="collapse" id="settings-sound" inert>
+                      <div>
+                        <div class="settings-row notification-sound-row">
+                          <div class="settings-text">
+                            <label class="settings-title" for="notification-sound"><i data-lucide="volume-2"></i><span data-text="notificationSoundName">Notification sound</span></label>
+                            <p class="settings-switch-description" id="notification-sound-description" data-text="notificationSoundDescription">A soft sound when something arrives.</p>
+                          </div>
+                          <div data-ui="segments" data-ui-name="sound-name" role="group" data-label="notificationSoundName" aria-label="Notification sound">
+                            <span data-ui-choice data-ui-value="tink">Tink</span>
+                            <span data-ui-choice data-ui-value="pop" aria-pressed="true">Pop</span>
+                            <span data-ui-choice data-ui-value="glass">Glass</span>
+                          </div>
+                          <span data-ui="tip" data-ui-text-key="notificationSoundPlay">
+                            <span data-ui="iconButton" class="notification-sound-play" id="notification-sound-play" data-label="notificationSoundPlay" data-ui-icon="play"></span>
+                          </span>
+                          <span data-ui="switch" id="notification-sound" aria-describedby="notification-sound-description" disabled></span>
+                        </div>
+                      </div>
                     </div>
-                    <span data-ui="tip" data-ui-text-key="notificationSoundPlay">
-                      <span data-ui="iconButton" class="notification-sound-play" id="notification-sound-play" data-label="notificationSoundPlay" data-ui-icon="play"></span>
-                    </span>
-                    <span data-ui="switch" id="notification-sound" aria-describedby="notification-sound-description" disabled></span>
-                  </div>
+                  </section>
                 </div>
               </div>
             </div>
             <div class="settings-panel" id="settings-panel-permissions">
               <div class="settings-column" id="permission-column">
                 <!-- What Lazy Worker does while another app captures the screen. It reaches the whole app, so it is its own section. -->
-                <section class="settings-sharing" id="settings-presentation" aria-labelledby="sharing-title" hidden>
-                  <h2 id="sharing-title" data-text="sharingTitle">While sharing the screen</h2>
-                  <div class="settings-row">
-                    <div class="settings-text">
-                      <div class="settings-title permission-heading-title">
-                        <label for="hide-while-sharing"><i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker</span></label>
-                        <span data-ui="infoTip" data-ui-text="sharingLimits"></span>
-                        <span id="sharing-missing"></span>
-                      </div>
-                      <p class="settings-switch-description" id="sharing-description"></p>
-                      <div class="collapse" id="sharing-hidden" inert>
-                        <ul class="sharing-hidden" data-label="sharingHidden">
-                          <li><i data-lucide="panel-top"></i><span data-text="sharingHidesIcon">Menu bar icon</span></li>
-                          <li><i data-lucide="app-window"></i><span data-text="sharingHidesWindow">Main window</span></li>
-                          <li><i data-lucide="audio-lines"></i><span data-text="sharingHidesMeetings">Live meetings</span></li>
-                          <li id="sharing-hides-launcher" hidden><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></li>
-                          <li id="sharing-hides-boards" hidden><i data-lucide="pencil"></i><span data-text="sharingBoards">Drawing and boards</span></li>
-                        </ul>
-                      </div>
-                    </div>
-                    <span data-ui="switch" id="hide-while-sharing" aria-describedby="sharing-description" disabled></span>
+                <section class="settings-section" id="settings-presentation" hidden>
+                  <div class="settings-section-head">
+                    <h2><span data-text="sharingTitle">While sharing the screen</span></h2>
+                    <p data-text="sharingSummary">What hides and what stays at hand</p>
                   </div>
-                  <div class="collapse" id="sharing-exceptions" inert>
-                    <div class="sharing-exceptions" role="group" aria-labelledby="sharing-exceptions-title">
-                      <h3 id="sharing-exceptions-title" data-text="sharingExceptions">Exceptions</h3>
-                      <p class="settings-switch-description" data-text="sharingExceptionsNote">What you turn on here stays available while you share.</p>
+                  <div class="collapse" id="settings-sharing" data-open>
+                    <div>
                       <div class="settings-row">
                         <div class="settings-text">
-                          <label class="settings-title" for="launcher-while-sharing"><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></label>
-                          <p class="settings-switch-description" id="launcher-sharing-description"></p>
+                          <div class="settings-title permission-heading-title">
+                            <label for="hide-while-sharing"><i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker</span></label>
+                            <span data-ui="infoTip" data-ui-text="sharingLimits"></span>
+                            <span id="sharing-missing"></span>
+                          </div>
+                          <p class="settings-switch-description" id="sharing-description"></p>
+                          <div class="collapse" id="sharing-hidden" inert>
+                            <ul class="sharing-hidden" data-label="sharingHidden">
+                              <li><i data-lucide="panel-top"></i><span data-text="sharingHidesIcon">Menu bar icon</span></li>
+                              <li><i data-lucide="app-window"></i><span data-text="sharingHidesWindow">Main window</span></li>
+                              <li><i data-lucide="audio-lines"></i><span data-text="sharingHidesMeetings">Live meetings</span></li>
+                              <li id="sharing-hides-launcher" hidden><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></li>
+                              <li id="sharing-hides-boards" hidden><i data-lucide="pencil"></i><span data-text="sharingBoards">Drawing and boards</span></li>
+                            </ul>
+                          </div>
                         </div>
-                        <span data-ui="switch" id="launcher-while-sharing" aria-describedby="launcher-sharing-description" disabled></span>
+                        <span data-ui="switch" id="hide-while-sharing" aria-describedby="sharing-description" disabled></span>
                       </div>
-                      <div class="settings-row">
-                        <div class="settings-text">
-                          <label class="settings-title" for="boards-while-sharing"><i data-lucide="pencil"></i><span data-text="sharingBoards">Drawing and boards</span></label>
-                          <p class="settings-switch-description" id="boards-sharing-description"></p>
+                      <div class="collapse" id="sharing-exceptions" inert>
+                        <div class="sharing-exceptions" role="group" aria-labelledby="sharing-exceptions-title">
+                          <h3 id="sharing-exceptions-title" data-text="sharingExceptions">Exceptions</h3>
+                          <p class="settings-switch-description" data-text="sharingExceptionsNote">What you turn on here stays available while you share.</p>
+                          <div class="settings-row">
+                            <div class="settings-text">
+                              <label class="settings-title" for="launcher-while-sharing"><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></label>
+                              <p class="settings-switch-description" id="launcher-sharing-description"></p>
+                            </div>
+                            <span data-ui="switch" id="launcher-while-sharing" aria-describedby="launcher-sharing-description" disabled></span>
+                          </div>
+                          <div class="settings-row">
+                            <div class="settings-text">
+                              <label class="settings-title" for="boards-while-sharing"><i data-lucide="pencil"></i><span data-text="sharingBoards">Drawing and boards</span></label>
+                              <p class="settings-switch-description" id="boards-sharing-description"></p>
+                            </div>
+                            <span data-ui="switch" id="boards-while-sharing" aria-describedby="boards-sharing-description" disabled></span>
+                          </div>
                         </div>
-                        <span data-ui="switch" id="boards-while-sharing" aria-describedby="boards-sharing-description" disabled></span>
                       </div>
                     </div>
                   </div>
@@ -633,42 +661,52 @@
                     <p><span data-text="appVersion">Version</span> <span id="app-version"></span></p>
                   </div>
                 </div>
-                <div class="settings-row">
-                  <div class="settings-text">
-                    <p class="settings-title"><i data-lucide="refresh-cw"></i><span data-text="updates">Updates</span></p>
-                    <!-- One line: when it last looked, or the update that waits. The two share one place and crossfade. -->
-                    <p class="settings-switch-description settings-update-line">
-                      <span id="update-check-line"><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></span>
-                      <span id="settings-update-description" hidden></span>
-                    </p>
-                  </div>
-                  <!-- One action at the end: Check for updates, or Restart to update while one waits. -->
-                  <span class="settings-update-action">
-                    <span data-local-only><span data-ui="iconButton" id="update-check" class="update-check" hidden data-ui-icon="refresh-cw" data-ui-tip data-label="checkForUpdates"></span></span>
-                    <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-icon="refresh-cw" data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
-                  </span>
-                </div>
-              </div>
-              <div class="settings-column" data-local-only>
-                <div class="settings-row" data-local-only>
-                  <div class="settings-text">
-                    <p class="settings-title" id="update-channel-label"><i data-lucide="tag"></i><span data-text="updateChannel">Channel</span></p>
-                    <p class="settings-switch-description" id="update-channel-note"></p>
-                  </div>
-                  <div data-ui="segments" data-ui-name="update-channel" data-ui-icons role="group" aria-labelledby="update-channel-label">
-                    <span data-ui-choice data-ui-value="stable" data-ui-icon="shield-check" data-ui-words="updateChannelStable" aria-pressed="true"></span>
-                    <span data-ui-choice data-ui-value="beta" data-ui-icon="flask-conical" data-ui-words="updateChannelBeta"></span>
-                  </div>
-                </div>
-                <div class="settings-row" id="auto-update-row" data-local-only>
-                  <div class="settings-text">
-                    <label class="settings-title" for="auto-update"><i data-lucide="download"></i><span data-text="autoUpdate">Update automatically</span></label>
-                    <p class="settings-switch-description" id="auto-update-description" data-text="autoUpdateNote">Installs a new version when nobody is using this device, never during a meeting, a file transfer or a shell. Only the app restarts.</p>
-                  </div>
-                  <span data-ui="switch" id="auto-update" aria-describedby="auto-update-description" disabled></span>
-                </div>
-                <!-- What's new opens in place (`mountInlineChangelog` in src/app/changelog.ts). -->
+                <!-- What's new opens its window (`mountChangelog` in src/app/changelog.ts). -->
                 <div id="whats-new"></div>
+              </div>
+              <div class="settings-column">
+                <section class="settings-section">
+                  <div class="settings-section-head">
+                    <h2><span data-text="updates">Updates</span></h2>
+                    <p data-text="settingsUpdatesSummary">New version, channel and automatic updates</p>
+                  </div>
+                  <div class="collapse" id="settings-updates" data-open>
+                    <div>
+                      <div class="settings-row">
+                        <div class="settings-text">
+                          <p class="settings-title"><i data-lucide="refresh-cw"></i><span data-text="updateRow">New version</span></p>
+                          <!-- One line: when it last looked, or the update that waits. The two share one place and crossfade. -->
+                          <p class="settings-switch-description settings-update-line">
+                            <span id="update-check-line"><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></span>
+                            <span id="settings-update-description" hidden></span>
+                          </p>
+                        </div>
+                        <!-- One action at the end: Check for updates, or Restart to update while one waits. -->
+                        <span class="settings-update-action">
+                          <span data-local-only><span data-ui="iconButton" id="update-check" class="update-check" hidden data-ui-icon="refresh-cw" data-ui-tip data-label="checkForUpdates"></span></span>
+                          <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-icon="refresh-cw" data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
+                        </span>
+                      </div>
+                      <div class="settings-row" data-local-only>
+                        <div class="settings-text">
+                          <p class="settings-title" id="update-channel-label"><i data-lucide="tag"></i><span data-text="updateChannel">Channel</span></p>
+                          <p class="settings-switch-description" id="update-channel-note"></p>
+                        </div>
+                        <div data-ui="segments" data-ui-name="update-channel" data-ui-icons role="group" aria-labelledby="update-channel-label">
+                          <span data-ui-choice data-ui-value="stable" data-ui-icon="shield-check" data-ui-words="updateChannelStable" aria-pressed="true"></span>
+                          <span data-ui-choice data-ui-value="beta" data-ui-icon="flask-conical" data-ui-words="updateChannelBeta"></span>
+                        </div>
+                      </div>
+                      <div class="settings-row" id="auto-update-row" data-local-only>
+                        <div class="settings-text">
+                          <label class="settings-title" for="auto-update"><i data-lucide="download"></i><span data-text="autoUpdate">Update automatically</span></label>
+                          <p class="settings-switch-description" id="auto-update-description" data-text="autoUpdateNote">Installs a new version when nobody is using this device, never during a meeting, a file transfer or a shell. Only the app restarts.</p>
+                        </div>
+                        <span data-ui="switch" id="auto-update" aria-describedby="auto-update-description" disabled></span>
+                      </div>
+                    </div>
+                  </div>
+                </section>
               </div>
             </div>
           </div>

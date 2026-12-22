@@ -27,7 +27,7 @@ mod install;
 mod jobs;
 mod launcher_window;
 mod link_priority;
-mod login_item;
+pub mod login_item;
 pub mod web_page;
 mod meeting_audio;
 pub mod meeting_screen;

@@ -32,6 +32,8 @@ pub fn plugin() -> plugin::TauriPlugin<Wry> {
                     app.resources_table().add(InstanceLock { _file: file });
                     app.manage(ReopenRequest(request));
                 }
+                // The app already runs, so a launch at login has nothing to open.
+                Err(TryLockError::WouldBlock) if app.state::<crate::platform::System>().login_item.opened_app() => std::process::exit(0),
                 Err(TryLockError::WouldBlock) => {
                     match File::create_new(request) {
                         Ok(_) => {}

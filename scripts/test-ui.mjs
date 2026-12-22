@@ -409,7 +409,7 @@ async function run() {
       await p.locator("#launcher-shortcut-button").waitFor({ state: "visible", timeout: 5000 });
       // The sections of General fold, one open at a time, and a closed one still says what it holds.
       const section = id => p.locator(`[aria-controls="settings-${id}"]`);
-      const openSections = () => p.locator('.settings-section-trigger[aria-expanded="true"]').evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-controls")).join());
+      const openSections = () => p.locator('#settings-panel-general .settings-section-trigger[aria-expanded="true"]').evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-controls")).join());
       assert(await openSections() === "settings-interface", "Settings starts on Interface alone");
       await section("startup").click();
       assert(await openSections() === "settings-startup", "opening a section closes the other");
@@ -461,6 +461,15 @@ async function run() {
       await waitForBoot(p);
       await p.locator('[data-view="settings"]').first().click();
       await p.locator("#settings-tab-permissions").click();
+      // The groups fold, one open at a time, and the one that waits says so with the dot of its tab.
+      const section = id => p.locator(`#settings-panel-permissions [aria-controls="settings-${id}"]`);
+      const opened = (tab = "permissions") => p.locator(`#settings-panel-${tab} .settings-section-trigger[aria-expanded="true"]`).evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-controls")).join());
+      await section("permissions-activity").waitFor({ state: "visible", timeout: 5000 });
+      assert(await opened() === "settings-sharing", "Permissions and privacy opens on its first section");
+      await p.waitForFunction(() => document.querySelector('[data-permission-group="activity"] .settings-section-head > p')?.hasAttribute("data-pending"), null, { timeout: 5000 });
+      assert(await p.locator('[data-permission-group="meetings"] .settings-section-head > p').innerText() === "Microphone, System audio, Screen recording", "a closed group names its permissions");
+      await section("permissions-meetings").click();
+      assert(await opened() === "settings-permissions-meetings", "opening a group closes the one that was open");
       await p.locator('#settings-panel-permissions [data-permission-row="microphone"]').waitFor({ state: "visible", timeout: 5000 });
       const state = id => p.locator(`#settings-panel-permissions [data-permission-state="${id}"]`).getAttribute("data-state");
       await p.waitForFunction(() => document.querySelector('#settings-panel-permissions [data-permission-state="accessibility"]')?.getAttribute("data-state") === "missing", { timeout: 5000 });
@@ -475,6 +484,13 @@ async function run() {
       assert(await p.locator("#permission-window[data-open]").count() === 0, "Allow in the list opens no explanation window");
       await p.waitForFunction(() => document.querySelector('#settings-panel-permissions [data-permission-state="microphone"]')?.getAttribute("data-state") === "allowed", { timeout: 5000 });
       await checkNoHorizontalOverflow(p, "permissions tab");
+      // The other tabs fold the same way.
+      await p.locator("#settings-tab-notifications").click();
+      assert(await opened("notifications") === "settings-alerts", "Notifications opens on Alerts");
+      await p.locator('[aria-controls="settings-sound"]').click();
+      assert(await opened("notifications") === "settings-sound", "Sound opens and Alerts closes");
+      await p.locator("#settings-tab-about").click();
+      assert(await opened("about") === "settings-updates", "About opens on Updates");
       // The permission missing where it bites: Appear active in Home and Meetings own status.
       await p.locator('.sidebar [data-view="tools"]').click();
       await p.locator('[data-permission-missing="activity"]').first().waitFor({ state: "visible", timeout: 5000 });
