@@ -372,6 +372,7 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
   });
 
   function dismiss(): void {
+    results.leave();
     if (native) void desktop.hideLauncher(true).catch(() => {});
     else {
       input.value = "";
@@ -431,7 +432,8 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
         input.value = "";
         meetingHits = [];
         results.reset();
-        setFeedback("");
+        // What waited ran after the launcher closed: if it failed, this is where to say it.
+        if (feedback.dataset.tone !== "error") setFeedback("");
         focusInput();
         window.requestAnimationFrame(() => focusInput());
         window.setTimeout(() => focusInput(), 40);
@@ -441,6 +443,7 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
         });
       });
       await listen("launcher-closed", () => {
+        results.leave();
         input.value = "";
         meetingHits = [];
         setFeedback("");

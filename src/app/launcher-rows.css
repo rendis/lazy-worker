@@ -263,6 +263,7 @@
 }
 
 .ln-act {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -348,6 +349,57 @@
   margin-left: 7px;
   font-size: 11px;
   opacity: .75;
+}
+
+.ln-wait {
+  position: absolute;
+  inset: auto 1px -7px;
+  height: 3px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--warning) 26%, transparent);
+}
+
+.ln-wait::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--warning);
+  transform-origin: left;
+  animation: ln-wait var(--wait) var(--waited) linear both;
+}
+
+/* The words and the icon that a button leaves behind while it turns into another one. */
+.ln-old {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  /* The old words end before the key, also while the button gets narrower. */
+  padding: 0 26px 0 10px;
+  pointer-events: none;
+}
+
+.ln-old[data-narrow="true"] {
+  padding-left: 6px;
+}
+
+.ln-old .ln-act-label {
+  transition: none;
+}
+
+@keyframes ln-wait {
+  from { transform: scaleX(0); }
+}
+
+/* What waits, for a screen reader. */
+.ln-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* A destructive action has the warning tone: an outline while it waits, filled when Enter runs it. */
@@ -440,6 +492,23 @@
   opacity: 1;
 }
 
+/* An action that waits to run: its button is a calm Cancel, over a bar that fills until then. */
+.ln-row .ln-act[data-waiting="true"],
+.ln-row .ln-act[data-waiting="true"]:hover {
+  padding: 0 10px;
+  background: var(--glass-strong);
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.ln-act[data-waiting="true"] .ln-act-label {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  margin-left: 5px;
+}
+
 /* Empty state */
 .ln-empty {
   padding: 32px 16px;
@@ -497,5 +566,9 @@
   .ln-act-label,
   .ln-open {
     transition: none;
+  }
+
+  .ln-wait::before {
+    animation: none;
   }
 }

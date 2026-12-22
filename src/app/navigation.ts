@@ -184,6 +184,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
     places = [];
     meetingRows = [];
     baseStatus = "";
+    lines.leave();
     input.value = "";
     lines.reset();
     results.replaceChildren();
