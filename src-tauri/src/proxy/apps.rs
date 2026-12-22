@@ -200,7 +200,8 @@ pub struct Installs {
     /// The desktop apps that run now. One opens once, so its Open waits until it quits.
     pub claude_app_running: bool,
     pub codex_app_running: bool,
-    /// Whether each of them runs from a launch through the route its card has now, so it needs no restart to use it.
+    /// The same as `*_managed`, by the name that a window of 1.0.0-beta.56 that controls this device reads: without it,
+    /// that window says that an app that runs through its route has to close and open again.
     pub claude_app_routed: bool,
     pub codex_app_routed: bool,
     /// Whether each of them was opened by Lazy Worker on its current saved route (direct or Pass-through).

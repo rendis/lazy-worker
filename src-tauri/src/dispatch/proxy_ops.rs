@@ -29,17 +29,15 @@ pub(super) async fn run(
         }
         Request::DetectProxyApps => {
             let mut installs = tauri::async_runtime::spawn_blocking(proxy::detect).await.map_err(|_| "workerUnavailable")?;
-            // A desktop app that runs through the saved route of its card needs no restart: only the others do.
             let (settings, providers) = {
                 let tools = locked("workerUnavailable")?;
                 (tools.activity.preferences().proxy, tools.providers.clone())
             };
-            let routed = |id: &str| settings.apps.iter().find(|entry| entry.id == id).is_some_and(|entry| providers.routed_through(id, &entry.route));
             let managed = |id: &str| settings.apps.iter().find(|entry| entry.id == id).is_some_and(|entry| providers.managed(id, &entry.route));
-            installs.claude_app_routed = installs.claude_app_running && routed("claude-app");
-            installs.codex_app_routed = installs.codex_app_running && routed("codex-app");
             installs.claude_app_managed = installs.claude_app_running && managed("claude-app");
             installs.codex_app_managed = installs.codex_app_running && managed("codex-app");
+            installs.claude_app_routed = installs.claude_app_managed;
+            installs.codex_app_routed = installs.codex_app_managed;
             json(installs)
         }
         Request::OpenProxyInstallPage { client } => open_install_page(app.state::<crate::platform::System>().web_page.as_ref(), &client),
@@ -58,16 +56,9 @@ pub(super) async fn run(
                 (tools.activity.preferences().proxy, tools.providers.clone())
             };
             #[cfg(unix)]
-            match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
-                Some(proxy::Route::DevicePlan { device }) => {
-                    let permit = app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id));
-                    return super::launch::pass_through_route(app, controller, &settings, &id, super::launch::Through::Device(device), super::launch::Mode::Open, permit).await.map(|_| Value::Null)
-                }
-                Some(proxy::Route::HubPassThrough { hub, via }) => {
-                    let permit = app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id));
-                    return super::launch::pass_through_route(app, controller, &settings, &id, super::launch::Through::Hub(hub, via), super::launch::Mode::Open, permit).await.map(|_| Value::Null)
-                }
-                _ => {}
+            if let Some(through) = settings.apps.iter().find(|entry| entry.id == id).and_then(|entry| super::launch::Through::of(&entry.route)) {
+                let permit = app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id));
+                return super::launch::pass_through_route(app, controller, &settings, &id, through, super::launch::Mode::Open, permit).await.map(|_| Value::Null);
             }
             let is_desktop = proxy::BuiltIn::of(&id).is_some_and(proxy::BuiltIn::is_app);
             // If a direct desktop app was already opened externally, `open` only brings it to front: do not claim its PID as ours.
@@ -111,13 +102,8 @@ pub(super) async fn run(
                     (tools.activity.preferences().proxy, tools.providers.clone())
                 };
                 // Only a desktop app whose saved route leaves through another device: a route of this device needs no restart.
-                let route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone());
-                let through = match route.clone() {
-                    Some(proxy::Route::DevicePlan { device }) => super::launch::Through::Device(device),
-                    Some(proxy::Route::HubPassThrough { hub, via }) => super::launch::Through::Hub(hub, via),
-                    _ => return Err("reopenNothing"),
-                };
-                let route = route.ok_or("reopenNothing")?;
+                let route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()).ok_or("reopenNothing")?;
+                let through = super::launch::Through::of(&route).ok_or("reopenNothing")?;
                 let permit = app.try_state::<super::app_guard::AppGuard>().map(|g| g.begin_launch(&id));
                 let client = id.clone();
                 tauri::async_runtime::spawn_blocking(move || providers.quit_to_reopen(&client, &route, &proxy::SystemDesktop))

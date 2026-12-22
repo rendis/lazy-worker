@@ -100,8 +100,8 @@ export type UpdateStatus = { version: string | null; back: boolean; checked: num
 /** How far an update that installs is: bytes while it downloads (`total` null when unknown), then `installing`. */
 export type UpdateProgress = { downloaded: number; total: number | null; installing: boolean };
 /**
- * Which built-in tools are on this device, and which desktop apps run now. `Routed` says a running app was opened through
- * the connection its card has now, so it needs no restart; one that runs without it opens through it only after a restart.
+ * Which built-in tools are on this device, and which desktop apps run now. `Managed` says Lazy Worker opened a running app
+ * with the connection its card has now, so it needs no restart. `Routed` is the name an older device gives the same answer.
  */
 export type ProxyInstalls = {
   claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;

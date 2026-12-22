@@ -272,6 +272,17 @@ fn banner(entry: &Entry, spanish: bool) -> Option<(String, String)> {
                 "Closed after launching outside, but reopening with this connection failed.".into(),
             )
         }),
+        "proxyAppOutside" => Some(if spanish {
+            (
+                format!("{} sigue abierta por fuera de Lazy Worker", param("name")),
+                if param("detail") == "reopenQuitTimeout" { "No se cerró. Puede que te esté preguntando algo." } else { "Sigue abierta sin su conexión." }.into(),
+            )
+        } else {
+            (
+                format!("{} still runs outside Lazy Worker", param("name")),
+                if param("detail") == "reopenQuitTimeout" { "It did not close. It may be asking you something." } else { "It stays open without its connection." }.into(),
+            )
+        }),
         _ => None,
     }
 }

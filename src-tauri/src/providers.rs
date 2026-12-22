@@ -991,22 +991,10 @@ impl Providers {
     /// the paired device `device`. Its Chromium network stack cannot send a key, so the listener of this
     /// launch takes connections without one and logs each. It lives while the app's process runs, so an
     /// app that runs already is refused: `open` would not give it the proxy.
-    #[cfg_attr(not(test), allow(dead_code))]
+    ///
+    /// The background thread that finds the app's process holds `permit` until it does or `APP_START_TIMEOUT` elapses.
+    /// Its flag is set only after `desktop.open` succeeds, so an earlier error leaves no post-drop grace window behind.
     pub fn launch_pass_through_app(
-        &self,
-        device: &str,
-        owner: Owner,
-        name: &str,
-        desktop: Arc<dyn Desktop>,
-        streams: Arc<dyn DeviceStreams>,
-    ) -> Result<(), &'static str> {
-        self.launch_pass_through_app_with_permit(device, owner, name, desktop, streams, None)
-    }
-
-    /// Same as `launch_pass_through_app`, holding `permit` inside the background PID-claim thread until the app's
-    /// process is claimed or `APP_START_TIMEOUT` elapses. Sets `opened` only after `desktop.open` succeeds so pre-open
-    /// errors never leave a post-drop grace window behind.
-    pub fn launch_pass_through_app_with_permit(
         &self,
         device: &str,
         owner: Owner,
@@ -1761,7 +1749,7 @@ mod tests {
         let opened = streams.opened.clone();
         let desktop = Arc::new(FakeDesktop::default());
         let device = "0123456789abcdef0123456789abcdef";
-        providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams.clone()).unwrap();
+        providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams.clone(), None).unwrap();
         let launch = desktop.opened.lock().unwrap()[0].clone();
         assert_eq!(launch.bundle, "com.anthropic.claudefordesktop");
         let port: u16 = launch.args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
@@ -1780,7 +1768,7 @@ mod tests {
 
         // The app runs now, so a second launch could not give it the proxy.
         assert_eq!(
-            providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams).err(),
+            providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams, None).err(),
             Some("passThroughAppRunning")
         );
         // Its process is found and holds the listener. It quits: the listener and its tunnel end.
@@ -1879,7 +1867,7 @@ mod tests {
         let streams = device_streams();
         let desktop = Arc::new(FakeDesktop::default());
         let first = providers_at(&dir);
-        first.launch_pass_through_app(DEVICE, app_owner(DEVICE), "Claude App", desktop.clone(), streams.clone()).unwrap();
+        first.launch_pass_through_app(DEVICE, app_owner(DEVICE), "Claude App", desktop.clone(), streams.clone(), None).unwrap();
         let port: u16 = desktop.opened.lock().unwrap()[0].args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
         let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while launches::load(&dir).is_empty() {

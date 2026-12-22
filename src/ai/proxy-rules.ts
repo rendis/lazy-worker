@@ -112,8 +112,7 @@ export function enforceEligible(app: ProxyApp): boolean {
 export function needsRestart(ctx: ProxyContext, app: ProxyApp): boolean {
   if (!isApp(app) || !runningApp(ctx, app) || blocked(ctx, app) !== undefined) return false;
   if (app.route.kind !== "devicePlan" && app.route.kind !== "hubPassThrough") return false;
-  const installs = ctx.state.installs;
-  return !(app.id === "claude-app" ? installs?.claudeAppRouted : installs?.codexAppRouted);
+  return !managedApp(ctx, app);
 }
 
 /** Whether Close and reopen is the way to open the app: its launch lost its port, or it runs without its connection. */

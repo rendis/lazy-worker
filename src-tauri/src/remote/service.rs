@@ -1424,28 +1424,23 @@ impl Service {
         })
     }
 
-    /// Streams for the Shared internet of a hub that controls this device, or another device that the hub bridges (`via`).
-    /// Refuses when the hub is not permitted, no longer shares Pass-through, has Pass-through off, or its link is down.
-    pub fn hub_pass_through_streams(&self, hub: &str, via: Option<&str>) -> Result<Arc<dyn crate::providers::DeviceStreams>, &'static str> {
+    /// The Pass-through that a hub shares with this device now, its own or (`via`) the one of another device that it
+    /// bridges. Refuses when the hub is not permitted, does not share it, or has it off. Its link may be down.
+    pub fn hub_pass_through_service(&self, hub: &str, via: Option<&str>) -> Result<super::stream::Service, &'static str> {
         use super::stream::Service as Shared;
         let shared = self.hub_share(hub).ok_or("hubNotShared")?;
-        let service = match via {
-            Some(via) => {
-                if !shared.bridged_from(via).is_some_and(|bridged| bridged.pass_through) {
-                    return Err("hubNotShared");
-                }
-                Shared::bridged(via, Shared::PassThrough)
-            }
-            None => {
-                if !shared.pass_through {
-                    return Err("hubNotShared");
-                }
-                if !shared.pass_through_on {
-                    return Err("passThroughOffOn");
-                }
-                Shared::PassThrough
-            }
-        };
+        match via {
+            // The hub bridges only a Pass-through that is on there.
+            Some(via) if shared.bridged_from(via).is_some_and(|bridged| bridged.pass_through) => Ok(Shared::bridged(via, Shared::PassThrough)),
+            None if shared.pass_through && shared.pass_through_on => Ok(Shared::PassThrough),
+            None if shared.pass_through => Err("passThroughOffOn"),
+            _ => Err("hubNotShared"),
+        }
+    }
+
+    /// The streams to that Pass-through, for a request that must not wait for a link that is down.
+    pub fn hub_pass_through_streams(&self, hub: &str, via: Option<&str>) -> Result<Arc<dyn crate::providers::DeviceStreams>, &'static str> {
+        let service = self.hub_pass_through_service(hub, via)?;
         if !self.hub_ready(hub, &service) {
             return Err("hubChannelUnavailable");
         }
