@@ -78,7 +78,7 @@ import { readBoardFile } from "./media";
 import { NarrationSession } from "./narration";
 import { narrationControls } from "./narration-bar";
 import { button, divider, el, makeIcon, openQuestionDialog } from "./panel-parts";
-import { addPanelGrip, obstacles, placeBar, position, resetPanel } from "./placement";
+import { addPanelGrip, bars, clearOfBars, obstacles, openSpot, placeBar, position, type RectLike, resetPanel, setScreenBar } from "./placement";
 import { mergeControlChanges, PREFS_STORAGE_KEY, readPreferences, restoreControls, type SavedControlPreferences, savePreferences } from "./preferences";
 import { bounds, groupCommand, transform } from "./selection";
 import { stylePickers } from "./style-pickers";
@@ -144,6 +144,8 @@ export type WhiteboardWorkspaceHandle = {
   renderPreviewPng(): Promise<Uint8Array | null>;
   triggerExportPng(anchor: HTMLElement): void;
   syncControls(): void;
+  /** The Screen bar moved: what hangs from it goes along. */
+  followBars(): void;
   destroy(): void;
 };
 
@@ -235,8 +237,10 @@ export function mountWhiteboardWorkspace(
   let popup = "";
   let clearAsk: ConfirmCard | undefined;
   let anchorButton: DOMRect | null = null;
+  let opener: HTMLElement | null = null;
   let menuPoint: Point2 | null = null;
   let barHidden = hooks.showToolbar === false;
+  setScreenBar(() => (transparent && !barHidden && hooks.screenTopAnchor?.()) || null);
   let collapsedTool: EditorTool | null = null;
   let panelSelection = "";
   let toastTimer = 0;
@@ -349,6 +353,7 @@ export function mountWhiteboardWorkspace(
   function toast(text: string): void {
     feedback.textContent = text;
     hideNow(feedback, false);
+    clearOfBars(feedback);
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => hideNow(feedback, true), text.length > 65 ? 5500 : 2400);
   }
@@ -479,8 +484,7 @@ export function mountWhiteboardWorkspace(
   function show(k: string, anchor: HTMLElement | DOMRect | null | undefined, render: () => void): void {
     const resize = panelMotion(menu);
     const entering = menu.hidden || popup !== k;
-    const isRect = anchor instanceof DOMRect;
-    let b: HTMLElement | null = isRect ? null : (anchor ?? null);
+    let b: HTMLElement | null = anchor instanceof DOMRect ? null : (anchor ?? null);
     if (k === "style" && (!b || !quick.contains(b))) {
       const active = e.selected.length
         ? context.querySelector<HTMLElement>("[data-command=style]")
@@ -489,12 +493,8 @@ export function mountWhiteboardWorkspace(
           tools.querySelector<HTMLElement>(".active");
       if (active?.getClientRects().length) b = active;
     }
-    const rect = isRect
-      ? anchor
-      : b?.isConnected && b.getClientRects().length
-        ? b.getBoundingClientRect()
-        : anchorButton || tools.getBoundingClientRect();
-    anchorButton = rect;
+    opener = b;
+    if (anchor instanceof DOMRect) anchorButton = anchor;
     menu.replaceChildren();
     showPanel(menu);
     popup = k;
@@ -506,76 +506,54 @@ export function mountWhiteboardWorkspace(
       addPanelGrip(menu, tr("wbMovePanel"));
     }
     if (entering) revealOptions(menu);
-    const strip =
-      b && context.contains(b)
-        ? context.getBoundingClientRect()
-        : b && quick.contains(b)
-          ? quick.getBoundingClientRect()
-          : b?.closest<HTMLElement>(".wb-glass")
-            ? b.closest<HTMLElement>(".wb-glass")!.getBoundingClientRect()
-            : rect;
-    const above = strip.top - 16;
-    const below = window.innerHeight - strip.bottom - 16;
-    menu.style.maxHeight = "";
-    if (
-      [
-        "stroke",
-        "tips",
-        "swatches",
-        "ink",
-        "text-fill",
-        "text-border",
-        "measure",
-        "fill",
-        "diameter",
-        "radius",
-        "opacity",
-        "shape",
-        "recolor",
-      ].includes(k)
-    ) {
-      place(
-        menu,
-        rect.left + (rect.width - menu.offsetWidth) / 2,
-        above >= menu.offsetHeight ? strip.top - menu.offsetHeight - 7 : strip.bottom + 7,
-      );
-    } else if (Math.max(above, below) < 200) {
-      const x =
-        rect.right + menu.offsetWidth + 16 <= window.innerWidth
-          ? rect.right + 10
-          : rect.left - menu.offsetWidth - 10;
-      place(menu, x, rect.top + (rect.height - menu.offsetHeight) / 2);
-    } else {
-      menu.style.maxHeight = `${Math.max(above, below)}px`;
-      place(
-        menu,
-        rect.left + (rect.width - menu.offsetWidth) / 2,
-        above >= below ? strip.top - menu.offsetHeight - 9 : strip.bottom + 9,
-      );
-    }
+    placeMenu();
     resize?.();
   }
 
+  /** Puts the open panel beside the bar it came from, on the side that its other bars leave free. */
+  function placeMenu(): void {
+    if (opener?.isConnected && opener.getClientRects().length) anchorButton = opener.getBoundingClientRect();
+    else if (transparent && (popup === "more" || popup === "keys")) anchorButton = hooks.screenTopAnchor?.(popup) ?? anchorButton;
+    const rect = (anchorButton ??= tools.getBoundingClientRect());
+    const strip = opener?.closest(".wb-glass")?.getBoundingClientRect() ?? rect;
+    menu.style.maxHeight = "";
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const x = clamp(rect.left + (rect.width - width) / 2, 7, window.innerWidth - width - 7);
+    const behind = opener && context.contains(opener) ? selectionRect() : null;
+    const spot = openSpot(strip, { x, width, height }, window.innerHeight, bars(), { behind });
+    if (spot) {
+      menu.style.maxHeight = `${spot.room}px`;
+      place(menu, x, spot.y);
+    } else {
+      const beside = rect.right + width + 16 <= window.innerWidth ? rect.right + 10 : rect.left - width - 10;
+      place(menu, beside, rect.top + (rect.height - height) / 2);
+    }
+  }
+
+  /** The options of the tool open from its button, toward the larger part of the page, where their own panels have room too. */
   function alignQuick(): void {
     if (quick.hidden) return;
-    if (transparent && hooks.screenTopAnchor) {
-      const anchor = hooks.screenTopAnchor(`tool:${e.tool}`);
-      const inUpperHalf = anchor.top + anchor.height / 2 < window.innerHeight / 2;
-      const top = inUpperHalf
-        ? anchor.bottom + 8
-        : anchor.top - quick.offsetHeight - 8;
-      place(quick, anchor.left + (anchor.width - quick.offsetWidth) / 2, top);
-      return;
-    }
-    const r = tools.getBoundingClientRect();
-    const active = tools.querySelector<HTMLElement>(".active")?.getBoundingClientRect() || r;
+    const bar = tools.getBoundingClientRect();
+    const anchor = transparent && hooks.screenTopAnchor
+      ? hooks.screenTopAnchor(`tool:${e.tool}`)
+      : tools.querySelector<HTMLElement>(".active")?.getBoundingClientRect() || bar;
+    const strip = transparent ? anchor : bar;
     place(
       quick,
-      active.left + (active.width - quick.offsetWidth) / 2,
-      r.top > quick.offsetHeight + 76 || r.bottom + quick.offsetHeight + 14 > window.innerHeight
-        ? r.top - quick.offsetHeight - 7
-        : r.bottom + 7,
+      anchor.left + (anchor.width - quick.offsetWidth) / 2,
+      strip.top + strip.height / 2 < window.innerHeight / 2 ? strip.bottom + 8 : strip.top - quick.offsetHeight - 8,
     );
+  }
+
+  /** What hangs from the bars follows them when they move. */
+  function followBars(): void {
+    alignQuick();
+    const box = context.hidden ? null : selectionRect();
+    if (box) placeBar(context, box);
+    clearOfBars(narrationBar);
+    clearOfBars(feedback);
+    if (!menu.hidden && !menuPoint) placeMenu();
   }
 
   function chosenColors(o: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
@@ -879,7 +857,7 @@ export function mountWhiteboardWorkspace(
     tools.style.transform = "none";
     tools.style.bottom = "auto";
     place(tools, x, y);
-    alignQuick();
+    followBars();
   }
 
   function clearAll(): void {
@@ -1126,15 +1104,21 @@ export function mountWhiteboardWorkspace(
     addPanelGrip(context, tr("wbMovePanel"), close);
     for (const child of Array.from(context.querySelectorAll<HTMLElement>("button:not(.wb-panel-grip)"))) hint(child);
 
-    const line = single && o?.type === "arrow";
-    const b = bounds(line ? [{ ...o, headStart: "none", headEnd: "none" }] : items, e.objects);
-    if (b) {
-      const sRect = surface.getBoundingClientRect();
-      const [x, y] = client([b.x, b.y], e.v);
-      placeBar(context, { x: sRect.left + x, y: sRect.top + y, width: b.w * e.v.zoom, height: b.h * e.v.zoom });
-    }
+    const box = selectionRect();
+    if (box) placeBar(context, box);
     if (entering) revealOptions(context, true);
     transition?.();
+  }
+
+  function selectionRect(): RectLike | null {
+    const items = e.selected;
+    const [o] = items;
+    const line = items.length === 1 && o.type === "arrow";
+    const b = bounds(line ? [{ ...o, headStart: "none", headEnd: "none" }] : items, e.objects);
+    if (!b) return null;
+    const sRect = surface.getBoundingClientRect();
+    const [x, y] = client([b.x, b.y], e.v);
+    return { x: sRect.left + x, y: sRect.top + y, width: b.w * e.v.zoom, height: b.h * e.v.zoom };
   }
 
   let lastReportedUiKey = "";
@@ -1210,6 +1194,7 @@ export function mountWhiteboardWorkspace(
 
     toolbar();
     playback.render();
+    clearOfBars(narrationBar);
     selectionBar();
   }
 
@@ -1435,7 +1420,8 @@ export function mountWhiteboardWorkspace(
     close();
     const sRect = surface.getBoundingClientRect();
     menuPoint = world([x - sRect.left, y - sRect.top], e.v);
-    anchorButton = new DOMRect(x, y, 0, 0);
+    const point = (anchorButton = new DOMRect(x, y, 0, 0));
+    opener = null;
     menu.replaceChildren();
     showPanel(menu);
     menu.style.maxHeight = "";
@@ -1444,7 +1430,11 @@ export function mountWhiteboardWorkspace(
     actionMenu();
     if (e.ids.length) addPanelGrip(menu, tr("wbMovePanel"));
     revealOptions(menu);
-    place(menu, x + menu.offsetWidth + 12 < window.innerWidth ? x + 5 : x - menu.offsetWidth - 5, y + 4);
+    const width = menu.offsetWidth;
+    const left = Math.max(7, x + width + 12 < window.innerWidth ? x + 5 : x - width - 5);
+    const spot = openSpot(point, { x: left, width, height: menu.offsetHeight }, window.innerHeight, bars(), { down: true });
+    if (spot) menu.style.maxHeight = `${spot.room}px`;
+    place(menu, left, spot?.y ?? y + 4);
   }
 
   function commands(): void {
@@ -2026,7 +2016,7 @@ export function mountWhiteboardWorkspace(
   const onResize = () => {
     if (!narrationBar.hidden && narrationBar.style.top) place(narrationBar, narrationBar.offsetLeft, narrationBar.offsetTop);
     if (tools.style.transform === "none") moveBar(tools.offsetLeft, tools.offsetTop);
-    else alignQuick();
+    else followBars();
   };
 
   let ctrlHintsVisible = false;
@@ -2155,6 +2145,7 @@ export function mountWhiteboardWorkspace(
     triggerExportPng(anchor) {
       run("export", anchor);
     },
+    followBars,
     syncControls() {
       lastReportedUiKey = "";
       changed();

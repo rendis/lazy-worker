@@ -8,7 +8,7 @@ import { contextActions } from "./context-menu";
 import { contrast, displayStyle } from "./contrast";
 import { CURATED_EMOJIS, emojis } from "./emoji";
 import { anchor, arrowHeads, elbowVertices, resizeViewport, route } from "./geometry";
-import { position } from "./placement";
+import { openSpot, position } from "./placement";
 import { bounds, canErase, erase, fitDisplayMarks, groupCommand, hit, lasso, selectionIds, transform } from "./selection";
 import { BUILTIN_STICKERS, STICKER_PREFIX, lookupSticker } from "./stickers";
 import type { ArrowObject, BoardObject, InkObject, ShapeObject } from "./types";
@@ -192,6 +192,29 @@ test("contrast, placement, emoji, stickers, and context menu invariants", () => 
   assert.ok(lookupSticker(`${STICKER_PREFIX}idea`));
   assert.deepEqual(contextActions([]), [["paste"]]);
   assert.ok(contextActions([rectShape("a", 1, 0, 0)]).flat().includes("label"));
+});
+
+test("a panel opens on the side that its own bars leave free", () => {
+  const swatches = { x: 400, width: 200, height: 40 };
+  const main = { x: 100, y: 51, width: 900, height: 46 };
+  const options = { x: 350, y: 105, width: 300, height: 46 };
+  // The options under the main bar: their panel goes down, though it would fit over the main bar.
+  assert.deepEqual(openSpot(options, swatches, 640, [main, options]), { ...openSpot(options, swatches, 640, [main]), y: 159 });
+  // The same at the foot of the screen goes up.
+  assert.equal(openSpot({ ...options, y: 526 }, swatches, 640, [{ ...main, y: 580 }])?.y, 478);
+  // A panel of the main bar jumps over the options, and a bar out of its way changes nothing.
+  assert.equal(openSpot(main, { ...swatches, height: 300 }, 640, [main, options])?.y, 159);
+  assert.equal(openSpot(main, swatches, 640, [{ ...options, x: 700 }])?.y, 105);
+  // It leaves the selection in sight while there is room, and covers it before leaving its strip.
+  const strip = { x: 350, y: 200, width: 300, height: 46 };
+  const behind = { x: 300, y: 282, width: 400, height: 100 };
+  assert.equal(openSpot(strip, swatches, 640, [], { behind })?.y, 152);
+  assert.equal(openSpot({ ...strip, y: 8 }, swatches, 640, [], { behind: { ...behind, y: 70 } })?.y, 62);
+  // The menu of a point goes down while it fits there.
+  const point = { x: 390, y: 400, width: 0, height: 0 };
+  assert.equal(openSpot(point, { ...swatches, height: 150 }, 640, [], { down: true })?.y, 408);
+  assert.equal(openSpot({ ...point, y: 560 }, { ...swatches, height: 150 }, 640, [], { down: true })?.y, 402);
+  assert.equal(openSpot({ x: 0, y: 100, width: 400, height: 46 }, { ...swatches, x: 0, height: 300 }, 240, []), null);
 });
 
 test("autosave drains new edits once when navigation and a timer overlap", async () => {

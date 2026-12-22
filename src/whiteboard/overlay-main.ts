@@ -12,6 +12,7 @@ import {
   openCapturePreview,
   uint8ToBase64,
 } from "./engine/capture-preview";
+import { clearOfBars, openSpot } from "./engine/placement";
 import { compositeDesktopAndMarks } from "./engine/capture-composite";
 import type { BoardObject, Box } from "./engine/types";
 import { fitScale } from "./engine/drawing";
@@ -52,6 +53,10 @@ let captureBoxEl: HTMLDivElement | null = null;
 function showNoticeBadge(text: string, durationMs = 2600): void {
   focusBadge.textContent = text;
   setHidden(focusBadge, false);
+  focusBadge.style.top = "";
+  const bar = screenTopAnchor();
+  const at = focusBadge.getBoundingClientRect();
+  if (bar.left < at.right && bar.right > at.left && bar.top < at.bottom && bar.bottom > at.top) focusBadge.style.top = `${bar.bottom + 8}px`;
   window.clearTimeout(badgeTimer);
   badgeTimer = window.setTimeout(() => setHidden(focusBadge, true), durationMs);
 }
@@ -83,6 +88,8 @@ function askDiscard(): void {
   dialog.addEventListener("keydown", event => event.stopPropagation());
   document.body.append(dialog);
   dialog.showModal();
+  clearOfBars(dialog);
+  if (dialog.style.bottom) dialog.style.top = "auto";
   // As on the strip, the safe answer has the focus.
   question.actions.querySelector<HTMLButtonElement>("button:last-child")?.focus();
 }
@@ -196,9 +203,11 @@ function positionRegion(box: HTMLElement, bar: HTMLElement, r: RegionRect): void
   box.style.top = `${r.y}px`;
   box.style.width = `${r.width}px`;
   box.style.height = `${r.height}px`;
-  const below = r.y + r.height + 14;
-  const top = below <= window.innerHeight - 58 ? below : r.y >= 66 ? r.y - 60 : window.innerHeight - 58;
-  bar.style.top = `${Math.max(8, top)}px`;
+  const screenBar = screenTopAnchor();
+  const panel = { x: r.x + r.width / 2 - 190, width: 380, height: 46 };
+  const top = openSpot(r, panel, window.innerHeight, [screenBar], { down: true })?.y
+    ?? (screenBar.bottom > window.innerHeight - 66 ? screenBar.top - 54 : window.innerHeight - 58);
+  bar.style.top = `${top}px`;
   bar.style.left = `clamp(190px, ${r.x + r.width / 2}px, calc(100% - 190px))`;
 }
 
@@ -342,24 +351,27 @@ const workspace = mountWhiteboardWorkspace(root, {
   onCtrlHintsChanged(active) {
     void desktop.setWhiteboardCtrlHints(active);
   },
-  screenTopAnchor(target?: string) {
-    const overlay = currentSnapshot?.plan.overlays[displayId];
-    const display = currentSnapshot?.displays.find(d => d.id === displayId);
-    const ox = overlay?.mode === "interactive" ? overlay.frame.x : (display?.frame.x ?? 0);
-    const oy = overlay?.mode === "interactive" ? overlay.frame.y : (display?.frame.y ?? 0);
-    const cf = currentSnapshot?.controlsFrame;
-    if (cf) {
-      const localY = Math.round(cf.y - oy);
-      if (!target) return new DOMRect(cf.x - ox, localY, cf.width, cf.height);
-      const anchors = currentSnapshot?.controlsAnchors ?? {};
-      // What the bar has no button for opens at More, where it is chosen.
-      const center = anchors[target] ?? (target === `tool:${currentSnapshot?.overlayUi.activeTool}` ? anchors["tool:active"] : undefined) ?? anchors.more ?? cf.width / 2;
-      return new DOMRect(Math.round(cf.x - ox + center - 17), localY, 34, 46);
-    }
-    const topInset = display ? Math.max(0, display.visibleFrame.y - display.frame.y) : 37;
-    return new DOMRect(Math.round(window.innerWidth / 2) - 17, topInset + 14, 34, 46);
-  },
+  screenTopAnchor,
 });
+
+/** Where the Screen bar, or one of its buttons, is on this page. The bar is another window. */
+function screenTopAnchor(target?: string): DOMRect {
+  const overlay = currentSnapshot?.plan.overlays[displayId];
+  const display = currentSnapshot?.displays.find(d => d.id === displayId);
+  const ox = overlay?.mode === "interactive" ? overlay.frame.x : (display?.frame.x ?? 0);
+  const oy = overlay?.mode === "interactive" ? overlay.frame.y : (display?.frame.y ?? 0);
+  const cf = currentSnapshot?.controlsFrame;
+  if (cf) {
+    const localY = Math.round(cf.y - oy);
+    if (!target) return new DOMRect(cf.x - ox, localY, cf.width, cf.height);
+    const anchors = currentSnapshot?.controlsAnchors ?? {};
+    // What the bar has no button for opens at More, where it is chosen.
+    const center = anchors[target] ?? (target === `tool:${currentSnapshot?.overlayUi.activeTool}` ? anchors["tool:active"] : undefined) ?? anchors.more ?? cf.width / 2;
+    return new DOMRect(Math.round(cf.x - ox + center - 17), localY, 34, 46);
+  }
+  const topInset = display ? Math.max(0, display.visibleFrame.y - display.frame.y) : 37;
+  return new DOMRect(Math.round(window.innerWidth / 2) - 17, topInset + 14, 34, 46);
+}
 
 function applySnapshot(snapshot: WhiteboardSnapshot): void {
   const previousOverlay = currentSnapshot?.plan.overlays[displayId];
@@ -372,6 +384,7 @@ function applySnapshot(snapshot: WhiteboardSnapshot): void {
     draftRegion = { ...currentSnapshot.plan.activeRegion };
   }
   const becameActive = currentSnapshot?.plan.activeDisplay !== displayId || previousOverlay?.mode !== "interactive";
+  const barMoved = JSON.stringify([currentSnapshot?.controlsFrame, currentSnapshot?.controlsAnchors]) !== JSON.stringify([snapshot.controlsFrame, snapshot.controlsAnchors]);
   const wasCapturing = currentSnapshot?.plan.capturing;
   currentSnapshot = snapshot;
   applyWhiteboardLook(snapshot.look);
@@ -418,6 +431,7 @@ function applySnapshot(snapshot: WhiteboardSnapshot): void {
     !isActiveDisplay || overlay.selectingRegion || pickingCaptureArea || snapshot.plan.controls.toolbarHidden,
   );
   if (becameActive) workspace.syncControls();
+  else if (barMoved) workspace.followBars();
 
   if (snapshot.plan.focusTransferredTo === displayId) {
     const info = snapshot.displays.find(d => d.id === displayId);
