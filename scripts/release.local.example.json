@@ -2,5 +2,6 @@
   "signingIdentity": "Developer ID Application: Your Name (TEAMID)",
   "notaryProfile": "the notarytool keychain profile name",
   "updaterKeyService": "the keychain item that holds the updater key as JSON",
-  "rustHome": "~/optional/folder/with/cargo/and/rustup"
+  "rustHome": "~/optional/folder/with/cargo/and/rustup",
+  "windowsBuilder": { "ssh": ["-i", "~/.ssh/optional-key", "user@windows-device"] }
 }

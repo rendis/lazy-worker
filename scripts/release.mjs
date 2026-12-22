@@ -9,13 +9,15 @@
 // the latest release, never sees it. `publish` makes a reviewed draft public and moves the beta channel: the release
 // `channel-beta` holds one `latest.json`, the newest of the betas and the stable releases, which the Beta choice of the
 // app reads, and that version's two installers under fixed names, which the README links while no stable release exists. A dry run does every step for the current version and stops before it changes the repository or GitHub.
-// Local names, such as the signing identity, come from `.release.local.json`.
+// With `windowsBuilder` in `.release.local.json`, the release carries the Windows installers too
+// (`scripts/windows-installers.mjs`). Local names, such as the signing identity, come from that file.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { buildWindowsInstallers, windowsInstaller, windowsTargets } from "./windows-installers.mjs";
 import { appEntitlements, meetingHelpers, signMeetingHelpers } from "./sign-helpers.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -140,7 +142,7 @@ const versionPattern = /^\d+\.\d+\.\d+(-beta\.\d+)?$/;
 const betaChannel = "channel-beta";
 /** The installers every release carries under fixed names; the beta channel keeps the newest beta's copy of each. */
 const installers = ["Lazy-Worker-apple-silicon.dmg", "Lazy-Worker-intel.dmg"];
-const betaChannelNotes = "Holds the newest beta: the update manifest that Settings › About › Beta reads, and its two installers, which the README links. Do not delete it.";
+const betaChannelNotes = "Holds the newest beta: the update manifest that Settings › About › Beta reads, and its installers, which the README links. Do not delete it.";
 
 /** Compares two versions as semver does: 1.1.0-beta.1 < 1.1.0-beta.2 < 1.1.0. */
 function compareVersions(a, b) {
@@ -249,8 +251,9 @@ function publish(version) {
     }
     const next = path.join(work, "next");
     fs.mkdirSync(next);
-    // The manifest and the two installers of this version, so the fixed download links always give the newest beta.
-    const files = ["latest.json", ...installers];
+    // The manifest and the installers of this version, so the fixed download links always give the newest beta.
+    const windows = windowsTargets.map(({ arch }) => windowsInstaller(arch)).filter(name => release.assets.some(asset => asset.name === name));
+    const files = ["latest.json", ...installers, ...windows];
     for (const file of files) {
       run("gh", ["release", "download", tag, "--repo", repository, "--pattern", file, "--dir", next], { quiet: true });
     }
@@ -524,6 +527,17 @@ for (const { arch, triple } of targets) {
     console.log(`${arch}: accepted by Apple, stapled, and accepted by Gatekeeper.`);
   }));
 }
+// Windows builds on its own device while Apple checks the apps.
+if (local.windowsBuilder) {
+  step("Build Windows");
+  try {
+    buildWindowsInstallers({ builder: local.windowsBuilder, out: packages });
+  } catch (error) {
+    fail(`the Windows installers were not built. ${error.message}`);
+  }
+} else {
+  console.log("`.release.local.json` has no `windowsBuilder`, so this release has no Windows installers.");
+}
 step("Wait for the notarization of the apps");
 await Promise.all(notarizations);
 
@@ -537,15 +551,23 @@ const manifest = {
   pub_date: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
   platforms: {},
 };
+/** Signs what the updater downloads with the key that the app checks, and names it in the manifest. */
+const offer = (platform, file) => {
+  run(path.join(root, "node_modules/.bin/tauri"), ["signer", "sign", "--app-version", version, file], {
+    env: { TAURI_SIGNING_PRIVATE_KEY: updaterKey.privateKey, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updaterKey.password ?? "" },
+    quiet: true,
+  });
+  manifest.platforms[platform] = {
+    signature: fs.readFileSync(`${file}.sig`, "utf8").trim(),
+    url: `https://github.com/${repository}/releases/download/${tag}/${path.basename(file)}`,
+  };
+};
 for (const { arch, platform } of targets) {
   const app = path.join(stage, arch, "Lazy Worker.app");
   // The ZIP is for people. The tarball holds the stapled app for the updater.
   run("ditto", ["-c", "-k", "--keepParent", app, artifact(arch, "zip")]);
   run("/usr/bin/tar", ["--disable-copyfile", "-czf", artifact(arch, "app.tar.gz"), "-C", path.dirname(app), path.basename(app)]);
-  run(path.join(root, "node_modules/.bin/tauri"), ["signer", "sign", "--app-version", version, artifact(arch, "app.tar.gz")], {
-    env: { TAURI_SIGNING_PRIVATE_KEY: updaterKey.privateKey, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updaterKey.password ?? "" },
-    quiet: true,
-  });
+  offer(platform, artifact(arch, "app.tar.gz"));
   // The disk image is for people who install by dragging the app to Applications.
   // Its name has no version, so a link to the latest release always finds it.
   // dmgbuild lays out the window: the background with Miga, and each icon on its pad.
@@ -575,15 +597,14 @@ for (const { arch, platform } of targets) {
       fail(`Gatekeeper does not accept the ${arch} disk image as notarized.`);
     }
   }));
-  manifest.platforms[platform] = {
-    signature: fs.readFileSync(artifact(arch, "app.tar.gz.sig"), "utf8").trim(),
-    url: `https://github.com/${repository}/releases/download/${tag}/${path.basename(artifact(arch, "app.tar.gz"))}`,
-  };
 }
+const windows = local.windowsBuilder ? windowsTargets : [];
+for (const { arch, platform } of windows) offer(platform, path.join(packages, windowsInstaller(arch)));
 // Stapling changes a disk image, so its checksum is taken once Apple answered for both.
 await Promise.all(images);
 fs.writeFileSync(path.join(packages, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
 const checksums = targets.flatMap(({ arch }) => [diskImage(arch), artifact(arch, "zip"), artifact(arch, "app.tar.gz")])
+  .concat(windows.map(({ arch }) => path.join(packages, windowsInstaller(arch))))
   .map(file => `${sha256(file)}  ${path.basename(file)}`).join("\n") + "\n";
 fs.writeFileSync(path.join(packages, "SHA256SUMS.txt"), checksums);
 console.log(fs.readdirSync(packages).sort().join("\n"));
@@ -654,8 +675,8 @@ step("Publish a draft");
 const notes = path.join(stage, "release-notes.md");
 fs.writeFileSync(notes, `${summary}
 ${isBeta(version) ? "\nThis is a beta: new features first, before they are fully tested. Choose **Beta** in Settings › About to get betas, and go back to the stable version there at any time.\n" : ""}
-If you use an earlier Lazy Worker, choose **Restart to update** when the update appears. To install it for the first time, download **Lazy-Worker-apple-silicon.dmg** or **Lazy-Worker-intel.dmg**, open it, and drag **Lazy Worker** to Applications. The [README](https://github.com/${repository}#install) shows how to tell which Mac you have. Every package is signed with Developer ID and notarized.
-`);
+If you use an earlier Lazy Worker, choose **Restart to update** when the update appears. To install it for the first time, download **Lazy-Worker-apple-silicon.dmg** or **Lazy-Worker-intel.dmg**, open it, and drag **Lazy Worker** to Applications. The [README](https://github.com/${repository}#install) shows how to tell which Mac you have. Every Mac package is signed with Developer ID and notarized.
+${windows.length ? `\nOn Windows 11, download **${windowsInstaller("x64")}**, or **${windowsInstaller("arm64")}** for a device with an ARM processor, and open it. Windows can say that it does not know the publisher, because the installer has no Windows certificate yet: choose **More info**, then **Run anyway**.\n` : ""}`);
 run("git", ["tag", "-a", tag, "-m", `Lazy Worker ${version}`]);
 run("git", ["push", "--quiet", "origin", "main", tag]);
 const url = run("gh", ["release", "create", tag, "--repo", repository, "--verify-tag", "--draft",
