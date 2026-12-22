@@ -74,7 +74,7 @@ const home = mountHome({
   start: () => remote ? undefined : {
     tour: guide?.seen() ?? true,
     quick: preferences.quickStart.activity || preferences.quickStart.caffeinate || preferences.quickStart.proxy,
-    accessibility: accessibility === "granted" ? true : accessibility === "required" || accessibility === "unavailable" ? false : undefined,
+    accessibility: !desktop.showsAccessibility ? undefined : accessibility === "granted" ? true : accessibility === "required" || accessibility === "unavailable" ? false : undefined,
     meetings: preferences.meetings,
   },
   followStart: step => {
