@@ -14,7 +14,7 @@ pub use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER as USER, HKEY_L
 /// The longest value that is read, in bytes. `Path` is the longest one there is, and Windows caps it at this.
 const MAX_VALUE: usize = 64 * 1024;
 
-fn wide(text: &str) -> Vec<u16> {
+pub(super) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 

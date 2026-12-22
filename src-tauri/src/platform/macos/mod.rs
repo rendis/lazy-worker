@@ -2,6 +2,7 @@
 //! and turns on its flag in `capabilities`.
 
 mod applications;
+pub mod child;
 mod clipboard;
 mod device_info;
 mod discovery;
@@ -68,7 +69,7 @@ pub fn system() -> System {
         power: power::adapter(),
         presence: presence::adapter(),
         notifier: notifier::adapter(),
-        clipboard: clipboard::adapter(),
+        clipboard: clipboard(),
         login_item: login_item::adapter(),
         web_page: web_page::adapter(),
         settings: settings::adapter(),
@@ -91,6 +92,10 @@ pub fn system() -> System {
         whiteboard_host: whiteboard_host::adapter(),
         capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, meetings, whiteboard: true, ..Capabilities::none() },
     }
+}
+
+pub fn clipboard() -> Arc<dyn super::Clipboard> {
+    clipboard::adapter()
 }
 
 pub fn user_session() -> Arc<dyn super::UserSession> {

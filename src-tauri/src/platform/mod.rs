@@ -137,6 +137,8 @@ pub use imp::symlink;
 pub use channel::CHANNEL_PATH_MAX;
 /// The user and the process at the other end of a local channel, as the kernel says.
 pub use imp::local::peer;
+/// What each child process gets from the system it starts on (`spawn::command`).
+pub use imp::child;
 /// Runs a closure with the native window and web view of a Tauri window, on the thread that owns windows.
 pub use imp::meeting_window::with_native;
 /// The helper that draws the icons of applications.
@@ -307,6 +309,11 @@ pub fn system() -> System {
 /// passphrase of the device key).
 pub fn secrets() -> Arc<dyn SecretStore> {
     imp::secrets()
+}
+
+/// The clipboard of this system, the same adapter `System` holds, for code that copies outside a request.
+pub fn clipboard() -> Arc<dyn Clipboard> {
+    imp::clipboard()
 }
 
 /// The session of the person, the same adapter `System` holds, for code that runs outside the app or before it.

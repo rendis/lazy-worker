@@ -151,6 +151,9 @@ fn the_window_listens_from_the_first_sound_and_shows_the_words_of_the_last_secon
     let f = fixture(10, 20_000, MicrophoneAccess::Allowed);
     f.open("mic");
     f.until("ready");
+    // Two seconds come first and the rest after they were heard. A busy device could otherwise read all of it at once.
+    f.audio.pass.store(40, std::sync::atomic::Ordering::SeqCst);
+    f.wait(|progress| progress.heard_count >= 1);
     f.play();
     let progress = f.wait(|progress| progress.heard_count >= 2);
     assert!(progress.hearing, "the model is loaded");

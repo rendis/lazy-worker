@@ -101,6 +101,10 @@ pub fn power() -> Arc<dyn Power> {
 pub fn notifier() -> Arc<dyn Notifier> {
     Arc::new(Unsupported)
 }
+/// What a system without an adapter adds to every child process: nothing.
+pub mod child {
+    pub fn prepare(_: &mut std::process::Command) {}
+}
 pub fn clipboard() -> Arc<dyn Clipboard> {
     Arc::new(Unsupported)
 }

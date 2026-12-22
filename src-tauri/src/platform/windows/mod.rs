@@ -1,6 +1,8 @@
 //! The Windows adapters, one file per intent. An intent that Windows has no adapter for answers `unsupported`, and its
 //! flag in `capabilities` stays off, so the webview says so instead of offering it.
 
+pub mod child;
+mod clipboard;
 pub mod console;
 pub mod device_info;
 pub mod files;
@@ -15,20 +17,25 @@ pub mod presence;
 pub mod processes;
 pub mod registry;
 pub mod screen_cover;
+mod secrets;
 pub mod secure;
 pub mod session_activity;
+mod settings;
+mod shell;
 pub mod ssh_tools;
 pub mod stream;
 pub mod terminal;
 pub mod tray_icon;
 pub mod user_session;
+mod web_page;
 
-pub use super::unsupported::{meeting_window, released, secrets, settings};
+pub use super::unsupported::meeting_window;
+pub use secrets::released;
 
 #[cfg(test)]
 pub use files::symlink;
 
-use super::{unsupported, Capabilities, Jobs, DeviceInfo, System, Terminal, UserSession};
+use super::{unsupported, Capabilities, Clipboard, DeviceInfo, Jobs, SecretStore, System, SystemSettings, Terminal, UserSession};
 use std::sync::Arc;
 
 /// The identifier of this build, from the configuration it was built with (`build.rs`). A test build has its own.
@@ -51,13 +58,29 @@ pub fn system() -> System {
         notifier: notifier::adapter(),
         screen_cover: screen_cover::adapter(),
         login_item: login_item::adapter(),
-        capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, ..Capabilities::none() },
+        secrets: secrets(),
+        clipboard: clipboard(),
+        settings: settings(),
+        web_page: web_page::adapter(),
+        capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, secrets: true, clipboard: true, settings: true, ..Capabilities::none() },
         ..unsupported::system()
     }
 }
 
 pub fn jobs() -> Arc<dyn Jobs> {
     jobs::adapter()
+}
+
+pub fn secrets() -> Arc<dyn SecretStore> {
+    secrets::adapter()
+}
+
+pub fn clipboard() -> Arc<dyn Clipboard> {
+    clipboard::adapter()
+}
+
+pub fn settings() -> Arc<dyn SystemSettings> {
+    settings::adapter()
 }
 
 pub fn user_session() -> Arc<dyn UserSession> {
