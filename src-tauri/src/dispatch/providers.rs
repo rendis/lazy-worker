@@ -3,14 +3,8 @@
 use super::*;
 
 /// Provider servers run only where the gateway does.
-#[cfg(not(unix))]
-pub(super) async fn run(request: Request, _: Origin, _: &AppHandle, _: &Controller) -> Result<Value, &'static str> {
-    let _ = request;
-    Err("unsupported")
-}
 
 /// Runs a provider request. Keys go to the Keychain and come back as `hasKey` only.
-#[cfg(unix)]
 pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
     use super::launch::{provider_route, route_line, Mode};
     use crate::providers;
@@ -193,7 +187,6 @@ pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, contr
 
 /// What a paired device reads of the provider servers of this one: every server, and whether it has
 /// Control here, which lets it use them and turn their gateways on or off.
-#[cfg(unix)]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SharedProviders {
@@ -214,13 +207,11 @@ pub(super) struct SharedProviders {
     pub(super) remote_power: bool,
 }
 
-#[cfg(unix)]
 fn allowed() -> bool {
     true
 }
 
 /// The security event of a device that turned a gateway of this Mac on or off, with the server id.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn gateway_event(peer: &str, server: &str, active: bool, outcome: &str) -> crate::remote::log::Entry {
     crate::remote::log::Entry::new(Some(peer), None, if active { "providerGatewayOn" } else { "providerGatewayOff" }, outcome)
         .with_detail(server)

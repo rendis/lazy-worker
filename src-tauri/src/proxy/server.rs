@@ -86,7 +86,6 @@ struct PeerState {
 /// One end of a connection: a TCP socket of this Mac, or the app socket of a stream.
 enum Conn {
     Tcp(TcpStream),
-    #[cfg(unix)]
     Unix(crate::platform::Duplex),
 }
 
@@ -94,7 +93,6 @@ impl Conn {
     fn try_clone(&self) -> io::Result<Self> {
         Ok(match self {
             Self::Tcp(stream) => Self::Tcp(stream.try_clone()?),
-            #[cfg(unix)]
             Self::Unix(stream) => Self::Unix(stream.try_clone()?),
         })
     }
@@ -102,7 +100,6 @@ impl Conn {
     fn shutdown(&self, how: Shutdown) {
         let _ = match self {
             Self::Tcp(stream) => stream.shutdown(how),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.shutdown(how),
         };
     }
@@ -110,7 +107,6 @@ impl Conn {
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             Self::Tcp(stream) => stream.set_read_timeout(timeout),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.set_read_timeout(timeout),
         }
     }
@@ -120,7 +116,6 @@ impl Read for Conn {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Tcp(stream) => stream.read(buffer),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.read(buffer),
         }
     }
@@ -130,7 +125,6 @@ impl Write for Conn {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         match self {
             Self::Tcp(stream) => stream.write(buffer),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.write(buffer),
         }
     }
@@ -138,7 +132,6 @@ impl Write for Conn {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Self::Tcp(stream) => stream.flush(),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.flush(),
         }
     }
@@ -233,7 +226,6 @@ pub(crate) mod interfaces {
     }
 
     /// Each address of this machine with the name of its interface, such as `en0` or `utun4`.
-    #[cfg(unix)]
     pub fn own_interfaces() -> Vec<(String, IpAddr)> {
         use std::net::{Ipv4Addr, Ipv6Addr};
         let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
@@ -272,10 +264,6 @@ pub(crate) mod interfaces {
         addresses
     }
 
-    #[cfg(not(unix))]
-    pub fn own_interfaces() -> Vec<(String, IpAddr)> {
-        Vec::new()
-    }
 }
 
 struct Shared {
@@ -355,7 +343,6 @@ pub struct Streams(Arc<Shared>);
 impl Streams {
     /// Serves one stream of the paired device `peer` until either side closes. Answers the code of a
     /// refusal, for the security log, or nothing.
-    #[cfg(unix)]
     pub fn serve(&self, peer: &str, name: Option<String>, stream: crate::platform::Duplex) -> Option<&'static str> {
         let visitor = Visitor { key: peer.to_owned(), name, device: true };
         serve(Conn::Unix(stream), visitor, &self.0).unwrap_or(None)

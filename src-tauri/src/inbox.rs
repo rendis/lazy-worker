@@ -149,10 +149,7 @@ fn is_id(text: &str) -> bool {
 
 /// Text for people from anywhere: one line, no invisible characters, and bounded.
 fn clean_value(text: &str) -> String {
-    #[cfg(unix)]
     let text = crate::remote::peers::clean_name(text);
-    #[cfg(not(unix))]
-    let text: String = text.chars().filter(|c| !c.is_control()).collect();
     text.chars().take(MAX_PARAM_VALUE).collect()
 }
 
@@ -692,7 +689,6 @@ mod tests {
         assert!(again.list().is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_list_is_readable_by_this_user_only_also_over_an_older_file() {
         let path = folder().join("notifications.json");

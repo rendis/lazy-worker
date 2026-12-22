@@ -126,10 +126,8 @@ pub fn desktop_line(id: &str) -> Option<String> {
 }
 
 /// Opens desktop apps through the system and finds their processes.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub struct SystemDesktop;
 
-#[cfg(unix)]
 impl crate::providers::Desktop for SystemDesktop {
     fn pid(&self, bundle: &str) -> Option<i32> {
         platform::running_pid(bundle)
@@ -182,7 +180,6 @@ pub fn launch(settings: &ProxySettings, id: &str) -> Result<(), &'static str> {
 }
 
 /// Runs a command line in Terminal through a `.command` script named `name`.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub fn open_in_terminal(name: &str, command: &str) -> Result<(), &'static str> {
     if command.starts_with("open ") {
         return Err("proxyLaunchFailed");
@@ -473,17 +470,14 @@ mod platform {
         Err("proxyLaunchUnsupported")
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn running_pid(_bundle: &str) -> Option<i32> {
         None
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn open_desktop(_launch: &super::DesktopLaunch) -> Result<(), &'static str> {
         Err("proxyLaunchUnsupported")
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn quit_app(_bundle: &str, _pid: i32) -> Result<(), &'static str> {
         Err("proxyLaunchUnsupported")
     }

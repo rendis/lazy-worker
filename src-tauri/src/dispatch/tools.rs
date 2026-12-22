@@ -69,7 +69,6 @@ pub(super) async fn run(
             let statuses = tools.statuses();
             drop(tools);
             // A device that turns the Pass-through of this Mac on or off leaves a security event.
-            #[cfg(unix)]
             if let (ToolId::Proxy, Some(peer)) = (tool, origin.peer()) {
                 let outcome = if active { statuses.proxy.error.unwrap_or("ok") } else { "ok" };
                 let event = if active { "passThroughOn" } else { "passThroughOff" };

@@ -317,7 +317,6 @@ pub struct Preferences {
     /// here turned it off. Only the person at this device chooses it.
     pub auto_update: bool,
     /// The provider servers of this Mac. Their keys are in the Keychain, never here.
-    #[cfg(unix)]
     pub providers: Vec<crate::providers::ProviderServer>,
     /// Where the app tells the person about something new.
     pub notifications: NotificationSettings,
@@ -350,7 +349,6 @@ impl Default for Preferences {
             seen_version: None,
             update_channel: UpdateChannel::default(),
             auto_update: true,
-            #[cfg(unix)]
             providers: Vec::new(),
             notifications: NotificationSettings::default(),
             launcher_shortcut: crate::platform::Shortcut::default(),
