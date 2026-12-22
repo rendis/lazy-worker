@@ -1,3 +1,4 @@
+use crate::platform::LocalStream;
 use super::*;
 use crate::{
     dispatch::authorize,
@@ -208,8 +209,8 @@ fn setup_handler(limits: Limits, handler: impl Handler, fake: Fake) -> Setup {
 }
 
 impl Setup {
-    fn connect(&self, peer: &str) -> (UnixStream, BufReader<UnixStream>) {
-        let stream = UnixStream::connect(&self.socket).unwrap();
+    fn connect(&self, peer: &str) -> (LocalStream, BufReader<LocalStream>) {
+        let stream = LocalStream::connect(&self.socket).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -227,14 +228,14 @@ impl Setup {
     }
 }
 
-fn ask(stream: &mut UnixStream, reader: &mut BufReader<UnixStream>, request: Value) -> Value {
+fn ask(stream: &mut LocalStream, reader: &mut BufReader<LocalStream>, request: Value) -> Value {
     writeln!(stream, "{}", serde_json::json!({ "request": request })).unwrap();
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     serde_json::from_str(&line).unwrap_or(Value::Null)
 }
 
-fn at_end(reader: &mut BufReader<UnixStream>) -> bool {
+fn at_end(reader: &mut BufReader<LocalStream>) -> bool {
     let mut rest = String::new();
     matches!(reader.read_line(&mut rest), Ok(0) | Err(_))
 }
@@ -252,7 +253,7 @@ struct Linked {
 }
 
 fn link_to(setup: &Setup, id: &str, name: crate::remote::stream::StreamName) -> Linked {
-    let (ours, theirs) = UnixStream::pair().unwrap();
+    let (ours, theirs) = LocalStream::pair().unwrap();
     let output = helper::Output::new(theirs.try_clone().unwrap());
     let (socket, peer) = (setup.socket.clone(), DeviceId::parse(id).unwrap());
     let (done, code) = std::sync::mpsc::channel();
@@ -333,7 +334,7 @@ fn a_forged_hello_from_a_local_process_is_refused() {
     let setup = setup_handler(LIMITS, Checked, Fake::default());
     setup.pair(ID_A, true, true);
     let said = |hello: Value| {
-        let mut stream = UnixStream::connect(&setup.socket).unwrap();
+        let mut stream = LocalStream::connect(&setup.socket).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         writeln!(stream, "{hello}").unwrap();
         // A request right after the hello gets no answer of its own. The helper of a stream
@@ -570,7 +571,7 @@ fn a_bad_stream_hello_is_refused_and_logged_without_content() {
     let setup = setup("stream-hello");
     setup.pair(ID_A, true, true);
     let hello = |body: Value| {
-        let mut stream = UnixStream::connect(&setup.socket).unwrap();
+        let mut stream = LocalStream::connect(&setup.socket).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         writeln!(stream, "{}", serde_json::json!({ "hello": body })).unwrap();
         let mut line = String::new();
@@ -584,7 +585,7 @@ fn a_bad_stream_hello_is_refused_and_logged_without_content() {
     assert!(hello(serde_json::json!({"peer": ID_A, "stream": "mux:provider:p-kimi", "shell": true})).contains("badHello"));
     assert!(hello(serde_json::json!({"pair": true, "stream": "mux:provider:p-kimi"})).contains("badHello"));
     // Bytes before the answer are refused: the helper waits for `ok`.
-    let mut early = UnixStream::connect(&setup.socket).unwrap();
+    let mut early = LocalStream::connect(&setup.socket).unwrap();
     early.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let line = format!("{}\nPOST / HTTP/1.1\r\n\r\n", serde_json::json!({"hello": {"peer": ID_A, "stream": "mux:provider:p-kimi"}}));
     early.write_all(line.as_bytes()).unwrap();
@@ -834,7 +835,7 @@ fn an_unknown_or_malformed_hello_is_refused() {
         "{\"hello\":{\"pair\":false}}\n",
         "{\"hello\":{\"peer\":\"x\",\"pair\":true}}\n",
     ] {
-        let mut stream = UnixStream::connect(&setup.socket).unwrap();
+        let mut stream = LocalStream::connect(&setup.socket).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -962,7 +963,7 @@ fn connections_past_the_cap_are_turned_away() {
     let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
     let held: Vec<_> = (0..MAX_CONNECTIONS)
         .map(|count| {
-            let stream = UnixStream::connect(&setup.socket).unwrap();
+            let stream = LocalStream::connect(&setup.socket).unwrap();
             while setup.server.shared.live.load(Ordering::SeqCst) <= count {
                 assert!(Instant::now() < deadline, "the server did not count the held connections");
                 thread::sleep(Duration::from_millis(1));
@@ -970,7 +971,7 @@ fn connections_past_the_cap_are_turned_away() {
             stream
         })
         .collect();
-    let over = UnixStream::connect(&setup.socket).unwrap();
+    let over = LocalStream::connect(&setup.socket).unwrap();
     // The test sends nothing. The server never reads, and a close with unread input can reset the
     // connection on macOS before the answer is read. A busy machine can also make the server close
     // first, and then socket options fail with EINVAL, so only the timeout is skipped.
@@ -1122,7 +1123,7 @@ fn the_helper_ends_with_an_error_for_an_oversize_line_and_for_an_unknown_peer() 
 
 /// Connects as a device that is pairing, and sends the lines.
 fn pairing_talk(setup: &Setup, lines: &[&str]) -> Vec<String> {
-    let mut stream = UnixStream::connect(&setup.socket).unwrap();
+    let mut stream = LocalStream::connect(&setup.socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -1175,7 +1176,7 @@ fn a_silent_pairing_client_is_cut_and_frees_the_slot() {
         .pairing
         .open(PeerPermissions::default())
         .unwrap();
-    let stream = UnixStream::connect(&setup.socket).unwrap();
+    let stream = LocalStream::connect(&setup.socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -1205,7 +1206,7 @@ fn a_pairing_session_ends_when_the_server_stops() {
         .pairing
         .open(PeerPermissions::default())
         .unwrap();
-    let stream = UnixStream::connect(&setup.socket).unwrap();
+    let stream = LocalStream::connect(&setup.socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -1340,14 +1341,14 @@ fn grant_shell(setup: &Setup, id: &str, until: crate::devices::ShellUntil) {
 struct ShellRun {
     sink: Sink,
     result: std::sync::mpsc::Receiver<i32>,
-    input: UnixStream,
+    input: LocalStream,
 }
 
 fn run_shell(setup: &Setup, id: &str, build: impl FnOnce(&std::path::Path) -> std::process::Command + Send + 'static) -> ShellRun {
     let (socket, peer) = (setup.socket.clone(), DeviceId::parse(id).unwrap());
     let sink = Sink::default();
     let (done, result) = std::sync::mpsc::channel();
-    let (input, theirs) = UnixStream::pair().unwrap();
+    let (input, theirs) = LocalStream::pair().unwrap();
     let output = sink.clone();
     thread::spawn(move || {
         let code = helper::shell_session_with(
@@ -1404,7 +1405,7 @@ fn wait_for_screen(sink: &Sink, text: &str) {
     }
 }
 
-fn type_keys(input: &mut UnixStream, text: &[u8]) {
+fn type_keys(input: &mut LocalStream, text: &[u8]) {
     for chunk in text.chunks(crate::remote::terminal::MAX_KEYS) {
         input.write_all(&crate::remote::terminal::Frame::Keys(chunk.to_vec()).encode()).unwrap();
     }
@@ -1569,7 +1570,7 @@ fn the_pairing_hello_cannot_ask_for_a_shell() {
         serde_json::json!({"hello": {"shell": true}}),
         serde_json::json!({"hello": {"peer": ID_A, "pair": true, "shell": true}}),
     ] {
-        let stream = UnixStream::connect(&setup.socket).unwrap();
+        let stream = LocalStream::connect(&setup.socket).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         writeln!(&stream, "{hello}").unwrap();
         let mut line = String::new();
@@ -1650,7 +1651,7 @@ fn a_shell_whose_output_nobody_reads_still_ends() {
     grant_shell(&setup, ID_A, ShellUntil::OFF);
     let (socket, peer) = (setup.socket.clone(), DeviceId::parse(ID_A).unwrap());
     let (done, result) = std::sync::mpsc::channel();
-    let (input, theirs) = UnixStream::pair().unwrap();
+    let (input, theirs) = LocalStream::pair().unwrap();
     thread::spawn(move || {
         let code = helper::shell_session_with(
             &socket,

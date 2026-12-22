@@ -425,7 +425,7 @@ mod tests {
         pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
         RootCertStore, ServerConfig, ServerConnection,
     };
-    use std::os::unix::net::UnixStream;
+    use crate::platform::LocalStream;
 
     /// The certificates and leaf keys of the tests, in DER.
     struct Fixtures {
@@ -504,7 +504,7 @@ mod tests {
         WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider()).build().unwrap()
     }
 
-    struct SocketEnd(UnixStream);
+    struct SocketEnd(LocalStream);
 
     impl StreamEnd for SocketEnd {
         fn close(&self) {
@@ -534,7 +534,7 @@ mod tests {
     impl DeviceStreams for Device {
         fn open(&self, _device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
             assert_eq!(target, StreamTarget::PassThrough);
-            let (ours, mut theirs) = UnixStream::pair().unwrap();
+            let (ours, mut theirs) = LocalStream::pair().unwrap();
             let (upstream, heads, plain) = (self.upstream, self.heads.clone(), self.plain.clone());
             thread::spawn(move || {
                 let head = read_until(&mut theirs, b"\r\n\r\n", MAX_HEAD).unwrap_or_default();

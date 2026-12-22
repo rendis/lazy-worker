@@ -27,10 +27,10 @@
 use super::settings::ProviderServer;
 use crate::platform::Processes;
 use serde::{Deserialize, Serialize};
+use crate::platform::{LocalListener, LocalStream};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -256,7 +256,7 @@ pub fn script_line(program: &Path, socket: &Path) -> String {
 /// The app side of one hand-off.
 pub struct Handoff {
     path: PathBuf,
-    listener: UnixListener,
+    listener: LocalListener,
 }
 
 impl Handoff {
@@ -264,7 +264,7 @@ impl Handoff {
         crate::remote::ensure_private_dir(directory).map_err(|_| "providerLaunchFailed")?;
         let path = directory.join(format!("{launch}.sock"));
         let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).map_err(|_| "providerLaunchFailed")?;
+        let listener = LocalListener::bind(&path).map_err(|_| "providerLaunchFailed")?;
         crate::platform::make_private(&path).map_err(|_| "providerLaunchFailed")?;
         listener.set_nonblocking(true).map_err(|_| "providerLaunchFailed")?;
         Ok(Self { path, listener })
@@ -304,7 +304,7 @@ impl Drop for Handoff {
     }
 }
 
-fn send(mut stream: UnixStream, plan: &Plan) -> Result<(), &'static str> {
+fn send(mut stream: LocalStream, plan: &Plan) -> Result<(), &'static str> {
     stream.set_nonblocking(false).map_err(|_| "providerLaunchFailed")?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| "providerLaunchFailed")?;
     let mut line = serde_json::to_vec(plan).map_err(|_| "providerLaunchFailed")?;
@@ -313,7 +313,7 @@ fn send(mut stream: UnixStream, plan: &Plan) -> Result<(), &'static str> {
 }
 
 /// The process id of the peer, when it is this user and this program.
-fn trusted_peer(processes: &dyn Processes, stream: &UnixStream) -> Option<i32> {
+fn trusted_peer(processes: &dyn Processes, stream: &LocalStream) -> Option<i32> {
     let peer = crate::platform::peer(stream)?;
     if peer.user != crate::platform::this_user() {
         return None;
@@ -326,7 +326,7 @@ fn trusted_peer(processes: &dyn Processes, stream: &UnixStream) -> Option<i32> {
 
 /// The starting program's side: takes the plan from the socket.
 pub fn receive(socket: &Path) -> Result<Plan, &'static str> {
-    let stream = UnixStream::connect(socket).map_err(|_| "providerLaunchFailed")?;
+    let stream = LocalStream::connect(socket).map_err(|_| "providerLaunchFailed")?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|_| "providerLaunchFailed")?;
     let mut line = Vec::new();
     let mut reader = BufReader::new(stream).take(MAX_PLAN as u64);

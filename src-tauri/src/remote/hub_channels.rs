@@ -25,6 +25,7 @@
 //! from the hub, as any shared service does, and the hub splices each stream to that device. This
 //! device never connects to the other one.
 
+use crate::platform::LocalStream;
 use super::{
     log::{Entry, Log},
     mux,
@@ -37,7 +38,6 @@ use std::{
     collections::HashMap,
     io::{Cursor, Read},
     net::Shutdown,
-    os::unix::net::UnixStream,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -210,12 +210,12 @@ impl HubChannels {
     /// Holds the link that `hub` opened for `service`, until it ends. It blocks the thread of that
     /// socket connection, which keeps it listed, so losing Control, a removal, or Cut all ends it.
     #[cfg(test)]
-    pub fn hold(&self, hub: &str, service: Service, stream: UnixStream) {
+    pub fn hold(&self, hub: &str, service: Service, stream: LocalStream) {
         self.hold_with(hub, service, stream, |_| {});
     }
 
     /// Like `hold`, calling `on_change(true)` once the link is live and `on_change(false)` when it ends.
-    pub fn hold_with(&self, hub: &str, service: Service, stream: UnixStream, on_change: impl Fn(bool)) {
+    pub fn hold_with(&self, hub: &str, service: Service, stream: LocalStream, on_change: impl Fn(bool)) {
         let Ok(link) = mux::Link::start(stream, None) else { return };
         let key = (hub.to_owned(), service);
         let replaced = self.lock().links.insert(key.clone(), link.clone());
@@ -427,6 +427,7 @@ impl DeviceStreams for BridgedStreams {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::remote::testing::scratch;
     use std::{io::Write, thread};
@@ -439,7 +440,7 @@ mod tests {
 
     /// Holds one link as the hub would open it, and answers each stream with `answer` and then an echo.
     fn link(channels: &Arc<HubChannels>, answer: &'static str) -> (Arc<mux::Link>, thread::JoinHandle<()>) {
-        let (app, hub) = UnixStream::pair().unwrap();
+        let (app, hub) = LocalStream::pair().unwrap();
         let holder = channels.clone();
         let held = thread::spawn(move || holder.hold(HUB, Service::PassThrough, app));
         let served = mux::Link::start(

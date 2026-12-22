@@ -13,12 +13,12 @@
 //! `verify` is the one check of every connection to the app socket, for each thing a caller can
 //! claim to be (`Claim`).
 
+use crate::platform::LocalStream;
 use super::{device_key::Secret, user_auth};
 use crate::platform::{self, Processes, UserId};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -151,7 +151,7 @@ impl Claim<'_> {
 }
 
 /// The caller of a connection, or nothing when any part of it cannot be read.
-pub fn caller(processes: &dyn Processes, stream: &UnixStream) -> Option<Caller> {
+pub fn caller(processes: &dyn Processes, stream: &LocalStream) -> Option<Caller> {
     let pid = platform::peer(stream)?.process?;
     let mut ancestors = Vec::new();
     let mut parent = processes.owner(pid)?.parent;
@@ -258,6 +258,7 @@ pub fn answer(
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
 
     const OWN: &str = "/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker";
@@ -369,7 +370,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_kernel_names_the_caller_with_its_arguments_and_ancestors() {
-        let (one, _other) = UnixStream::pair().unwrap();
+        let (one, _other) = LocalStream::pair().unwrap();
         let system = platform::system();
         let found = caller(&*system.processes, &one).expect("the caller is read");
         assert_eq!(found.program, std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap());

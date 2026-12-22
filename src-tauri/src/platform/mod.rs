@@ -20,6 +20,7 @@ mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+mod duplex;
 pub mod echo;
 mod global_shortcut;
 mod install;
@@ -76,26 +77,17 @@ use unix::local as channel;
 mod windows;
 #[cfg(windows)]
 use windows::channel;
-#[cfg(not(any(unix, windows)))]
-use unsupported::channel;
 #[cfg(unix)]
 use unix::secure as channel_secure;
 #[cfg(windows)]
 use windows::secure as channel_secure;
-#[cfg(not(any(unix, windows)))]
-use unsupported::secure as channel_secure;
 
-/// One end of a local channel. A Unix socket where there is one; a system without local channels
-/// has no value of it.
-#[cfg(unix)]
-pub use std::os::unix::net::UnixStream as LocalStream;
-#[cfg(not(unix))]
-pub enum LocalStream {}
-
+/// Local channels: a Unix socket at a path of this device, on macOS and on Windows. `into_async` hands one to the async
+/// runtime.
+pub use channel::{into_async, AsyncLocalStream, LocalListener, LocalStream};
 pub use channel::{channel_path, system_user, this_user};
-/// One end of a local stream whose reads always see the end of the other side; see `unix::duplex`.
-#[cfg(unix)]
-pub use unix::duplex::{end as end_local, Duplex};
+/// One end of a local stream whose reads always see the end of the other side; see `duplex`.
+pub use duplex::{end as end_local, Duplex};
 /// The default of every signal for a new session, in a child before its `exec`.
 #[cfg(unix)]
 pub use unix::signals::reset_signals;

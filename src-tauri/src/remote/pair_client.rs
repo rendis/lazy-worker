@@ -265,6 +265,7 @@ fn wait(child: &Arc<Mutex<Child>>) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::{
         devices::Kind,
@@ -277,7 +278,7 @@ mod tests {
             testing::scratch,
         },
     };
-    use std::{fs, os::unix::net::UnixStream, path::PathBuf};
+    use std::{fs, path::PathBuf};
 
     const TARGET_KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID8ZXmiaFqom1COnlczolZXMUWPTJ9+G8VXLl67Q9FJ9";
@@ -375,8 +376,8 @@ mod tests {
             connected: &HostKey,
             middle: impl Fn(Direction, String) -> String + Send + Sync + 'static,
         ) -> Result<Paired, &'static str> {
-            let (client, relay_client) = UnixStream::pair().unwrap();
-            let (relay_target, target) = UnixStream::pair().unwrap();
+            let (client, relay_client) = LocalStream::pair().unwrap();
+            let (relay_target, target) = LocalStream::pair().unwrap();
             // No side of a test waits for ever: a read with nothing to read ends, and so does the test.
             for socket in [&client, &relay_client, &relay_target, &target] {
                 bounded(socket);
@@ -797,14 +798,14 @@ mod tests {
     /// The longest that a test socket waits for a line. A pairing step takes milliseconds.
     const TEST_READ: Duration = Duration::from_secs(10);
 
-    fn bounded(socket: &UnixStream) {
+    fn bounded(socket: &LocalStream) {
         socket.set_read_timeout(Some(TEST_READ)).unwrap();
         socket.set_write_timeout(Some(TEST_READ)).unwrap();
     }
 
     /// Sends raw lines to the target and returns the error code of its last answer.
     fn talk(rig: &Rig, lines: &[&str]) -> String {
-        let (client, target) = UnixStream::pair().unwrap();
+        let (client, target) = LocalStream::pair().unwrap();
         bounded(&client);
         bounded(&target);
         let pairing = rig.pairing.clone();
@@ -840,7 +841,7 @@ mod tests {
         let rig = rig("pair-busy");
         let code = rig.open(true, true, true);
         // The first session is waiting for its start message.
-        let (first_client, first_target) = UnixStream::pair().unwrap();
+        let (first_client, first_target) = LocalStream::pair().unwrap();
         bounded(&first_client);
         bounded(&first_target);
         let pairing = rig.pairing.clone();

@@ -568,26 +568,6 @@ pub mod meeting_window {
     }
 }
 
-/// The channel paths and users of a system without local channels.
-pub mod channel {
-    use super::super::{Code, UserId, UNSUPPORTED};
-    use std::path::{Path, PathBuf};
-
-    pub const CHANNEL_PATH_MAX: usize = 0;
-
-    pub fn this_user() -> UserId {
-        UserId::new("")
-    }
-
-    pub fn system_user() -> UserId {
-        UserId::new("system")
-    }
-
-    pub fn channel_path(_: &Path, _: &str) -> Result<PathBuf, Code> {
-        Err(UNSUPPORTED)
-    }
-}
-
 impl UserVerification for Unsupported {
     fn verify(&self, _: &str) -> Result<(), Code> {
         Err(VERIFY_UNAVAILABLE)
@@ -600,58 +580,6 @@ impl SessionActivity for Unsupported {
     }
     fn idle_seconds(&self) -> u64 {
         0
-    }
-}
-
-/// The file and memory calls of a system without an adapter: no private file opens, nothing locks.
-pub mod secure {
-    use super::super::{Code, UNSUPPORTED};
-    use std::{fs::File, io, path::Path};
-
-    fn unsupported() -> io::Error {
-        io::Error::new(io::ErrorKind::Unsupported, "unsupported")
-    }
-
-    pub fn create_private_dir(_: &Path) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn make_private(_: &Path) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn check_private(_: &Path) -> Result<(), super::super::private::Fault> {
-        Err(super::super::private::Fault::Io)
-    }
-    pub fn append_private(_: &Path) -> io::Result<File> {
-        Err(unsupported())
-    }
-    #[cfg(test)]
-    pub fn open_to_everyone(_: &Path) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn open_private(_: &Path, _: bool) -> io::Result<File> {
-        Err(unsupported())
-    }
-    pub fn read_at(_: &File, _: &mut [u8], _: u64) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn write_at(_: &File, _: &[u8], _: u64) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn sync(_: &File, _: bool) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn lock_memory(_: *const u8, _: usize) -> bool {
-        false
-    }
-    pub fn disable_core_dumps() -> Result<(), Code> {
-        Err(UNSUPPORTED)
-    }
-    pub fn core_dump_limit() -> (u64, u64) {
-        (u64::MAX, u64::MAX)
-    }
-    #[cfg(test)]
-    pub fn mode(_: &std::path::Path) -> std::io::Result<u32> {
-        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 

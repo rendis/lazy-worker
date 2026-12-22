@@ -641,13 +641,14 @@ pub fn idle_live(device: &str, bundle: &str) -> Arc<Live> {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::{
         platform::{fake, Duplex},
         providers::StreamEnd,
         test_support::WAIT_BOUND,
     };
-    use std::{io::Cursor, os::unix::net::UnixStream, time::Instant};
+    use std::{io::Cursor, time::Instant};
 
     const BUNDLE: &str = "com.apple.TextEdit";
 
@@ -665,7 +666,7 @@ mod tests {
     }
 
     /// Reads the answer line and then everything up to the end.
-    fn read_all(stream: &mut UnixStream) -> Vec<u8> {
+    fn read_all(stream: &mut LocalStream) -> Vec<u8> {
         let mut bytes = Vec::new();
         let _ = stream.read_to_end(&mut bytes);
         bytes
@@ -800,8 +801,8 @@ mod tests {
     }
 
     /// Runs `serve` on one end of a socket pair, with `find` knowing only `BUNDLE`, and gives the other end.
-    fn device_stream(mirror: &Arc<fake::AppMirror>) -> (UnixStream, thread::JoinHandle<()>) {
-        let (ours, theirs) = UnixStream::pair().unwrap();
+    fn device_stream(mirror: &Arc<fake::AppMirror>) -> (LocalStream, thread::JoinHandle<()>) {
+        let (ours, theirs) = LocalStream::pair().unwrap();
         let mirror = mirror.clone();
         let serving = thread::spawn(move || { serve(Duplex::new(theirs), &*mirror, &|bundle| (bundle == BUNDLE).then(|| "/Applications/TextEdit.app".into()).ok_or(APP_NOT_FOUND), &|_| {}); });
         (ours, serving)
@@ -1002,7 +1003,7 @@ mod tests {
         }
     }
 
-    fn controller_stream(socket: UnixStream) -> DeviceStream {
+    fn controller_stream(socket: LocalStream) -> DeviceStream {
         let socket = Duplex::new(socket);
         DeviceStream {
             reader: Box::new(socket.try_clone().unwrap()),
@@ -1013,7 +1014,7 @@ mod tests {
 
     /// A device end that says the link's status line first, as the server does, then serves the stream.
     fn linked_device(mirror: &Arc<fake::AppMirror>, status: &'static str) -> (DeviceStream, thread::JoinHandle<()>) {
-        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (ours, theirs) = LocalStream::pair().unwrap();
         let mirror = mirror.clone();
         let serving = thread::spawn(move || {
             (&theirs).write_all(status.as_bytes()).unwrap();
@@ -1167,7 +1168,7 @@ mod tests {
         for (shell, answer) in [(false, MIRROR_NEEDS_SHELL), (true, "ok")] {
             let mirror = fake_mirror();
             *mirror.frames.lock().unwrap() = vec![2, 0, 0, 0, 1, 9];
-            let (mut ours, theirs) = UnixStream::pair().unwrap();
+            let (mut ours, theirs) = LocalStream::pair().unwrap();
             let started = Arc::new(Mutex::new(Vec::<String>::new()));
             let (shared, heard) = (mirror.clone(), started.clone());
             let serving = thread::spawn(move || {

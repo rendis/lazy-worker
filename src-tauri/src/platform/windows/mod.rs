@@ -3,8 +3,9 @@
 
 pub mod identity;
 pub mod secure;
+pub mod stream;
 
-pub use super::unsupported::{local, meeting_window, released, secrets, settings};
+pub use super::unsupported::{meeting_window, released, secrets, settings};
 
 use super::{unsupported, System};
 
@@ -12,13 +13,20 @@ pub fn system() -> System {
     unsupported::system()
 }
 
+/// The local channel facts of Windows.
+pub mod local {
+    pub use super::stream::peer;
+}
+
 /// The channel paths and users of Windows.
 pub mod channel {
+    pub use super::stream::{into_async, wait_readable, AsyncLocalStream, LocalListener, LocalStream};
     use super::identity::{this_user_sid, SYSTEM_SID};
-    use crate::platform::{Code, UserId};
+    use crate::platform::{local::CHANNEL_PATH_TOO_LONG, Code, UserId};
     use std::path::{Path, PathBuf};
 
-    pub use super::super::unsupported::channel::CHANNEL_PATH_MAX;
+    /// The longest path of a Unix socket: `sockaddr_un` holds 108 bytes with its end mark.
+    pub const CHANNEL_PATH_MAX: usize = 107;
 
     /// The user this process runs as.
     pub fn this_user() -> UserId {
@@ -31,6 +39,11 @@ pub mod channel {
     }
 
     pub fn channel_path(dir: &Path, name: &str) -> Result<PathBuf, Code> {
-        super::super::unsupported::channel::channel_path(dir, name)
+        let path = dir.join(name);
+        // The socket takes the path in UTF-8.
+        match path.to_str() {
+            Some(text) if text.len() <= CHANNEL_PATH_MAX => Ok(path),
+            _ => Err(CHANNEL_PATH_TOO_LONG),
+        }
     }
 }

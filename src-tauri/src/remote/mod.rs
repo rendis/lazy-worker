@@ -201,7 +201,7 @@ fn socket_fits(directory: &Path) -> bool {
 
 /// Whether the process at the other end of a local channel runs as this user, as the kernel says.
 /// Nothing where the system names no peer, and the caller then refuses the connection.
-pub(crate) fn peer_is_this_user(stream: &std::os::unix::net::UnixStream) -> bool {
+pub(crate) fn peer_is_this_user(stream: &crate::platform::LocalStream) -> bool {
     crate::platform::peer(stream).is_some_and(|peer| peer.user == crate::platform::this_user())
 }
 

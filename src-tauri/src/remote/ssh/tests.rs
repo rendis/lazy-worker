@@ -1741,7 +1741,7 @@ fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cu
     assert!(target.log().iter().all(|entry| entry.device.as_deref() == Some(ID_A)));
     assert!(controller.log().iter().any(|entry| entry.device.as_deref() == Some(peer().as_str()) && entry.status == 200));
     // A caller that is not our program is refused at the app socket.
-    let mut stranger = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
+    let mut stranger = crate::platform::LocalStream::connect(rig.layout.socket_file()).unwrap();
     stranger.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     writeln!(stranger, "{}", serde_json::json!({ "hello": { "peer": ID_A, "stream": "mux:provider:p-kimi" } })).unwrap();
     let mut answer = String::new();
@@ -2124,7 +2124,7 @@ fn the_encrypted_device_key_logs_in_through_our_askpass_only() {
     let accepted = fs::read_to_string(&sshd.log).unwrap();
     assert_eq!(accepted.matches("Accepted publickey").count(), 1, "{accepted}");
     // This test is not our program under our ssh, so the app answers it nothing.
-    let mut stream = std::os::unix::net::UnixStream::connect(layout.socket_file()).unwrap();
+    let mut stream = crate::platform::LocalStream::connect(layout.socket_file()).unwrap();
     // Before the hello: once the server has answered and closed, macOS refuses socket options.
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let prompt = askpass::expected_prompt(&layout.private_key());
@@ -2332,7 +2332,7 @@ fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
     }
     // This test is not our program: a fresh token is refused to it.
     let fresh = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
-    let mut stream = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
+    let mut stream = crate::platform::LocalStream::connect(rig.layout.socket_file()).unwrap();
     // Before the hello: once the server has answered and closed, macOS refuses socket options.
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     writeln!(stream, "{}", serde_json::json!({ "hello": { "attach": { "peer": peer().as_str(), "token": fresh } } })).unwrap();

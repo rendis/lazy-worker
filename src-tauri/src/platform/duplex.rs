@@ -1,18 +1,17 @@
 //! One end of a local two-way stream whose reads always see the end of the other side.
 //!
+//! It is a socket of this device only: a Unix socket on macOS and on Windows.
+//!
 //! macOS can lose the wake of a thread blocked in `read` on a Unix socket when the other end calls
 //! `shutdown(SHUT_WR)` at that moment: the end is marked on the socket, a later read returns 0, but
 //! the blocked read sleeps on. A test program saw it 12 times in 640 000 half closes under load,
 //! and never with `poll` before the read, nor with `close`. A read here waits with `poll`, and looks
 //! again every `RECHECK`, so a lost wake costs at most that long and never a stream.
 
+use super::{channel::wait_readable, LocalStream};
 use std::{
     io::{self, Read, Write},
     net::Shutdown,
-    os::{
-        fd::{AsFd, AsRawFd, BorrowedFd, RawFd},
-        unix::net::UnixStream,
-    },
     time::{Duration, Instant},
 };
 
@@ -22,15 +21,15 @@ const RECHECK: Duration = Duration::from_secs(1);
 /// One end of a local stream. Read it through this type only: its reads see a half close at once,
 /// or after `RECHECK` at most when the system lost the wake.
 #[derive(Debug)]
-pub struct Duplex(UnixStream);
+pub struct Duplex(pub(super) LocalStream);
 
 impl Duplex {
-    pub fn new(stream: UnixStream) -> Self {
+    pub fn new(stream: LocalStream) -> Self {
         Self(stream)
     }
 
     /// The socket, for code that reads it without blocking, such as an async runtime.
-    pub fn into_inner(self) -> UnixStream {
+    pub fn into_inner(self) -> LocalStream {
         self.0
     }
 
@@ -71,25 +70,15 @@ impl Duplex {
                     left.min(RECHECK)
                 }
             };
-            let mut watched = libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            let millis = slice.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
-            // SAFETY: one live `pollfd`, and the count says one.
-            match unsafe { libc::poll(&mut watched, 1, millis) } {
-                0 => continue,
-                ready if ready > 0 => return Ok(()),
-                _ => {
-                    let error = io::Error::last_os_error();
-                    if error.kind() != io::ErrorKind::Interrupted {
-                        return Err(error);
-                    }
-                }
+            if wait_readable(&self.0, slice)? {
+                return Ok(());
             }
         }
     }
 }
 
 /// Ends a socket both ways, as `Duplex::end` does.
-pub fn end(socket: &UnixStream) {
+pub fn end(socket: &LocalStream) {
     if socket.shutdown(Shutdown::Both).is_err() {
         let _ = socket.shutdown(Shutdown::Write);
     }
@@ -131,25 +120,13 @@ impl Write for Duplex {
     }
 }
 
-impl AsRawFd for Duplex {
-    fn as_raw_fd(&self) -> RawFd {
-        self.0.as_raw_fd()
-    }
-}
-
-impl AsFd for Duplex {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::thread;
 
-    fn pair() -> (Duplex, UnixStream) {
-        let (ours, theirs) = UnixStream::pair().unwrap();
+    fn pair() -> (Duplex, LocalStream) {
+        let (ours, theirs) = LocalStream::pair().unwrap();
         (Duplex::new(ours), theirs)
     }
 

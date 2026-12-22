@@ -712,7 +712,7 @@ fn failed(inner: &Inner, device: &str, service: &Service, attempt: u64, code: &'
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::platform::LocalStream as UnixStream;
+    use crate::platform::LocalStream;
     use crate::providers::{DeviceStreams, StreamTarget};
     use crate::remote::hub_channels::{BridgedStreams, HubChannels, HubShares, HubStreams};
     use std::sync::atomic::AtomicUsize;
@@ -748,7 +748,7 @@ pub(crate) mod tests {
         pub channels: Arc<HubChannels>,
         pub opened: Arc<AtomicUsize>,
         pub refuse: Arc<Mutex<Option<Refusal>>>,
-        pub ends: Arc<Mutex<Vec<UnixStream>>>,
+        pub ends: Arc<Mutex<Vec<LocalStream>>>,
     }
 
     impl LinkOpener for Loopback {
@@ -758,7 +758,7 @@ pub(crate) mod tests {
                 return Err(refusal.code);
             }
             self.opened.fetch_add(1, Ordering::SeqCst);
-            let (hub, app) = UnixStream::pair().map_err(|_| "streamFailed")?;
+            let (hub, app) = LocalStream::pair().map_err(|_| "streamFailed")?;
             self.ends.lock().unwrap().push(app.try_clone().map_err(|_| "streamFailed")?);
             let (channels, service, device) = (self.channels.clone(), service.clone(), device.to_owned());
             // The app socket answers `ok` and holds the link.
@@ -831,7 +831,7 @@ pub(crate) mod tests {
         pub opened: Arc<AtomicUsize>,
         pub refuse_link: Arc<Mutex<Option<Refusal>>>,
         pub refuse_stream: Arc<Mutex<Option<&'static str>>>,
-        pub ends: Arc<Mutex<Vec<UnixStream>>>,
+        pub ends: Arc<Mutex<Vec<LocalStream>>>,
     }
 
     pub fn rig(services: Vec<Service>) -> Rig {
@@ -1026,7 +1026,7 @@ pub(crate) mod tests {
     impl Serving {
         fn start() -> Arc<Self> {
             let serving = Arc::new(Self { control: AtomicBool::new(true), refuse: Mutex::default(), link: Mutex::default(), served: Mutex::default(), opened: AtomicUsize::new(0) });
-            let (hub, device) = UnixStream::pair().unwrap();
+            let (hub, device) = LocalStream::pair().unwrap();
             let weak = Arc::downgrade(&serving);
             let accept: mux::Accept = Arc::new(move |mut stream: Duplex| {
                 let Some(serving) = weak.upgrade() else { return };
@@ -1058,7 +1058,7 @@ pub(crate) mod tests {
                 return Ok(DeviceStream {
                     reader: Box::new(std::io::Cursor::new(b"{\"error\":\"notPermitted\"}\n".to_vec())),
                     writer: Box::new(std::io::sink()),
-                    end: Arc::new(SocketEnd(Duplex::new(UnixStream::pair().unwrap().0))),
+                    end: Arc::new(SocketEnd(Duplex::new(LocalStream::pair().unwrap().0))),
                 });
             }
             let link = self.link.lock().unwrap().clone().ok_or("streamFailed")?;

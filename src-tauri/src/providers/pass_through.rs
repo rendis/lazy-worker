@@ -497,7 +497,8 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
 pub(crate) mod tests {
     use super::*;
     use crate::providers::relay::tests::SocketEnd;
-    use std::{os::unix::net::UnixStream, sync::atomic::AtomicUsize};
+    use crate::platform::LocalStream;
+    use std::{sync::atomic::AtomicUsize};
 
     const DEVICE: &str = "0123456789abcdef0123456789abcdef";
     const KEY: &str = "lw_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -513,7 +514,7 @@ pub(crate) mod tests {
         fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
             assert_eq!((device, target), (DEVICE, StreamTarget::PassThrough));
             self.opened.fetch_add(1, Ordering::SeqCst);
-            let (ours, mut theirs) = UnixStream::pair().map_err(|_| "sshFailed")?;
+            let (ours, mut theirs) = LocalStream::pair().map_err(|_| "sshFailed")?;
             let (answer, received) = (self.answer, self.received.clone());
             thread::spawn(move || {
                 let mut data = Vec::new();

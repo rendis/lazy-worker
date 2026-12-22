@@ -2186,6 +2186,7 @@ pub struct LinkStreams {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::remote::{
         peers::testing::{peer, ID_A, ID_B},
@@ -2195,7 +2196,6 @@ mod tests {
     use std::{
         fs,
         io::{BufRead, BufReader, Write},
-        os::unix::net::UnixStream,
         time::Duration,
     };
 
@@ -2246,7 +2246,7 @@ mod tests {
         }
         assert_eq!(service.controllers().len(), 2);
 
-        let stream = UnixStream::connect(layout.socket_file()).unwrap();
+        let stream = LocalStream::connect(layout.socket_file()).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -2460,7 +2460,7 @@ mod tests {
         assert_eq!(service.hub_pass_through_streams(ID_B, Some(via_id)).err(), Some("hubChannelUnavailable"));
 
         // Open direct Hub link: direct succeeds, bridged still refuses until bridged link is up.
-        let (app_direct, hub_direct) = UnixStream::pair().unwrap();
+        let (app_direct, hub_direct) = LocalStream::pair().unwrap();
         let direct_channels = running.hub_channels.clone();
         let direct_held = std::thread::spawn(move || direct_channels.hold(ID_B, Shared::PassThrough, app_direct));
         let direct_link = mux::Link::start(hub_direct, None).unwrap();
@@ -2474,7 +2474,7 @@ mod tests {
 
         // Open bridged Hub link: bridged succeeds too.
         let bridged_svc = Shared::bridged(via_id, Shared::PassThrough);
-        let (app_bridged, hub_bridged) = UnixStream::pair().unwrap();
+        let (app_bridged, hub_bridged) = LocalStream::pair().unwrap();
         let bridged_channels = running.hub_channels.clone();
         let bridged_svc_thread = bridged_svc.clone();
         let bridged_held = std::thread::spawn(move || bridged_channels.hold(ID_B, bridged_svc_thread, app_bridged));
@@ -2686,8 +2686,8 @@ mod tests {
     }
 
     /// A raw shell connection, as the helper makes one. Returns it with the first answer line.
-    fn shell_connection(fixture: &Fixture, id: &str) -> (UnixStream, BufReader<UnixStream>, String) {
-        let stream = UnixStream::connect(fixture.layout.socket_file()).unwrap();
+    fn shell_connection(fixture: &Fixture, id: &str) -> (LocalStream, BufReader<LocalStream>, String) {
+        let stream = LocalStream::connect(fixture.layout.socket_file()).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut writer = stream.try_clone().unwrap();
         let mut reader = BufReader::new(stream);
@@ -2697,7 +2697,7 @@ mod tests {
         (writer, reader, line)
     }
 
-    fn ended(reader: &mut BufReader<UnixStream>) -> bool {
+    fn ended(reader: &mut BufReader<LocalStream>) -> bool {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap_or(0) == 0
     }

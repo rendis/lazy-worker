@@ -1153,7 +1153,7 @@ mod tests {
     fn a_device_file_a_socket_and_a_pipe_are_not_read() {
         let s = setup("files-special", FilesMode::Read);
         let socket = s.shared.join("sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let _listener = crate::platform::LocalListener::bind(&socket).unwrap();
         let fifo = std::ffi::CString::new(s.shared.join("pipe").to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         symlink("/dev/null", s.shared.join("null")).unwrap();

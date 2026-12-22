@@ -964,12 +964,12 @@ mod tests {
 
     #[test]
     fn a_stream_of_a_device_is_served_like_a_local_connection_and_ends_when_the_server_stops() {
-        use std::os::unix::net::UnixStream;
+        use crate::platform::LocalStream;
         let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = origin.local_addr().unwrap().port();
         let server = Server::start_with(0, Policy::any_target()).unwrap();
         let streams = server.streams();
-        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let (mut ours, theirs) = LocalStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", Some("Laptop".into()), crate::platform::Duplex::new(theirs)));
         ours.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
@@ -993,7 +993,7 @@ mod tests {
 
     #[test]
     fn a_refused_target_of_a_stream_answers_its_code_for_the_security_log() {
-        use std::os::unix::net::UnixStream;
+        use crate::platform::LocalStream;
         let server = Server::start(0).unwrap();
         for (head, code) in [
             ("CONNECT 10.0.0.1:443 HTTP/1.1\r\n\r\n", "targetBlocked"),
@@ -1001,7 +1001,7 @@ mod tests {
             ("CONNECT example.com:22 HTTP/1.1\r\n\r\n", "portBlocked"),
             ("GET http://192.168.1.1/ HTTP/1.1\r\n\r\n", "targetBlocked"),
         ] {
-            let (mut ours, theirs) = UnixStream::pair().unwrap();
+            let (mut ours, theirs) = LocalStream::pair().unwrap();
             ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let streams = server.streams();
             let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", None, crate::platform::Duplex::new(theirs)));
@@ -1015,7 +1015,7 @@ mod tests {
         let streams = server.streams();
         drop(server);
         assert!(!streams.is_running());
-        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let (mut ours, theirs) = LocalStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         assert_eq!(streams.serve("0123456789abcdef0123456789abcdef", None, crate::platform::Duplex::new(theirs)), None);
         assert_eq!(ours.read(&mut [0; 1]).unwrap(), 0);

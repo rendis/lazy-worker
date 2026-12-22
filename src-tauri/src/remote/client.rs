@@ -537,12 +537,13 @@ pub(super) fn spawn(mut call: ssh::Call) -> Result<Pipes, &'static str> {
 
 #[cfg(test)]
 pub(crate) mod testing {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::remote::helper::{self, Output, Role};
-    use std::{os::unix::net::UnixStream, path::PathBuf, sync::atomic::AtomicUsize};
+    use std::{path::PathBuf, sync::atomic::AtomicUsize};
 
     /// Ends a link by shutting its socket, as the end of ssh would.
-    pub struct SocketEnd(pub UnixStream);
+    pub struct SocketEnd(pub LocalStream);
 
     impl End for SocketEnd {
         fn close(&self) {
@@ -565,7 +566,7 @@ pub(crate) mod testing {
     impl Transport for HelperTransport {
         fn open(&self, _: &Controlled) -> Result<Pipes, &'static str> {
             self.opened.fetch_add(1, Ordering::SeqCst);
-            let (ours, theirs) = UnixStream::pair().map_err(|_| "sshFailed")?;
+            let (ours, theirs) = LocalStream::pair().map_err(|_| "sshFailed")?;
             let input = theirs.try_clone().map_err(|_| "sshFailed")?;
             let output = Output::new(theirs);
             let (socket, id) = (self.socket.clone(), DeviceId::parse(&self.peer)?);
@@ -583,12 +584,13 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::remote::{
         controlled::testing::device,
         peers::testing::{ID_A, ID_B},
     };
-    use std::{os::unix::net::UnixStream, sync::atomic::AtomicUsize};
+    use std::{sync::atomic::AtomicUsize};
 
     /// Answers each request with the next canned line, as a device would.
     struct Script {
@@ -617,7 +619,7 @@ mod tests {
     impl Transport for Script {
         fn open(&self, _: &Controlled) -> Result<Pipes, &'static str> {
             self.opened.fetch_add(1, Ordering::SeqCst);
-            let (ours, theirs) = UnixStream::pair().map_err(|_| "sshFailed")?;
+            let (ours, theirs) = LocalStream::pair().map_err(|_| "sshFailed")?;
             let answers: Vec<Vec<u8>> = std::mem::take(&mut *self.answers.lock().unwrap());
             let (hold, delay) = (self.hold, self.delay);
             let mut reader = BufReader::new(theirs.try_clone().unwrap());
@@ -817,7 +819,7 @@ mod tests {
         impl Transport for TwoLinks {
             fn open(&self, _: &Controlled) -> Result<Pipes, &'static str> {
                 let number = self.opened.fetch_add(1, Ordering::SeqCst);
-                let (ours, theirs) = UnixStream::pair().unwrap();
+                let (ours, theirs) = LocalStream::pair().unwrap();
                 let mut reader = BufReader::new(theirs.try_clone().unwrap());
                 let mut writer = theirs;
                 thread::spawn(move || {
@@ -861,7 +863,7 @@ mod tests {
                 let stale = self.always || self.renewed.load(Ordering::SeqCst) == 0;
                 let refusal = format!("{{\"error\":\"{}\"}}\n", self.refusal);
                 self.opened.fetch_add(1, Ordering::SeqCst);
-                let (ours, theirs) = UnixStream::pair().unwrap();
+                let (ours, theirs) = LocalStream::pair().unwrap();
                 let mut reader = BufReader::new(theirs.try_clone().unwrap());
                 let mut writer = theirs;
                 thread::spawn(move || {

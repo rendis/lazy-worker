@@ -16,6 +16,7 @@
 //! Control here, the helper copies bytes between ssh and the app, which carries a link of many
 //! streams on them (see `super::stream`).
 
+use crate::platform::LocalStream;
 use super::{
     identity::DeviceId,
     our_uid, peer_is_this_user, procs,
@@ -31,7 +32,6 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{FileTypeExt, MetadataExt},
-        net::UnixStream,
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -236,9 +236,9 @@ fn shell_hello(peer: &DeviceId) -> serde_json::Value {
 }
 
 /// Opens the app socket after the checks that it is ours. The code and the exit code on failure.
-pub(super) fn connect(socket: &Path) -> Result<UnixStream, (&'static str, i32)> {
+pub(super) fn connect(socket: &Path) -> Result<LocalStream, (&'static str, i32)> {
     check_socket(socket).map_err(|code| (code, EXIT_APP_NOT_RUNNING))?;
-    let stream = match UnixStream::connect(socket) {
+    let stream = match LocalStream::connect(socket) {
         Ok(stream) => stream,
         Err(error)
             if matches!(
