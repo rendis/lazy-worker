@@ -4,6 +4,7 @@
 pub mod files;
 pub mod identity;
 pub mod secure;
+pub mod ssh_tools;
 pub mod stream;
 
 pub use super::unsupported::{meeting_window, released, secrets, settings};

@@ -1,12 +1,12 @@
 //! How an `ssh` of this app gets the passphrase of the device key.
 //!
-//! The app starts `/usr/bin/ssh` with `SSH_ASKPASS` set to its own program and
+//! The app starts the `ssh` of the system with `SSH_ASKPASS` set to its own program and
 //! `SSH_ASKPASS_REQUIRE=force`, and `LAZY_WORKER_ASKPASS` set to the path of its socket. When ssh
 //! needs the passphrase it runs that program with the prompt as its only argument. The program sees
 //! `LAZY_WORKER_ASKPASS`, sends the prompt to the app over the socket, and prints the answer.
 //!
 //! The app answers only when the kernel says who asks: the caller is this app's own program, its
-//! parent is `/usr/bin/ssh`, and the parent of that ssh is the app itself. The prompt must be the
+//! parent is that `ssh`, and the parent of that ssh is the app itself. The prompt must be the
 //! one that ssh shows for our key file. Anything else is refused and recorded in the security log.
 //! There is no agent, so no socket signs for whoever reaches it.
 //!
@@ -15,7 +15,7 @@
 
 use crate::platform::LocalStream;
 use super::{device_key::Secret, user_auth};
-use crate::platform::{self, Processes, UserId};
+use crate::platform::{self, ssh_tools, Processes, UserId};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
@@ -27,8 +27,6 @@ use std::{
 
 /// Names the app socket for the program that ssh runs. It is not a secret.
 pub const SOCKET_ENV: &str = "LAZY_WORKER_ASKPASS";
-/// The program that every `ssh` of this app runs. Nothing else may ask.
-pub const SSH: &str = "/usr/bin/ssh";
 /// The longest answer line that the program reads.
 const MAX_ANSWER: usize = 4096;
 /// The longest prompt that the app reads. ssh cuts the key path at 100 bytes.
@@ -45,7 +43,7 @@ pub fn run_if_requested() -> Option<i32> {
 
 /// Sends the prompt to the app and prints the passphrase that it answers. Prints nothing else.
 fn ask(socket: &Path, prompt: &str) -> i32 {
-    let Ok(mut stream) = super::helper::connect(socket) else { return 1 };
+    let Ok(mut stream) = super::app_socket::connect(socket) else { return 1 };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let hello = serde_json::json!({ "hello": { "askpass": prompt } });
     if stream.write_all(format!("{hello}\n").as_bytes()).is_err() {
@@ -93,8 +91,8 @@ pub static TEST_PROGRAM: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::n
 /// The prompt that ssh shows for a key: `Enter passphrase for key '%.100s': `, with the path cut
 /// at 100 bytes.
 pub fn expected_prompt(key: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let bytes = key.as_os_str().as_bytes();
+    let text = ssh_tools::path_text(key).unwrap_or_default();
+    let bytes = text.as_bytes();
     let cut = &bytes[..bytes.len().min(100)];
     format!("Enter passphrase for key '{}': ", String::from_utf8_lossy(cut))
 }
@@ -172,14 +170,14 @@ pub fn caller(processes: &dyn Processes, stream: &LocalStream) -> Option<Caller>
 ///   Walking up from its parent, each process is ours (`ours`) until one of `sshd` (the system user)
 ///   runs an `SSHD` program. A process of this user cannot put itself under a root process, so only
 ///   a login that sshd accepted gets there.
-/// - for askpass, its parent is `/usr/bin/ssh`, and the parent of that ssh is this app (`app`).
+/// - for askpass, its parent is that `ssh`, and the parent of that ssh is this app (`app`).
 /// - for a terminal shell, nothing more: the one-time token of the click proves the rest.
 ///
 /// It cannot tell which key sshd accepted: `confirm` checks that. Nor can it stop a process that
 /// writes into ours.
 pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i32, ours: &UserId, sshd: &UserId) -> bool {
     let (Some(caller), Some(own)) = (caller, own) else { return false };
-    if caller.program != own {
+    if !platform::same_path(&caller.program, own) {
         return false;
     }
     let args = |expected: &[&str]| caller.args.iter().map(OsString::as_os_str).eq(expected.iter().map(std::ffi::OsStr::new));
@@ -199,7 +197,7 @@ pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i3
         Claim::Pair => args(&["remote", "--pair"]) && under_sshd(),
         Claim::Askpass => {
             let mut above = caller.ancestors.iter();
-            above.next().is_some_and(|ssh| ssh.program == Path::new(SSH)) && above.next().is_some_and(|parent| parent.pid == app)
+            above.next().is_some_and(|ssh| platform::same_path(&ssh.program, Path::new(ssh_tools::client()))) && above.next().is_some_and(|parent| parent.pid == app)
         }
         Claim::Attach => true,
     }
@@ -276,7 +274,7 @@ mod tests {
     }
 
     fn good() -> Caller {
-        Caller { program: PathBuf::from(OWN), args: Vec::new(), user_auth: user_auth::Exposed::Absent, ancestors: vec![above(600, ME, SSH), above(500, ME, OWN)] }
+        Caller { program: PathBuf::from(OWN), args: Vec::new(), user_auth: user_auth::Exposed::Absent, ancestors: vec![above(600, ME, ssh_tools::client()), above(500, ME, OWN)] }
     }
 
     fn allowed(caller: &Caller, app: i32) -> bool {

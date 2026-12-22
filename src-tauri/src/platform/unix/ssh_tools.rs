@@ -1,0 +1,32 @@
+//! The OpenSSH programs of the system.
+
+use std::{ffi::OsString, path::Path};
+
+/// Where a program is, a file that is always empty, and whether several calls can share one connection.
+pub const CLIENT: &str = "/usr/bin/ssh";
+pub const NO_FILE: &str = "/dev/null";
+pub const SHARES_CONNECTIONS: bool = true;
+
+pub fn client() -> &'static str {
+    CLIENT
+}
+
+pub fn keygen() -> &'static str {
+    "/usr/bin/ssh-keygen"
+}
+
+pub fn keyscan() -> &'static str {
+    "/usr/bin/ssh-keyscan"
+}
+
+/// The whole environment of these programs.
+pub fn environment() -> Vec<(&'static str, OsString)> {
+    let mut list = vec![("PATH", OsString::from("/usr/bin:/bin:/usr/sbin:/sbin"))];
+    list.extend(std::env::var_os("HOME").map(|home| ("HOME", home)));
+    list
+}
+
+/// A path as a config file of ssh and its prompts write it.
+pub fn path_text(path: &Path) -> Option<String> {
+    path.to_str().map(str::to_owned)
+}

@@ -75,6 +75,10 @@ pub fn documents() -> Arc<dyn Documents> {
 pub fn secrets() -> Arc<dyn SecretStore> {
     Arc::new(Unsupported)
 }
+/// A system without an adapter has no installed copy.
+pub fn installed_identifier() -> Option<String> {
+    None
+}
 /// A system without an adapter has no signed releases.
 pub fn released() -> bool {
     false

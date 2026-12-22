@@ -7,6 +7,7 @@
 //! always `lw` (`wire::REMOTE_WORD`), and what the session is for travels as its first line
 //! (`wire::Opening`), inside the encrypted session. `--` stands before the alias.
 
+use crate::platform::ssh_tools;
 use super::{
     destination::Destination,
     identity::DeviceId,
@@ -31,7 +32,6 @@ use std::{
 const STDOUT_CAP: usize = 1024 * 1024;
 const STDERR_CAP: usize = 8 * 1024;
 pub const MAX_INPUT: usize = 1024 * 1024;
-const SSH: &str = "/usr/bin/ssh";
 /// How long a try of one address may take. `ConnectTimeout` ends a silent address before that.
 const TRY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -130,7 +130,7 @@ fn pins_of(program: &str) -> Result<Pins, &'static str> {
 
 /// The pinned lists of the system ssh, or the code that says why it cannot meet our rules.
 pub fn pins() -> Result<Pins, &'static str> {
-    pins_of(SSH)
+    pins_of(ssh_tools::client())
 }
 
 /// What the remote side runs. What it is for goes in the first line of the session, never in an
@@ -207,7 +207,7 @@ fn opt(name: &'static str, value: &str, required: bool) -> Opt {
 /// Quotes a path for the config file. A literal `%` is doubled because ssh expands `%` tokens.
 /// A path that could end the quote, start an expansion, or break the line is refused.
 fn quote(path: &Path, suffix: &str) -> Result<String, &'static str> {
-    let text = path.to_str().ok_or("configPathInvalid")?;
+    let text = ssh_tools::path_text(path).ok_or("configPathInvalid")?;
     let bad = |c: char| c.is_control() || matches!(c, '"' | '\\' | '$');
     if !path.is_absolute() || text.chars().any(bad) {
         return Err("configPathInvalid");
@@ -230,7 +230,7 @@ fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &
             value: quote(&layout.known_hosts_file(), "")?,
             required: true,
         },
-        opt("GlobalKnownHostsFile", "/dev/null", true),
+        opt("GlobalKnownHostsFile", ssh_tools::NO_FILE, true),
         opt("UpdateHostKeys", "no", false),
         opt("CheckHostIP", "no", false),
         opt("HashKnownHosts", "no", false),
@@ -276,7 +276,8 @@ fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &
             list.push(opt("ControlMaster", "auto", false));
             list.push(opt("ControlPersist", "60", false));
         }
-        _ => list.push(opt("ControlMaster", "no", true)),
+        // A client that cannot share a connection has nothing to turn off.
+        _ => list.push(opt("ControlMaster", "no", ssh_tools::SHARES_CONNECTIONS)),
     }
     list.push(opt("LogLevel", "ERROR", false));
     list.push(opt("VisualHostKey", "no", false));
@@ -395,19 +396,15 @@ fn probe(layout: &Layout, profile: Profile, candidate: &Path) -> Result<String, 
     Ok(done.stderr)
 }
 
-/// A command for a system tool: fixed path, an environment of `PATH` and `HOME` only, and
-/// piped streams.
+/// A command for a system tool: fixed path, the small environment of `ssh_tools`, and piped streams.
 pub(super) fn tool(program: &str) -> Command {
     let mut command = crate::spawn::command(program);
     command
         .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .envs(ssh_tools::environment())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(home) = std::env::var_os("HOME") {
-        command.env("HOME", home);
-    }
     command
 }
 
@@ -556,7 +553,7 @@ impl Call {
 
 fn build(layout: &Layout, host: &HostFile, peer: &DeviceId, mode: Mode) -> Result<Command, &'static str> {
     let profile = mode.profile();
-    let mut command = tool(SSH);
+    let mut command = tool(ssh_tools::client());
     // The calls that may log in with the device key. Every other call reuses a master or connects
     // to nothing, so it stays in batch mode and gets no askpass.
     let logs_in = matches!(

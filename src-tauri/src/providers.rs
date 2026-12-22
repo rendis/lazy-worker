@@ -247,7 +247,7 @@ impl EngineRoute {
     }
 }
 
-/// The handoff sockets live in a private folder of the user's temp folder, or in `/tmp` when that
+/// The handoff sockets live in a private folder of the user's temp folder, or in the short private one when that
 /// path is too long for a socket.
 fn handoff_directory() -> PathBuf {
     let preferred = std::env::temp_dir().join("lw-launch");
@@ -255,7 +255,7 @@ fn handoff_directory() -> PathBuf {
     if crate::platform::channel_path(&preferred, &format!("{}.sock", "0".repeat(16))).is_ok() {
         preferred
     } else {
-        PathBuf::from(format!("/tmp/lw-{}-launch", crate::remote::our_uid()))
+        crate::platform::short_private_dir("lw-launch")
     }
 }
 

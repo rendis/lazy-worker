@@ -16,10 +16,10 @@
 //! Control here, the helper copies bytes between ssh and the app, which carries a link of many
 //! streams on them (see `super::stream`).
 
-use crate::platform::LocalStream;
 use super::{
     identity::DeviceId,
-    our_uid, peer_is_this_user, procs,
+    app_socket::{self, connect},
+    procs,
     stream::StreamName,
     terminal::{self, Frame},
     wire::{error_line, read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_OPENING_LINE, MAX_RESPONSE_LINE, REMOTE_WORD},
@@ -30,10 +30,7 @@ use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{
-        fs::{FileTypeExt, MetadataExt},
-        process::CommandExt,
-    },
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc, Arc, Mutex},
@@ -41,51 +38,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The bundle identifier in `tauri.conf.json`. A test keeps them equal.
-pub const IDENTIFIER: &str = "com.rendis.lazyworker";
-
 pub const EXIT_APP_NOT_RUNNING: i32 = 1;
 pub const EXIT_REFUSED: i32 = 2;
 pub const EXIT_TOO_LONG: i32 = 3;
-
-/// Where the app socket is, from the home directory. The app config directory is its usual
-/// place on macOS, and a path that is too long moves it to `/tmp/lw-<uid>`. See `super::socket_path`.
-pub fn socket_path(home: &Path) -> PathBuf {
-    super::socket_path(
-        &home
-            .join("Library/Application Support")
-            .join(bundle_identifier())
-            .join("remote"),
-        our_uid(),
-    )
-}
-
-/// The identifier of the bundle this program runs from, so a build with its own identifier (a test
-/// build beside the installed app) finds its own app socket. sshd starts the helper outside Tauri, so it
-/// reads the bundle's `Info.plist`. Anything that is not one of our identifiers falls back to `IDENTIFIER`.
-pub fn bundle_identifier() -> String {
-    #[cfg(target_os = "macos")]
-    {
-        let found = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.canonicalize().ok())
-            .and_then(|exe| Some(exe.parent()?.parent()?.join("Info.plist")))
-            .and_then(|plist| plist::Value::from_file(plist).ok())
-            .and_then(|value| value.as_dictionary()?.get("CFBundleIdentifier")?.as_string().map(str::to_owned));
-        if let Some(identifier) = found.filter(|identifier| is_ours(identifier)) {
-            return identifier;
-        }
-    }
-    IDENTIFIER.to_owned()
-}
-
-/// Our identifier, or ours with one lowercase suffix such as `.dev`. Nothing else can name a folder.
-fn is_ours(identifier: &str) -> bool {
-    identifier == IDENTIFIER
-        || identifier.strip_prefix(IDENTIFIER).and_then(|rest| rest.strip_prefix('.')).is_some_and(|suffix| {
-            !suffix.is_empty() && suffix.len() <= 16 && suffix.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        })
-}
 
 /// Runs the helper when the process was started as `remote ...`. Returns its exit code, or
 /// nothing when this is an ordinary start. Call it first in `main`.
@@ -96,7 +51,7 @@ pub fn run_if_requested() -> Option<i32> {
     }
     let output = Output::new(std::io::stdout());
     let command = std::env::var("SSH_ORIGINAL_COMMAND").ok();
-    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+    let socket = app_socket::own_socket();
     // SAFETY: `isatty` only reads the state of descriptor 0.
     let tty = unsafe { libc::isatty(0) } == 1;
     // The first line is read through this buffer, which then carries the rest of the input on.
@@ -106,19 +61,19 @@ pub fn run_if_requested() -> Option<i32> {
         let opening = read_opening(&role, tty, &mut input)?;
         Ok((role, opening))
     });
-    Some(match (opened, home) {
+    Some(match (opened, socket) {
         (Err(code), _) => {
             output.line(&error_line(code));
             EXIT_REFUSED
         }
-        (Ok((Role::Peer(peer), Opening::Stream(name))), Some(home)) => {
-            stream_session(&socket_path(&home), &peer, &name, input, &output)
+        (Ok((Role::Peer(peer), Opening::Stream(name))), Some(socket)) => {
+            stream_session(&socket, &peer, &name, input, &output)
         }
-        (Ok((Role::Peer(peer), Opening::Shell)), Some(home)) => {
+        (Ok((Role::Peer(peer), Opening::Shell)), Some(socket)) => {
             let system = crate::platform::system();
-            shell_session(&socket_path(&home), &peer, input, login_shell(), &output, &*system.processes)
+            shell_session(&socket, &peer, input, login_shell(), &output, &*system.processes)
         }
-        (Ok((role, _)), Some(home)) => session(&socket_path(&home), &role, input, output),
+        (Ok((role, _)), Some(socket)) => session(&socket, &role, input, output),
         (Ok(_), None) => {
             output.line(&error_line("remoteUnavailable"));
             EXIT_REFUSED
@@ -200,28 +155,6 @@ impl Output {
     }
 }
 
-/// Checks that the socket is ours before anything is sent to it: its directory is private and
-/// ours, and the socket itself is ours and not a link.
-fn check_socket(socket: &Path) -> Result<(), &'static str> {
-    let missing = |error: std::io::Error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            "appNotRunning"
-        } else {
-            "remoteUnavailable"
-        }
-    };
-    let directory = socket.parent().ok_or("remoteUnavailable")?;
-    let meta = fs::symlink_metadata(directory).map_err(missing)?;
-    if !meta.is_dir() || meta.uid() != our_uid() || meta.mode() & 0o077 != 0 {
-        return Err("remoteUnavailable");
-    }
-    let meta = fs::symlink_metadata(socket).map_err(missing)?;
-    if !meta.file_type().is_socket() || meta.uid() != our_uid() {
-        return Err("remoteUnavailable");
-    }
-    Ok(())
-}
-
 /// The first line for the app: who is on the other end.
 fn hello(role: &Role) -> serde_json::Value {
     match role {
@@ -233,27 +166,6 @@ fn hello(role: &Role) -> serde_json::Value {
 /// The first line of a shell session. The app answers `ok` only while the shell is granted to this peer.
 fn shell_hello(peer: &DeviceId) -> serde_json::Value {
     serde_json::json!({ "hello": { "peer": peer.as_str(), "shell": true } })
-}
-
-/// Opens the app socket after the checks that it is ours. The code and the exit code on failure.
-pub(super) fn connect(socket: &Path) -> Result<LocalStream, (&'static str, i32)> {
-    check_socket(socket).map_err(|code| (code, EXIT_APP_NOT_RUNNING))?;
-    let stream = match LocalStream::connect(socket) {
-        Ok(stream) => stream,
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return Err(("appNotRunning", EXIT_APP_NOT_RUNNING))
-        }
-        Err(_) => return Err(("remoteUnavailable", EXIT_APP_NOT_RUNNING)),
-    };
-    if !peer_is_this_user(&stream) {
-        return Err(("remoteUnavailable", EXIT_APP_NOT_RUNNING));
-    }
-    Ok(stream)
 }
 
 /// Relays between `input` and the app socket until one side ends. Returns the exit code.
@@ -269,7 +181,7 @@ pub fn session(
     };
     let stream = match connect(socket) {
         Ok(stream) => stream,
-        Err((code, exit)) => return fail(code, exit),
+        Err(code) => return fail(code, EXIT_APP_NOT_RUNNING),
     };
     let (Ok(mut writer), Ok(reader)) = (stream.try_clone(), stream.try_clone()) else {
         return fail("remoteUnavailable", EXIT_APP_NOT_RUNNING);
@@ -346,7 +258,7 @@ pub(crate) fn stream_session(
     };
     let stream = match connect(socket) {
         Ok(stream) => stream,
-        Err((code, exit)) => return fail(code, exit),
+        Err(code) => return fail(code, EXIT_APP_NOT_RUNNING),
     };
     let (Ok(mut writer), Ok(reader)) = (stream.try_clone(), stream.try_clone()) else {
         return fail("remoteUnavailable", EXIT_APP_NOT_RUNNING);
@@ -600,7 +512,7 @@ pub(crate) fn shell_session_with(
     };
     let stream = match connect(socket) {
         Ok(stream) => stream,
-        Err((code, _)) => return fail(code),
+        Err(code) => return fail(code),
     };
     let (Ok(mut writer), Ok(reader)) = (stream.try_clone(), stream.try_clone()) else {
         return fail("remoteUnavailable");
@@ -735,35 +647,6 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
-    }
-
-    #[test]
-    fn only_our_identifiers_name_the_app_folder() {
-        assert!(is_ours("com.rendis.lazyworker"));
-        assert!(is_ours("com.rendis.lazyworker.dev"));
-        for bad in ["com.rendis.lazyworker.", "com.rendis.lazyworker.Dev", "com.rendis.lazyworker.dev/..", "com.other.app",
-            "com.rendis.lazyworkerx", "com.rendis.lazyworker.a.b"] {
-            assert!(!is_ours(bad), "{bad}");
-        }
-        // A test binary has no bundle, so it uses the configured identifier.
-        assert_eq!(bundle_identifier(), IDENTIFIER);
-    }
-
-    #[test]
-    fn the_identifier_matches_the_bundle_configuration() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
-        assert_eq!(config["identifier"], IDENTIFIER);
-    }
-
-    #[test]
-    fn the_socket_lives_in_the_app_config_directory() {
-        assert_eq!(
-            socket_path(Path::new("/Users/me")),
-            Path::new(
-                "/Users/me/Library/Application Support/com.rendis.lazyworker/remote/app.sock"
-            )
-        );
     }
 
     #[test]

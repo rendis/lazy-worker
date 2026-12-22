@@ -3,13 +3,15 @@
 use super::secure::{check_private, wide};
 use crate::platform::private::Fault;
 use std::{
+    ffi::OsString,
     fs::{File, OpenOptions},
     io,
     os::windows::{
+        ffi::OsStringExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
-    path::Path,
+    path::{Path, PathBuf},
     ptr::null_mut,
 };
 use windows_sys::Win32::{
@@ -18,6 +20,8 @@ use windows_sys::Win32::{
         GetDiskFreeSpaceExW, GetFileInformationByHandle, MoveFileExW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, MOVEFILE_WRITE_THROUGH,
     },
+    System::Com::CoTaskMemFree,
+    UI::Shell::{FOLDERID_RoamingAppData, SHGetKnownFolderPath},
 };
 
 /// Opens a file to read it. A link in its place is refused, not followed.
@@ -28,6 +32,11 @@ pub fn open_no_follow(path: &Path) -> io::Result<File> {
         return Err(io::Error::from_raw_os_error(ERROR_CANT_ACCESS_FILE as i32));
     }
     Ok(file)
+}
+
+/// The file that an sshd leaves for a login. Windows takes no logins of ours, so there is none to open.
+pub fn open_sole_private(_: &Path) -> io::Result<File> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Whether an error says that a link stood where a file was wanted.
@@ -111,4 +120,30 @@ pub fn is_our_channel(path: &Path) -> io::Result<bool> {
     let meta = std::fs::symlink_metadata(path)?;
     let special = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 && !meta.file_type().is_symlink() && !meta.is_dir();
     Ok(special && owned_by_us(path)?)
+}
+
+/// Whether two absolute paths name the same program. Windows ignores case, and one may have the long prefix.
+pub fn same_path(one: &Path, other: &Path) -> bool {
+    let plain = |path: &Path| path.to_str().map(|text| text.strip_prefix(r"\\?\").unwrap_or(text).replace('/', r"\").to_lowercase());
+    plain(one).is_some_and(|one| Some(one) == plain(other))
+}
+
+/// A private folder of this user with a short path. The temp folder is already of this user only.
+pub fn short_private_dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(name)
+}
+
+/// The folder that holds the settings folder of every app of this user.
+pub fn config_root() -> Option<PathBuf> {
+    let mut text = null_mut();
+    // SAFETY: the folder id is a constant, the token may be null, and `text` is a valid out pointer.
+    let failed = unsafe { SHGetKnownFolderPath(&FOLDERID_RoamingAppData, 0, null_mut(), &mut text) };
+    // SAFETY: on success the system gives a text that ends with zero.
+    let path = (failed == 0).then(|| unsafe {
+        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
+        PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(text, length)))
+    });
+    // SAFETY: the system allocated it, and it may be null.
+    unsafe { CoTaskMemFree(text.cast()) };
+    path
 }

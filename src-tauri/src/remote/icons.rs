@@ -107,8 +107,7 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::{our_uid, testing::scratch};
-    use std::os::unix::fs::MetadataExt;
+    use crate::remote::testing::scratch;
 
     const DEVICE: &str = "0123456789abcdef0123456789abcdef";
 
@@ -131,7 +130,7 @@ mod tests {
         let base = scratch("icons");
         let icons = Icons::open(base.join("icons")).unwrap();
         assert_eq!(crate::platform::file_mode(icons.dir()).unwrap(), 0o700);
-        assert_eq!(fs::metadata(icons.dir()).unwrap().uid(), our_uid());
+        assert!(crate::platform::owned_by_us(icons.dir()).unwrap());
         assert!(icons.cached(DEVICE, "com.apple.Safari", "17.0").is_none());
         let png = picture(128, 128);
         let path = icons.store(DEVICE, "com.apple.Safari", "17.0", &png).unwrap();

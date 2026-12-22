@@ -26,7 +26,7 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     io::{BufReader, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, ChildStdin, ChildStdout},
     sync::{
         atomic::{AtomicI32, AtomicUsize, Ordering},
@@ -316,10 +316,10 @@ pub fn run_if_requested() -> Option<i32> {
     if DeviceId::parse(peer).is_err() || !valid_token(token) {
         return fail(REFUSED);
     }
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()) else {
+    let Some(socket) = super::app_socket::own_socket() else {
         return fail("the home folder is unknown.");
     };
-    Some(attach(&super::helper::socket_path(&home), peer, token))
+    Some(attach(&socket, peer, token))
 }
 
 /// Plain words for the person at the terminal, for a shell that did not open.
@@ -336,7 +336,7 @@ fn refusal_text(code: &str) -> String {
 
 /// Asks the app for the shell, then relays this terminal to it until the shell ends.
 fn attach(socket: &Path, peer: &str, token: &str) -> i32 {
-    let Ok(stream) = super::helper::connect(socket) else {
+    let Ok(stream) = super::app_socket::connect(socket) else {
         eprintln!("Lazy Worker: the app is not running.");
         return 1;
     };

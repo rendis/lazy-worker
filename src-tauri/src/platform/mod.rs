@@ -85,6 +85,11 @@ use windows::secure as channel_secure;
 use unix::files;
 #[cfg(windows)]
 use windows::files;
+/// Where the OpenSSH programs are and how they are called.
+#[cfg(unix)]
+pub use unix::ssh_tools;
+#[cfg(windows)]
+pub use windows::ssh_tools;
 
 /// Local channels: a Unix socket at a path of this device, on macOS and on Windows. `into_async` hands one to the async
 /// runtime.
@@ -157,7 +162,7 @@ pub use channel_secure::{core_dump_limit, mode as file_mode, open_to_everyone};
 pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, write_at};
 
 /// What the domain asks about files and folders that the standard library does not say on every system.
-pub use files::{check_ours, create_shared_dir, free_space, is_link_refusal, is_our_channel, is_privacy_denial, is_trusted_entry, open_no_follow, owned_by_us, rename_new, same_entry};
+pub use files::{check_ours, create_shared_dir, free_space, is_link_refusal, is_our_channel, is_privacy_denial, is_trusted_entry, open_no_follow, open_sole_private, owned_by_us, rename_new, same_entry, same_path, config_root, short_private_dir};
 
 use serde::Serialize;
 use std::sync::Arc;
@@ -275,6 +280,11 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 /// The system settings of this system, the same adapter `System` holds, for code that opens a pane outside a request.
 pub fn settings() -> Arc<dyn SystemSettings> {
     imp::settings()
+}
+
+/// The identifier of the installed copy this program is of, or nothing when it is of none, such as a test.
+pub fn installed_identifier() -> Option<String> {
+    imp::installed_identifier()
 }
 
 /// Whether this copy is a release. A local build or Lazy Worker Dev is not, and only such a copy keeps diagnostics.

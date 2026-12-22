@@ -2,6 +2,7 @@
 //!
 //! The private key file is encrypted, and its passphrase is in the Keychain. See `device_key`.
 
+use crate::platform::ssh_tools;
 use super::{check_private_file, known_hosts, read_small, write_atomic, write_new, Layout};
 use std::{
     fs::{self, File},
@@ -150,9 +151,8 @@ fn path_str(path: &Path) -> Result<&str, &'static str> {
 
 /// Runs `ssh-keygen` with a fixed path, no shell, and no input.
 fn keygen(args: &[&str]) -> Result<String, &'static str> {
-    let output = crate::spawn::command("/usr/bin/ssh-keygen")
+    let output = super::ssh::tool(ssh_tools::keygen())
         .args(args)
-        .env_clear()
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn identity_is_created_once_and_reused() {
-        if !Path::new("/usr/bin/ssh-keygen").exists() {
+        if !Path::new(ssh_tools::keygen()).exists() {
             return;
         }
         let base = scratch("identity");
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_plain_key_of_an_earlier_version_is_encrypted_once_with_the_same_public_key() {
-        if !Path::new("/usr/bin/ssh-keygen").exists() {
+        if !Path::new(ssh_tools::keygen()).exists() {
             return;
         }
         let base = scratch("identity-migrate");
@@ -317,7 +317,7 @@ mod tests {
         fs::write(layout.device_id_file(), format!("{id}\n")).unwrap();
         crate::platform::make_private(&layout.device_id_file()).unwrap();
         // What an earlier version made: a plain key with no passphrase.
-        let made = crate::spawn::command("/usr/bin/ssh-keygen")
+        let made = crate::spawn::command(ssh_tools::keygen())
             .args(["-q", "-t", "ed25519", "-N", "", "-C", &format!("lazy-worker:{id}"), "-f"])
             .arg(layout.private_key())
             .status()
@@ -330,7 +330,7 @@ mod tests {
         assert!(crate::remote::device_key::is_sealed(&layout.private_key()).unwrap());
         assert_eq!(crate::platform::file_mode(&layout.private_key()).unwrap(), 0o600);
         // ssh-keygen cannot open it without the passphrase.
-        let opened = crate::spawn::command("/usr/bin/ssh-keygen")
+        let opened = crate::spawn::command(ssh_tools::keygen())
             .args(["-y", "-P", "", "-f"])
             .arg(layout.private_key())
             .stdin(Stdio::null())

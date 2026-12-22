@@ -200,7 +200,7 @@ pub fn unpin(layout: &Layout, peer: &DeviceId) -> Result<(), &'static str> {
 /// Asks the host for its ed25519 key with `ssh-keyscan`. The answer is untrusted: anyone on the
 /// path can give it. It counts only after pairing binds it to the device that holds the key.
 pub fn host_key(destination: &Destination) -> Result<HostKey, &'static str> {
-    let mut command = ssh::tool("/usr/bin/ssh-keyscan");
+    let mut command = ssh::tool(crate::platform::ssh_tools::keyscan());
     let port = destination.port().to_string();
     // The destination cannot start with a dash, and `--` ends the options before the host.
     command.args([

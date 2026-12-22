@@ -102,18 +102,8 @@ pub fn accepted_key(text: &str) -> Result<ssh_key::PublicKey, &'static str> {
 
 /// Reads the file as sshd writes it: a regular file of this user, readable by no one else, with one
 /// link, and short. A link in its place is not followed.
-#[cfg(unix)]
 pub fn read_file(path: &Path) -> Result<String, &'static str> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|_| "userAuthUnreadable")?;
-    let meta = file.metadata().map_err(|_| "userAuthUnreadable")?;
-    if !meta.file_type().is_file() || meta.uid() != super::our_uid() || meta.mode() & 0o077 != 0 || meta.nlink() != 1 || meta.len() > MAX_FILE {
-        return Err("userAuthUnreadable");
-    }
+    let file = crate::platform::open_sole_private(path).map_err(|_| "userAuthUnreadable")?;
     let mut text = String::new();
     file.take(MAX_FILE + 1).read_to_string(&mut text).map_err(|_| "userAuthUnreadable")?;
     if text.len() as u64 > MAX_FILE {

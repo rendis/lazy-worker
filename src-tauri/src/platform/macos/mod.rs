@@ -39,6 +39,8 @@ mod user_session;
 mod verification;
 mod whiteboard_host;
 
+pub use install::installed_identifier;
+
 use super::{Capabilities, SecretStore, System};
 use std::sync::Arc;
 

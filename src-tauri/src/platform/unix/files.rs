@@ -9,7 +9,7 @@ use std::{
         ffi::OsStrExt,
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// The group of the administrators on macOS. They can become root, so a directory of root that
@@ -28,6 +28,15 @@ fn our_uid() -> u32 {
 /// Opens a file to read it. A link in its place is refused, not followed.
 pub fn open_no_follow(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+}
+
+/// Opens a regular file of this user that no one else reads and that has one name. A link in its place is refused, and
+/// a pipe there never blocks.
+pub fn open_sole_private(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    let meta = file.metadata()?;
+    let sole = meta.is_file() && is_ours(&meta) && meta.mode() & 0o077 == 0 && meta.nlink() == 1;
+    if sole { Ok(file) } else { Err(io::ErrorKind::PermissionDenied.into()) }
 }
 
 /// Whether an error says that a link stood where a file was wanted.
@@ -118,6 +127,23 @@ pub fn owned_by_us(path: &Path) -> io::Result<bool> {
 /// Whether the entry is the socket of a local channel of this user.
 pub fn is_our_channel(path: &Path) -> io::Result<bool> {
     std::fs::symlink_metadata(path).map(|meta| meta.file_type().is_socket() && is_ours(&meta))
+}
+
+/// Whether two absolute paths name the same program.
+pub fn same_path(one: &Path, other: &Path) -> bool {
+    one == other
+}
+
+/// A private folder of this user with a path short enough for any socket. Its sticky parent stops other users from
+/// replacing ours.
+pub fn short_private_dir(name: &str) -> PathBuf {
+    PathBuf::from(format!("/tmp/{name}-{}", our_uid()))
+}
+
+/// The folder that holds the settings folder of every app of this user.
+pub fn config_root() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())?;
+    Some(home.join("Library/Application Support"))
 }
 
 #[cfg(test)]

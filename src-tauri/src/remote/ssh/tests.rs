@@ -7,7 +7,7 @@ const SSHD: &str = "/usr/sbin/sshd";
 
 /// True when this machine has the OpenSSH client and server that the live tests need.
 fn has_openssh() -> bool {
-    Path::new(SSH).exists() && Path::new(SSHD).exists()
+    Path::new(ssh_tools::client()).exists() && Path::new(SSHD).exists()
 }
 
 fn peer() -> DeviceId {
@@ -103,7 +103,7 @@ fn both_profiles_require_the_pinned_algorithms() {
 
 #[test]
 fn the_system_ssh_gives_pins_and_keeps_them() {
-    if !Path::new(SSH).exists() {
+    if !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let first = pins().unwrap();
@@ -597,7 +597,7 @@ fn stderr_is_capped() {
 /// It connects to nothing.
 #[test]
 fn local_ssh_accepts_the_config() {
-    if !Path::new(SSH).exists() {
+    if !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let base = scratch("ssh g");
@@ -657,7 +657,7 @@ fn local_ssh_accepts_the_config() {
 
 #[test]
 fn local_ssh_accepts_the_pairing_config() {
-    if !Path::new(SSH).exists() {
+    if !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let base = scratch("ssh pair");
@@ -696,7 +696,7 @@ fn local_ssh_accepts_the_pairing_config() {
 
 #[test]
 fn stop_master_succeeds_without_a_master() {
-    if !Path::new(SSH).exists() {
+    if !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let base = scratch("stop");
@@ -1025,7 +1025,7 @@ fn rig(label: &str) -> Option<Rig> {
     crate::platform::make_private(&base).ok()?;
     // The app socket sits where the built program looks for it from this home folder.
     let home = base.join("h");
-    let remote = home.join("Library/Application Support").join(crate::remote::helper::IDENTIFIER).join("remote");
+    let remote = home.join("Library/Application Support").join(crate::remote::app_socket::IDENTIFIER).join("remote");
     fs::create_dir_all(remote.parent()?).ok()?;
     ensure_private_dir(&remote).ok()?;
     let control = base.join("c");
@@ -1068,7 +1068,7 @@ fn rig(label: &str) -> Option<Rig> {
         log: log.clone(),
         hub_channels: hub_channels.clone(),
     };
-    if layout.socket_file() != crate::remote::helper::socket_path(&home) {
+    if layout.socket_file() != crate::remote::app_socket::socket_path(&home.join("Library/Application Support")) {
         eprintln!("skipped: the app socket does not fit where the program looks for it");
         return None;
     }
@@ -2301,7 +2301,7 @@ fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
     let mut ssh = Vec::new();
     for pid in children_of(app) {
         let id = crate::platform::ProcessId(pid as u32);
-        if processes.program(id).is_none_or(|path| path != Path::new(SSH)) {
+        if processes.program(id).is_none_or(|path| path != Path::new(ssh_tools::client())) {
             continue;
         }
         let Some(args) = processes.arguments(id) else { continue };
