@@ -207,9 +207,13 @@ fn run_of(plan: &Plan, env: Vec<(String, String)>) -> Run {
 }
 
 /// The plan as one line for any terminal: its variables, then the program and its arguments. It runs
-/// exactly what the hand-off would start, except that the shell keeps its other variables.
+/// exactly what the hand-off would start, except that the shell keeps its other variables. Claude Code with no token of a
+/// gateway uses the sign-in of the person, which the line first makes readable in a session over SSH.
 pub fn shell_line(plan: &Plan) -> Result<String, &'static str> {
-    platform::user_session().render_line(&run_of(plan, plan.env.clone()))
+    let line = platform::user_session().render_line(&run_of(plan, plan.env.clone()))?;
+    let signs_in = plan.program == "claude" && !plan.env.iter().any(|(name, _)| name == "ANTHROPIC_AUTH_TOKEN");
+    let unlock = platform::unlock_line().filter(|_| signs_in).unwrap_or_default();
+    Ok(format!("{unlock}{line}"))
 }
 
 /// The environment of the child: the kept variables of the starting program, then the plan's.
@@ -364,6 +368,21 @@ mod tests {
             env: vec![("OPENAI_API_KEY".into(), "lw_ab".into()), ("EMPTY".into(), String::new()), ("A".into(), "x y".into())],
         };
         assert_eq!(shell_line(&plan).unwrap(), r#"OPENAI_API_KEY=lw_ab EMPTY= A='x y' /bin/zsh -c 'aider --model '\''x'\'''"#);
+    }
+
+    #[test]
+    fn only_a_line_that_uses_the_sign_in_of_claude_code_opens_the_secret_store_first() {
+        let unlock = platform::unlock_line().unwrap_or_default();
+        let bare = |plan: &Plan| platform::user_session().render_line(&run_of(plan, plan.env.clone())).unwrap();
+        let through = |client: &Client| pass_through_plan(client, "http://lw:key@127.0.0.1:1", "shell");
+        let claude = through(&Client::ClaudeCode);
+        assert_eq!(shell_line(&claude).unwrap(), format!("{unlock}{}", bare(&claude)));
+        for other in [through(&Client::Codex), through(&Client::Other("aider".into()))] {
+            assert_eq!(shell_line(&other).unwrap(), bare(&other));
+        }
+        // A provider gives Claude Code a token of its launch, so its sign-in is not read.
+        let gateway = Plan { program: "claude".into(), args: Vec::new(), env: vec![("ANTHROPIC_AUTH_TOKEN".into(), "lw_ab".into())] };
+        assert_eq!(shell_line(&gateway).unwrap(), bare(&gateway));
     }
 
     #[test]

@@ -88,6 +88,7 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 pub fn installed_identifier() -> Option<String> {
     None
 }
+pub const UNLOCK_LINE: Option<&str> = None;
 /// A system without an adapter has no signed releases.
 pub fn released() -> bool {
     false

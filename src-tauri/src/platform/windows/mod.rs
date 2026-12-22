@@ -50,6 +50,8 @@ use std::sync::Arc;
 pub const IDENTIFIER: &str = env!("LAZY_WORKER_IDENTIFIER");
 
 pub const NAME: &str = "windows";
+/// Secrets are files that the sign-in of the person already opens (DPAPI), also in a session without a desktop.
+pub const UNLOCK_LINE: Option<&str> = None;
 
 pub fn installed_identifier() -> Option<String> {
     Some(IDENTIFIER.to_owned())

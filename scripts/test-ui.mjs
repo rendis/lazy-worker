@@ -1102,6 +1102,17 @@ async function run() {
           : ["Library", "Open board", "New board"];
         assert(expected.every(label => labels.includes(label)), `${language}: missing Board actions for ${query}`);
       }
+      // A misspelled word is taken for the nearest one, and a line over the rows says which.
+      for (const [typed, taken, title] of language === "es"
+        ? [["laips", "lápiz", "Anotar pantalla"], ["apagr", "apaga", "Mantener despierto"]]
+        : [["pencli", "pencil", "Annotate screen"], ["keep awkae", "keep awake", "Keep awake"]]) {
+        await lp.locator(".ln-input").fill(typed);
+        await lp.locator(".ln-corrected", { hasText: taken }).waitFor({ state: "visible", timeout: 3000 });
+        assert(await lp.locator(".ln-row", { hasText: title }).count() > 0, `${language}: ${typed} should find ${title}`);
+        assert(await lp.locator('.ln-act[data-tone="danger"][data-active="true"]').count() === 0, `${language}: Enter on ${typed} must not turn anything off`);
+      }
+      await lp.locator(".ln-input").fill("");
+      await lp.locator(".ln-corrected").waitFor({ state: "detached", timeout: 3000 });
       await lp.locator(".ln-input").fill(language === "es" ? "mantener despierto" : "keep awake");
       await lp.waitForTimeout(150);
       await lp.locator(".ln-row").first().locator(".ln-act", { hasText: language === "es" ? "Apagar" : "Turn off" }).click();

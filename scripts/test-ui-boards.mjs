@@ -283,16 +283,16 @@ export function fakeScreenHost(language) {
   const display = { id: "one", name: "One", primary: true, scaleFactor: 2, frame: { x: 0, y: 0, width: 1512, height: 982 }, visibleFrame: { x: 0, y: 37, width: 1512, height: 945 } };
   const keys = key => ({ enabled: true, alt: true, shift: true, cmd: false, ctrl: false, key });
   const host = window.host = {
-    calls: [], mode: "draw", marks: true, eye: false, region: null, tool: "pen", sharing: true, disconnected: [],
+    calls: [], mode: "draw", marks: true, eye: false, region: null, tool: "pen", sharing: true, selecting: false, disconnected: [], bar: { x: 70, y: 51, width: 900, height: 46 },
     names: () => host.calls.map(call => call.command === "requestWhiteboardScreenAction" ? call.args.action : call.command),
     state: () => ({
       plan: {
         workspaceState: "active", activeSurface: "screen", activeDisplay: "one", activeRegion: host.region, capturing: false,
-        overlays: { one: host.eye ? { mode: "hidden" } : host.mode === "draw" ? { mode: "interactive", frame: display.frame, localOffset: { x: 0, y: 0 }, isRegion: !!host.region, showBorder: true, selectingRegion: false } : { mode: "passThrough", frame: display.frame } },
+        overlays: { one: host.eye ? { mode: "hidden" } : host.mode === "draw" ? { mode: "interactive", frame: display.frame, localOffset: { x: 0, y: 0 }, isRegion: !!host.region, showBorder: true, selectingRegion: host.selecting } : { mode: "passThrough", frame: display.frame } },
         board: { kind: "hidden" }, controls: { visible: true, displayId: "one", surface: "screen", screenMode: host.mode, toolbarHidden: false }, restorePreviousApp: false, focusTransferredTo: null,
       },
       displays: [display], disconnectedDisplays: host.disconnected, hasScreenMarks: host.marks, hasActiveMarks: host.marks, shortcutRegistered: true, shortcut: keys("d"), hideShortcut: keys("h"), clearShortcut: keys("x"),
-      look: "plain", activeBoardId: null, overlayUi: { canUndo: true, canRedo: false, narrationActive: false, activeTool: host.tool, lastInk: "pen" }, controlsFrame: { x: 300, y: 51, width: 900, height: 46 }, controlsAbove: false, controlsAnchors: {},
+      look: "plain", activeBoardId: null, overlayUi: { canUndo: true, canRedo: false, narrationActive: false, activeTool: host.tool, lastInk: "pen" }, controlsFrame: host.bar, controlsAbove: false, controlsAnchors: {},
     }),
     emit(event, payload) { for (const id of listeners.get(event) ?? []) callbacks.get(id)({ event, id, payload }); },
     change(next) { Object.assign(host, next); host.emit("whiteboard-state", host.state()); return host.state(); },
@@ -414,6 +414,141 @@ async function checkHiddenPanel({ context, base, assert, attachErrorGuards, word
   await page.close();
 }
 
+/** Every panel opens where its own bars leave room: on the screen, where the main bar is another window over this one, and on a board. */
+export async function checkPanelSides({ context, base, assert, attachErrorGuards, language }) {
+  /** What a panel covers of the bars it came from, or how it leaves the window. */
+  const covers = (page, panel, bar) => page.evaluate(([panel, bar]) => {
+    const node = document.querySelector(panel);
+    if (!node || node.hidden) return "nothing opened";
+    for (const motion of document.getAnimations()) motion.finish();
+    const box = node.getBoundingClientRect();
+    if (box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth) return "the edge of the window";
+    const bars = [["the main bar", bar ?? document.querySelector("#tools").getBoundingClientRect()]];
+    for (const id of ["quick", "context"]) {
+      const other = document.getElementById(id);
+      if (id !== node.id && !other.hidden) bars.push([`#${id}`, other.getBoundingClientRect()]);
+    }
+    return bars.find(([, r]) => r.width && r.x < box.right - 1 && r.x + r.width > box.left + 1 && r.y < box.bottom - 1 && r.y + r.height > box.top + 1)?.[0] ?? "";
+  }, [panel, bar]);
+  const faults = [];
+  const see = async (page, where, panel, bar) => {
+    const covered = await covers(page, panel, bar);
+    if (covered) faults.push(`${where}: ${panel} is over ${covered}`);
+  };
+  /** Opens every panel of the strip of options, one after the other. */
+  const openAll = async (page, strip, where, bar) => {
+    const openers = page.locator(`${strip} :is([data-picker], .eraser-size[aria-pressed="true"], [data-command="style"], [data-command="actions"])`);
+    for (let i = 0; i < await openers.count(); i++) {
+      const name = await openers.nth(i).evaluate(node => node.dataset.picker || node.dataset.command || "diameter");
+      await openers.nth(i).evaluate(node => node.click());
+      await see(page, `${where} ${name}`, "#options", bar);
+      await page.keyboard.press("Escape");
+    }
+  };
+
+  for (const size of [{ width: 1040, height: 640 }, { width: 1512, height: 982 }]) {
+    const page = await context.newPage();
+    attachErrorGuards(page);
+    page.setDefaultTimeout(5000);
+    await page.setViewportSize(size);
+    await page.addInitScript(fakeScreenHost, language);
+    await page.addInitScript(() => {
+      const { metadata } = window.__TAURI_INTERNALS__;
+      metadata.currentWindow.label = metadata.currentWebview.label = metadata.currentWebview.windowLabel = "whiteboard-overlay-one";
+    });
+    await page.goto(`${base}/whiteboard-overlay.html`);
+    await page.waitForFunction(() => window.host.names().includes("setWhiteboardOverlayUi"));
+    const run = action => page.evaluate(name => window.host.emit("whiteboard-screen-action", { action: name }), action);
+    await run("tool:pen");
+    for (const y of [51, 160, size.height / 2 - 60, size.height / 2 + 20, size.height - 160, size.height - 60]) {
+      const bar = { x: 70, y, width: 900, height: 46 };
+      const at = `screen ${size.height}, bar at ${y}`;
+      await page.evaluate(next => window.host.change({ bar: next }), bar);
+      await see(page, `${at}, moved`, "#quick", bar);
+      for (const tool of ["pen", "eraser", "shape", "arrow", "text", "note", "laser", "focus"]) {
+        await run(`tool:${tool}`);
+        if (await page.evaluate(() => document.querySelector("#quick").hidden)) await run(`tool:${tool}`);
+        await see(page, `${at}, ${tool}`, "#quick", bar);
+        await openAll(page, "#quick", `${at}, ${tool}`, bar);
+      }
+      for (const panel of ["more", "keys"]) {
+        await run(panel);
+        await see(page, `${at}, ${panel}`, "#options", bar);
+        await page.keyboard.press("Escape");
+      }
+
+      // A mark near the bar: its own strip, the panels of that strip and the menu of the secondary button.
+      const mark = { x: 480, y: y > size.height / 2 ? y - 150 : y + 90 };
+      await run("tool:shape");
+      if (await page.evaluate(() => !document.querySelector("#quick").hidden)) await run("tool:shape");
+      await page.mouse.move(mark.x, mark.y);
+      await page.mouse.down();
+      await page.mouse.move(mark.x + 90, mark.y + 50, { steps: 3 });
+      await page.mouse.up();
+      if (await page.locator(".wb-write-dock").count()) await page.keyboard.press("Escape");
+      await run("tool:select");
+      await page.evaluate(() => { for (const motion of document.getAnimations()) motion.finish(); });
+      await page.mouse.click(mark.x + 45, mark.y + 49);
+      await page.waitForFunction(() => !document.querySelector("#context").hidden);
+      await see(page, `${at}, selection`, "#context", bar);
+      await openAll(page, "#context", `${at}, selection`, bar);
+      await page.mouse.click(mark.x + 45, mark.y + 49, { button: "right" });
+      const menu = await covers(page, "#options", bar);
+      if (menu && menu !== "#context") faults.push(`${at}, secondary button: #options is over ${menu}`);
+      await page.keyboard.press("Escape");
+      await run("narrate");
+      await see(page, `${at}, narration`, "#wb-narration", bar);
+      await run("narrate");
+      await run("confirmFinish");
+      await see(page, `${at}, finish`, "dialog.wb-discard-popover", bar);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("dialog"));
+      await run("clear");
+      await page.evaluate(() => window.host.change({ selecting: true }));
+      await see(page, `${at}, area`, ".wb-region-bar", bar);
+      await page.evaluate(() => window.host.change({ selecting: false }));
+
+      // What follows the bar while a panel is open.
+      await run("tool:arrow");
+      if (await page.evaluate(() => document.querySelector("#quick").hidden)) await run("tool:arrow");
+      await page.locator("#quick [data-picker=swatches]").evaluate(node => node.click());
+      const away = { ...bar, x: 100, y: size.height - y - 46 };
+      await page.evaluate(next => window.host.change({ bar: next }), away);
+      await see(page, `${at}, dragged`, "#quick", away);
+      await see(page, `${at}, dragged`, "#options", away);
+      await page.keyboard.press("Escape");
+    }
+    await page.close();
+  }
+
+  // On a board the main bar is on the same page, and the person moves it too.
+  const page = await context.newPage();
+  attachErrorGuards(page);
+  page.setDefaultTimeout(5000);
+  await page.setViewportSize({ width: 1040, height: 640 });
+  await page.addInitScript(fakeHost, language);
+  await page.goto(`${base}/whiteboard-board.html`);
+  await page.locator(".wb-pill-title-btn", { hasText: "First" }).waitFor();
+  for (const y of [90, 200, 330, 560]) {
+    const grip = await page.locator("#tools .wb-grip").boundingBox();
+    const tools = await page.locator("#tools").boundingBox();
+    await page.mouse.move(grip.x + 5, grip.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 5, y + grip.y - tools.y + 10, { steps: 3 });
+    await page.mouse.up();
+    for (const tool of ["eraser", "shape", "arrow", "text", "note", "laser"]) {
+      await page.locator(`#tools [data-command="${tool}"]`).evaluate(node => node.click());
+      await see(page, `board, bar at ${y}, ${tool}`, "#quick");
+      await openAll(page, "#quick", `board, bar at ${y}, ${tool}`);
+    }
+    await page.locator('#tools [data-command="more"]').evaluate(node => node.click());
+    await see(page, `board, bar at ${y}, more`, "#options");
+    await page.keyboard.press("Escape");
+  }
+  await page.close();
+  assert(!faults.length, `panels cover their own bars:\n${faults.join("\n")}`);
+}
+
 export async function checkBoards({ browser, ...tools }) {
   for (const [language, words] of Object.entries(WORDS)) {
     const context = await browser.newContext({ viewport: { width: 1040, height: 640 }, locale: language === "es" ? "es-ES" : "en-US" });
@@ -421,6 +556,7 @@ export async function checkBoards({ browser, ...tools }) {
     await checkBoardWindow({ ...tools, context, words, language });
     await checkScreenBar({ ...tools, context, words, language });
     await checkHiddenPanel({ ...tools, context, words, language });
+    await checkPanelSides({ ...tools, context, language });
     await context.close();
   }
 }

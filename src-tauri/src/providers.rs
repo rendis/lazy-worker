@@ -1637,7 +1637,7 @@ mod tests {
         let device = "0123456789abcdef0123456789abcdef";
         let through = providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", Delivery::Preview, streams.clone()).unwrap().unwrap();
         assert_eq!(
-            through.shown,
+            through.shown.strip_prefix(crate::platform::unlock_line().unwrap_or_default()).unwrap(),
             "HTTPS_PROXY=http://lw:•••@127.0.0.1:<port> HTTP_PROXY=http://lw:•••@127.0.0.1:<port> NO_PROXY=localhost,127.0.0.1,::1 claude"
         );
         let mut server = sample();

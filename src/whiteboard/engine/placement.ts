@@ -55,14 +55,83 @@ export function position(
   return best;
 }
 
-export function obstacles(): DOMRect[] {
-  const nodes = document.querySelectorAll<HTMLElement>(
+let screenBar: () => RectLike | null = () => null;
+
+/** The Screen bar is another window, over this page: only its host knows where it is. */
+export function setScreenBar(read: () => RectLike | null): void {
+  screenBar = read;
+}
+
+function inView(selector: string): RectLike[] {
+  const rects: RectLike[] = Array.from(document.querySelectorAll<HTMLElement>(selector))
+    .filter(node => !node.hidden)
+    .map(node => node.getBoundingClientRect());
+  const outer = screenBar();
+  if (outer) rects.push(outer);
+  return rects.filter(rect => rect.width || rect.height);
+}
+
+export function obstacles(): RectLike[] {
+  return inView(
     "#tools,#quick,#zoom,#document,#history,#wb-narration,.wb-pill-doc,.wb-pill-surface,.wb-surface-group,.wx-ruler,[data-object]",
   );
-  return Array.from(nodes)
-    .filter(node => !node.hidden)
-    .map(node => node.getBoundingClientRect())
-    .filter(rect => rect.width || rect.height);
+}
+
+/** The bars that open panels. No panel opens over them. */
+export function bars(except?: HTMLElement): RectLike[] {
+  return inView(["tools", "quick", "context", "wb-narration"].filter(id => id !== except?.id).map(id => `#${id}`).join());
+}
+
+const GAP = 8;
+const EDGE = 7;
+/** A panel this tall is worth scrolling. */
+const ENOUGH = 200;
+/** Farther than this from its bar, a panel jumped over another one. */
+const NEXT_TO = 24;
+
+/**
+ * Where a panel opens from `strip`, above or below it: the nearest room that no other bar takes, and of two as near the
+ * larger. `down` keeps it below while it fits there. It never opens over what is `behind` the strip (the selection)
+ * while there is room beside the strip itself. Returns null when no room is enough.
+ */
+export function openSpot(
+  strip: RectLike,
+  panel: { x: number; width: number; height: number },
+  viewHeight: number,
+  taken: readonly RectLike[],
+  { behind, down = false }: { behind?: RectLike | null; down?: boolean } = {},
+): { y: number; room: number } | null {
+  const rooms = (others: readonly RectLike[]) => {
+    const inWay = others.filter(r => r.x < panel.x + panel.width && r.x + r.width > panel.x);
+    const edges = [strip, ...inWay].sort((a, b) => a.y - b.y);
+    const found: { y: number; room: number; far: number; below: boolean }[] = [];
+    let from = EDGE - GAP;
+    for (const next of [...edges, { y: viewHeight - EDGE + GAP, height: 0 }]) {
+      const room = next.y - from - 2 * GAP;
+      if (room >= Math.min(panel.height, ENOUGH)) {
+        const below = from >= strip.y + strip.height;
+        const far = below ? from - strip.y - strip.height : strip.y - next.y;
+        found.push({ y: below ? from + GAP : next.y - GAP - Math.min(panel.height, room), room, far: far > NEXT_TO ? far : 0, below });
+      }
+      from = Math.max(from, next.y + next.height);
+    }
+    const first = (r: { room: number; below: boolean }) => Number(down && r.below && r.room >= panel.height);
+    return found.sort((a, b) => a.far - b.far || first(b) - first(a) || b.room - a.room);
+  };
+  return (behind && rooms([...taken, behind]).find(r => !r.far)) || rooms(taken)[0] || null;
+}
+
+/** Lifts what sits at the foot of the page over the bars that are there. A strip that the person moved stays where it is. */
+export function clearOfBars(node: HTMLElement): void {
+  if (node.style.top) return;
+  node.style.bottom = "";
+  if (node.hidden) return;
+  const rect = node.getBoundingClientRect();
+  let bottom = rect.bottom;
+  for (const bar of bars(node).sort((a, b) => b.y - a.y)) {
+    if (bar.x < rect.right && bar.x + bar.width > rect.left && bar.y < bottom && bar.y + bar.height > bottom - rect.height) bottom = bar.y - GAP;
+  }
+  if (bottom < rect.bottom && bottom - rect.height >= EDGE) node.style.bottom = `${window.innerHeight - bottom}px`;
 }
 
 const manual = new WeakMap<HTMLElement, Point2>();
@@ -91,7 +160,7 @@ export function placeBar(bar: HTMLElement, target: RectLike): void {
   if (bar.id === "context") {
     const x = Math.max(8, Math.min(window.innerWidth - width - 8, target.x + (target.width - width) / 2));
     const y = target.y - height - 36;
-    if (y >= 8 && !taken.some(r => r.x < x + width && r.right > x && r.y < y + height && r.bottom > y)) {
+    if (y >= 8 && !taken.some(r => r.x < x + width && r.x + r.width > x && r.y < y + height && r.y + r.height > y)) {
       bar.style.left = `${x}px`;
       bar.style.top = `${y}px`;
       return;

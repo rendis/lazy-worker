@@ -6,6 +6,7 @@ import {
 } from "../bridge/desktop-types";
 import { system } from "../bridge/system";
 import type { ToolId } from "../bridge/tools";
+import { nearestWords } from "./spelling";
 
 export type LauncherSection =
   | "live"
@@ -412,6 +413,12 @@ const VERB_MAP: Readonly<Record<string, readonly VerbIntent[]>> = {
 
 const VERB_WORDS = Object.keys(VERB_MAP);
 
+/**
+ * What separates two words. Dots, hyphens, underscores and colons stay inside a word: names such as "gpt-4",
+ * "claude.ai" or "192.168.1.4" are typed whole.
+ */
+const SEPARATORS = /[\s/\\,;|()[\]{}"'¿?¡!]+/;
+
 function matchVerbToken(token: string): readonly VerbIntent[] | undefined {
   if (!token) return undefined;
   const exact = VERB_MAP[token];
@@ -437,7 +444,7 @@ export type ParsedQuery = {
 export function parseQuery(query: string): ParsedQuery {
   const raw = normalize(query);
   if (!raw) return { raw: "", intents: [], terms: [], allTokens: [] };
-  const tokens = raw.split(/\s+/).filter(Boolean);
+  const tokens = raw.split(SEPARATORS).filter(Boolean);
   const intents: VerbIntent[] = [];
   const terms: string[] = [];
 
@@ -628,7 +635,7 @@ export function buildItems(
       origin: { kind: "local", label: w.thisMac },
       glyph: "mic",
       statusDot: "recording",
-      keywords: ["meeting", "reunion", "grabar", "record", "recording", "grabacion", rec.app ?? ""],
+      keywords: ["meeting", "reunión", "grabar", "record", "recording", "grabación", rec.app ?? ""],
       priority: 1000,
       featured: true,
       actions,
@@ -700,11 +707,16 @@ export function buildItems(
         "ia",
         "apps de ia",
         "ai apps",
+        "assistant",
+        "asistente",
+        "agent",
+        "agente",
+        "chat",
         "local",
         w.thisMac,
         app.id,
         builtIn?.tool ?? "",
-        isDesktop ? "desktop escritorio app" : "cli terminal code codigo",
+        isDesktop ? "desktop escritorio app" : "cli terminal code código",
         routeText,
       ],
       priority: isRunning ? 830 : app.quickStart ? 820 : 800,
@@ -747,10 +759,12 @@ export function buildItems(
           "remota",
           "remoto",
           "app",
-          "aplicacion",
+          "aplicación",
           "application",
+          "programa",
+          "program",
           mirrored ? "mirror espejo" : "",
-          app.open ? "open abierta running ejecucion" : "",
+          app.open ? "open abierta running ejecución" : "",
         ],
         priority: (mirrored ? 940 : isPinned ? 770 : app.open ? 760 : 720) + (hasBadge ? 65 : 0),
         featured: mirrored || hasBadge,
@@ -769,25 +783,25 @@ export function buildItems(
     caffeinate: {
       name: w.keepAwake,
       glyph: "coffee",
-      keywords: ["caffeinate", "awake", "keep awake", "stay active", "mantener despierto", "mantener activo", "despierto", "actividad", "sleep", "reposo", "suspension"],
+      keywords: ["caffeinate", "awake", "keep awake", "stay active", "mantener despierto", "mantener activo", "despierto", "actividad", "sleep", "reposo", "suspensión", "suspender", "dormir", "no dormir", "no sleep", "insomnio", "insomnia", "cafeína", "caffeine", "coffee"],
       defaultFeatured: true,
     },
     activity: {
       name: w.appearActive,
       glyph: "mouse-pointer-2",
-      keywords: ["activity", "appear active", "awake", "stay active", "parecer activo", "mantener activo", "activo", "actividad", "despierto", "mouse", "raton", "cursor", "jiggler"],
+      keywords: ["activity", "appear active", "awake", "stay active", "parecer activo", "mantener activo", "activo", "actividad", "despierto", "mouse", "ratón", "cursor", "jiggler", "mover", "move", "ausente", "away", "inactivo", "idle", "disponible", "available", "presencia", "presence"],
       defaultFeatured: true,
     },
     proxy: {
       name: w.sharedInternet,
       glyph: "globe",
-      keywords: ["proxy", "pass-through", "passthrough", "shared internet", "internet compartido", "compartir", "share"],
+      keywords: ["proxy", "pass-through", "passthrough", "shared internet", "internet compartido", "compartir", "share", "red", "network", "conexión", "connection", "túnel", "tunnel"],
       defaultFeatured: false,
     },
     meetings: {
       name: w.detectMeetings,
       glyph: "radio",
-      keywords: ["meetings", "reuniones", "detect", "detectar", "llamadas", "calls"],
+      keywords: ["meetings", "reuniones", "detect", "detectar", "llamadas", "calls", "videollamadas", "video calls", "avisar", "notify", "zoom", "meet"],
       defaultFeatured: false,
     },
   };
@@ -856,7 +870,7 @@ export function buildItems(
       subtitle: "",
       origin: { kind: "local", label: w.thisMac },
       glyph: "mic",
-      keywords: ["record", "grabar", "meeting", "reunion", "audio", "transcribir", "transcribe"],
+      keywords: ["record", "grabar", "meeting", "reunión", "audio", "transcribir", "transcribe", "transcripción", "transcript", "voz", "voice", "micrófono", "microphone", "llamada", "call", "notas", "notes", "dictar", "dictate"],
       priority: 790,
       featured: true,
       actions: [
@@ -920,7 +934,7 @@ export function buildItems(
       origin: { kind: "local", label: w.thisMac },
       glyph: "zap",
       statusDot: allSelectedOn ? "on" : undefined,
-      keywords: ["turn on at open", "encender al abrir", "quick start", "inicio rapido", "rapido", "herramientas", "tools"],
+      keywords: ["turn on at open", "encender al abrir", "quick start", "inicio rápido", "rápido", "herramientas", "tools", "startup", "automático", "automatic", "todo", "all"],
       priority: allSelectedOn ? 870 : 660,
       featured: snapshot.quickStart.canStartSelected || allSelectedOn,
       actions,
@@ -935,7 +949,7 @@ export function buildItems(
     subtitle: w.whiteboardDesc ?? w.thisMac,
     origin: { kind: "local", label: w.thisMac },
     glyph: "pen-tool",
-    keywords: [...BOARD_NAMES, "draw", "dibujar", "sketch", "boceto", "diagram", "diagrama", "canvas", "lienzo", "library", "biblioteca"],
+    keywords: [...BOARD_NAMES, ...DRAW_NAMES, "boceto", "diagram", "diagrama", "esquema", "flowchart", "canvas", "lienzo", "library", "biblioteca"],
     priority: 680,
     featured: true,
     actions: [
@@ -978,7 +992,7 @@ export function buildItems(
     subtitle: w.annotationDesc ?? w.thisMac,
     origin: { kind: "local", label: w.thisMac },
     glyph: "monitor",
-    keywords: [...SCREEN_NAMES, "anotar", "annotate", "marcar", "draw", "dibujar", "laser", "puntero", "pointer", "overlay"],
+    keywords: [...SCREEN_NAMES, ...DRAW_NAMES, "anotar", "annotate", "anotación", "annotation", "marcar", "mark", "subrayar", "underline", "señalar", "laser", "puntero", "pointer", "overlay", "presentar", "present"],
     priority: 675,
     actions: [
       {
@@ -1004,7 +1018,7 @@ export function buildItems(
       origin: { kind: "local", label: w.thisMac },
       glyph: "server",
       statusDot: provider.on ? "on" : undefined,
-      keywords: ["provider", "proveedor", "ai", "ia", provider.template, provider.name, w.thisMac],
+      keywords: [...PROVIDER_NAMES, provider.template, provider.name, w.thisMac],
       priority: provider.on ? 860 : 600,
       featured: provider.on,
       actions: [
@@ -1080,7 +1094,7 @@ export function buildItems(
           origin: { kind: "remote", label: device.name },
           glyph: "server",
           statusDot: provider.on ? "on" : undefined,
-          keywords: ["provider", "proveedor", "ai", "ia", provider.template, device.name, "remoto"],
+          keywords: [...PROVIDER_NAMES, provider.template, device.name, "remoto"],
           priority: 585,
           actions: [
             {
@@ -1115,7 +1129,7 @@ export function buildItems(
       subtitle: action.description ?? "",
       origin: { kind: "local", label: w.thisMac },
       glyph: "play",
-      keywords: ["action", "accion", "script", "comando", "command", w.thisMac, action.description ?? ""],
+      keywords: [...ACTION_NAMES, w.thisMac, action.description ?? ""],
       priority: 690,
       actions: [
         {
@@ -1152,7 +1166,7 @@ export function buildItems(
         subtitle: action.description ?? "",
         origin: { kind: "remote", label: device.name },
         glyph: "play",
-        keywords: ["action", "accion", "script", "comando", device.name, "remoto", action.description ?? ""],
+        keywords: [...ACTION_NAMES, device.name, "remoto", action.description ?? ""],
         priority: 685,
         actions: [
           {
@@ -1254,6 +1268,10 @@ export function buildItems(
         "device",
         "dispositivo",
         "mac",
+        "computer",
+        "computadora",
+        "computador",
+        "ordenador",
         device.kind,
         isOnline ? "online conectado" : "offline desconectado",
         device.capabilities.includes("screen") ? "screen pantalla vnc" : "",
@@ -1274,7 +1292,7 @@ export function buildItems(
       subtitle: hit.subtitle,
       origin: { kind: "local", label: w.thisMac },
       glyph: "file-text",
-      keywords: ["meeting", "reunion", "notes", "notas", "summary", "resumen"],
+      keywords: ["meeting", "reunión", "notes", "notas", "summary", "resumen"],
       priority: 620,
       actions: [
         {
@@ -1320,34 +1338,30 @@ export function buildItems(
   return items;
 }
 
+const PROVIDER_NAMES = ["provider", "proveedor", "ai", "ia", "llm", "model", "modelo", "api key", "clave"];
+const ACTION_NAMES = ["action", "acción", "script", "comando", "command", "shortcut", "atajo", "automation", "automatización"];
 const BOARD_NAMES = ["board", "boards", "whiteboard", "whiteboards", "pizarra", "pizarras"];
 const SCREEN_NAMES = ["screen", "pantalla"];
-
-// One insertion, deletion, replacement or adjacent transposition. Avoid fuzzy
-// matching short tokens, shortcuts and numeric identifiers.
-function closeWord(a: string, b: string): boolean {
-  if (a === b) return true;
-  if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1 || !/^[a-z]+$/.test(a)) return false;
-  let i = 0;
-  while (a[i] === b[i]) i++;
-  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
-  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
-  return a.slice(i + 1) === b.slice(i + 1)
-    || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
-}
+/** What people call drawing by hand and its tools, which Boards and Annotate screen share. */
+const DRAW_NAMES = [
+  "draw", "dibujar", "drawing", "dibujo", "paint", "pintar", "sketch", "scribble", "rayar", "garabato", "trazar",
+  "pencil", "lápiz", "pen", "pluma", "bolígrafo", "brush", "pincel", "marker", "marcador", "plumón",
+  "highlighter", "resaltador", "highlight", "resaltar", "arrow", "flecha", "shapes", "figuras", "eraser", "goma", "borrador",
+];
 
 function drawingDestination(tokens: string[]): string | undefined {
+  if (tokens.length === 0) return;
   const [first, second] = tokens;
-  if (tokens.length === 1 && BOARD_NAMES.some(name => closeWord(first, name))) return "tool:whiteboard";
+  if (tokens.length === 1 && BOARD_NAMES.includes(first)) return "tool:whiteboard";
   if (tokens.length === 1 && ["anotar", "annotate"].includes(first)) return "tool:annotate-screen";
   if (tokens.length > 2 || (second && !["anotar", "annotate", "draw", "dibujar", "marcar"].includes(first))) return;
   const target = second ?? first;
-  if (SCREEN_NAMES.some(name => closeWord(target, name) || (target.length >= 4 && name.startsWith(target)))) {
+  if (SCREEN_NAMES.some(name => name === target || (target.length >= 4 && name.startsWith(target)))) {
     return "tool:annotate-screen";
   }
 }
 
-function scoreText(text: string, token: string, approximate = false): number {
+function scoreText(text: string, token: string): number {
   if (!text || !token) return 0;
   if (text === token) return 120;
   if (text.startsWith(token)) return 95;
@@ -1356,7 +1370,6 @@ function scoreText(text: string, token: string, approximate = false): number {
   if (words.some(word => word === token)) return 90;
   if (words.some(word => word.startsWith(token))) return 75;
   if (text.includes(token)) return 45;
-  if (approximate && words.some(word => closeWord(token, word))) return 30;
   return 0;
 }
 
@@ -1470,10 +1483,10 @@ export function filterItems(
     let textScore = 0;
     let matchedTarget = true;
     for (const token of parsed.terms) {
-      const titleHit = scoreText(normTitle, token, true);
+      const titleHit = scoreText(normTitle, token);
       const originHit = scoreText(normOrigin, token) * 0.7;
       const subHit = scoreText(normSub, token) * 0.6;
-      const kwHit = Math.max(0, ...normKeywords.map(kw => scoreText(kw, token, true))) * 0.55;
+      const kwHit = Math.max(0, ...normKeywords.map(kw => scoreText(kw, token))) * 0.55;
       const actHit = Math.max(0, ...normActionLabels.map(lbl => scoreText(lbl, token))) * 0.5;
       const best = Math.max(titleHit, originHit, subHit, kwHit, actHit);
       if (best === 0) {
@@ -1490,10 +1503,10 @@ export function filterItems(
       let fallbackOk = true;
       for (const token of parsed.allTokens) {
         const best = Math.max(
-          scoreText(normTitle, token, true),
+          scoreText(normTitle, token),
           scoreText(normOrigin, token) * 0.7,
           scoreText(normSub, token) * 0.6,
-          Math.max(0, ...normKeywords.map(kw => scoreText(kw, token, true))) * 0.55,
+          Math.max(0, ...normKeywords.map(kw => scoreText(kw, token))) * 0.55,
         );
         if (best === 0) {
           fallbackOk = false;
@@ -1549,4 +1562,77 @@ export function filterItems(
     if (index > 0) results.unshift(...results.splice(index, 1));
   }
   return results.slice(0, limit);
+}
+
+/** Every text of a row that the search reads. */
+function textsOf(item: LauncherItem): string[] {
+  return [item.title, item.subtitle, item.origin.label, ...item.keywords, ...item.actions.map(action => action.label)];
+}
+
+/** What a query was taken for: each reading as the person would write it, and as it is searched. */
+function readings(items: readonly LauncherItem[], query: string): { shown: string; searched: string }[] {
+  const { allTokens } = parseQuery(query);
+  const plain = items.flatMap(textsOf).map(normalize);
+  const known = (token: string) => matchVerbToken(token) !== undefined || plain.some(text => text.includes(token));
+  if (allTokens.every(known)) return [];
+
+  // A misspelled word is only taken for a name, an alias, an action or a verb. The sentences of the rows and the steps
+  // of Help are left out: their everyday words are near too many others.
+  const vocabulary = new Map<string, string>(VERB_WORDS.map(verb => [verb, verb]));
+  const names = items.flatMap(item => item.section === "help"
+    ? [item.title] : [item.title, item.origin.label, ...item.keywords, ...item.actions.map(action => action.label)]);
+  for (const text of names) {
+    for (const word of text.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u)) {
+      const key = normalize(word);
+      // The spelling with its accents is the one to show.
+      if (key && (vocabulary.get(key) ?? key) === key) vocabulary.set(key, word);
+    }
+  }
+  let found = [{ shown: "", searched: "" }];
+  for (const token of allTokens) {
+    const nearest = known(token) ? [] : nearestWords(token, vocabulary.keys());
+    const words = nearest.length > 0 ? nearest : [token];
+    found = found.flatMap(before => words.map(word => ({
+      shown: `${before.shown} ${vocabulary.get(word) ?? word}`.trim(),
+      searched: `${before.searched} ${word}`.trim(),
+    })));
+  }
+  return found.filter(reading => reading.searched !== allTokens.join(" ")).slice(0, 6);
+}
+
+export type LauncherSearch = {
+  matches: LauncherMatch[];
+  /** What a misspelled query was taken for, to say so over its results. Empty when it was searched as typed. */
+  corrected: string[];
+};
+
+/**
+ * Searches as typed. Only a word that no row and no verb has is taken for the nearest ones they do have, and the same
+ * search runs with those, so a word that is written right never brings approximate results.
+ */
+export function searchItems(
+  items: readonly LauncherItem[],
+  query: string,
+  limit = 40,
+  usage?: LauncherUsage,
+  now = Date.now(),
+): LauncherSearch {
+  const best = new Map<string, LauncherMatch>();
+  const corrected: string[] = [];
+  for (const { shown, searched } of readings(items, query)) {
+    const found = filterItems(items, searched, limit, usage, now);
+    if (found.length > 0) corrected.push(shown);
+    for (const match of found) {
+      // A guess never makes a destructive action the one that Enter runs.
+      const guessed = match.actions[match.defaultActionIndex]?.tone === "danger"
+        ? { ...match, defaultActionIndex: safeActionIndex(match.actions) } : match;
+      const previous = best.get(match.item.id);
+      if (!previous || previous.score < match.score) best.set(match.item.id, guessed);
+    }
+  }
+  if (corrected.length === 0) return { matches: filterItems(items, query, limit, usage, now), corrected };
+  const matches = [...best.values()];
+  // One reading keeps the order that its search gave.
+  if (corrected.length > 1) matches.sort((a, b) => b.score - a.score || b.item.priority - a.item.priority);
+  return { matches: matches.slice(0, limit), corrected };
 }

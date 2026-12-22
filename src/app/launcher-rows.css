@@ -38,6 +38,15 @@
   margin: 0;
 }
 
+/* What a misspelled search was taken for */
+.ln-corrected {
+  font-size: 12.5px;
+  color: var(--secondary);
+  padding: 6px 10px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .ln-section-label:first-child {
   padding-top: 4px;
 }
@@ -332,21 +341,36 @@
   border-color: var(--accent-hover);
 }
 
-/* A destructive action stays clearly marked in warning tone both collapsed and when focused via Tab. */
+/* The key that runs it, on the button itself: Enter presses this button, not the row. */
+.ln-act[data-active="true"]::after {
+  content: "↵";
+  content: "↵" / "";
+  margin-left: 7px;
+  font-size: 11px;
+  opacity: .75;
+}
+
+/* A destructive action has the warning tone: an outline while it waits, filled when Enter runs it. */
 .ln-act[data-tone="danger"] {
   color: var(--warning);
   border-color: var(--warning-border);
   background: var(--warning-panel);
 }
 
-.ln-act[data-tone="danger"][data-active="true"] {
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
-}
-
 .ln-act[data-tone="danger"]:hover {
   color: var(--warning);
   border-color: var(--warning);
   background: var(--warning-panel);
+}
+
+.ln-act[data-tone="danger"][data-active="true"] {
+  background: var(--warning);
+  border-color: var(--warning);
+  color: var(--accent-ink);
+}
+
+.ln-act[data-tone="danger"][data-active="true"]:hover {
+  background: color-mix(in srgb, var(--warning) 86%, var(--text));
 }
 
 /* "See in Lazy Worker": an icon on the selected row, in the place it always keeps so the pills never move. */
@@ -375,6 +399,13 @@
   background: var(--glass-strong);
   border-color: var(--line);
   color: var(--text);
+}
+
+/* What Enter runs, in the same color as an active pill. */
+.ln-open[data-active="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .ln-row:not([aria-selected="true"]) .ln-open {

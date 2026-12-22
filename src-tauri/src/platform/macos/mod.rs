@@ -159,6 +159,8 @@ pub fn secrets() -> Arc<dyn SecretStore> {
     secrets::adapter()
 }
 
+pub use secrets::UNLOCK_LINE;
+
 /// Whether this copy is a release (its identifier and a Developer ID signature).
 pub fn released() -> bool {
     secrets::released()

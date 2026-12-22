@@ -16,6 +16,7 @@ import {
   groupBySection,
   isOpenAction,
   recordUsage,
+  searchItems,
   shownActions,
   type HelpHit,
   type LauncherExec,
@@ -184,7 +185,7 @@ export type ResultsHost = {
   /** Meetings that matched the words, which the launcher window shows among its rows. */
   meetingHits?(): MeetingHit[];
   /** Rows of the surface itself, after those of the engine. */
-  extra?(query: string, found: readonly LauncherMatch[]): LauncherMatch[];
+  extra?(query: string): LauncherMatch[];
   /** An action leaves Lazy Worker's own place: the panel opens it by itself, the launcher window asks the panel to. */
   openRoute?(route: string): void;
   /** What the surface shows while it works and when it is done. */
@@ -220,6 +221,8 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
   let lastPointerX = -1;
   let lastPointerY = -1;
   let working = false;
+  let searched = "";
+  let guessed = false;
   const resolvedIcons = new Map<string, string>();
   const fetchingIcons = new Set<string>();
   body.dataset.nav = "keyboard";
@@ -268,15 +271,18 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
     return box;
   }
 
-  /** The pills of a row and its default among them, apart from "See in Lazy Worker", which has its own key and icon. */
+  /**
+   * The pills of a row and its default among them, apart from "See in Lazy Worker", which has its own key and icon.
+   * After a misspelled search, `first` is -1 when that one is the default: a guess never turns off or quits anything.
+   */
   function pills(match: LauncherMatch): { shown: LauncherItemAction[]; first: number; open?: LauncherItemAction } {
     const shown = shownActions(match.actions);
     const open = shown.length < match.actions.length ? match.actions.find(isOpenAction) : undefined;
     const preferred = match.actions[match.defaultActionIndex];
     // Library is a primary action alongside opening or creating a board.
     if (open?.id === "wb-in-app") shown.unshift(open);
-    const first = Math.max(0, shown.indexOf(preferred));
-    return { shown, first, open };
+    const first = shown.indexOf(preferred);
+    return { shown, first: guessed ? first : Math.max(0, first), open };
   }
 
   function updateSelection(scroll: boolean): void {
@@ -295,7 +301,11 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         }
       });
       const open = row.querySelector<HTMLButtonElement>(".ln-open");
-      if (open) open.tabIndex = -1;
+      if (open) {
+        open.tabIndex = -1;
+        if (selected && selectedAction < 0) open.dataset.active = "true";
+        else delete open.dataset.active;
+      }
       if (!selected) return;
       input.setAttribute("aria-activedescendant", row.id);
       if (!scroll) return;
@@ -313,8 +323,19 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
   function render(): void {
     const query = input.value;
     const words = launcherWords(t);
-    const found = host.engine === false ? [] : filterItems(buildItems(host.snapshot(), words, host.meetingHits?.() ?? [], helpHits(t)), query, 40, usage);
-    const own = host.extra?.(query, found) ?? [];
+    const own = host.extra?.(query) ?? [];
+    const items = host.engine === false ? [] : buildItems(host.snapshot(), words, host.meetingHits?.() ?? [], helpHits(t));
+    // A word that a place of the panel shows is not misspelled, so it is searched as typed.
+    const { matches: found, corrected } = own.some(match => match.item.section === "places")
+      ? { matches: filterItems(items, query, 40, usage), corrected: [] }
+      : searchItems(items, query, 40, usage);
+    // What is learned from a misspelled query belongs to the words it was taken for.
+    searched = corrected.length === 1 ? corrected[0] : query;
+    guessed = corrected.length > 0;
+    const taken = corrected.length > 0
+      ? t("launcherCorrected").replace("{words}", corrected.map(reading => t("launcherCorrectedWords").replace("{words}", reading)).join(", ")) : "";
+    if (taken) input.setAttribute("aria-description", taken);
+    else input.removeAttribute("aria-description");
     // A heading shows once: the matches of a section sit together.
     const sections = query.trim().length === 0 || found.length + own.length > 4;
     matches = [...(sections ? groupBySection(found) : found), ...own];
@@ -339,6 +360,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
     }
 
     const fragment = document.createDocumentFragment();
+    if (taken) fragment.append(h("p", { class: "ln-corrected", role: "presentation" }, taken));
     let lastSection: LauncherSection | null = null;
     matches.forEach((match, rowIndex) => {
       if (sections && match.item.section !== lastSection) {
@@ -404,7 +426,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       row.addEventListener("mousedown", event => event.preventDefault());
       row.addEventListener("click", () => {
         selectedRow = rowIndex;
-        const action = shown[selectedAction] ?? shown[first];
+        const action = shown[selectedAction] ?? shown[first] ?? open;
         if (action) void run(match, action);
       });
       fragment.append(row);
@@ -517,7 +539,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
     host.busy(true);
     host.say(`${action.label}…`);
     // Going to a place closes the surface first, as the place takes the focus. The words are kept: closing clears them.
-    const query = input.value;
+    const query = searched;
     const closesFirst = action.closes && (action.exec.kind === "navigate" || (action.exec.kind === "openInApp" && Boolean(host.openRoute)));
     const learn = () => {
       usage = recordUsage(usage, match.item.id, action.id, query);
@@ -589,17 +611,18 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       }
       if (event.key === "Tab") {
         const { shown } = match ? pills(match) : { shown: [] };
-        if (shown.length <= 1) return false;
+        if (shown.length === 0 || (shown.length === 1 && selectedAction === 0)) return false;
         event.preventDefault();
         body.dataset.nav = "keyboard";
-        selectedAction = (selectedAction + (event.shiftKey ? -1 : 1) + shown.length) % shown.length;
+        // From "See in Lazy Worker", Tab goes to the first pill and Shift+Tab to the last.
+        selectedAction = (Math.max(selectedAction, event.shiftKey ? 0 : -1) + (event.shiftKey ? -1 : 1) + shown.length) % shown.length;
         tabChoice = { item: match.item.id, action: shown[selectedAction].id };
         updateSelection(false);
         return true;
       }
       if (event.key === "Enter" && match) {
         const { shown, open } = pills(match);
-        const action = commandDown(event) ? open : shown[selectedAction] ?? shown[0];
+        const action = commandDown(event) ? open : shown[selectedAction] ?? open;
         if (!action) return commandDown(event);
         event.preventDefault();
         void run(match, action);
