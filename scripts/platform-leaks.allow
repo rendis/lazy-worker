@@ -19,5 +19,5 @@ src-tauri/src/remote/mod.rs:3
 src-tauri/src/remote/screen.rs:8
 src-tauri/src/remote/server/tests/shell.rs:8
 src-tauri/src/remote/service.rs:1
-src-tauri/src/remote/ssh/tests.rs:26
+src-tauri/src/remote/ssh/tests.rs:25
 src-tauri/src/remote/window.rs:1

@@ -4,7 +4,13 @@ use crate::platform::{BackupExclusion, Code, Documents};
 use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt, path::{Path, PathBuf}, process::Stdio, sync::Arc};
 
 /// The extended attribute that marks a sticky Time Machine exclusion.
-pub const EXCLUDE_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
+const EXCLUDE_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
+
+/// Gives a folder the mark that `exclude_from_backup` looks for, without `tmutil`.
+#[cfg(test)]
+pub fn mark_out_of_backup(folder: &Path) {
+    assert!(run("/usr/bin/xattr", &["-w".as_ref(), EXCLUDE_ATTRIBUTE.as_ref(), "com.apple.backupd".as_ref(), folder.as_os_str()]));
+}
 
 pub fn adapter() -> Arc<dyn Documents> {
     Arc::new(Mac)

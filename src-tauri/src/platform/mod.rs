@@ -398,8 +398,8 @@ pub const SHELL_TRICKS: [&str; 8] = [
 ];
 
 /// A session with a shell and a home that a test owns.
-#[cfg(all(target_os = "macos", test))]
-pub use macos::EXCLUDE_ATTRIBUTE;
+#[cfg(test)]
+pub use imp::mark_out_of_backup;
 
 #[cfg(all(unix, test))]
 pub use unix::user_session::Session as TestSession;

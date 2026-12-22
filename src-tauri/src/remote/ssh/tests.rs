@@ -1041,14 +1041,8 @@ fn rig(label: &str) -> Option<Rig> {
     let control = base.join("c");
     ensure_private_dir(&control).ok()?;
     let layout = Layout::for_paths(remote.clone(), Some(control));
-    // The folder carries the backup mark already, so the identity does not wait on `tmutil`,
-    // which takes about 12 s for a new folder.
-    let marked = crate::spawn::command("/usr/bin/xattr")
-        .args(["-w", crate::platform::EXCLUDE_ATTRIBUTE, "com.apple.backupd"])
-        .arg(&remote)
-        .status()
-        .ok()?;
-    assert!(marked.success());
+    // The folder is out of the backups already, so the identity does not wait for the system, about 12 s on macOS.
+    crate::platform::mark_out_of_backup(&remote);
     let identity = crate::remote::identity::load_or_create(&layout).ok()?;
     let peers = Arc::new(Peers::open(remote.join("peers.json")).ok()?);
     let log = Arc::new(Log::open(remote.join("log.jsonl")).ok()?);

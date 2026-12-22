@@ -56,6 +56,10 @@ pub fn system() -> System {
     }
 }
 
+/// No folder waits for a backup here.
+#[cfg(test)]
+pub fn mark_out_of_backup(_: &Path) {}
+
 /// Whether installing an update ends this app at once, before `install` answers.
 pub const UPDATE_ENDS_APP: bool = false;
 

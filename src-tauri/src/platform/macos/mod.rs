@@ -168,7 +168,7 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 
 pub use secrets::UNLOCK_LINE;
 #[cfg(test)]
-pub use documents::EXCLUDE_ATTRIBUTE;
+pub use documents::mark_out_of_backup;
 
 /// Whether this copy is a release (its identifier and a Developer ID signature).
 pub fn released() -> bool {

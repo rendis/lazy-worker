@@ -116,6 +116,10 @@ pub fn documents() -> Arc<dyn super::Documents> {
     documents::adapter()
 }
 
+/// No folder waits for a backup here.
+#[cfg(test)]
+pub fn mark_out_of_backup(_: &std::path::Path) {}
+
 /// Whether installing an update ends this app at once, before `install` answers.
 pub const UPDATE_ENDS_APP: bool = true;
 
