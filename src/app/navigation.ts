@@ -7,6 +7,7 @@ import { native } from "../bridge/preview/base";
 import type { Message } from "../i18n/messages";
 import { drawIcons, h, icon, setText } from "../ui/dom";
 import { fadeThrough, hideNow, setHidden } from "../ui/motion";
+import { commandKey } from "../ui/shortcut";
 import { mountWindow } from "../ui/windows";
 import { emptySnapshot, launcherHints, mountResults, ownMatch } from "./launcher-results";
 import { findPlaces } from "./places";
@@ -277,6 +278,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
     void readSnapshot();
     void prepare().then(() => { if (jump.isOpen() && input.value.trim()) filter(); }).catch(() => {});
   }
+  setText(trigger.querySelector<HTMLElement>(".nav-shortcut")!, `${commandKey} K`);
   trigger.addEventListener("click", () => open(trigger));
   document.addEventListener("keydown", event => {
     if ((!event.metaKey && !event.ctrlKey) || event.key.toLowerCase() !== "k" || event.altKey || event.shiftKey || event.isComposing) return;

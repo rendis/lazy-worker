@@ -55,7 +55,7 @@
 }
 
 * { box-sizing: border-box; }
-[hidden] { display: none !important; }
+[hidden], [data-missing] { display: none !important; }
 body {
   display: flex;
   flex-direction: column;

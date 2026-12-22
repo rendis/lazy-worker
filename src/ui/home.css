@@ -118,12 +118,14 @@
 #home-actions, .home-place, .home-date { display: inline-flex; align-items: center; gap: 8px; color: var(--secondary); font-size: var(--text-s); }
 .home-place .lucide, .home-date .lucide { width: 16px; height: 16px; }
 .home-place { padding-right: 20px; margin-right: 12px; border-right: 1px solid var(--line); }
+.home-place:has(+ [hidden]) { padding-right: 0; margin-right: 0; border-right: 0; }
 .home { --catalog-power-size: 32px; display: flex; flex-direction: column; gap: var(--workspace-section-gap); min-height: 0; margin-top: 24px; }
 .home-strip {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-block: 10px;
   border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--glass);
 }
 .workspace[data-remote] .home-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-strip:has(> [data-missing]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .home-stat {
   position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
   gap: 3px clamp(10px, 1.3vw, 20px); min-width: 0; padding: 7px clamp(12px, 2vw, 36px);

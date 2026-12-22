@@ -13,22 +13,23 @@ import * as preview from "../preview";
 import { native, previewQuery, previewVersion } from "../preview/base";
 import type { Viewer } from "../remote";
 import type { ToolId } from "../tools";
-import { call, macApp } from "./call";
+import { system } from "../system";
+import { call } from "./call";
 
 /** The listeners of the preview's update download. */
 const updateProgressListeners = new Set<(progress: UpdateProgress) => void>();
 
 export const systemBridge = {
-  macApp,
-  /** The permission states of Accessibility show on macOS, and in a browser preview with `?accessibility=<state>`. */
-  showsAccessibility: macApp || (!native && previewQuery.has("accessibility")),
+  /** The system of this device and what it lets the app do. */
+  system,
+  /** The states of the Accessibility permission show on macOS, and in a browser preview with `?accessibility=<state>`. */
+  showsAccessibility: native ? system.name === "macos" : previewQuery.has("accessibility"),
   /** True when the Devices view shows sample data, because no native app answers. */
   sampleDevices: !native,
-  showWindowTitlebar: !native || macApp,
-  showUpdateCheck: !native || macApp,
-  showPresentationPrivacy: !native || macApp,
-  /** The macOS permissions that Settings lists, with their states: on macOS, and in a browser preview that shows samples. */
-  showsPermissions: !native || macApp,
+  /** Opening at login needs an installed app, so a browser preview does not offer it. */
+  showsLoginItem: native && system.can.loginItem,
+  /** The permissions that Settings lists, with their states: only macOS asks the person for each. */
+  showsPermissions: system.name === "macos",
   /** The language and theme of the person at this window. They are always read on this device. */
   async getViewer(): Promise<Viewer> {
     if (native) return call("getViewer");
@@ -197,24 +198,24 @@ export const systemBridge = {
   },
   /** Plays a notification sound. A browser preview has none. */
   async playNotificationSound(soundName: SoundName): Promise<void> {
-    if (macApp) await call("playNotificationSound", { soundName });
+    if (native) await call("playNotificationSound", { soundName });
   },
   /** Whether macOS lets the app show banners. A preview shows a blocked app with `?notify-denied` and an unasked one with `?notify-ask`. */
   async getNotificationPermission(): Promise<NotificationPermission> {
-    if (macApp) return call("getNotificationPermission");
+    if (native) return call("getNotificationPermission");
     return preview.system.getNotificationPermission();
   },
   /** Asks macOS again. It shows its prompt only while the person has not answered. */
   async requestNotificationPermission(): Promise<void> {
-    if (macApp) await call("requestNotificationPermission");
+    if (native) await call("requestNotificationPermission");
   },
   /** Opens the Notifications pane of System Settings at this app. */
   async openNotificationSettings(): Promise<void> {
-    if (macApp) await call("openNotificationSettings");
+    if (native) await call("openNotificationSettings");
   },
   /** Calls `refresh` when the person answers the macOS prompt. */
   async onNotificationPermission(refresh: () => void): Promise<void> {
-    if (macApp) await listen("notification-permission-changed", refresh);
+    if (native) await listen("notification-permission-changed", refresh);
   },
   /** The notifications of the bell, newest first. */
   async listNotifications(): Promise<AppNotification[]> {
@@ -291,7 +292,7 @@ export const systemBridge = {
    * so the title bar keeps its fallbacks there.
    */
   async onWindowButtons(place: (buttons: { center: number; end: number }) => void): Promise<void> {
-    if (macApp) await listen<{ center: number; end: number }>("window-buttons", event => place(event.payload));
+    if (native && system.can.buttonsOverPage) await listen<{ center: number; end: number }>("window-buttons", event => place(event.payload));
   },
   /**
    * Says that this window has painted its first view, so the app shows it. It runs on this Mac and says nothing about
@@ -352,19 +353,19 @@ export const systemBridge = {
     return preview.awake.setLidMode();
   },
   async getUpdateStatus(): Promise<UpdateStatus> {
-    return macApp ? call("getUpdateStatus") : preview.system.getUpdateStatus();
+    return native ? call("getUpdateStatus") : preview.system.getUpdateStatus();
   },
   async checkForUpdate(): Promise<UpdateStatus> {
-    if (macApp) return call("checkForUpdate");
+    if (native) return call("checkForUpdate");
     return preview.system.checkForUpdate();
   },
   async onAvailableUpdate(refresh: () => void): Promise<void> {
-    if (macApp) await listen("available-update-changed", refresh);
+    if (native) await listen("available-update-changed", refresh);
   },
   /** Installs the latest release, which can be newer than the one the notice named, and restarts. A preview plays a
    *  download that never ends in a restart, so the notice can be seen as it goes. */
   async restartToUpdate(): Promise<void> {
-    if (macApp) return call("restartToUpdate");
+    if (native) return call("restartToUpdate");
     const total = 23_000_000;
     for (let downloaded = 0; downloaded <= total; downloaded += total / 20) {
       await new Promise(resolve => setTimeout(resolve, 150));
@@ -375,7 +376,7 @@ export const systemBridge = {
   },
   /** How far an update that installs is, as the app says it (`update-progress`). */
   async onUpdateProgress(listener: (progress: UpdateProgress) => void): Promise<void> {
-    if (macApp) await listen<UpdateProgress>("update-progress", event => listener(event.payload));
+    if (native) await listen<UpdateProgress>("update-progress", event => listener(event.payload));
     else updateProgressListeners.add(listener);
   },
   onFocus(refresh: () => void): void {

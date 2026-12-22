@@ -136,6 +136,8 @@ pub fn system() -> System {
             whiteboard: true,
             launcher: true,
             buttons_over_page: true,
+            glass: true,
+            capture_signal: true,
         },
     }
 }

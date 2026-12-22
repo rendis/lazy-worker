@@ -88,10 +88,12 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const addressForm = h("form", { class: "pair-form", novalidate: true },
     settingRowOf({ icon: "network", label: addressField, plain: true, control: h("div", { class: "device-end" }, addressNext.root) }),
     addressError.root,
-    bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
+    bind(h("p", { class: "setting-note pair-hint" }), desktop.system.can.discovery ? "addAddressHint" : "addAddressOnlyHint"));
+  // Without discovery on this system the window asks for the address only.
+  const { discovery, remoteLogin } = desktop.system.can;
   const chooseStep = h("div", { class: "pair-step" },
-    h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
-    foundNote.root, foundRows, othersToggleRow, others.root,
+    ...(discovery ? [h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
+      foundNote.root, foundRows, othersToggleRow, others.root] : []),
     h("div", { class: "device-subhead" }, bind(h("h3"), "addEnterAddress")), addressForm);
 
   const summaryName = h("strong");
@@ -126,8 +128,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const addReverse = actionButton({ icon: "arrow-left-right", label: bind(h("span"), "pairReverse") });
   const addDone = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
   const addReverseNote = h("p", { class: "setting-note pair-reverse-note" });
-  const addResult = resultPanel({ visual: connectVisual(), actions: [addOpen, addReverse, addDone] });
-  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root, addReverseNote);
+  const addResult = resultPanel({ visual: connectVisual(), actions: remoteLogin ? [addOpen, addReverse, addDone] : [addOpen, addDone] });
+  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root, remoteLogin && addReverseNote);
   addBody.append(chooseStep, pairStep, doneStep);
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
@@ -205,6 +207,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
 
   /** Searches the network. A quiet search is the repeat of the list: it shows no progress, and it keeps the list when it fails. */
   async function scan(quiet = false): Promise<void> {
+    if (!discovery) return;
     window.clearTimeout(rescanTimer);
     const current = ++scanSequence;
     // macOS may ask to find devices on the network at the first search, so the first one says what for.

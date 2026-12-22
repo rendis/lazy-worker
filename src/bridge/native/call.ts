@@ -1,9 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { native } from "../preview/base";
 import { remoteId, reportLink } from "../preview/gate";
 import { isLinkError } from "../remote";
-
-export const macApp = native && navigator.userAgent.includes("Macintosh");
 
 /** The arguments of `call` for a request about the actions of this device (`target` is `null`) or of another one. */
 export function actionRequest(target: string | null, command: string, args: object): [string, object] {

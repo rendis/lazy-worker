@@ -1,13 +1,12 @@
-//! The panel window of Windows: Mica behind the page, and the title bar that the system draws.
+//! The panel window of Windows: a solid page under the title bar that the system draws.
 
 use crate::platform::panel_window::WindowButtons;
 use tauri::{utils::config::WindowEffectsConfig, WebviewWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
 
-/// Mica follows the theme of the window. Windows 10 has none and keeps the plain background.
+/// None: Windows 10 has no Mica, and the page is solid on both.
 pub fn material() -> WindowEffectsConfig {
-    use tauri::window::{Effect, EffectsBuilder};
-    EffectsBuilder::new().effect(Effect::Mica).build()
+    WindowEffectsConfig::default()
 }
 
 /// The page places nothing by the buttons, because they are in the title bar of the system.

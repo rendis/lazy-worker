@@ -84,8 +84,7 @@ export function mountSettings(host: SettingsHost) {
   let notificationPermissionState: NotificationPermission = "unknown";
   let loginLaunchPending = false;
 
-  setHidden(element("settings-presentation"), !desktop.showPresentationPrivacy);
-  setHidden(element("login-launch-setting"), !desktop.macApp);
+  setHidden(element("login-launch-setting"), !desktop.showsLoginItem);
 
   /** Settings is a tab bar over one pane of rows per section. A local-only section, hidden in a window that controls another device, gets no tab. */
   const tabs = tabset({
@@ -234,7 +233,7 @@ export function mountSettings(host: SettingsHost) {
   }
 
   async function updateLoginLaunch(enabled?: boolean): Promise<void> {
-    if (!desktop.macApp || loginLaunchPending) return;
+    if (!desktop.showsLoginItem || loginLaunchPending) return;
     loginLaunchPending = true;
     const previous = enabled === undefined ? loginLaunch.checked : !enabled;
     const wasDisabled = loginLaunch.disabled;
@@ -449,7 +448,7 @@ export function mountSettings(host: SettingsHost) {
       if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
       else settingsButton.removeAttribute("aria-describedby");
       // Hiding while sharing needs Accessibility: without it the switch is off, says why beside its name, and the fix is one click away.
-      const needs = desktop.macApp || desktop.showsAccessibility;
+      const needs = desktop.showsAccessibility;
       renderSharing(!needs || accessibility === "granted");
       setHidden(sharingMissing.root, !(desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable")));
       sharingMissing.allow.disabled = host.accessibilityOpening() || unsupported;

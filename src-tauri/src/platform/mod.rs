@@ -252,6 +252,10 @@ pub struct Capabilities {
     pub launcher: bool,
     /// The app is told where the system drew the window buttons, over the page itself.
     pub buttons_over_page: bool,
+    /// The page draws over a material of the system that shows what is behind the window.
+    pub glass: bool,
+    /// The system tells when another app captures the screen, so what cannot be left out of a capture hides meanwhile.
+    pub capture_signal: bool,
 }
 
 impl Capabilities {

@@ -31,6 +31,7 @@ import { mountMeetings } from "../meetings/meetings";
 import { mountPassThroughCard, mountProxy } from "../ai/proxy";
 import { mountRemoteBanner } from "./remote-banner";
 import { setHidden, swapPage } from "../ui/motion";
+import { dropUnsupported } from "../bridge/system";
 import { isLinkError, refusal, type Reason, type Session } from "../bridge/remote";
 import { SESSION_WIDTH } from "../ui/time";
 import { setSessionTimer } from "../ui/session-timer";
@@ -42,7 +43,8 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 
 /** Builds every piece the page leaves as a slot, before anything looks for an id. */
 mountUi();
-setHidden(element("window-titlebar"), !desktop.showWindowTitlebar);
+setHidden(element("window-titlebar"), false);
+dropUnsupported(document);
 
 /** The device that this window controls, or `null` in the panel. Rust decides it by the window label, and this only shapes the interface. */
 const remote = desktop.remote;
@@ -256,6 +258,8 @@ function toolError(tool: ToolId): Message | undefined {
   if (error && !(tool === "activity" && error === "permissionRequired" && activityPermissionErrorRetired)) {
     return errorMessage(error, startFailures[tool]);
   }
+  // A tool that this system does not have says so in its own view, and is no problem to tell.
+  if (tool === "meetings" && !desktop.system.can.meetings) return undefined;
   if (ready && !supported) return unsupportedTools[tool];
 }
 
@@ -764,7 +768,7 @@ function refreshAccessibility(): Promise<void> {
 const permissionChecks = [
   {
     refresh: refreshAccessibility,
-    pending: () => accessibility === "required" || (desktop.macApp && activeView().dataset.moduleView === "settings") ||
+    pending: () => accessibility === "required" || (desktop.showsAccessibility && activeView().dataset.moduleView === "settings") ||
       (statuses.activity.error === "permissionRequired" && !activityPermissionErrorRetired),
   },
 ];

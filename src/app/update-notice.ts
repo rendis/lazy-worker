@@ -1,4 +1,5 @@
 import { desktop, type UpdateProgress, type UpdateStatus } from "../bridge/desktop";
+import { native } from "../bridge/preview/base";
 import { progressBar } from "../ui/ui";
 import type { Message } from "../i18n/messages";
 import { age, type AgeUnit } from "../ui/time";
@@ -93,10 +94,8 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     // The section opens and closes over a short time, like every other part of the panel.
     // The Updates row offers one action: Restart to update while a version waits, else Check for updates.
     const waiting = version !== null;
-    const check = desktop.showUpdateCheck && !waiting ? [checkButton] : [];
-    swap(waiting ? [settingsRestart, settingsDescription] : [...check, checkLine],
+    swap(waiting ? [settingsRestart, settingsDescription] : [checkButton, checkLine],
       waiting ? [checkButton, checkLine] : [settingsRestart, settingsDescription]);
-    if (!desktop.showUpdateCheck) setHidden(checkButton, true);
     showWaiting(version !== null);
     for (const node of [description, settingsDescription]) node.textContent = status;
     for (const button of [restart, settingsRestart, later]) {
@@ -144,7 +143,7 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   }
 
   async function refresh(): Promise<void> {
-    if (!desktop.macApp) return;
+    if (!native) return;
     const revision = ++refreshRevision;
     const status = await desktop.getUpdateStatus().catch(() => undefined);
     if (revision !== refreshRevision || status === undefined) return;

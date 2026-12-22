@@ -357,7 +357,7 @@ fn main() {
                 let _ = std::fs::write(&pending, b"");
             }
             // A new installation reads nothing of the Keychain until the setup guide says why (`keychain_gate`).
-            if first_run {
+            if first_run && system.secrets.asks_person() {
                 keychain_gate::close_until_allowed();
             }
             app.manage(FirstRun(first_run));
