@@ -63,7 +63,7 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
 
   // The rows of the permissions: the same builder as Settings, so a row says and does the same in both places.
   const rows = desktop.showsPermissions
-    ? mountPermissions(permissions.host, root.querySelector<HTMLElement>("#onboarding-permission-column")!, undefined, { only: LISTED, headings: false })
+    ? mountPermissions(permissions.host, root.querySelector<HTMLElement>("#onboarding-permission-column")!, { only: LISTED, headings: false })
     : undefined;
   let reading: number | undefined;
 

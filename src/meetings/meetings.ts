@@ -20,7 +20,7 @@ import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { durations, enterNode, fadeText, fadeThrough, hideNow, only, setHidden, spotlight } from "../ui/motion";
 import { tabset } from "../ui/tabs";
-import { actionButton, confirmCard, setOpening, emptyState, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
+import { actionButton, confirmCard, setOpening, emptyState, iconButton, notice, segments, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
 import { exitButton, exitIndicator, mountExit, type ExitController, type ExitDevice } from "./meeting-exit";
 import { mountKnownVoices } from "./meeting-known-voices";
@@ -792,12 +792,6 @@ export function mountMeetings(host: Host) {
   // --- Privacy -------------------------------------------------------------------------------------------------------
 
   {
-    const hide = row("eye-off", "meetingsHideOnCapture", "meetingsHideOnCaptureNote", undefined, "label");
-    const hideHead = h("span", { class: "meetings-label-line" });
-    hide.label.replaceWith(hideHead);
-    hideHead.append(hide.label, infoTip({ textKey: "meetingsHideOnCaptureTip" }));
-    hide.root.append(toggle(hide.label, () => settings.hideOnCapture, hideOnCapture => change(current => ({ ...current, hideOnCapture }))));
-
     const touch = row("fingerprint", "meetingsTouchId", "meetingsTouchIdNote", undefined, "label");
     touch.root.append(toggle(touch.label, () => settings.requireTouchId, requireTouchId => change(current => ({ ...current, requireTouchId }))));
     const relock = row("lock", "meetingsRelock", "meetingsRelockNote");
@@ -828,18 +822,10 @@ export function mountMeetings(host: Host) {
     retention.root.append(select(retention.label, [
       ["always", "meetingsRetentionAlways"], ["days30", "meetingsRetention30"], ["days7", "meetingsRetention7"],
     ] as const, () => settings.keepTranscripts, keepTranscripts => change(current => ({ ...current, keepTranscripts }))));
-    // Without Accessibility the cover cannot see a capture, so the window can show in a shared screen.
-    const hideWarning = h("p", { class: "setting-note meetings-cloud-note" }, icon("triangle-alert"), bind(h("span"), "meetingsHideNoAccessibility"));
-    const hideWarningBox = h("div", { class: "collapse", inert: true }, h("div", {}, hideWarning));
-    renders.push(() => {
-      const open = settings.hideOnCapture && accessibility === "required";
-      hideWarningBox.toggleAttribute("data-open", open);
-      hideWarningBox.inert = !open;
-    });
     const lock = action("lock-keyhole", "libLockNow", async () => { await library.lockNow(); await api.refresh(); });
     const vaultRow = row("lock-keyhole", "meetingVaultTitle", "meetingVaultNote", lock);
     renders.push(() => { lock.disabled = !state || state.vault.locked || !!state.recording; });
-    blocks.privacy.push(vaultRow.root, touch.root, relockBox, recovery.root, retention.root, hide.root, hideWarningBox);
+    blocks.privacy.push(vaultRow.root, touch.root, relockBox, recovery.root, retention.root);
   }
 
   // --- The recovery phrase window ------------------------------------------------------------------------------------

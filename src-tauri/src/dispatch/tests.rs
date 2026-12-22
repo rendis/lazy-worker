@@ -411,6 +411,7 @@ fn the_launcher_window_runs_only_its_allowed_actions_and_never_accepts_remote_or
         json!({"command": "refreshLauncher"}),
         json!({"command": "hideLauncher", "args": {"restoreFocus": true}}),
         json!({"command": "resizeLauncher", "args": {"height": 320.0}}),
+        json!({"command": "setHideWhileSharing", "args": {"enabled": false}}),
         json!({"command": "openInApp", "args": {"route": "proxy"}}),
         json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}),
         json!({"command": "startCaffeinateFor", "args": {"seconds": 1800}}),
@@ -427,6 +428,8 @@ fn the_launcher_window_runs_only_its_allowed_actions_and_never_accepts_remote_or
     // Destructive or pairing/admin requests are refused from the launcher window.
     for value in [
         json!({"command": "cutAllAccess"}),
+        json!({"command": "setHideWhileSharing", "args": {"enabled": true}}),
+        json!({"command": "setSharingException", "args": {"what": "boards", "enabled": true}}),
         json!({"command": "deleteProviderServer", "args": {"id": "p1"}}),
         json!({"command": "deleteAction", "args": {"id": "a1"}}),
         json!({"command": "deleteMeeting", "args": {"id": "m1"}}),

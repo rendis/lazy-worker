@@ -1,6 +1,6 @@
 //! The tools of the panel: their status, Quick start, power, and the settings of Caffeinate, Activity and the lid.
 
-use super::*;
+use super::{request::SharingException, *};
 
 pub(super) async fn run(
     request: Request,
@@ -47,6 +47,10 @@ pub(super) async fn run(
         Request::SetHideWhileSharing { enabled } => {
             update(app, controller, |p| p.hide_while_sharing = enabled)
         }
+        Request::SetSharingException { what, enabled } => update(app, controller, |p| match what {
+            SharingException::Launcher => p.launcher_while_sharing = enabled,
+            SharingException::Boards => p.boards_while_sharing = enabled,
+        }),
         Request::SetPinnedTools { tools } => {
             // Known tools only (the type), each once, and no more than there are tools.
             if tools.len() > 4 || tools.iter().enumerate().any(|(at, tool)| tools[..at].contains(tool)) {

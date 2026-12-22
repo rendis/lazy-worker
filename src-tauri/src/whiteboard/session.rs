@@ -176,6 +176,24 @@ pub struct HostPlan {
     pub focus_transferred_to: Option<DisplayId>,
 }
 
+impl HostPlan {
+    /// Whether a window of the plan takes the keyboard from the app behind.
+    pub fn takes_keyboard(&self) -> bool {
+        self.overlays.values().any(|overlay| matches!(overlay, OverlayPlan::Interactive { .. }))
+            || matches!(self.board, BoardWindowPlan::Visible { focused: true, .. })
+    }
+
+    /// Leaves no window on screen. The session stays as it is, so the next plan shows it again.
+    pub fn hide_windows(&mut self) {
+        self.capturing = false;
+        self.controls.visible = false;
+        self.board = BoardWindowPlan::Hidden;
+        for overlay in self.overlays.values_mut() {
+            *overlay = OverlayPlan::Hidden;
+        }
+    }
+}
+
 /// Result of explicitly reassigning a disconnected display's marks to an active display.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -264,6 +282,10 @@ impl Workspace {
 
     pub fn any_screen_marks(&self) -> bool {
         self.screen_sessions.values().any(|session| session.has_marks)
+    }
+
+    pub fn active_display_has_marks(&self) -> bool {
+        self.active_display.as_ref().and_then(|id| self.screen_sessions.get(id)).is_some_and(|session| session.has_marks)
     }
 
     pub fn board_presentation(&self) -> &BoardPresentation {
@@ -470,9 +492,14 @@ impl Workspace {
             self.ensure_screen_session(&id);
             if let Some(session) = self.screen_sessions.get_mut(&id) {
                 session.mode = mode;
-                // User explicitly chose a mode while content is hidden: honor that choice on reveal.
-                if session.content_hidden {
-                    session.previous_mode_before_hide = Some(mode);
+                match mode {
+                    // Nobody draws on marks they cannot see.
+                    ScreenMode::Draw => {
+                        session.content_hidden = false;
+                        session.previous_mode_before_hide = None;
+                    }
+                    ScreenMode::Interact if session.content_hidden => session.previous_mode_before_hide = Some(mode),
+                    ScreenMode::Interact => {}
                 }
                 if mode == ScreenMode::Interact {
                     if let ScreenScope::SelectingRegion { previous } = &session.scope {
@@ -1182,6 +1209,31 @@ mod tests {
             shown.overlays.get(&DisplayId::new("external")),
             Some(OverlayPlan::Interactive { show_border: true, .. })
         ));
+    }
+
+    #[test]
+    fn choosing_draw_shows_hidden_marks_and_interact_keeps_them_hidden() {
+        let mut ws = Workspace::new(dual_displays());
+        let id = DisplayId::new("primary");
+        ws.start_screen(Some(Point::new(100.0, 100.0)));
+        ws.set_display_has_marks(&id, true);
+        ws.toggle_content_hidden();
+        assert_eq!(ws.set_screen_mode(ScreenMode::Interact).overlays[&id], OverlayPlan::Hidden);
+        assert!(matches!(ws.set_screen_mode(ScreenMode::Draw).overlays[&id], OverlayPlan::Interactive { .. }));
+    }
+
+    #[test]
+    fn a_covered_plan_leaves_no_window_and_the_session_shows_it_again() {
+        let mut ws = Workspace::new(dual_displays());
+        let id = DisplayId::new("primary");
+        let shown = ws.start_screen(Some(Point::new(100.0, 100.0)));
+        assert!(shown.takes_keyboard() && shown.controls.visible);
+        let mut covered = shown.clone();
+        covered.hide_windows();
+        assert!(!covered.takes_keyboard() && !covered.controls.visible);
+        assert_eq!(covered.overlays[&id], OverlayPlan::Hidden);
+        assert_eq!(covered.board, BoardWindowPlan::Hidden);
+        assert_eq!(ws.plan(false, None).overlays[&id], shown.overlays[&id]);
     }
 
     #[test]

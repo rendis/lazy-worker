@@ -351,7 +351,11 @@ export type Preferences = {
   quickStart: Record<ToolId, boolean>;
   startToolsOnLaunch: boolean;
   caffeinate: CaffeinateSettings;
+  /** Hide Lazy Worker while another app captures the screen. */
   hideWhileSharing: boolean;
+  /** What still opens meanwhile, because the person asks for it. */
+  launcherWhileSharing: boolean;
+  boardsWhileSharing: boolean;
   /** When a mirrored application window opened on this device closes by itself after going unused. */
   mirrorAutoClose: MirrorAutoClose;
   proxy: ProxySettings;
@@ -455,7 +459,6 @@ export type MeetingsSettings = {
   organizeCriteria: string | null;
   planLimit: MeetingPlanLimit;
   output: MeetingsOutput;
-  hideOnCapture: boolean;
   requireTouchId: boolean;
   relock: "screenLock" | "idle10";
   keepTranscripts: "always" | "days30" | "days7";
@@ -891,6 +894,8 @@ export const defaults: Preferences = {
   quickStart: { activity: false, caffeinate: false, proxy: false, meetings: false },
   startToolsOnLaunch: true,
   hideWhileSharing: true,
+  launcherWhileSharing: true,
+  boardsWhileSharing: true,
   mirrorAutoClose: "never",
   lidAwake: "sleep",
   activityAwake: "charger",
@@ -932,7 +937,6 @@ export const defaults: Preferences = {
     organizeCriteria: null,
     planLimit: { action: "warn", percent: 20 },
     output: { kind: "direct" },
-    hideOnCapture: true,
     requireTouchId: true,
     relock: "idle10",
     keepTranscripts: "always",

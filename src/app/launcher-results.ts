@@ -188,6 +188,8 @@ export type ResultsHost = {
   openRoute?(route: string): void;
   /** What the surface shows while it works and when it is done. */
   say(text: string, tone?: "neutral" | "ok" | "error", clearAfter?: number): void;
+  /** The panel hides while the screen is shared, so an action that needs it did not run: says so, with `show` as the way on. */
+  panelHidden?(show: () => void): void;
   busy(on: boolean): void;
   /** Reads the snapshot again after an action changed something. */
   refresh(): Promise<void>;
@@ -536,11 +538,24 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       await host.refresh();
       if (native && (action.exec.kind === "quitRemoteApp" || action.exec.kind === "endMirror")) void desktop.refreshLauncher().catch(() => {});
     } catch (error) {
-      host.say(errorText(error, t), "error", 4500);
+      if (error === "panelHiddenWhileSharing" && host.panelHidden) {
+        host.panelHidden(() => void stopHiding(match, action));
+      } else host.say(errorText(error, t), "error", 4500);
     } finally {
       working = false;
       host.busy(false);
     }
+  }
+
+  /** Turns the hiding off, as its switch in Settings does, and runs the action that waited for it. */
+  async function stopHiding(match: LauncherMatch, action: LauncherItemAction): Promise<void> {
+    try {
+      await desktop.saveHideWhileSharing(false);
+    } catch (error) {
+      host.say(errorText(error, t), "error", 4500);
+      return;
+    }
+    await run(match, action);
   }
 
   function move(step: number): void {

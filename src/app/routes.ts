@@ -1,4 +1,5 @@
 import { desktop, type MailboxParty } from "../bridge/desktop";
+import { unfold } from "../ui/dom";
 import { spotlight } from "../ui/motion";
 import type { GuideStep } from "./guide";
 import { tools, type ToolId } from "./modules";
@@ -258,7 +259,12 @@ export function createRouter(host: RouterHost) {
     window.setTimeout(() => {
       if (step.press) document.querySelector<HTMLElement>(step.press)?.click();
       const target = step.spot;
-      if (target) window.setTimeout(() => spotlight(...document.querySelectorAll<HTMLElement>(target)), step.press ? 320 : 0);
+      if (!target) return;
+      const spots = document.querySelectorAll<HTMLElement>(target);
+      window.setTimeout(() => {
+        spots.forEach(unfold);
+        spotlight(...spots);
+      }, step.press ? 320 : 0);
     }, 420);
   }
 

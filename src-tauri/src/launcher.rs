@@ -237,7 +237,10 @@ struct Inner {
 pub struct Launcher {
     inner: Mutex<Inner>,
     visible: AtomicBool,
+    /// The launcher stays closed: a capture runs and its exception is off.
     covered: AtomicBool,
+    /// A capture runs and Lazy Worker hides from it, so the window asks to stay out of the picture.
+    exposed: AtomicBool,
 }
 
 impl Launcher {
@@ -249,6 +252,7 @@ impl Launcher {
             }),
             visible: AtomicBool::new(false),
             covered: AtomicBool::new(false),
+            exposed: AtomicBool::new(false),
         }
     }
 }
@@ -346,17 +350,19 @@ pub fn stop(app: &AppHandle) {
     });
 }
 
-/// Hides the launcher when screen capture protection ("hide while sharing") activates.
-pub fn cover(app: &AppHandle, hidden: bool) {
+/// Follows a capture of the screen. `exposed` leaves the window out of the picture where the system allows it, and
+/// `hidden` keeps the launcher closed, for a person who turned its exception off.
+pub fn cover(app: &AppHandle, exposed: bool, hidden: bool) {
     let Some(launcher) = app.try_state::<Launcher>() else {
         return;
     };
     launcher.covered.store(hidden, Ordering::SeqCst);
+    launcher.exposed.store(exposed, Ordering::SeqCst);
     if hidden && launcher.visible.load(Ordering::SeqCst) {
         hide(app, false);
     }
     if let Some(win) = window(app) {
-        let _ = win.set_content_protected(hidden);
+        let _ = win.set_content_protected(exposed);
     }
 }
 
@@ -451,8 +457,7 @@ fn create_window(app: &AppHandle) -> Result<(), platform::Code> {
         .map_err(|_| "launcherWindowFailed")?;
     let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
 
-    let covered = state(app).covered.load(Ordering::SeqCst);
-    let _ = win.set_content_protected(covered);
+    let _ = win.set_content_protected(state(app).exposed.load(Ordering::SeqCst));
 
     let dress_app = app.clone();
     let system = app.state::<platform::System>().launcher_window.clone();
@@ -558,16 +563,16 @@ pub fn resize(app: &AppHandle, height: f64) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Brings the main Lazy Worker panel forward (respecting presentation hiding) and routes it to `route`.
+/// Brings the main Lazy Worker panel forward and routes it to `route`. While the panel hides from a capture nothing
+/// opens, and the launcher stays to say so.
 pub fn open_in_app(app: &AppHandle, route: &str) -> Result<(), &'static str> {
     if route.is_empty() || route.len() > 160 {
         return Err("badRequest");
     }
+    crate::presentation::require_visible(app)?;
     hide(app, false);
-    if !crate::presentation::is_hidden(app) {
-        let main = app.get_webview_window("main").ok_or("workerUnavailable")?;
-        reveal::show(&main).map_err(|_| "workerUnavailable")?;
-    }
+    let main = app.get_webview_window("main").ok_or("workerUnavailable")?;
+    reveal::show(&main).map_err(|_| "workerUnavailable")?;
     if route == "meetings:record" {
         let _ = app.emit_to("main", "meeting-record-requested", ());
     } else {

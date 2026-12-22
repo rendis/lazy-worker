@@ -399,111 +399,139 @@
           <div class="module-body settings-preferences" id="settings-preferences">
             <!-- Tabs over one pane of rows, as in System Settings: every row is its words at the start and its control at the end. -->
             <div class="settings-panel" id="settings-panel-general">
+              <!-- Each section folds under its title, one open at a time, and says what it holds while closed. -->
               <div class="settings-column" data-local-only>
-                <h2 data-local-only data-text="settingsInterface">Interface</h2>
-                <div class="settings-row" data-local-only>
-                  <div class="settings-text">
-                    <p class="settings-title" id="settings-language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p>
-                    <p class="settings-switch-description" data-text="settingsLanguageNote">The language of menus and messages.</p>
+                <section class="settings-section" data-local-only>
+                  <div class="settings-section-head">
+                    <h2><span data-text="settingsInterface">Interface</span></h2>
+                    <p data-text="settingsInterfaceSummary">Language, appearance and shortcuts</p>
                   </div>
-                  <!-- The choices show at once, as in the setup guide: the same buttons drive the same setting. -->
-                  <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="settings-language-label">
-                    <span data-ui-choice data-ui-value="en" lang="en">English</span>
-                    <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
-                    <span data-ui-choice data-ui-value="es" lang="es">Español</span>
-                  </div>
-                </div>
-                <div class="settings-row" data-local-only>
-                  <div class="settings-text">
-                    <p class="settings-title" id="settings-appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p>
-                    <p class="settings-switch-description" data-text="settingsAppearanceNote">Light, dark, or the same as your device.</p>
-                  </div>
-                  <div data-ui="segments" data-ui-name="theme-choice" data-ui-icons role="group" aria-labelledby="settings-appearance-label">
-                    <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
-                    <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
-                    <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
-                  </div>
-                </div>
-                <div class="settings-row" id="glass-level-setting" data-local-only>
-                  <div class="settings-text">
-                    <p class="settings-title" id="glass-level-label"><i data-lucide="layers"></i><span data-text="glassLevel">Transparency</span></p>
-                    <p class="settings-switch-description" id="glass-level-description" data-text="glassLevelDescription">How much of what is behind the window shows through.</p>
-                  </div>
-                  <label class="settings-slider">
-                    <span data-text="glassClear" aria-hidden="true">Clear</span>
-                    <input type="range" class="glass-level" id="glass-level" min="15" max="98" step="1" value="76" aria-labelledby="glass-level-label" aria-describedby="glass-level-description" />
-                    <span data-text="glassSolid" aria-hidden="true">Solid</span>
-                  </label>
-                </div>
-                <div class="settings-row" data-local-only>
-                  <div class="settings-text">
-                    <label class="settings-title" for="home-cover"><i data-lucide="file-image"></i><span data-text="settingsHomeCover">Home cover</span></label>
-                    <p class="settings-switch-description" data-text="settingsHomeCoverNote">Shows a large picture at the top of Home.</p>
-                  </div>
-                  <span data-ui="switch" id="home-cover"></span>
-                </div>
-                <div class="settings-row" data-local-only>
-                  <div class="settings-text">
-                    <label class="settings-title" for="wide-page"><i data-lucide="columns-2"></i><span data-text="settingsWidePage">Full width</span></label>
-                    <p class="settings-switch-description" data-text="settingsWidePageNote">Uses more of the window width instead of a narrow column.</p>
-                  </div>
-                  <span data-ui="switch" id="wide-page"></span>
-                </div>
-                <div class="settings-row" id="launcher-shortcut-setting" data-local-only>
-                  <div class="settings-text">
-                    <label class="settings-title" for="launcher-enabled"><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></label>
-                    <p class="settings-switch-description" id="launcher-shortcut-description" data-text="launcherDescription">A search bar you open from anywhere to find and run apps, tools and actions, even with the panel closed.</p>
-                    <div class="shortcut-presets" data-launcher-presets></div>
-                    <p class="shortcut-status" data-launcher-status role="status" aria-live="polite"></p>
-                  </div>
-                  <div class="settings-shortcut-controls">
-                    <div class="shortcut-field" data-launcher-field>
-                      <button type="button" class="shortcut-recorder" id="launcher-shortcut-button" data-launcher-shortcut aria-describedby="launcher-shortcut-description"></button>
-                      <button type="button" class="shortcut-clear" data-launcher-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                  <div class="collapse" id="settings-interface" data-open>
+                    <div>
+                    <div class="settings-row" data-local-only>
+                      <div class="settings-text">
+                        <p class="settings-title" id="settings-language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p>
+                        <p class="settings-switch-description" data-text="settingsLanguageNote">The language of menus and messages.</p>
+                      </div>
+                      <!-- The choices show at once, as in the setup guide: the same buttons drive the same setting. -->
+                      <div data-ui="segments" data-ui-name="language" role="group" aria-labelledby="settings-language-label">
+                        <span data-ui-choice data-ui-value="en" lang="en">English</span>
+                        <span data-ui-choice data-ui-value="system" data-ui-words="system" aria-pressed="true"></span>
+                        <span data-ui-choice data-ui-value="es" lang="es">Español</span>
+                      </div>
                     </div>
-                    <span data-ui="switch" id="launcher-enabled" aria-describedby="launcher-shortcut-description" disabled></span>
-                  </div>
-                </div>
-                <div class="settings-row" id="whiteboard-shortcut-setting" data-local-only>
-                  <div class="settings-text">
-                    <label class="settings-title" for="whiteboard-enabled"><i data-lucide="monitor"></i><span data-text="wbAnnotateScreen">Annotate screen</span></label>
-                    <p class="settings-switch-description" id="whiteboard-shortcut-description" data-text="whiteboardShortcutDescription">Start drawing on screen. Press again to switch between drawing and using your apps.</p>
-                    <div class="shortcut-presets" data-whiteboard-presets></div>
-                    <p class="shortcut-status" data-whiteboard-status role="status" aria-live="polite"></p>
-                  </div>
-                  <div class="settings-shortcut-controls">
-                    <div class="shortcut-field" data-whiteboard-field>
-                      <button type="button" class="shortcut-recorder" id="whiteboard-shortcut-button" data-whiteboard-shortcut aria-describedby="whiteboard-shortcut-description"></button>
-                      <button type="button" class="shortcut-clear" data-whiteboard-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                    <div class="settings-row" data-local-only>
+                      <div class="settings-text">
+                        <p class="settings-title" id="settings-appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p>
+                        <p class="settings-switch-description" data-text="settingsAppearanceNote">Light, dark, or the same as your device.</p>
+                      </div>
+                      <div data-ui="segments" data-ui-name="theme-choice" data-ui-icons role="group" aria-labelledby="settings-appearance-label">
+                        <span data-ui-choice data-ui-value="light" data-ui-icon="sun" data-ui-words="light"></span>
+                        <span data-ui-choice data-ui-value="system" data-ui-icon="monitor" data-ui-words="system" aria-pressed="true"></span>
+                        <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
+                      </div>
                     </div>
-                    <span data-ui="switch" id="whiteboard-enabled" aria-describedby="whiteboard-shortcut-description" disabled></span>
+                    <div class="settings-row" id="glass-level-setting" data-local-only>
+                      <div class="settings-text">
+                        <p class="settings-title" id="glass-level-label"><i data-lucide="layers"></i><span data-text="glassLevel">Transparency</span></p>
+                        <p class="settings-switch-description" id="glass-level-description" data-text="glassLevelDescription">How much of what is behind the window shows through.</p>
+                      </div>
+                      <label class="settings-slider">
+                        <span data-text="glassClear" aria-hidden="true">Clear</span>
+                        <input type="range" class="glass-level" id="glass-level" min="15" max="98" step="1" value="76" aria-labelledby="glass-level-label" aria-describedby="glass-level-description" />
+                        <span data-text="glassSolid" aria-hidden="true">Solid</span>
+                      </label>
+                    </div>
+                    <div class="settings-row" data-local-only>
+                      <div class="settings-text">
+                        <label class="settings-title" for="home-cover"><i data-lucide="file-image"></i><span data-text="settingsHomeCover">Home cover</span></label>
+                        <p class="settings-switch-description" data-text="settingsHomeCoverNote">Shows a large picture at the top of Home.</p>
+                      </div>
+                      <span data-ui="switch" id="home-cover"></span>
+                    </div>
+                    <div class="settings-row" data-local-only>
+                      <div class="settings-text">
+                        <label class="settings-title" for="wide-page"><i data-lucide="columns-2"></i><span data-text="settingsWidePage">Full width</span></label>
+                        <p class="settings-switch-description" data-text="settingsWidePageNote">Uses more of the window width instead of a narrow column.</p>
+                      </div>
+                      <span data-ui="switch" id="wide-page"></span>
+                    </div>
+                    <div class="settings-row" id="launcher-shortcut-setting" data-local-only>
+                      <div class="settings-text">
+                        <label class="settings-title" for="launcher-enabled"><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></label>
+                        <p class="settings-switch-description" id="launcher-shortcut-description" data-text="launcherDescription">A search bar you open from anywhere to find and run apps, tools and actions, even with the panel closed.</p>
+                        <div class="shortcut-presets" data-launcher-presets></div>
+                        <p class="shortcut-status" data-launcher-status role="status" aria-live="polite"></p>
+                      </div>
+                      <div class="settings-shortcut-controls">
+                        <div class="shortcut-field" data-launcher-field>
+                          <button type="button" class="shortcut-recorder" id="launcher-shortcut-button" data-launcher-shortcut aria-describedby="launcher-shortcut-description"></button>
+                          <button type="button" class="shortcut-clear" data-launcher-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                        </div>
+                        <span data-ui="switch" id="launcher-enabled" aria-describedby="launcher-shortcut-description" disabled></span>
+                      </div>
+                    </div>
+                    <div class="settings-row" id="whiteboard-shortcut-setting" data-local-only>
+                      <div class="settings-text">
+                        <label class="settings-title" for="whiteboard-enabled"><i data-lucide="monitor"></i><span data-text="wbAnnotateScreen">Annotate screen</span></label>
+                        <p class="settings-switch-description" id="whiteboard-shortcut-description" data-text="whiteboardShortcutDescription">Start drawing on screen. Press again to switch between drawing and using your apps.</p>
+                        <div class="shortcut-presets" data-whiteboard-presets></div>
+                        <p class="shortcut-status" data-whiteboard-status role="status" aria-live="polite"></p>
+                      </div>
+                      <div class="settings-shortcut-controls">
+                        <div class="shortcut-field" data-whiteboard-field>
+                          <button type="button" class="shortcut-recorder" id="whiteboard-shortcut-button" data-whiteboard-shortcut aria-describedby="whiteboard-shortcut-description"></button>
+                          <button type="button" class="shortcut-clear" data-whiteboard-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                        </div>
+                        <span data-ui="switch" id="whiteboard-enabled" aria-describedby="whiteboard-shortcut-description" disabled></span>
+                      </div>
+                    </div>
+                    </div>
                   </div>
-                </div>
+                </section>
               </div>
               <div class="settings-column">
-                <h2 data-text="meetings" data-local-only>Meetings</h2>
-                <div class="settings-row" data-local-only>
-                  <div class="settings-text">
-                    <p class="settings-title"><i data-lucide="audio-lines"></i><span id="settings-voice-title" data-text="meetingVoiceSettings">Voice and transcription</span></p>
-                    <p class="settings-switch-description" data-text="settingsVoiceHint">Languages, vocabulary and voice recognition. Choose the audio source before recording.</p>
+                <section class="settings-section" data-local-only>
+                  <div class="settings-section-head">
+                    <h2><span data-text="meetings">Meetings</span></h2>
+                    <p data-text="settingsMeetingsSummary">Voice and languages</p>
                   </div>
-                  <span data-ui="actionButton" data-ui-tone="secondary" data-view="meetings" data-meetings-settings data-ui-icon-end="chevron-right" data-ui-words="settingsConfigure" aria-describedby="settings-voice-title"></span>
-                </div>
-                <h2 data-text="settingsStartup">On startup</h2>
-                <div class="settings-row" id="login-launch-setting" hidden>
-                  <div class="settings-text">
-                    <label class="settings-title" for="login-launch"><i data-lucide="laptop"></i><span data-text="loginLaunch">Open Lazy Worker at login</span></label>
-                    <p class="settings-switch-description" id="login-launch-description" data-text="loginLaunchDescription">Opens the app when you sign in to your Mac.</p>
+                  <div class="collapse" id="settings-meetings" inert>
+                    <div>
+                    <div class="settings-row" data-local-only>
+                      <div class="settings-text">
+                        <p class="settings-title"><i data-lucide="audio-lines"></i><span id="settings-voice-title" data-text="meetingVoiceSettings">Voice and transcription</span></p>
+                        <p class="settings-switch-description" data-text="settingsVoiceHint">Languages, vocabulary and voice recognition. Choose the audio source before recording.</p>
+                      </div>
+                      <span data-ui="actionButton" data-ui-tone="secondary" data-view="meetings" data-meetings-settings data-ui-icon-end="chevron-right" data-ui-words="settingsConfigure" aria-describedby="settings-voice-title"></span>
+                    </div>
+                    </div>
                   </div>
-                  <span data-ui="switch" id="login-launch" aria-describedby="login-launch-description" disabled></span>
-                </div>
-                <div class="settings-row">
-                  <div class="settings-text">
-                    <label class="settings-title" for="start-tools-on-launch"><i data-lucide="zap"></i><span data-text="startToolsOnLaunch">Turn on when Lazy Worker opens</span></label>
-                    <p class="settings-switch-description" id="start-tools-on-launch-description" data-text="startToolsOnLaunchDescription">Turns on the tools you marked with the bolt, with their saved settings.</p>
+                </section>
+                <section class="settings-section">
+                  <div class="settings-section-head">
+                    <h2><span data-text="settingsStartup">On startup</span></h2>
+                    <p data-text="settingsStartupSummary">What opens and turns on by itself</p>
                   </div>
-                  <span data-ui="switch" id="start-tools-on-launch" aria-describedby="start-tools-on-launch-description" disabled></span>
-                </div>
+                  <div class="collapse" id="settings-startup" inert>
+                    <div>
+                    <div class="settings-row" id="login-launch-setting" hidden>
+                      <div class="settings-text">
+                        <label class="settings-title" for="login-launch"><i data-lucide="laptop"></i><span data-text="loginLaunch">Open Lazy Worker at login</span></label>
+                        <p class="settings-switch-description" id="login-launch-description" data-text="loginLaunchDescription">Opens the app when you sign in to your Mac.</p>
+                      </div>
+                      <span data-ui="switch" id="login-launch" aria-describedby="login-launch-description" disabled></span>
+                    </div>
+                    <div class="settings-row">
+                      <div class="settings-text">
+                        <label class="settings-title" for="start-tools-on-launch"><i data-lucide="zap"></i><span data-text="startToolsOnLaunch">Turn on when Lazy Worker opens</span></label>
+                        <p class="settings-switch-description" id="start-tools-on-launch-description" data-text="startToolsOnLaunchDescription">Turns on the tools you marked with the bolt, with their saved settings.</p>
+                      </div>
+                      <span data-ui="switch" id="start-tools-on-launch" aria-describedby="start-tools-on-launch-description" disabled></span>
+                    </div>
+                    </div>
+                  </div>
+                </section>
               </div>
             </div>
             <div class="settings-panel" id="settings-panel-notifications" data-local-only>
@@ -550,16 +578,50 @@
             </div>
             <div class="settings-panel" id="settings-panel-permissions">
               <div class="settings-column" id="permission-column">
-                <div class="settings-row settings-presentation" id="settings-presentation" hidden>
-                  <div class="settings-text">
-                    <div class="settings-title permission-heading-title">
-                      <label for="hide-while-sharing"><i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker while sharing</span></label>
-                      <span id="sharing-missing"></span>
+                <!-- What Lazy Worker does while another app captures the screen. It reaches the whole app, so it is its own section. -->
+                <section class="settings-sharing" id="settings-presentation" aria-labelledby="sharing-title" hidden>
+                  <h2 id="sharing-title" data-text="sharingTitle">While sharing the screen</h2>
+                  <div class="settings-row">
+                    <div class="settings-text">
+                      <div class="settings-title permission-heading-title">
+                        <label for="hide-while-sharing"><i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker</span></label>
+                        <span data-ui="infoTip" data-ui-text="sharingLimits"></span>
+                        <span id="sharing-missing"></span>
+                      </div>
+                      <p class="settings-switch-description" id="sharing-description"></p>
+                      <div class="collapse" id="sharing-hidden" inert>
+                        <ul class="sharing-hidden" data-label="sharingHidden">
+                          <li><i data-lucide="panel-top"></i><span data-text="sharingHidesIcon">Menu bar icon</span></li>
+                          <li><i data-lucide="app-window"></i><span data-text="sharingHidesWindow">Main window</span></li>
+                          <li><i data-lucide="audio-lines"></i><span data-text="sharingHidesMeetings">Live meetings</span></li>
+                          <li id="sharing-hides-launcher" hidden><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></li>
+                          <li id="sharing-hides-boards" hidden><i data-lucide="pencil"></i><span data-text="sharingBoards">Drawing and boards</span></li>
+                        </ul>
+                      </div>
                     </div>
-                    <p class="settings-switch-description" id="sharing-description" data-text="sharingPrivacyDescription">Hides the panel and menu bar icon during detected screen shares. Requires Accessibility permission.</p>
+                    <span data-ui="switch" id="hide-while-sharing" aria-describedby="sharing-description" disabled></span>
                   </div>
-                  <span data-ui="switch" id="hide-while-sharing" aria-describedby="sharing-description" disabled></span>
-                </div>
+                  <div class="collapse" id="sharing-exceptions" inert>
+                    <div class="sharing-exceptions" role="group" aria-labelledby="sharing-exceptions-title">
+                      <h3 id="sharing-exceptions-title" data-text="sharingExceptions">Exceptions</h3>
+                      <p class="settings-switch-description" data-text="sharingExceptionsNote">What you turn on here stays available while you share.</p>
+                      <div class="settings-row">
+                        <div class="settings-text">
+                          <label class="settings-title" for="launcher-while-sharing"><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></label>
+                          <p class="settings-switch-description" id="launcher-sharing-description"></p>
+                        </div>
+                        <span data-ui="switch" id="launcher-while-sharing" aria-describedby="launcher-sharing-description" disabled></span>
+                      </div>
+                      <div class="settings-row">
+                        <div class="settings-text">
+                          <label class="settings-title" for="boards-while-sharing"><i data-lucide="pencil"></i><span data-text="sharingBoards">Drawing and boards</span></label>
+                          <p class="settings-switch-description" id="boards-sharing-description"></p>
+                        </div>
+                        <span data-ui="switch" id="boards-while-sharing" aria-describedby="boards-sharing-description" disabled></span>
+                      </div>
+                    </div>
+                  </div>
+                </section>
               </div>
             </div>
             <div class="settings-panel" id="settings-panel-about">

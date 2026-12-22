@@ -183,8 +183,8 @@ pub(super) fn run(request: Request, app: &AppHandle) -> Result<Value, &'static s
             )?;
             json(serde_json::json!({ "ok": true }))
         }
-        Request::ResizeWhiteboardControls { width, height, direction } => {
-            whiteboard::host::resize_controls(app, width, height, direction)?;
+        Request::ResizeWhiteboardControls { width, height, direction, anchors } => {
+            whiteboard::host::resize_controls(app, width, height, direction, anchors)?;
             json(serde_json::json!({ "ok": true }))
         }
         Request::SetWhiteboardCtrlHints { active } => {

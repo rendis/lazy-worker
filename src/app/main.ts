@@ -162,7 +162,7 @@ const noticeAccessibility = element<HTMLButtonElement>("notice-accessibility");
 const noticeDismiss = element<HTMLButtonElement>("notice-dismiss");
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices" | "help" | "whiteboard";
 type FeedbackLine = { message: Message; tool?: ToolId };
-type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut" | "whiteboardShortcut";
+type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "launcherWhileSharing" | "boardsWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut" | "whiteboardShortcut";
 type PreferenceChange = {
   key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
@@ -343,6 +343,11 @@ if (!remote) {
     openView("meetings");
     meetings.open(id);
   }).catch(() => {});
+  void desktop.onStoppedHiding(() => {
+    savedPreferences = { ...savedPreferences, hideWhileSharing: false };
+    preferences = { ...preferences, hideWhileSharing: false };
+    renderPreferences();
+  });
   void desktop.onLauncherOpenRoute(route => {
     const setup = document.getElementById("onboarding");
     if (setup && !setup.hidden) return;
@@ -856,6 +861,8 @@ async function save(next: Preferences): Promise<void> {
     })),
     choice("startToolsOnLaunch", desktop.saveStartToolsOnLaunch),
     choice("hideWhileSharing", desktop.saveHideWhileSharing),
+    choice("launcherWhileSharing", enabled => desktop.saveSharingException("launcher", enabled)),
+    choice("boardsWhileSharing", enabled => desktop.saveSharingException("boards", enabled)),
     {
       changed: differs(preferences => preferences.meetings),
       send: () => desktop.saveMeetingsSettings(next.meetings),

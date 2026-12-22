@@ -17,7 +17,7 @@ use crate::platform::{
 };
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
@@ -42,7 +42,8 @@ const CONTROLS_DEFAULT_WIDTH: f64 = 820.0;
 const CONTROLS_HEIGHT: f64 = 46.0;
 const CONTROLS_MIN_WIDTH: f64 = 200.0;
 const CONTROLS_MAX_WIDTH: f64 = 1120.0;
-const CONTROLS_MAX_HEIGHT: f64 = 280.0;
+const CONTROLS_MAX_HEIGHT: f64 = 460.0;
+const CONTROLS_MAX_ANCHORS: usize = 32;
 const CONTROLS_TOP_MARGIN: f64 = 14.0;
 const MAIN_THREAD_WAIT: Duration = Duration::from_secs(3);
 const POINTER_POLL: Duration = Duration::from_millis(60);
@@ -69,6 +70,15 @@ pub fn default_shortcut() -> Shortcut {
         key: "d".into(),
     }
 }
+
+/// The keys that hide and clear the marks from any app. They exist only while a Screen session runs, so they never take a
+/// key from another app the rest of the time.
+fn screen_shortcut(key: &str) -> Shortcut {
+    Shortcut { key: key.into(), ..default_shortcut() }
+}
+
+/// The answer to a request to draw while the person keeps the drawing out of a capture.
+const HIDDEN: &str = "whiteboardHiddenWhileSharing";
 
 /// True when `label` belongs to any Whiteboard native window.
 pub fn is_whiteboard_label(label: &str) -> bool {
@@ -142,13 +152,20 @@ pub struct Snapshot {
     pub displays: Vec<DisplayInfo>,
     pub disconnected_displays: Vec<(DisplayId, String)>,
     pub has_screen_marks: bool,
+    /// Marks on the active display, the ones that Clear removes.
+    pub has_active_marks: bool,
     pub shortcut_registered: bool,
     pub shortcut: Shortcut,
+    /// The keys of Hide and Clear, when macOS gave them to the app.
+    pub hide_shortcut: Option<Shortcut>,
+    pub clear_shortcut: Option<Shortcut>,
     pub look: Option<Look>,
     pub active_board_id: Option<String>,
     pub overlay_ui: OverlayUiState,
     pub controls_frame: Option<Rect>,
     pub controls_above: bool,
+    /// The center of each button of the bar, from its left edge.
+    pub controls_anchors: BTreeMap<String, f64>,
 }
 
 struct PendingMove {
@@ -207,6 +224,8 @@ struct Inner {
     move_serial: u64,
     workspace: Workspace,
     binding: crate::shortcut::Binding,
+    hide_binding: crate::shortcut::Binding,
+    clear_binding: crate::shortcut::Binding,
     host_watch: Option<Box<dyn HostWatch>>,
     overlay_labels: HashSet<String>,
     board_dressed: bool,
@@ -215,6 +234,7 @@ struct Inner {
     active_board_id: Option<String>,
     overlay_ui: OverlayUiState,
     controls_size: Option<(f64, f64)>,
+    controls_anchors: BTreeMap<String, f64>,
     /// Where the app last put the strip. `WindowEvent::Moved` comes later, for that move and for a drag alike.
     controls_applied: Option<Point>,
     pointer_watch_running: bool,
@@ -248,7 +268,10 @@ pub struct Host {
     pub(super) exit: Mutex<super::exit::Gate>,
     inner: Mutex<Inner>,
     store: Mutex<Option<Arc<BoardStore>>>,
+    /// The drawing and the boards stay hidden: a capture runs and their exception is off.
     covered: AtomicBool,
+    /// A capture runs and Lazy Worker hides from it, so the bar asks to stay out of the picture.
+    exposed: AtomicBool,
     stopping: AtomicBool,
 }
 
@@ -265,6 +288,7 @@ impl Host {
             inner: Mutex::new(Inner::default()),
             store: Mutex::new(None),
             covered: AtomicBool::new(false),
+            exposed: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
         }
     }
@@ -365,6 +389,8 @@ pub fn stop(app: &AppHandle) {
         };
         let labels = if let Ok(mut inner) = host.inner.lock() {
             inner.binding = Default::default();
+            inner.hide_binding = Default::default();
+            inner.clear_binding = Default::default();
             inner.host_watch.take();
             let mut all: Vec<String> = inner.overlay_labels.drain().collect();
             if inner.board_dressed {
@@ -415,17 +441,17 @@ pub fn tick(app: &AppHandle) {
     }
 }
 
-/// Applies presentation privacy ("hide while sharing") to private Board and Controls windows.
-pub fn cover(app: &AppHandle, hidden: bool) {
+/// Follows a capture of the screen. The marks and the board are there to be seen, so they stay in the picture, and
+/// `exposed` leaves only the bar out of it where the system allows it. `hidden` takes every window away, for a person who
+/// turned their exception off, and what was on screen comes back after the capture.
+pub fn cover(app: &AppHandle, exposed: bool, hidden: bool) {
     let Some(host) = state(app) else {
         return;
     };
     let changed = host.covered.swap(hidden, Ordering::SeqCst) != hidden;
-    if let Some(win) = app.get_webview_window(LABEL_BOARD) {
-        let _ = win.set_content_protected(hidden);
-    }
+    host.exposed.store(exposed, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(LABEL_CONTROLS) {
-        let _ = win.set_content_protected(hidden);
+        let _ = win.set_content_protected(exposed);
     }
     if changed {
         if let Ok(mut inner) = host.inner.lock() {
@@ -433,6 +459,8 @@ pub fn cover(app: &AppHandle, hidden: bool) {
             if hidden && plan.capturing {
                 plan = inner.workspace.suspend(SuspendReason::User);
             }
+            // Its windows go away with the keyboard, so the app behind gets it back.
+            plan.restore_previous_app |= hidden && plan.takes_keyboard();
             drop(inner);
             apply_plan(app, plan);
         }
@@ -455,13 +483,17 @@ pub fn snapshot(app: &AppHandle) -> Result<Snapshot, &'static str> {
             .map(|session| (session.display_id.clone(), session.name.clone()))
             .collect(),
         has_screen_marks: inner.workspace.any_screen_marks(),
+        has_active_marks: inner.workspace.active_display_has_marks(),
         shortcut_registered: inner.binding.registered(),
         shortcut: inner.binding.active.clone().unwrap_or_else(default_shortcut),
+        hide_shortcut: inner.hide_binding.held(),
+        clear_shortcut: inner.clear_binding.held(),
         look: inner.look,
         active_board_id: inner.active_board_id.clone(),
         overlay_ui: inner.overlay_ui.clone(),
         controls_frame: controls.map(|c| c.strip),
         controls_above: controls.is_some_and(|c| c.above),
+        controls_anchors: inner.controls_anchors.clone(),
     })
 }
 
@@ -520,8 +552,14 @@ pub fn page_crashed(webview: &tauri::Webview) {
     });
 }
 
+fn require_uncovered(app: &AppHandle) -> Result<(), &'static str> {
+    let covered = state(app).is_some_and(|host| host.covered.load(Ordering::SeqCst));
+    if covered { Err(HIDDEN) } else { Ok(()) }
+}
+
 /// Starts or raises Screen annotation on the monitor under the pointer.
 pub fn start_screen(app: &AppHandle) -> Result<Snapshot, &'static str> {
+    require_uncovered(app)?;
     let (displays, pointer) = query_displays_and_pointer_sync(app);
     let host = state(app).ok_or("workerUnavailable")?;
     let plan = {
@@ -540,6 +578,7 @@ pub fn open_board(app: &AppHandle, floating: bool, board_id: Option<String>) -> 
             return Err("whiteboardInvalidId");
         }
     }
+    require_uncovered(app)?;
     let (displays, pointer) = query_displays_and_pointer_sync(app);
     let host = state(app).ok_or("workerUnavailable")?;
     let plan = {
@@ -589,6 +628,9 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
         apply_plan_sync(app, plan);
         return Ok(());
     }
+    if action == "clear" {
+        return clear_screen(app);
+    }
     // Asked with the camera open, before the person chooses an area. The page explains the permission.
     if action == "captureAccess" {
         return screen_allowed(app);
@@ -621,7 +663,7 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
                 | "keys"
                 | "more"
                 | "revealActiveTool"
-                | "toggleScopeMenu"
+                | "toggleMoreMenu"
                 | "toggleCaptureMenu"
         )
     {
@@ -636,12 +678,29 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
         inner.workspace.active_display().cloned().ok_or("whiteboardNotActive")?
     };
     let payload = serde_json::json!({ "action": action });
-    if matches!(action, "toggleScopeMenu" | "toggleCaptureMenu") {
+    if matches!(action, "toggleMoreMenu" | "toggleCaptureMenu") {
         let _ = app.emit_to(LABEL_CONTROLS, SCREEN_ACTION_EVENT, &payload);
     } else {
         let label = overlay_label(&active_display);
         let _ = app.emit_to(&label, SCREEN_ACTION_EVENT, &payload);
     }
+    Ok(())
+}
+
+/// Clears the marks of the active display at once. The page that holds them does it as one step of its history, and the
+/// bar offers to undo it, so nothing is asked first.
+fn clear_screen(app: &AppHandle) -> Result<(), &'static str> {
+    let host = state(app).ok_or("workerUnavailable")?;
+    let display = {
+        let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        if inner.workspace.state() != WorkspaceState::Active || !inner.workspace.active_display_has_marks() {
+            return Ok(());
+        }
+        inner.workspace.active_display().cloned().ok_or("whiteboardNotActive")?
+    };
+    let payload = serde_json::json!({ "action": "clear" });
+    let _ = app.emit_to(overlay_label(&display), SCREEN_ACTION_EVENT, &payload);
+    let _ = app.emit_to(LABEL_CONTROLS, SCREEN_ACTION_EVENT, &payload);
     Ok(())
 }
 
@@ -729,8 +788,10 @@ pub fn resize_controls(
     width: f64,
     height: f64,
     direction: Option<ControlsDirection>,
+    anchors: Option<BTreeMap<String, f64>>,
 ) -> Result<(), &'static str> {
-    if !(width.is_finite() && height.is_finite()) {
+    let anchors_fit = anchors.as_ref().is_none_or(|all| all.len() <= CONTROLS_MAX_ANCHORS && all.values().all(|x| x.is_finite()));
+    if !(width.is_finite() && height.is_finite() && anchors_fit) {
         return Err("badRequest");
     }
     let w = width.clamp(CONTROLS_MIN_WIDTH, CONTROLS_MAX_WIDTH).round();
@@ -743,10 +804,13 @@ pub fn resize_controls(
             if !plan.controls.visible || nudge_controls(&mut inner, &plan, direction).is_none() {
                 return Ok(());
             }
-        } else if inner.controls_size != Some((w, h)) {
-            inner.controls_size = Some((w, h));
         } else {
-            return Ok(());
+            let anchors = anchors.unwrap_or_else(|| inner.controls_anchors.clone());
+            if inner.controls_size == Some((w, h)) && inner.controls_anchors == anchors {
+                return Ok(());
+            }
+            inner.controls_size = Some((w, h));
+            inner.controls_anchors = anchors;
         }
         plan
     };
@@ -821,9 +885,10 @@ pub fn set_display_marks(app: &AppHandle, display_id: String, has_marks: bool) -
     let host = state(app).ok_or("workerUnavailable")?;
     let changed = {
         let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
-        let previous = inner.workspace.any_screen_marks();
+        let marks = |ws: &Workspace| (ws.any_screen_marks(), ws.active_display_has_marks());
+        let previous = marks(&inner.workspace);
         inner.workspace.set_display_has_marks(&DisplayId::new(display_id), has_marks);
-        previous != inner.workspace.any_screen_marks()
+        previous != marks(&inner.workspace)
     };
     let snap = snapshot(app)?;
     if changed {
@@ -974,6 +1039,7 @@ pub fn reassign_disconnected_display(
 }
 
 pub fn trigger_global_shortcut(app: &AppHandle) -> Result<Snapshot, &'static str> {
+    require_uncovered(app)?;
     let (displays, pointer) = query_displays_and_pointer_sync(app);
     let host = state(app).ok_or("workerUnavailable")?;
     let plan = {
@@ -1312,17 +1378,20 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
     };
     let covered = host.covered.load(Ordering::SeqCst);
     let adapter = app.state::<platform::System>().whiteboard_host.clone();
+    // Before the windows change, so the pages read the keys that hold from now on.
+    sync_screen_shortcuts(app, host, !covered && plan.workspace_state == WorkspaceState::Active && plan.active_surface == Surface::Screen);
+    if covered {
+        plan.hide_windows();
+    }
 
     // Before a surface takes the keyboard, note the app to give it back to.
-    if plan.overlays.values().any(|overlay| matches!(overlay, OverlayPlan::Interactive { .. }))
-        || matches!(plan.board, BoardWindowPlan::Visible { focused: true, .. })
-    {
+    if plan.takes_keyboard() {
         adapter.remember_previous_app();
     }
 
     // Only the native input frame expands. The webview snapshot keeps the original
     // visibility and region so the camera can composite exactly the visible marks.
-    if plan.capturing && !covered {
+    if plan.capturing {
         if let Some(id) = plan.active_display.as_ref() {
             if let Some(display) = host.inner.lock().ok().and_then(|inner| inner.workspace.displays().into_iter().find(|d| d.id == *id)) {
                 plan.overlays.insert(id.clone(), OverlayPlan::Interactive {
@@ -1421,9 +1490,9 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
         }
     }
 
-    // 2. Movable / expandable Board window (hidden when presentation privacy covers private surfaces).
+    // 2. Movable / expandable Board window.
     match &plan.board {
-        BoardWindowPlan::Visible { frame, focused, .. } if !covered => {
+        BoardWindowPlan::Visible { frame, focused, .. } => {
             if let Some(win) = ensure_board_window(app, *frame) {
                 let adapter = adapter.clone();
                 let target = to_frame(*frame);
@@ -1433,7 +1502,7 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
                 });
             }
         }
-        _ => {
+        BoardWindowPlan::Hidden => {
             if let Some(win) = app.get_webview_window(LABEL_BOARD) {
                 let adapter = adapter.clone();
                 let _ = platform::with_native(&win, move |native| {
@@ -1449,8 +1518,7 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
     }
 
     // 3. Independent Controls strip.
-    let controls_visible = plan.controls.visible && !covered;
-    if controls_visible {
+    if plan.controls.visible {
         if let Some(frame) = controls_frame(host, &plan) {
             if let Some(win) = ensure_controls_window(app, frame) {
                 if let Ok(mut inner) = host.inner.lock() {
@@ -1493,6 +1561,33 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
         for label in active_overlay_labels {
             let _ = app.emit_to(&label, STATE_EVENT, &snap);
         }
+    }
+}
+
+/// Holds the keys of Hide and Clear while a Screen session runs, and gives them back after it. One that another app has is
+/// left alone: the bar then shows its button without keys.
+fn sync_screen_shortcuts(app: &AppHandle, host: &Host, on: bool) {
+    let Ok(mut inner) = host.inner.lock() else {
+        return;
+    };
+    if !on {
+        inner.hide_binding = Default::default();
+        inner.clear_binding = Default::default();
+        return;
+    }
+    let system = app.state::<platform::System>().global_shortcut.clone();
+    let (hide, clear) = (screen_shortcut("h"), screen_shortcut("x"));
+    if !inner.hide_binding.registered() {
+        let handle = app.clone();
+        let _ = inner.hide_binding.apply(system.as_ref(), hide, move || {
+            let _ = toggle_content_hidden(&handle);
+        });
+    }
+    if !inner.clear_binding.registered() {
+        let handle = app.clone();
+        let _ = inner.clear_binding.apply(system.as_ref(), clear, move || {
+            let _ = clear_screen(&handle);
+        });
     }
 }
 
@@ -1595,7 +1690,7 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
         .ok()?;
     let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
     if let Some(host) = state(app) {
-        let _ = win.set_content_protected(host.covered.load(Ordering::SeqCst));
+        let _ = win.set_content_protected(host.exposed.load(Ordering::SeqCst));
     }
     let dress_app = app.clone();
     let adapter = app.state::<platform::System>().whiteboard_host.clone();
@@ -1654,9 +1749,6 @@ fn ensure_board_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow> {
         .build()
         .ok()?;
     let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
-    if let Some(host) = state(app) {
-        let _ = win.set_content_protected(host.covered.load(Ordering::SeqCst));
-    }
     let dress_app = app.clone();
     let adapter = app.state::<platform::System>().whiteboard_host.clone();
     let _ = platform::with_native(&win, move |native| {

@@ -25,6 +25,14 @@ pub enum MeetingPermission {
     ScreenRecording,
 }
 
+/// What can still open while Lazy Worker hides from a capture.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SharingException {
+    Launcher,
+    Boards,
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "command",
@@ -73,6 +81,8 @@ pub enum Request {
     SetQuickStart { tool: ToolId, include: bool },
     SetStartToolsOnLaunch { enabled: bool },
     SetHideWhileSharing { enabled: bool },
+    /// What still opens while Lazy Worker hides from a capture.
+    SetSharingException { what: SharingException, enabled: bool },
     SetSeenVersion { version: Option<String> },
     SetPinnedTools { tools: Vec<ToolId> },
     SaveCaffeinateSettings { settings: CaffeinateSettings },
@@ -691,6 +701,9 @@ pub enum Request {
         width: f64,
         height: f64,
         direction: Option<whiteboard::host::ControlsDirection>,
+        /// The center of each button of the bar, from its left edge. The panel of a tool opens at its button.
+        #[serde(default)]
+        anchors: Option<std::collections::BTreeMap<String, f64>>,
     },
     SetWhiteboardCtrlHints {
         active: bool,

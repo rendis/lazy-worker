@@ -9,6 +9,7 @@ import {
   Coffee,
   Copy,
   ExternalLink,
+  EyeOff,
   FileText,
   Globe,
   Laptop,
@@ -54,6 +55,7 @@ const ICONS = {
   Coffee,
   Copy,
   ExternalLink,
+  EyeOff,
   FileText,
   Globe,
   Laptop,
@@ -182,7 +184,10 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
   const feedbackIcon = h("span", { class: "ln-feedback-icon", "aria-hidden": "true" });
   const feedbackText = h("span", { class: "ln-feedback-text" });
   const feedbackDismiss = h("button", { type: "button", class: "ln-feedback-close", tabindex: "-1" }, icon("x")) as HTMLButtonElement;
-  const feedback = h("div", { class: "ln-feedback", role: "status", "aria-live": "polite" }, feedbackIcon, feedbackText, feedbackDismiss);
+  const feedbackActionWords = h("span");
+  const feedbackAction = h("button", { type: "button", class: "ln-feedback-action", tabindex: "-1" }, icon("power"), feedbackActionWords) as HTMLButtonElement;
+  hideNow(feedbackAction, true);
+  const feedback = h("div", { class: "ln-feedback", role: "status", "aria-live": "polite" }, feedbackIcon, feedbackText, feedbackAction, feedbackDismiss);
   const feedbackSlot = h("div", { class: "ln-feedback-slot" }, feedback);
   hideNow(feedbackSlot, true);
   const footLeft = h("div", { class: "ln-foot-left", "data-tauri-drag-region": "" }, brand);
@@ -209,6 +214,7 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
 
   function setFeedback(text: string, tone: "neutral" | "ok" | "error" = "neutral", autoClearMs = 0): void {
     window.clearTimeout(feedbackTimer);
+    hideNow(feedbackAction, true);
     if (!text) {
       feedbackText.textContent = "";
       feedbackIcon.replaceChildren();
@@ -239,6 +245,21 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
     }
   }
 
+  /** What opens in the panel waits while the panel hides from a shared screen: why, where that changes, and the button that does it. */
+  function sayPanelHidden(show: () => void): void {
+    setFeedback(t("panelHiddenWhileSharing"));
+    feedbackIcon.replaceChildren(icon("eye-off"));
+    hideNow(feedbackIcon, false);
+    feedbackActionWords.textContent = t("panelHiddenShow");
+    feedbackAction.onclick = () => {
+      setFeedback("");
+      show();
+    };
+    hideNow(feedbackAction, false);
+    drawIcons();
+    scheduleResize();
+  }
+
   const MAX_BODY_HEIGHT = 408;
   function measureHeight(): number {
     const headHeight = head.offsetHeight || 58;
@@ -265,6 +286,7 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
     snapshot: () => snapshot,
     meetingHits: () => meetingHits,
     say: setFeedback,
+    panelHidden: sayPanelHidden,
     busy: on => {
       busy = on;
       syncBadge.dataset.busy = String(snapshot.refreshing || busy);
@@ -359,6 +381,7 @@ export async function mountLauncher(root: HTMLElement): Promise<void> {
   escBtn.addEventListener("click", dismiss);
 
   feedbackDismiss.addEventListener("mousedown", event => event.preventDefault());
+  feedbackAction.addEventListener("mousedown", event => event.preventDefault());
   feedbackDismiss.addEventListener("click", () => {
     setFeedback("");
     focusInput();

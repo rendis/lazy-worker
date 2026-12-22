@@ -47,8 +47,8 @@ Press **⌥Space** (Option + Space) from any app or full-screen Space to open th
 - **Inline actions & clear origin:** a row about another device names it, and rows about this device carry no label. Each row shows its available actions right beside it (for example **Open here**, **Open there**, and **Quit** on a running remote app, or **Open** and **Copy** on a CLI AI app). Press **Tab** or **Shift+Tab** to move between actions and reveal the highlighted action’s name. Press **Return** to run it, or **⌘1 / ⌘2 / ⌘3** to trigger an action directly. The footer lists the keys.
 - **Boards and screen annotations** have separate results. Type `board` or `pizarra` and press **Return** to open the [library](#boards). Type `screen` or `anotar pantalla` and press **Return** to [draw on the desktop](#annotate-the-screen) directly. Both searches tolerate small typos such as `pizzarra` and `scren`.
 - **Verb-aware search & smart ranking (EN & ES):** start with an action verb such as `open` / `abrir`, `use` / `usar`, `quit` / `cerrar`, `copy` / `copiar`, `turn on` / `encender`, `turn off` / `apagar`, `run` / `ejecutar`, `screen` / `pantalla`, `shell`, or `record` / `grabar`. Typing `open` lists apps ready to open; typing `cerrar teams` or `copiar claude` highlights that exact action for **Return**. Frequently used items rise automatically under **Frequent**, and **⌘Return**, or the arrow button on the highlighted row, shows the item in Lazy Worker at the exact tab and spotlights it.
-- **Fast and private:** online paired devices are cached in memory and refreshed in the background (**⌘R** refreshes on demand). Dismissing with **Esc** returns keyboard focus to the app you were using, and clicking outside dismisses cleanly. The launcher does not require Accessibility, respects **Hide while sharing**, never prompts Touch ID while Meetings is locked, and enforces the same local permission boundaries as the main panel.
-- **Customize or remove the shortcut:** turn the Quick launcher on or off, pick a suggested shortcut, or click the shortcut field to record any **Command**, **Option**, or **Control** combination (or **F1–F12**) — and click **×** (or press **Backspace** while recording) to remove it. Available in **Settings → General**, with live macOS and third-party conflict detection.
+- **Fast and private:** online paired devices are cached in memory and refreshed in the background (**⌘R** refreshes on demand). Dismissing with **Esc** returns keyboard focus to the app you were using, and clicking outside dismisses cleanly. The launcher does not require Accessibility, stays available while you share your screen (see [Hide while sharing](#hide-while-sharing)), never prompts Touch ID while Meetings is locked, and enforces the same local permission boundaries as the main panel.
+- **Customize or remove the shortcut:** in **Settings → General → Interface**, turn the Quick launcher on or off, pick a suggested shortcut, or click the shortcut field to record any **Command**, **Option**, or **Control** combination (or **F1–F12**) — and click **×** (or press **Backspace** while recording) to remove it. Available in **Settings → General**, with live macOS and third-party conflict detection.
 
 ## Home
 
@@ -87,10 +87,11 @@ Use **Paper** to choose a board background. The same drawing tools work on the b
 
 ### Annotate the screen
 
-1. Choose **Annotate screen** in the library or press **⌥⇧D** from any app. Repeat the shortcut to switch between drawing and interacting with your apps. Change the shortcut in **Settings → General → Annotate screen**.
-2. Draw on the whole screen or choose **Select area** to mark a rectangle. Outside it, you can still use the app underneath. Press **I** or click the eye to hide or show your marks without clearing them.
-3. To keep a picture, click **Capture** and choose the whole screen, the current area if one is set, or another area. Check the preview for private information before choosing **Copy**, **Save as** or **Share**. The first time, Lazy Worker explains why it needs Screen Recording and you choose **Request access**.
-4. Choose **Finish screen annotation**. If asked, select **Discard** to clear temporary marks or cancel to keep working. Screen marks never autosave to your library.
+1. Choose **Annotate screen** in the library or press **⌥⇧D** from any app. Repeat the shortcut, or choose **Draw** or **Interact** on the bar, to switch between drawing and using your apps. **Esc** also goes from drawing back to your apps. Change the shortcut in **Settings → General → Annotate screen**.
+2. Draw on the whole screen or open **More** (…) and choose **Draw only in an area** to mark a rectangle. Outside it, you can still use the app underneath.
+3. Press **⌥⇧H** or click the eye to hide or show your marks without clearing them. Press **⌥⇧X** or click **Clear annotations** to remove them all: nothing asks, and **Undo** appears beside the bar for a few seconds. Both shortcuts work from any app and exist only while you annotate the screen.
+4. To keep a picture, open **More** (…), choose **Capture** and choose the whole screen, the current area if one is set, or another area. Check the preview for private information before choosing **Copy**, **Save as** or **Share**. The first time, Lazy Worker explains why it needs Screen Recording and you choose **Request access**.
+5. Choose **Finish screen annotation**, the X of the bar. If asked, select **Discard** to clear temporary marks or cancel to keep working. Screen marks never autosave to your library.
 
 ## Awake
 
@@ -238,7 +239,7 @@ A strip under the title of Meetings says what is still missing, every time you o
 
 Both transcription engines run locally. Whisper is the default and uses your saved vocabulary. Cohere Nano, chosen from **Change** under **Advanced mode**, runs alone with **Spoken language** set to English or Spanish and ignores the vocabulary.
 
-Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
+Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to [hide Lazy Worker](#hide-while-sharing), live meetings included, while another app records the screen.
 
 ### Record a meeting
 
@@ -312,7 +313,7 @@ In **Meetings settings → AI → How often**, choose an interval or select **Cu
 - **Ask for Touch ID to open Meetings** (on by default) keeps them closed. Choose **Ask again** when the screen locks or after 10 minutes idle. The store always stays open while you record.
 - **Recovery phrase** gives you 24 words. Without them, if you lose this device you lose the meetings. They are shown once.
 - **Keep transcripts** keeps them always, or for 30 or 7 days. After that, only the summary stays: the transcript, the pictures and the voiceprints of that meeting are erased and the store is written again with a new key. A meeting that has no summary yet keeps its transcript. It runs when the store is open, never while you record.
-- **Hide when the screen is recorded** needs Accessibility. The first moments of a capture can appear before the cover shows. While Meetings reads shared screens, it cannot detect another app capturing the screen at the same time, so the cover stays off.
+- Live meetings hide while the screen is recorded or shared, as **Settings → Permissions and privacy → While sharing the screen → Hide Lazy Worker** says. The first moments of a capture can appear before they hide. While Meetings reads shared screens, it cannot detect another app capturing the screen at the same time, so the cover stays off.
 - Another device can read your meetings only if you give it the **Meetings** permission, and it never sees a live transcript.
 
 ## Devices
@@ -614,16 +615,24 @@ macOS asks once whether Lazy Worker may show notifications. If nobody answered, 
 
 ## Hide while sharing
 
-**Settings → Hide Lazy Worker while sharing** defaults to on once [Accessibility](#accessibility) is granted. Without permission, the switch stays off and the row says **Permission missing** with an **Allow** button beside it.
+**Settings → Permissions and privacy → While sharing the screen → Hide Lazy Worker** defaults to on once [Accessibility](#accessibility) is granted. Without permission, the switch stays off and the row says **Permission missing** with an **Allow** button beside it.
 
-Lazy Worker hides the menu bar icon and panel when it detects screen sharing, including window sharing. It restores the icon when the share ends or the picker is canceled. The panel returns if it was open. An open board and the screen annotation strip hide too, but the marks you drew on the screen stay visible. Running tools continue during the share. Detection depends on the app and macOS version, and some apps only expose a signal after sharing starts.
+Lazy Worker hides the menu bar icon and panel when it detects screen sharing, including window sharing. It restores the icon when the share ends or the picker is canceled. The panel returns if it was open. Live meetings hide too. Running tools continue during the share. Detection depends on the app and macOS version, and some apps only expose a signal after sharing starts.
+
+What you ask for keeps working. Each of the two **Exceptions** is on by default, and one that you turn off hides too:
+
+- **Quick launcher:** opens with its shortcut, and opens your remote apps and screens. Lazy Worker asks macOS to keep it out of the capture, which some recorders ignore.
+- **Drawing and boards:** your marks and boards show in the capture, and a board that was open stays open. The annotation bar is kept out of it, with the same limit.
+
+A result that needs the main window does not open while it is hidden. The launcher says so, and **Turn off and open** turns **Hide Lazy Worker** off and opens it. With the switch off, the whole app stays visible.
 
 ## Permissions and privacy
 
 **Settings → Permissions and privacy** lists everything macOS can ask this device for, one row each, grouped by what it is for. Nothing asks when you open the tab: a row shows **Allowed** or **Missing** only where macOS tells without asking.
 
+- **While sharing the screen:** the **Hide Lazy Worker** switch, which stays off until Accessibility is allowed, and its exceptions.
 - **Meetings:** **Microphone**, **System audio** and **Screen recording**.
-- **Keep active and privacy:** **Accessibility**, and the **Hide Lazy Worker while sharing** switch, which stays off until Accessibility is allowed.
+- **Keep active and privacy:** **Accessibility**.
 - **Your other devices:** **Local network**, **Remote access**, **Screen Sharing** and **Files and folders**.
 - **General:** **Notifications**.
 

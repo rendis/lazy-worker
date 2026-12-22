@@ -83,6 +83,14 @@ export const systemBridge = {
     if (native) return call("setHideWhileSharing", { enabled });
     return preview.preferences.saveHideWhileSharing(enabled);
   },
+  async saveSharingException(what: "launcher" | "boards", enabled: boolean): Promise<void> {
+    if (native) return call("setSharingException", { what, enabled });
+    return preview.preferences.saveSharingException(what, enabled);
+  },
+  /** The Quick launcher turned the hiding off to open the panel, so the panel shows its switch as it is. */
+  async onStoppedHiding(stopped: () => void): Promise<void> {
+    if (native) await listen("stopped-hiding", stopped);
+  },
   async saveNotifications(settings: NotificationSettings): Promise<void> {
     if (native) return call("setNotificationPreferences", settings);
     return preview.preferences.saveNotifications(settings);

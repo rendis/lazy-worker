@@ -305,6 +305,40 @@ html[data-preview] #launcher {
   min-width: 0;
   user-select: text;
   overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.ln-feedback-text::first-line {
+  font-weight: 560;
+}
+
+.ln-feedback-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.ln-feedback-action:hover {
+  background: var(--accent-hover);
+}
+
+.ln-feedback-action[hidden] {
+  display: none;
+}
+
+.ln-feedback-action .lucide {
+  width: 15px;
+  height: 15px;
 }
 
 .ln-feedback-close {

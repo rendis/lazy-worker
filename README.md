@@ -225,7 +225,7 @@ Every pillar lives inside the same calm macOS desktop shell:
   <tr>
     <td width="33%" valign="top"><strong>Menu bar &amp; Turn on at open</strong><br>Run selected tools together at launch or with one click. Close the panel and tools keep running in the menu bar.</td>
     <td width="33%" valign="top"><strong>Quick launcher (⌥Space) &amp; Search (⌘K)</strong><br>Press ⌥Space anywhere to launch AI apps, mirror or open remote apps across Macs, toggle tools, and run actions without opening the panel — or press ⌘K inside the app to jump to any control.</td>
-    <td width="33%" valign="top"><strong>Hidden while sharing</strong><br>Hide the menu bar icon and panel automatically during screen sharing; Meetings windows also shield themselves from capture.</td>
+    <td width="33%" valign="top"><strong>Hidden while sharing</strong><br>Hide the menu bar icon, the panel and live meetings automatically during screen sharing. The Quick launcher, drawing and boards stay available.</td>
   </tr>
   <tr>
     <td valign="top"><strong>Native light &amp; dark · EN &amp; ES</strong><br>Follows macOS appearance and language (English and Spanish), with resizable sidebar and icon-rail mode.</td>
