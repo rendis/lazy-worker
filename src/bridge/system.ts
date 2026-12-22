@@ -4,7 +4,7 @@ import { useWindowsWords } from "../i18n/windows";
 import { previewSystem } from "./preview/facts";
 
 export type SystemCapability =
-  | "processes" | "jobs" | "terminal" | "applications" | "documents" | "secrets" | "remoteLogin" | "screenSharing" | "deviceWindows"
+  | "processes" | "jobs" | "terminal" | "applications" | "remoteFiles" | "secrets" | "remoteLogin" | "screenSharing" | "deviceWindows"
   | "discovery" | "keepAwake" | "lidSleep" | "notifications" | "clipboard" | "loginItem" | "settings" | "meetings" | "whiteboard"
   | "launcher" | "buttonsOverPage" | "glass" | "captureSignal" | "handwriting";
 export type SystemFacts = {

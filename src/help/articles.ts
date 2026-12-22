@@ -291,7 +291,7 @@ export const articles: readonly HelpArticle[] = [
     go: {"label":"devices","place":{"view":"devices"}},
   },
   {
-    id: "files", topic: "devices", icon: "folder-open", needs: "documents",
+    id: "files", topic: "devices", icon: "folder-open", needs: "remoteFiles",
     title: "helpFilesTitle", summary: "helpFilesSummary",
     steps: [
       { title: "helpFilesStep1", text: "helpFilesStep1Text", shot: { alt: "helpFilesStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"},{"click":".device-pane[data-open] .level-button >> nth=0","wait":900}],"target":"#capability-window .sensitive-row[data-sensitive=\"files\"]","frame":"#capability-window .log-window"} } },

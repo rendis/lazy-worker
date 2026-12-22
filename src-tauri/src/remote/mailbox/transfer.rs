@@ -2,7 +2,7 @@
 
 use super::{
     clean_file_name, clean_text, create_private_file, create_receive_dir, free_name, is_id, move_file, new_id,
-    quarantine, visible_name, wipe, Incoming, Inner, Item, Mailbox, Outcome, Party, Status, INCOMING_IDLE,
+    visible_name, wipe, Incoming, Inner, Item, Mailbox, Outcome, Party, Status, INCOMING_IDLE,
     MAX_INCOMING_PER_PEER, MAX_NAME, MAX_PER_WINDOW, MAX_POLL, OUTBOX_SECONDS, RATE_WINDOW,
 };
 use crate::remote::{
@@ -190,7 +190,7 @@ impl Mailbox {
             create_receive_dir(&folder)?;
             let target = free_name(&folder, &visible_name(&name));
             move_file(part, &target)?;
-            quarantine(&target);
+            crate::platform::documents().mark_from_elsewhere(&target);
             Ok(target)
         })();
         self.lock().done.remove(id);

@@ -232,7 +232,8 @@ pub struct Capabilities {
     /// Lists and opens the applications of this device for another one.
     pub applications: bool,
     /// Files of a paired device, and the ones this device shares.
-    pub documents: bool,
+    /// The files of another device, and those of this one for it.
+    pub remote_files: bool,
     pub secrets: bool,
     /// Another device can control this one.
     pub remote_login: bool,
@@ -336,6 +337,13 @@ pub fn secrets() -> Arc<dyn SecretStore> {
     imp::secrets()
 }
 
+pub use imp::UPDATE_ENDS_APP;
+
+/// The files of this system, the same adapter `System` holds, for code that works on them outside a request.
+pub fn documents() -> Arc<dyn Documents> {
+    imp::documents()
+}
+
 /// The clipboard of this system, the same adapter `System` holds, for code that copies outside a request.
 pub fn clipboard() -> Arc<dyn Clipboard> {
     imp::clipboard()
@@ -390,6 +398,9 @@ pub const SHELL_TRICKS: [&str; 8] = [
 ];
 
 /// A session with a shell and a home that a test owns.
+#[cfg(all(target_os = "macos", test))]
+pub use macos::EXCLUDE_ATTRIBUTE;
+
 #[cfg(all(unix, test))]
 pub use unix::user_session::Session as TestSession;
 

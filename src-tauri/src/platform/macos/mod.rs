@@ -64,7 +64,7 @@ pub fn system() -> System {
         user_session: user_session::adapter(),
         terminal: terminal::adapter(),
         applications: applications(),
-        documents: documents::adapter(),
+        documents: documents(),
         secrets: secrets(),
         ssh_server: ssh_server::adapter(),
         screen: screen::adapter(),
@@ -99,7 +99,7 @@ pub fn system() -> System {
             jobs: true,
             terminal: true,
             applications: true,
-            documents: true,
+            remote_files: true,
             secrets: true,
             remote_login: true,
             screen_sharing: true,
@@ -125,6 +125,13 @@ pub fn system() -> System {
 pub fn applications() -> Arc<dyn super::Applications> {
     applications::adapter()
 }
+
+pub fn documents() -> Arc<dyn super::Documents> {
+    documents::adapter()
+}
+
+/// Whether installing an update ends this app at once, before `install` answers.
+pub const UPDATE_ENDS_APP: bool = false;
 
 pub fn clipboard() -> Arc<dyn super::Clipboard> {
     clipboard::adapter()
@@ -160,6 +167,8 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 }
 
 pub use secrets::UNLOCK_LINE;
+#[cfg(test)]
+pub use documents::EXCLUDE_ATTRIBUTE;
 
 /// Whether this copy is a release (its identifier and a Developer ID signature).
 pub fn released() -> bool {

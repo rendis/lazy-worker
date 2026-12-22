@@ -2,7 +2,7 @@
 //!
 //! The private key file is encrypted, and its passphrase is in the Keychain. See `device_key`.
 
-use crate::platform::ssh_tools;
+use crate::platform::{ssh_tools, BackupExclusion};
 use super::{check_private_file, known_hosts, read_small, write_atomic, write_new, Layout};
 use std::{fs, path::Path, process::Stdio};
 
@@ -26,19 +26,13 @@ impl DeviceId {
     }
 }
 
-/// Whether the folder is out of Time Machine backups. A backup restored on another Mac must not
-/// bring this identity along.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackupExclusion {
-    Excluded,
-    Failed,
-}
-
 #[derive(Clone, Debug)]
 pub struct Identity {
     pub device_id: DeviceId,
     /// `ssh-ed25519 <base64>`, with no comment.
     pub public_key: String,
+    /// Whether the folder is out of the backups of the system. A backup restored on another device must not bring this
+    /// identity along.
     #[cfg_attr(not(test), allow(dead_code))] // The Devices view reads it in a later step.
     pub backup: BackupExclusion,
 }
@@ -46,7 +40,7 @@ pub struct Identity {
 /// Reads the identity, and creates what is missing. An existing id or key is never replaced.
 /// It can wait on `tmutil` for seconds, so call it off the main thread.
 pub fn load_or_create(layout: &Layout) -> Result<Identity, &'static str> {
-    let backup = exclude_from_backup(layout.remote_dir());
+    let backup = crate::platform::documents().exclude_from_backup(layout.remote_dir());
     let device_id = load_or_create_device_id(&layout.device_id_file())?;
     let public_key = load_or_create_key(layout, &device_id)?;
     Ok(Identity {
@@ -162,33 +156,6 @@ pub fn parse_public_key(line: &str) -> Result<String, &'static str> {
     Ok(format!("{kind} {body}"))
 }
 
-/// The extended attribute that marks a sticky Time Machine exclusion.
-pub(super) const EXCLUDE_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
-
-/// Sets the sticky Time Machine exclusion, which needs no root. `tmutil` can take ten seconds,
-/// so a folder that already has the mark is not sent to it again. A failure is only a status.
-pub fn exclude_from_backup(directory: &Path) -> BackupExclusion {
-    let Some(path) = directory.to_str() else {
-        return BackupExclusion::Failed;
-    };
-    let succeeds = |program: &str, args: &[&str]| {
-        super::ssh::tool(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    };
-    let done = succeeds("/usr/bin/xattr", &["-p", EXCLUDE_ATTRIBUTE, path])
-        || succeeds("/usr/bin/tmutil", &["addexclusion", path]);
-    if done {
-        BackupExclusion::Excluded
-    } else {
-        BackupExclusion::Failed
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,10 +207,6 @@ mod tests {
         let layout = Layout::for_paths(remote, None);
         let first = load_or_create(&layout).unwrap();
         eprintln!("backup exclusion: {:?}", first.backup);
-        assert!(matches!(
-            first.backup,
-            BackupExclusion::Excluded | BackupExclusion::Failed
-        ));
         let mode = |path: &Path| crate::platform::file_mode(path).unwrap();
         assert_eq!(mode(layout.remote_dir()), 0o700);
         assert_eq!(mode(&layout.private_key()), 0o600);

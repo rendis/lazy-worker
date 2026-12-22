@@ -139,10 +139,10 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
       h("span", { class: "action-icon" }, icon("folder")),
       h("div", { class: "device-row-text" }, h("strong", {}, t("connectFiles")), filesState, filesAsk.root),
       h("div", { class: "device-end shell-buttons" }, filesOpen.root));
-    const { screenSharing, documents, deviceWindows } = desktop.system.can;
+    const { screenSharing, remoteFiles, deviceWindows } = desktop.system.can;
     const waysIn = h("section", { class: "device-ways" },
       h("div", { class: "device-subhead" }, h("h3", {}, t("deviceWaysIn"))),
-      h("div", { class: "device-rows" }, terminalRow, screenSharing && screenRow, documents && filesRow),
+      h("div", { class: "device-rows" }, terminalRow, screenSharing && screenRow, remoteFiles && filesRow),
       !deviceWindows && h("p", { class: "setting-note ways-limit" }, t("deviceWaysLimit")));
 
     // The tools of the device, then the ways into it. A message about the tools takes the place of the list only.
@@ -169,7 +169,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
 
     return {
       root,
-      actions: [...(screenSharing ? [headScreen.root] : []), ...(documents ? [headFiles.root] : [])],
+      actions: [...(screenSharing ? [headScreen.root] : []), ...(remoteFiles ? [headFiles.root] : [])],
       update(current: RemoteDevice): void {
         latest = current;
         const offline = current.online !== true;

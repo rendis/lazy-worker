@@ -121,15 +121,7 @@ impl Link for AppLink {
     }
 
     fn open(&self, local: &Path) -> Result<(), &'static str> {
-        // The path is absolute, so `open` reads it as a file and never as an option.
-        let status = crate::spawn::command("/usr/bin/open")
-            .arg(local)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|_| "filesOpenFailed")?;
-        if status.success() { Ok(()) } else { Err("filesOpenFailed") }
+        crate::platform::documents().open(local)
     }
 }
 

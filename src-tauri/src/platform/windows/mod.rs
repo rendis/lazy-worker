@@ -6,6 +6,7 @@ pub mod child;
 mod clipboard;
 pub mod console;
 pub mod device_info;
+mod documents;
 mod discovery;
 pub mod files;
 mod frames;
@@ -76,6 +77,7 @@ pub fn system() -> System {
         whiteboard_host: whiteboard_host::adapter(),
         secrets: secrets(),
         clipboard: clipboard(),
+        documents: documents(),
         settings: settings(),
         web_page: web_page::adapter(),
         applications: applications(),
@@ -109,6 +111,13 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 pub fn applications() -> Arc<dyn Applications> {
     applications::adapter()
 }
+
+pub fn documents() -> Arc<dyn super::Documents> {
+    documents::adapter()
+}
+
+/// Whether installing an update ends this app at once, before `install` answers.
+pub const UPDATE_ENDS_APP: bool = true;
 
 pub fn clipboard() -> Arc<dyn Clipboard> {
     clipboard::adapter()

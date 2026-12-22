@@ -120,7 +120,7 @@ pub fn system() -> System {
             jobs: true,
             terminal: true,
             applications: true,
-            documents: true,
+            remote_files: true,
             secrets: true,
             remote_login: true,
             screen_sharing: true,

@@ -56,6 +56,9 @@ pub fn system() -> System {
     }
 }
 
+/// Whether installing an update ends this app at once, before `install` answers.
+pub const UPDATE_ENDS_APP: bool = false;
+
 pub fn processes() -> Arc<dyn Processes> {
     Arc::new(Unsupported)
 }

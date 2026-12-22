@@ -1044,7 +1044,7 @@ fn rig(label: &str) -> Option<Rig> {
     // The folder carries the backup mark already, so the identity does not wait on `tmutil`,
     // which takes about 12 s for a new folder.
     let marked = crate::spawn::command("/usr/bin/xattr")
-        .args(["-w", crate::remote::identity::EXCLUDE_ATTRIBUTE, "com.apple.backupd"])
+        .args(["-w", crate::platform::EXCLUDE_ATTRIBUTE, "com.apple.backupd"])
         .arg(&remote)
         .status()
         .ok()?;

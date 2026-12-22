@@ -1,6 +1,6 @@
 //! Tauri app wiring for the mailbox: request runner, AppHost, notifications, and background poller.
 
-use super::{open_path, Host, Item, Mailbox, Party, POLL_EVERY};
+use super::{Host, Item, Mailbox, Party, POLL_EVERY};
 use crate::remote::{now, service, transfers::{self, Finish, State as JobState}};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
@@ -78,8 +78,8 @@ pub fn run(app: &tauri::AppHandle, origin: crate::dispatch::Origin, request: cra
             }
             Ok(Value::Null)
         }
-        Request::MailboxReveal { party, id } => open_path(&mailbox.file_of(&party_of(party)?, &id)?, true).map(|()| Value::Null),
-        Request::MailboxOpen { party, id } => open_path(&mailbox.file_of(&party_of(party)?, &id)?, false).map(|()| Value::Null),
+        Request::MailboxReveal { party, id } => crate::platform::documents().reveal(&mailbox.file_of(&party_of(party)?, &id)?).map(|()| Value::Null),
+        Request::MailboxOpen { party, id } => crate::platform::documents().open(&mailbox.file_of(&party_of(party)?, &id)?).map(|()| Value::Null),
         Request::MailboxSetFolder { folder } => mailbox.set_folder(folder).map(|()| Value::Null),
         _ => Err("badRequest"),
     }
