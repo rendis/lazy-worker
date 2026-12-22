@@ -122,6 +122,10 @@ export type WhiteboardWorkspaceHooks = {
   historySlot?: HTMLElement;
   /** Screen control bounds, or a single button anchor when a target is supplied. */
   screenTopAnchor?: (target?: string) => DOMRect;
+  /** Escape with nothing left to close: Screen goes back to the apps. */
+  onEscape?: () => void;
+  /** Screen clears without a question: its bar offers to undo it. */
+  onClear?: () => void;
 };
 
 export type WhiteboardWorkspaceHandle = {
@@ -133,6 +137,8 @@ export type WhiteboardWorkspaceHandle = {
   runCommand(id: string): void;
   revealActiveTool(): void;
   finishWriting(): void;
+  /** Removes every mark, as one step to undo. */
+  clear(): void;
   loadDocument(doc: Partial<BoardDocument>): void;
   renderMarksPng(box: Box, scale?: number): Promise<Uint8Array>;
   renderPreviewPng(): Promise<Uint8Array | null>;
@@ -876,6 +882,14 @@ export function mountWhiteboardWorkspace(
     alignQuick();
   }
 
+  function clearAll(): void {
+    close();
+    endWrite?.();
+    e.cancel();
+    e.select();
+    e.commit([]);
+  }
+
   function revealActiveTool(): void {
     if (collapsedTool !== e.tool || e.drag || e.editing || e.contentHidden || e.ids.length || popup || barHidden) return;
     collapsedTool = null;
@@ -1593,9 +1607,10 @@ export function mountWhiteboardWorkspace(
         show(k, moreAnchor, () => {
           heading(tr("tools"));
           const strip = el("div", null, "chips");
+          // The Screen bar is another window, with these tools and actions on it.
+          const onScreenBar = ["select", lastInk, "eraser", "shape", "arrow", "text", "note", "laser", "hide", "undo", "redo"];
           for (const key of availableTools) {
-            if (
-              (transparent && key === "laser") || key === "focus" ||
+            if (transparent ? !onScreenBar.includes(key) : key === "focus" ||
               (!tools.querySelector(`[data-command=${key}]`) &&
                 (quick.hidden || !quick.querySelector(`[data-command=${key}]`)))
             ) {
@@ -1604,7 +1619,7 @@ export function mountWhiteboardWorkspace(
           }
           menu.append(strip, el("hr"));
           const moreIds = transparent
-            ? ["paste", "hide", "bar", "narrate", "clear", "finish"]
+            ? ["paste", "bar"]
             : ["float", "paste", "hide", "bar", "origin", "narrate", "clear", "finish"];
           for (const id of moreIds) menu.append(btn(id, true));
         });
@@ -1766,15 +1781,14 @@ export function mountWhiteboardWorkspace(
         break;
       }
       case "clear":
-        if (e.objects.length) {
+        if (hooks.onClear) hooks.onClear();
+        else if (e.objects.length) {
           clearAsk = confirmCard({
-            question: tr(transparent ? "wbClearScreenAsk" : "wbClearBoardAsk"),
+            question: tr("wbClearBoardAsk"),
             yes: tr("wbClear"),
             noAttributes: { "aria-label": tr("cancel"), title: tr("cancel") },
             onYes: () => {
-              close();
-              e.select();
-              e.commit([]);
+              clearAll();
             },
           });
           clearAsk.root.addEventListener("keydown", ev => ev.stopPropagation());
@@ -2080,7 +2094,10 @@ export function mountWhiteboardWorkspace(
     openContext,
     onEscape: () => {
       if (narration.snapshot().active) { run("narrate"); return true; }
-      return false;
+      if (!hooks.onEscape) return false;
+      e.select();
+      hooks.onEscape();
+      return true;
     },
   });
 
@@ -2125,6 +2142,7 @@ export function mountWhiteboardWorkspace(
       run(id, anchor);
     },
     finishWriting() { endWrite?.(); },
+    clear() { if (e.objects.length) clearAll(); },
     loadDocument(doc: Partial<BoardDocument>) {
       clearAsk?.close();
       playback.stop();

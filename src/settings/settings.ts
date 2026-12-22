@@ -4,7 +4,7 @@ import {
   type UpdateChannel,
 } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
-import { h, setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
+import { disclosureTrigger, h, mountDisclosure, setAttribute, setCollapse, setDisabled, setText, type Disclosure } from "../ui/dom";
 import { fadeText, setHidden, swapPage } from "../ui/motion";
 import { mountShortcutRecorder, type ShortcutKey } from "./shortcut-recorder";
 import { askKnown } from "../ui/permission";
@@ -13,7 +13,7 @@ import { permissionMissing } from "../ui/ui";
 import { mountPermissions } from "./permissions";
 
 /** The settings of the page that this view saves. */
-type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel" | "autoUpdate" | ShortcutKey;
+type SettingsKey = "language" | "theme" | "hideWhileSharing" | "launcherWhileSharing" | "boardsWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel" | "autoUpdate" | ShortcutKey;
 type SettingsSection = "notifications" | "permissions" | "about";
 
 /** What the frame gives Settings: the words, the settings, the permission, and the notice of the view. */
@@ -59,6 +59,8 @@ export function mountSettings(host: SettingsHost) {
   const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
   const autoUpdate = element<HTMLInputElement>("auto-update");
   const hideWhileSharing = element<HTMLInputElement>("hide-while-sharing");
+  const launcherWhileSharing = element<HTMLInputElement>("launcher-while-sharing");
+  const boardsWhileSharing = element<HTMLInputElement>("boards-while-sharing");
   const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
   const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
   const channelButtons = document.querySelectorAll<HTMLButtonElement>("[data-update-channel]");
@@ -96,12 +98,26 @@ export function mountSettings(host: SettingsHost) {
   tabs.bar.toggleAttribute("data-fit", true);
   settingsPreferences.prepend(tabs.bar, tabs.panels);
 
-  // Permissions and privacy: the rows of what macOS lets the person decide, with the switch that hides Lazy Worker while sharing.
+  // The titled sections of General fold, one open at a time. The whole line of a title opens it, and its words stay the name.
+  const sections: Disclosure[] = [];
+  for (const section of element("settings-panel-general").querySelectorAll<HTMLElement>(".settings-section")) {
+    const title = section.querySelector("h2")!;
+    const trigger = disclosureTrigger([...title.childNodes], { class: "settings-section-trigger", chevron: "end" });
+    title.append(trigger);
+    const fold = mountDisclosure(trigger, section.querySelector<HTMLElement>(".collapse")!, open => {
+      if (open) for (const other of sections) if (other !== fold) other.set(false);
+    });
+    sections.push(fold);
+    // A window that controls another device has this section alone.
+    if (remote) fold.set(!section.hasAttribute("data-local-only"));
+  }
+
+  // Permissions and privacy: the rows of what macOS lets the person decide, after the section about sharing the screen.
   const permissions = mountPermissions({
     translate: host.translate, remote, accessibility: host.accessibility, accessibilityOpening: host.accessibilityOpening,
     openAccessibility: host.openAccessibility, openRoute: host.openRoute, notificationMode: () => host.preferences().notifications.mode,
     fail: host.fail, errorMessage: host.errorMessage,
-  }, element("permission-column"), element("settings-presentation"));
+  }, element("permission-column"));
   // Where the switch cannot be turned on, it says why and leads to the fix.
   const sharingMissing = permissionMissing({ feature: "hideWhileSharing" });
   element("sharing-missing").append(sharingMissing.root);
@@ -296,6 +312,31 @@ export function mountSettings(host: SettingsHost) {
     choose("autoUpdate", autoUpdate.checked);
   });
   hideWhileSharing.addEventListener("change", () => choose("hideWhileSharing", hideWhileSharing.checked));
+  launcherWhileSharing.addEventListener("change", () => choose("launcherWhileSharing", launcherWhileSharing.checked));
+  boardsWhileSharing.addEventListener("change", () => choose("boardsWhileSharing", boardsWhileSharing.checked));
+
+  /** What hides while the screen is shared, and what the person keeps at hand. `ready` is false while Accessibility is missing: nothing can hide then. */
+  function renderSharing(ready: boolean): void {
+    const preferences = host.preferences();
+    const hides = ready && preferences.hideWhileSharing;
+    const { launcherWhileSharing: launcher, boardsWhileSharing: boards } = preferences;
+    hideWhileSharing.checked = hides;
+    setDisabled(hideWhileSharing, !host.loaded() || !ready);
+    setText(element("sharing-description"), host.translate(hides || !ready ? "sharingHideOn" : "sharingHideOff"));
+    // A device with an older version knows no exceptions.
+    const exceptions = typeof launcher === "boolean" && typeof boards === "boolean";
+    for (const [box, open] of [[element("sharing-hidden"), hides], [element("sharing-exceptions"), hides && exceptions]] as const) {
+      box.toggleAttribute("data-open", open);
+      box.inert = !open;
+    }
+    launcherWhileSharing.checked = launcher;
+    boardsWhileSharing.checked = boards;
+    for (const input of [launcherWhileSharing, boardsWhileSharing]) setDisabled(input, !host.loaded());
+    setHidden(element("sharing-hides-launcher"), launcher);
+    setHidden(element("sharing-hides-boards"), boards);
+    setText(element("launcher-sharing-description"), host.translate(launcher ? "sharingLauncherOn" : "sharingLauncherOff"));
+    setText(element("boards-sharing-description"), host.translate(boards ? "sharingBoardsOn" : "sharingBoardsOff"));
+  }
 
   return {
     /** Opens a section by its id. */
@@ -391,8 +432,7 @@ export function mountSettings(host: SettingsHost) {
       else settingsButton.removeAttribute("aria-describedby");
       // Hiding while sharing needs Accessibility: without it the switch is off, says why beside its name, and the fix is one click away.
       const needs = desktop.macApp || desktop.showsAccessibility;
-      hideWhileSharing.checked = host.preferences().hideWhileSharing && (!needs || accessibility === "granted");
-      setDisabled(hideWhileSharing, !host.loaded() || (needs && accessibility !== "granted"));
+      renderSharing(!needs || accessibility === "granted");
       setHidden(sharingMissing.root, !(desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable")));
       sharingMissing.allow.disabled = host.accessibilityOpening() || unsupported;
       permissions.render();

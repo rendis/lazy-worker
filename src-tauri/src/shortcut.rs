@@ -40,6 +40,11 @@ impl Binding {
         self.registration.is_some()
     }
 
+    /// The keys that the system gave to the app, if any.
+    pub fn held(&self) -> Option<Shortcut> {
+        self.registration.as_ref().and(self.active.clone())
+    }
+
     pub fn apply(
         &mut self,
         system: &dyn GlobalShortcut,

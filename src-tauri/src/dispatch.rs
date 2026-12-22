@@ -231,7 +231,8 @@ fn update(
 ) -> Result<Value, &'static str> {
     let mut tools = controller.lock().map_err(|_| "saveFailed")?;
     let mut preferences = tools.activity.preferences();
-    let hide_while_sharing = preferences.hide_while_sharing;
+    let sharing = |p: &Preferences| (p.hide_while_sharing, p.launcher_while_sharing, p.boards_while_sharing);
+    let before = sharing(&preferences);
     change(&mut preferences);
     preferences.proxy.sanitize();
     #[cfg(unix)]
@@ -241,16 +242,21 @@ fn update(
         preferences.proxy.keep_providers(|id| providers.iter().any(|server| server.id == id));
     }
     let proxy = preferences.proxy.clone();
-    let presentation_changed = preferences.hide_while_sharing != hide_while_sharing;
+    let presentation_changed = sharing(&preferences) != before;
+    let stopped_hiding = before.0 && !preferences.hide_while_sharing;
     tools.activity.save_preferences(preferences)?;
     tools.proxy.apply_settings(&proxy);
     drop(tools);
     #[cfg(target_os = "macos")]
     if presentation_changed {
         crate::presentation::refresh(app);
+        // The launcher turns the hiding off to open the panel next, so the windows are back when this answers.
+        if stopped_hiding {
+            crate::presentation::stop_hiding(app)?;
+        }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (app, presentation_changed);
+    let _ = (app, presentation_changed, stopped_hiding);
     Ok(Value::Null)
 }
 
@@ -317,6 +323,7 @@ async fn run(
             | Request::SetActivityAwake { .. }
             | Request::SetActivityRun { .. }
             | Request::SetHideWhileSharing { .. }
+            | Request::SetSharingException { .. }
             | Request::SetLidMode { .. }
             | Request::SetPinnedTools { .. }
             | Request::SetQuickStart { .. }

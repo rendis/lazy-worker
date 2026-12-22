@@ -635,7 +635,6 @@ pub async fn preview(app: &AppHandle) -> Result<(), &'static str> {
 /// Builds the window, hidden, and dresses it. It shows when its page has painted (`reveal`).
 fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
     let preferences = app.state::<Controller>().lock().map(|tools| tools.activity.preferences()).unwrap_or_default();
-    let settings = preferences.meetings.clone();
     let floating = panel(app, label);
     let path = if label == PREVIEW { None } else { app.path().app_config_dir().ok().map(|directory| directory.join(FILE)) };
     let (saved, protected, slot) = {
@@ -643,7 +642,7 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
         inner.saved = path.as_deref().map(Saved::read).unwrap_or_default();
         inner.size = inner.saved.size;
         inner.forget_window();
-        inner.protected = settings.hide_on_capture;
+        inner.protected = preferences.hide_while_sharing;
         (inner.saved, inner.protected, Slot::of(inner.size))
     };
     let area = area(app, None);
@@ -842,6 +841,7 @@ pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static 
 
 /// "Abrir": brings the panel forward on the meeting. The panel listens for the event and opens it.
 pub fn open_in_app(app: &AppHandle, id: &str) -> Result<(), &'static str> {
+    crate::presentation::require_visible(app)?;
     let main = app.get_webview_window("main").ok_or("workerUnavailable")?;
     reveal::show(&main).map_err(|_| "workerUnavailable")?;
     let _ = app.emit_to("main", "meeting-open", json!({ "id": id }));

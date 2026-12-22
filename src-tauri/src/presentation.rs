@@ -1,17 +1,26 @@
 //! Hides the panel, the menu bar item and the meeting windows while another program captures the screen.
 //!
-//! One watch of the capture signal (`platform::ScreenCover`, which reads it where the system shows it) serves two
-//! settings: Settings, "hide while sharing" (`hide_while_sharing`: the panel and the menu bar item), and Meetings,
-//! "hide if the screen is recorded" (`meetings.hide_on_capture`: the panel and the floating window, only while a
-//! meeting is recorded). The real protection is hiding those windows when the signal shows. They also get
+//! One setting asks for it, `hide_while_sharing`, over one watch of the capture signal (`platform::ScreenCover`, which
+//! reads it where the system shows it). It hides what shows by itself. What the person opens on purpose has its own
+//! exception: the launcher (`launcher_while_sharing`) and the drawing and boards (`boards_while_sharing`), both on by
+//! default. The launcher and the bar of the drawing are then left out of the picture where the system allows it, and the
+//! marks and boards are in it, because they are there to be seen.
+//! The real protection is hiding the windows when the signal shows. They also get
 //! `set_content_protected` (`NSWindow.sharingType = .none`) as an extra layer only: Apple calls that value legacy and
 //! says not to use it to hide content, and ScreenCaptureKit may ignore it (tauri-apps/tauri#14200), although the proof
 //! of macOS 26 found it held. Never claim that it blocks a capture. The first frames can be taken before the signal
 //! shows (`poc/meetings/p5-capture/RESULTS.md`), so this limits the exposure and cannot promise none.
 
 use crate::{meetings::floating, panel, platform, tray, Controller};
-use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager};
+use std::{
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// The panel cannot open: it hides from a capture of the screen.
+const PANEL_HIDDEN: &str = "panelHiddenWhileSharing";
+const MAIN_THREAD_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct Presentation {
@@ -24,19 +33,27 @@ pub struct Presentation {
     own: OwnCapture,
     tray_hidden: bool,
     floating_hidden: bool,
-    launcher_hidden: bool,
-    whiteboard_hidden: bool,
+    launcher: Reach,
+    boards: Reach,
     /// The panel is out of reach of the system's screen capture.
     main_protected: bool,
 }
 
-/// Which windows a capture covers.
+/// What the person chose about a capture.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 struct Want {
-    /// "Hide while sharing": the panel and the menu bar item.
-    everything: bool,
-    /// Meetings: the panel and the floating window, while a meeting is recorded.
-    meetings: bool,
+    hide: bool,
+    launcher: bool,
+    boards: bool,
+}
+
+/// How a capture reaches a part of the app that has an exception.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Reach {
+    /// A capture runs, and Lazy Worker hides from it.
+    exposed: bool,
+    /// This part hides too: its exception is off.
+    hidden: bool,
 }
 
 struct Watch {
@@ -69,14 +86,18 @@ fn update(app: &AppHandle) {
     let recording = recorder.recording().is_some();
     let meeting = captures_itself(recorder.watching().is_some(), &preferences.meetings);
     drop(tools);
-    let want = Want { everything: preferences.hide_while_sharing, meetings: preferences.meetings.hide_on_capture && recording };
+    let want = Want {
+        hide: preferences.hide_while_sharing,
+        launcher: preferences.launcher_while_sharing,
+        boards: preferences.boards_while_sharing,
+    };
 
     let state = app.state::<Mutex<Presentation>>();
     let Ok(mut presentation) = state.lock() else {
         return;
     };
     presentation.want = want;
-    if want == Want::default() {
+    if !want.hide {
         presentation.watch.take();
         presentation.hidden = false;
     } else if presentation.watch.is_none() {
@@ -89,19 +110,39 @@ fn update(app: &AppHandle) {
     presentation.own.meeting = meeting;
     presentation.tell_own_capture();
     // A meeting window that is not covered by the system either: its pictures never reach a capture of the screen.
-    floating::protect(app, preferences.meetings.hide_on_capture);
-    if presentation.main_protected != want.meetings {
-        presentation.main_protected = want.meetings;
-        set_main_protected(app, want.meetings);
+    floating::protect(app, want.hide);
+    let protect_main = want.hide && recording;
+    if presentation.main_protected != protect_main {
+        presentation.main_protected = protect_main;
+        set_main_protected(app, protect_main);
     }
     presentation.update_visibility(app);
+}
+
+/// Shows what a capture hides, for a person who just turned the setting off, and waits until it is back. The panel hears it,
+/// as the launcher may have turned it off.
+pub fn stop_hiding(app: &AppHandle) -> Result<(), &'static str> {
+    let handle = app.clone();
+    let (tx, rx) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        if let Ok(mut presentation) = handle.state::<Mutex<Presentation>>().lock() {
+            presentation.want.hide = false;
+            presentation.watch.take();
+            presentation.hidden = false;
+            presentation.update_visibility(&handle);
+        }
+        let _ = tx.send(());
+    })
+    .map_err(|_| "workerUnavailable")?;
+    rx.recv_timeout(MAIN_THREAD_WAIT).map_err(|_| "workerUnavailable")?;
+    let _ = app.emit_to("main", "stopped-hiding", ());
+    Ok(())
 }
 
 /// A capture of Boards begins or ends. The watch hears it at once, because the next update could come after the picture.
 pub fn board_capture(app: &AppHandle, on: bool) {
     if let Ok(mut presentation) = app.state::<Mutex<Presentation>>().lock() {
-        presentation.own.board = on;
-        presentation.tell_own_capture();
+        presentation.set_board_capture(on);
     }
 }
 
@@ -116,6 +157,16 @@ pub fn is_hidden(app: &AppHandle) -> bool {
     app.state::<Mutex<Presentation>>()
         .try_lock()
         .map_or(true, |state| state.restore_panel.is_some() || state.covering())
+}
+
+/// The answer to a request that needs one of the windows a capture hides. Requests run off the main thread, so this waits
+/// for a change in progress instead of guessing like `is_hidden`.
+pub fn require_visible(app: &AppHandle) -> Result<(), &'static str> {
+    let hidden = app
+        .state::<Mutex<Presentation>>()
+        .lock()
+        .map_or(true, |state| state.restore_panel.is_some() || state.covering());
+    if hidden { Err(PANEL_HIDDEN) } else { Ok(()) }
 }
 
 pub fn stop(app: &AppHandle) {
@@ -165,9 +216,20 @@ fn dispatch(app: &AppHandle, session: &Arc<()>, hidden: Option<bool>) {
 }
 
 impl Presentation {
-    /// A capture that something asked to cover is running.
+    /// A capture runs, and the person wants Lazy Worker out of it.
     fn covering(&self) -> bool {
-        self.hidden && (self.want.everything || self.want.meetings)
+        self.hidden && self.want.hide
+    }
+
+    fn reach(&self, exception: bool) -> Reach {
+        Reach { exposed: self.covering(), hidden: self.covering() && !exception }
+    }
+
+    /// While another program already captures, a picture of ours changes nothing. Telling the watch would make it ignore
+    /// the item of the system for some seconds, and everything would show in the middle of that capture.
+    fn set_board_capture(&mut self, on: bool) {
+        self.own.board = on && !self.hidden;
+        self.tell_own_capture();
     }
 
     fn tell_own_capture(&mut self) {
@@ -185,13 +247,12 @@ impl Presentation {
     }
 
     fn apply_visibility(&mut self, app: &AppHandle) -> tauri::Result<()> {
-        let want_tray = self.hidden && self.want.everything;
-        let want_floating = self.hidden && self.want.meetings;
-        if want_tray != self.tray_hidden {
-            tray::set_visible(app, !want_tray)?;
-            self.tray_hidden = want_tray;
+        let covering = self.covering();
+        if covering != self.tray_hidden {
+            tray::set_visible(app, !covering)?;
+            self.tray_hidden = covering;
         }
-        match (self.covering(), self.restore_panel) {
+        match (covering, self.restore_panel) {
             (true, None) => match panel::hide_for_presentation(app) {
                 Ok(was_visible) => self.restore_panel = Some(was_visible),
                 Err(error) => {
@@ -210,19 +271,19 @@ impl Presentation {
             }
             _ => {}
         }
-        if want_floating != self.floating_hidden {
-            floating::cover(app, want_floating);
-            self.floating_hidden = want_floating;
+        if covering != self.floating_hidden {
+            floating::cover(app, covering);
+            self.floating_hidden = covering;
         }
-        let want_launcher = self.covering();
-        if want_launcher != self.launcher_hidden {
-            crate::launcher::cover(app, want_launcher);
-            self.launcher_hidden = want_launcher;
+        let launcher = self.reach(self.want.launcher);
+        if launcher != self.launcher {
+            crate::launcher::cover(app, launcher.exposed, launcher.hidden);
+            self.launcher = launcher;
         }
-        let want_whiteboard = self.covering();
-        if want_whiteboard != self.whiteboard_hidden {
-            crate::whiteboard::host::cover(app, want_whiteboard);
-            self.whiteboard_hidden = want_whiteboard;
+        let boards = self.reach(self.want.boards);
+        if boards != self.boards {
+            crate::whiteboard::host::cover(app, boards.exposed, boards.hidden);
+            self.boards = boards;
         }
         Ok(())
     }
@@ -233,15 +294,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_capture_covers_only_what_the_settings_ask() {
+    fn a_capture_hides_the_app_and_each_exception_keeps_its_own_part() {
+        let open = Reach { exposed: true, hidden: false };
+        let closed = Reach { exposed: true, hidden: true };
         let mut state = Presentation { hidden: true, ..Presentation::default() };
-        assert!(!state.covering());
-        state.want = Want { everything: false, meetings: true };
+        assert!(!state.covering(), "the setting is off");
+        assert_eq!(state.reach(false), Reach::default(), "an exception means nothing while nothing hides");
+
+        state.want = Want { hide: true, launcher: true, boards: false };
         assert!(state.covering());
-        state.want = Want { everything: true, meetings: false };
-        assert!(state.covering());
+        assert_eq!((state.reach(state.want.launcher), state.reach(state.want.boards)), (open, closed));
+
         state.hidden = false;
         assert!(!state.covering());
+        assert_eq!(state.reach(false), Reach::default(), "no capture runs");
+    }
+
+    #[test]
+    fn a_board_picture_during_a_capture_of_another_program_leaves_the_watch_alone() {
+        struct Told(Arc<Mutex<Vec<bool>>>);
+        impl platform::Watching for Told {
+            fn own_capture(&self, on: bool) {
+                self.0.lock().unwrap().push(on);
+            }
+        }
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let watch = Watch { _guard: Box::new(Told(told.clone())), session: Arc::new(()), own: false };
+        let mut state = Presentation { watch: Some(watch), hidden: true, ..Presentation::default() };
+        state.set_board_capture(true);
+        state.set_board_capture(false);
+        assert!(told.lock().unwrap().is_empty());
+        state.hidden = false;
+        state.set_board_capture(true);
+        state.set_board_capture(false);
+        assert_eq!(*told.lock().unwrap(), [true, false]);
     }
 
     #[test]

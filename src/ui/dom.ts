@@ -130,6 +130,14 @@ export function mountDisclosure(trigger: HTMLButtonElement, panel: HTMLElement, 
   return { trigger, root: panel, get open() { return trigger.getAttribute("aria-expanded") === "true"; }, set };
 }
 
+/** Opens every fold above a node through the trigger of each, from the outside in. */
+export function unfold(node: Element): void {
+  const outer = node.parentElement?.closest(".collapse:not([data-open])");
+  if (!outer) return;
+  unfold(outer);
+  document.querySelector<HTMLElement>(`[aria-controls="${outer.id}"][aria-expanded="false"]`)?.click();
+}
+
 /** The chevron of a disclosure trigger. */
 export function disclosureChevron(): HTMLElement {
   const node = icon("chevron-right");

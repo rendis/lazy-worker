@@ -300,7 +300,7 @@ async function run() {
       }
     }
     const shots = page.locator(".help-step .help-shot img");
-    assert(await shots.count() === 4, "Boards should illustrate all four steps");
+    assert(await shots.count() === 5, "Boards should illustrate all five steps");
     await shots.evaluateAll(images => Promise.all(images.map(image => image.decode())));
     await context.close();
 
@@ -407,6 +407,14 @@ async function run() {
       await waitForBoot(p);
       await p.locator('[data-view="settings"]').first().click();
       await p.locator("#launcher-shortcut-button").waitFor({ state: "visible", timeout: 5000 });
+      // The sections of General fold, one open at a time, and a closed one still says what it holds.
+      const section = id => p.locator(`[aria-controls="settings-${id}"]`);
+      const openSections = () => p.locator('.settings-section-trigger[aria-expanded="true"]').evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-controls")).join());
+      assert(await openSections() === "settings-interface", "Settings starts on Interface alone");
+      await section("startup").click();
+      assert(await openSections() === "settings-startup", "opening a section closes the other");
+      assert(await p.locator("#settings-interface").evaluate(node => node.inert) && await p.locator(".settings-section-head > p:visible").count() === 3, "a closed section takes no focus and keeps its summary");
+      await section("interface").click();
       const presets = await p.locator("#launcher-shortcut-setting .shortcut-preset").count();
       assert(presets === 4, `expected 4 shortcut presets in Settings, got ${presets}`);
       await p.locator("#launcher-shortcut-button").click();
@@ -1214,22 +1222,29 @@ async function run() {
         assert(Math.abs(pinch - 1.4) < 0.001, `board: a trackpad pinch should zoom once (${pinch})`);
       }
 
-      // Clear asks at its row, with the shared question: the menu waits, Escape keeps the marks, and one undo brings them back.
+      // On a board, Clear asks at its row, with the shared question: the menu waits and Escape keeps the marks. On Screen it
+      // acts at once, for a person who presents. One undo brings the marks back on both.
       const total = await marks.count();
       const question = editor.locator(".confirm-card");
+      const clearRow = editor.locator('#options [data-command="clear"]');
       const askClear = async () => {
-        await editor.locator('#options [data-command="clear"]').click();
+        await clearRow.click();
         await question.waitFor({ state: "visible" });
       };
       await editor.keyboard.press("?");
       await editor.getByRole("searchbox", { name: "Search action or shortcut" }).fill("clear");
-      await askClear();
-      assert(await question.locator("svg").count() === 3, `${surface}: the question should draw its icons`);
-      await editor.keyboard.press("Escape");
-      await question.waitFor({ state: "hidden" });
-      assert(await marks.count() === total, `${surface}: Escape should keep the marks`);
-      await askClear();
-      await question.getByRole("button", { name: "Clear", exact: true }).click();
+      if (surface === "board") {
+        await askClear();
+        assert(await question.locator("svg").count() === 3, "board: the question should draw its icons");
+        await editor.keyboard.press("Escape");
+        await question.waitFor({ state: "hidden" });
+        assert(await marks.count() === total, "board: Escape should keep the marks");
+        await askClear();
+        await question.getByRole("button", { name: "Clear", exact: true }).click();
+      } else {
+        await clearRow.click();
+        assert(await question.count() === 0, "screen: Clear should ask nothing");
+      }
       await editor.locator("#options").waitFor({ state: "hidden" });
       assert(await marks.count() === 0, `${surface}: Clear should take every mark away`);
       await editor.keyboard.press("Meta+z");

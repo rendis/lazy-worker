@@ -50,7 +50,7 @@ const actionWords: Record<PermissionAction, { glyph: string; words: Message }> =
  * its one action. Drawing a row never asks macOS anything: a prompt comes only from the button of a row, after its window.
  */
 export function mountPermissions(
-  host: PermissionsHost, column: HTMLElement, presentation?: HTMLElement,
+  host: PermissionsHost, column: HTMLElement,
   /** `only` lists just those permissions (the first run asks for the ones a person is likely to need now), and `headings: false` draws them as one list with no group titles. */
   options: { only?: readonly PermissionId[]; headings?: boolean } = {},
 ) {
@@ -93,8 +93,6 @@ export function mountPermissions(
       const row = build(id);
       rows.push(row);
       column.append(row.root);
-      // The switch that hides Lazy Worker while sharing belongs to Accessibility, so it follows that row.
-      if (id === "accessibility" && presentation) column.append(presentation);
     }
   }
 
@@ -116,7 +114,7 @@ export function mountPermissions(
         button.disabled = busy !== undefined || (row.id === "accessibility" && host.accessibilityOpening());
       }
     }
-    // The group of the switch stays while Accessibility is there, and a group with no row is not shown.
+    // A group with no row is not shown.
     for (const [group, heading] of headings) setHidden(heading, !visible.has(group));
   }
 

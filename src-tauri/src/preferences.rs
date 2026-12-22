@@ -293,7 +293,11 @@ pub struct Preferences {
     pub quick_start: QuickStart,
     pub start_tools_on_launch: bool,
     pub caffeinate: CaffeinateSettings,
+    /// Hide Lazy Worker (menu bar item, panel, meeting windows) while another app captures the screen.
     pub hide_while_sharing: bool,
+    /// The exceptions to `hide_while_sharing`: what still opens during a capture because the person asks for it.
+    pub launcher_while_sharing: bool,
+    pub boards_while_sharing: bool,
     /// Pause the side links of the system (AirDrop, Handoff) while an application is used from another device,
     /// so the picture stays smooth. Only the person at this device sets it.
     pub smooth_mirror: bool,
@@ -339,6 +343,8 @@ impl Default for Preferences {
             start_tools_on_launch: true,
             caffeinate: CaffeinateSettings::default(),
             hide_while_sharing: true,
+            launcher_while_sharing: true,
+            boards_while_sharing: true,
             smooth_mirror: false,
             mirror_auto_close: MirrorAutoClose::Never,
             proxy: ProxySettings::default(),
@@ -406,6 +412,16 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     let serde_json::Value::Object(mut saved) = serde_json::from_slice(data)? else {
         return Ok(Preferences::default());
     };
+    // Meetings had its own switch to hide its windows from a capture. `hide_while_sharing` covers them now, so who hid
+    // only the meetings keeps them hidden. This build never writes the old field: a later Off of the one switch stays.
+    let hid_meetings = saved
+        .get_mut("meetings")
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|meetings| meetings.remove("hideOnCapture"))
+        .is_some_and(|value| value == true);
+    if hid_meetings {
+        saved.insert("hideWhileSharing".into(), true.into());
+    }
     // Older builds reject extra fields inside Meetings. Keep the engine at the root on disk.
     // The preview already wrote it inside Meetings, which Settings still accepts directly.
     let engine = saved.remove("meetingTranscriptionEngine").and_then(|value| serde_json::from_value(value).ok());
@@ -640,6 +656,23 @@ mod tests {
         let explicit_language: Preferences = serde_json::from_str(r#"{"language":"es"}"#).unwrap();
         assert!(matches!(explicit_language.theme, Theme::System));
         assert!(matches!(explicit_language.language, Language::Es));
+    }
+
+    #[test]
+    fn the_old_switch_of_meetings_turns_the_one_switch_on_once() {
+        let old = read_tolerant(br#"{"hideWhileSharing":false,"meetings":{"hideOnCapture":true,"requireTouchId":false}}"#).unwrap();
+        assert!(old.hide_while_sharing);
+        assert!(!old.meetings.require_touch_id, "the other settings of Meetings stay");
+
+        let both_off = read_tolerant(br#"{"hideWhileSharing":false,"meetings":{"hideOnCapture":false}}"#).unwrap();
+        assert!(!both_off.hide_while_sharing);
+
+        // Turned off after the change: what this build saves is read back as it was.
+        let mut chosen = old;
+        chosen.hide_while_sharing = false;
+        chosen.launcher_while_sharing = false;
+        let again = read_tolerant(&serde_json::to_vec(&chosen).unwrap()).unwrap();
+        assert!(!again.hide_while_sharing && !again.launcher_while_sharing && again.boards_while_sharing);
     }
 
     #[test]

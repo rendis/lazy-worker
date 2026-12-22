@@ -625,27 +625,44 @@ body.wb-body {
   padding: 0;
 }
 
-.wb-control-chevron {
-  width: auto;
-  min-width: 44px;
-  padding: 0 7px 0 9px;
-  gap: 2px;
+.wb-control-label {
+  font-size: 13px;
 }
 
-.wb-chevron-svg {
-  width: 12px !important;
-  height: 12px !important;
-  opacity: 0.72;
-  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+.wb-control:has(> .wb-control-label) {
+  gap: 7px;
+  padding: 0 11px;
+}
+
+.wb-control:has(> .wb-kbd) {
+  gap: 7px;
+  padding: 0 8px;
+}
+
+/* The keys that work from any app stay in sight: the bar is where they are learned. */
+.wb-kbd {
+  flex: none;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.13);
+  color: rgba(244, 247, 248, 0.82);
+  font: 600 10.5px/18px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.wb-controls-strip > .wb-kbd {
+  margin: 0 4px;
+}
+
+.wb-control.active .wb-kbd {
+  background: rgba(13, 54, 48, 0.14);
+  color: #0d3630;
 }
 
 .wb-open-trigger {
   background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
-}
-
-.wb-open-trigger .wb-chevron-svg {
-  transform: rotate(180deg);
 }
 
 .wb-control.active,
@@ -728,7 +745,7 @@ body.wb-body {
   border-radius: 15px;
   min-width: 224px;
   flex: none;
-  max-height: 218px;
+  max-height: 330px;
   scrollbar-width: thin;
   scrollbar-color: #88949c88 transparent;
   overflow-y: auto;
@@ -794,34 +811,14 @@ body.wb-body {
   padding-right: 22px;
 }
 
-.wb-sub-selected {
-  background: rgba(158, 244, 227, 0.16);
-  color: #bdf7ea;
-}
-
-.wb-sub-selected:hover {
-  background: rgba(158, 244, 227, 0.24);
-}
-
-.wb-sub-check {
-  width: 14px !important;
-  height: 14px !important;
-  color: #9ef4e3;
-}
-
-body[data-ctrl-hints="true"] .wb-sub-check {
-  opacity: 0;
-}
-
-:root:not([data-theme="dark"]) .wb-controls-submenu:is([data-kind="scope"], [data-kind="capture"]) {
+:root:not([data-theme="dark"]) .wb-controls-submenu:is([data-kind="more"], [data-kind="capture"]) {
   background: linear-gradient(155deg, #fffffffa, #f7f9fbf5);
   color: #202a31;
   border-color: #14263320;
   box-shadow: 0 2px 4px #12263512, 0 8px 18px #1226351a;
 }
 
-:root:not([data-theme="dark"]) .wb-sub-item,
-:root:not([data-theme="dark"]) .wb-sub-check {
+:root:not([data-theme="dark"]) .wb-sub-item {
   color: #202a31;
   background: transparent;
 }
@@ -845,7 +842,7 @@ body[data-ctrl-hints="true"] .wb-sub-check {
     animation: none;
   }
 
-  .wb-controls-body :is(.wb-control, .wb-chevron-svg, .wb-sub-item) {
+  .wb-controls-body :is(.wb-control, .wb-sub-item) {
     transition: none;
   }
 }
@@ -857,12 +854,12 @@ body[data-ctrl-hints="true"] .wb-sub-check {
     backdrop-filter: none;
   }
 
-  :root:not([data-theme="dark"]) .wb-controls-submenu:is([data-kind="scope"], [data-kind="capture"]) {
+  :root:not([data-theme="dark"]) .wb-controls-submenu:is([data-kind="more"], [data-kind="capture"]) {
     background: #f9fbfd;
   }
 }
 
-.wb-controls-submenu[data-kind="confirmFinish"] {
+.wb-controls-submenu:is([data-kind="confirmFinish"], [data-kind="cleared"]) {
   width: max-content;
   min-width: 0;
   flex-direction: row;
@@ -876,6 +873,17 @@ body[data-ctrl-hints="true"] .wb-sub-check {
   font: 500 12.5px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   color: rgba(244, 247, 248, 0.92);
   white-space: nowrap;
+}
+
+.wb-sub-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.wb-sub-done svg {
+  width: 16px;
+  height: 16px;
 }
 
 .wb-sub-actions {
@@ -900,7 +908,7 @@ body[data-ctrl-hints="true"] .wb-sub-check {
   cursor: pointer;
 }
 
-.wb-sub-pill:last-child {
+.wb-sub-actions > .wb-sub-pill:last-child {
   width: 32px;
   padding: 0;
   background: transparent;

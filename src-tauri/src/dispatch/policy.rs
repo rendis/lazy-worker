@@ -24,6 +24,7 @@ impl Request {
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetHideWhileSharing { .. }
+            | Self::SetSharingException { .. }
             | Self::SetSeenVersion { .. }
             | Self::SetPinnedTools { .. }
             | Self::SetLoginLaunch { enabled: false } => Access::Capability(Capability::Tools),
@@ -479,6 +480,7 @@ impl Request {
             | Self::SetQuickStart { .. }
             | Self::SetStartToolsOnLaunch { .. }
             | Self::SetHideWhileSharing { .. }
+            | Self::SetSharingException { .. }
             | Self::SetSeenVersion { .. }
             | Self::SetPinnedTools { .. }
             | Self::SaveCaffeinateSettings { .. }
@@ -801,6 +803,7 @@ impl Request {
             | Self::SetQuickStart { .. }
             | Self::SetStartToolsOnLaunch { .. }
             | Self::SetHideWhileSharing { .. }
+            | Self::SetSharingException { .. }
             | Self::SetSeenVersion { .. }
             | Self::SetPinnedTools { .. }
             | Self::SaveCaffeinateSettings { .. }

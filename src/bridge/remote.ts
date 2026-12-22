@@ -63,7 +63,7 @@ const localOnly = new Set([
  * `Access::Capability` in `dispatch.rs`. `setToolActive` depends on its tool, in `needed`.
  */
 const needs: Record<string, CapabilityId> = {
-  setQuickStart: "tools", setStartToolsOnLaunch: "tools", setHideWhileSharing: "tools", setLoginLaunch: "tools", setPinnedTools: "tools",
+  setQuickStart: "tools", setStartToolsOnLaunch: "tools", setHideWhileSharing: "tools", setSharingException: "tools", setLoginLaunch: "tools", setPinnedTools: "tools",
   setActivityRun: "awake", setActivityAwake: "awake", setSchedule: "awake", saveCaffeinateSettings: "awake", startCaffeinateFor: "awake", setLidMode: "awake",
   setProviderActive: "providers",
   listApplications: "applications", getAppIcon: "applications", openApplication: "applications",

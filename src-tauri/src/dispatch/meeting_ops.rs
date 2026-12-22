@@ -29,6 +29,7 @@ pub(super) async fn run(
             result
         }
         Request::ShowMeetingWindow => {
+            crate::presentation::require_visible(app)?;
             meetings::floating::show(app);
             Ok(Value::Null)
         }

@@ -2,8 +2,8 @@
 // host says (a deleted board, a new title, a state) reaches the page in the order the test chooses.
 
 const WORDS = {
-  en: { newBoard: "New board", rename: "Rename", moveTo: "Move to…", remove: "Delete", favorites: "Favorites", star: "Add to favorites", noFavorites: "No favorite boards yet", discard: "Discard", controls: "Screen annotation controls" },
-  es: { newBoard: "Nueva pizarra", rename: "Cambiar nombre", moveTo: "Mover a…", remove: "Eliminar", favorites: "Favoritas", star: "Añadir a favoritas", noFavorites: "Aún no hay pizarras favoritas", discard: "Descartar", controls: "Controles de anotación en pantalla" },
+  en: { newBoard: "New board", rename: "Rename", moveTo: "Move to…", remove: "Delete", favorites: "Favorites", star: "Add to favorites", noFavorites: "No favorite boards yet", discard: "Discard", controls: "Screen annotation controls", cleared: "Annotations cleared", undo: "Undo", more: ["Open board", "Draw only in an area", "Capture", "Narration", "More tools", "Actions & shortcuts"], hidden: "turn off “Hide Lazy Worker”", turnOff: "Turn off and open" },
+  es: { newBoard: "Nueva pizarra", rename: "Cambiar nombre", moveTo: "Mover a…", remove: "Eliminar", favorites: "Favoritas", star: "Añadir a favoritas", noFavorites: "Aún no hay pizarras favoritas", discard: "Descartar", controls: "Controles de anotación en pantalla", cleared: "Anotaciones vaciadas", undo: "Deshacer", more: ["Abrir pizarra", "Dibujar solo en un área", "Capturar", "Narración", "Más herramientas", "Acciones y atajos"], hidden: "apaga «Ocultar Lazy Worker»", turnOff: "Apagar y abrir" },
 };
 
 async function checkLibrary({ context, base, assert, waitForBoot, attachErrorGuards, words }) {
@@ -276,14 +276,151 @@ async function checkBoardWindow({ context, base, assert, attachErrorGuards, word
   await page.close();
 }
 
+/** The host of the annotation bar and of the launcher: it answers what the page asks and changes its state as the app does. */
+export function fakeScreenHost(language) {
+  const callbacks = new Map();
+  const listeners = new Map();
+  const display = { id: "one", name: "One", primary: true, scaleFactor: 2, frame: { x: 0, y: 0, width: 1512, height: 982 }, visibleFrame: { x: 0, y: 37, width: 1512, height: 945 } };
+  const keys = key => ({ enabled: true, alt: true, shift: true, cmd: false, ctrl: false, key });
+  const host = window.host = {
+    calls: [], mode: "draw", marks: true, eye: false, region: null, tool: "pen", sharing: true, disconnected: [],
+    names: () => host.calls.map(call => call.command === "requestWhiteboardScreenAction" ? call.args.action : call.command),
+    state: () => ({
+      plan: {
+        workspaceState: "active", activeSurface: "screen", activeDisplay: "one", activeRegion: host.region, capturing: false,
+        overlays: { one: host.eye ? { mode: "hidden" } : host.mode === "draw" ? { mode: "interactive", frame: display.frame, localOffset: { x: 0, y: 0 }, isRegion: !!host.region, showBorder: true, selectingRegion: false } : { mode: "passThrough", frame: display.frame } },
+        board: { kind: "hidden" }, controls: { visible: true, displayId: "one", surface: "screen", screenMode: host.mode, toolbarHidden: false }, restorePreviousApp: false, focusTransferredTo: null,
+      },
+      displays: [display], disconnectedDisplays: host.disconnected, hasScreenMarks: host.marks, hasActiveMarks: host.marks, shortcutRegistered: true, shortcut: keys("d"), hideShortcut: keys("h"), clearShortcut: keys("x"),
+      look: "plain", activeBoardId: null, overlayUi: { canUndo: true, canRedo: false, narrationActive: false, activeTool: host.tool, lastInk: "pen" }, controlsFrame: { x: 300, y: 51, width: 900, height: 46 }, controlsAbove: false, controlsAnchors: {},
+    }),
+    emit(event, payload) { for (const id of listeners.get(event) ?? []) callbacks.get(id)({ event, id, payload }); },
+    change(next) { Object.assign(host, next); host.emit("whiteboard-state", host.state()); return host.state(); },
+  };
+  const answers = {
+    getPreferences: () => ({ language, theme: "dark" }),
+    getViewer: () => ({ language, theme: "dark" }),
+    getWhiteboardState: () => host.state(),
+    getLauncherSnapshot: () => host.launcher,
+    setWhiteboardScreenMode: ({ mode }) => host.change(mode === "draw" ? { mode, eye: false } : { mode }),
+    toggleWhiteboardContentHidden: () => host.change(host.eye ? { eye: false } : { eye: true, mode: "interact" }),
+    requestWhiteboardScreenAction: ({ action }) => {
+      if (action === "clear") {
+        host.emit("whiteboard-screen-action", { action });
+        host.change({ marks: false });
+      } else if (action === "undo") host.change({ marks: true });
+    },
+    openInApp: () => { if (host.sharing) throw "panelHiddenWhileSharing"; },
+    setHideWhileSharing: ({ enabled }) => { host.sharing = enabled; },
+  };
+  window.isTauri = true;
+  let serial = 0;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "whiteboard-controls" }, currentWebview: { windowLabel: "whiteboard-controls", label: "whiteboard-controls" } },
+    transformCallback(callback) { callbacks.set(++serial, callback); return serial; },
+    async invoke(command, args) {
+      if (command === "plugin:event|listen") listeners.set(args.event, [...(listeners.get(args.event) ?? []), args.handler]);
+      if (command !== "dispatch") return null;
+      const { request } = args;
+      host.calls.push(request);
+      return answers[request.command]?.(request.args ?? {}) ?? null;
+    },
+  };
+}
+
+/** The annotation bar: the same bar in both modes, and what is used while presenting is one press away. */
+async function checkScreenBar({ context, base, assert, attachErrorGuards, words, language }) {
+  const page = await context.newPage();
+  attachErrorGuards(page);
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(fakeScreenHost, language);
+  await page.goto(`${base}/whiteboard-controls.html`);
+  const bar = page.getByRole("toolbar", { name: words.controls });
+  await bar.locator('[data-action="draw"][aria-pressed="true"]').waitFor();
+  const button = id => bar.locator(`[data-action="${id}"]`);
+  const actions = () => bar.locator("[data-action]").evaluateAll(nodes => nodes.map(node => node.dataset.action).join(" "));
+  const both = "draw interact";
+  assert(await actions() === `${both} tool:select tool:pen tool:eraser tool:shape tool:arrow tool:text tool:note tool:laser undo redo hide clear more finish`, `Draw has the tools between the modes and the rest: ${await actions()}`);
+  assert((await bar.locator(".wb-kbd").allInnerTexts()).join(" ") === "⌥⇧D ⌥⇧H ⌥⇧X", "the keys that work from any app stay in sight");
+  const { width } = await bar.boundingBox();
+  assert(width <= 1008, `the bar fits a small display: ${width}`);
+  const sent = await page.waitForFunction(() => window.host.calls.findLast(call => call.command === "resizeWhiteboardControls")?.args);
+  const { anchors } = await sent.jsonValue();
+  const eraser = await button("tool:eraser").boundingBox();
+  assert(Math.abs(anchors["tool:eraser"] - (eraser.x + eraser.width / 2)) <= 1 && anchors["tool:active"] === anchors["tool:pen"], "the bar tells where its tools are");
+
+  // Escape goes back to the apps, with the same bar and no tools on it.
+  await page.keyboard.press("Escape");
+  await button("interact").and(page.locator('[aria-pressed="true"]')).waitFor();
+  assert(await actions() === `${both} hide clear more finish`, `Interact keeps what a presenter needs: ${await actions()}`);
+
+  // Hide keeps the marks and stays lit. Draw shows them again.
+  await button("hide").click();
+  await button("hide").and(page.locator('[aria-pressed="true"]')).waitFor();
+  await button("draw").click();
+  await button("hide").and(page.locator('[aria-pressed="false"]')).waitFor();
+
+  // Clear asks nothing and offers to undo it.
+  await button("clear").click();
+  const offer = page.getByRole("status");
+  await offer.waitFor();
+  assert((await offer.innerText()).includes(words.cleared) && await button("clear").isDisabled(), "Clear says what it did, and has nothing left to clear");
+  await offer.getByRole("button", { name: words.undo }).click();
+  await offer.waitFor({ state: "detached" });
+  assert(await button("clear").isEnabled(), "Undo brings the marks back");
+
+  // More holds the rest, and what needs the drawing page draws first.
+  await button("interact").click();
+  await button("more").click();
+  const menu = page.getByRole("menu");
+  assert((await menu.locator(".wb-sub-label").allInnerTexts()).join() === words.more.join(), `More: ${await menu.locator(".wb-sub-label").allInnerTexts()}`);
+  await page.evaluate(() => { window.host.calls.length = 0; });
+  await menu.getByRole("menuitem", { name: words.more[3] }).click();
+  await page.waitForFunction(() => window.host.names().includes("narrate"));
+  assert((await page.evaluate(() => window.host.names())).filter(name => name !== "resizeWhiteboardControls").join() === "setWhiteboardScreenMode,narrate", "Narration draws first");
+  await button("more").click();
+  await menu.getByRole("menuitem", { name: words.more[2] }).click();
+  assert(await menu.getByRole("menuitem").count() === 2, "Capture opens its own choices in the same place");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await page.close();
+}
+
+/** The launcher while the panel hides from a shared screen: it says why nothing opened, where that changes, and does it. */
+async function checkHiddenPanel({ context, base, assert, attachErrorGuards, words, language }) {
+  const page = await context.newPage();
+  attachErrorGuards(page);
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(fakeScreenHost, language);
+  await page.addInitScript(() => {
+    window.host.launcher = {
+      look: "plain", refreshing: false, statuses: Object.fromEntries(["caffeinate", "activity", "proxy", "meetings"].map(id => [id, { mode: "off", supported: true, secondsLeft: null, elapsedSeconds: null, error: null }])),
+      quickStart: { activity: false, caffeinate: false, proxy: false, canStartSelected: false, canStopSelected: false }, meetings: { supported: true, floatingHidden: false, vaultUnlocked: false },
+      proxyApps: [], proxyInstalls: {}, providers: [], localActions: [], devices: [], mirrors: [],
+    };
+  });
+  await page.goto(`${base}/launcher.html`);
+  await page.locator(".ln-input").fill(language === "es" ? "ajustes" : "settings");
+  await page.locator(".ln-row").first().waitFor();
+  await page.keyboard.press("Enter");
+  const message = page.locator(".ln-feedback");
+  await message.getByText(words.hidden).waitFor();
+  await message.getByRole("button", { name: words.turnOff }).click();
+  await page.waitForFunction(() => window.host.names().filter(name => name === "openInApp").length === 2);
+  const order = await page.evaluate(() => window.host.names().filter(name => /openInApp|setHideWhileSharing/.test(name)).join());
+  assert(order === "openInApp,setHideWhileSharing,openInApp", `the button turns the hiding off and opens what was asked: ${order}`);
+  assert(!await message.getByText(words.hidden).isVisible() && !await page.locator(".ln-feedback-action").isVisible(), "the message leaves once it opened");
+  await page.close();
+}
+
 export async function checkBoards({ browser, ...tools }) {
   for (const [language, words] of Object.entries(WORDS)) {
     const context = await browser.newContext({ viewport: { width: 1040, height: 640 }, locale: language === "es" ? "es-ES" : "en-US" });
     await checkLibrary({ ...tools, context, words });
     await checkBoardWindow({ ...tools, context, words, language });
-    const controls = await context.newPage();
-    await controls.goto(`${tools.base}/whiteboard-controls.html`);
-    await controls.getByRole("toolbar", { name: words.controls }).waitFor({ timeout: 5000 });
+    await checkScreenBar({ ...tools, context, words, language });
+    await checkHiddenPanel({ ...tools, context, words, language });
     await context.close();
   }
 }

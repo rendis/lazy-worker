@@ -262,6 +262,8 @@ pub(super) fn launcher_may(request: &Request) -> bool {
             | Request::HideLauncher { .. }
             | Request::ResizeLauncher { .. }
             | Request::OpenInApp { .. }
+            // Off only: the way to the panel while it hides from a capture. The launcher never turns it on.
+            | Request::SetHideWhileSharing { enabled: false }
             | Request::SetToolActive { .. }
             | Request::StartCaffeinateFor { .. }
             | Request::StartSelectedTools

@@ -330,8 +330,6 @@ pub struct Settings {
     // Conexión
     pub output: Output,
     // Privacidad
-    /// Cover the meetings while another app captures the screen.
-    pub hide_on_capture: bool,
     pub require_touch_id: bool,
     pub relock: Relock,
     pub keep_transcripts: Retention,
@@ -367,7 +365,6 @@ impl Default for Settings {
             openrouter_zdr: false,
             organize_criteria: None,
             output: Output::default(),
-            hide_on_capture: true,
             require_touch_id: true,
             relock: Relock::default(),
             keep_transcripts: Retention::default(),
@@ -555,7 +552,7 @@ mod tests {
         assert!(settings.format_enabled && settings.summaries_enabled);
         assert_eq!(settings.summary.engine, Engine::Unset, "nothing leaves the device until the person chooses");
         assert_eq!(settings.output, Output::Direct);
-        assert!(settings.hide_on_capture && settings.require_touch_id);
+        assert!(settings.require_touch_id);
         assert_eq!(settings.relock, Relock::Idle10);
         assert_eq!(settings.keep_transcripts, Retention::Always);
         assert_eq!(settings.validate(), Ok(()));

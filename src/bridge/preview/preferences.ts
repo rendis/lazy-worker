@@ -113,6 +113,10 @@ export async function saveHideWhileSharing(enabled: boolean): Promise<void> {
   savePreview(current => ({ ...current, hideWhileSharing: enabled }));
 }
 
+export async function saveSharingException(what: "launcher" | "boards", enabled: boolean): Promise<void> {
+  savePreview(current => ({ ...current, [`${what}WhileSharing`]: enabled }));
+}
+
 export async function saveNotifications(settings: NotificationSettings): Promise<void> {
   savePreview(current => ({ ...current, notifications: { ...settings } }));
 }

@@ -66,9 +66,10 @@ export type WhiteboardScreenAction =
   | "narrate"
   | "keys"
   | "more"
+  | "clear"
   | "confirmFinish"
   | "revealActiveTool"
-  | "toggleScopeMenu"
+  | "toggleMoreMenu"
   | "toggleCaptureMenu"
   | "tool:select"
   | "tool:pen"
@@ -100,13 +101,20 @@ export type WhiteboardSnapshot = {
   displays: WhiteboardDisplayInfo[];
   disconnectedDisplays: [id: string, name: string][];
   hasScreenMarks: boolean;
+  /** Marks on the active display, the ones that Clear removes. */
+  hasActiveMarks: boolean;
   shortcutRegistered: boolean;
   shortcut: LauncherShortcut;
+  /** The keys of Hide and Clear from any app, when macOS gave them to Lazy Worker. */
+  hideShortcut: LauncherShortcut | null;
+  clearShortcut: LauncherShortcut | null;
   look: "glass" | "blur" | "plain" | null;
   activeBoardId: string | null;
   overlayUi: WhiteboardOverlayUiState;
   controlsFrame: WhiteboardRect | null;
   controlsAbove: boolean;
+  /** The center of each button of the bar, from its left edge. */
+  controlsAnchors: Record<string, number>;
 };
 
 export type WhiteboardStrokeOwner =
@@ -203,7 +211,7 @@ function previewSnapshot(): WhiteboardSnapshot {
         visible: true,
         displayId: previewDisplay.id,
         surface: "screen",
-        screenMode: "draw",
+        screenMode: new URLSearchParams(location.search).has("interact") ? "interact" : "draw",
         toolbarHidden: false,
       },
       restorePreviousApp: false,
@@ -212,12 +220,16 @@ function previewSnapshot(): WhiteboardSnapshot {
     displays: [previewDisplay],
     disconnectedDisplays: [],
     hasScreenMarks: false,
-    shortcutRegistered: false,
+    hasActiveMarks: true,
+    shortcutRegistered: true,
     shortcut: defaultWhiteboardShortcut,
+    hideShortcut: { ...defaultWhiteboardShortcut, key: "h" },
+    clearShortcut: { ...defaultWhiteboardShortcut, key: "x" },
     look: "plain",
     activeBoardId: null,
     overlayUi: { canUndo: false, canRedo: false, narrationActive: false, activeTool: "pen", lastInk: "pen" },
     controlsAbove: false,
+    controlsAnchors: {},
     controlsFrame: { x: 224, y: 51, width: 832, height: 46 },
   };
 }
@@ -539,8 +551,9 @@ export const whiteboardBridge = {
     width: number,
     height: number,
     direction?: "left" | "right" | "up" | "down",
+    anchors?: Record<string, number>,
   ): Promise<void> {
-    if (native) await call("resizeWhiteboardControls", { width, height, direction });
+    if (native) await call("resizeWhiteboardControls", { width, height, direction, anchors });
   },
   async setWhiteboardCtrlHints(active: boolean): Promise<void> {
     if (native) await call("setWhiteboardCtrlHints", { active });

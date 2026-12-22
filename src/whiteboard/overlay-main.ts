@@ -315,6 +315,14 @@ const workspace = mountWhiteboardWorkspace(root, {
     void desktop.toggleWhiteboardToolbarHidden();
   },
   onFinish: finishScreen,
+  onEscape() {
+    void desktop.setWhiteboardScreenMode("interact");
+  },
+  onClear() {
+    // Through the host, which tells the bar to offer the undo. The browser preview has no host.
+    if (desktop.currentWindowLabel() === "preview") workspace.clear();
+    else void desktop.requestWhiteboardScreenAction("clear");
+  },
   onScreenCapture() {
     void desktop.requestWhiteboardScreenAction("toggleCaptureMenu");
   },
@@ -340,31 +348,13 @@ const workspace = mountWhiteboardWorkspace(root, {
     const ox = overlay?.mode === "interactive" ? overlay.frame.x : (display?.frame.x ?? 0);
     const oy = overlay?.mode === "interactive" ? overlay.frame.y : (display?.frame.y ?? 0);
     const cf = currentSnapshot?.controlsFrame;
-    // Centers measured in WebKit on the 897-point unified Draw bar.
-    const ratioByTarget: Record<string, number> = {
-      "tool:select": 0.19,
-      "tool:pen": 0.23,
-      "tool:pencil": 0.23,
-      "tool:highlight": 0.23,
-      "tool:tape": 0.23,
-      "tool:eraser": 0.27,
-      "tool:shape": 0.32,
-      "tool:arrow": 0.36,
-      "tool:text": 0.41,
-      "tool:note": 0.45,
-      "tool:elements": 0.49,
-      "tool:image": 0.53,
-      "tool:laser": 0.58,
-      "tool:focus": 0.58,
-      more: 0.62,
-      keys: 0.79,
-    };
-    const ratio: number = target && target in ratioByTarget ? ratioByTarget[target] : 0.4;
     if (cf) {
-      const localX = Math.round(cf.x - ox + cf.width * ratio - 17);
       const localY = Math.round(cf.y - oy);
       if (!target) return new DOMRect(cf.x - ox, localY, cf.width, cf.height);
-      return new DOMRect(localX, localY, 34, 46);
+      const anchors = currentSnapshot?.controlsAnchors ?? {};
+      // What the bar has no button for opens at More, where it is chosen.
+      const center = anchors[target] ?? (target === `tool:${currentSnapshot?.overlayUi.activeTool}` ? anchors["tool:active"] : undefined) ?? anchors.more ?? cf.width / 2;
+      return new DOMRect(Math.round(cf.x - ox + center - 17), localY, 34, 46);
     }
     const topInset = display ? Math.max(0, display.visibleFrame.y - display.frame.y) : 37;
     return new DOMRect(Math.round(window.innerWidth / 2) - 17, topInset + 14, 34, 46);
@@ -588,11 +578,11 @@ document.addEventListener("keydown", event => {
       "5": () => workspace.runCommand("arrow"),
       "6": () => workspace.runCommand("text"),
       "7": () => workspace.runCommand("note"),
-      "8": () => workspace.runCommand("elements"),
-      "9": () => workspace.runCommand("image"),
-      "0": () => workspace.runCommand(workspace.editor.tool === "focus" ? "focus" : "laser"),
-      m: () => workspace.runCommand("more"),
-      s: () => void desktop.requestWhiteboardScreenAction("toggleScopeMenu"),
+      "8": () => workspace.runCommand(workspace.editor.tool === "focus" ? "focus" : "laser"),
+      m: () => void desktop.requestWhiteboardScreenAction("toggleMoreMenu"),
+      t: () => workspace.runCommand("more"),
+      s: () => void desktop.beginWhiteboardRegion(),
+      l: () => void desktop.requestWhiteboardScreenAction("clear"),
       z: () => workspace.runCommand("undo"),
       y: () => workspace.runCommand("redo"),
       n: () => workspace.runCommand("narrate"),
@@ -651,6 +641,8 @@ void desktop.onWhiteboardScreenAction(({ action }) => {
     workspace.runCommand(action.slice(5));
   } else if (action === "undo" || action === "redo" || action === "narrate" || action === "keys" || action === "more") {
     workspace.runCommand(action);
+  } else if (action === "clear") {
+    workspace.clear();
   } else if (action === "confirmFinish") {
     askDiscard();
   }

@@ -8,13 +8,22 @@
 }
 .settings-panel > * { min-width: 0; }
 .settings-column { container: settings-column / inline-size; }
-.settings-column > h2 {
+.settings-column > h2, .settings-section h2 {
   margin: 0 0 8px;
   font-size: 19px;
   font-weight: 620;
   letter-spacing: -.025em;
 }
-.settings-column > .settings-row:not([hidden]) + h2 { margin-top: var(--workspace-section-gap); }
+/* A section that folds: its title, what it holds while closed, and its chevron on one line, which opens it from anywhere. */
+.settings-section-head { position: relative; display: flex; align-items: center; gap: 14px; min-height: 54px; border-bottom: 1px solid var(--hairline); }
+.settings-section h2 { flex: none; margin: 0; }
+.settings-section-head > p { flex: 1; min-width: 0; margin: 0 26px 0 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+.settings-section-trigger { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.settings-section-trigger::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.settings-section-trigger:focus-visible { outline: none; }
+.settings-section-trigger:focus-visible::after { outline: var(--focus-ring); outline-offset: 2px; }
+.settings-section-trigger > .disclosure-chevron { position: absolute; inset-inline-end: 4px; top: calc(50% - 7px); color: var(--secondary); }
+.settings-section-head:hover .disclosure-chevron { color: var(--text); }
 .settings-row, .settings-about-app {
   min-height: 54px;
   padding-block: 12px;
@@ -72,11 +81,25 @@ label.settings-title { cursor: pointer; }
 .settings-title.permission-heading-title { flex-wrap: wrap; row-gap: 4px; }
 .permission-row-end { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .permission-row-action { white-space: nowrap; }
-.settings-preferences[data-permission-pending] .settings-presentation .switch { opacity: .76; }
+.settings-preferences[data-permission-pending] .settings-sharing .switch { opacity: .76; }
+/* While sharing the screen: what hides, as a list of names under the switch, and the exceptions a step in from it. */
+.settings-sharing > h2 { margin: 0 0 8px; font-size: 19px; font-weight: 620; letter-spacing: -.025em; }
+.settings-sharing:not([hidden]) + h2[data-permission-group] { margin-top: var(--workspace-section-gap); }
+.settings-sharing .settings-switch-description { white-space: pre-line; }
+.sharing-hidden { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.collapse[data-open] > .sharing-hidden { padding-top: 10px; }
+.sharing-hidden li {
+  display: inline-flex; align-items: center; gap: 6px; height: 25px; padding-inline: 10px;
+  border: 1px solid var(--hairline); border-radius: 8px; background: var(--glass-strong); font-size: 12px;
+}
+.sharing-hidden li[hidden] { display: none; }
+.sharing-hidden .lucide { width: 13px; height: 13px; color: var(--secondary); }
+.sharing-exceptions { margin-inline-start: 28px; }
+.sharing-exceptions > h3 { margin: 0; padding-top: 20px; font-size: 14px; font-weight: 600; }
+.sharing-exceptions > .settings-row:last-child { border-bottom: 0; }
 .settings-column > h2[data-permission-group]:not(:first-child) { margin-top: var(--workspace-section-gap); }
 
 /* Independent groups return to reading order on narrow pages. A closed fold takes no space. */
-#settings-panel-general { row-gap: var(--workspace-section-gap); }
 .settings-column > #notification-permission .notification-permission { margin: 12px 0; }
 .settings-shortcut-controls {
   display: inline-flex;

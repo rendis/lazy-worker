@@ -1,9 +1,8 @@
 import "./host.css";
 import {
   ArrowUpRight,
+  BrushCleaning,
   Camera,
-  Check,
-  ChevronDown,
   Clapperboard,
   Crop,
   Ellipsis,
@@ -12,7 +11,6 @@ import {
   EyeOff,
   GripVertical,
   Highlighter,
-  Image,
   Keyboard,
   Lasso,
   Monitor,
@@ -24,8 +22,8 @@ import {
   Redo2,
   Scan,
   Shapes,
-  Sticker,
   StickyNote,
+  SwatchBook,
   Sun,
   Type,
   Undo2,
@@ -62,14 +60,19 @@ const strip = document.getElementById("wb-controls-strip")!;
 const submenu = document.getElementById("wb-controls-submenu")!;
 hideNow(submenu, true);
 
-type SubmenuKind = "none" | "scope" | "capture" | "confirmFinish";
+type SubmenuKind = "none" | "more" | "capture" | "cleared" | "confirmFinish";
+
+/** How long the bar offers to undo a Clear. */
+const CLEARED_MS = 6000;
 
 let current: WhiteboardSnapshot | null = null;
 let openSubmenu: SubmenuKind = "none";
 let movingDisplay: string | null = null;
 let failedDisplay: string | null = null;
 let lastWindowSize: [number, number] = [0, 0];
+let lastAnchors = "";
 let ctrlHintsActive = false;
+let clearedTimer: number | undefined;
 
 const INK_ICONS: Record<string, { icon: LucideNode; name: Message }> = {
   pen: { icon: PenTool, name: "wbToolPen" },
@@ -86,8 +89,6 @@ const TOOL_SPECS: Record<string, { icon: LucideNode; name: Message }> = {
   arrow: { icon: ArrowUpRight, name: "wbToolArrow" },
   text: { icon: Type, name: "wbToolText" },
   note: { icon: StickyNote, name: "wbToolNote" },
-  image: { icon: Image, name: "wbToolImage" },
-  elements: { icon: Sticker, name: "wbToolElements" },
   laser: { icon: LASER_POINTER_ICON, name: "wbToolLaser" },
   focus: { icon: Sun, name: "wbToolFocus" },
 };
@@ -96,12 +97,33 @@ function isActiveRegion(snapshot: WhiteboardSnapshot | null): boolean {
   return !!snapshot?.plan.activeRegion;
 }
 
+function textSpan(className: string, text: string): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = className;
+  span.textContent = text;
+  return span;
+}
+
+function keycap(keys: string): HTMLSpanElement {
+  const cap = textSpan("wb-kbd", keys);
+  cap.setAttribute("aria-hidden", "true");
+  return cap;
+}
+
+/** The keys that go from drawing to the apps and back, when macOS gave them to Lazy Worker. */
+function modeKeys(): string | undefined {
+  return current?.shortcutRegistered ? formatShortcut(current.shortcut, tr("launcherSpaceKey")) : undefined;
+}
+
 function makeControl(opts: {
   id: string;
   icon: LucideNode;
-  trailIcon?: LucideNode;
   title: string;
   ctrlKey: string;
+  /** Words beside the icon, for the two modes. */
+  label?: string;
+  /** The keys that do it from any app, shown on the button. */
+  keys?: string;
   active?: boolean;
   pressed?: boolean;
   disabled?: boolean;
@@ -112,27 +134,21 @@ function makeControl(opts: {
   btn.type = "button";
   btn.dataset.action = opts.id;
   btn.dataset.ctrlKey = opts.ctrlKey;
-  const classes = ["wb-control", "wb-control-icon"];
-  if (opts.trailIcon) classes.push("wb-control-chevron");
+  const classes = ["wb-control"];
+  if (!opts.label && !opts.keys) classes.push("wb-control-icon");
   if (opts.active) classes.push("active");
   if (opts.extraClass) classes.push(opts.extraClass);
   btn.className = classes.join(" ");
   btn.append(svgIcon(opts.icon));
-  if (opts.trailIcon) {
-    const chevron = svgIcon(opts.trailIcon);
-    chevron.classList.add("wb-chevron-svg");
-    btn.append(chevron);
-  }
+  if (opts.label) btn.append(textSpan("wb-control-label", opts.label));
+  if (opts.keys) btn.append(keycap(opts.keys));
   btn.setAttribute("aria-label", opts.title);
   // Suppress tooltip on currently selected mode or tool.
   if (!opts.active) {
-    const toggle = current?.shortcutRegistered && (opts.id === "draw" || opts.id === "interact");
-    const keys = toggle && current
-      ? formatShortcut(current.shortcut, tr("launcherSpaceKey"))
-      : "⌃" + opts.ctrlKey;
-    btn.title = `${opts.title} · ${keys}`;
+    const mode = opts.id === "draw" || opts.id === "interact" ? modeKeys() : undefined;
+    btn.title = `${opts.title} · ${opts.keys ?? mode ?? "⌃" + opts.ctrlKey}`;
   }
-  if (opts.id === "scope" || opts.id === "capture" || (opts.id === "finish" && current?.hasScreenMarks)) {
+  if (opts.id === "more" || (opts.id === "finish" && current?.hasScreenMarks)) {
     btn.setAttribute("aria-haspopup", opts.id === "finish" ? "dialog" : "menu");
     btn.setAttribute("aria-expanded", String(!!opts.pressed));
     btn.setAttribute("aria-controls", submenu.id);
@@ -179,30 +195,15 @@ function makeSubmenuRow(opts: {
   icon: LucideNode;
   label: string;
   ctrlKey: string;
-  selected?: boolean;
-  danger?: boolean;
   onClick: () => void;
 }): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.setAttribute("role", opts.selected === undefined ? "menuitem" : "menuitemradio");
-  if (opts.selected !== undefined) btn.setAttribute("aria-checked", String(opts.selected));
+  btn.setAttribute("role", "menuitem");
   btn.dataset.ctrlKey = opts.ctrlKey;
-  btn.className = opts.danger
-    ? "wb-sub-item wb-sub-danger"
-    : opts.selected
-      ? "wb-sub-item wb-sub-selected"
-      : "wb-sub-item";
+  btn.className = "wb-sub-item";
   btn.append(svgIcon(opts.icon));
-  const text = document.createElement("span");
-  text.className = "wb-sub-label";
-  text.textContent = opts.label;
-  btn.append(text);
-  if (opts.selected) {
-    const check = svgIcon(Check);
-    check.classList.add("wb-sub-check");
-    btn.append(check);
-  }
+  btn.append(textSpan("wb-sub-label", opts.label));
   btn.addEventListener("click", ev => {
     ev.stopPropagation();
     opts.onClick();
@@ -212,6 +213,7 @@ function makeSubmenuRow(opts: {
 
 function closeSubmenu(): void {
   if (openSubmenu === "none") return;
+  window.clearTimeout(clearedTimer);
   openSubmenu = "none";
   render();
 }
@@ -221,21 +223,97 @@ function toggleSubmenu(kind: SubmenuKind): void {
   render();
 }
 
+/** Marks went away without a question, so the bar offers to bring them back for a moment. */
+function offerUndo(): void {
+  window.clearTimeout(clearedTimer);
+  openSubmenu = "cleared";
+  clearedTimer = window.setTimeout(() => {
+    if (openSubmenu === "cleared") closeSubmenu();
+  }, CLEARED_MS);
+  render();
+}
+
+/** What acts on the drawing page needs it to take the pointer, so it draws first. */
+function inDraw(action: "more" | "narrate" | "keys"): void {
+  closeSubmenu();
+  void (async () => {
+    if (current?.plan.controls.screenMode !== "draw") await desktop.setWhiteboardScreenMode("draw");
+    await desktop.requestWhiteboardScreenAction(action);
+  })();
+}
+
+/** The rows of More, which are also the ⌃ keys of the bar. */
+function moreRows(): { icon: LucideNode; label: string; ctrlKey: string; onClick: () => void }[] {
+  const region = isActiveRegion(current);
+  const rows = [
+    {
+      icon: Presentation, label: tr("wbOpenBoard"), ctrlKey: "B",
+      onClick() {
+        closeSubmenu();
+        void desktop.switchWhiteboardSurface("board");
+      },
+    },
+    {
+      icon: Crop, label: tr(region ? "wbSelectOtherArea" : "wbDrawInArea"), ctrlKey: "S",
+      onClick() {
+        closeSubmenu();
+        void desktop.beginWhiteboardRegion();
+      },
+    },
+  ];
+  if (region) {
+    rows.push({
+      icon: Monitor, label: tr("wbWholeScreen"), ctrlKey: "W",
+      onClick() {
+        closeSubmenu();
+        void desktop.setWhiteboardScopeFull();
+      },
+    });
+  }
+  rows.push(
+    {
+      icon: Camera, label: tr("wbCapture"), ctrlKey: "C",
+      onClick() {
+        openSubmenu = "capture";
+        render();
+      },
+    },
+    { icon: Clapperboard, label: tr("wbNarration"), ctrlKey: "N", onClick: () => inDraw("narrate") },
+    { icon: SwatchBook, label: tr("wbMoreTools"), ctrlKey: "T", onClick: () => inDraw("more") },
+    { icon: Keyboard, label: tr("wbActionsShortcuts"), ctrlKey: "K", onClick: () => inDraw("keys") },
+  );
+  return rows;
+}
+
+function reportSize(width: number, height: number): void {
+  const left = strip.getBoundingClientRect().left;
+  const anchors: Record<string, number> = {};
+  for (const button of strip.querySelectorAll<HTMLElement>("[data-action]")) {
+    const rect = button.getBoundingClientRect();
+    const center = Math.round(rect.left - left + rect.width / 2);
+    anchors[button.dataset.action!] = center;
+    if (button.classList.contains("wb-tool-btn") && button.classList.contains("active")) anchors["tool:active"] = center;
+  }
+  const words = JSON.stringify(anchors);
+  if (width === lastWindowSize[0] && height === lastWindowSize[1] && words === lastAnchors) return;
+  lastWindowSize = [width, height];
+  lastAnchors = words;
+  void desktop.resizeWhiteboardControls(width, height, undefined, anchors);
+}
+
 function syncWindowBounds(): void {
   requestAnimationFrame(() => {
     const pillWidth = Math.ceil(strip.getBoundingClientRect().width);
     if (openSubmenu === "none" || submenu.hidden) {
       const w = Math.max(240, pillWidth);
       const h = ctrlHintsActive ? PILL_HEIGHT + 26 : PILL_HEIGHT;
-      if (w !== lastWindowSize[0] || h !== lastWindowSize[1]) {
-        lastWindowSize = [w, h];
-        void desktop.resizeWhiteboardControls(w, h);
-      }
+      reportSize(w, h);
       return;
     }
 
-    const anchorKey = openSubmenu === "scope" ? "scope" : openSubmenu === "capture" ? "capture" : "finish";
-    const anchor = strip.querySelector<HTMLElement>(`[data-action="${anchorKey}"]`);
+    // The offer to undo belongs to the whole bar. The rest opens at its button.
+    const anchor = openSubmenu === "cleared" ? strip
+      : strip.querySelector<HTMLElement>(`[data-action="${openSubmenu === "confirmFinish" ? "finish" : "more"}"]`);
     // Measure the unscaled menu. Its entry animation briefly shrinks the visual bounds.
     const menuWidth = submenu.offsetWidth + 1;
     const stripRect = strip.getBoundingClientRect();
@@ -249,17 +327,14 @@ function syncWindowBounds(): void {
     submenu.style.left = `${left}px`;
 
     const h = PILL_HEIGHT + submenu.offsetHeight + 14;
-    if (targetWidth !== lastWindowSize[0] || h !== lastWindowSize[1]) {
-      lastWindowSize = [targetWidth, h];
-      void desktop.resizeWhiteboardControls(targetWidth, h);
-    }
+    reportSize(targetWidth, h);
   });
 }
 
 function renderSubmenu(): void {
   const entering = submenu.dataset.kind !== openSubmenu;
   submenu.dataset.kind = openSubmenu;
-  submenu.setAttribute("role", openSubmenu === "confirmFinish" ? "dialog" : "menu");
+  submenu.setAttribute("role", openSubmenu === "confirmFinish" ? "dialog" : openSubmenu === "cleared" ? "status" : "menu");
   submenu.removeAttribute("aria-labelledby");
   stage.dataset.submenuOpen = openSubmenu !== "none" ? "true" : "false";
   if (openSubmenu === "none") {
@@ -271,29 +346,8 @@ function renderSubmenu(): void {
   const isRegion = isActiveRegion(current);
   if (entering) submenu.classList.remove("wb-sub-enter");
 
-  if (openSubmenu === "scope") {
-    submenu.replaceChildren(
-      makeSubmenuRow({
-        icon: Monitor,
-        label: tr("wbWholeScreen"),
-        ctrlKey: "1",
-        selected: !isRegion,
-        onClick() {
-          closeSubmenu();
-          void desktop.setWhiteboardScopeFull();
-        },
-      }),
-      makeSubmenuRow({
-        icon: Crop,
-        label: tr("wbSelectArea"),
-        ctrlKey: "2",
-        selected: isRegion,
-        onClick() {
-          closeSubmenu();
-          void desktop.beginWhiteboardRegion();
-        },
-      }),
-    );
+  if (openSubmenu === "more") {
+    submenu.replaceChildren(...moreRows().map(makeSubmenuRow));
     const target = current?.plan.activeDisplay;
     if (target) {
       current?.disconnectedDisplays.forEach(([source, name], index) => {
@@ -363,6 +417,19 @@ function renderSubmenu(): void {
       }),
     );
     submenu.replaceChildren(...rows);
+  } else if (openSubmenu === "cleared") {
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "wb-sub-pill";
+    undo.append(svgIcon(Undo2), tr("wbUndo"));
+    undo.addEventListener("click", () => {
+      closeSubmenu();
+      void desktop.requestWhiteboardScreenAction("undo");
+    });
+    const done = document.createElement("p");
+    done.className = "wb-sub-heading wb-sub-done";
+    done.append(svgIcon(BrushCleaning), tr("wbCleared"));
+    submenu.replaceChildren(done, undo);
   } else if (openSubmenu === "confirmFinish") {
     const question = discardQuestion({
       onDiscard() {
@@ -392,7 +459,6 @@ function render(): void {
   const screenMode = snapshot?.plan.controls.screenMode ?? "interact";
   const activeId = snapshot?.plan.activeDisplay;
   const overlay = activeId ? snapshot?.plan.overlays[activeId] : undefined;
-  const isRegion = isActiveRegion(snapshot);
   const hidden = surface === "screen" && overlay?.mode === "hidden";
   const isDraw = surface === "screen" && screenMode === "draw";
   const isInteract = surface === "screen" && screenMode === "interact";
@@ -408,42 +474,30 @@ function render(): void {
   const slideMode = selectionMotion(strip, ":scope > button.wb-mode-btn.active");
   const slideTool = selectionMotion(strip, ":scope > button.wb-tool-btn.active");
 
-  // Single unified Screen bar:
-  // - Draw mode: Modes | Drawing tools | Undo/Redo/Narration/Shortcuts | Scope/Eye/Capture/Done
-  // - Interact mode: compact Modes | Scope | Eye/Capture/Done
+  // One bar in one place for both modes: what is needed at any moment is always on it (draw or use the apps, hide, clear,
+  // finish), the tools join it while drawing, and the rest waits in More.
+  const keys = modeKeys();
   const items: HTMLElement[] = [
     makeGrip(),
-    makeControl({
-      id: "board",
-      icon: Presentation,
-      title: tr("wbSurfaceBoard"),
-      ctrlKey: "B",
-      active: surface === "board",
-      pressed: surface === "board",
-      extraClass: "wb-mode-btn",
-      onClick() {
-        closeSubmenu();
-        void desktop.switchWhiteboardSurface("board");
-      },
-    }),
     makeControl({
       id: "draw",
       icon: Pencil,
       title: tr("wbDrawOnScreen"),
+      label: tr("wbDrawAction"),
       ctrlKey: "D",
       active: isDraw,
       pressed: isDraw,
       extraClass: "wb-mode-btn",
       onClick() {
         closeSubmenu();
-        if (current?.plan.activeSurface !== "screen") void desktop.switchWhiteboardSurface("screen");
-        else void desktop.setWhiteboardScreenMode("draw");
+        void desktop.setWhiteboardScreenMode("draw");
       },
     }),
     makeControl({
       id: "interact",
       icon: MousePointer2,
       title: tr("wbInteract"),
+      label: tr("wbInteractAction"),
       ctrlKey: "A",
       active: isInteract,
       pressed: isInteract,
@@ -453,6 +507,7 @@ function render(): void {
         void desktop.setWhiteboardScreenMode("interact");
       },
     }),
+    ...(keys ? [keycap(keys)] : []),
   ];
 
   if (isDraw) {
@@ -464,13 +519,10 @@ function render(): void {
       "arrow",
       "text",
       "note",
-      "elements",
-      "image",
       ui.activeTool === "focus" ? "focus" : "laser",
     ];
     items.push(makeSep());
     toolOrder.forEach((toolKey, idx) => {
-      if (toolKey === "shape" || toolKey === "text" || toolKey === "laser" || toolKey === "focus") items.push(makeSep());
       const spec = TOOL_SPECS[toolKey] ?? TOOL_SPECS.pen;
       const isSelected = ui.activeTool === toolKey || (toolKey === inkKey && ui.activeTool in INK_ICONS);
       items.push(
@@ -478,7 +530,7 @@ function render(): void {
           id: `tool:${toolKey}`,
           icon: spec.icon,
           title: tr(spec.name),
-          ctrlKey: String((idx + 1) % 10),
+          ctrlKey: String(idx + 1),
           active: isSelected,
           pressed: isSelected,
           extraClass: "wb-tool-btn",
@@ -490,16 +542,6 @@ function render(): void {
       );
     });
     items.push(
-      makeControl({
-        id: "more",
-        icon: Ellipsis,
-        title: tr("wbMoreTools"),
-        ctrlKey: "M",
-        onClick() {
-          closeSubmenu();
-          void desktop.requestWhiteboardScreenAction("more");
-        },
-      }),
       makeSep(),
       makeControl({
         id: "undo",
@@ -523,49 +565,17 @@ function render(): void {
           void desktop.requestWhiteboardScreenAction("redo");
         },
       }),
-      makeControl({
-        id: "narrate",
-        icon: Clapperboard,
-        title: tr("wbNarration"),
-        ctrlKey: "N",
-        active: ui.narrationActive,
-        pressed: ui.narrationActive,
-        extraClass: "wb-tool-btn",
-        onClick() {
-          closeSubmenu();
-          void desktop.requestWhiteboardScreenAction("narrate");
-        },
-      }),
-      makeControl({
-        id: "keys",
-        icon: Keyboard,
-        title: tr("wbActionsShortcuts"),
-        ctrlKey: "K",
-        onClick() {
-          closeSubmenu();
-          void desktop.requestWhiteboardScreenAction("keys");
-        },
-      }),
     );
   }
 
   items.push(
     makeSep(),
     makeControl({
-      id: "scope",
-      icon: isRegion ? Crop : Monitor,
-      trailIcon: ChevronDown,
-      title: isRegion ? tr("wbScopeArea") : tr("wbScopeScreen"),
-      ctrlKey: "S",
-      pressed: openSubmenu === "scope",
-      extraClass: openSubmenu === "scope" ? "wb-open-trigger" : undefined,
-      onClick: () => toggleSubmenu("scope"),
-    }),
-    makeControl({
       id: "hide",
       icon: hidden ? EyeOff : Eye,
       title: hidden ? tr("wbShowMarks") : tr("wbHideMarks"),
       ctrlKey: "I",
+      keys: snapshot?.hideShortcut ? formatShortcut(snapshot.hideShortcut) : undefined,
       active: hidden,
       pressed: hidden,
       onClick() {
@@ -574,13 +584,24 @@ function render(): void {
       },
     }),
     makeControl({
-      id: "capture",
-      icon: Camera,
-      title: tr("wbCapture"),
-      ctrlKey: "C",
-      pressed: openSubmenu === "capture",
-      extraClass: openSubmenu === "capture" ? "wb-open-trigger" : undefined,
-      onClick: () => toggleSubmenu("capture"),
+      id: "clear",
+      icon: BrushCleaning,
+      title: tr("wbClearMarks"),
+      ctrlKey: "L",
+      keys: snapshot?.clearShortcut ? formatShortcut(snapshot.clearShortcut) : undefined,
+      disabled: !snapshot?.hasActiveMarks,
+      onClick: () => void desktop.requestWhiteboardScreenAction("clear"),
+    }),
+    makeSep(),
+    makeControl({
+      id: "more",
+      icon: Ellipsis,
+      title: tr("wbMore"),
+      ctrlKey: "M",
+      active: isDraw && ui.narrationActive,
+      pressed: openSubmenu === "more" || openSubmenu === "capture",
+      extraClass: openSubmenu === "more" || openSubmenu === "capture" ? "wb-open-trigger" : undefined,
+      onClick: () => toggleSubmenu(openSubmenu === "capture" ? "capture" : "more"),
     }),
     makeControl({
       id: "finish",
@@ -604,12 +625,12 @@ function render(): void {
   slideMode?.();
   slideTool?.();
   renderSubmenu();
-  if (openSubmenu !== "none" && previous !== openSubmenu) {
+  if (openSubmenu !== "none" && openSubmenu !== "cleared" && previous !== openSubmenu) {
     submenu.querySelector<HTMLButtonElement>(openSubmenu === "confirmFinish" ? "button:last-child" : "button")?.focus();
   } else if (openSubmenu !== "none" && menuIndex >= 0) {
     submenu.querySelectorAll("button")[menuIndex]?.focus();
   } else if (action || menuIndex >= 0) {
-    const id = action ?? (previous === "confirmFinish" ? "finish" : previous);
+    const id = action ?? (previous === "confirmFinish" ? "finish" : "more");
     strip.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)?.focus();
   }
   syncWindowBounds();
@@ -653,6 +674,11 @@ document.addEventListener("keydown", ev => {
     closeSubmenu();
     return;
   }
+  if (ev.key === "Escape" && current?.plan.controls.screenMode === "draw") {
+    ev.preventDefault();
+    void desktop.setWhiteboardScreenMode("interact");
+    return;
+  }
   if (ev.key === "Control" && !ev.metaKey && !ev.altKey) {
     setCtrlHints(true, true);
     return;
@@ -669,6 +695,12 @@ document.addEventListener("keydown", ev => {
     if (target) {
       ev.preventDefault();
       target.click();
+      return;
+    }
+    const row = moreRows().find(item => item.ctrlKey === key);
+    if (row) {
+      ev.preventDefault();
+      row.onClick();
     }
   }
 });
@@ -679,14 +711,16 @@ document.addEventListener("keyup", ev => {
 
 window.addEventListener("blur", () => {
   setCtrlHints(false, true);
-  if (openSubmenu !== "none") closeSubmenu();
+  if (openSubmenu !== "none" && openSubmenu !== "cleared") closeSubmenu();
 });
 
 function applySnapshot(snapshot: WhiteboardSnapshot): void {
+  // Marks after the Clear, drawn or brought back, end the offer to undo it.
+  const offered = current?.hasActiveMarks === false;
   current = snapshot;
   stage.dataset.above = String(snapshot.controlsAbove);
   applyWhiteboardLook(snapshot.look);
-  if (snapshot.plan.workspaceState !== "active" || (openSubmenu === "confirmFinish" && !snapshot.hasScreenMarks)) {
+  if (snapshot.plan.workspaceState !== "active" || (openSubmenu === "confirmFinish" && !snapshot.hasScreenMarks) || (openSubmenu === "cleared" && offered && snapshot.hasActiveMarks)) {
     openSubmenu = "none";
   }
   render();
@@ -699,7 +733,8 @@ void desktop.onWhiteboardScreenAction(({ action }) => {
   if (action === "confirmFinish") {
     openSubmenu = "confirmFinish";
     render();
-  } else if (action === "toggleScopeMenu") toggleSubmenu("scope");
+  } else if (action === "clear") offerUndo();
+  else if (action === "toggleMoreMenu") toggleSubmenu("more");
   else if (action === "toggleCaptureMenu") toggleSubmenu("capture");
 });
 void desktop.onWhiteboardCtrlHints(({ active }) => setCtrlHints(active, false));
