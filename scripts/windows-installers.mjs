@@ -36,9 +36,17 @@ export function buildWindowsInstallers({ builder, out, ref = "HEAD", targets = w
   if (!Array.isArray(builder?.ssh) || !builder.ssh.length) throw new Error("`windowsBuilder.ssh` is not a list of `ssh` arguments.");
   const ssh = builder.ssh.map(part => part.replace(/^~(?=\/)/, process.env.HOME));
   const [options, host] = [ssh.slice(0, -1), ssh.at(-1)];
-  const there = script => execFileSync("ssh", [...options, host, "powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-    // Its progress bars would come back as XML.
-    Buffer.from(`$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; ${script}`, "utf16le").toString("base64")], output).trim();
+  /** Runs a script there. Its errors come back as text, because PowerShell writes them as XML to an `ssh`. */
+  const there = script => {
+    const whole = `$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
+      try { ${script} } catch { [Console]::Out.WriteLine("$_"); exit 1 }`;
+    try {
+      execFileSync("ssh", [...options, host, "powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+        Buffer.from(whole, "utf16le").toString("base64")], { ...output, stdio: ["ignore", "pipe", "ignore"] });
+    } catch (error) {
+      throw new Error(error.stdout?.trim() || `\`ssh ${host}\` failed with code ${error.status}.`);
+    }
+  };
   const copy = (from, to) => execFileSync("scp", ["-q", ...options, from, to], output);
   const cli = JSON.parse(fs.readFileSync(path.join(root, "node_modules/@tauri-apps/cli/package.json"), "utf8")).version;
 
@@ -58,7 +66,8 @@ export function buildWindowsInstallers({ builder, out, ref = "HEAD", targets = w
       // `ring` needs Clang for ARM64, which the build tools keep out of `Path`.
       there(`$clang = Get-ChildItem 'C:\\Program Files*\\Microsoft Visual Studio\\*\\*\\VC\\Tools\\Llvm\\ARM64\\bin\\clang.exe', 'C:\\Program Files*\\Microsoft Visual Studio\\*\\*\\VC\\Tools\\Llvm\\bin\\clang.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
         $env:Path = "$env:USERPROFILE\\.cargo\\bin;$($clang.DirectoryName);$env:Path"; $env:CI = 'true'; $env:CARGO_TARGET_DIR = '${folder}\\target'
-        rustup target add ${triple} 2>&1 | Out-Null
+        cmd /c 'rustup target add ${triple} 2>nul >nul'
+        if ($LASTEXITCODE) { throw 'Rust has no ${triple}' }
         if (Test-Path ${bundle}) { Remove-Item ${bundle} -Recurse -Force }
         Set-Location ${folder}\\source
         cmd /c 'npx --yes @tauri-apps/cli@${cli} build --target ${triple} --bundles nsis --config ${folder}\\build.json > ${folder}\\${arch}.log 2>&1'
