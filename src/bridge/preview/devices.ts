@@ -213,6 +213,7 @@ function previewDeviceList(now: number): DevicesOverview {
     leaving: [...previewLeaving],
     thisDevice: {
       name: "MacBook Pro", kind: "laptop", remoteAccess: { ...previewAccess }, pairing: { ...previewPairing },
+      sshClient: previewSshClient,
       account: "alex",
       home: "/Users/alex",
       controllers: previewControllerList().map(controller => {
@@ -607,6 +608,14 @@ export async function removePeer(id: string): Promise<void> {
   previewLogList().unshift({
     time: Math.floor(Date.now() / 1000), peer: id, name: controller.name, request: "removePeer", outcome: "ok",
   });
+}
+
+/** `?no-ssh`: a device whose system has no SSH client yet. With `?ssh-fails` it cannot be installed. */
+let previewSshClient = !previewQuery.has("no-ssh");
+export async function installSshClient(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  if (previewQuery.has("ssh-fails")) throw "sshClientInstallFailed";
+  previewSshClient = true;
 }
 
 export async function enableRemoteAccess(): Promise<RemoteAccess> {

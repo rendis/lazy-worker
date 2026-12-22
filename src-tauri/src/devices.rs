@@ -347,6 +347,8 @@ pub struct ThisDevice {
     #[serde(flatten)]
     pub device: Device,
     pub remote_access: RemoteAccess,
+    /// Whether the system has the SSH client that reaches other devices. Windows can come without it.
+    pub ssh_client: bool,
     pub pairing: Pairing,
     /// The user name of this process, which the Add device window offers as the first guess for
     /// the account on the other device. Nothing when the system gives none.
@@ -405,6 +407,7 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
         this_device: ThisDevice {
             device: this_device(),
             remote_access,
+            ssh_client: crate::platform::ssh_tools::installed(),
             pairing: stores.pairing,
             account: crate::remote::pairing::current_account(),
             home: stores.home,
@@ -461,6 +464,7 @@ mod tests {
                     ssh_protected: true,
                     macos_major: Some(26),
                 },
+                ssh_client: true,
                 pairing: Pairing {
                     open: true,
                     expires: Some(1_800_000_000),

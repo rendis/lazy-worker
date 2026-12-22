@@ -693,6 +693,7 @@ fn every_device_management_request_is_local_only() {
         json!({"command": "cutAllAccess"}),
         json!({"command": "disableRemoteAccess"}),
         json!({"command": "enableRemoteAccess"}),
+        json!({"command": "installSshClient"}),
         json!({"command": "openSharingSettings"}),
         json!({"command": "enableScreenSharing"}),
         json!({"command": "openScreenSharingSettings"}),

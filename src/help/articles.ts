@@ -247,7 +247,7 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpPairStep4", text: "helpPairStep4Text", shot: { needs: "remoteLogin", alt: "helpPairStep4Alt", scene: {"query":"?pair-in","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":9000}],"target":"#pair-device-window .pair-result .guide-actions","frame":"#pair-device-window .log-window"} } },
     ],
     tip: "helpPairTip",
-    trouble: ["helpPairTrouble1"],
+    trouble: ["helpPairTrouble1", { on: "windows", line: "helpPairTrouble2" }],
     related: ["permissions","no-connect"],
     go: {"label":"devices","place":{"view":"devices","spot":"#add-device"}},
   },

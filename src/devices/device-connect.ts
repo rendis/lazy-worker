@@ -2,7 +2,7 @@ import { type DiscoveredDevice, desktop } from "../bridge/desktop";
 import { type Message } from "../i18n/messages";
 import { note, h, disclosure, icon, collapse, setCollapse, fill, setText, setAttribute } from "../ui/dom";
 import { fadeText, only, setHidden } from "../ui/motion";
-import { textField, settingRow as settingRowOf, infoTip, tip, actionButton } from "../ui/ui";
+import { textField, settingRow as settingRowOf, infoTip, tip, actionButton, emptyState } from "../ui/ui";
 import { askKnown, rememberExplained, wasExplained } from "../ui/permission";
 import { mountWindow } from "../ui/windows";
 import { resultPanel, connectVisual } from "../ui/success";
@@ -21,7 +21,7 @@ const pairErrors: Record<string, Message> = {
 const stopErrors = new Set(["pairingHostMismatch", "sshHostKeyChanged"]);
 type Found = DiscoveredDevice & { id: string };
 type Chosen = { name: string; host: string; port: number; pairing: DiscoveredDevice["pairing"] };
-type AddStep = "choose" | "pair" | "done";
+type AddStep = "client" | "choose" | "pair" | "done";
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type ConnectApi = {
   codeFilter: (text: string) => string;
@@ -129,7 +129,45 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const addReverseNote = h("p", { class: "setting-note pair-reverse-note" });
   const addResult = resultPanel({ visual: connectVisual(), actions: remoteLogin ? [addOpen, addReverse, addDone] : [addOpen, addDone] });
   const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root, remoteLogin && addReverseNote);
-  addBody.append(chooseStep, pairStep, doneStep);
+  // Windows can come without its SSH client. Nothing here works without it, so it goes first, with what it is and what Windows asks.
+  const clientLabel = h("span");
+  const clientInstall = actionButton({ tone: "primary", icon: "download", label: clientLabel });
+  const clientError = note(true);
+  const clientStep = h("div", { class: "pair-step pair-result" }, emptyState({
+    icon: "square-terminal", title: bind(h("h2"), "sshClientTitle"), text: bind(h("p", { class: "setting-note" }), "sshClientWhy"),
+    action: clientInstall, more: [bind(h("p", { class: "setting-note" }), "sshClientNext"), clientError.root],
+  }));
+  let installing = false;
+  let clientErrorKey: Message | undefined;
+  addBody.append(clientStep, chooseStep, pairStep, doneStep);
+
+  function renderClient(): void {
+    fadeText(clientLabel, t(installing ? "sshClientInstalling" : "sshClientInstall"));
+    clientInstall.disabled = installing;
+    clientInstall.setAttribute("aria-busy", String(installing));
+    clientError.set(clientErrorKey ? t(clientErrorKey) : "");
+  }
+
+  async function installClient(): Promise<void> {
+    installing = true;
+    clientErrorKey = undefined;
+    renderClient();
+    try {
+      await desktop.installSshClient();
+      await ctx.refresh();
+    } catch (error) {
+      // A cancelled prompt is the person's own choice, so it shows nothing.
+      if (error !== "adminCanceled") clientErrorKey = "sshClientInstallFailed";
+    }
+    installing = false;
+    renderClient();
+    if (step !== "client" || clientErrorKey || ctx.overview?.thisDevice.sshClient === false) return;
+    showStep("choose");
+    if (!addOverlay.isOpen()) return;
+    addressField.focus();
+    void scan();
+  }
+  clientInstall.addEventListener("click", () => { void installClient(); });
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
   const accountFilter = (text: string): string => text.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 32);
@@ -209,7 +247,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     window.clearTimeout(rescanTimer);
     const current = ++scanSequence;
     // macOS may ask to find devices on the network at the first search, so the first one says what for.
-    if (!quiet && !wasExplained("localNetwork")) {
+    if (!quiet && desktop.system.name === "macos" && !wasExplained("localNetwork")) {
       if (!(await askKnown("localNetwork", t, rescan.button))) {
         if (current !== scanSequence) return;
         found = [];
@@ -304,8 +342,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
 
   function showStep(next: AddStep): void {
     step = next;
-    const shown = { choose: chooseStep, pair: pairStep, done: doneStep }[next];
-    only([chooseStep, pairStep, doneStep], [shown]);
+    const shown = { client: clientStep, choose: chooseStep, pair: pairStep, done: doneStep }[next];
+    only([clientStep, chooseStep, pairStep, doneStep], [shown]);
     setHidden(addBack, next !== "pair");
     renderPairForm();
   }
@@ -367,10 +405,12 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     found = [];
     showOthers = false;
     scanError = undefined;
-    showStep("choose");
+    const missing = ctx.overview?.thisDevice.sshClient === false;
+    showStep(missing ? "client" : "choose");
     renderAddress();
-    addOverlay.open(trigger, addressField);
-    void scan();
+    renderClient();
+    addOverlay.open(trigger, missing ? clientInstall : addressField);
+    if (!missing) void scan();
   }
 
   async function submitPair(): Promise<void> {

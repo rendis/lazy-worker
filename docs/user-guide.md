@@ -56,6 +56,7 @@ Why it leaves something out, and what to do instead:
 - **Screen, files and app windows.** They use parts of macOS on both sides. To send a file to a Mac, use the **Mailbox**.
 - **Meetings.** Hearing the call, telling the voices apart and the speech models are built for the Mac.
 - **The lid.** Windows decides what closing the lid does: **Control Panel → Power Options → Choose what closing the lid does**.
+- **The SSH client.** Lazy Worker connects with the SSH client of Windows. Most devices have it. Where it is missing, **Connect a device** explains it and installs it from Windows Update, and Windows asks for an administrator.
 - **A shared screen.** The windows of Lazy Worker stay out of a recording or a shared screen, but your drawings and boards show in it.
 
 Shortcuts on Windows: `Alt+Shift+Space` opens the Quick launcher, `Ctrl+K` searches in the panel, and `Alt+Shift+D` draws on the screen. In the drawing bar, hold `Alt` to see the letter of each button.

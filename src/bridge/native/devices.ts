@@ -287,6 +287,11 @@ export const devicesBridge = {
     if (native) return call("removePeer", { id });
     return preview.devices.removePeer(id);
   },
+  /** Adds the SSH client of Windows, for which Windows asks for an administrator. */
+  async installSshClient(): Promise<void> {
+    if (native) return call("installSshClient");
+    return preview.devices.installSshClient();
+  },
   /** One administrator prompt turns on Remote Login, allows this user, and lets only keys in. */
   async enableRemoteAccess(): Promise<RemoteAccess> {
     if (native) return call("enableRemoteAccess");

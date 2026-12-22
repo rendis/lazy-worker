@@ -393,6 +393,12 @@ pub(super) async fn run(
                     .map_err(|_| "remoteAccessChangeFailed")??,
             );
         }
+        Request::InstallSshClient => {
+            return tauri::async_runtime::spawn_blocking(crate::platform::ssh_tools::install)
+                .await
+                .map_err(|_| "sshClientInstallFailed")?
+                .map(|()| Value::Null);
+        }
         Request::OpenSharingSettings => {
             return tauri::async_runtime::spawn_blocking(crate::remote::access::open_sharing_settings)
                 .await

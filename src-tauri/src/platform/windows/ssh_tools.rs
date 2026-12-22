@@ -29,6 +29,24 @@ pub fn client() -> &'static str {
     PATH.get_or_init(|| program("ssh.exe"))
 }
 
+/// The client is an optional feature of Windows, which comes with it but can be removed.
+pub fn installed() -> bool {
+    [client(), keygen()].iter().all(|program| Path::new(program).is_file())
+}
+
+/// Adds that feature with the tool of Windows for it, which downloads it from Windows Update. Windows asks for an
+/// administrator first. It blocks until the tool ends.
+pub fn install() -> Result<(), &'static str> {
+    if installed() {
+        return Ok(());
+    }
+    let tool = system_folder().join("Dism.exe");
+    super::shell::run_as_administrator(&tool, "/Online /Add-Capability /CapabilityName:OpenSSH.Client~~~~0.0.1.0 /NoRestart /Quiet")
+        .map_err(|code| if code == "adminCanceled" { code } else { "sshClientInstallFailed" })?;
+    // What counts is that the programs are there. A restart can be pending, and the code of the tool says so too.
+    if installed() { Ok(()) } else { Err("sshClientInstallFailed") }
+}
+
 pub fn keygen() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| program("ssh-keygen.exe"))

@@ -356,6 +356,7 @@ async fn run(
             | Request::GetSession
             | Request::GetTailnetAddress
             | Request::GrantShell { .. }
+            | Request::InstallSshClient
             | Request::LeaveDevice
             | Request::ListApplications
             | Request::OpenApplication { .. }

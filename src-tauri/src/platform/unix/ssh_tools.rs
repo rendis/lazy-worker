@@ -11,6 +11,16 @@ pub fn client() -> &'static str {
     CLIENT
 }
 
+/// Whether the system has these programs. It always comes with them here.
+pub fn installed() -> bool {
+    true
+}
+
+/// Adds them to a system that can come without them.
+pub fn install() -> Result<(), &'static str> {
+    Ok(())
+}
+
 pub fn keygen() -> &'static str {
     "/usr/bin/ssh-keygen"
 }

@@ -127,6 +127,8 @@ pub enum Request {
     /// Turns Remote Login off. Our protection file stays for the next time it is on.
     DisableRemoteAccess,
     EnableRemoteAccess,
+    /// Adds the SSH client of the system, on one that can come without it (Windows).
+    InstallSshClient,
     OpenSharingSettings,
     /// Whether Screen Sharing is on, and whether it lets this user in. A paired device with Control reads it.
     GetScreenSharing,

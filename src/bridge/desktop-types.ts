@@ -859,6 +859,8 @@ export type DevicesOverview = {
     name: string;
     kind: DeviceKind;
     remoteAccess: RemoteAccess;
+    /** Whether the system has the SSH client that reaches other devices. Windows can come without it. */
+    sshClient: boolean;
     pairing: PairingState;
     /** The user name on this device, as a first guess for the account on another one. */
     account: string | null;
