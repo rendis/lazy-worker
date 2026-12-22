@@ -1,19 +1,19 @@
 import "./settings.css";
 import {
-  desktop, type ActivityAccessibility, type LauncherShortcut, type LauncherShortcutStatus, type NotificationMode, type NotificationPermission, type Preferences, type SoundName, type Theme,
+  desktop, type ActivityAccessibility, type NotificationMode, type NotificationPermission, type Preferences, type SoundName, type Theme,
   type UpdateChannel,
 } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { h, setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
 import { fadeText, setHidden, swapPage } from "../ui/motion";
-import { formatShortcut, heldModifierParts, isModifierKey, shortcutFromEvent, shortcutParts } from "../ui/shortcut";
+import { mountShortcutRecorder, type ShortcutKey } from "./shortcut-recorder";
 import { askKnown } from "../ui/permission";
 import { tabset } from "../ui/tabs";
 import { permissionMissing } from "../ui/ui";
 import { mountPermissions } from "./permissions";
 
 /** The settings of the page that this view saves. */
-type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut";
+type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel" | "autoUpdate" | ShortcutKey;
 type SettingsSection = "notifications" | "permissions" | "about";
 
 /** What the frame gives Settings: the words, the settings, the permission, and the notice of the view. */
@@ -59,18 +59,6 @@ export function mountSettings(host: SettingsHost) {
   const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
   const autoUpdate = element<HTMLInputElement>("auto-update");
   const hideWhileSharing = element<HTMLInputElement>("hide-while-sharing");
-  const launcherEnabled = element<HTMLInputElement>("launcher-enabled");
-  // Settings and the setup guide share the same shortcut controls, like language and appearance.
-  const launcherShortcutFields = [...document.querySelectorAll<HTMLElement>("[data-launcher-field]")];
-  const launcherShortcutButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-launcher-shortcut]")];
-  const launcherClearButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-launcher-clear]")];
-  const launcherPresetLists = [...document.querySelectorAll<HTMLElement>("[data-launcher-presets]")];
-  const launcherStatusNotes = [...document.querySelectorAll<HTMLElement>("[data-launcher-status]")];
-  let recordingShortcutButton: HTMLButtonElement | undefined;
-  let heldModifiers: string[] = [];
-  let launcherStatus: LauncherShortcutStatus | undefined;
-  let shortcutError: Message | undefined;
-  let shortcutVerified = false;
   const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
   const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
   const channelButtons = document.querySelectorAll<HTMLButtonElement>("[data-update-channel]");
@@ -293,262 +281,15 @@ export function mountSettings(host: SettingsHost) {
   startToolsOnLaunch.addEventListener("change", () => {
     choose("startToolsOnLaunch", startToolsOnLaunch.checked);
   });
-  function sameShortcut(a: LauncherShortcut, b: LauncherShortcut): boolean {
-    return a.alt === b.alt && a.cmd === b.cmd && a.ctrl === b.ctrl && a.shift === b.shift && a.key.toLowerCase() === b.key.toLowerCase();
+  const recorders = {
+    launcherShortcut: mountShortcutRecorder(host, "launcherShortcut", choose),
+    whiteboardShortcut: mountShortcutRecorder(host, "whiteboardShortcut", choose),
+  };
+  function refreshShortcuts(): void {
+    for (const recorder of Object.values(recorders)) void recorder.refresh();
   }
-
-  function renderLauncherShortcut(): void {
-    const shortcut = host.preferences().launcherShortcut;
-    const loaded = host.loaded();
-    const spaceWord = host.translate("launcherSpaceKey");
-    const parts = shortcutParts(shortcut, spaceWord);
-    const formatted = formatShortcut(shortcut, spaceWord);
-    const hasKey = parts.length > 0;
-    const controlsDisabled = !loaded || !shortcut.enabled;
-    // Show keycaps when a key is saved and either the switch is off (dimmed in place) or cleanly registered.
-    const showAssignedKey = hasKey && (
-      !shortcut.enabled
-      || launcherStatus === undefined
-      || (launcherStatus.registered && launcherStatus.conflict === undefined)
-    );
-
-    for (const field of launcherShortcutFields) {
-      const button = field.querySelector<HTMLButtonElement>("[data-launcher-shortcut]");
-      const clearBtn = field.querySelector<HTMLButtonElement>("[data-launcher-clear]");
-      const active = button !== null && recordingShortcutButton === button;
-      field.dataset.recording = String(active);
-      if (controlsDisabled) field.dataset.disabled = "true";
-      else delete field.dataset.disabled;
-
-      if (button) {
-        if (active) {
-          if (heldModifiers.length > 0) {
-            button.replaceChildren(
-              ...heldModifiers.map(glyph => h("kbd", { class: "shortcut-kbd" }, glyph)),
-              h("span", { class: "shortcut-ellipsis" }, "…"),
-            );
-          } else {
-            button.replaceChildren(h("span", { class: "shortcut-listening" }, host.translate("launcherShortcutPress")));
-          }
-        } else if (showAssignedKey) {
-          button.replaceChildren(...parts.map(glyph => h("kbd", { class: "shortcut-kbd" }, glyph)));
-        } else {
-          button.replaceChildren(h("span", { class: "shortcut-placeholder" }, host.translate("launcherShortcutSet")));
-        }
-        button.title = host.translate("launcherShortcutClickHint");
-        setAttribute(button, "aria-label", showAssignedKey ? formatted : host.translate("launcherShortcutSet"));
-      }
-
-      if (clearBtn) {
-        const canClear = showAssignedKey && !active;
-        setHidden(clearBtn, !canClear);
-        setDisabled(clearBtn, controlsDisabled);
-        const clearLabel = host.translate("launcherShortcutClear");
-        clearBtn.title = clearLabel;
-        setAttribute(clearBtn, "aria-label", clearLabel);
-      }
-    }
-
-    // Suggested base presets stay in place even when toggled off so toggling never jumps the layout.
-    const presets = launcherStatus?.presets ?? [];
-    for (const container of launcherPresetLists) {
-      if (controlsDisabled) container.dataset.disabled = "true";
-      else delete container.dataset.disabled;
-      if (presets.length === 0) {
-        container.replaceChildren();
-        continue;
-      }
-      const presetLabel = h("span", { class: "shortcut-presets-label" }, host.translate("launcherSuggestedLabel"));
-      const presetButtons = presets.map(entry => {
-        const label = formatShortcut(entry.shortcut, spaceWord);
-        const selected = showAssignedKey && sameShortcut(entry.shortcut, shortcut);
-        const conflicted = entry.conflict !== undefined;
-        const tag = entry.conflict === "system"
-          ? host.translate("launcherConflictTag")
-          : entry.conflict === "inUse"
-            ? host.translate("launcherConflictInUseTag")
-            : undefined;
-        const btn = h(
-          "button",
-          {
-            type: "button",
-            class: "shortcut-preset",
-            "aria-pressed": String(selected),
-            ...(conflicted ? { "data-conflict": "true" } : {}),
-            disabled: controlsDisabled,
-          },
-          h("span", {}, label),
-          tag ? h("span", { class: "shortcut-preset-tag" }, tag) : undefined,
-        ) as HTMLButtonElement;
-        btn.addEventListener("click", () => {
-          stopShortcutRecording();
-          shortcutError = undefined;
-          shortcutVerified = false;
-          applyLauncherShortcut({ ...entry.shortcut, enabled: true });
-        });
-        return btn;
-      });
-      container.replaceChildren(presetLabel, ...presetButtons);
-    }
-
-    // Inline status / conflict / verification message with reserved height so toggling never jumps.
-    let statusText = "";
-    let statusTone: "warning" | "ok" | "" = "";
-    if (!shortcut.enabled) {
-      statusText = host.translate("launcherShortcutOffHint");
-    } else if (recordingShortcutButton) {
-      statusText = host.translate("launcherShortcutRecordingHint");
-    } else if (shortcutError) {
-      statusText = host.translate(shortcutError);
-      statusTone = "warning";
-    } else if (launcherStatus?.conflict === "system") {
-      statusText = host.translate("launcherConflictSystem").replace("{shortcut}", formatted);
-      statusTone = "warning";
-    } else if (launcherStatus?.conflict === "inUse") {
-      statusText = host.translate("launcherConflictApp").replace("{shortcut}", formatted);
-      statusTone = "warning";
-    } else if (launcherStatus?.conflict === "unavailable") {
-      statusText = host.translate("shortcutUnavailable");
-      statusTone = "warning";
-    } else if (shortcutVerified && showAssignedKey) {
-      statusText = host.translate("launcherShortcutVerified").replace("{shortcut}", formatted);
-      statusTone = "ok";
-    } else if (loaded && showAssignedKey) {
-      statusText = host.translate("launcherShortcutTestHint").replace("{shortcut}", formatted);
-    } else if (loaded && launcherStatus !== undefined) {
-      statusText = host.translate("launcherShortcutEmptyHint");
-    }
-
-    for (const note of launcherStatusNotes) {
-      note.textContent = statusText;
-      if (statusTone && shortcut.enabled) note.dataset.tone = statusTone;
-      else note.removeAttribute("data-tone");
-      if (controlsDisabled) note.dataset.disabled = "true";
-      else delete note.dataset.disabled;
-    }
-  }
-
-  async function refreshLauncherStatus(): Promise<void> {
-    if (remote) return;
-    try {
-      launcherStatus = await desktop.getLauncherStatus();
-      renderLauncherShortcut();
-    } catch {
-      // Keep last known status.
-    }
-  }
-
-  if (!remote) {
-    void desktop.onLauncherHotkeyFired(() => {
-      shortcutError = undefined;
-      shortcutVerified = true;
-      renderLauncherShortcut();
-    }).catch(() => {});
-  }
-
-  function clearLauncherShortcut(): void {
-    stopShortcutRecording();
-    applyLauncherShortcut({
-      enabled: host.preferences().launcherShortcut.enabled,
-      alt: false,
-      cmd: false,
-      ctrl: false,
-      shift: false,
-      key: "",
-    });
-  }
-
-  function onRecorderKeyDown(event: KeyboardEvent): void {
-    if (!recordingShortcutButton) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === "Escape") {
-      stopShortcutRecording();
-      return;
-    }
-    if ((event.key === "Backspace" || event.key === "Delete") && !event.altKey && !event.metaKey && !event.ctrlKey) {
-      clearLauncherShortcut();
-      return;
-    }
-    if (isModifierKey(event.code)) {
-      heldModifiers = heldModifierParts(event);
-      renderLauncherShortcut();
-      return;
-    }
-    const captured = shortcutFromEvent(event);
-    if (!captured) {
-      shortcutError = "shortcutInvalid";
-      heldModifiers = [];
-      stopShortcutRecording();
-      return;
-    }
-    stopShortcutRecording();
-    applyLauncherShortcut({ ...captured, enabled: true });
-    renderLauncherShortcut();
-  }
-
-  function onRecorderKeyUp(event: KeyboardEvent): void {
-    if (!recordingShortcutButton) return;
-    heldModifiers = heldModifierParts(event);
-    renderLauncherShortcut();
-  }
-
-  function onRecorderPointerDown(event: PointerEvent): void {
-    if (!recordingShortcutButton) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.closest("[data-launcher-field]")) return;
-    stopShortcutRecording();
-  }
-
-  function startShortcutRecording(button: HTMLButtonElement): void {
-    if (button.disabled) return;
-    if (recordingShortcutButton === button) {
-      stopShortcutRecording();
-      return;
-    }
-    recordingShortcutButton = button;
-    heldModifiers = [];
-    shortcutError = undefined;
-    window.addEventListener("keydown", onRecorderKeyDown, true);
-    window.addEventListener("keyup", onRecorderKeyUp, true);
-    window.addEventListener("pointerdown", onRecorderPointerDown, true);
-    renderLauncherShortcut();
-    button.focus();
-  }
-
-  function stopShortcutRecording(): void {
-    if (!recordingShortcutButton) return;
-    recordingShortcutButton = undefined;
-    heldModifiers = [];
-    window.removeEventListener("keydown", onRecorderKeyDown, true);
-    window.removeEventListener("keyup", onRecorderKeyUp, true);
-    window.removeEventListener("pointerdown", onRecorderPointerDown, true);
-    renderLauncherShortcut();
-  }
-
-  function applyLauncherShortcut(next: LauncherShortcut): void {
-    shortcutError = undefined;
-    shortcutVerified = false;
-    choose("launcherShortcut", next);
-  }
-
-  launcherEnabled.addEventListener("change", () => {
-    stopShortcutRecording();
-    applyLauncherShortcut({ ...host.preferences().launcherShortcut, enabled: launcherEnabled.checked });
-  });
-
-  for (const button of launcherShortcutButtons) {
-    button.addEventListener("click", event => {
-      event.stopPropagation();
-      startShortcutRecording(button);
-    });
-  }
-
-  for (const clearBtn of launcherClearButtons) {
-    clearBtn.addEventListener("click", event => {
-      event.stopPropagation();
-      clearLauncherShortcut();
-    });
+  function renderShortcuts(): void {
+    for (const recorder of Object.values(recorders)) recorder.render();
   }
 
   autoUpdate.addEventListener("change", () => {
@@ -571,18 +312,16 @@ export function mountSettings(host: SettingsHost) {
     refresh(): void {
       void updateLoginLaunch();
       void refreshNotificationPermission();
-      void refreshLauncherStatus();
+      refreshShortcuts();
       void permissions.refresh();
     },
-    shortcutSaved(): void {
-      shortcutError = undefined;
-      void refreshLauncherStatus();
+    shortcutSaved(key: ShortcutKey): void {
+      recorders[key].result();
+      refreshShortcuts();
     },
-    shortcutFailed(message: Message): void {
-      shortcutError = message;
-      shortcutVerified = false;
-      renderLauncherShortcut();
-      void refreshLauncherStatus();
+    shortcutFailed(key: ShortcutKey, message: Message): void {
+      recorders[key].result(message);
+      refreshShortcuts();
     },
     renderTheme,
     /** Shows the shown settings in the choices of the view. `previous` is what was shown before. */
@@ -618,9 +357,9 @@ export function mountSettings(host: SettingsHost) {
           setAttribute(button, "aria-pressed", String(button.dataset.language === preferences.language));
         }
       }
-      if (JSON.stringify(previous?.launcherShortcut) !== JSON.stringify(preferences.launcherShortcut) || previous?.language !== preferences.language) {
-        if (previous === undefined) void refreshLauncherStatus();
-        renderLauncherShortcut();
+      if (previous?.launcherShortcut !== preferences.launcherShortcut || previous?.whiteboardShortcut !== preferences.whiteboardShortcut || previous?.language !== preferences.language) {
+        if (previous === undefined) refreshShortcuts();
+        renderShortcuts();
       }
     },
     /** Turns the choices on or off with the state of the page. */
@@ -631,12 +370,7 @@ export function mountSettings(host: SettingsHost) {
       setDisabled(startToolsOnLaunch, !loaded);
       autoUpdate.checked = preferences.autoUpdate;
       setDisabled(autoUpdate, !loaded);
-      launcherEnabled.checked = preferences.launcherShortcut.enabled;
-      setDisabled(launcherEnabled, !loaded);
-      for (const button of launcherShortcutButtons) {
-        setDisabled(button, !loaded || !preferences.launcherShortcut.enabled);
-      }
-      renderLauncherShortcut();
+      renderShortcuts();
       for (const button of [...languageButtons, ...themeButtons, ...channelButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
       // With the sound off, its choices keep their place and turn off.
       const soundOff = !loaded || !preferences.notifications.sound;
@@ -671,7 +405,7 @@ export function mountSettings(host: SettingsHost) {
       permissions.retranslate();
       setAttribute(tabs.bar, "aria-label", host.translate("settings"));
       renderNotificationPermission();
-      renderLauncherShortcut();
+      renderShortcuts();
     },
   };
 }

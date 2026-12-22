@@ -242,7 +242,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     h("span", { class: "home-badge", "data-tone": tool.id }, icon(tool.icon)),
     // Off, the row says what the tool does; on, its status. Both keep one line, so the row never changes height.
     h("span", { class: "home-tool-name" },
-      tool.id === "activity" ? h("span", { class: "home-tool-title" }, name, permissionMissing({ feature: tool.id }).root) : name,
+      tool.id === "activity" ? h("span", { class: "home-tool-title" }, name, permissionMissing({ feature: tool.id, label: "permRowAccessibility", detailsTip: "homeAccessibilityTip" }).root) : name,
       h("span", { class: "home-tool-line" }, rowStatus, h("span", { class: "home-tool-note", "data-text": tool.note }, messages.en[tool.note]))),
     rowTimer,
     // Detect meetings stays as the person left it, so its row has no switch "At open".
@@ -365,10 +365,18 @@ export function updateQuickStartMode(mode: "start" | "stop" | "mixed"): void {
 
 
 /** Mounts every tool: its sidebar entry, its row in Inicio, and its view header. */
-export function mountTools(): (view: string) => void {
+export function mountTools(remote: boolean): (view: string) => void {
   const navigation = document.getElementById("tool-navigation")!;
   const list = document.getElementById("home-tools")!;
   for (const tool of tools) mountTool(tool, navigation, list);
+  // Boards is a local library, not a service with a power switch or an At open preference.
+  if (!remote) {
+    list.append(h("div", { class: "home-tool", "data-home-tool": "whiteboard" },
+      h("button", { type: "button", class: "home-tool-link", "data-view": "whiteboard", "aria-labelledby": "home-whiteboard-name" }),
+      h("span", { class: "home-badge" }, icon("pen-tool")),
+      h("span", { class: "home-tool-name" }, h("strong", { id: "home-whiteboard-name", "data-text": "whiteboard" }, messages.en.whiteboard)),
+      h("span", { class: "home-tool-state" }, h("span", { "data-text": "wbLibrary" }, messages.en.wbLibrary), icon("chevron-right"))));
+  }
   // A view shared by the modules of a section has one header: the name of the section, what it is for, and its help.
   mountViewHeader("activity", { title: "awake", description: "awakeDescription", help: "keep-awake" });
   // The entry of a recording sits under Meetings.
@@ -464,7 +472,8 @@ export function mountTools(): (view: string) => void {
       const finish = (): void => {
         if (mine !== opening) return;
         opening++;
-        show(view, focus, tabSwitch);
+        // A window opened during the fade (e.g. Cmd+K) already owns keyboard input.
+        show(view, focus && !document.activeElement?.closest("[data-open]"), tabSwitch);
         for (const animation of leaving) animation.cancel();
         leaving = [];
       };
@@ -492,7 +501,7 @@ export function mountTools(): (view: string) => void {
     label(word, title);
     word.textContent = messages[document.documentElement.lang === "es" ? "es" : "en"][title];
     const symbol = view === "tools" ? "house" : view === "settings" ? "settings" : view === "help" ? "book-open" : view === "devices" ? "monitor-smartphone"
-      : view === "activity" ? awakeSection.icon : view === "proxy" ? "bot-message-square" : "audio-lines";
+      : view === "activity" ? awakeSection.icon : view === "proxy" ? "bot-message-square" : view === "whiteboard" ? "pen-tool" : "audio-lines";
     location.replaceChildren(icon(symbol), word);
     const entering = changed && !tabSwitch && !reducedMotion.matches
       ? document.querySelector<HTMLElement>(`[data-module-view="${view}"]`) : null;

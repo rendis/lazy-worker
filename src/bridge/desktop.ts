@@ -4,9 +4,29 @@ import { filesBridge } from "./native/files";
 import { mailboxBridge } from "./native/mailbox";
 import { meetingsBridge } from "./native/meetings";
 import { systemBridge } from "./native/system";
+import { whiteboardBridge } from "./native/whiteboard";
 
 export * from "./desktop-types";
 export type { MeetingSpeakerTarget } from "./native/meetings";
+export type {
+  WhiteboardBoardPlan,
+  WhiteboardBoardRecord,
+  WhiteboardBoardSummary,
+  WhiteboardControlsPlan,
+  WhiteboardDisplayInfo,
+  WhiteboardFolder,
+  WhiteboardHostPlan,
+  WhiteboardLibrarySnapshot,
+  WhiteboardOverlayPlan,
+  WhiteboardPoint,
+  WhiteboardRect,
+  WhiteboardScreenMode,
+  WhiteboardSnapshot,
+  WhiteboardStoredAsset,
+  WhiteboardStrokeOwner,
+  WhiteboardSurface,
+  WhiteboardWorkspaceState,
+} from "./native/whiteboard";
 
 export const desktop = {
   ...systemBridge,
@@ -15,4 +35,5 @@ export const desktop = {
   ...mailboxBridge,
   ...meetingsBridge,
   ...aiBridge,
+  ...whiteboardBridge,
 };

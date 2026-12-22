@@ -208,6 +208,9 @@ export type LauncherExec =
   | { kind: "stopRecording" }
   | { kind: "showMeetingWindow" }
   | { kind: "openMeeting"; id: string }
+  | { kind: "startWhiteboardScreen" }
+  | { kind: "openWhiteboardBoard" }
+  | { kind: "newWhiteboardBoard" }
   | { kind: "openInApp"; route: string }
   /** A place of the panel itself (Cmd+K only): the panel opens it, nothing leaves the window. */
   | { kind: "navigate"; open: () => void };
@@ -333,6 +336,14 @@ export type LauncherWords = {
   read: string;
   /** Where an article lives: "Help". */
   help: string;
+  whiteboard?: string;
+  boardLibrary?: string;
+  annotateScreen?: string;
+  openBoard?: string;
+  newBoard?: string;
+  whiteboardDesc?: string;
+  annotationDesc?: string;
+  drawAction?: string;
 };
 
 export function normalize(text: string): string {
@@ -915,6 +926,73 @@ export function buildItems(
     });
   }
 
+  // Two destinations share the drawing engine but have different Enter actions.
+  items.push({
+    id: "tool:whiteboard",
+    section: "tools",
+    title: w.whiteboard ?? "Boards",
+    subtitle: w.whiteboardDesc ?? w.thisMac,
+    origin: { kind: "local", label: w.thisMac },
+    glyph: "pen-tool",
+    keywords: [...BOARD_NAMES, "draw", "dibujar", "sketch", "boceto", "diagram", "diagrama", "canvas", "lienzo", "library", "biblioteca"],
+    priority: 680,
+    featured: true,
+    actions: [
+      {
+        id: "wb-in-app",
+        label: w.boardLibrary ?? "Library",
+        glyph: "layout-grid",
+        intents: [],
+        tone: "primary",
+        closes: true,
+        restoresFocus: false,
+        exec: { kind: "openInApp", route: "tool:whiteboard" },
+      },
+      {
+        id: "wb-board",
+        label: w.openBoard ?? "Open board",
+        glyph: "pen-tool",
+        intents: ["open", "use"],
+        tone: "secondary",
+        closes: true,
+        restoresFocus: false,
+        exec: { kind: "openWhiteboardBoard" },
+      },
+      {
+        id: "wb-new",
+        label: w.newBoard ?? "New board",
+        glyph: "plus",
+        intents: ["open"],
+        tone: "secondary",
+        closes: true,
+        restoresFocus: false,
+        exec: { kind: "newWhiteboardBoard" },
+      },
+    ],
+  });
+  items.push({
+    id: "tool:annotate-screen",
+    section: "tools",
+    title: w.annotateScreen ?? "Annotate screen",
+    subtitle: w.annotationDesc ?? w.thisMac,
+    origin: { kind: "local", label: w.thisMac },
+    glyph: "monitor",
+    keywords: [...SCREEN_NAMES, "anotar", "annotate", "marcar", "draw", "dibujar", "laser", "puntero", "pointer", "overlay"],
+    priority: 675,
+    actions: [
+      {
+        id: "wb-screen",
+        label: w.drawAction ?? "Draw",
+        glyph: "pen-tool",
+        intents: ["open", "run", "screen"],
+        tone: "primary",
+        closes: true,
+        restoresFocus: false,
+        exec: { kind: "startWhiteboardScreen" },
+      },
+    ],
+  });
+
   // 5. Local & Remote Provider Servers.
   for (const provider of snapshot.providers) {
     items.push({
@@ -1241,7 +1319,34 @@ export function buildItems(
   return items;
 }
 
-function scoreText(text: string, token: string): number {
+const BOARD_NAMES = ["board", "boards", "whiteboard", "whiteboards", "pizarra", "pizarras"];
+const SCREEN_NAMES = ["screen", "pantalla"];
+
+// One insertion, deletion, replacement or adjacent transposition. Avoid fuzzy
+// matching short tokens, shortcuts and numeric identifiers.
+function closeWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1 || !/^[a-z]+$/.test(a)) return false;
+  let i = 0;
+  while (a[i] === b[i]) i++;
+  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
+  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
+  return a.slice(i + 1) === b.slice(i + 1)
+    || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
+function drawingDestination(tokens: string[]): string | undefined {
+  const [first, second] = tokens;
+  if (tokens.length === 1 && BOARD_NAMES.some(name => closeWord(first, name))) return "tool:whiteboard";
+  if (tokens.length === 1 && ["anotar", "annotate"].includes(first)) return "tool:annotate-screen";
+  if (tokens.length > 2 || (second && !["anotar", "annotate", "draw", "dibujar", "marcar"].includes(first))) return;
+  const target = second ?? first;
+  if (SCREEN_NAMES.some(name => closeWord(target, name) || (target.length >= 4 && name.startsWith(target)))) {
+    return "tool:annotate-screen";
+  }
+}
+
+function scoreText(text: string, token: string, approximate = false): number {
   if (!text || !token) return 0;
   if (text === token) return 120;
   if (text.startsWith(token)) return 95;
@@ -1250,6 +1355,7 @@ function scoreText(text: string, token: string): number {
   if (words.some(word => word === token)) return 90;
   if (words.some(word => word.startsWith(token))) return 75;
   if (text.includes(token)) return 45;
+  if (approximate && words.some(word => closeWord(token, word))) return 30;
   return 0;
 }
 
@@ -1329,6 +1435,7 @@ export function filterItems(
     return [...live, ...frequent.slice(0, 5), ...rest].slice(0, 12);
   }
 
+  const destination = drawingDestination(parsed.allTokens);
   const results: LauncherMatch[] = [];
 
   for (const item of items) {
@@ -1356,14 +1463,16 @@ export function filterItems(
       }
     }
 
+    if (item.id === destination) bestActionIndex = safeActionIndex(item.actions);
+
     // Match remaining target tokens against title, origin, subtitle, keywords, or action labels.
     let textScore = 0;
     let matchedTarget = true;
     for (const token of parsed.terms) {
-      const titleHit = scoreText(normTitle, token);
+      const titleHit = scoreText(normTitle, token, true);
       const originHit = scoreText(normOrigin, token) * 0.7;
       const subHit = scoreText(normSub, token) * 0.6;
-      const kwHit = Math.max(0, ...normKeywords.map(kw => scoreText(kw, token))) * 0.55;
+      const kwHit = Math.max(0, ...normKeywords.map(kw => scoreText(kw, token, true))) * 0.55;
       const actHit = Math.max(0, ...normActionLabels.map(lbl => scoreText(lbl, token))) * 0.5;
       const best = Math.max(titleHit, originHit, subHit, kwHit, actHit);
       if (best === 0) {
@@ -1380,10 +1489,10 @@ export function filterItems(
       let fallbackOk = true;
       for (const token of parsed.allTokens) {
         const best = Math.max(
-          scoreText(normTitle, token),
+          scoreText(normTitle, token, true),
           scoreText(normOrigin, token) * 0.7,
           scoreText(normSub, token) * 0.6,
-          Math.max(0, ...normKeywords.map(kw => scoreText(kw, token))) * 0.55,
+          Math.max(0, ...normKeywords.map(kw => scoreText(kw, token, true))) * 0.55,
         );
         if (best === 0) {
           fallbackOk = false;
@@ -1430,5 +1539,11 @@ export function filterItems(
   }
 
   results.sort((a, b) => b.score - a.score || b.item.priority - a.item.priority || a.item.title.localeCompare(b.item.title));
+  // Bare Board/Screen searches take precedence over learned remote device actions.
+  const exactName = destination && results.some(match => normalize(match.item.title) === parsed.raw && match.item.id !== destination);
+  if (destination && (!exactName || BOARD_NAMES.includes(parsed.raw) || SCREEN_NAMES.includes(parsed.raw))) {
+    const index = results.findIndex(match => match.item.id === destination);
+    if (index > 0) results.unshift(...results.splice(index, 1));
+  }
   return results.slice(0, limit);
 }

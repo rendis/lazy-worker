@@ -1,6 +1,6 @@
 import "./help.css";
 import { messages, type Message } from "../i18n/messages";
-import { h, icon } from "../ui/dom";
+import { type Child, disclosure, h, icon } from "../ui/dom";
 import { fadeThrough, setHidden } from "../ui/motion";
 import { actionButton, searchField, textLink } from "../ui/ui";
 import { mountViewHeader } from "../app/modules";
@@ -48,6 +48,7 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
   // The list: search, then one group of articles for each topic.
   const search = searchField({ placeholder: translate("helpSearch"), clearLabel: translate("helpSearchClear"), class: "help-search" });
   const items = new Map<string, HTMLButtonElement>();
+  const foldedTopics = new Set<string>();
   const groups = topics.map(topic => {
     const own = articles.filter(article => article.topic === topic.id);
     const list = h("ul", { role: "list" }, ...own.map(article => {
@@ -57,8 +58,17 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
       return h("li", {}, item);
     }));
     const headingId = `help-topic-${topic.id}`;
-    return { topic, own, root: h("section", { class: "help-nav-group", "aria-labelledby": headingId },
-      h("h2", { id: headingId, "data-text": topic.title }, english(topic.title)), list) };
+    const fold = disclosure({
+      class: "help-fold", chevron: "end", label: [words(topic.title)],
+      onChange: open => {
+        if (search.input.value.trim()) return;
+        if (open) foldedTopics.delete(topic.id);
+        else foldedTopics.add(topic.id);
+      },
+    }, list);
+    fold.set(true);
+    return { topic, own, fold, root: h("section", { class: "help-nav-group", "aria-labelledby": headingId },
+      h("h2", { id: headingId }, fold.trigger), fold.root) };
   });
   const empty = h("p", { class: "help-empty", role: "status", hidden: true });
   const nav = h("nav", { class: "help-nav", "data-label": "helpTopics", "aria-label": english("helpTopics") },
@@ -80,6 +90,17 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
   const theme = (): "light" | "dark" => document.documentElement.dataset.theme === "light" ? "light" : "dark";
   const pictureOf = (owner: HelpArticle, step: number): string | undefined => pictures[`${shotName(owner, step)}-${language()}-${theme()}`];
 
+  const folded = new Set<string>();
+  function section(key: string, title: Message, ...children: Child[]): HTMLElement[] {
+    const id = `help-${key}-title`;
+    const fold = disclosure({
+      class: "help-fold", chevron: "end", label: [translate(title)],
+      onChange: open => { if (open) folded.delete(id); else folded.add(id); },
+    }, ...children);
+    fold.set(!folded.has(id));
+    return [h("h3", { id }, fold.trigger), fold.root];
+  }
+
   function render(): void {
     const owner = current;
     const topic = topics.find(entry => entry.id === owner.topic)!;
@@ -94,9 +115,7 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
       return h("li", { class: "help-step" },
         h("span", { class: "help-step-number", "aria-hidden": "true" }, String(index + 1)),
         h("div", { class: "help-step-words" },
-          h("h3", {}, translate(step.title)),
-          h("p", {}, ...rich(step.text)),
-          picture));
+          ...section(`step-${index}`, step.title, h("p", {}, ...rich(step.text)), picture)));
     });
     const related = owner.related.map(id => helpArticle(id)!).map(other =>
       h("li", {}, textLink({ label: translate(other.title), onClick: () => select(other, true) })));
@@ -112,11 +131,10 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
       h("ol", { class: "help-steps", "aria-label": translate("helpSteps") }, ...steps),
       h("p", { class: "help-tip" }, icon("lightbulb"), h("span", {}, h("strong", {}, translate("helpTip")), " ", ...rich(owner.tip))),
       h("section", { class: "help-trouble", "aria-labelledby": "help-trouble-title" },
-        h("h3", { id: "help-trouble-title" }, translate("helpTrouble")),
-        h("ul", {}, ...owner.trouble.map(line => h("li", {}, ...rich(line))))),
+        ...section("trouble", "helpTrouble", h("ul", {}, ...owner.trouble.map(line => h("li", {}, ...rich(line)))))),
       h("div", { class: "help-end" },
         h("section", { class: "help-related", "aria-labelledby": "help-related-title" },
-          h("h3", { id: "help-related-title" }, translate("helpRelated")), h("ul", {}, ...related)),
+          ...section("related", "helpRelated", h("ul", {}, ...related))),
         go),
     );
     article.setAttribute("aria-labelledby", "help-article-title");
@@ -130,9 +148,13 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
   /** Shows an article. `focus` moves the focus to its title, for a person who chose it. */
   function select(next: HelpArticle, focus: boolean): void {
     const changed = next !== current;
+    if (!search.input.value.trim()) foldedTopics.delete(next.topic);
+    groups.find(group => group.topic.id === next.topic)?.fold.set(true);
     current = next;
     remember(next.id);
     const apply = (): void => {
+      // The outgoing article can still receive a click while it fades out.
+      if (changed) folded.clear();
       render();
       pane.scrollTop = 0;
       if (focus) article.querySelector<HTMLElement>(".help-title")?.focus({ preventScroll: true });
@@ -154,6 +176,7 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
         setHidden(items.get(owned.id)!.parentElement!, !match);
         if (match) inGroup += 1;
       }
+      group.fold.set(wanted.length > 0 || !foldedTopics.has(group.topic.id));
       setHidden(group.root, inGroup === 0);
       shown += inGroup;
     }
@@ -181,7 +204,7 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
     search.input.focus();
   });
 
-  const visibleItems = (): HTMLButtonElement[] => [...items.values()].filter(item => !item.closest("[hidden]"));
+  const visibleItems = (): HTMLButtonElement[] => [...items.values()].filter(item => !item.closest("[hidden], [inert]"));
   // The arrows move between the articles of the list; Home and End go to its ends, and up from the first goes to the search.
   nav.addEventListener("keydown", event => {
     const item = (event.target as HTMLElement).closest<HTMLButtonElement>(".help-nav-item");
@@ -212,7 +235,11 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
   /** Opens Help, at this article, or where the person left it. */
   function open(id?: string): void {
     const wanted = helpArticle(id);
-    if (wanted) select(wanted, false);
+    if (wanted) {
+      search.input.value = "";
+      filter();
+      select(wanted, false);
+    }
     openView();
     // A hidden pane keeps no scroll of its own: the article starts at its top once the view shows.
     if (wanted) window.setTimeout(() => {
@@ -237,8 +264,6 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
     },
   };
 }
-
-type Child = Node | string;
 
 function stored(): string | undefined {
   try {

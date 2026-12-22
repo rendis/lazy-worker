@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "whiteboard-overlay",
+  "description": "Allow fixed per-display Whiteboard Screen overlay windows to call their screen-only dispatch allowlist and listen for host events (no window drag or resize)",
+  "windows": ["whiteboard-overlay-*"],
+  "platforms": ["macOS"],
+  "permissions": [
+    "allow-dispatch",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

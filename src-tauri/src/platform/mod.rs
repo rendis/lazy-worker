@@ -48,6 +48,7 @@ mod speakers;
 mod transcriber;
 mod user_session;
 mod verification;
+mod whiteboard_host;
 
 mod local;
 
@@ -141,10 +142,13 @@ pub use speakers::{Diarizing, Match, SpeakerModels, Speakers, Turn};
 pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, SpeechFiles, Transcriber, Tuning, Voice};
 pub use user_session::UserSession;
 pub use verification::{UserVerification, VERIFY_DENIED, VERIFY_UNAVAILABLE};
+pub use whiteboard_host::{
+    DisplayGeometry, HostEvent, HostWatch, OverlayInputMode, PointerPosition, WhiteboardHost,
+};
 // What the vault of Meetings needs to keep a secret off the disk and out of swap (see `unix/secure.rs`).
 #[cfg(test)]
 pub use channel_secure::{core_dump_limit, mode as file_mode};
-pub use channel_secure::{disable_core_dumps, lock_memory, open_private, read_at, sync, unlock_memory, write_at};
+pub use channel_secure::{create_private_dir, disable_core_dumps, lock_memory, open_private, read_at, sync, unlock_memory, write_at};
 
 use serde::Serialize;
 use std::sync::Arc;
@@ -191,6 +195,7 @@ pub struct Capabilities {
     pub login_item: bool,
     pub settings: bool,
     pub meetings: bool,
+    pub whiteboard: bool,
 }
 
 impl Capabilities {
@@ -237,6 +242,7 @@ pub struct System {
     pub verification: Arc<dyn UserVerification>,
     pub session_activity: Arc<dyn SessionActivity>,
     pub install: Arc<dyn Install>,
+    pub whiteboard_host: Arc<dyn WhiteboardHost>,
     pub capabilities: Capabilities,
 }
 

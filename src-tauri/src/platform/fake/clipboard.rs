@@ -24,4 +24,9 @@ impl platform::Clipboard for Clipboard {
     fn pasted_image_png(&self) -> Option<Vec<u8>> {
         self.image.lock().unwrap_or_else(|error| error.into_inner()).clone()
     }
+
+    fn write_image_png(&self, png: &[u8]) -> Result<(), Code> {
+        *self.image.lock().unwrap_or_else(|error| error.into_inner()) = Some(png.to_vec());
+        Ok(())
+    }
 }

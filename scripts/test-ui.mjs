@@ -271,10 +271,36 @@ async function run() {
     if (await page.locator("#guide-button").isVisible()) {
       await page.locator("#guide-button").click();
       await page.locator("#guide-window").waitFor({ state: "visible", timeout: 5000 });
+      const guide = page.locator("#guide-window [role=dialog]");
+      const tabs = guide.locator('[role="tab"]');
+      await page.waitForTimeout(300);
+      const height = await guide.evaluate(el => el.offsetHeight);
+      for (const tab of await tabs.all()) {
+        await tab.click();
+        await page.waitForTimeout(300);
+        assert(await guide.evaluate(el => el.offsetHeight) === height, "switching Guide tabs changed the window height");
+      }
+      for (const key of ["launcherClip", "whiteboardClip"]) {
+        const video = guide.locator(`video[data-label="${key}"]`);
+        assert(await video.evaluate(el => Boolean(el.src && el.poster)), `missing ${key} video or poster`);
+      }
       await page.locator("#guide-window-close, #guide-close").first().click();
       await page.locator("#guide-window").waitFor({ state: "hidden", timeout: 5000 });
     }
     console.log("  ok  bell and guide modals open and close cleanly");
+    await page.locator("#help-nav-button").click();
+    await page.locator('.help-nav-item[data-article="whiteboard"]').click();
+    await page.locator('.help-nav-item[data-article="whiteboard"][aria-current="page"]').waitFor();
+    for (const selector of [".help-nav-group", ".help-step", ".help-trouble", ".help-related"]) {
+      const trigger = page.locator(selector + " .help-fold").first();
+      for (const expanded of ["false", "true"]) {
+        await trigger.click();
+        assert(await trigger.getAttribute("aria-expanded") === expanded, selector + " did not toggle");
+      }
+    }
+    const shots = page.locator(".help-step .help-shot img");
+    assert(await shots.count() === 4, "Boards should illustrate all four steps");
+    await shots.evaluateAll(images => Promise.all(images.map(image => image.decode())));
     await context.close();
 
     // 4. Special URL preview states.
@@ -381,6 +407,24 @@ async function run() {
       const recording = await p.locator("#launcher-shortcut-setting [data-launcher-field]").getAttribute("data-recording");
       assert(recording === "true", `expected shortcut field to enter recording mode (got ${recording})`);
       await p.keyboard.press("Escape");
+      const boardKeys = p.locator("#whiteboard-shortcut-button");
+      const keys = async field => (await field.innerText()).replace(/\s/g, "");
+      assert(await keys(boardKeys) === "⌥⇧D", "Screen starts with its own shortcut");
+      await boardKeys.click();
+      await p.keyboard.press("Alt+Space");
+      assert(await keys(boardKeys) === "⌥⇧D", "Screen cannot take the launcher shortcut");
+      await boardKeys.click();
+      await p.keyboard.press("Control+Shift+KeyG");
+      await p.waitForFunction(() => document.querySelector("#whiteboard-shortcut-button")?.textContent.includes("G"));
+      await p.reload();
+      await waitForBoot(p);
+      await p.locator('[data-view="settings"]').first().click();
+      assert(await keys(boardKeys) === "⌃⇧G", "Screen keeps a custom shortcut after reload");
+      const launcherKeys = p.locator("#launcher-shortcut-button");
+      const original = await keys(launcherKeys);
+      await launcherKeys.click();
+      await p.keyboard.press("Control+Shift+KeyG");
+      assert(await keys(launcherKeys) === original, "Launcher cannot take the Screen shortcut");
       // Clearing unassigns the shortcut without error and switches the field to the Set shortcut placeholder.
       await p.locator("#launcher-shortcut-setting [data-launcher-clear]").click();
       await p.waitForTimeout(150);
@@ -857,6 +901,18 @@ async function run() {
       await p.goto(`${base}/?accessibility=required`);
       await waitForBoot(p);
       await p.locator(".home-column-label").waitFor({ state: "visible", timeout: 5000 });
+      const dot = p.locator("#settings-permission-dot");
+      await dot.waitFor({ state: "visible", timeout: 5000 });
+      for (const state of ["expanded", "collapsed", "expanded"]) {
+        if (await p.locator(".workspace").getAttribute("data-sidebar") !== state) await p.locator("#sidebar-toggle").click();
+        await p.waitForTimeout(320);
+        const pinned = await dot.evaluate(node => {
+          const mark = node.getBoundingClientRect();
+          const gear = document.querySelector("#settings-button svg").getBoundingClientRect();
+          return Math.abs(mark.x + mark.width / 2 - gear.right) < 1 && Math.abs(mark.y + mark.height / 2 - gear.top - 1) < 1;
+        });
+        assert(pinned, "Settings permission indicator moved away from its icon in " + state);
+      }
       assert(await p.locator(".home").getAttribute("data-manage") === null, "Home starts without its manage mode");
       for (const id of ["caffeinate", "activity", "proxy"]) {
         const bolt = p.locator(`[data-home-tool="${id}"] button.bolt-toggle`);
@@ -876,11 +932,25 @@ async function run() {
       assert(await p.locator('[data-home-tool="meetings"] [data-tool-include]').count() === 0, "Detect meetings has no At open bolt");
       assert(await p.locator('[data-home-tool="activity"] [data-permission-missing="activity"]').isVisible(), "a tool that waits for a permission says so on its row");
       await checkNoHorizontalOverflow(p, "home with At open");
+      // The two-column Home can leave less room for the tool name than the minimum window.
+      await p.setViewportSize({ width: 1280, height: 1050 });
+      const activity = p.locator('[data-home-tool="activity"]');
+      assert(await activity.locator("strong").evaluate(el => el.scrollWidth <= el.clientWidth), "Appear active must display its full name");
+      assert(await activity.locator(".permission-missing-label").innerText() === "Accessibility", "the prompt names the required permission");
+      await p.setViewportSize({ width: 1040, height: 640 });
       const steps = await p.locator(".home-start-step").count();
       assert(steps >= 3, `Home leads with first steps (got ${steps})`);
       await p.locator(".home-start-step").first().hover();
       await p.locator(".home-start-skip").first().click();
       assert(await p.locator(".home-start-step").count() === steps - 1, "skipping a step removes only that step");
+      const warning = activity.locator("[data-permission-details]");
+      await warning.hover();
+      await p.waitForFunction(() => {
+        const tip = document.querySelector('[data-tip-text="homeAccessibilityTip"]');
+        return tip?.dataset.tip?.includes("Accessibility") && getComputedStyle(tip, "::after").opacity === "1";
+      }, null, { timeout: 4000 });
+      await warning.click();
+      await p.locator('[data-permission-row="accessibility"][data-spotlight]').waitFor({ state: "visible", timeout: 5000 });
       await ctx.close();
     }
     console.log("  ok  Home: At open bolts without a manage mode, permission on its row, a step can be skipped");
@@ -892,6 +962,12 @@ async function run() {
       attachErrorGuards(p);
       await p.goto(`${base}/`);
       await waitForBoot(p);
+      const boards = p.locator('#home-tools [data-home-tool="whiteboard"]');
+      assert(await boards.locator("strong").textContent() === (language === "es" ? "Pizarras" : "Boards"), "Home offers the local board library");
+      assert(await boards.locator(".power, [data-tool-include]").count() === 0, "Boards has no power switch or startup setting");
+      await boards.locator(".home-tool-link").click();
+      await p.locator('[data-module-view="whiteboard"]').waitFor({ state: "visible", timeout: 5000 });
+      await p.locator('.sidebar [data-view="tools"]').click();
       await p.keyboard.press("Meta+k");
       await p.locator("#jump-window").waitFor({ state: "visible", timeout: 5000 });
       await p.locator("#jump-results .ln-row").first().waitFor({ state: "visible", timeout: 5000 });
@@ -901,6 +977,20 @@ async function run() {
       const pillTexts = await p.locator("#jump-results .ln-act").allTextContents();
       assert(!pillTexts.some(text => /Lazy Worker/.test(text)), `no row repeats "Open in Lazy Worker" as a pill, got ${JSON.stringify(pillTexts)}`);
       assert(await p.locator("#jump-results .ln-row[aria-selected='true'] .ln-open").isVisible(), "the selected row has its open icon");
+      await p.locator("#jump-input").fill("pizarra");
+      await p.locator('#jump-results .ln-act[data-active="true"]', { hasText: language === "es" ? "Biblioteca" : "Library" }).waitFor();
+      // Search adds meeting results asynchronously, after the user can already press Tab.
+      await p.keyboard.press("Tab");
+      await p.waitForTimeout(400);
+      assert(await p.locator("#jump-input").evaluate(input => input === document.activeElement), "Home transition preserves search focus");
+      const activeAction = p.locator('#jump-results .ln-act[data-active="true"]');
+      assert(await activeAction.textContent() === (language === "es" ? "Abrir pizarra" : "Open board"), "late results must preserve Tab");
+      await p.keyboard.press("Shift+Tab");
+      assert(await activeAction.textContent() === (language === "es" ? "Biblioteca" : "Library"), "Shift+Tab returns to the library");
+      await p.keyboard.press("Enter");
+      await p.locator('[data-module-view="whiteboard"]').waitFor({ state: "visible", timeout: 5000 });
+      await p.keyboard.press("Meta+k");
+      await p.locator("#jump-input").waitFor({ state: "visible" });
       // Enter runs the main action of the first row: Keep awake, on in the sample, turns off.
       await p.locator("#jump-input").fill(language === "es" ? "mantener despierto" : "keep awake");
       await p.waitForTimeout(150);
@@ -929,6 +1019,38 @@ async function run() {
       await lp.locator(".ln-row").first().waitFor({ state: "visible", timeout: 10000 });
       assert(await lp.locator(".ln-origin").evaluateAll(nodes => nodes.every(node => node.dataset.kind === "remote")), "the launcher names only other devices");
       assert(!(await lp.locator(".ln-act").allTextContents()).some(text => /Lazy Worker/.test(text)), "the launcher has no Open in Lazy Worker pill");
+      for (const query of ["screen", "scren", "pantala", "anotar pantalla", "annotate screen"]) {
+        await lp.locator(".ln-input").fill(query);
+        const screen = lp.locator('.ln-row[aria-selected="true"]');
+        assert(await screen.locator(".ln-title").textContent() === (language === "es" ? "Anotar pantalla" : "Annotate screen"), query);
+        assert(await screen.locator(".ln-act").count() === 1, "screen annotation should have its own row");
+        assert(await screen.locator('.ln-act[data-active="true"]').textContent() === (language === "es" ? "Dibujar" : "Draw"), query);
+      }
+      for (const query of ["pizarra", "pizzarra", "board"]) {
+        await lp.locator(".ln-input").fill(query);
+        const board = lp.locator('.ln-row[aria-selected="true"]');
+        assert(await board.locator(".ln-title").textContent() === (language === "es" ? "Pizarras" : "Boards"), query);
+        assert(await board.locator('.ln-act[data-active="true"]').textContent() === (language === "es" ? "Biblioteca" : "Library"), query);
+        if (query === "pizarra") {
+          const actions = board.locator(".ln-act");
+          assert(await actions.locator("svg").count() === await actions.count(), "each Board action needs an icon");
+          for (const [key, expanded] of [["Tab", 1], ["Shift+Tab", 0]]) {
+            await lp.keyboard.press(key);
+            await lp.waitForFunction(index => {
+              const buttons = document.querySelectorAll('.ln-row[aria-selected="true"] .ln-act');
+              return buttons.length === 3 && [...buttons].every((button, i) => {
+                const label = button.querySelector(".ln-act-label");
+                return i === index ? label.offsetWidth > 0 && getComputedStyle(label).opacity === "1" : label.offsetWidth === 0;
+              });
+            }, expanded, { timeout: 3000 });
+          }
+        }
+        const labels = await board.locator(".ln-act").allTextContents();
+        const expected = language === "es"
+          ? ["Biblioteca", "Abrir pizarra", "Nueva pizarra"]
+          : ["Library", "Open board", "New board"];
+        assert(expected.every(label => labels.includes(label)), `${language}: missing Board actions for ${query}`);
+      }
       await lp.locator(".ln-input").fill(language === "es" ? "mantener despierto" : "keep awake");
       await lp.waitForTimeout(150);
       await lp.locator(".ln-row").first().locator(".ln-act", { hasText: language === "es" ? "Apagar" : "Turn off" }).click();
@@ -939,6 +1061,59 @@ async function run() {
       await launch.close();
     }
     console.log("  ok  one search that executes: Cmd+K and the Quick launcher share rows, keys and actions (EN, ES)");
+
+    // Exercise both shipped editor entry points with real pointer input.
+    for (const surface of ["board", "overlay"]) {
+      const boards = await browser.newContext({ viewport: { width: 1040, height: 640 }, locale: "en-US" });
+      const editor = await boards.newPage();
+      attachErrorGuards(editor);
+      editor.setDefaultTimeout(5000);
+      await editor.goto(`${base}/whiteboard-${surface}.html`);
+      await editor.locator("#surface").waitFor({ state: "visible" });
+      // The preview Screen strip is at the top, the Board toolbar at the bottom.
+      await editor.keyboard.press("l");
+      const quick = editor.locator("#quick");
+      await quick.locator("[data-hint-text]").nth(1).hover();
+      const hint = editor.locator(".control-hint");
+      await hint.waitFor({ state: "visible" });
+      const strip = await quick.boundingBox();
+      const tip = await hint.boundingBox();
+      if (!strip || !tip || (surface === "overlay" ? tip.y < strip.y + strip.height : tip.y + tip.height > strip.y)) {
+        throw new Error(`${surface}: laser tooltip must open away from the main toolbar`);
+      }
+      await editor.mouse.move(100, 180);
+      await editor.keyboard.press("p");
+      const drag = async (x, y, x2, y2) => {
+        await editor.mouse.move(x, y);
+        await editor.mouse.down();
+        await editor.mouse.move(x2, y2, { steps: 12 });
+        await editor.mouse.up();
+      };
+      await drag(120, 170, 230, 210);
+      await drag(560, 170, 680, 210);
+      const marks = editor.locator("#surface [data-object]");
+      await marks.nth(1).waitFor({ state: "attached" });
+      await editor.keyboard.press("Control+n");
+      const playback = editor.locator("#wb-narration");
+      const add = playback.locator('button[aria-label="Add area"]');
+      await add.click();
+      await drag(90, 130, 270, 250);
+      await add.click();
+      await drag(510, 130, 740, 250);
+      const areas = editor.locator(".wb-playback-frame");
+      await areas.nth(1).waitFor({ state: "attached" });
+      await add.click();
+      await drag(240, 140, 530, 235);
+      assert(await areas.count() === 1, `${surface}: overlapping playback areas should merge`);
+      await playback.locator('button[aria-label="Pause"]').click();
+      await editor.keyboard.press("Escape");
+      await playback.waitFor({ state: "hidden" });
+      assert(await marks.count() === 2, `${surface}: exiting narration should restore the scene`);
+      await editor.keyboard.press("Meta+z");
+      assert(await marks.count() === 1, `${surface}: narration should not write to undo history`);
+      await boards.close();
+    }
+    console.log("  ok  Boards and Screen draw, narrate, merge areas, exit and undo");
 
     assert(errors.length === 0, `WebKit console/page errors:\n${errors.join("\n")}`);
     console.log("test-ui: ok");

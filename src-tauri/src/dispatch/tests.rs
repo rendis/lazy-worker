@@ -432,6 +432,7 @@ fn the_launcher_window_runs_only_its_allowed_actions_and_never_accepts_remote_or
         json!({"command": "deleteMeeting", "args": {"id": "m1"}}),
         json!({"command": "saveProxyApps", "args": {"apps": []}}),
         json!({"command": "setLauncherShortcut", "args": {"shortcut": {"enabled": true, "alt": true, "cmd": false, "ctrl": false, "shift": false, "key": "space"}}}),
+        json!({"command": "setWhiteboardShortcut", "args": {"shortcut": {"enabled": true, "alt": true, "cmd": false, "ctrl": false, "shift": false, "key": "space"}}}),
     ] {
         assert_eq!(plan(&route, &request(value.clone())), Plan::Refuse, "{value}");
     }
@@ -441,12 +442,14 @@ fn the_launcher_window_runs_only_its_allowed_actions_and_never_accepts_remote_or
     for value in [
         json!({"command": "getLauncherSnapshot"}),
         json!({"command": "getLauncherStatus"}),
+        json!({"command": "getWhiteboardStatus"}),
         json!({"command": "refreshLauncher"}),
         json!({"command": "openLauncher"}),
         json!({"command": "hideLauncher", "args": {}}),
         json!({"command": "resizeLauncher", "args": {"height": 300.0}}),
         json!({"command": "openInApp", "args": {"route": "proxy"}}),
         json!({"command": "setLauncherShortcut", "args": {"shortcut": {"enabled": true, "alt": true, "cmd": false, "ctrl": false, "shift": false, "key": "space"}}}),
+        json!({"command": "setWhiteboardShortcut", "args": {"shortcut": {"enabled": true, "alt": true, "cmd": false, "ctrl": false, "shift": false, "key": "space"}}}),
     ] {
         let req = request(value.clone());
         assert_eq!(authorize(full, &req, &preferences), Err("localOnly"), "{value}");
@@ -1749,4 +1752,130 @@ fn a_remote_read_of_the_preferences_shows_what_a_provider_server_is_and_nothing_
     }
     let local = preferences_view(&preferences, Origin::Local).unwrap();
     assert_eq!(local["providers"][0]["extraHeaders"][0]["value"], "ws-secret");
+}
+
+#[test]
+fn whiteboard_windows_are_local_only_and_confined_to_their_allowlist() {
+    let preferences = Preferences::default();
+    let full = Origin::Remote(Permissions { granted: Level::Full.granted(), ..Permissions::default() });
+    let wb_commands = [
+        json!({"command": "getWhiteboardState"}),
+        json!({"command": "startWhiteboardScreen"}),
+        json!({"command": "openWhiteboardBoard", "args": {"floating": true}}),
+        json!({"command": "switchWhiteboardSurface", "args": {"surface": "board"}}),
+        json!({"command": "toggleWhiteboardBoardExpanded"}),
+        json!({"command": "setWhiteboardScreenMode", "args": {"mode": "interact"}}),
+        json!({"command": "toggleWhiteboardContentHidden"}),
+        json!({"command": "toggleWhiteboardToolbarHidden"}),
+        json!({"command": "beginWhiteboardRegion"}),
+        json!({"command": "confirmWhiteboardRegion", "args": {"rect": {"x": 10, "y": 20, "width": 300, "height": 200}}}),
+        json!({"command": "cancelWhiteboardRegion"}),
+        json!({"command": "setWhiteboardScopeFull"}),
+        json!({"command": "setWhiteboardStrokeActive", "args": {"owner": null}}),
+        json!({"command": "setWhiteboardDisplayMarks", "args": {"displayId": "display-1", "hasMarks": true}}),
+        json!({"command": "reassignWhiteboardDisplay", "args": {"fromDisplay": "display-2", "toDisplay": "display-1"}}),
+        json!({"command": "finishWhiteboardScreen"}),
+        json!({"command": "finishWhiteboardAll"}),
+        json!({"command": "listWhiteboardLibrary", "args": {"automatic": true}}),
+        json!({"command": "searchWhiteboardTitles", "args": {"query": "demo"}}),
+        json!({"command": "createWhiteboardFolder", "args": {"name": "Work"}}),
+        json!({"command": "renameWhiteboardFolder", "args": {"id": "0123456789abcdef0123456789abcdef", "name": "Renamed"}}),
+        json!({"command": "deleteWhiteboardFolder", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
+        json!({"command": "createWhiteboardBoard", "args": {"title": "Untitled"}}),
+        json!({"command": "openWhiteboardBoardRecord", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
+        json!({"command": "saveWhiteboardBoard", "args": {"id": "0123456789abcdef0123456789abcdef", "document": {"objects": []}}}),
+        json!({"command": "updateWhiteboardBoardMeta", "args": {"id": "0123456789abcdef0123456789abcdef", "favorite": true}}),
+        json!({"command": "deleteWhiteboardBoard", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
+        json!({"command": "storeWhiteboardAsset", "args": {"dataBase64": ""}}),
+        json!({"command": "exportWhiteboardFile", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
+        json!({"command": "importWhiteboardFile", "args": {"dataBase64": ""}}),
+        json!({"command": "storeWhiteboardScreenAsset", "args": {"dataBase64": ""}}),
+        json!({"command": "recognizeWhiteboardInk", "args": {"width":1, "height":1, "pixelsBase64":"AA=="}}),
+        json!({"command": "shareWhiteboardImage", "args": {"pngBase64": ""}}),
+        json!({"command": "copyWhiteboardImage", "args": {"pngBase64": ""}}),
+        json!({"command": "captureWhiteboardScreen", "args": {}}),
+        json!({"command": "saveWhiteboardPng", "args": {"pngBase64": "", "suggestedName": "capture"}}),
+        json!({"command": "saveWhiteboardExportFile", "args": {"id": "0123456789abcdef0123456789abcdef", "suggestedName": "board"}}),
+        json!({"command": "requestWhiteboardScreenCapture", "args": {"scope": "whole"}}),
+        json!({"command": "saveWhiteboardPreview", "args": {"id": "0123456789abcdef0123456789abcdef", "pngBase64": ""}}),
+    ];
+
+    assert_eq!(Route::of_window("whiteboard-board", |_| false), Ok(Route::WhiteboardBoard));
+    for label in ["whiteboard-controls", "whiteboard-overlay-display-1"] {
+        assert_eq!(Route::of_window(label, |_| false), Ok(Route::WhiteboardScreen), "{label}");
+    }
+    assert_eq!(Route::of_window("whiteboard-overlay-../bad", |_| false), Err("notPermitted"));
+
+    for value in wb_commands {
+        let parsed = request(value.clone());
+        assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+        assert!(!parsed.runs_on_viewer(), "{value}");
+        assert_eq!(authorize(full, &parsed, &preferences), Err("localOnly"), "{value}");
+        assert_eq!(authorize(Origin::Local, &parsed, &preferences), Ok(()), "{value}");
+        assert_eq!(plan(&Route::Local, &parsed), Plan::Here, "{value}");
+        assert_eq!(plan(&Route::Device(DEVICE.into()), &parsed), Plan::Refuse, "{value}");
+        assert_eq!(plan(&Route::Floating, &parsed), Plan::Refuse, "{value}");
+    }
+
+    // Ephemeral Screen overlays and Controls strips must NEVER read, mutate, delete, or export the encrypted library.
+    for library_cmd in [
+        json!({"command": "listWhiteboardLibrary", "args": {"automatic": false}}),
+        json!({"command": "deleteWhiteboardBoard", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
+        json!({"command": "exportWhiteboardFile", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
+        json!({"command": "saveWhiteboardExportFile", "args": {"id": "0123456789abcdef0123456789abcdef", "suggestedName": "x"}}),
+    ] {
+        assert_eq!(plan(&Route::WhiteboardBoard, &request(library_cmd.clone())), Plan::Here, "{library_cmd}");
+        assert_eq!(plan(&Route::WhiteboardScreen, &request(library_cmd.clone())), Plan::Refuse, "{library_cmd}");
+    }
+
+    // Whiteboard windows must never reach Meetings, Shell, Files, or other feature commands.
+    for forbidden in [
+        json!({"command": "getMeetingsState"}),
+        json!({"command": "listMeetings", "args": {"filter": {}}}),
+        json!({"command": "openShell", "args": {"id": DEVICE}}),
+        json!({"command": "listFiles", "args": {"root": "r", "path": ""}}),
+        json!({"command": "getDevices"}),
+    ] {
+        assert_eq!(plan(&Route::WhiteboardBoard, &request(forbidden.clone())), Plan::Refuse, "{forbidden}");
+        assert_eq!(plan(&Route::WhiteboardScreen, &request(forbidden.clone())), Plan::Refuse, "{forbidden}");
+    }
+}
+
+#[test]
+fn whiteboard_gallery_and_quit_reply_are_exclusive_to_the_board_window() {
+    let preferences = Preferences::default();
+    let full = Origin::Remote(Permissions { granted: Level::Full.granted(), ..Permissions::default() });
+    for (command, read) in [
+        (json!({"command": "replyWhiteboardQuit", "args": {"serial": 1, "saved": true}}), false),
+        (json!({"command": "readWhiteboardGallery"}), true),
+        (json!({"command": "writeWhiteboardGallery", "args": {"json": "{}"}}), false),
+    ] {
+        let parsed = request(command);
+        assert_eq!(parsed.access(&preferences), Access::LocalOnly);
+        assert_eq!(parsed.is_read(), read);
+        assert!(!parsed.runs_on_viewer());
+        assert!(!parsed.may_be_called_remotely());
+        assert_eq!(authorize(full, &parsed, &preferences), Err("localOnly"));
+        assert_eq!(plan(&Route::WhiteboardBoard, &parsed), Plan::Here);
+        for route in [
+            Route::Local, Route::WhiteboardScreen, Route::Launcher, Route::Floating,
+            Route::FloatingMenu, Route::Preview, Route::Device(DEVICE.into()),
+        ] {
+            assert_eq!(plan(&route, &parsed), Plan::Refuse, "{route:?}");
+        }
+    }
+}
+
+#[test]
+fn whiteboard_image_fetch_is_local_and_limited_to_whiteboard_surfaces() {
+    let parsed = request(json!({"command":"fetchWhiteboardImage","args":{"url":"https://example.org/picture.png"}}));
+    assert_eq!(parsed.access(&Preferences::default()), Access::LocalOnly);
+    assert!(parsed.is_read());
+    assert!(!parsed.runs_on_viewer());
+    assert!(!parsed.may_be_called_remotely());
+    assert_eq!(plan(&Route::WhiteboardBoard, &parsed), Plan::Here);
+    assert_eq!(plan(&Route::WhiteboardScreen, &parsed), Plan::Here);
+    for route in [Route::Local, Route::Launcher, Route::Device(DEVICE.into()), Route::Floating, Route::Preview] {
+        assert_eq!(plan(&route, &parsed), Plan::Refuse);
+    }
 }

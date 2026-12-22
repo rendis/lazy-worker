@@ -8,6 +8,7 @@ import type {
   MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
   Theme, UpdateChannel, UpdateProgress, UpdateStatus,
 } from "../desktop-types";
+import { defaultWhiteboardShortcut } from "../desktop-types";
 import * as preview from "../preview";
 import { native, previewQuery, previewVersion } from "../preview/base";
 import type { Viewer } from "../remote";
@@ -104,7 +105,33 @@ export const systemBridge = {
   },
   async saveLauncherShortcut(shortcut: LauncherShortcut): Promise<LauncherShortcut> {
     if (native) return call("setLauncherShortcut", { shortcut });
-    return preview.preferences.saveLauncherShortcut(shortcut);
+    return preview.preferences.saveShortcut("launcherShortcut", shortcut);
+  },
+  async saveWhiteboardShortcut(shortcut: LauncherShortcut): Promise<LauncherShortcut> {
+    if (native) return call("setWhiteboardShortcut", { shortcut });
+    return preview.preferences.saveShortcut("whiteboardShortcut", shortcut);
+  },
+  async getWhiteboardStatus(): Promise<LauncherShortcutStatus> {
+    if (native) return call("getWhiteboardStatus");
+    const { whiteboardShortcut: shortcut, launcherShortcut } = await preview.preferences.getPreferences();
+    const presets = [
+      defaultWhiteboardShortcut,
+      { ...defaultWhiteboardShortcut, key: "w" },
+      { ...defaultWhiteboardShortcut, ctrl: true, alt: false },
+      { ...defaultWhiteboardShortcut, key: "b" },
+    ];
+    return {
+      shortcut,
+      registered: shortcut.enabled && !!shortcut.key,
+      presets: presets.map(item => ({
+        shortcut: item,
+        conflict: preview.preferences.shortcutsMatch(item, launcherShortcut) ? "inUse" : undefined,
+      })),
+    };
+  },
+  async onWhiteboardHotkeyFired(onFire: () => void): Promise<void> {
+    if (native) await listen("whiteboard-hotkey-fired", onFire);
+    else window.addEventListener("whiteboard-hotkey-fired", onFire);
   },
   async getLauncherStatus(): Promise<LauncherShortcutStatus> {
     if (native) return call("getLauncherStatus");

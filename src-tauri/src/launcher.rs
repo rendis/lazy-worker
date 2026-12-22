@@ -3,7 +3,7 @@
 //! without bringing the main panel forward.
 
 use crate::{
-    platform::{self, Look, Shortcut, ShortcutConflict, ShortcutRegistration},
+    platform::{self, Look, Shortcut},
     proxy, reveal, Controller,
 };
 use serde::{Deserialize, Serialize};
@@ -212,24 +212,6 @@ struct RemoteCache {
     installs_loading: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PresetStatus {
-    pub shortcut: Shortcut,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conflict: Option<ShortcutConflict>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShortcutStatus {
-    pub shortcut: Shortcut,
-    pub registered: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conflict: Option<ShortcutConflict>,
-    pub presets: Vec<PresetStatus>,
-}
-
 /// Recommended shortcut presets checked against active OS shortcuts so the user sees free options immediately.
 fn recommended_presets() -> [Shortcut; 4] {
     [
@@ -243,9 +225,7 @@ fn recommended_presets() -> [Shortcut; 4] {
 #[derive(Default)]
 struct Inner {
     host: Option<Arc<dyn Host>>,
-    registration: Option<Box<dyn ShortcutRegistration>>,
-    active_shortcut: Option<Shortcut>,
-    last_conflict: Option<ShortcutConflict>,
+    binding: crate::shortcut::Binding,
     look: Option<Look>,
     shown_at: Option<Instant>,
     height: f64,
@@ -317,70 +297,24 @@ fn apply_shortcut_on_main(app: &AppHandle, shortcut: Shortcut) -> Result<(), pla
         .lock()
         .map_err(|_| platform::SHORTCUT_UNAVAILABLE)?;
 
-    // Drop the old registration first so re-applying the same combo does not self-conflict.
-    let previous = inner.active_shortcut.clone();
-    inner.registration.take();
-
-    if !shortcut.enabled || shortcut.key.is_empty() {
-        inner.active_shortcut = Some(shortcut);
-        inner.last_conflict = None;
-        return Ok(());
-    }
-
     let trigger_app = app.clone();
-    let callback = Box::new(move || {
+    inner.binding.apply(system.global_shortcut.as_ref(), shortcut, move || {
         let _ = trigger_app.emit_to("main", "launcher-hotkey-fired", ());
         toggle(&trigger_app);
-    });
-    match system.global_shortcut.register(&shortcut, callback) {
-        Ok(reg) => {
-            inner.registration = Some(reg);
-            inner.active_shortcut = Some(shortcut);
-            inner.last_conflict = None;
-            Ok(())
-        }
-        Err(code) => {
-            let detected = system.global_shortcut.check_conflict(&shortcut).or(Some(
-                if code == platform::SHORTCUT_IN_USE {
-                    ShortcutConflict::InUse
-                } else {
-                    ShortcutConflict::Unavailable
-                },
-            ));
-            // Roll back to the previously working shortcut if there was one.
-            if let Some(prev) = previous.filter(|item| item.enabled) {
-                let rollback_app = app.clone();
-                if let Ok(reg) = system.global_shortcut.register(
-                    &prev,
-                    Box::new(move || {
-                        let _ = rollback_app.emit_to("main", "launcher-hotkey-fired", ());
-                        toggle(&rollback_app);
-                    }),
-                ) {
-                    inner.registration = Some(reg);
-                    inner.active_shortcut = Some(prev);
-                    inner.last_conflict = None;
-                    return Err(code);
-                }
-            }
-            inner.last_conflict = detected;
-            Err(code)
-        }
-    }
+    })
 }
 
 /// Current live registration and OS conflict status of the launcher shortcut plus recommended presets.
 pub fn status(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
-    let shortcut = controller
+    let prefs = controller
         .lock()
         .map_err(|_| "workerUnavailable")?
         .activity
-        .preferences()
-        .launcher_shortcut;
+        .preferences();
     let handle = app.clone();
     let (tx, rx) = mpsc::channel();
     app.run_on_main_thread(move || {
-        let result = status_on_main(&handle, shortcut);
+        let result = status_on_main(&handle, prefs.launcher_shortcut, prefs.whiteboard_shortcut);
         let _ = tx.send(result);
     })
     .map_err(|_| "workerUnavailable")?;
@@ -388,34 +322,10 @@ pub fn status(app: &AppHandle, controller: &Controller) -> Result<Value, &'stati
         .unwrap_or(Err("workerUnavailable"))
 }
 
-fn status_on_main(app: &AppHandle, shortcut: Shortcut) -> Result<Value, &'static str> {
+fn status_on_main(app: &AppHandle, shortcut: Shortcut, reserved: Shortcut) -> Result<Value, &'static str> {
     let system = app.state::<platform::System>();
-    let (registered, last_conflict) = {
-        let inner = state(app).inner.lock().map_err(|_| "workerUnavailable")?;
-        (inner.registration.is_some(), inner.last_conflict)
-    };
-    let conflict = if shortcut.enabled && !shortcut.key.is_empty() {
-        system
-            .global_shortcut
-            .check_conflict(&shortcut)
-            .or(if registered { None } else { last_conflict })
-    } else {
-        None
-    };
-    let presets = recommended_presets()
-        .into_iter()
-        .map(|preset| PresetStatus {
-            conflict: system.global_shortcut.check_conflict(&preset),
-            shortcut: preset,
-        })
-        .collect();
-    serde_json::to_value(ShortcutStatus {
-        shortcut,
-        registered,
-        conflict,
-        presets,
-    })
-    .map_err(|_| "workerUnavailable")
+    let inner = state(app).inner.lock().map_err(|_| "workerUnavailable")?;
+    inner.binding.status(system.global_shortcut.as_ref(), &shortcut, &reserved, recommended_presets())
 }
 
 /// Unregisters the global shortcut and cleans up the panel class before exit.
@@ -424,7 +334,7 @@ pub fn stop(app: &AppHandle) {
     let _ = app.run_on_main_thread(move || {
         if let Some(launcher) = handle.try_state::<Launcher>() {
             if let Ok(mut inner) = launcher.inner.lock() {
-                inner.registration.take();
+                inner.binding = Default::default();
             }
         }
         if let Some(win) = window(&handle) {

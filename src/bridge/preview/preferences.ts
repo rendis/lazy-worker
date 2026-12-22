@@ -1,7 +1,7 @@
 // The settings that a browser preview keeps in local storage.
 import {
   type CaffeinateSettings, type ClientRoute, type LauncherShortcut, type MirrorAutoClose, type NotificationSettings, type Preferences, type ProxyApp, type ProxySettings, type RunFor,
-  type Theme, type UpdateChannel, builtInClient, builtInClients, defaultLauncherShortcut, defaults, noClientModels,
+  type Theme, type UpdateChannel, builtInClient, builtInClients, defaultLauncherShortcut, defaultWhiteboardShortcut, defaults, noClientModels,
 } from "../desktop-types";
 import { type Viewer } from "../remote";
 import { type ToolId } from "../tools";
@@ -41,6 +41,7 @@ export function loadPreviewPreferences(): Preferences {
     lastUsed: { ...defaults.lastUsed, ...saved.lastUsed },
     notifications: { ...defaults.notifications, ...saved.notifications },
     launcherShortcut: { ...defaultLauncherShortcut, ...saved.launcherShortcut },
+    whiteboardShortcut: { ...defaultWhiteboardShortcut, ...saved.whiteboardShortcut },
     meetings: { ...defaults.meetings, ...saved.meetings },
     proxy: {
       ...defaults.proxy,
@@ -132,8 +133,16 @@ export async function saveMirrorAutoClose(mode: MirrorAutoClose): Promise<void> 
   savePreview(current => ({ ...current, mirrorAutoClose: mode }));
 }
 
-export async function saveLauncherShortcut(shortcut: LauncherShortcut): Promise<LauncherShortcut> {
+export async function saveShortcut(field: "launcherShortcut" | "whiteboardShortcut", shortcut: LauncherShortcut): Promise<LauncherShortcut> {
   const normalized = { ...shortcut, key: shortcut.key.trim().toLowerCase() };
-  savePreview(current => ({ ...current, launcherShortcut: normalized }));
+  savePreview(current => {
+    const other = field === "launcherShortcut" ? current.whiteboardShortcut : current.launcherShortcut;
+    if (normalized.enabled && shortcutsMatch(normalized, other)) throw new Error("shortcutInUse");
+    return { ...current, [field]: normalized };
+  });
   return normalized;
+}
+
+export function shortcutsMatch(a: LauncherShortcut, b: LauncherShortcut): boolean {
+  return b.enabled && !!a.key && a.key === b.key && a.ctrl === b.ctrl && a.alt === b.alt && a.cmd === b.cmd && a.shift === b.shift;
 }

@@ -11,6 +11,7 @@ mod devices;
 mod dispatch;
 mod inbox;
 mod launcher;
+mod shortcut;
 mod lid;
 mod links;
 mod meetings;
@@ -27,6 +28,7 @@ mod run_for;
 mod keychain_gate;
 mod spawn;
 mod update_note;
+mod whiteboard;
 #[cfg(test)]
 mod test_support;
 
@@ -311,17 +313,30 @@ fn main() {
     // The adapters of this system, built once. Domain types take the fields they need.
     let system = platform::system();
     // The pictures of shared screens come from the vault through a scheme of their own, with no copy kept by the web view.
-    let builder = tauri::Builder::default().manage(system).register_asynchronous_uri_scheme_protocol(meetings::screens::protocol::SCHEME, |context, request, responder| {
-        let (app, window, path) = (context.app_handle().clone(), context.webview_label().to_owned(), request.uri().path().to_owned());
-        // The vault may ask for Touch ID or wait on a write, so the answer is made off the thread of the web view.
-        meetings::screens::protocol::spawn(move || {
-            let vault = app.try_state::<Controller>().and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.vault()));
-            responder.respond(match vault {
-                Some(vault) => meetings::screens::protocol::respond(&vault, &window, &path),
-                None => tauri::http::Response::builder().status(404).header("Cache-Control", "no-store").body(Vec::new()).expect("a fixed response"),
+    let builder = tauri::Builder::default()
+        .manage(system)
+        .register_asynchronous_uri_scheme_protocol(meetings::screens::protocol::SCHEME, |context, request, responder| {
+            let (app, window, path) = (context.app_handle().clone(), context.webview_label().to_owned(), request.uri().path().to_owned());
+            // The vault may ask for Touch ID or wait on a write, so the answer is made off the thread of the web view.
+            meetings::screens::protocol::spawn(move || {
+                let vault = app.try_state::<Controller>().and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.vault()));
+                responder.respond(match vault {
+                    Some(vault) => meetings::screens::protocol::respond(&vault, &window, &path),
+                    None => tauri::http::Response::builder().status(404).header("Cache-Control", "no-store").body(Vec::new()).expect("a fixed response"),
+                });
+            });
+        })
+        .register_asynchronous_uri_scheme_protocol(whiteboard::storage::protocol::SCHEME, |context, request, responder| {
+            let (app, window, uri) = (context.app_handle().clone(), context.webview_label().to_owned(), request.uri().clone());
+            whiteboard::storage::protocol::spawn(move || {
+                if uri.host() == Some("screen") {
+                    responder.respond(app.state::<whiteboard::screen_assets::ScreenAssets>().respond(&window, &uri));
+                    return;
+                }
+                let store = whiteboard::host::store(&app);
+                responder.respond(whiteboard::storage::protocol::respond(store.as_deref(), &window, &uri));
             });
         });
-    });
     #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(single_instance::plugin())
@@ -610,6 +625,8 @@ fn main() {
             }
             app.manage(controller);
             app.manage(launcher::Launcher::new());
+            app.manage(whiteboard::Host::new());
+            app.manage(whiteboard::screen_assets::ScreenAssets::default());
             // The panel is made hidden and shows once its page has painted.
             if let Some(panel) = app.get_webview_window("main") {
                 // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame.
@@ -724,12 +741,13 @@ fn main() {
                 presentation::refresh(app.handle());
                 updates::start(app.handle());
                 notifications::install(app.handle());
-                let launcher_shortcut = app
+                let preferences = app
                     .state::<Controller>()
                     .lock()
-                    .map(|tools| tools.activity.preferences().launcher_shortcut)
+                    .map(|tools| tools.activity.preferences())
                     .unwrap_or_default();
-                launcher::install(app.handle(), &launcher_shortcut);
+                launcher::install(app.handle(), &preferences.launcher_shortcut);
+                whiteboard::host::install(app.handle(), &preferences.whiteboard_shortcut, &preferences.launcher_shortcut);
                 app.handle().clone()
             };
             let mut seconds = 0u64;
@@ -767,6 +785,7 @@ fn main() {
                 {
                     tray::refresh(&tray_app);
                     meetings::floating::sync(&tray_app);
+                    whiteboard::host::tick(&tray_app);
                     presentation::refresh(&tray_app);
                     single_instance::reopen_if_requested(&tray_app);
                 }
@@ -783,8 +802,13 @@ fn main() {
         app
     };
     app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, code, .. } if code != Some(tauri::RESTART_EXIT_CODE)
+            && whiteboard::exit::defer(app, code.unwrap_or_default()) => {
+            api.prevent_exit();
+        }
         RunEvent::Exit => {
             launcher::stop(app);
+            whiteboard::host::stop(app);
             #[cfg(target_os = "macos")]
             presentation::stop(app);
             #[cfg(unix)]

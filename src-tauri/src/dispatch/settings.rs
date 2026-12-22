@@ -125,10 +125,34 @@ pub(super) async fn run(
             crate::launcher::open_in_app(app, &route)?;
             Ok(Value::Null)
         }
-        Request::SetLauncherShortcut { shortcut } => {
+        Request::GetWhiteboardStatus => {
+            let prefs = locked("workerUnavailable")?.activity.preferences();
+            crate::whiteboard::host::shortcut_status(app, prefs.whiteboard_shortcut, prefs.launcher_shortcut)
+        }
+        Request::SetLauncherShortcut { ref shortcut } | Request::SetWhiteboardShortcut { ref shortcut } => {
             let normalized = shortcut.normalized()?;
-            crate::launcher::apply_shortcut(app, &normalized)?;
-            update(app, controller, |p| p.launcher_shortcut = normalized.clone())?;
+            let prefs = locked("workerUnavailable")?.activity.preferences();
+            let screen = matches!(request, Request::SetWhiteboardShortcut { .. });
+            let (previous, other) = if screen {
+                (prefs.whiteboard_shortcut, prefs.launcher_shortcut)
+            } else {
+                (prefs.launcher_shortcut, prefs.whiteboard_shortcut)
+            };
+            if crate::shortcut::conflicts(&normalized, &other) {
+                return Err(crate::platform::SHORTCUT_IN_USE);
+            }
+            let apply = if screen { crate::whiteboard::host::apply_shortcut } else { crate::launcher::apply_shortcut };
+            apply(app, &normalized)?;
+            if let Err(err) = update(app, controller, |p| {
+                if screen {
+                    p.whiteboard_shortcut = normalized.clone();
+                } else {
+                    p.launcher_shortcut = normalized.clone();
+                }
+            }) {
+                let _ = apply(app, &previous);
+                return Err(err);
+            }
             json(normalized)
         }
         Request::SetLoginLaunch { enabled } => {

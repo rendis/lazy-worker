@@ -36,6 +36,7 @@ mod speakers;
 mod transcriber;
 mod user_session;
 mod verification;
+mod whiteboard_host;
 
 use super::{Capabilities, SecretStore, System};
 use std::sync::Arc;
@@ -77,7 +78,8 @@ pub fn system() -> System {
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),
         install: install::adapter(),
-        capabilities: Capabilities { processes: true, meetings, ..Capabilities::none() },
+        whiteboard_host: whiteboard_host::adapter(),
+        capabilities: Capabilities { processes: true, meetings, whiteboard: true, ..Capabilities::none() },
     }
 }
 

@@ -757,6 +757,44 @@ export function textField(options: { attributes?: Attributes; class?: string; ro
   return options.rows ? h("textarea", { rows: String(options.rows), ...attributes }) : h("input", { type: "text", ...attributes });
 }
 
+/**
+ * A compound input whose leading icon and text input share one outer focus border (`.lw-icon-field`).
+ * An optional submit button stays independently focusable without highlighting the field wrapper.
+ */
+export function iconField(options: {
+  type?: "text" | "search" | "url";
+  label: string;
+  icon: string | Element;
+  submit?: HTMLButtonElement;
+  class?: string;
+  attributes?: Attributes;
+  onSubmit?: (value: string, event: SubmitEvent) => void;
+}): { field: HTMLElement; input: HTMLInputElement } {
+  const leading = typeof options.icon === "string" ? icon(options.icon) : options.icon;
+  leading.setAttribute("aria-hidden", "true");
+  const input = h("input", {
+    type: options.type ?? "search",
+    placeholder: options.label,
+    "aria-label": options.label,
+    autocomplete: "off",
+    spellcheck: "false",
+    ...options.attributes,
+  });
+  const tag = options.submit || options.onSubmit ? "form" : "div";
+  const field = h(tag, { class: classes("lw-icon-field", options.class) }, leading, input);
+  if (options.submit) {
+    options.submit.type = "submit";
+    field.append(options.submit);
+  }
+  if (options.onSubmit && field instanceof HTMLFormElement) {
+    field.addEventListener("submit", event => {
+      event.preventDefault();
+      options.onSubmit?.(input.value, event);
+    });
+  }
+  return { field, input };
+}
+
 /** A native menu in the look of a field (`.field`). */
 export function selectField(options: { class?: string; attributes?: Attributes; choices?: { value: string; label: Label }[] }): HTMLSelectElement {
   const select = h("select", { class: classes("field", options.class), ...options.attributes });
@@ -889,13 +927,18 @@ export function helpPopover(options: {
  * What a place shows while a feature waits for a permission (`.permission-missing`): "Permission missing" and the one
  * action that fixes it, "Allow". Whoever builds it lifts `hidden` while the permission is missing and answers `allow`.
  */
-export function permissionMissing(options: { feature: string; class?: string; attributes?: Attributes }): { root: HTMLElement; allow: HTMLButtonElement } {
+export function permissionMissing(options: { feature: string; label?: Message; detailsTip?: Message; class?: string; attributes?: Attributes }): { root: HTMLElement; allow: HTMLButtonElement } {
   const allow = actionButton({
     icon: "lock-keyhole-open", label: h("span", { "data-text": "permissionAllow" }, messages.en.permissionAllow), class: "permission-missing-allow",
     attributes: { "data-permission-allow": options.feature },
   });
+  const label = options.label ?? "permissionMissing";
+  const content = [icon("triangle-alert"), h("span", { "data-text": label }, messages.en[label])];
+  const badge = options.detailsTip
+    ? tip({ textKey: options.detailsTip }, h("button", { type: "button", class: "permission-missing-label", "data-permission-details": options.feature }, ...content))
+    : h("span", { class: "permission-missing-label" }, ...content);
   const root = h("span", { class: classes("permission-missing", options.class), "data-permission-missing": options.feature, hidden: true, ...options.attributes },
-    h("span", { class: "permission-missing-label" }, icon("triangle-alert"), h("span", { "data-text": "permissionMissing" }, messages.en.permissionMissing)), allow);
+    badge, allow);
   return { root, allow };
 }
 

@@ -11,14 +11,21 @@ import { isNews, runningBeta } from "./versions";
 // Settings opens the one of the running version, with a link to every version on GitHub, and the panel shows the new
 // ones once after an update.
 
-type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId };
+type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard" };
 export type Release = { version: string; date: string; changes: readonly Change[] };
 
 export const releases: readonly Release[] = [
   {
     version: "1.0.0",
-    date: "2026-12-16",
+    date: "2026-12-21",
     changes: [
+      { en: "Open Boards from Home to sketch on an infinite canvas, connect notes and shapes, and replay a diagram in drawing order. Boards save automatically in an encrypted library on this Mac.",
+        es: "Abre Pizarras desde Inicio para dibujar en un lienzo infinito, conectar notas y figuras y reproducir un diagrama en el orden en que lo dibujaste. Las pizarras se guardan automáticamente en una biblioteca cifrada en este Mac.",
+        tool: "whiteboard" },
+      { en: "Annotate screen lets you draw over your apps or just one area. Press Option+Shift+D to switch between drawing and using your apps. Capture any marks you want to keep before finishing.",
+        es: "Anotar pantalla te permite dibujar sobre tus aplicaciones o solo en un área. Pulsa Opción+Mayús+D para alternar entre dibujar y usar tus aplicaciones. Antes de terminar, captura las marcas que quieras conservar." },
+      { en: "Quick launcher finds Boards and Annotate screen separately, even with a typo. Use Tab and Shift+Tab to move between actions and Return to run one.",
+        es: "El Buscador rápido encuentra Pizarras y Anotar pantalla por separado, incluso con una errata. Usa Tab y Mayús+Tab para cambiar de acción e Intro para ejecutarla." },
       { en: "Meetings can leave through a paired device: under Meetings settings → AI → Way out, choose a device with Shared internet on, and the AI, the ChatGPT and Copilot sign-in and the model downloads all go through it. Each job says Via that device, and when the device is away the work waits instead of using this device's internet.",
         es: "Reuniones puede salir por un dispositivo emparejado: en Ajustes de Reuniones → IA → Por dónde sale, elige un dispositivo con Internet compartido encendido, y la IA, el inicio de sesión de ChatGPT y Copilot y las descargas de modelos salen por él. Cada trabajo dice Vía ese dispositivo, y si el dispositivo no está, el trabajo espera en vez de usar el internet de este." },
       { en: "Shared slides no longer need a 3 GB model on this device: a model that reads images, chosen under AI models in For the slides (Claude Haiku 5.5 found the slide in 20 of 21 real windows), finds the shared area. Only a small copy of the window leaves, at most 512 pixels on a side and once per real change, with faces and people covered on this device first, and the face check here still looks at every picture before it is kept. Qwen3-VL is deleted from the device.",

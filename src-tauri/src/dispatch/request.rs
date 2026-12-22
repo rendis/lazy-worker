@@ -11,6 +11,7 @@ use crate::{
     preferences::{ActivityAwake, Language, NotificationMode, Schedule, SoundName, Theme},
     proxy::{ProxyApp, Role},
     run_for::RunFor,
+    whiteboard,
     ToolId,
 };
 use serde::Deserialize;
@@ -552,6 +553,7 @@ pub enum Request {
     GetLauncherSnapshot,
     /// Current registration and OS conflict status for the launcher shortcut and recommended presets.
     GetLauncherStatus,
+    GetWhiteboardStatus,
     /// Triggers a non-blocking refresh of online paired devices and installed AI clients.
     RefreshLauncher,
     /// Opens the global launcher window.
@@ -564,10 +566,197 @@ pub enum Request {
     OpenInApp { route: String },
     /// Changes the global shortcut that opens the launcher.
     SetLauncherShortcut { shortcut: crate::platform::Shortcut },
+    SetWhiteboardShortcut { shortcut: crate::platform::Shortcut },
     /// Starts all tools marked for Quick start.
     StartSelectedTools,
     /// Stops all tools marked for Quick start that are currently running.
     StopSelectedTools,
+
+    // Whiteboard (`src-tauri/src/whiteboard`). Local-only: single-person desktop workspace.
+    GetWhiteboardState,
+    StartWhiteboardScreen,
+    OpenWhiteboardBoard {
+        #[serde(default = "default_true")]
+        floating: bool,
+        #[serde(default)]
+        board_id: Option<String>,
+    },
+    SwitchWhiteboardSurface { surface: whiteboard::Surface },
+    ToggleWhiteboardBoardExpanded,
+    SetWhiteboardScreenMode { mode: whiteboard::ScreenMode },
+    ToggleWhiteboardContentHidden,
+    ToggleWhiteboardToolbarHidden,
+    BeginWhiteboardRegion,
+    ConfirmWhiteboardRegion { rect: whiteboard::Rect },
+    CancelWhiteboardRegion,
+    SetWhiteboardScopeFull,
+    SetWhiteboardStrokeActive { owner: Option<whiteboard::StrokeOwner> },
+    SetWhiteboardDisplayMarks { display_id: String, has_marks: bool },
+    ReassignWhiteboardDisplay {
+        from_display: String,
+        to_display: String,
+        transfer: Option<u64>,
+        marks: Option<String>,
+    },
+    FinishWhiteboardScreen,
+    FinishWhiteboardAll,
+    ReplyWhiteboardQuit { serial: u32, saved: bool },
+    // Whiteboard encrypted local library (`src-tauri/src/whiteboard/storage`). Local-only.
+    ListWhiteboardLibrary {
+        #[serde(default)]
+        automatic: bool,
+    },
+    SearchWhiteboardTitles { query: String },
+    CreateWhiteboardFolder {
+        name: String,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        parent_id: Option<String>,
+    },
+    MoveWhiteboardFolder {
+        id: String,
+        #[serde(default)]
+        parent_id: Option<String>,
+    },
+    RenameWhiteboardFolder {
+        id: String,
+        name: String,
+        #[serde(default)]
+        color: Option<String>,
+    },
+    DeleteWhiteboardFolder { id: String },
+    CreateWhiteboardBoard {
+        title: String,
+        #[serde(default)]
+        paper: Option<serde_json::Value>,
+        #[serde(default)]
+        folder_id: Option<String>,
+    },
+    OpenWhiteboardBoardRecord { id: String },
+    SaveWhiteboardBoard {
+        id: String,
+        #[serde(default)]
+        expected_revision: Option<u64>,
+        document: serde_json::Value,
+    },
+    UpdateWhiteboardBoardMeta {
+        id: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default, deserialize_with = "deserialize_double_option")]
+        folder_id: Option<Option<String>>,
+        #[serde(default)]
+        favorite: Option<bool>,
+    },
+    DeleteWhiteboardBoard { id: String },
+    StoreWhiteboardAsset { data_base64: String },
+    ExportWhiteboardFile { id: String },
+    ImportWhiteboardFile {
+        data_base64: String,
+        #[serde(default)]
+        folder_id: Option<String>,
+    },
+    StoreWhiteboardScreenAsset { data_base64: String },
+    RecognizeWhiteboardInk { width: u32, height: u32, pixels_base64: String },
+    ShareWhiteboardImage { png_base64: String },
+    CopyWhiteboardImage { png_base64: String },
+    CaptureWhiteboardScreen {
+        #[serde(default)]
+        rect: Option<whiteboard::Rect>,
+    },
+    SaveWhiteboardPng {
+        png_base64: String,
+        suggested_name: String,
+    },
+    SaveWhiteboardExportFile {
+        id: String,
+        suggested_name: String,
+    },
+    RequestWhiteboardScreenCapture {
+        scope: String,
+    },
+    RequestWhiteboardScreenAction {
+        action: String,
+    },
+    SetWhiteboardOverlayUi {
+        can_undo: bool,
+        can_redo: bool,
+        narration_active: bool,
+        #[serde(default)]
+        active_tool: Option<String>,
+        #[serde(default)]
+        last_ink: Option<String>,
+    },
+    ResizeWhiteboardControls {
+        width: f64,
+        height: f64,
+        direction: Option<whiteboard::host::ControlsDirection>,
+    },
+    SetWhiteboardCtrlHints {
+        active: bool,
+    },
+    FetchWhiteboardImage { url: String },
+    ReadWhiteboardGallery,
+    WriteWhiteboardGallery { json: String },
+    SaveWhiteboardPreview {
+        id: String,
+        png_base64: String,
+    },
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Preserves the distinction between an omitted field (`None`) and an explicit `null` (`Some(None)`),
+/// required when clearing a board's `folderId` to move it back to root.
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[cfg(test)]
+mod whiteboard_request_tests {
+    use super::Request;
+
+    #[test]
+    fn update_whiteboard_board_meta_distinguishes_null_from_omitted_folder_id() {
+        let to_root: Request = serde_json::from_str(
+            r#"{"command":"updateWhiteboardBoardMeta","args":{"id":"b1","folderId":null}}"#,
+        )
+        .expect("explicit null folderId deserializes");
+        match to_root {
+            Request::UpdateWhiteboardBoardMeta { folder_id, .. } => assert_eq!(folder_id, Some(None)),
+            _ => panic!("expected UpdateWhiteboardBoardMeta"),
+        }
+
+        let omitted: Request = serde_json::from_str(
+            r#"{"command":"updateWhiteboardBoardMeta","args":{"id":"b1","favorite":true}}"#,
+        )
+        .expect("omitted folderId deserializes");
+        match omitted {
+            Request::UpdateWhiteboardBoardMeta { folder_id, favorite, .. } => {
+                assert_eq!(folder_id, None);
+                assert_eq!(favorite, Some(true));
+            }
+            _ => panic!("expected UpdateWhiteboardBoardMeta"),
+        }
+
+        let to_folder: Request = serde_json::from_str(
+            r#"{"command":"updateWhiteboardBoardMeta","args":{"id":"b1","folderId":"f1"}}"#,
+        )
+        .expect("string folderId deserializes");
+        match to_folder {
+            Request::UpdateWhiteboardBoardMeta { folder_id, .. } => {
+                assert_eq!(folder_id, Some(Some("f1".to_owned())));
+            }
+            _ => panic!("expected UpdateWhiteboardBoardMeta"),
+        }
+    }
 }
 
 /// The other side of a mailbox conversation: a device that this one controls, or a device that controls this one.

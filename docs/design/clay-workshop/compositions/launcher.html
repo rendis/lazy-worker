@@ -1,0 +1,123 @@
+<template>
+  <style>
+    #root { position:absolute; inset:0; overflow:hidden }
+    .set.blank { background-image:url("assets/workshop-blank.webp") }
+    .peek { position:absolute; left:0; top:0; width:420px; height:800px; overflow:hidden }
+    .boss { position:absolute; left:-30px; top:346px; width:512px; height:512px }
+    .boss .pose { transform-origin:50% 95% }
+    .boss .lids { display:none }
+    .display { position:absolute; left:986px; top:218px; width:668px; height:416px; border-radius:36px; overflow:hidden;
+      background:linear-gradient(145deg,#174e55,#0e323a); box-shadow:inset 0 6px 16px #041a24aa }
+    .display svg { position:absolute; inset:0; width:100%; height:100% }
+    .meter { position:absolute; bottom:23px; left:155px; width:358px; height:18px; border-radius:12px; background:#0a2731 }
+    .meter div { height:100%; border-radius:12px; background:#f58753; transform-origin:0 50% }
+  </style>
+  <div id="root" data-composition-id="launcher" data-width="1920" data-height="1080">
+    <div class="workbench" id="launcher-stage" data-layout-allow-overflow data-layout-allow-overlap>
+      <div class="set blank"></div>
+      <div class="display" id="launcher-monitor">
+        <svg viewBox="0 0 668 416">
+          <g id="launcher-grid">
+            <image href="assets/packet-robot.webp" x="65" y="24" width="144" height="144"/>
+            <image href="assets/packet-brain.webp" x="262" y="24" width="144" height="144"/>
+            <image href="assets/packet-spark.webp" x="459" y="24" width="144" height="144"/>
+            <image href="assets/mini-mac.webp" x="65" y="192" width="144" height="144"/>
+            <image href="assets/folder.webp" x="262" y="192" width="144" height="144"/>
+            <image href="assets/token-square.webp" x="459" y="192" width="144" height="144"/>
+            <rect id="launcher-hunt" x="51" y="20" width="172" height="150" rx="36" fill="none" stroke="#ffae68" stroke-width="10"/>
+          </g>
+          <g id="launcher-search">
+            <rect x="52" y="47" width="564" height="289" rx="38" fill="#072832"/>
+            <rect x="52" y="37" width="564" height="289" rx="38" fill="#fff1cc"/>
+            <path d="M54 164H614" stroke="#dcb88d" stroke-width="5"/>
+            <g fill="none" stroke="#1d5452" stroke-width="14" stroke-linecap="round">
+              <circle cx="120" cy="94" r="28"/><path d="M140 115l24 24"/>
+            </g>
+            <g fill="#286f6e">
+              <circle id="launcher-a" cx="210" cy="102" r="14"/>
+              <circle id="launcher-b" cx="260" cy="102" r="14"/>
+              <circle id="launcher-c" cx="310" cy="102" r="14"/>
+            </g>
+            <rect id="launcher-selection" x="80" y="179" width="142" height="130" rx="25" fill="#7dd9bf" stroke="#318d7c" stroke-width="5"/>
+            <image href="assets/packet-robot.webp" x="92" y="187" width="118" height="118"/>
+            <image href="assets/mini-mac.webp" x="274" y="187" width="118" height="118"/>
+            <g id="launcher-folder"><image href="assets/folder.webp" x="454" y="182" width="128" height="128"/></g>
+          </g>
+          <path id="launcher-check" d="M450 205l38 39 79-90" stroke="#2c8460" stroke-width="25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        </svg>
+        <div class="meter"><div id="launcher-meter"></div></div>
+      </div>
+      <div class="peek">
+        <div class="boss" id="launcher-boss">
+          <div class="pose" id="launcher-boss-pose">
+            <svg id="launcher-boss-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+              <image href="assets/inspector-poses.webp" width="1536" height="1024"/>
+            </svg>
+            <div class="lids" id="launcher-boss-lids"></div>
+          </div>
+        </div>
+      </div>
+      <div class="shadow miga-shadow" id="launcher-shadow" style="opacity:0"></div>
+      <div class="miga" id="launcher-puppet">
+        <div class="pose" id="launcher-pose">
+          <svg id="launcher-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+            <image href="assets/miga-poses.webp" width="1536" height="1024"/>
+            <image href="assets/miga-notes.webp" x="1536" width="512" height="512"/>
+            <image href="assets/miga-point.webp" x="2048" width="512" height="512"/>
+          </svg>
+          <div class="lids" id="launcher-lids"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const film = gsap.timeline({paused:true});
+    const {move, pose, swap, blink, wait, arrive, thumbsUp} = makeClayPuppet(film, {
+      sculpt:"#launcher-sculpt", lids:"#launcher-lids", pose:"#launcher-pose", body:"#launcher-puppet", shadow:"#launcher-shadow"
+    });
+    const boss = makeClayPuppet(film, {
+      sculpt:"#launcher-boss-sculpt", lids:"#launcher-boss-lids", pose:"#launcher-boss-pose", body:"#launcher-boss", shadow:"#launcher-boss"
+    });
+    const CHECK = 1, OUTSMARTED = 4, GRUMPY = 5;
+    const NOTES = 6, POINT = 7, HIPS = 4;
+    const HOME = 440;
+    const miga = ["#launcher-puppet", "#launcher-shadow"];
+    const camera = "#launcher-stage";
+    const wide = {scale:1, x:0, y:0}, close = {scale:1.14, x:-120, y:-70};
+    gsap.set(camera, {transformOrigin:"0 0", ...wide});
+    gsap.set("#launcher-boss", {y:470});
+    boss.pose(CHECK, 0);
+    wait(HOME);
+    arrive(.1);
+    move(camera, wide, close, .08, 1.4, "power2.inOut");
+    move("#launcher-meter", {scaleX:1}, {scaleX:.09}, .12, 1.7, "power1.inOut");
+    move("#launcher-boss", {y:470}, {y:0}, 1.55, .38, "back.out(1.6)");
+    move(camera, close, wide, 2.1, .62, "power3.inOut");
+    const reach = swap(POINT, 2.3);
+    const hit = reach + .34;
+    move(miga, {x:HOME}, {x:HOME + 112}, reach, .30, "power2.out");
+    move("#launcher-puppet", {y:0}, {y:-72}, reach + .14, .20, "power2.out");
+    move("#launcher-puppet", {y:-72}, {y:0}, hit + .16, .24, "bounce.out");
+    const back = swap(HIPS, hit + .60);
+    move(miga, {x:HOME + 112}, {x:HOME}, back, .30, "power2.inOut");
+    // The search turns a scan of every shelf into three keyboard choices.
+    gsap.set(["#launcher-search","#launcher-a","#launcher-b","#launcher-c","#launcher-check"], {opacity:0});
+    gsap.set(["#launcher-search","#launcher-folder","#launcher-check"], {transformOrigin:"50% 50%"});
+    [[197,0],[394,0],[394,168],[0,168]].forEach(([x,y],i) =>
+      film.to("#launcher-hunt",{x,y,duration:.21,ease:"power2.out"},.22+i*.42));
+    film.to("#launcher-grid",{opacity:.15,duration:.24},hit);
+    move("#launcher-search",{opacity:0,scale:.68},{opacity:1,scale:1},hit,.38,"back.out(1.4)");
+    film.to(["#launcher-a","#launcher-b","#launcher-c"],{opacity:1,stagger:.24,duration:.11},3.35);
+    film.to("#launcher-selection",{x:182,duration:.32,ease:"power3.inOut"},4.34);
+    film.to("#launcher-selection",{x:364,duration:.32,ease:"power3.inOut"},5.06);
+    film.to("#launcher-folder",{scale:.8,duration:.12},5.78);
+    film.to("#launcher-folder",{scale:1.23,duration:.38,ease:"back.out(2)"},5.9);
+    move("#launcher-check",{opacity:0,scale:.5,y:-86},{opacity:1,scale:.7,y:-86},6.31,.33,"back.out(2)");
+    move("#launcher-meter", {scaleX:.09}, {scaleX:1, backgroundColor:"#87dc85"}, 6.65, .56, "power2.out");
+    boss.swap(OUTSMARTED, 6.9);
+    boss.swap(GRUMPY, 7.65);
+    thumbsUp(7.35);
+    blink(2, 8.02);
+    window.__timelines.launcher = film;
+  </script>
+</template>

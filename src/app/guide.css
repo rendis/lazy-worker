@@ -6,9 +6,9 @@
 .tour-button { width: 28px; height: 28px; }
 .tour-button[aria-expanded="true"] { background: var(--glass); color: var(--text); }
 
-/* The window takes the height of its content, and only the panel under the tabs scrolls when the window is too short for it. */
-.log-window.tour-window { display: flex; flex-direction: column; gap: 16px; width: min(920px, 100%); height: auto; max-height: 100%; padding: 18px 22px 24px; }
-.tour-body { display: flex; flex-direction: column; flex: 0 1 auto; gap: 20px; min-height: 0; overflow: hidden; container: tour / inline-size; }
+/* Keep the frame steady across tools and tour steps. Short windows scroll only the panel below the tabs. */
+.log-window.tour-window { display: flex; flex-direction: column; gap: 16px; width: min(920px, 100%); height: min(620px, 100%); max-height: 100%; padding: 18px 22px 24px; }
+.tour-body { display: flex; flex-direction: column; flex: 1; gap: 20px; min-height: 0; overflow: hidden; container: tour / inline-size; }
 .tour-body > .tour-tabs-head { flex: none; }
 /* The tabs scroll when the window cannot hold them all: their ends fade and an arrow says there is more. */
 .tour-tabs-head { --fade-start: 0px; --fade-end: 0px; position: relative; display: flex; }
@@ -84,9 +84,6 @@
 .tour-controls[hidden] { display: none; }
 .tour-footer [data-gone] { opacity: 0; pointer-events: none; }
 .tour-controls > * { transition: opacity var(--motion-fade-in) ease; }
-/* During the tour the window keeps one height, so its last page does not shrink it. */
-[data-tour] .log-window.tour-window, .log-window.tour-window[data-tour] { height: min(620px, 100%); }
-[data-tour] .tour-body { flex: 1; }
 .tour-end { display: grid; flex: 1; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
 .tour-end-key {
   display: grid;

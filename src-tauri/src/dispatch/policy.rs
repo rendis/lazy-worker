@@ -338,14 +338,64 @@ impl Request {
             | Self::RequestActivityAccessibility
             | Self::GetLauncherSnapshot
             | Self::GetLauncherStatus
+            | Self::GetWhiteboardStatus
             | Self::RefreshLauncher
             | Self::OpenLauncher
             | Self::HideLauncher { .. }
             | Self::ResizeLauncher { .. }
             | Self::OpenInApp { .. }
             | Self::SetLauncherShortcut { .. }
+            | Self::SetWhiteboardShortcut { .. }
             | Self::StartSelectedTools
-            | Self::StopSelectedTools => Access::LocalOnly,
+            | Self::StopSelectedTools
+            | Self::GetWhiteboardState
+            | Self::StartWhiteboardScreen
+            | Self::OpenWhiteboardBoard { .. }
+            | Self::SwitchWhiteboardSurface { .. }
+            | Self::ToggleWhiteboardBoardExpanded
+            | Self::SetWhiteboardScreenMode { .. }
+            | Self::ToggleWhiteboardContentHidden
+            | Self::ToggleWhiteboardToolbarHidden
+            | Self::BeginWhiteboardRegion
+            | Self::ConfirmWhiteboardRegion { .. }
+            | Self::CancelWhiteboardRegion
+            | Self::SetWhiteboardScopeFull
+            | Self::SetWhiteboardStrokeActive { .. }
+            | Self::SetWhiteboardDisplayMarks { .. }
+            | Self::ReassignWhiteboardDisplay { .. }
+            | Self::FinishWhiteboardScreen
+            | Self::FinishWhiteboardAll
+            | Self::ReplyWhiteboardQuit { .. }
+            | Self::FetchWhiteboardImage { .. }
+            | Self::ReadWhiteboardGallery
+            | Self::ListWhiteboardLibrary { .. }
+            | Self::SearchWhiteboardTitles { .. }
+            | Self::CreateWhiteboardFolder { .. }
+            | Self::MoveWhiteboardFolder { .. }
+            | Self::RenameWhiteboardFolder { .. }
+            | Self::DeleteWhiteboardFolder { .. }
+            | Self::CreateWhiteboardBoard { .. }
+            | Self::OpenWhiteboardBoardRecord { .. }
+            | Self::SaveWhiteboardBoard { .. }
+            | Self::UpdateWhiteboardBoardMeta { .. }
+            | Self::DeleteWhiteboardBoard { .. }
+            | Self::StoreWhiteboardAsset { .. }
+            | Self::ExportWhiteboardFile { .. }
+            | Self::ImportWhiteboardFile { .. }
+            | Self::StoreWhiteboardScreenAsset { .. }
+            | Self::RecognizeWhiteboardInk { .. }
+            | Self::ShareWhiteboardImage { .. }
+            | Self::CopyWhiteboardImage { .. }
+            | Self::CaptureWhiteboardScreen { .. }
+            | Self::SaveWhiteboardPng { .. }
+            | Self::SaveWhiteboardExportFile { .. }
+            | Self::RequestWhiteboardScreenCapture { .. }
+            | Self::RequestWhiteboardScreenAction { .. }
+            | Self::SetWhiteboardOverlayUi { .. }
+            | Self::ResizeWhiteboardControls { .. }
+            | Self::SetWhiteboardCtrlHints { .. }
+            | Self::WriteWhiteboardGallery { .. }
+            | Self::SaveWhiteboardPreview { .. } => Access::LocalOnly,
             Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
             | Self::MailboxPollSecrets
@@ -632,11 +682,61 @@ impl Request {
             | Self::ResizeLauncher { .. }
             | Self::OpenInApp { .. }
             | Self::SetLauncherShortcut { .. }
+            | Self::SetWhiteboardShortcut { .. }
             | Self::StartSelectedTools
             | Self::StopSelectedTools
+            | Self::StartWhiteboardScreen
+            | Self::OpenWhiteboardBoard { .. }
+            | Self::SwitchWhiteboardSurface { .. }
+            | Self::ToggleWhiteboardBoardExpanded
+            | Self::SetWhiteboardScreenMode { .. }
+            | Self::ToggleWhiteboardContentHidden
+            | Self::ToggleWhiteboardToolbarHidden
+            | Self::BeginWhiteboardRegion
+            | Self::ConfirmWhiteboardRegion { .. }
+            | Self::CancelWhiteboardRegion
+            | Self::SetWhiteboardScopeFull
+            | Self::SetWhiteboardStrokeActive { .. }
+            | Self::SetWhiteboardDisplayMarks { .. }
+            | Self::ReassignWhiteboardDisplay { .. }
+            | Self::FinishWhiteboardScreen
+            | Self::FinishWhiteboardAll
+            | Self::ReplyWhiteboardQuit { .. }
+            | Self::CreateWhiteboardFolder { .. }
+            | Self::MoveWhiteboardFolder { .. }
+            | Self::RenameWhiteboardFolder { .. }
+            | Self::DeleteWhiteboardFolder { .. }
+            | Self::CreateWhiteboardBoard { .. }
+            | Self::OpenWhiteboardBoardRecord { .. }
+            | Self::SaveWhiteboardBoard { .. }
+            | Self::UpdateWhiteboardBoardMeta { .. }
+            | Self::DeleteWhiteboardBoard { .. }
+            | Self::StoreWhiteboardAsset { .. }
+            | Self::ImportWhiteboardFile { .. }
+            | Self::StoreWhiteboardScreenAsset { .. }
+            | Self::RecognizeWhiteboardInk { .. }
+            | Self::ShareWhiteboardImage { .. }
+            | Self::CopyWhiteboardImage { .. }
+            | Self::CaptureWhiteboardScreen { .. }
+            | Self::SaveWhiteboardPng { .. }
+            | Self::SaveWhiteboardExportFile { .. }
+            | Self::RequestWhiteboardScreenCapture { .. }
+            | Self::RequestWhiteboardScreenAction { .. }
+            | Self::SetWhiteboardOverlayUi { .. }
+            | Self::ResizeWhiteboardControls { .. }
+            | Self::SetWhiteboardCtrlHints { .. }
+            | Self::WriteWhiteboardGallery { .. }
+            | Self::SaveWhiteboardPreview { .. }
             | Self::WindowReady => false,
             Self::GetLauncherSnapshot
             | Self::GetLauncherStatus
+            | Self::GetWhiteboardStatus
+            | Self::GetWhiteboardState
+            | Self::FetchWhiteboardImage { .. }
+            | Self::ReadWhiteboardGallery
+            | Self::ListWhiteboardLibrary { .. }
+            | Self::SearchWhiteboardTitles { .. }
+            | Self::ExportWhiteboardFile { .. }
             | Self::MailboxPoll
             | Self::MailboxPollSecrets
             | Self::MailboxRead { .. }
@@ -937,14 +1037,64 @@ impl Request {
             | Self::RejectMeetingName { .. }
             | Self::GetLauncherSnapshot
             | Self::GetLauncherStatus
+            | Self::GetWhiteboardStatus
             | Self::RefreshLauncher
             | Self::OpenLauncher
             | Self::HideLauncher { .. }
             | Self::ResizeLauncher { .. }
             | Self::OpenInApp { .. }
             | Self::SetLauncherShortcut { .. }
+            | Self::SetWhiteboardShortcut { .. }
             | Self::StartSelectedTools
-            | Self::StopSelectedTools => false,
+            | Self::StopSelectedTools
+            | Self::GetWhiteboardState
+            | Self::StartWhiteboardScreen
+            | Self::OpenWhiteboardBoard { .. }
+            | Self::SwitchWhiteboardSurface { .. }
+            | Self::ToggleWhiteboardBoardExpanded
+            | Self::SetWhiteboardScreenMode { .. }
+            | Self::ToggleWhiteboardContentHidden
+            | Self::ToggleWhiteboardToolbarHidden
+            | Self::BeginWhiteboardRegion
+            | Self::ConfirmWhiteboardRegion { .. }
+            | Self::CancelWhiteboardRegion
+            | Self::SetWhiteboardScopeFull
+            | Self::SetWhiteboardStrokeActive { .. }
+            | Self::SetWhiteboardDisplayMarks { .. }
+            | Self::ReassignWhiteboardDisplay { .. }
+            | Self::FinishWhiteboardScreen
+            | Self::FinishWhiteboardAll
+            | Self::ReplyWhiteboardQuit { .. }
+            | Self::FetchWhiteboardImage { .. }
+            | Self::ReadWhiteboardGallery
+            | Self::ListWhiteboardLibrary { .. }
+            | Self::SearchWhiteboardTitles { .. }
+            | Self::CreateWhiteboardFolder { .. }
+            | Self::MoveWhiteboardFolder { .. }
+            | Self::RenameWhiteboardFolder { .. }
+            | Self::DeleteWhiteboardFolder { .. }
+            | Self::CreateWhiteboardBoard { .. }
+            | Self::OpenWhiteboardBoardRecord { .. }
+            | Self::SaveWhiteboardBoard { .. }
+            | Self::UpdateWhiteboardBoardMeta { .. }
+            | Self::DeleteWhiteboardBoard { .. }
+            | Self::StoreWhiteboardAsset { .. }
+            | Self::ExportWhiteboardFile { .. }
+            | Self::ImportWhiteboardFile { .. }
+            | Self::StoreWhiteboardScreenAsset { .. }
+            | Self::RecognizeWhiteboardInk { .. }
+            | Self::ShareWhiteboardImage { .. }
+            | Self::CopyWhiteboardImage { .. }
+            | Self::CaptureWhiteboardScreen { .. }
+            | Self::SaveWhiteboardPng { .. }
+            | Self::SaveWhiteboardExportFile { .. }
+            | Self::RequestWhiteboardScreenCapture { .. }
+            | Self::RequestWhiteboardScreenAction { .. }
+            | Self::SetWhiteboardOverlayUi { .. }
+            | Self::ResizeWhiteboardControls { .. }
+            | Self::SetWhiteboardCtrlHints { .. }
+            | Self::WriteWhiteboardGallery { .. }
+            | Self::SaveWhiteboardPreview { .. } => false,
         }
     }
 
@@ -1009,14 +1159,63 @@ impl Request {
                 | Self::MailboxSetFolder { .. }
                 | Self::GetLauncherSnapshot
                 | Self::GetLauncherStatus
+                | Self::GetWhiteboardStatus
                 | Self::RefreshLauncher
                 | Self::OpenLauncher
                 | Self::HideLauncher { .. }
                 | Self::ResizeLauncher { .. }
                 | Self::OpenInApp { .. }
                 | Self::SetLauncherShortcut { .. }
+                | Self::SetWhiteboardShortcut { .. }
                 | Self::StartSelectedTools
                 | Self::StopSelectedTools
+                | Self::GetWhiteboardState
+                | Self::StartWhiteboardScreen
+                | Self::OpenWhiteboardBoard { .. }
+                | Self::SwitchWhiteboardSurface { .. }
+                | Self::ToggleWhiteboardBoardExpanded
+                | Self::SetWhiteboardScreenMode { .. }
+                | Self::ToggleWhiteboardContentHidden
+                | Self::ToggleWhiteboardToolbarHidden
+                | Self::BeginWhiteboardRegion
+                | Self::ConfirmWhiteboardRegion { .. }
+                | Self::CancelWhiteboardRegion
+                | Self::SetWhiteboardScopeFull
+                | Self::SetWhiteboardStrokeActive { .. }
+                | Self::SetWhiteboardDisplayMarks { .. }
+                | Self::ReassignWhiteboardDisplay { .. }
+                | Self::FinishWhiteboardScreen
+                | Self::FinishWhiteboardAll
+                | Self::ReplyWhiteboardQuit { .. }
+                | Self::FetchWhiteboardImage { .. }
+                | Self::ReadWhiteboardGallery
+                | Self::ListWhiteboardLibrary { .. }
+                | Self::SearchWhiteboardTitles { .. }
+                | Self::CreateWhiteboardFolder { .. }
+                | Self::RenameWhiteboardFolder { .. }
+                | Self::DeleteWhiteboardFolder { .. }
+                | Self::CreateWhiteboardBoard { .. }
+                | Self::OpenWhiteboardBoardRecord { .. }
+                | Self::SaveWhiteboardBoard { .. }
+                | Self::UpdateWhiteboardBoardMeta { .. }
+                | Self::DeleteWhiteboardBoard { .. }
+                | Self::StoreWhiteboardAsset { .. }
+                | Self::ExportWhiteboardFile { .. }
+                | Self::ImportWhiteboardFile { .. }
+                | Self::StoreWhiteboardScreenAsset { .. }
+                | Self::RecognizeWhiteboardInk { .. }
+                | Self::ShareWhiteboardImage { .. }
+                | Self::CopyWhiteboardImage { .. }
+                | Self::CaptureWhiteboardScreen { .. }
+                | Self::SaveWhiteboardPng { .. }
+                | Self::SaveWhiteboardExportFile { .. }
+                | Self::RequestWhiteboardScreenCapture { .. }
+                | Self::RequestWhiteboardScreenAction { .. }
+                | Self::SetWhiteboardOverlayUi { .. }
+                | Self::ResizeWhiteboardControls { .. }
+                | Self::SetWhiteboardCtrlHints { .. }
+                | Self::WriteWhiteboardGallery { .. }
+                | Self::SaveWhiteboardPreview { .. }
         )
     }
 

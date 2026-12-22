@@ -215,6 +215,8 @@
   border: 1px solid var(--pending-border); border-radius: 20px; background: var(--pending-badge);
   color: var(--pending-color); font-size: 11px; font-weight: 680; white-space: nowrap;
 }
+button.permission-missing-label { cursor: pointer; }
+button.permission-missing-label:is(:hover, :focus-visible) { border-color: currentColor; }
 .permission-missing-label .lucide { width: 13px; height: 13px; flex: none; }
 .permission-missing .access-action { height: 26px; padding-inline: 10px; border-radius: 8px; font-size: 12.5px; }
 .permission-missing .access-action .lucide { width: 14px; height: 14px; }

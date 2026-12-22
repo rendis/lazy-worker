@@ -111,6 +111,10 @@ export function executePreview(snapshot: LauncherSnapshot, exec: LauncherExec, t
       snapshot.quickStart.canStartSelected = false;
       snapshot.quickStart.canStopSelected = true;
       return t("launcherDone");
+    case "startWhiteboardScreen":
+    case "openWhiteboardBoard":
+    case "newWhiteboardBoard":
+      return t("launcherDone");
     case "stopSelected":
       snapshot.statuses.caffeinate.mode = "off";
       snapshot.statuses.activity.mode = "off";

@@ -15,4 +15,7 @@ pub trait Clipboard: Send + Sync {
     /// A picture that the person copied, as PNG data. Nothing when the clipboard holds files or
     /// text: a copy of text, such as cells of a table, often carries a picture of itself too.
     fn pasted_image_png(&self) -> Option<Vec<u8>>;
+
+    /// Places a PNG image directly onto the system clipboard.
+    fn write_image_png(&self, png: &[u8]) -> Result<(), Code>;
 }

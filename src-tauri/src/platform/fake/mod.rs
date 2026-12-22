@@ -35,6 +35,7 @@ mod speakers;
 mod transcriber;
 mod user_session;
 mod verification;
+mod whiteboard_host;
 
 pub use applications::Applications;
 pub use clipboard::Clipboard;
@@ -69,6 +70,7 @@ pub use speakers::Speakers;
 pub use transcriber::Transcriber;
 pub use verification::Verification;
 pub use user_session::UserSession;
+pub use whiteboard_host::WhiteboardHostFake;
 
 use super::{Capabilities, System};
 use std::sync::{Arc, Mutex};
@@ -109,6 +111,7 @@ pub fn system() -> System {
         verification: Arc::new(Verification::default()),
         session_activity: Arc::new(SessionActivity::default()),
         install: Arc::new(Install::default()),
+        whiteboard_host: Arc::new(WhiteboardHostFake::default()),
         capabilities: Capabilities {
             processes: true,
             jobs: true,
@@ -126,6 +129,7 @@ pub fn system() -> System {
             login_item: true,
             settings: true,
             meetings: true,
+            whiteboard: true,
         },
     }
 }

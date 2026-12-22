@@ -58,6 +58,9 @@
           <button class="nav-button live-nav" id="live-nav" type="button" hidden>
             <i data-lucide="mic"></i><span data-text="liveNav">In progress</span><span class="live-nav-dot" aria-hidden="true"></span>
           </button>
+          <button class="nav-button" id="whiteboard-nav-button" type="button" data-view="whiteboard" data-local-only>
+            <i data-lucide="pen-tool"></i><span data-text="whiteboard">Boards</span>
+          </button>
         </nav>
         <span id="tool-running-description" data-text="toolRunning" hidden>Running</span>
 
@@ -73,8 +76,11 @@
             <i data-lucide="book-open"></i><span data-text="help">Help</span>
           </button>
           <button id="settings-button" class="nav-button settings-button" type="button" data-view="settings">
-            <i data-lucide="settings"></i><span data-text="settings">Settings</span>
-            <span class="settings-permission-dot" id="settings-permission-dot" aria-hidden="true" hidden></span>
+            <span class="settings-icon">
+              <i data-lucide="settings"></i>
+              <span class="settings-permission-dot" id="settings-permission-dot" aria-hidden="true" hidden></span>
+            </span>
+            <span data-text="settings">Settings</span>
           </button>
           <span data-ui="iconButton" data-ui-icon="moon sun" data-label="homeAppearance" id="appearance-button" data-local-only></span>
         </div>
@@ -367,6 +373,10 @@
           <section class="module-body meetings" id="meetings-body" aria-labelledby="meetings-heading"></section>
         </div>
 
+        <div data-module-view="whiteboard" data-view-wide hidden>
+          <section class="module-body" id="whiteboard-body" aria-labelledby="whiteboard-heading"></section>
+        </div>
+
         <div data-module-view="devices" data-view-wide hidden>
           <span class="devices-actions" id="devices-actions">
             <span data-ui="tip" id="allow-control-tip">
@@ -451,6 +461,21 @@
                       <button type="button" class="shortcut-clear" data-launcher-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
                     </div>
                     <span data-ui="switch" id="launcher-enabled" aria-describedby="launcher-shortcut-description" disabled></span>
+                  </div>
+                </div>
+                <div class="settings-row" id="whiteboard-shortcut-setting" data-local-only>
+                  <div class="settings-text">
+                    <label class="settings-title" for="whiteboard-enabled"><i data-lucide="monitor"></i><span data-text="wbAnnotateScreen">Annotate screen</span></label>
+                    <p class="settings-switch-description" id="whiteboard-shortcut-description" data-text="whiteboardShortcutDescription">Start drawing on screen. Press again to switch between drawing and using your apps.</p>
+                    <div class="shortcut-presets" data-whiteboard-presets></div>
+                    <p class="shortcut-status" data-whiteboard-status role="status" aria-live="polite"></p>
+                  </div>
+                  <div class="settings-shortcut-controls">
+                    <div class="shortcut-field" data-whiteboard-field>
+                      <button type="button" class="shortcut-recorder" id="whiteboard-shortcut-button" data-whiteboard-shortcut aria-describedby="whiteboard-shortcut-description"></button>
+                      <button type="button" class="shortcut-clear" data-whiteboard-clear aria-label="Remove shortcut" hidden><i data-lucide="x"></i></button>
+                    </div>
+                    <span data-ui="switch" id="whiteboard-enabled" aria-describedby="whiteboard-shortcut-description" disabled></span>
                   </div>
                 </div>
               </div>

@@ -7,11 +7,12 @@ import type { Message } from "../i18n/messages";
 // languages and both themes, under src/assets/help/. `[[id]]` in a text is a link to that article.
 
 /** The topics of the list, in its order: the first steps, then one per tool. */
-export type HelpTopic = "start" | "meetings" | "devices" | "ai" | "awake" | "launcher";
+export type HelpTopic = "start" | "meetings" | "whiteboard" | "devices" | "ai" | "awake" | "launcher";
 
 export const topics: readonly { id: HelpTopic; title: Message; icon: string }[] = [
   { id: "start", title: "helpTopicStart", icon: "rocket" },
   { id: "meetings", title: "meetings", icon: "audio-lines" },
+  { id: "whiteboard", title: "whiteboard", icon: "pen-tool" },
   { id: "devices", title: "devices", icon: "monitor-smartphone" },
   { id: "ai", title: "ai", icon: "bot-message-square" },
   { id: "awake", title: "awake", icon: "activity" },
@@ -31,7 +32,7 @@ export type HelpScene = {
   page?: string;
   query?: string;
   /** `optional`: pressed only when it is there, such as a column that may already show. */
-  open: readonly { click: string; wait?: number; optional?: boolean }[];
+  open: readonly ({ click: string; wait?: number; optional?: boolean } | { stroke: readonly [number, number][] })[];
   target: string;
   also?: string;
   frame?: string;
@@ -43,7 +44,7 @@ export type HelpScene = {
 
 export type HelpStep = { title: Message; text: Message; shot?: { alt: Message; scene: HelpScene } };
 
-export type HelpId = "what-is" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher";
+export type HelpId = "what-is" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher";
 
 export type HelpArticle = {
   id: HelpId;
@@ -382,5 +383,19 @@ export const articles: readonly HelpArticle[] = [
     trouble: ["helpLauncherTrouble1"],
     related: ["menu-bar","ai-open"],
     go: {"label":"launcherTitle","place":{"view":"settings","route":"launcher"}},
+  },
+  {
+    id: "whiteboard", topic: "whiteboard", icon: "pen-tool",
+    title: "helpWhiteboardTitle", summary: "helpWhiteboardSummary",
+    steps: [
+      { title: "helpWhiteboardStep1", text: "helpWhiteboardStep1Text", shot: { alt: "helpWhiteboardStep1Alt", scene: { open: [{ click: '.sidebar [data-view="whiteboard"]' }], target: 'button:has-text("{wbNewBoard}")', context: '.wb-search-row', height: 416 } } },
+      { title: "helpWhiteboardStep2", text: "helpWhiteboardStep2Text", shot: { alt: "helpWhiteboardStep2Alt", scene: { page: "whiteboard-board.html", open: [], target: '#tools [data-command="image"]', frame: "body", context: "#tools", width: 580, height: 122 } } },
+      { title: "helpWhiteboardPlay", text: "helpWhiteboardPlayText", shot: { alt: "helpWhiteboardPlayAlt", scene: { page: "whiteboard-board.html", open: [{ stroke: [[440, 400], [453, 413], [478, 378]] }, { stroke: [[496, 400], [593, 400]] }, { click: '[data-command="narrate"]' }], target: '#wb-narration', frame: "body", context: "#wb-narration", height: 208 } } },
+      { title: "helpWhiteboardStep3", text: "helpWhiteboardStep3Text", shot: { alt: "helpWhiteboardStep3Alt", scene: { page: "whiteboard-controls.html", open: [{ click: '[data-action="capture"]' }], target: '[data-action="capture"]', frame: "body", context: "#wb-controls-submenu", width: 490, height: 165 } } },
+    ],
+    tip: "helpWhiteboardTip",
+    trouble: ["helpWhiteboardKeys", "helpWhiteboardTrouble1", "helpWhiteboardTrouble2"],
+    related: ["what-is", "launcher", "menu-bar"],
+    go: { label: "whiteboard", place: { view: "whiteboard", route: "tool:whiteboard" } },
   },
 ];

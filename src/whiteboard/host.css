@@ -1,0 +1,1067 @@
+/* Shared native host styling for Whiteboard overlay, controls strip, and expanded/floating Board. */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body.wb-body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wb-overlay-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.wb-overlay-frame[data-border="true"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border: 3px solid #00a69b;
+  border-radius: 11px;
+  box-shadow: inset 0 0 7px #00a69b30;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.wb-workspace-root {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.wb-board-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: #f9f8ed;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(43, 39, 35, 0.14);
+}
+
+.wb-board-shell[data-mode="expanded"] {
+  border-radius: 0;
+  border: 0;
+}
+
+.wb-board-shell .wb-workspace-root #surface,
+.wb-board-shell .wb-workspace-root #spotlight {
+  position: absolute;
+}
+
+.wb-floating-header[hidden],
+.wb-pill-doc[hidden],
+.wb-pill-surface[hidden] {
+  display: none;
+}
+
+/* Expanded Board floating top glass pills (`create.png` / `board.png`) */
+.wb-pill-doc {
+  position: fixed;
+  top: 17px;
+  left: 18px;
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+}
+
+.wb-pill-surface {
+  position: fixed;
+  top: 17px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+}
+
+.wb-pill-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #2b2f33;
+  cursor: pointer;
+}
+
+.wb-pill-icon-btn:hover {
+  background: rgba(34, 38, 43, 0.08);
+}
+
+.wb-pill-icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.wb-pill-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  max-width: 240px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #1f2328;
+  font: 500 13.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.wb-pill-doc .wb-pill-title-btn {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.wb-pill-title-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-pill-title-btn:hover {
+  background: rgba(34, 38, 43, 0.06);
+}
+
+.wb-pill-title-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  opacity: 0.78;
+}
+
+.wb-surface-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #2b2f33;
+  font: 500 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  cursor: pointer;
+}
+
+.wb-surface-btn:hover {
+  background: rgba(34, 38, 43, 0.06);
+}
+
+.wb-surface-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.wb-surface-btn.wb-surface-active {
+  background: linear-gradient(155deg, #128b82, #06665f);
+  color: #ffffff;
+}
+
+.wb-pill-history-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.wb-pill-history-slot button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #2b2f33;
+  cursor: pointer;
+}
+
+.wb-pill-history-slot button:hover:not(:disabled) {
+  background: rgba(34, 38, 43, 0.08);
+}
+
+.wb-pill-history-slot button:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.wb-pill-history-slot button.active,
+.wb-pill-history-slot button[aria-pressed="true"] {
+  background: linear-gradient(155deg, #128b82, #06665f);
+  color: #ffffff;
+}
+
+.wb-pill-history-slot button svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Floating Board compact draggable bar (`floating.png`) */
+.wb-floating-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.94);
+  border-bottom: 1px solid rgba(43, 39, 35, 0.09);
+  cursor: grab;
+  flex: none;
+  z-index: 10;
+}
+
+.wb-float-head-left,
+.wb-float-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-float-grip {
+  display: inline-flex;
+  color: #6b7280;
+  opacity: 0.7;
+}
+
+.wb-float-grip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wb-float-title {
+  border: 0;
+  background: transparent;
+  color: #1f2328;
+  font: 600 13.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  padding: 4px 6px;
+  border-radius: 6px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-float-title:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.wb-float-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #2b2f33;
+  font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  cursor: pointer;
+}
+
+.wb-float-text-btn:hover,
+.wb-float-icon-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.wb-float-text-btn svg,
+.wb-float-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.wb-float-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #2b2f33;
+  cursor: pointer;
+}
+
+/* The export menu belongs to the light document bar. */
+.wb-glass.wb-export-popover {
+  z-index: 60;
+  width: min(268px, calc(100vw - 24px));
+  display: block;
+  padding: 6px;
+}
+
+.wb-export-popover button.wb-export-item {
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  font-size: 13px;
+  text-align: left;
+}
+
+.wb-export-popover .wb-export-item svg {
+  width: 16px;
+  height: 16px;
+}
+
+.wb-export-sep {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 6px 4px;
+}
+
+.wb-export-note {
+  margin: 0;
+  padding: 4px 9px 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #505960;
+}
+
+/* Save error dialog — unified dark frosted glass matching Whiteboard dialogs */
+.wb-error-dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px 22px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgba(30, 41, 50, 0.9), rgba(18, 26, 34, 0.94));
+  backdrop-filter: blur(26px) saturate(1.8);
+  -webkit-backdrop-filter: blur(26px) saturate(1.8);
+  color: #f4f7f8;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 24px 64px rgba(4, 10, 18, 0.52);
+  font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+}
+
+.wb-error-dialog::backdrop {
+  background: rgba(8, 14, 22, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.wb-error-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.wb-error-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.wb-error-head h2 svg {
+  width: 18px;
+  height: 18px;
+  color: #ffb8ac;
+  flex: none;
+}
+
+.wb-error-body {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: rgba(226, 236, 240, 0.82);
+}
+
+.wb-error-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Region selection mask + 8 handles + bottom pill (`region.png`) */
+.wb-region-shade {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+  cursor: crosshair;
+  z-index: 12;
+}
+
+.wb-region-shade[data-dim="full"] {
+  background: rgba(16, 22, 28, 0.34);
+}
+
+.wb-region-box {
+  position: fixed;
+  border: 2px solid #00a69b;
+  background: transparent;
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px rgba(16, 22, 28, 0.34);
+  cursor: move;
+}
+
+.wb-region-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #00a69b;
+  box-shadow: 0 1px 3px #16313b33;
+  transform: translate(-50%, -50%);
+}
+
+.wb-region-bar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 13px;
+  background: rgba(42, 47, 54, 0.94);
+  color: #f5f7f8;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
+}
+
+.wb-region-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  opacity: 0.9;
+}
+
+.wb-region-label svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wb-focus-badge {
+  position: fixed;
+  top: 70px;
+  right: 16px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(34, 38, 43, 0.9);
+  color: #f4f7f8;
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+  z-index: 15;
+}
+
+/* Liquid Glass Screen Controls — cohesive with the bottom toolbar, slightly darker for top command contrast */
+.wb-controls-body {
+  overflow: visible;
+}
+
+.wb-controls-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  height: 100%;
+}
+
+.wb-liquid-dark {
+  background: linear-gradient(160deg, rgba(46, 61, 73, 0.87), rgba(36, 49, 60, 0.91));
+  backdrop-filter: blur(28px) saturate(1.9);
+  -webkit-backdrop-filter: blur(28px) saturate(1.9);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.28),
+    0 5px 14px rgba(4, 10, 18, 0.16);
+  color: #f4f7f8;
+}
+
+.wb-controls-strip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 46px;
+  width: max-content;
+  flex: none;
+  padding: 5px 6px;
+  border-radius: 17px;
+  isolation: isolate;
+}
+
+.wb-controls-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 34px;
+  border-radius: 9px;
+  cursor: grab;
+  color: rgba(244, 247, 248, 0.85);
+  flex: none;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.wb-controls-grip:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.wb-controls-grip:active {
+  cursor: grabbing;
+}
+
+.wb-controls-grip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wb-controls-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.22);
+  margin: 0 3px;
+  flex: none;
+}
+
+.wb-control {
+  position: relative;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 34px;
+  min-width: 34px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(244, 247, 248, 0.92);
+  font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  padding: 0 9px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    transform 100ms ease;
+}
+
+.wb-control:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.wb-control:focus-visible {
+  outline: 2px solid #9ef4e3;
+  outline-offset: -2px;
+}
+
+.wb-control:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.wb-control svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.9;
+  flex: none;
+}
+
+.wb-control-icon {
+  width: 34px;
+  padding: 0;
+}
+
+.wb-control-chevron {
+  width: auto;
+  min-width: 44px;
+  padding: 0 7px 0 9px;
+  gap: 2px;
+}
+
+.wb-chevron-svg {
+  width: 12px !important;
+  height: 12px !important;
+  opacity: 0.72;
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.wb-open-trigger {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.wb-open-trigger .wb-chevron-svg {
+  transform: rotate(180deg);
+}
+
+.wb-control.active,
+.wb-control-mint {
+  background: linear-gradient(155deg, #c6fbf0, #9ef4e3);
+  color: #0d3630;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.wb-control.active:hover,
+.wb-control-mint:hover {
+  background: linear-gradient(155deg, #d3fcf4, #aff7e9);
+  color: #0b2f2a;
+}
+
+/* Active drawing tool inside the unified Screen bar uses rich teal so it reads cleanly next to the mint mode pill */
+.wb-control.wb-tool-btn.active {
+  background: linear-gradient(155deg, #128b82, #06665f);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.wb-control.wb-tool-btn.active:hover {
+  background: linear-gradient(155deg, #19b2a8, #0d8980);
+  color: #ffffff;
+}
+
+.wb-control-danger {
+  background: rgba(255, 134, 120, 0.24);
+  color: #ffd5cf;
+}
+
+.wb-control-danger:hover:not(:disabled) {
+  background: rgba(255, 134, 120, 0.36);
+  color: #ffffff;
+}
+
+/* The mode and tool use the same moving marker as the board, in their own colors. */
+.wb-controls-strip > button {
+  z-index: 1;
+}
+
+.wb-controls-strip button:has(> .wb-choice-marker) {
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+
+.wb-controls-strip .wb-choice-marker {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(155deg, #c6fbf0, #9ef4e3);
+}
+
+.wb-controls-strip .wb-tool-btn .wb-choice-marker {
+  background: linear-gradient(155deg, #128b82, #06665f);
+}
+
+/* Pin the strip to the same display coordinates as the native window grows. */
+.wb-controls-stage[data-above="true"] {
+  flex-direction: column-reverse;
+}
+.wb-controls-stage[data-above="true"] .wb-controls-submenu {
+  margin: 0 0 9px;
+  transform-origin: bottom center;
+  --menu-entry: 5px;
+}
+.wb-controls-stage[data-above="true"] .wb-controls-strip [data-ctrl-key]::after {
+  top: auto;
+  bottom: calc(100% + 9px);
+}
+
+.wb-controls-submenu {
+  position: relative;
+  margin-top: 9px;
+  padding: 6px;
+  border-radius: 15px;
+  min-width: 224px;
+  flex: none;
+  max-height: 218px;
+  scrollbar-width: thin;
+  scrollbar-color: #88949c88 transparent;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: top center;
+}
+
+.wb-controls-submenu[hidden] {
+  display: none;
+}
+
+@keyframes wb-sub-pop {
+  from {
+    opacity: 0;
+    transform: translateY(var(--menu-entry, -5px)) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.wb-controls-submenu.wb-sub-enter {
+  animation: wb-sub-pop 150ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+.wb-sub-item {
+  position: relative;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  height: 35px;
+  flex: none;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #f4f7f8;
+  font: 400 14px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 110ms ease;
+}
+
+.wb-sub-item:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.wb-sub-item svg {
+  width: 16px;
+  height: 16px;
+  opacity: 0.85;
+  flex: none;
+}
+
+.wb-sub-label {
+  flex: 1;
+  padding-right: 22px;
+}
+
+.wb-sub-selected {
+  background: rgba(158, 244, 227, 0.16);
+  color: #bdf7ea;
+}
+
+.wb-sub-selected:hover {
+  background: rgba(158, 244, 227, 0.24);
+}
+
+.wb-sub-check {
+  width: 14px !important;
+  height: 14px !important;
+  color: #9ef4e3;
+}
+
+body[data-ctrl-hints="true"] .wb-sub-check {
+  opacity: 0;
+}
+
+:root:not([data-theme="dark"]) .wb-controls-submenu:is([data-kind="scope"], [data-kind="capture"]) {
+  background: linear-gradient(155deg, #fffffffa, #f7f9fbf5);
+  color: #202a31;
+  border-color: #14263320;
+  box-shadow: 0 2px 4px #12263512, 0 8px 18px #1226351a;
+}
+
+:root:not([data-theme="dark"]) .wb-sub-item,
+:root:not([data-theme="dark"]) .wb-sub-check {
+  color: #202a31;
+  background: transparent;
+}
+
+:root:not([data-theme="dark"]) .wb-sub-item:hover:not(:disabled) {
+  background: #e0edfc;
+}
+
+.wb-sub-item:focus-visible {
+  outline: 2px solid #0ba696;
+  outline-offset: -2px;
+}
+
+.wb-sub-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-controls-submenu.wb-sub-enter {
+    animation: none;
+  }
+
+  .wb-controls-body :is(.wb-control, .wb-chevron-svg, .wb-sub-item) {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .wb-controls-body .wb-liquid-dark {
+    background: #35434d;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  :root:not([data-theme="dark"]) .wb-controls-submenu:is([data-kind="scope"], [data-kind="capture"]) {
+    background: #f9fbfd;
+  }
+}
+
+.wb-controls-submenu[data-kind="confirmFinish"] {
+  width: max-content;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  padding: 6px 6px 6px 13px;
+  gap: 12px;
+  overflow: hidden;
+}
+.wb-sub-heading {
+  margin: 0;
+  font: 500 12.5px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  color: rgba(244, 247, 248, 0.92);
+  white-space: nowrap;
+}
+
+.wb-sub-actions {
+  display: grid;
+  grid-template-columns: auto 32px;
+  gap: 6px;
+}
+
+.wb-sub-pill {
+  position: relative;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f4f7f8;
+  font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.wb-sub-pill:last-child {
+  padding: 0;
+  background: transparent;
+}
+.wb-sub-pill:focus-visible {
+  outline: 2px solid #adf3e9;
+  outline-offset: 1px;
+}
+.wb-sub-pill:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.wb-sub-pill svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wb-sub-pill-danger {
+  background: #ffcdc4;
+  color: #50241e;
+  font-weight: 600;
+}
+
+.wb-sub-pill-danger:hover {
+  background: #ffc8bf;
+}
+
+/* Control-hold keyboard shortcut keycaps — clean macOS-style floating keycaps outside icons (zero overlap) */
+[data-ctrl-key] {
+  position: relative;
+}
+
+[data-ctrl-key]::after {
+  content: attr(data-ctrl-key);
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 9px);
+  transform: translateX(-50%) translateY(-3px) scale(0.9);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5.5px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(29, 44, 53, 0.16);
+  color: #1d2c35;
+  font: 600 10.5px/16px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  text-align: center;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  z-index: 12;
+  box-shadow:
+    0 2px 6px rgba(18, 40, 53, 0.14),
+    inset 0 -1px 0 rgba(29, 44, 53, 0.1);
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    transform 130ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Dark Liquid Glass keycaps for Screen top & bottom bars */
+body.wb-controls-body [data-ctrl-key]::after,
+body.wb-overlay-body [data-ctrl-key]::after {
+  background: rgba(20, 29, 38, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #eef5f6;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Submenu rows place their 1/2/3 keycap inline on the right */
+.wb-sub-item[data-ctrl-key]::after {
+  position: absolute;
+  left: auto;
+  right: 8px;
+  top: calc(50% - 9px);
+  transform: scale(0.9);
+}
+
+body[data-ctrl-hints="true"] [data-ctrl-key]::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
+body[data-ctrl-hints="true"] .wb-sub-item[data-ctrl-key]::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+body[data-ctrl-hints="true"] button:disabled[data-ctrl-key]::after {
+  opacity: 0.32;
+}
+
+/* When a Screen submenu is open, keep top-bar keycaps tucked away so they never touch the dropdown */
+.wb-controls-stage[data-submenu-open="true"] .wb-controls-strip [data-ctrl-key]::after {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Separate the surface switch from history when all three glass bars fit. */
+.wb-board-shell .wb-surface-group {
+  display: contents;
+}
+@media (min-width: 1024px) {
+  .wb-board-shell .wb-surface-group {
+    display: flex;
+    top: 17px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .wb-pill-surface > .wb-divider {
+    display: none;
+  }
+}
+@media (min-width: 750px) {
+  .wb-board-shell .wb-pill-surface {
+    left: auto;
+    right: 18px;
+    transform: none;
+  }
+}
+@media (min-width: 750px) and (max-width: 920px) {
+  .wb-board-shell .wb-pill-doc {
+    max-width: calc(100vw - 552px);
+  }
+  .wb-pill-doc .wb-name-input {
+    min-width: 0;
+  }
+}
+@media (max-width: 749px) {
+  .wb-board-shell .wb-pill-doc {
+    max-width: calc(100vw - 18px);
+    left: 9px;
+    top: 8px;
+  }
+  .wb-board-shell .wb-pill-surface {
+    left: 50%;
+    top: 61px;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+  }
+}
+@media (max-width: 540px) {
+  .wb-board-shell .wb-pill-surface .wb-surface-btn {
+    padding: 0 7px;
+    font-size: 0;
+    gap: 0;
+  }
+}
+
+/* The actions palette keeps the omitted commands reachable in small floating windows. */
+.wb-float-head-right {
+  flex: none;
+  gap: 3px;
+}
+.wb-floating-header .wb-pill-history-slot button,
+.wb-floating-header .wb-pill-icon-btn {
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
+}
+.wb-floating-header .wb-name-input {
+  min-width: 0;
+  width: 100%;
+}
+@media (max-width: 650px) {
+  .wb-floating-header .wb-pill-history-slot > :not([data-command="keys"]) {
+    display: none;
+  }
+}

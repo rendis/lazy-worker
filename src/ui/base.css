@@ -255,8 +255,8 @@ p, h1, h2 { margin: 0; }
 .sidebar .nav-button { z-index: 1; }
 .sidebar .nav-button > .lucide:first-child { transition: transform .14s var(--selection-easing); transform-origin: center; }
 .sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
-.sidebar .nav-button > .lucide { width: 17px; height: 17px; color: var(--secondary); }
-.sidebar .nav-button[aria-current="page"] > .lucide { color: var(--accent); }
+.sidebar .nav-button > .lucide, .sidebar .settings-icon > .lucide { width: 17px; height: 17px; color: var(--secondary); }
+.sidebar .nav-button[aria-current="page"] .lucide { color: var(--accent); }
 .sidebar { overflow-x: clip; }
 .nav-button {
   display: flex;
@@ -352,7 +352,7 @@ p, h1, h2 { margin: 0; }
   transition-delay: var(--motion-fade-out), 0s;
 }
 .workspace[data-sidebar="collapsed"] .tool-nav-button::after,
-.workspace[data-sidebar="collapsed"] :is(.settings-permission-dot, .live-nav-dot) {
+.workspace[data-sidebar="collapsed"] .live-nav-dot {
   position: absolute;
   top: 7px;
   left: calc(var(--rail-entry) / 2 + 5px);
@@ -421,7 +421,13 @@ p, h1, h2 { margin: 0; }
   border-radius: 50%;
 }
 /* A dot in the sidebar leads to a dot on the tab, row or control under it. Pending waits for the person; on runs. */
+.settings-icon { position: relative; display: inline-flex; flex: none; }
 .settings-permission-dot {
+  position: absolute;
+  left: 100%;
+  top: 1px;
+  translate: -50% -50%;
+  margin: 0;
   background: var(--dot-pending);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-pending) 14%, transparent);
 }

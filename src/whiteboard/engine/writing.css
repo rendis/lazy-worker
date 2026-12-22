@@ -1,0 +1,215 @@
+/* In-place text, note, shape, and code editing. */
+
+.wb-format,
+.wb-format-fill {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wb-format,
+.wb-write-dock {
+  font:
+    13px/1.25 system-ui,
+    sans-serif;
+  color: inherit;
+  box-sizing: border-box;
+}
+.wb-write-dock {
+  position: fixed;
+  z-index: 1001;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  border-radius: 12px;
+}
+.wb-format :is(select, button, input),
+.wb-glass .wb-format :where(button),
+.wb-write-dock :is(button, select) {
+  font: inherit;
+  color: inherit;
+  box-sizing: border-box;
+  min-height: 29px;
+  height: 29px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #ffffff10;
+  padding: 3px 6px;
+}
+.wb-format input[type="number"] {
+  width: 54px;
+}
+.wb-format input[type="color"] {
+  width: 29px;
+  padding: 3px;
+  cursor: pointer;
+}
+.wb-format button {
+  cursor: pointer;
+}
+.wb-format [data-format] {
+  min-width: 28px;
+}
+.wb-format [data-format="bold"] {
+  font-weight: 700;
+}
+.wb-format [data-format="italic"] {
+  font-style: italic;
+}
+.wb-format [data-format="underline"] {
+  text-decoration: underline;
+}
+.wb-format [data-format="strike"] {
+  text-decoration: line-through;
+}
+.wb-write-field {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  display: block;
+  resize: none;
+  border: none;
+  outline: 1.5px solid #117c73;
+  border-radius: 2px;
+  margin: 0;
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+}
+.wb-write-field:focus {
+  outline: 1px solid var(--field-focus, #117c73);
+  outline-offset: -1px;
+}
+.wb-write-field::placeholder {
+  color: currentColor;
+  opacity: 0.8;
+}
+.wb-write-field.wb-edit-note {
+  appearance: none;
+  outline: none;
+  border-radius: 0;
+}
+.wb-write-dock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: 408px;
+  justify-content: center;
+  padding: 6px;
+}
+.wb-write-dock .wb-format {
+  display: contents;
+}
+.wb-write-dock select {
+  max-width: 82px;
+  padding-inline: 3px;
+}
+.wb-write-dock .wb-format select:last-of-type {
+  max-width: 100px;
+}
+.wb-write-field.wb-edit-shape,
+.wb-write-field.wb-edit-shape:focus {
+  appearance: none;
+  outline: none;
+  background: transparent;
+  scrollbar-width: none;
+}
+.wb-write-dock .wb-format-fill {
+  font-size: 0;
+  gap: 0;
+}
+.wb-write-dock .wb-format button {
+  padding: 2px 5px;
+}
+.wb-write-dock .wb-format select:first-child {
+  background: transparent;
+}
+.wb-text-group {
+  display: flex;
+  align-items: center;
+  gap: var(--choice-gap, 4px);
+}
+.wb-format button:has(svg) {
+  width: 28px;
+  padding: 3px;
+}
+.wb-format button svg,
+.wb-glass .wb-format button svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+.wb-code-preview,
+.wb-code-input {
+  white-space: pre;
+  tab-size: 4;
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 8px;
+  position: fixed;
+  z-index: 1000;
+  margin: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.wb-code-preview {
+  pointer-events: none;
+}
+.wb-code-preview > span {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+}
+.wb-code-input {
+  background: transparent !important;
+  color: transparent !important;
+  caret-color: white !important;
+  resize: none;
+}
+.wb-code-input:focus {
+  --field-focus: #91e5da;
+}
+.wb-code-input::selection {
+  background: #62baff66;
+  color: transparent;
+}
+.wb-code-input::placeholder {
+  color: #ccdae3;
+}
+.wb-code-error {
+  color: #ffc1bd;
+  font-size: 12px;
+}
+.wb-code-error:empty {
+  display: none;
+}
+.wb-write-dock.wb-code-dock {
+  width: max-content;
+}
+.wb-code-dock .wb-format select {
+  max-width: 138px;
+}
+.wb-code-dock .wb-code-error {
+  max-width: 240px;
+}
+
+/* Shape labels have no background controls. Balance typography on the first
+   row and keep all emphasis, alignment and list actions together below. */
+.wb-shape-dock {
+  width: 364px;
+  justify-content: space-between;
+}
+.wb-shape-dock .wb-format :is(select, input[type="number"]) {
+  order: -1;
+}
+.wb-shape-dock .wb-format select {
+  flex: 1 1 80px;
+  max-width: 96px;
+}
+.wb-shape-dock .wb-format select:last-of-type {
+  flex-basis: 100px;
+  max-width: 106px;
+}

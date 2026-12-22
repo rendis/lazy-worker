@@ -2,11 +2,12 @@
 import {
   Activity, BotMessageSquare, Quote, SquarePen, UsersRound, CornerUpLeft, Clock3, ListFilter, Table2, FileAudio, PanelRight, SquareCheckBig, Star, AlignLeft, AppWindow, AudioLines, BookOpen, ArrowDown, ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Gauge, CircleOff, OctagonPause, LayoutList, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp, CircleMinus,
   CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, FlaskConical, File as FileIcon, FileArchive, FileImage, FileText, Folder,
-  FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Keyboard, Languages, Laptop, LaptopMinimal, Lightbulb,
+  FilePlus, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Keyboard, Languages, Laptop, LaptopMinimal, Lightbulb,
   Layers, LayoutGrid, Link, List, ListChecks, ListPlus, ListX, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
   PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Puzzle, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
   SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Users, Volume2, WandSparkles, MessageCircle, X, Zap,
   Shapes, Tags, Undo2, ChevronsUpDown, ChevronsDownUp, GitMerge, Settings2, FolderCheck, CornerDownRight, UserRoundPlus, TextCursorInput, Accessibility, Wifi, WifiOff, SkipForward, PanelTop, ArrowLeftRight, Gift,
+  PenTool, Clapperboard, FilePenLine,
   createIcons,
 } from "lucide";
 
@@ -16,12 +17,13 @@ export function renderIcons(): void {
     icons: {
       Activity, BotMessageSquare, Quote, SquarePen, UsersRound, CornerUpLeft, Clock3, ListFilter, Table2, FileAudio, PanelRight, SquareCheckBig, Star, AlignLeft, AppWindow, AudioLines, BookOpen, ArrowDown, ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Gauge, CircleOff, OctagonPause, LayoutList, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp,
       CircleMinus, CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, FlaskConical, File: FileIcon, FileArchive, FileImage, FileText,
-      Folder, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Keyboard, Languages, Laptop,
+      Folder, FilePlus, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Keyboard, Languages, Laptop,
       LaptopMinimal, Lightbulb, Layers, LayoutGrid, Link, List, ListChecks, ListPlus, ListX, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon,
       MousePointer2, Network, PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Puzzle, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
       Shield, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus,
       UserRound, Users, Volume2, WandSparkles, MessageCircle, X, Zap,
       Shapes, Tags, Undo2, ChevronsUpDown, ChevronsDownUp, GitMerge, Settings2, FolderCheck, CornerDownRight, UserRoundPlus, TextCursorInput, Accessibility, Wifi, WifiOff, SkipForward, PanelTop, ArrowLeftRight, Gift,
+      PenTool, Clapperboard, FilePenLine,
     },
     attrs: { "aria-hidden": "true", "stroke-width": 1.75 },
   });

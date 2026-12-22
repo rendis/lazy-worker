@@ -366,3 +366,54 @@ test("a destructive action still never leads, and nothing the launcher could not
     assert.notEqual(match.actions[match.defaultActionIndex].tone, "danger", match.item.id);
   }
 });
+
+test("Board and screen queries override the last used action in either language", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  const now = Date.now();
+  for (const [query, previous, expected] of [
+    ["Pizarra", "wb-screen", "openInApp"],
+    ["pizarras", "wb-new", "openInApp"],
+    ["boards", "wb-board", "openInApp"],
+    ["board", "wb-new", "openInApp"],
+    ["pizzarra", "wb-screen", "openInApp"],
+    ["pizarra", "wb-new", "openInApp"],
+    ["baord", "wb-new", "openInApp"],
+    ["screen", "wb-new", "startWhiteboardScreen"],
+    ["scre", "wb-new", "startWhiteboardScreen"],
+    ["scren", "wb-new", "startWhiteboardScreen"],
+    ["pantalla", "wb-new", "startWhiteboardScreen"],
+    ["pantala", "wb-new", "startWhiteboardScreen"],
+    ["anotar pantala", "wb-new", "startWhiteboardScreen"],
+    ["anotar   pantalla", "wb-new", "startWhiteboardScreen"],
+    ["annotate screen", "wb-in-app", "startWhiteboardScreen"],
+  ] as const) {
+    const usage = recordUsage(emptyUsage(), "tool:whiteboard", previous, query, now);
+    const first = filterItems(items, query, 40, usage)[0];
+    assert.equal(first.item.id, expected === "openInApp" ? "tool:whiteboard" : "tool:annotate-screen", query);
+    assert.equal(first.actions.some(a => a.id === "wb-screen"), expected !== "openInApp");
+    const exec = first.actions[first.defaultActionIndex].exec;
+    assert.equal(exec.kind, expected, query);
+    if (exec.kind === "openInApp") assert.equal(exec.route, "tool:whiteboard");
+  }
+});
+
+test("Small typos work across names without changing device-specific screen actions", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  assert.match(filterItems(items, "teasm")[0].item.title, /Teams/);
+  const device = items.find(item => item.actions.some(a => a.id === "open-screen"))!;
+  const matches = filterItems(items, "screen " + device.title);
+  assert.equal(matches[0].item.id, device.id);
+  assert.equal(matches[0].actions[matches[0].defaultActionIndex].id, "open-screen");
+  assert.ok(!matches.some(m => m.item.id === "tool:annotate-screen"));
+});
+
+test("A near match does not displace an exact app name or let learned usage override screen", () => {
+  const snapshot = sampleSnapshot();
+  snapshot.devices[0].apps.push({ bundleId: "local.beard", name: "Beard", version: "1", open: false });
+  const items = buildItems(snapshot, words);
+  assert.equal(filterItems(items, "beard")[0].item.title, "Beard");
+  const device = items.find(item => item.actions.some(a => a.id === "open-screen"))!;
+  let usage = emptyUsage();
+  for (let i = 0; i < 5; i++) usage = recordUsage(usage, device.id, "open-screen", "screen");
+  assert.equal(filterItems(items, "screen", 1, usage)[0].item.id, "tool:annotate-screen");
+});

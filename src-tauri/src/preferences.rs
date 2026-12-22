@@ -39,13 +39,12 @@ fn preferred_language(tags: impl IntoIterator<Item = impl AsRef<str>>) -> Langua
 }
 
 /// True when the app speaks Spanish: chosen, or the system's first known language.
-#[cfg(target_os = "macos")]
 pub fn speaks_spanish(language: Language) -> bool {
-    match language {
-        Language::System => matches!(system_language(), Language::Es),
-        Language::Es => true,
-        Language::En => false,
+    #[cfg(target_os = "macos")]
+    if matches!(language, Language::System) {
+        return matches!(system_language(), Language::Es);
     }
+    matches!(language, Language::Es)
 }
 
 /// The language of the app as last loaded or saved, for native words drawn outside a request (such as the guide beside
@@ -323,6 +322,7 @@ pub struct Preferences {
     pub notifications: NotificationSettings,
     /// Global keyboard shortcut that opens the floating quick launcher.
     pub launcher_shortcut: crate::platform::Shortcut,
+    pub whiteboard_shortcut: crate::platform::Shortcut,
 }
 
 impl Default for Preferences {
@@ -353,6 +353,7 @@ impl Default for Preferences {
             providers: Vec::new(),
             notifications: NotificationSettings::default(),
             launcher_shortcut: crate::platform::Shortcut::default(),
+            whiteboard_shortcut: crate::whiteboard::host::default_shortcut(),
         }
     }
 }

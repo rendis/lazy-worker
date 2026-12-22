@@ -3,6 +3,10 @@ import caffeinateClip from "../assets/clips/caffeinate-loop.mp4";
 import caffeinatePoster from "../assets/clips/caffeinate-poster.jpg";
 import devicesClip from "../assets/clips/devices-loop.mp4";
 import devicesPoster from "../assets/clips/devices-poster.jpg";
+import launcherClip from "../assets/clips/launcher-loop.mp4";
+import launcherPoster from "../assets/clips/launcher-poster.jpg";
+import whiteboardClip from "../assets/clips/whiteboard-loop.mp4";
+import whiteboardPoster from "../assets/clips/whiteboard-poster.jpg";
 import { messages, type Message } from "../i18n/messages";
 import { h } from "../ui/dom";
 import { fadeText, reducedMotion, setHidden, spotlight, swap } from "../ui/motion";
@@ -60,6 +64,11 @@ const can: Record<string, readonly [Can, Can, Can]> = {
     { icon: "sparkles", title: "guideLauncherCardVerbs", text: "guideLauncherCardVerbsText", article: "launcher" },
     { icon: "keyboard", title: "guideLauncherCardShortcut", text: "guideLauncherCardShortcutText", article: "menu-bar" },
   ],
+  whiteboard: [
+    { icon: "pen-tool", title: "guideWhiteboardCardBoard", text: "guideWhiteboardCardBoardText", article: "whiteboard" },
+    { icon: "monitor", title: "guideWhiteboardCardScreen", text: "guideWhiteboardCardScreenText", article: "whiteboard" },
+    { icon: "clapperboard", title: "guideWhiteboardCardNarration", text: "guideWhiteboardCardNarrationText", article: "whiteboard" },
+  ],
 };
 
 /** The first step of each tool, which leads to its place. A button is named by its exact label. */
@@ -69,9 +78,10 @@ const steps: Record<string, GuideStep[]> = {
   proxy: [{ text: "guideProxyOpen", view: "proxy", press: "#proxy-role-tab-client", spot: "#proxy-client" }],
   devices: [{ text: "guideDevicesConnect", view: "devices", spot: "#add-device" }],
   launcher: [{ text: "guideLauncherTry", view: "settings", route: "launcher" }],
+  whiteboard: [{ text: "guideWhiteboardStep", view: "whiteboard", route: "tool:whiteboard" }],
 };
 
-/** What the guide shows: Meetings, Awake, AI apps, Devices, then Quick launcher. */
+/** What the guide shows: Meetings, Awake, AI apps, Devices, Quick launcher, then Boards. */
 function entries(): Entry[] {
   const tool = (id: string) => tools.find(entry => entry.id === id)!;
   return [
@@ -85,7 +95,14 @@ function entries(): Entry[] {
       id: "devices", title: "devices", icon: "monitor-smartphone", headline: "guideDevicesHeadline", line: "guideDevicesText",
       clip: { video: devicesClip, poster: devicesPoster, label: "devicesClip" }, can: can.devices, steps: steps.devices,
     },
-    { id: "launcher", title: "launcherTitle", icon: "search", headline: "guideLauncherHeadline", line: "guideLauncherText", can: can.launcher, steps: steps.launcher },
+    {
+      id: "launcher", title: "launcherTitle", icon: "search", headline: "guideLauncherHeadline", line: "guideLauncherText",
+      clip: { video: launcherClip, poster: launcherPoster, label: "launcherClip" }, can: can.launcher, steps: steps.launcher,
+    },
+    {
+      id: "whiteboard", title: "whiteboard", icon: "pen-tool", headline: "guideWhiteboardHeadline", line: "guideWhiteboardText",
+      clip: { video: whiteboardClip, poster: whiteboardPoster, label: "whiteboardClip" }, can: can.whiteboard, steps: steps.whiteboard,
+    },
   ];
 }
 

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const src = resolve(fileURLToPath(new URL("..", import.meta.url)), "src");
 const SHARED = ["ui", "bridge", "i18n"];
-const FEATURES = ["home", "meetings", "devices", "ai", "awake", "settings", "help"];
+const FEATURES = ["home", "meetings", "devices", "ai", "awake", "settings", "help", "whiteboard"];
 const ALLOWED = {
   ui: ["ui", "bridge", "i18n"],
   bridge: ["bridge", "ui", "i18n"],

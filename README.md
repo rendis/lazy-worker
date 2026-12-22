@@ -22,6 +22,7 @@
   <a href="#ai-apps--hub">AI apps &amp; Hub</a> ·
   <a href="#awake">Awake</a> ·
   <a href="#meetings">Meetings</a> ·
+  <a href="#boards">Boards</a> ·
   <a href="#privacy--architecture">Privacy</a> ·
   <a href="#install">Install</a> ·
   <a href="docs/user-guide.md">User guide</a>
@@ -201,6 +202,18 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 </details>
 
 > You are responsible for how you record. Many places and workplaces require everyone's consent before a meeting is recorded, and signed-in AI plans have their own terms. Inform participants, follow applicable laws and policies, and use your plan only where its terms permit.
+
+<br>
+
+## Boards
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><a href="src/assets/clips/whiteboard-loop.mp4"><img src="src/assets/clips/whiteboard-poster.jpg" width="100%" alt="Watch Miga draw a diagram on a board and mark the screen"></a></td>
+    <td width="33%" valign="top"><strong>Infinite boards</strong><br>Connect shapes, notes and images, then replay the diagram in creation order. Boards save automatically with local encryption.<p><a href="docs/user-guide.md#boards">Open the library →</a></p></td>
+    <td width="33%" valign="top"><strong>Annotate screen</strong><br>Draw over an app or a selected area. Switch back to using the app and capture any marks you want to keep before discarding them.<p><a href="docs/user-guide.md#annotate-the-screen">Use screen annotations →</a></p></td>
+  </tr>
+</table>
 
 <br>
 

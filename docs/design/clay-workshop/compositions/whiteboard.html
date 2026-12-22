@@ -1,0 +1,117 @@
+<template>
+  <style>
+    #root { position:absolute; inset:0; overflow:hidden }
+    .set.blank { background-image:url("assets/workshop-blank.webp") }
+    .peek { position:absolute; left:0; top:0; width:420px; height:800px; overflow:hidden }
+    .boss { position:absolute; left:-30px; top:346px; width:512px; height:512px }
+    .boss .pose { transform-origin:50% 95% }
+    .boss .lids { display:none }
+    .display { position:absolute; left:986px; top:218px; width:668px; height:416px; border-radius:36px; overflow:hidden;
+      background:linear-gradient(145deg,#174e55,#0e323a); box-shadow:inset 0 6px 16px #041a24aa }
+    .display svg { position:absolute; inset:0; width:100%; height:100% }
+    .meter { position:absolute; bottom:23px; left:155px; width:358px; height:18px; border-radius:12px; background:#0a2731 }
+    .meter div { height:100%; border-radius:12px; background:#f58753; transform-origin:0 50% }
+  </style>
+  <div id="root" data-composition-id="whiteboard" data-width="1920" data-height="1080">
+    <div class="workbench" id="whiteboard-stage" data-layout-allow-overflow data-layout-allow-overlap>
+      <div class="set blank"></div>
+      <div class="display" id="whiteboard-monitor">
+        <svg viewBox="0 0 668 416">
+          <image href="assets/call-screen.webp" width="668" height="368" preserveAspectRatio="none"/>
+          <g id="whiteboard-hunt" stroke="#ffc25c" fill="none" stroke-width="10">
+            <rect x="12" y="11" width="309" height="162" rx="30"/>
+          </g>
+          <g id="whiteboard-sheet">
+            <rect width="668" height="368" fill="#fff1cc"/>
+            <g fill="#fca359" stroke="#914c38" stroke-width="9" id="whiteboard-left">
+              <rect x="58" y="107" width="182" height="150" rx="21"/>
+            </g>
+            <circle id="whiteboard-right" cx="513" cy="182" r="89" fill="#8bd5bb" stroke="#246961" stroke-width="9"/>
+            <path id="whiteboard-link" stroke="#244951" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none" d="M253 181H402M365 144l37 37-37 37"/>
+          </g>
+          <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+            <rect id="whiteboard-rim" x="6" y="6" width="656" height="357" rx="29" stroke="#61facc" stroke-width="12"/>
+            <path id="whiteboard-ring" stroke="#ffeb71" stroke-width="14" d="M486 195C315 202 292 344 487 345S702 188 469 195"/>
+            <path id="whiteboard-arrow" stroke="#ffeb71" stroke-width="17" d="M119 109Q168 257 350 266M303 213l47 53-54 42"/>
+          </g>
+        </svg>
+        <div class="meter"><div id="whiteboard-meter"></div></div>
+      </div>
+      <div class="peek">
+        <div class="boss" id="whiteboard-boss">
+          <div class="pose" id="whiteboard-boss-pose">
+            <svg id="whiteboard-boss-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+              <image href="assets/inspector-poses.webp" width="1536" height="1024"/>
+            </svg>
+            <div class="lids" id="whiteboard-boss-lids"></div>
+          </div>
+        </div>
+      </div>
+      <div class="shadow miga-shadow" id="whiteboard-shadow" style="opacity:0"></div>
+      <div class="miga" id="whiteboard-puppet">
+        <div class="pose" id="whiteboard-pose">
+          <svg id="whiteboard-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+            <image href="assets/miga-poses.webp" width="1536" height="1024"/>
+            <image href="assets/miga-notes.webp" x="1536" width="512" height="512"/>
+            <image href="assets/miga-point.webp" x="2048" width="512" height="512"/>
+          </svg>
+          <div class="lids" id="whiteboard-lids"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const film = gsap.timeline({paused:true});
+    const {move, pose, swap, blink, wait, arrive, thumbsUp} = makeClayPuppet(film, {
+      sculpt:"#whiteboard-sculpt", lids:"#whiteboard-lids", pose:"#whiteboard-pose", body:"#whiteboard-puppet", shadow:"#whiteboard-shadow"
+    });
+    const boss = makeClayPuppet(film, {
+      sculpt:"#whiteboard-boss-sculpt", lids:"#whiteboard-boss-lids", pose:"#whiteboard-boss-pose", body:"#whiteboard-boss", shadow:"#whiteboard-boss"
+    });
+    const CHECK = 1, OUTSMARTED = 4, GRUMPY = 5;
+    const NOTES = 6, POINT = 7, HIPS = 4;
+    const HOME = 440;
+    const miga = ["#whiteboard-puppet", "#whiteboard-shadow"];
+    const camera = "#whiteboard-stage";
+    const wide = {scale:1, x:0, y:0}, close = {scale:1.14, x:-120, y:-70};
+    gsap.set(camera, {transformOrigin:"0 0", ...wide});
+    gsap.set("#whiteboard-boss", {y:470});
+    boss.pose(CHECK, 0);
+    wait(HOME);
+    arrive(.1);
+    move(camera, wide, close, .08, 1.4, "power2.inOut");
+    move("#whiteboard-meter", {scaleX:1}, {scaleX:.09}, .12, 1.7, "power1.inOut");
+    move("#whiteboard-boss", {y:470}, {y:0}, 1.55, .38, "back.out(1.6)");
+    move(camera, close, wide, 2.1, .62, "power3.inOut");
+    const reach = swap(POINT, 2.3);
+    const hit = reach + .34;
+    move(miga, {x:HOME}, {x:HOME + 112}, reach, .30, "power2.out");
+    move("#whiteboard-puppet", {y:0}, {y:-72}, reach + .14, .20, "power2.out");
+    move("#whiteboard-puppet", {y:-72}, {y:0}, hit + .16, .24, "bounce.out");
+    const back = swap(NOTES, hit + .60);
+    move(miga, {x:HOME + 112}, {x:HOME}, back, .30, "power2.inOut");
+    // First make the connection on paper, then mark the speaker on the call itself.
+    gsap.set(["#whiteboard-sheet","#whiteboard-left","#whiteboard-right","#whiteboard-rim"],{opacity:0,transformOrigin:"50% 50%"});
+    [[333,0],[0,184],[333,184],[0,0]].forEach(([x,y],i) =>
+      film.to("#whiteboard-hunt",{x,y,duration:.2,ease:"power2.out"},.15+i*.43));
+    film.to("#whiteboard-hunt",{opacity:0,duration:.15},hit);
+    move("#whiteboard-sheet",{opacity:0,y:368},{opacity:1,y:0},hit,.41,"power3.out");
+    ["#whiteboard-left","#whiteboard-right"].forEach((node,i)=>
+      move(node,{scale:.5,opacity:0},{scale:1,opacity:1},3.23+i*.33,.33,"back.out(2)"));
+    function draw(id,length,at,duration) {
+      gsap.set(id,{strokeDasharray:length,strokeDashoffset:length});
+      film.to(id,{strokeDashoffset:0,duration,ease:"sine.inOut"},at);
+    }
+    draw("#whiteboard-link",320,3.93,.52);
+    film.to("#whiteboard-sheet",{y:375,duration:.41,ease:"power2.inOut"},4.93);
+    film.to("#whiteboard-rim",{opacity:1,duration:.25},5.31);
+    draw("#whiteboard-ring",805,5.48,.71);
+    draw("#whiteboard-arrow",460,6.14,.59);
+    move("#whiteboard-meter", {scaleX:.09}, {scaleX:1, backgroundColor:"#87dc85"}, 6.65, .56, "power2.out");
+    boss.swap(OUTSMARTED, 6.9);
+    boss.swap(GRUMPY, 7.65);
+    thumbsUp(7.35);
+    blink(2, 8.02);
+    window.__timelines.whiteboard = film;
+  </script>
+</template>

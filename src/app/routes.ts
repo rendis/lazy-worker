@@ -74,6 +74,13 @@ export function createRouter(host: RouterHost) {
           ?? document.querySelector<HTMLElement>('[data-module-view="meetings"] .view-header'));
         return;
       }
+      if (id === "whiteboard") {
+        document.querySelector<HTMLButtonElement>('.sidebar [data-view="whiteboard"]')?.click();
+        revealAndSpotlight(() =>
+          document.querySelector<HTMLElement>('[data-module-view="whiteboard"] .wb-lib-actions')
+          ?? document.querySelector<HTMLElement>('[data-module-view="whiteboard"] .view-header'));
+        return;
+      }
     }
 
     const aiEnforceMatch = /^proxy:enforce:([A-Za-z0-9._-]+)$/.exec(route);

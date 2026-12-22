@@ -5,6 +5,7 @@ use crate::{
     capabilities::{Capability, Granted},
     devices::FilesMode,
     meetings,
+    whiteboard,
 };
 
 /// What a request needs from its origin.
@@ -130,6 +131,10 @@ pub(super) enum Route {
     FloatingMenu,
     /// The global quick launcher: this device's own, limited to the launcher and execution actions it exposes.
     Launcher,
+    /// The native Whiteboard Board window: local-only, full Board + library allowlist.
+    WhiteboardBoard,
+    /// Ephemeral Whiteboard Screen overlays & Controls strip: local-only, Screen host + capture only (NO library access).
+    WhiteboardScreen,
     Preview,
     Device(String),
 }
@@ -146,6 +151,12 @@ impl Route {
         }
         if label == crate::launcher::LABEL {
             return Ok(Self::Launcher);
+        }
+        if label == whiteboard::host::LABEL_BOARD {
+            return Ok(Self::WhiteboardBoard);
+        }
+        if label == whiteboard::host::LABEL_CONTROLS || whiteboard::host::overlay_display_id(label).is_some() {
+            return Ok(Self::WhiteboardScreen);
         }
         if label == meetings::floating::PREVIEW {
             return Ok(Self::Preview);
@@ -273,6 +284,97 @@ pub(super) fn launcher_may(request: &Request) -> bool {
             | Request::ShowMeetingWindow
             | Request::OpenMeetingInApp { .. }
             | Request::SearchMeetings { .. }
+            | Request::StartWhiteboardScreen
+            | Request::OpenWhiteboardBoard { .. }
+            | Request::CreateWhiteboardBoard { .. }
+            | Request::FinishWhiteboardAll
+            | Request::GetWhiteboardState
+    )
+}
+
+/// What the native Whiteboard Board window may ask: startup, language/theme, host controls, and Boards library.
+pub(super) fn whiteboard_board_may(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::WindowReady
+            | Request::GetViewer
+            | Request::GetPreferences
+            | Request::GetSystemLanguage
+            | Request::GetWhiteboardState
+            | Request::StartWhiteboardScreen
+            | Request::OpenWhiteboardBoard { .. }
+            | Request::SwitchWhiteboardSurface { .. }
+            | Request::ToggleWhiteboardBoardExpanded
+            | Request::SetWhiteboardScreenMode { .. }
+            | Request::ToggleWhiteboardContentHidden
+            | Request::ToggleWhiteboardToolbarHidden
+            | Request::SetWhiteboardStrokeActive { .. }
+            | Request::FinishWhiteboardScreen
+            | Request::FinishWhiteboardAll
+            | Request::ListWhiteboardLibrary { .. }
+            | Request::SearchWhiteboardTitles { .. }
+            | Request::CreateWhiteboardFolder { .. }
+            | Request::MoveWhiteboardFolder { .. }
+            | Request::RenameWhiteboardFolder { .. }
+            | Request::DeleteWhiteboardFolder { .. }
+            | Request::CreateWhiteboardBoard { .. }
+            | Request::OpenWhiteboardBoardRecord { .. }
+            | Request::SaveWhiteboardBoard { .. }
+            | Request::UpdateWhiteboardBoardMeta { .. }
+            | Request::DeleteWhiteboardBoard { .. }
+            | Request::StoreWhiteboardAsset { .. }
+            | Request::ExportWhiteboardFile { .. }
+            | Request::ImportWhiteboardFile { .. }
+            | Request::RecognizeWhiteboardInk { .. }
+            | Request::ShareWhiteboardImage { .. }
+            | Request::FetchWhiteboardImage { .. }
+            | Request::CopyWhiteboardImage { .. }
+            | Request::SaveWhiteboardPng { .. }
+            | Request::SaveWhiteboardExportFile { .. }
+            | Request::ReplyWhiteboardQuit { .. }
+            | Request::ReadWhiteboardGallery
+            | Request::WriteWhiteboardGallery { .. }
+            | Request::SaveWhiteboardPreview { .. }
+            | Request::SetWhiteboardCtrlHints { .. }
+    )
+}
+
+/// What ephemeral Screen overlay and Controls windows may ask: host controls & capture ONLY (zero encrypted library access).
+pub(super) fn whiteboard_screen_may(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::WindowReady
+            | Request::GetViewer
+            | Request::GetPreferences
+            | Request::GetSystemLanguage
+            | Request::GetWhiteboardState
+            | Request::StartWhiteboardScreen
+            | Request::OpenWhiteboardBoard { .. }
+            | Request::SwitchWhiteboardSurface { .. }
+            | Request::SetWhiteboardScreenMode { .. }
+            | Request::ToggleWhiteboardContentHidden
+            | Request::ToggleWhiteboardToolbarHidden
+            | Request::BeginWhiteboardRegion
+            | Request::ConfirmWhiteboardRegion { .. }
+            | Request::CancelWhiteboardRegion
+            | Request::SetWhiteboardScopeFull
+            | Request::SetWhiteboardStrokeActive { .. }
+            | Request::SetWhiteboardDisplayMarks { .. }
+            | Request::ReassignWhiteboardDisplay { .. }
+            | Request::FinishWhiteboardScreen
+            | Request::FinishWhiteboardAll
+            | Request::StoreWhiteboardScreenAsset { .. }
+            | Request::RecognizeWhiteboardInk { .. }
+            | Request::ShareWhiteboardImage { .. }
+            | Request::FetchWhiteboardImage { .. }
+            | Request::CopyWhiteboardImage { .. }
+            | Request::CaptureWhiteboardScreen { .. }
+            | Request::SaveWhiteboardPng { .. }
+            | Request::RequestWhiteboardScreenCapture { .. }
+            | Request::RequestWhiteboardScreenAction { .. }
+            | Request::SetWhiteboardOverlayUi { .. }
+            | Request::ResizeWhiteboardControls { .. }
+            | Request::SetWhiteboardCtrlHints { .. }
     )
 }
 
@@ -281,6 +383,7 @@ pub(super) fn plan(route: &Route, request: &Request) -> Plan {
         Route::Local | Route::Device(_) if request.is_floating_menu() || matches!(request,
             Request::EditFloatingNotes { .. } | Request::SetFloatingOpacity { .. } | Request::SaveFloatingNotes { .. }
         ) => Plan::Refuse,
+        Route::Local if matches!(request, Request::ReplyWhiteboardQuit { .. } | Request::FetchWhiteboardImage { .. } | Request::ReadWhiteboardGallery | Request::WriteWhiteboardGallery { .. }) => Plan::Refuse,
         Route::Local => Plan::Here,
         Route::Floating if floating_may(request) => Plan::Here,
         Route::Floating => Plan::Refuse,
@@ -288,6 +391,10 @@ pub(super) fn plan(route: &Route, request: &Request) -> Plan {
         Route::FloatingMenu => Plan::Refuse,
         Route::Launcher if launcher_may(request) => Plan::Here,
         Route::Launcher => Plan::Refuse,
+        Route::WhiteboardBoard if whiteboard_board_may(request) => Plan::Here,
+        Route::WhiteboardBoard => Plan::Refuse,
+        Route::WhiteboardScreen if whiteboard_screen_may(request) => Plan::Here,
+        Route::WhiteboardScreen => Plan::Refuse,
         Route::Preview => match request {
             Request::WindowReady => Plan::Here,
             Request::SetMeetingWindow { .. } | Request::HideMeetingWindow

@@ -49,6 +49,7 @@ pub fn system() -> System {
         verification: verification(),
         session_activity: session_activity(),
         install: install(),
+        whiteboard_host: Arc::new(Unsupported),
         capabilities: Capabilities::none(),
     }
 }
@@ -381,6 +382,9 @@ impl Clipboard for Unsupported {
     fn pasted_image_png(&self) -> Option<Vec<u8>> {
         None
     }
+    fn write_image_png(&self, _: &[u8]) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
 }
 
 impl MeetingSupport for Unsupported {
@@ -608,6 +612,9 @@ pub mod secure {
         io::Error::new(io::ErrorKind::Unsupported, "unsupported")
     }
 
+    pub fn create_private_dir(_: &Path) -> io::Result<()> {
+        Err(unsupported())
+    }
     pub fn open_private(_: &Path, _: bool) -> io::Result<File> {
         Err(unsupported())
     }
@@ -645,5 +652,47 @@ impl LanguageModel for Unsupported {
 impl crate::platform::ModelServers for Unsupported {
     fn start(&self, _: crate::platform::ModelServer, _: u16) -> Result<Box<dyn crate::platform::StartedServer>, Code> {
         Err(crate::platform::SERVER_NOT_INSTALLED)
+    }
+}
+
+impl WhiteboardHost for Unsupported {
+    fn displays(&self) -> Vec<DisplayGeometry> {
+        Vec::new()
+    }
+    fn pointer_location(&self) -> Option<PointerPosition> {
+        None
+    }
+    fn remember_previous_app(&self) {}
+    fn restore_previous_app(&self) {}
+    fn dress_overlay(&self, _: Native) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn configure_overlay(&self, _: Native, _: Frame, _: OverlayInputMode) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn dress_controls(&self, _: Native) -> Result<Look, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn configure_controls(&self, _: Native, _: Frame, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn dress_board(&self, _: Native) -> Result<Look, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn configure_board(&self, _: Native, _: Frame, _: bool, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn restore(&self, _: Native) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn watch(&self, _: Box<dyn Fn(HostEvent) + Send + Sync>) -> Result<Box<dyn HostWatch>, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn share_png(&self, _: &tauri::AppHandle, _: Vec<u8>) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn capture_rect_png(&self, _: Frame) -> Result<Vec<u8>, Code> {
+        Err(UNSUPPORTED)
     }
 }

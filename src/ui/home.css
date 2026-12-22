@@ -239,7 +239,7 @@
 .home:not([data-manage]) [data-home-tool]:is([data-home-tool="meetings"],[data-home-tool="proxy"]) :is(.catalog-power, .session-timer),
 .home[data-manage] .home-tool-state { display: none; }
 .home-tool-state { justify-self: end; }
-.home-tool[data-home-tool="meetings"] > .home-tool-state { grid-column: 3 / -1; }
+.home-tool:is([data-home-tool="meetings"], [data-home-tool="whiteboard"]) > .home-tool-state { grid-column: 3 / -1; }
 .home[data-manage] .home-tool { min-height: 60px; }
 .home[data-manage] .home-tool-line { animation: view-in var(--motion-fade-in) ease; }
 :is(.home .home-tool, .tool-pill, .tool-pill > .provider-power, .device-tool-power) > .power:is(:enabled, :disabled) { height: 21px; width: 36px; background: var(--switch-track); color: transparent; border-radius: 25px; border: none; transition: background-color var(--selection-duration) ease; }
@@ -269,8 +269,10 @@
 .home-awake-for .chip { min-height: 28px; padding-inline: 9px; font-size: var(--text-s); }
 .home-tool > .catalog-switch { justify-self: center; }
 .home-tool-name { display: grid; gap: 1px; min-width: 0; }
-.home-tool-title { display: flex; align-items: center; min-width: 0; gap: 8px; }
-.home-tool-title .permission-missing { pointer-events: auto; margin-block: -4px; }
+/* Reclaim the idle timer column before wrapping a permission prompt below the name. */
+.home-tool:has(> .session-timer:not([data-visible])) > .home-tool-name:has(.permission-missing:not([hidden])) { grid-column: 2 / 4; }
+.home-tool-title { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 4px 10px; }
+.home-tool-title .permission-missing { pointer-events: auto; flex-wrap: wrap; }
 .home-tool-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-tool-line { display: flex; min-width: 0; font-size: var(--text-xs); }
 .home-tool-note { overflow: hidden; color: var(--secondary); text-overflow: ellipsis; white-space: nowrap; }

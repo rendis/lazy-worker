@@ -4,6 +4,8 @@
 - [Menu bar](#menu-bar)
 - [Quick launcher](#quick-launcher)
 - [Home](#home)
+- [Boards](#boards)
+  - [Annotate the screen](#annotate-the-screen)
 - [Appear active](#appear-active)
 - [Keep awake](#keep-awake)
 - [AI apps](#ai-apps)
@@ -21,9 +23,9 @@ On first launch three steps open. The first asks for your language and appearanc
 
 On supported devices, the first screen has one row, **Tell me when a meeting starts**, on by default: Lazy Worker only asks and never records by itself. Turn it off there, or later in **Meetings**, and Lazy Worker keeps that choice when it opens again. Choose which tools turn on when Lazy Worker opens with the **At open** bolt in each row of **Home** (it is filled when it is on; the power switch at the edge of the row is the only switch), and start **Appear active** or **Keep awake** with a duration from their own views. No tour starts by itself: select the **Guide** button when you want one.
 
-**Help**, in the sidebar above **Settings**, explains every task of every tool step by step, with pictures of the app that ring where to click. Search it by words, or select a topic. Each article ends with what to do if something fails, related articles, and a button that takes you to that part of the app. Select **?** next to a view’s title to open its article, or type a few words in the **Quick launcher** to find one. Help opens on the last article you read.
+**Help**, in the sidebar above **Settings**, explains every task of every tool step by step, with pictures of the app that ring where to click. Search by keyword or expand a topic to see its articles. Select the topic again to collapse it. Inside an article, select a step heading to collapse or expand that step. Each article ends with what to do if something fails, related articles, and a button that takes you to that part of the app. Select **?** next to a view’s title to open its article, or type a few words in the **Quick launcher** to find one. Help opens on the last article you read.
 
-The **Guide** (the play button beside the bell, in the title bar) is a short visit of the toolbox. It has one tab for **Meetings**, **Awake**, **AI apps**, **Devices**, and **Quick launcher**. Each tab plays the clip, says in one sentence what the tool is for, offers its first step, and shows three things it does, each with **Read more** to its Help article. **See everything in Help** opens Help. **Guided tour** walks through the tabs in order with **Back** and **Next**, and shows how far you are.
+The **Guide** (the play button beside the bell, in the title bar) is a short visit of the toolbox. It has one tab for **Meetings**, **Awake**, **AI apps**, **Devices**, **Quick launcher**, and **Boards**. Each tab plays the clip, says in one sentence what the tool is for, offers its first step, and shows three things it does, each with **Read more** to its Help article. **See everything in Help** opens Help. **Guided tour** walks through the tabs in order with **Back** and **Next**, and shows how far you are.
 
 **Home** lists your first steps and checks each one when you have really done it: see what each tool does, choose who writes your meeting summaries, record your first meeting, mark what turns on when Lazy Worker opens, allow Accessibility, and pair another device. Select a step to go to its place. The list folds away when all are done, or when you select **Hide first steps**.
 
@@ -37,27 +39,58 @@ Use the wind-up key in the menu bar to open the panel, open the **Quick launcher
 
 ## Quick launcher
 
+<a href="../src/assets/clips/launcher-loop.mp4"><img src="../src/assets/clips/launcher-poster.jpg" width="560" alt="Watch Miga find a tool in Quick launcher and choose an action with Tab"></a>
+
 Press **⌥Space** (Option + Space) from any app or full-screen Space to open the floating **Quick launcher** without bringing the Lazy Worker panel forward. You can also open it from the menu bar menu. **Keep awake**, when it is off, also shows **30 min** and **1 h** beside **Turn on**: one press turns it on for that long, and it does not change the settings you saved in Awake.
 
 - **Search and execute directly:** type a name such as `Teams` or `Claude` to see matching items across Lazy Worker — remote applications on every connected Mac, AI apps (Claude App, Claude Code, Codex, and custom apps), local tools, provider servers, saved local or remote actions, paired devices, live recording controls, and unlocked meetings.
-- **Inline actions & clear origin:** a row about another device names it, and rows about this device carry no label. Each row shows its available actions right beside it (for example **Open here**, **Open on \<device\>**, and **Quit** on a running remote app, or **Open** and **Copy** on a CLI AI app). Press **Tab** (or **Shift+Tab**) to move between actions, **Return** to run the highlighted one, or **⌘1 / ⌘2 / ⌘3** to trigger an action directly. The footer lists the keys.
+- **Inline actions & clear origin:** a row about another device names it, and rows about this device carry no label. Each row shows its available actions right beside it (for example **Open here**, **Open on \<device\>**, and **Quit** on a running remote app, or **Open** and **Copy** on a CLI AI app). Press **Tab** or **Shift+Tab** to move between actions and reveal the highlighted action’s name. Press **Return** to run it, or **⌘1 / ⌘2 / ⌘3** to trigger an action directly. The footer lists the keys.
+- **Boards and screen annotations** have separate results. Type `board` or `pizarra` and press **Return** to open the [library](#boards). Type `screen` or `anotar pantalla` and press **Return** to [draw on the desktop](#annotate-the-screen) directly. Both searches tolerate small typos such as `pizzarra` and `scren`.
 - **Verb-aware search & smart ranking (EN & ES):** start with an action verb such as `open` / `abrir`, `use` / `usar`, `quit` / `cerrar`, `copy` / `copiar`, `turn on` / `encender`, `turn off` / `apagar`, `run` / `ejecutar`, `screen` / `pantalla`, `shell`, or `record` / `grabar`. Typing `open` lists apps ready to open; typing `cerrar teams` or `copiar claude` highlights that exact action for **Return**. Frequently used items rise automatically under **Frequent**, and **⌘Return**, or the arrow button on the highlighted row, shows the item in Lazy Worker at the exact tab and spotlights it.
 - **Fast and private:** online paired devices are cached in memory and refreshed in the background (**⌘R** refreshes on demand). Dismissing with **Esc** returns keyboard focus to the app you were using, and clicking outside dismisses cleanly. The launcher does not require Accessibility, respects **Hide while sharing**, never prompts Touch ID while Meetings is locked, and enforces the same local permission boundaries as the main panel.
 - **Customize or remove the shortcut:** turn the Quick launcher on or off, pick a suggested shortcut, or click the shortcut field to record any **Command**, **Option**, or **Control** combination (or **F1–F12**) — and click **×** (or press **Backspace** while recording) to remove it. Available in **Settings → General**, with live macOS and third-party conflict detection.
 
 ## Home
 
-**Home** shows active tools, today’s meetings, open tasks and online devices. Select a count to explore it. **First steps** lists only what applies to your device and checks each step when you have really done it; every step takes you to its exact place, and **Skip** removes one you do not need. The list folds away when all are done, or when you select **Hide first steps**. Each tool row has its power button and an **At open** switch, always visible, that turns the tool on each time Lazy Worker opens; a tool waiting for a permission says so on its row with **Allow**. While **Keep awake** is off, its row offers **30 min** and **1 h**: one press turns it on for that long. **Record meeting** opens the audio checks. Under **To do**, tick a task to finish it or select its text to open the meeting. Select **Search and filter tools** to search, filter and group your tools. Use the star in a meeting to keep it in the sidebar. Select **Tasks to do** to open **Meetings → Tasks**. Locking the library clears meeting results, favorites and counts from the panel.
+**Home** shows active tools, today’s meetings, open tasks and online devices. Select a count to explore it. **First steps** lists only what applies to your device and checks each step when you have really done it; every step takes you to its exact place, and **Skip** removes one you do not need. The list folds away when all are done, or when you select **Hide first steps**. For tools that support it, **At open** turns the tool on each time Lazy Worker opens. A tool waiting for a permission says so on its row with **Allow**. While **Keep awake** is off, its row offers **30 min** and **1 h**: one press turns it on for that long. **Record meeting** opens the audio checks. Under **To do**, tick a task to finish it or select its text to open the meeting. Select **Search and filter tools** to search, filter and group your tools. Use the star in a meeting to keep it in the sidebar. Select **Tasks to do** to open **Meetings → Tasks**. Locking the library clears meeting results, favorites and counts from the panel.
 
 **Search** (⌘K, at the top of the sidebar) is the same search as the **Quick launcher**: the same rows, keys and actions, plus the places of the panel. Type a few letters and choose a result: Lazy Worker opens the view, the device, the tab or the window it is in and lights it for a moment, or, for a tool, app or action, runs it with **Return** (a destructive action such as **Turn off** or **Quit** is never the default). **⌘Return** shows the item in Lazy Worker. It also finds your unlocked meetings and tasks and the articles of Help. A device name appears only on rows about another device.
 
 Home opens without a cover by default. In **Settings** under **General**, turn on **Home cover** to add the image or choose **Full width** for more room.
 
-In **Home**, open **Tools and what turns on at open** and select the bolt beside each tool you want to include in **Turn on at open**. **Detect meetings** has no bolt, because it stays as you left it. **Turn on selected** starts the selected tools that are off, and **Turn off selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the AI workspace. Running sessions keep their original start time. Each module shows a session timer in its header. Turn on at open selections persist when the app closes or the device restarts.
+In **Home**, open **Tools and what turns on at open** and select the bolt beside each tool you want to include in **Turn on at open**. **Detect meetings** has no bolt, because it stays as you left it. **Turn on selected** starts the selected tools that are off, and **Turn off selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the AI workspace. The **Boards** row opens the [library](#boards). Running sessions keep their original start time. Each module shows a session timer in its header. Turn on at open selections persist when the app closes or the device restarts.
 
 **Settings** has four tabs. **General** covers language, appearance and login. **Notifications**, **Permissions and privacy** and **About** have their own tabs. A dot marks a tab that needs your attention.
 
 In **Settings**, turn on **Open Lazy Worker at login** to open the installed app when you sign in to macOS, including after a restart. Turn on **Turn on when Lazy Worker opens** to turn on the selected tools with their saved settings each time Lazy Worker starts. Open at login starts off. Turning on the marked tools is on by default. The setup guide offers both, and they work apart.
+
+## Boards
+
+<a href="../src/assets/clips/whiteboard-loop.mp4"><img src="../src/assets/clips/whiteboard-poster.jpg" width="560" alt="Watch Miga draw a diagram on a board and mark the screen"></a>
+
+Open **Home → Tools → Boards** or choose **Boards** in the sidebar. Select **New board** beside **New folder** to start an infinite canvas, or open an existing board by its thumbnail. Give it a title you can find later. Library search checks titles only. Use folders for projects, **Favorites** for boards you return to often and **Recents** to pick up where you left off.
+
+Boards save automatically on this Mac. The library uses its own encryption key in macOS Keychain, independent of the Meetings vault. If access fails, unlock Keychain and try again. If you lose the key, you need the original key or a previously exported copy to recover your work.
+
+- **Export** an editable `.lwboard` file or a flat PNG image. Both files are unencrypted. Keep them somewhere private.
+- **Import** a `.lwboard` file from the library or press **⌘O** on a board to open an editable copy.
+
+### Draw and replay
+
+Use **Paper** to choose a board background. The same drawing tools work on the board and over your apps. Switch between **Board** and **Screen** to keep each surface's marks separate.
+
+- Press **P** for the pen, **D** for the pencil, **H** for the highlighter or **E** for the eraser. Use **⌘Z** to undo and **⌘⇧Z** to redo.
+- Use **G** for shapes, **T** for text and **N** for notes. With **A**, drag an arrow between two edges. The anchor dots show where it will stay connected as you move the objects.
+- Drag or paste an image, or open **Image** to choose a file or enter a direct public image URL. **Elements** offers stickers, emoji and GIFs.
+- Press **V** and use a rectangular or freehand lasso to select objects. Right-click for actions on that selection. To convert handwriting, select the strokes and review the recognized text before replacing them. This requires local Tesseract.
+- To replay a diagram, open the clapperboard and choose everything, a selection or an area. Playback draws the remaining objects in creation order and skips deleted objects. Use **+** to add areas. Separate areas play together and overlapping ones merge. Drag an area's number to move it or a corner to resize it. Adjust the speed, pause or turn off **Loop** to finish the current cycle. **Esc** exits without editing or recording anything.
+
+### Annotate the screen
+
+1. Choose **Annotate screen** in the library or press **⌥⇧D** from any app. Repeat the shortcut to switch between drawing and interacting with your apps. Change the shortcut in **Settings → General → Annotate screen**.
+2. Draw on the whole screen or choose **Select area** to mark a rectangle. Outside it, you can still use the app underneath. Press **I** or click the eye to hide or show your marks without clearing them.
+3. To keep a picture, click **Capture** and choose the whole screen, the current area if one is set, or another area. Check the preview for private information before choosing **Copy**, **Save as** or **Share**. If capture fails, allow Screen Recording for Lazy Worker in macOS System Settings.
+4. Choose **Finish screen annotation**. If asked, select **Discard** to clear temporary marks or cancel to keep working. Screen marks never autosave to your library.
 
 ## Awake
 
@@ -67,7 +100,7 @@ In **Settings**, turn on **Open Lazy Worker at login** to open the installed app
 
 <img src="images/activity.gif" width="560" alt="Without Appear active, nobody touches the Mac and the chat status turns amber. With Appear active, Miga pushes the pointer and the status turns green again.">
 
-Appear active needs the [Accessibility permission](#accessibility). When it is missing, **Home** and **Awake** show **Permission missing** beside **Appear active**. Select **Allow** beside it: a window explains what macOS will show, and **Request access** opens it.
+Appear active needs the [Accessibility permission](#accessibility). When it is missing, select the **Accessibility** warning on **Home** to find the permission in **Settings → Permissions and privacy**. You can also select **Allow** beside **Appear active** and then **Request access** after the explanation.
 
 - **For how long** has four choices, the same row as in Keep awake. **No limit** runs until you press the power button. **A set time** offers **30 min**, **1 h**, **2 h**, **4 h** and **Other…**, which opens a field for any time in minutes, hours or seconds. **While an app runs** waits for an app you choose by name from the apps that are open now; under **Advanced** you can enter a process number (PID) instead. **Schedule** runs every day between a start and an end time, while Lazy Worker is open. **Schedule** runs every day between a start and an end time, while Lazy Worker is open. A schedule can span midnight.
 - The power button starts or stops a session at once. With **Schedule**, it starts a session that ends at the end time. Stopping a scheduled session skips the rest of that window. The header counts down for a timer or a schedule, and shows the time elapsed otherwise.

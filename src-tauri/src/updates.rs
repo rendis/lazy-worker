@@ -108,6 +108,8 @@ pub struct Blockers {
     pub transfer: bool,
     /// A shell is open on this device, or from this device on another one.
     pub shell: bool,
+    /// Temporary Screen annotations are live in memory on this device.
+    pub whiteboard_screen: bool,
 }
 
 /// What the automatic update does now.
@@ -124,7 +126,7 @@ pub enum Step {
 /// The rule of the automatic update, apart from the clock and the system: a blocker always waits; then the device must
 /// have been idle `IDLE_NEEDED`; after `USE_CAP` of waiting only for the person here, it updates anyway.
 pub fn decide(blockers: Blockers, idle: Duration, waited_for_use: Duration) -> Step {
-    if blockers.meeting || blockers.transfer || blockers.shell {
+    if blockers.meeting || blockers.transfer || blockers.shell || blockers.whiteboard_screen {
         Step::WaitBusy
     } else if idle >= IDLE_NEEDED {
         Step::Restart { forced: false }
@@ -156,7 +158,8 @@ pub fn blockers(app: &AppHandle) -> Blockers {
     let transfer = uploads
         || app.try_state::<crate::remote::transfers::Transfers>().is_some_and(|transfers| transfers.busy())
         || crate::remote::server::chunk_within(crate::remote::now(), CHUNK_RECENT);
-    Blockers { meeting, transfer, shell }
+    let whiteboard_screen = crate::whiteboard::host::snapshot(app).is_ok_and(|s| s.has_screen_marks);
+    Blockers { meeting, transfer, shell, whiteboard_screen }
 }
 
 /// How long nobody used this device. A locked screen means nobody is at it.
@@ -397,7 +400,10 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     }
 
     crate::remember_running(&app);
-    app.request_restart();
+    // Tauri cannot prevent a restart once requested. Drain Board writes first.
+    if !crate::whiteboard::exit::defer(&app, tauri::RESTART_EXIT_CODE) {
+        app.request_restart();
+    }
     Ok(())
 }
 

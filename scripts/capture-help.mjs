@@ -77,6 +77,14 @@ async function capture(page, base, language, theme, article, index) {
   }
   await page.waitForTimeout(700);
   for (const step of scene.open) {
+    if ("stroke" in step) {
+      const [start, ...points] = step.stroke;
+      await page.mouse.move(...start);
+      await page.mouse.down();
+      for (const [x, y] of points) await page.mouse.move(x, y, { steps: 8 });
+      await page.mouse.up();
+      continue;
+    }
     const control = page.locator(words(step.click, language)).first();
     if (step.optional && !(await control.isVisible())) continue;
     // A row whose name runs long can sit over its own button; the press then goes to the button as it is.
@@ -240,7 +248,7 @@ async function capture(page, base, language, theme, article, index) {
   };
   const clip = { x: Math.floor(cut.left), y: Math.floor(cut.top), width: Math.ceil(cut.right - cut.left), height: Math.ceil(cut.bottom - cut.top) };
   const png = join(work, `${name}.png`);
-  await page.screenshot({ path: png, clip });
+  await page.screenshot({ path: png, clip, omitBackground: scene.page === "whiteboard-controls.html" });
   const out = join(outDir, `${name}.webp`);
   const width = Math.min(MAX_WIDTH, clip.width * SCALE);
   execFileSync("cwebp", ["-quiet", "-q", "72", "-m", "6", "-resize", String(width), "0", png, "-o", out]);

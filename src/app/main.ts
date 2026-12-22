@@ -10,6 +10,7 @@ import { mountAwake } from "../awake/awake";
 import { mountSettings } from "../settings/settings";
 import { mountDevices } from "../devices/devices";
 import { mountMailbox } from "../devices/mailbox";
+import { mountWhiteboardLibrary } from "../whiteboard/library-view";
 import {
   defaults, desktop, offStatus, type ActivityAccessibility, type Preferences, type ProxySettings, type Statuses,
 } from "../bridge/desktop";
@@ -20,7 +21,7 @@ import { askKnown } from "../ui/permission";
 import { fitBulkActions, mountUi } from "../ui/ui";
 import { mountSidebar } from "./sidebar";
 import { mountNavigation } from "./navigation";
-import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
+import { mountTools, mountViewHeader, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
 import { mountHome } from "../home/home";
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
@@ -61,8 +62,9 @@ const windowButtons = desktop.onWindowButtons(({ center, end }) => {
 setIconRenderer(() => renderIcons());
 const translateSidebar = mountSidebar();
 mountSegments();
-const openView = mountTools();
+const openView = mountTools(Boolean(remote));
 // Inicio leads into the other views; those are made below, and its links run only on a click.
+const accessibilityPlace = { view: "settings", press: "#settings-tab-permissions", spot: '[data-permission-row="accessibility"]' } as const;
 const home = mountHome({
   refreshIcons: () => renderIcons(),
   openMeeting: id => { openView("meetings"); meetings.open(id); },
@@ -79,7 +81,7 @@ const home = mountHome({
       summaries: { view: "meetings", route: "meetings:downloads" },
       record: { view: "meetings", spot: ".lib-record, [data-meetings-record]" },
       quick: { view: "tools", spot: ".home-tools-columns .home-column-label" },
-      accessibility: { view: "settings", press: "#settings-tab-permissions", spot: '[data-permission-row="accessibility"]' },
+      accessibility: accessibilityPlace,
       pair: { view: "devices", spot: "#add-device" },
     };
     followGuide(places[step]);
@@ -158,9 +160,9 @@ const noticeDescription = element("notice-description");
 const noticeAnnouncement = element("notice-announcement");
 const noticeAccessibility = element<HTMLButtonElement>("notice-accessibility");
 const noticeDismiss = element<HTMLButtonElement>("notice-dismiss");
-type FeedbackTarget = ToolId | "tools" | "settings" | "devices" | "help";
+type FeedbackTarget = ToolId | "tools" | "settings" | "devices" | "help" | "whiteboard";
 type FeedbackLine = { message: Message; tool?: ToolId };
-type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut";
+type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel" | "autoUpdate" | "launcherShortcut" | "whiteboardShortcut";
 type PreferenceChange = {
   key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
@@ -269,6 +271,10 @@ function renderPermissionMissing(): void {
 }
 
 document.addEventListener("click", event => {
+  if (event.target instanceof Element && event.target.closest('[data-permission-details="activity"]')) {
+    followGuide(accessibilityPlace);
+    return;
+  }
   const allow = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-permission-allow="activity"]') : null;
   if (allow && !allow.hasAttribute("data-blocked")) void openAccessibility("activity");
 });
@@ -344,6 +350,25 @@ if (!remote) {
   }).catch(() => {});
 }
 const help = mountHelp({ translate, refreshIcons: renderIcons, openView: () => openView("help"), follow: followGuide });
+const whiteboard = remote ? undefined : (() => {
+  const headerActions = document.createElement("div");
+  headerActions.className = "wb-header-actions";
+  const headerEl = mountViewHeader("whiteboard", { title: "whiteboard", help: "whiteboard", actions: headerActions });
+  return mountWhiteboardLibrary(element("whiteboard-body"), {
+    translate,
+    refreshIcons: renderIcons,
+    headerActions,
+    headerEl,
+  });
+})();
+if (whiteboard) {
+  void desktop.onWhiteboardLibraryChanged(() => {
+    if (activeView().dataset.moduleView === "whiteboard") void whiteboard.refresh(true);
+  });
+  for (const link of document.querySelectorAll('[data-view="whiteboard"]')) {
+    link.addEventListener("click", () => void whiteboard.refresh(false));
+  }
+}
 const guide = remote ? undefined : mountGuide({ translate, refreshIcons: renderIcons, follow: followGuide, read: id => help.open(id) });
 const bell = remote ? undefined : mountBell({ translate, language: preferredLanguage, refreshIcons: renderIcons, navigate: openRoute });
 if (bell) {
@@ -466,7 +491,7 @@ function renderFeedback(): void {
   const explicit = feedback[target];
   const applying = workerAction?.running && workerAction.target === target;
   const message = applying ? undefined
-    : explicit ?? (target !== "tools" && target !== "settings" && target !== "devices" && target !== "help" ? toolError(target) : undefined);
+    : explicit ?? (target !== "tools" && target !== "settings" && target !== "devices" && target !== "help" && target !== "whiteboard" ? toolError(target) : undefined);
   const toolActionFailure = !applying && target === "tools" && !explicit && toolFailures.length > 0;
   const lines: FeedbackLine[] = toolActionFailure ? [...toolFailures] : message ? [{ message }] : [];
   if (accessibilityRequestIssue === target) lines.push({ message: "accessibilityRequestFailed" });
@@ -669,6 +694,7 @@ function applyLanguage(language: Language): void {
     bell?.render();
     guide?.retranslate();
     help.retranslate();
+    whiteboard?.retranslate();
     meetings.retranslate();
     navigation.retranslate();
     renderStatus();
@@ -840,6 +866,7 @@ async function save(next: Preferences): Promise<void> {
     choice("autoUpdate", desktop.saveAutoUpdate),
     choice("notifications", desktop.saveNotifications),
     choice("launcherShortcut", async value => { await desktop.saveLauncherShortcut(value); }),
+    choice("whiteboardShortcut", async value => { await desktop.saveWhiteboardShortcut(value); }),
     proxyPart("role", desktop.saveProxyRole),
     proxyPart("port", desktop.saveProxyPort),
     proxyPart("remotePower", desktop.saveRemotePower),
@@ -859,11 +886,11 @@ function updatePreference(target: FeedbackTarget, change: PreferenceChange): voi
   queue = queue.then(async () => {
     try {
       await save(change.apply(savedPreferences));
-      if (change.key === "launcherShortcut") settings.shortcutSaved();
+      if (change.key === "launcherShortcut" || change.key === "whiteboardShortcut") settings.shortcutSaved(change.key);
     } catch (error) {
       const message = errorMessage(error, "saveFailed");
-      if (change.key === "launcherShortcut") {
-        settings.shortcutFailed(message);
+      if (change.key === "launcherShortcut" || change.key === "whiteboardShortcut") {
+        settings.shortcutFailed(change.key, message);
       } else if (!pendingPreferences.some(pending => pending !== change && pending.key === change.key)) {
         feedback[target] = message;
         delete dismissedFeedback[target];

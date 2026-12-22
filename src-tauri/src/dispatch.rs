@@ -31,6 +31,7 @@ mod proxy_ops;
 mod request;
 mod settings;
 mod tools;
+mod whiteboard_ops;
 
 pub(crate) use launch::{quick_start_through_devices, restore_place};
 pub(crate) use app_guard::AppGuard;
@@ -68,7 +69,9 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
         Plan::Here if matches!(parsed, Request::WindowReady) => {
             // Queued on the main thread before the window shows, so the title bar is in place on its first frame.
             #[cfg(target_os = "macos")]
-            if window.label() != crate::launcher::LABEL {
+            if window.label() != crate::launcher::LABEL
+                && !crate::whiteboard::host::is_whiteboard_label(window.label())
+            {
                 crate::panel::send_window_buttons(&window, None);
             }
             crate::reveal::ready(app, window.label());
@@ -77,6 +80,13 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
                 warm_provider_keys(app);
             }
             Ok(Value::Null)
+        }
+        Plan::Here if matches!(parsed, Request::ReassignWhiteboardDisplay { .. }) => {
+            let label = window.label().to_owned();
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || whiteboard_ops::reassign(parsed, &handle, &label))
+                .await
+                .map_err(|_| "workerUnavailable")?
         }
         // The ⋯ menu of the floating panel and its window: each answer depends on the window that asks (`floating::menu`).
         Plan::Here | Plan::Preview if parsed.is_floating_menu() => floating_menu(app, window.label(), parsed).await,
@@ -274,12 +284,14 @@ async fn run(
             | Request::SetAutoUpdate { .. }
             | Request::GetLauncherSnapshot
             | Request::GetLauncherStatus
+            | Request::GetWhiteboardStatus
             | Request::RefreshLauncher
             | Request::OpenLauncher
             | Request::HideLauncher { .. }
             | Request::ResizeLauncher { .. }
             | Request::OpenInApp { .. }
             | Request::SetLauncherShortcut { .. }
+            | Request::SetWhiteboardShortcut { .. }
             | Request::WindowReady
         ) => settings::run(request, origin, app, controller).await,
         request @ (
@@ -556,6 +568,65 @@ async fn run(
             | Request::UpdateMeetingSummary { .. }
             | Request::WatchMyMeetingVoice
         ) => meeting_ops::run(request, origin, app, controller).await,
+        Request::FetchWhiteboardImage { url } => {
+            use base64::{engine::general_purpose::STANDARD, Engine as _};
+            let (mime, bytes) = crate::whiteboard::image_url::fetch(&url).await?;
+            Ok(serde_json::json!({ "mime": mime, "dataBase64": STANDARD.encode(bytes) }))
+        }
+        request @ (
+            Request::GetWhiteboardState
+            | Request::StartWhiteboardScreen
+            | Request::OpenWhiteboardBoard { .. }
+            | Request::SwitchWhiteboardSurface { .. }
+            | Request::ToggleWhiteboardBoardExpanded
+            | Request::SetWhiteboardScreenMode { .. }
+            | Request::ToggleWhiteboardContentHidden
+            | Request::ToggleWhiteboardToolbarHidden
+            | Request::BeginWhiteboardRegion
+            | Request::ConfirmWhiteboardRegion { .. }
+            | Request::CancelWhiteboardRegion
+            | Request::SetWhiteboardScopeFull
+            | Request::SetWhiteboardStrokeActive { .. }
+            | Request::SetWhiteboardDisplayMarks { .. }
+            | Request::ReassignWhiteboardDisplay { .. }
+            | Request::FinishWhiteboardScreen
+            | Request::FinishWhiteboardAll
+            | Request::ReplyWhiteboardQuit { .. }
+            | Request::ListWhiteboardLibrary { .. }
+            | Request::SearchWhiteboardTitles { .. }
+            | Request::CreateWhiteboardFolder { .. }
+            | Request::MoveWhiteboardFolder { .. }
+            | Request::RenameWhiteboardFolder { .. }
+            | Request::DeleteWhiteboardFolder { .. }
+            | Request::CreateWhiteboardBoard { .. }
+            | Request::OpenWhiteboardBoardRecord { .. }
+            | Request::SaveWhiteboardBoard { .. }
+            | Request::UpdateWhiteboardBoardMeta { .. }
+            | Request::DeleteWhiteboardBoard { .. }
+            | Request::StoreWhiteboardAsset { .. }
+            | Request::ExportWhiteboardFile { .. }
+            | Request::ImportWhiteboardFile { .. }
+            | Request::StoreWhiteboardScreenAsset { .. }
+            | Request::RecognizeWhiteboardInk { .. }
+            | Request::ShareWhiteboardImage { .. }
+            | Request::CopyWhiteboardImage { .. }
+            | Request::CaptureWhiteboardScreen { .. }
+            | Request::SaveWhiteboardPng { .. }
+            | Request::SaveWhiteboardExportFile { .. }
+            | Request::RequestWhiteboardScreenCapture { .. }
+            | Request::RequestWhiteboardScreenAction { .. }
+            | Request::SetWhiteboardOverlayUi { .. }
+            | Request::ResizeWhiteboardControls { .. }
+            | Request::SetWhiteboardCtrlHints { .. }
+            | Request::ReadWhiteboardGallery
+            | Request::WriteWhiteboardGallery { .. }
+            | Request::SaveWhiteboardPreview { .. }
+        ) => {
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || whiteboard_ops::run(request, &handle))
+                .await
+                .map_err(|_| "workerUnavailable")?
+        }
     }
 }
 

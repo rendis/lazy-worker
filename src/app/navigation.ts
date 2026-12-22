@@ -165,7 +165,6 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
     if (remote) return;
     try {
       if (native) {
-        void desktop.refreshLauncher().catch(() => {});
         snapshot = await desktop.getLauncherSnapshot();
       } else if (snapshot.refreshing) {
         snapshot = (await import("./launcher-preview")).previewSnapshot();
@@ -274,6 +273,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
     if (document.querySelector(".log-overlay[data-open]")) return;
     jump.open(from, input);
     filter();
+    if (native && !remote) void desktop.refreshLauncher().catch(() => {});
     void readSnapshot();
     void prepare().then(() => { if (jump.isOpen() && input.value.trim()) filter(); }).catch(() => {});
   }
@@ -284,7 +284,10 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
     if (jump.isOpen()) jump.close();
     else open(document.activeElement instanceof HTMLElement ? document.activeElement : trigger);
   });
-  input.addEventListener("input", filter);
+  input.addEventListener("input", () => {
+    lines.reset();
+    filter();
+  });
   input.addEventListener("keydown", event => { lines.key(event); });
   onMeetingFavoritesChanged(shortcuts);
   location();

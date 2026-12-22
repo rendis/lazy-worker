@@ -90,6 +90,10 @@ fn reveal(app: &AppHandle, label: &str, creation: Option<u64>) {
         crate::launcher::ready(app);
         return;
     }
+    // Whiteboard windows manage their own visibility, presentation privacy, pass-through, and focus via `whiteboard::host`.
+    if crate::whiteboard::host::is_whiteboard_label(label) {
+        return;
+    }
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.show();
         let _ = window.set_focus();

@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
     NSPasteboardTypeString, NSPasteboardTypeTIFF,
 };
-use objc2_foundation::{NSDictionary, NSString, NSURL};
+use objc2_foundation::{NSData, NSDictionary, NSString, NSURL};
 use std::{path::PathBuf, sync::Arc};
 
 pub fn adapter() -> Arc<dyn Clipboard> {
@@ -59,6 +59,22 @@ impl Clipboard for Pasteboard {
             image
                 .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
                 .map(|data| data.to_vec())
+        }
+    }
+
+    fn write_image_png(&self, png: &[u8]) -> Result<(), Code> {
+        if !png.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+            return Err("badRequest");
+        }
+        let pasteboard = NSPasteboard::generalPasteboard();
+        pasteboard.clearContents();
+        let data = NSData::with_bytes(png);
+        // SAFETY: `NSPasteboardTypePNG` is a standard AppKit pasteboard type constant.
+        let ok = unsafe { pasteboard.setData_forType(Some(&data), NSPasteboardTypePNG) };
+        if ok {
+            Ok(())
+        } else {
+            Err("clipboardWriteFailed")
         }
     }
 }

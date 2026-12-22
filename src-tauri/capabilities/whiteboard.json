@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "whiteboard",
+  "description": "Allow movable Whiteboard board and controls windows to call dispatch, listen for state updates, and drag/resize",
+  "windows": ["whiteboard-board", "whiteboard-controls"],
+  "platforms": ["macOS"],
+  "permissions": [
+    "allow-dispatch",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging"
+  ]
+}

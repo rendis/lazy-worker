@@ -261,6 +261,7 @@ export const defaultLauncherShortcut: LauncherShortcut = {
   shift: false,
   key: "space",
 };
+export const defaultWhiteboardShortcut: LauncherShortcut = { ...defaultLauncherShortcut, shift: true, key: "d" };
 export type ShortcutConflict = "system" | "inUse" | "unavailable";
 export type LauncherPresetStatus = {
   shortcut: LauncherShortcut;
@@ -375,6 +376,7 @@ export type Preferences = {
   notifications: NotificationSettings;
   /** Global keyboard shortcut that opens the floating quick launcher. */
   launcherShortcut: LauncherShortcut;
+  whiteboardShortcut: LauncherShortcut;
 };
 export type Status = {
   mode: "off" | "manual" | "scheduled";
@@ -900,6 +902,7 @@ export const defaults: Preferences = {
   providers: [],
   notifications: { mode: "system", sound: true, soundName: "pop" },
   launcherShortcut: { ...defaultLauncherShortcut },
+  whiteboardShortcut: { ...defaultWhiteboardShortcut },
   caffeinate: {
     mode: "untilStopped",
     flags: { i: false, d: false, m: false, s: true, u: false },

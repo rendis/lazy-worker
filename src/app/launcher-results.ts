@@ -1,3 +1,4 @@
+import { defaultBoardPaper } from "../whiteboard/engine/preferences";
 import "./launcher-rows.css";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import claudeBrand from "../assets/brands/claude.svg";
@@ -118,6 +119,14 @@ export function launcherWords(t: (key: Message) => string): LauncherWords {
     actionLocal: t("thisDevice"),
     read: t("helpLauncherRead"),
     help: t("help"),
+    whiteboard: t("whiteboard"),
+    boardLibrary: t("wbLibrary"),
+    annotateScreen: t("wbAnnotateScreen"),
+    openBoard: t("wbOpenBoard"),
+    newBoard: t("wbNewBoard"),
+    whiteboardDesc: t("wbLauncherDesc"),
+    annotationDesc: t("wbAnnotationDesc"),
+    drawAction: t("wbDrawAction"),
   };
 }
 
@@ -204,6 +213,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
   let matches: LauncherMatch[] = [];
   let selectedRow = 0;
   let selectedAction = 0;
+  let tabChoice: { item: string; action: string } | undefined;
   let lastPointerX = -1;
   let lastPointerY = -1;
   let working = false;
@@ -258,8 +268,11 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
   /** The pills of a row and its default among them, apart from "See in Lazy Worker", which has its own key and icon. */
   function pills(match: LauncherMatch): { shown: LauncherItemAction[]; first: number; open?: LauncherItemAction } {
     const shown = shownActions(match.actions);
-    const first = Math.max(0, shown.indexOf(match.actions[match.defaultActionIndex]));
     const open = shown.length < match.actions.length ? match.actions.find(isOpenAction) : undefined;
+    const preferred = match.actions[match.defaultActionIndex];
+    // Library is a primary action alongside opening or creating a board.
+    if (open?.id === "wb-in-app") shown.unshift(open);
+    const first = Math.max(0, shown.indexOf(preferred));
     return { shown, first, open };
   }
 
@@ -302,8 +315,18 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
     // A heading shows once: the matches of a section sit together.
     const sections = query.trim().length === 0 || found.length + own.length > 4;
     matches = [...(sections ? groupBySection(found) : found), ...own];
+    // Late meeting hits and device snapshots can reorder both rows and actions.
+    const chosenRow = tabChoice ? matches.findIndex(match => match.item.id === tabChoice?.item) : -1;
+    if (chosenRow >= 0) selectedRow = chosenRow;
     if (selectedRow >= matches.length) selectedRow = 0;
-    selectedAction = matches[selectedRow] ? pills(matches[selectedRow]).first : 0;
+    const current = matches[selectedRow] ? pills(matches[selectedRow]) : undefined;
+    const chosenAction = chosenRow >= 0 ? current?.shown.findIndex(action => action.id === tabChoice?.action) : -1;
+    if (chosenAction === undefined || chosenAction < 0) {
+      tabChoice = undefined;
+      selectedAction = current?.first ?? 0;
+    } else {
+      selectedAction = chosenAction;
+    }
 
     if (matches.length === 0) {
       body.replaceChildren(h("div", { class: "ln-empty" }, t("launcherNoResults")));
@@ -331,6 +354,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         button.addEventListener("mousedown", event => event.preventDefault());
         button.addEventListener("click", event => {
           event.stopPropagation();
+          tabChoice = undefined;
           selectedRow = rowIndex;
           selectedAction = at;
           updateSelection(false);
@@ -338,7 +362,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         });
         return button;
       });
-      const openButton = open ? h("button", {
+      const openButton = open && !shown.includes(open) ? h("button", {
         type: "button", class: "ln-open", tabindex: "-1", title: open.label, "aria-label": open.label,
       }, icon("arrow-up-right")) as HTMLButtonElement : undefined;
       openButton?.addEventListener("mousedown", event => event.preventDefault());
@@ -368,6 +392,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         lastPointerY = event.clientY;
         if (body.dataset.nav === "keyboard") delete body.dataset.nav;
         if (selectedRow !== rowIndex) {
+          tabChoice = undefined;
           selectedRow = rowIndex;
           selectedAction = first;
           updateSelection(false);
@@ -466,6 +491,17 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       case "openMeeting":
         await desktop.openMeetingInApp(exec.id);
         return t("launcherDone");
+      case "startWhiteboardScreen":
+        await desktop.startWhiteboardScreen();
+        return t("launcherDone");
+      case "openWhiteboardBoard":
+        await desktop.openWhiteboardBoard(false);
+        return t("launcherDone");
+      case "newWhiteboardBoard": {
+        const created = await desktop.createWhiteboardBoard(t("wbUntitled"), null, defaultBoardPaper());
+        await desktop.openWhiteboardBoard(false, created.summary.id);
+        return t("launcherDone");
+      }
       case "openInApp":
         await desktop.openInApp(exec.route);
         return t("launcherDone");
@@ -510,6 +546,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
   function move(step: number): void {
     if (matches.length === 0) return;
     body.dataset.nav = "keyboard";
+    tabChoice = undefined;
     selectedRow = (selectedRow + step + matches.length) % matches.length;
     selectedAction = pills(matches[selectedRow]).first;
     updateSelection(true);
@@ -519,6 +556,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
     render,
     /** The next words start from the first row. */
     reset(): void {
+      tabChoice = undefined;
       selectedRow = 0;
       lastPointerX = -1;
       lastPointerY = -1;
@@ -537,7 +575,9 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         const { shown } = match ? pills(match) : { shown: [] };
         if (shown.length <= 1) return false;
         event.preventDefault();
+        body.dataset.nav = "keyboard";
         selectedAction = (selectedAction + (event.shiftKey ? -1 : 1) + shown.length) % shown.length;
+        tabChoice = { item: match.item.id, action: shown[selectedAction].id };
         updateSelection(false);
         return true;
       }

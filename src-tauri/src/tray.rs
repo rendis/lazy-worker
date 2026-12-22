@@ -30,6 +30,8 @@ const PROXY: &str = "tray-proxy";
 const MEETINGS: &str = "tray-meetings";
 const RECORD: &str = "tray-record";
 const SHOW_WINDOW: &str = "tray-meeting-window";
+const WB_SCREEN: &str = "tray-wb-screen";
+const WB_BOARD: &str = "tray-wb-board";
 const QUIT: &str = "tray-quit";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -227,6 +229,8 @@ impl MenuState {
             meetings: tool_label(self.meetings, start_meetings, stop_meetings),
             record: if self.recording { stop_recording } else { start_recording },
             window: if self.spanish { "Mostrar ventana de la reunión" } else { "Show Meeting Window" },
+            wb_screen: if self.spanish { "Anotar pantalla" } else { "Annotate Screen" },
+            wb_board: if self.spanish { "Abrir pizarra" } else { "Open Board" },
         }
     }
 }
@@ -245,6 +249,8 @@ struct Labels {
     meetings: String,
     record: &'static str,
     window: &'static str,
+    wb_screen: &'static str,
+    wb_board: &'static str,
 }
 
 struct Controls {
@@ -264,6 +270,8 @@ struct Controls {
     meetings: MenuItem<tauri::Wry>,
     record: MenuItem<tauri::Wry>,
     window: MenuItem<tauri::Wry>,
+    wb_screen: MenuItem<tauri::Wry>,
+    wb_board: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
     rendered: Mutex<MenuState>,
 }
@@ -314,6 +322,8 @@ impl Controls {
             self.launcher.set_text(labels.launcher)?;
             self.start_selected.set_text(labels.start_selected)?;
             self.stop_selected.set_text(labels.stop_selected)?;
+            self.wb_screen.set_text(labels.wb_screen)?;
+            self.wb_board.set_text(labels.wb_board)?;
             self.quit.set_text(labels.quit)?;
         }
         self.start_selected.set_enabled(state.can_start_selected)?;
@@ -365,6 +375,8 @@ pub fn install(app: &App) -> tauri::Result<()> {
         meetings: item(MEETINGS, &labels.meetings, state.meetings.supported)?,
         record: item(RECORD, labels.record, state.meetings.supported)?,
         window: item(SHOW_WINDOW, labels.window, state.window_hidden)?,
+        wb_screen: item(WB_SCREEN, labels.wb_screen, true)?,
+        wb_board: item(WB_BOARD, labels.wb_board, true)?,
         quit: item(QUIT, labels.quit, true)?,
         rendered: Mutex::new(state.clone()),
     };
@@ -389,8 +401,29 @@ pub fn install(app: &App) -> tauri::Result<()> {
         &controls.record,
         &controls.window,
         &PredefinedMenuItem::separator(app)?,
+        &controls.wb_screen,
+        &controls.wb_board,
+        &PredefinedMenuItem::separator(app)?,
         &controls.quit,
     ])?;
+    // The default macOS Quit item sends terminate: directly, bypassing Tauri's
+    // ExitRequested event. Route Cmd+Q through the same save gate as the tray.
+    if let Some(main) = app.menu() {
+        let items = main.items()?;
+        if let Some(application) = items.first().and_then(|item| item.as_submenu()) {
+            let quit = PredefinedMenuItem::quit(app, None)?.text()?;
+            for (index, entry) in application.items()?.iter().enumerate() {
+                if let Some(item) = entry.as_predefined_menuitem() {
+                    if item.text()? == quit {
+                        controls.quit.set_accelerator(Some("Cmd+Q"))?;
+                        application.remove_at(index)?;
+                        application.insert(&controls.quit, index)?;
+                        break;
+                    }
+                }
+            }
+        }
+    }
     let tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(windup_icon()?)
         .icon_as_template(true)
@@ -450,6 +483,14 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         }
         LAUNCHER => {
             crate::launcher::open(app);
+            return;
+        }
+        WB_SCREEN => {
+            let _ = crate::whiteboard::host::start_screen(app);
+            return;
+        }
+        WB_BOARD => {
+            let _ = crate::whiteboard::host::open_board(app, true, None);
             return;
         }
         QUIT => {
