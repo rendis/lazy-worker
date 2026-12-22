@@ -136,6 +136,9 @@ pub fn adopt(window: &WebviewWindow, size_file: Option<PathBuf>, hide_on_close: 
         }
         WindowEvent::Resized(physical) => {
             send_window_buttons(&panel_to_hide, Some(buttons.clone()));
+            if !panel_window::keeps_size(&panel_to_hide) {
+                return;
+            }
             let (Some(path), Ok(scale)) = (path.clone(), panel_to_hide.scale_factor()) else {
                 return;
             };
