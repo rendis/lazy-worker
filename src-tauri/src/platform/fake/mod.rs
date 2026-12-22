@@ -124,6 +124,7 @@ pub fn system() -> System {
             secrets: true,
             remote_login: true,
             screen_sharing: true,
+            device_windows: true,
             discovery: true,
             keep_awake: true,
             lid_sleep: true,
@@ -133,6 +134,8 @@ pub fn system() -> System {
             settings: true,
             meetings: true,
             whiteboard: true,
+            launcher: true,
+            buttons_over_page: true,
         },
     }
 }
@@ -199,7 +202,7 @@ mod tests {
         system.settings.open(Pane::Notifications).unwrap();
         assert_eq!(clipboard.written.all(), vec![("one".to_owned(), false), ("two".to_owned(), true)]);
         assert_eq!(settings.opened.all(), vec![Pane::Notifications]);
-        assert!(system.capabilities().clipboard);
+        assert!(system.capabilities.clipboard);
     }
 
     #[test]

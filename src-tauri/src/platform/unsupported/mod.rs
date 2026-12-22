@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 
+pub const NAME: &str = "other";
+
 /// Answers for every intent.
 pub struct Unsupported;
 
@@ -625,6 +627,10 @@ pub mod panel_window {
     }
 
     pub fn prepare(_: &WebviewWindow) {}
+
+    pub fn keeps_size(_: &WebviewWindow) -> bool {
+        true
+    }
 
     pub fn show_without_focus(window: &WebviewWindow) -> tauri::Result<()> {
         window.show()

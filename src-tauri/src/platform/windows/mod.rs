@@ -43,6 +43,8 @@ use std::sync::Arc;
 /// The identifier of this build, from the configuration it was built with (`build.rs`). A test build has its own.
 pub const IDENTIFIER: &str = env!("LAZY_WORKER_IDENTIFIER");
 
+pub const NAME: &str = "windows";
+
 pub fn installed_identifier() -> Option<String> {
     Some(IDENTIFIER.to_owned())
 }
@@ -65,7 +67,18 @@ pub fn system() -> System {
         settings: settings(),
         web_page: web_page::adapter(),
         applications: applications(),
-        capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, secrets: true, clipboard: true, settings: true, ..Capabilities::none() },
+        capabilities: Capabilities {
+            processes: true,
+            jobs: true,
+            terminal: true,
+            secrets: true,
+            keep_awake: true,
+            notifications: true,
+            clipboard: true,
+            login_item: true,
+            settings: true,
+            ..Capabilities::none()
+        },
         ..unsupported::system()
     }
 }

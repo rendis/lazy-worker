@@ -273,6 +273,14 @@ fn remember_running(app: &tauri::AppHandle) {
     };
 }
 
+/// Gives every page of the app what this system can do, before any script of the page runs.
+fn system_facts(system: &platform::System) -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    let facts = serde_json::to_string(&system.facts()).expect("the facts are plain values");
+    tauri::plugin::Builder::new("system-facts")
+        .js_init_script(format!("Object.defineProperty(window, \"__LAZY_WORKER_SYSTEM__\", {{ value: {facts} }});"))
+        .build()
+}
+
 fn main() {
     // No core file of this process can hold a key or a transcript, and no helper below needs one either.
     meetings::vault::harden();
@@ -298,6 +306,7 @@ fn main() {
     let system = platform::system();
     // The pictures of shared screens come from the vault through a scheme of their own, with no copy kept by the web view.
     let builder = tauri::Builder::default()
+        .plugin(system_facts(&system))
         .manage(system)
         .register_asynchronous_uri_scheme_protocol(meetings::screens::protocol::SCHEME, |context, request, responder| {
             let (app, window, path) = (context.app_handle().clone(), context.webview_label().to_owned(), request.uri().path().to_owned());

@@ -52,6 +52,8 @@ pub use super::unix::symlink;
 use super::{Capabilities, SecretStore, System};
 use std::sync::Arc;
 
+pub const NAME: &str = "macos";
+
 pub fn system() -> System {
     let meeting_support = meetings::adapter();
     let meetings = meeting_support.support().is_supported();
@@ -91,7 +93,28 @@ pub fn system() -> System {
         session_activity: session_activity::adapter(),
         install: install::adapter(),
         whiteboard_host: whiteboard_host::adapter(),
-        capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, meetings, whiteboard: true, ..Capabilities::none() },
+        capabilities: Capabilities {
+            processes: true,
+            jobs: true,
+            terminal: true,
+            applications: true,
+            documents: true,
+            secrets: true,
+            remote_login: true,
+            screen_sharing: true,
+            device_windows: true,
+            discovery: true,
+            keep_awake: true,
+            lid_sleep: true,
+            notifications: true,
+            clipboard: true,
+            login_item: true,
+            settings: true,
+            meetings,
+            whiteboard: true,
+            launcher: true,
+            buttons_over_page: true,
+        },
     }
 }
 

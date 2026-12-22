@@ -1,9 +1,11 @@
 //! Keeping this device awake, and its sleep with the lid closed.
 
 use super::Code;
+use serde::Serialize;
 
 /// What a hold keeps awake. A field this system has no meaning for is ignored.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct KeepAwake {
     pub system_idle: bool,
     pub display: bool,

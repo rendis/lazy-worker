@@ -221,19 +221,25 @@ impl UserId {
     }
 }
 
-/// What this system can do, one flag per intent. The webview reads it to mark the tools this
-/// system has no adapter for.
+/// What Lazy Worker can do on this system. The webview reads it before it draws (`Facts`), so a view says what a system
+/// lacks instead of offering it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     pub processes: bool,
     pub jobs: bool,
     pub terminal: bool,
+    /// Lists and opens the applications of this device for another one.
     pub applications: bool,
+    /// Files of a paired device, and the ones this device shares.
     pub documents: bool,
     pub secrets: bool,
+    /// Another device can control this one.
     pub remote_login: bool,
+    /// The screen of a paired device, and this one for others.
     pub screen_sharing: bool,
+    /// The panel and the applications of a paired device, each in a window here.
+    pub device_windows: bool,
     pub discovery: bool,
     pub keep_awake: bool,
     pub lid_sleep: bool,
@@ -243,6 +249,9 @@ pub struct Capabilities {
     pub settings: bool,
     pub meetings: bool,
     pub whiteboard: bool,
+    pub launcher: bool,
+    /// The app is told where the system drew the window buttons, over the page itself.
+    pub buttons_over_page: bool,
 }
 
 impl Capabilities {
@@ -250,6 +259,16 @@ impl Capabilities {
     pub fn none() -> Self {
         Self::default()
     }
+}
+
+/// What the page knows of the system before it draws.
+#[derive(Serialize)]
+pub struct Facts {
+    /// The name that the words of the page go by.
+    pub name: &'static str,
+    pub can: Capabilities,
+    /// What a hold of Keep awake can mean here.
+    pub awake: KeepAwake,
 }
 
 /// One adapter per intent, built once by `system()`. Tests replace one field:
@@ -295,8 +314,8 @@ pub struct System {
 }
 
 impl System {
-    pub fn capabilities(&self) -> Capabilities {
-        self.capabilities
+    pub fn facts(&self) -> Facts {
+        Facts { name: imp::NAME, can: self.capabilities, awake: self.power.supports() }
     }
 }
 
@@ -385,7 +404,7 @@ mod tests {
     #[test]
     fn the_unsupported_system_can_do_nothing() {
         let system = unsupported::system();
-        assert_eq!(system.capabilities(), Capabilities::none());
+        assert_eq!(system.capabilities, Capabilities::none());
         assert_eq!(system.secrets.get(SecretName { service: "s", account: "a" }).ok(), Some(None));
         assert_eq!(system.clipboard.write("text", true), Err(UNSUPPORTED));
         assert_eq!(system.web_page.open("https://example.com/"), Err(UNSUPPORTED));
