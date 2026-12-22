@@ -1,9 +1,9 @@
 // The Boards checks of `npm run test:ui`: the library in the panel, and the board window over a fake host, so what the
 // host says (a deleted board, a new title, a state) reaches the page in the order the test chooses.
 
-const WORDS = {
-  en: { newBoard: "New board", rename: "Rename", moveTo: "Move to…", remove: "Delete", favorites: "Favorites", star: "Add to favorites", noFavorites: "No favorite boards yet", discard: "Discard", controls: "Screen annotation controls", cleared: "Annotations cleared", undo: "Undo", more: ["Open board", "Draw only in an area", "Capture", "Narration", "More tools", "Actions & shortcuts"], hidden: "turn off “Hide Lazy Worker”", turnOff: "Turn off and open" },
-  es: { newBoard: "Nueva pizarra", rename: "Cambiar nombre", moveTo: "Mover a…", remove: "Eliminar", favorites: "Favoritas", star: "Añadir a favoritas", noFavorites: "Aún no hay pizarras favoritas", discard: "Descartar", controls: "Controles de anotación en pantalla", cleared: "Anotaciones vaciadas", undo: "Deshacer", more: ["Abrir pizarra", "Dibujar solo en un área", "Capturar", "Narración", "Más herramientas", "Acciones y atajos"], hidden: "apaga «Ocultar Lazy Worker»", turnOff: "Apagar y abrir" },
+export const WORDS = {
+  en: { newBoard: "New board", rename: "Rename", moveTo: "Move to…", remove: "Delete", favorites: "Favorites", star: "Add to favorites", noFavorites: "No favorite boards yet", discard: "Discard", controls: "Screen annotation controls", cleared: "Annotations cleared", undo: "Undo", more: ["Open board", "Draw only in an area", "Capture", "Narration", "More tools", "Actions & shortcuts"], hidden: "turn off “Hide Lazy Worker”", turnOff: "Turn off and open", stop: "stop recording", recording: "Recording", quit: "quit", cancel: "Cancel", off: "turn off keep awake", awake: "Keep awake" },
+  es: { newBoard: "Nueva pizarra", rename: "Cambiar nombre", moveTo: "Mover a…", remove: "Eliminar", favorites: "Favoritas", star: "Añadir a favoritas", noFavorites: "Aún no hay pizarras favoritas", discard: "Descartar", controls: "Controles de anotación en pantalla", cleared: "Anotaciones vaciadas", undo: "Deshacer", more: ["Abrir pizarra", "Dibujar solo en un área", "Capturar", "Narración", "Más herramientas", "Acciones y atajos"], hidden: "apaga «Ocultar Lazy Worker»", turnOff: "Apagar y abrir", stop: "detener grabando", recording: "Grabando", quit: "cerrar", cancel: "Cancelar", off: "apagar mantener despierto", awake: "Mantener despierto" },
 };
 
 async function checkLibrary({ context, base, assert, waitForBoot, attachErrorGuards, words }) {
@@ -324,6 +324,7 @@ export function fakeScreenHost(language) {
       if (command !== "dispatch") return null;
       const { request } = args;
       host.calls.push(request);
+      if (host.fail === request.command) throw "failed";
       return answers[request.command]?.(request.args ?? {}) ?? null;
     },
   };
@@ -412,6 +413,152 @@ async function checkHiddenPanel({ context, base, assert, attachErrorGuards, word
   assert(order === "openInApp,setHideWhileSharing,openInApp", `the button turns the hiding off and opens what was asked: ${order}`);
   assert(!await message.getByText(words.hidden).isVisible() && !await page.locator(".ln-feedback-action").isVisible(), "the message leaves once it opened");
   await page.close();
+}
+
+/** What turns off, closes or stops something waits 3 seconds in the launcher and in Cmd+K: the same press cancels it, leaving runs it. */
+export async function checkWaits({ context, base, assert, waitForBoot, attachErrorGuards, words, language }) {
+  const snapshot = {
+    look: "plain", refreshing: false, statuses: Object.fromEntries(["caffeinate", "activity", "proxy", "meetings"].map(id => [id, { mode: id === "caffeinate" ? "manual" : "off", supported: true, secondsLeft: null, elapsedSeconds: null, error: null }])),
+    quickStart: { activity: false, caffeinate: false, proxy: false, canStartSelected: false, canStopSelected: false },
+    meetings: { supported: true, floatingHidden: false, vaultUnlocked: false, recording: { id: "r", paused: false, seconds: 40 } },
+    proxyApps: [], proxyInstalls: {}, providers: [], localActions: [], mirrors: [],
+    devices: [{ id: "mini", name: "Mac Mini", kind: "desktop", online: true, pinnedApps: [], loading: false, capabilities: ["applications"], shellActive: false, apps: [{ bundleId: "t", name: "Teams", version: "1", open: true }], actions: [], remotePower: false, providers: [] }],
+  };
+  const page = await context.newPage();
+  attachErrorGuards(page);
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(fakeScreenHost, language);
+  await page.addInitScript(next => { window.host.launcher = next; }, snapshot);
+  await page.goto(`${base}/launcher.html`);
+  const input = page.locator(".ln-input");
+  const waiting = page.locator('.ln-act[data-waiting="true"]');
+  // What the page asked the app to do, by its own name when it is for another device.
+  const sent = () => page.evaluate(() => window.host.calls.map(call => call.args?.request?.command ?? call.command)
+    .filter(name => ["stopMeetingRecording", "quitApplication", "setToolActive", "openApplication", "hideLauncher"].includes(name)).join());
+  const ready = async (query, title) => {
+    await input.fill(query);
+    const row = page.locator('.ln-row[aria-selected="true"]', { hasText: title });
+    await row.waitFor();
+    // "Stop" marks Pause first, which can be taken back: Stop is one Tab away.
+    if (title === words.recording) await page.keyboard.press("Tab");
+    await row.locator('.ln-act[data-tone="danger"][data-active="true"]').waitFor();
+    await page.waitForTimeout(250);
+    await page.evaluate(() => { window.host.calls.length = 0; });
+  };
+  const enter = () => page.keyboard.press("Enter");
+  const quit = [`${words.quit} teams`, "Teams"];
+  for (const [query, title] of [[words.stop, words.recording], quit, [words.off, words.awake]]) {
+    await ready(query, title);
+    const active = page.locator('.ln-row[aria-selected="true"] .ln-act[data-active="true"]');
+    const before = await active.getAttribute("aria-label");
+    const height = (await page.locator(".ln-row").first().boundingBox()).height;
+    await enter();
+    await waiting.waitFor();
+    assert(await waiting.getAttribute("aria-label") === words.cancel && await waiting.locator(".ln-wait").count() === 1, `the button of ${title} turns into Cancel over its bar`);
+    assert((await page.locator(".ln-spoken").textContent()).includes(title), "a screen reader hears what waits");
+    // A held key is the same press, and rows that are drawn again keep the wait.
+    await input.dispatchEvent("keydown", { key: "Enter", repeat: true, bubbles: true });
+    await page.evaluate(() => window.host.emit("launcher-updated", null));
+    await page.waitForTimeout(250);
+    assert(await waiting.count() === 1 && await sent() === "", `${title} waits: ${await sent()}`);
+    assert((await page.locator(".ln-row").first().boundingBox()).height === height, "the row keeps its height");
+    await enter();
+    assert(await waiting.count() === 0 && await active.getAttribute("aria-label") === before, "the same press cancels it and gives the button back");
+    await page.waitForTimeout(250);
+    assert(await page.locator(".ln-old, .ln-wait").count() === 0, "nothing of the change stays on the button");
+  }
+  await page.waitForTimeout(3000);
+  assert(await sent() === "", `what was canceled never runs: ${await sent()}`);
+
+  // At its time it runs once, also after the person typed something else.
+  await ready(...quit);
+  const from = Date.now();
+  await enter();
+  await input.fill("zzzz");
+  await page.waitForFunction(() => window.host.names().includes("remoteCall"));
+  assert(Date.now() - from > 2800 && await sent() === "quitApplication", `it runs at its time, once: ${await sent()}`);
+
+  // Leaving runs it at once: with Esc, or when the launcher closes by itself. So does running something else, after it.
+  for (const [query, title, command] of [[words.stop, words.recording, "stopMeetingRecording"], [...quit, "quitApplication"], [words.off, words.awake, "setToolActive"]]) {
+    await ready(query, title);
+    await enter();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+    assert((await sent()).split(",").sort().join() === [command, "hideLauncher"].sort().join(), `Esc leaves, so ${command} runs: ${await sent()}`);
+  }
+  await ready(...quit);
+  await enter();
+  await page.evaluate(() => window.host.emit("launcher-closed", null));
+  await page.waitForTimeout(100);
+  assert(await sent() === "quitApplication", `a press outside leaves, so it runs: ${await sent()}`);
+  await ready(...quit);
+  await enter();
+  await page.keyboard.press("Shift+Tab");
+  await enter();
+  await page.waitForTimeout(150);
+  assert(await sent() === "quitApplication,openApplication,hideLauncher", `what waits runs before the next action: ${await sent()}`);
+
+  // The button never jumps to its new width: it goes from the one it had to the one it will have, also from a lone icon.
+  const widths = () => page.evaluate(() => {
+    const button = document.querySelector('.ln-row[aria-selected="true"] .ln-act[data-active="true"]');
+    const change = button.getAnimations().find(item => item.effect.getKeyframes().some(frame => frame.width));
+    return change?.effect.getKeyframes().map(frame => Math.round(parseFloat(frame.width)));
+  });
+  const width = async () => Math.round((await page.locator('.ln-row[aria-selected="true"] .ln-act[data-active="true"]').boundingBox()).width);
+  await input.fill("teams");
+  await page.waitForTimeout(250);
+  await page.locator('.ln-row[aria-selected="true"] .ln-act[data-tone="danger"]').click();
+  let change = await widths();
+  await page.waitForTimeout(350);
+  assert(change?.[0] === 28 && change[1] === await width(), `the icon opens into Cancel: ${change} to ${await width()}`);
+  const canceling = await width();
+  await enter();
+  change = await widths();
+  await page.waitForTimeout(350);
+  assert(change?.[0] === canceling && change[1] === await width(), `Cancel goes back to its words: ${change} to ${await width()}`);
+
+  // With the pointer, a double click is one press.
+  await ready(...quit);
+  await page.locator('.ln-row[aria-selected="true"] .ln-act[data-tone="danger"]').dblclick();
+  assert(await waiting.count() === 1, "a double click does not cancel what it started");
+  await page.waitForTimeout(600);
+  await waiting.click();
+  assert(await waiting.count() === 0 && await sent() === "", "another click cancels it");
+  // What failed after the launcher closed is said when it opens again.
+  await ready(...quit);
+  await enter();
+  await page.evaluate(() => { window.host.fail = "remoteCall"; window.host.emit("launcher-closed", null); });
+  await page.waitForTimeout(150);
+  await page.evaluate(() => window.host.emit("launcher-opened", null));
+  await page.locator('.ln-feedback[data-tone="error"]').waitFor();
+  await page.close();
+
+  const panel = await context.newPage();
+  attachErrorGuards(panel);
+  panel.setDefaultTimeout(5000);
+  await panel.goto(`${base}/`);
+  await waitForBoot(panel);
+  await panel.keyboard.press("Meta+k");
+  const search = panel.locator("#jump-window input");
+  const own = panel.locator('#jump-window .ln-act[data-tone="danger"][data-active="true"]');
+  const there = panel.locator('#jump-window .ln-act[data-waiting="true"]');
+  await search.fill(`${words.quit} teams`);
+  await own.waitFor();
+  await panel.keyboard.press("Enter");
+  await there.waitFor();
+  await panel.keyboard.press("Enter");
+  assert(await there.count() === 0 && await own.count() === 1, "Cmd+K cancels with the same press");
+  await panel.keyboard.press("Enter");
+  await there.waitFor();
+  await panel.keyboard.press("Escape");
+  await panel.locator("#jump-window").waitFor({ state: "hidden" });
+  await panel.waitForTimeout(200);
+  await panel.keyboard.press("Meta+k");
+  await search.fill("teams");
+  await panel.locator("#jump-window .ln-row", { hasText: "Teams" }).first().waitFor();
+  await panel.waitForTimeout(150);
+  assert(!(await panel.locator("#jump-window .ln-row", { hasText: "Mac Mini" }).first().locator('.ln-act[data-tone="danger"]').count()), "closing Cmd+K ran what waited");
+  await panel.close();
 }
 
 /** Every panel opens where its own bars leave room: on the screen, where the main bar is another window over this one, and on a board. */
@@ -556,6 +703,7 @@ export async function checkBoards({ browser, ...tools }) {
     await checkBoardWindow({ ...tools, context, words, language });
     await checkScreenBar({ ...tools, context, words, language });
     await checkHiddenPanel({ ...tools, context, words, language });
+    await checkWaits({ ...tools, context, words, language });
     await checkPanelSides({ ...tools, context, language });
     await context.close();
   }

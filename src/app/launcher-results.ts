@@ -8,6 +8,7 @@ import { native } from "../bridge/preview/base";
 import { articles } from "../help/articles";
 import { messages, type Message } from "../i18n/messages";
 import { drawIcons, h, icon } from "../ui/dom";
+import { durations, easing, reducedMotion } from "../ui/motion";
 import {
   buildItems,
   emptyUsage,
@@ -131,6 +132,38 @@ export function launcherWords(t: (key: Message) => string): LauncherWords {
   };
 }
 
+/** How long an action that turns off, closes or stops something waits, so the same press again cancels it. */
+const WAIT_MS = 3000;
+
+/** What waits before it runs. What opens, copies or turns on runs at once. */
+function waitsToRun(exec: LauncherExec): boolean {
+  return ["endMirror", "quitRemoteApp", "stopRecording", "stopSelected"].includes(exec.kind) || ("active" in exec && !exec.active);
+}
+
+/** How a button looks now, so that it can turn into what comes next. */
+type Look = { width: number; parts: Node[]; narrow: boolean };
+const PARTS = ":scope > .lucide, :scope > .ln-act-label";
+function lookOf(button: HTMLElement): Look {
+  const shown = [...button.querySelectorAll<HTMLElement>(PARTS)].filter(part => part.getBoundingClientRect().width > 0);
+  return { width: button.getBoundingClientRect().width, parts: shown.map(part => part.cloneNode(true)), narrow: shown.length < 2 };
+}
+
+/** Turns a button into its new words and icon: the old ones fade under them while the width goes from one to the other. */
+function morph(button: HTMLElement, from: Look): void {
+  if (reducedMotion.matches) return;
+  // A button that was only its icon is opening its words: this change takes over, up to the width it will have.
+  for (const running of button.getAnimations({ subtree: true })) {
+    if (running instanceof CSSTransition && !running.transitionProperty.includes("color")) running.finish();
+  }
+  const width = button.getBoundingClientRect().width;
+  for (const part of button.querySelectorAll(PARTS)) part.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: durations.move, easing: "ease-out" });
+  button.animate([{ width: `${from.width}px` }, { width: `${width}px` }], { duration: durations.move, easing });
+  button.querySelector(".ln-old")?.remove();
+  const old = h("span", { class: "ln-old", "aria-hidden": "true", ...(from.narrow ? { "data-narrow": "true" } : {}) }, ...from.parts);
+  button.append(old);
+  old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: durations.fadeOut, easing: "ease-in", fill: "forwards" }).onfinish = () => old.remove();
+}
+
 /** The articles of Help, in the language shown, for the search. */
 function helpHits(t: (key: Message) => string): HelpHit[] {
   return articles.map(article => ({
@@ -217,14 +250,18 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
   let selectedRow = 0;
   let selectedAction = 0;
   let tabChoice: { item: string; action: string } | undefined;
+  /** The action that waits to run. It runs at its time, or before if the person goes on to something else. */
+  let waiting: { match: LauncherMatch; action: LauncherItemAction; query: string; since: number; timer: number } | undefined;
   let lastPointerX = -1;
   let lastPointerY = -1;
-  let working = false;
+  let working: Promise<void> | undefined;
   let searched = "";
   let guessed = false;
   const resolvedIcons = new Map<string, string>();
   const fetchingIcons = new Set<string>();
   body.dataset.nav = "keyboard";
+  const spoken = h("span", { class: "ln-spoken", role: "status" });
+  body.after(spoken);
 
   const iconKey = (ref: { deviceId: string; bundleId: string; version: string }) => `${ref.deviceId}:${ref.bundleId}:${ref.version}`;
 
@@ -319,7 +356,48 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
     if (rows.length === 0) input.removeAttribute("aria-activedescendant");
   }
 
+  /** Whether this is the action that waits to run. */
+  function waits(match: LauncherMatch, action: LauncherItemAction | undefined): boolean {
+    return waiting !== undefined && waiting.match.item.id === match.item.id && waiting.action.id === action?.id;
+  }
+
+  /** The button of the action that waits says Cancel, over a bar that fills until it runs. */
+  function paintWaiting(fluid: boolean, from?: Look): void {
+    const changed: [HTMLElement, Look][] = [];
+    body.querySelectorAll<HTMLElement>(".ln-row").forEach((row, index) => {
+      const { shown } = pills(matches[index]);
+      row.querySelectorAll<HTMLButtonElement>(".ln-act").forEach((button, at) => {
+        const on = waits(matches[index], shown[at]);
+        if (on === (button.dataset.waiting === "true")) return;
+        if (fluid) changed.push([button, (on && from) || lookOf(button)]);
+        const label = on ? t("cancel") : shown[at].label;
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.querySelector(".ln-act-label > span")!.textContent = label;
+        button.querySelector(":scope > .lucide")?.replaceWith(icon(on ? "x" : shown[at].glyph));
+        button.querySelector(".ln-wait")?.remove();
+        if (on) {
+          button.dataset.waiting = "true";
+          const bar = h("span", { class: "ln-wait", "aria-hidden": "true" });
+          bar.style.setProperty("--wait", `${WAIT_MS}ms`);
+          // The rows can be drawn again while it waits: the bar goes on from where it was.
+          bar.style.setProperty("--waited", `${Math.round(waiting!.since - performance.now())}ms`);
+          button.append(bar);
+        } else delete button.dataset.waiting;
+      });
+    });
+    drawIcons();
+    for (const [button, look] of changed) morph(button, look);
+  }
+
+  /** The selected button of the rows on screen. Drawn again with other words, it turns into them instead of jumping. */
+  function selectedButton(): { item: string; at: number; label: string; waited: boolean; button: HTMLElement; look: Look } | undefined {
+    const button = body.querySelectorAll(".ln-row")[selectedRow]?.querySelectorAll<HTMLElement>(".ln-act")[selectedAction];
+    return button && { item: matches[selectedRow].item.id, at: selectedAction, label: button.title, waited: button.dataset.waiting === "true", button, look: lookOf(button) };
+  }
+
   function render(): void {
+    const before = selectedButton();
     const query = input.value;
     const words = launcherWords(t);
     const own = host.extra?.(query) ?? [];
@@ -378,11 +456,12 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         button.addEventListener("mousedown", event => event.preventDefault());
         button.addEventListener("click", event => {
           event.stopPropagation();
+          const look = lookOf(button);
           tabChoice = undefined;
           selectedRow = rowIndex;
           selectedAction = at;
           updateSelection(false);
-          void run(match, action);
+          press(match, action, event.detail > 1, look);
         });
         return button;
       });
@@ -392,7 +471,7 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       openButton?.addEventListener("mousedown", event => event.preventDefault());
       openButton?.addEventListener("click", event => {
         event.stopPropagation();
-        void run(match, open!);
+        press(match, open!);
       });
       // A device is named only on a row about another device: what is on this one needs no name.
       const origin = match.item.origin.kind === "remote" && match.item.section !== "devices"
@@ -423,16 +502,20 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         }
       });
       row.addEventListener("mousedown", event => event.preventDefault());
-      row.addEventListener("click", () => {
+      row.addEventListener("click", event => {
         selectedRow = rowIndex;
         const action = shown[selectedAction] ?? shown[first] ?? open;
-        if (action) void run(match, action);
+        if (action) press(match, action, event.detail > 1);
       });
       fragment.append(row);
     });
     body.replaceChildren(fragment);
     drawIcons();
+    if (waiting) paintWaiting(false);
     updateSelection(false);
+    // An action that ended can leave its place to another one, such as Quit to Open.
+    const next = before && selectedButton();
+    if (before && next && next.item === before.item && next.label !== before.label && (next.at === before.at || before.waited)) morph(next.button, before.look);
     hydrateIcons(matches.slice(0, 12));
     host.drawn?.();
   }
@@ -532,13 +615,62 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
     }
   }
 
-  async function run(match: LauncherMatch, action: LauncherItemAction): Promise<void> {
+  function stopWaiting(): typeof waiting {
+    const was = waiting;
+    if (!was) return undefined;
+    window.clearTimeout(was.timer);
+    waiting = undefined;
+    spoken.textContent = "";
+    return was;
+  }
+
+  /** Runs what waits, now: its time is up, or the person left or went on to another action. */
+  async function finishWaiting(): Promise<void> {
+    const was = stopWaiting();
+    if (!was) return;
+    // Most actions end at once and the row is drawn again with the next one. A slow one gets its own words back first.
+    const slow = window.setTimeout(() => paintWaiting(true), 300);
+    await working;
+    await run(was.match, was.action, was.query);
+    window.clearTimeout(slow);
+    paintWaiting(true);
+  }
+
+  /**
+   * What the person presses. An action that ends something waits first, and the same press again cancels it. `same` is a
+   * held key or the second click of a double click: still the same press. `look` is how the button was before it was selected.
+   */
+  function press(match: LauncherMatch, action: LauncherItemAction, same = false, look?: Look): void {
+    if (waits(match, action)) {
+      if (!same && stopWaiting()) paintWaiting(true);
+      return;
+    }
+    if (waiting) {
+      if (!same) void finishWaiting().then(() => press(match, action, false, look));
+      return;
+    }
     if (working) return;
-    working = true;
+    if (!waitsToRun(action.exec)) {
+      void run(match, action);
+      return;
+    }
+    waiting = { match, action, query: searched, since: performance.now(), timer: window.setTimeout(() => void finishWaiting(), WAIT_MS) };
+    selectedAction = pills(match).shown.indexOf(action);
+    // The rows can be drawn again while it waits: the selection stays on what cancels it.
+    tabChoice = { item: match.item.id, action: action.id };
+    updateSelection(false);
+    paintWaiting(true, look);
+    spoken.textContent = t("launcherWaiting").replace("{action}", action.label).replace("{name}", match.item.title);
+  }
+
+  function run(match: LauncherMatch, action: LauncherItemAction, query = searched): Promise<void> {
+    return working ??= start(match, action, query).finally(() => { working = undefined; });
+  }
+
+  async function start(match: LauncherMatch, action: LauncherItemAction, query: string): Promise<void> {
     host.busy(true);
     host.say(`${action.label}…`);
-    // Going to a place closes the surface first, as the place takes the focus. The words are kept: closing clears them.
-    const query = searched;
+    // Going to a place closes the surface first, as the place takes the focus.
     const closesFirst = action.closes && (action.exec.kind === "navigate" || (action.exec.kind === "openInApp" && Boolean(host.openRoute)));
     const learn = () => {
       usage = recordUsage(usage, match.item.id, action.id, query);
@@ -564,7 +696,6 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         host.panelHidden(() => void stopHiding(match, action));
       } else host.say(errorText(error, t), "error", 4500);
     } finally {
-      working = false;
       host.busy(false);
     }
   }
@@ -599,6 +730,10 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       lastPointerY = -1;
       body.dataset.nav = "keyboard";
     },
+    /** The person leaves the search, so nobody will cancel what waits: it runs. */
+    leave(): void {
+      void finishWaiting();
+    },
     /** Moves through the rows and runs them: ↑↓, ⇥, ↵, ⌘↵ and ⌘1 to ⌘3. True when the key was for the rows. */
     key(event: KeyboardEvent): boolean {
       if (event.isComposing) return false;
@@ -624,17 +759,17 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
         const action = event.metaKey ? open : shown[selectedAction] ?? open;
         if (!action) return event.metaKey;
         event.preventDefault();
-        void run(match, action);
+        press(match, action, event.repeat);
         return true;
       }
-      // ⌘1, ⌘2 and ⌘3 run the first, second and third pill of the selected row.
+      // ⌘1, ⌘2 and ⌘3 (Ctrl on Windows) run the first, second and third pill of the selected row.
       if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && ["1", "2", "3"].includes(event.key) && match) {
         const action = pills(match).shown[Number(event.key) - 1];
         if (!action) return true;
         event.preventDefault();
         selectedAction = Number(event.key) - 1;
         updateSelection(false);
-        void run(match, action);
+        press(match, action, event.repeat);
         return true;
       }
       return false;
