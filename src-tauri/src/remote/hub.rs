@@ -865,6 +865,16 @@ pub(crate) mod tests {
         HubStreams(rig.channels.clone()).open(DEVICE, StreamTarget::PassThrough).unwrap()
     }
 
+    /// A connection in use: what it says first has arrived, so what a test does next cannot come before it.
+    fn busy(rig: &Rig) -> DeviceStream {
+        let mut open = open(rig);
+        let mut answer = *b"{\"ok\":\"stream\"}\necho:";
+        let expected = answer;
+        open.reader.read_exact(&mut answer).unwrap();
+        assert_eq!(answer, expected);
+        open
+    }
+
     /// Sends `text`, ends the request, and reads the whole answer.
     fn echo(rig: &Rig, text: &str) -> String {
         let DeviceStream { mut reader, writer, end } = open(rig);
@@ -935,7 +945,7 @@ pub(crate) mod tests {
         let rig = rig(vec![Service::PassThrough]);
         until("up", || rig.channels.ready(DEVICE, &Service::PassThrough));
         until("told", || rig.channels.shares(DEVICE).is_some());
-        let busy = open(&rig);
+        let busy = busy(&rig);
         // The SSH session drops, as when the network goes.
         for end in rig.ends.lock().unwrap().drain(..) {
             mux::end(&end);
@@ -943,7 +953,7 @@ pub(crate) mod tests {
         let mut reader = busy.reader;
         let mut rest = Vec::new();
         let _ = reader.read_to_end(&mut rest);
-        assert_eq!(rest, b"{\"ok\":\"stream\"}\necho:", "the stream ended with its link");
+        assert_eq!(rest, b"", "the stream ended with its link");
         until("opened again", || rig.opened.load(Ordering::SeqCst) == 2 && rig.channels.ready(DEVICE, &Service::PassThrough));
         assert_eq!(echo(&rig, "back"), "{\"ok\":\"stream\"}\necho:back");
         rig.hub.stop();
@@ -955,7 +965,7 @@ pub(crate) mod tests {
         until("up", || rig.channels.ready(DEVICE, &Service::PassThrough));
         until("told", || rig.channels.shares(DEVICE).is_some());
         // A connection in use ends too.
-        let busy = open(&rig);
+        let busy = busy(&rig);
         rig.shared.lock().unwrap().clear();
         rig.hub.sync_now();
         until("cut", || !rig.channels.ready(DEVICE, &Service::PassThrough));
@@ -973,12 +983,12 @@ pub(crate) mod tests {
         let rig = rig(vec![Service::PassThrough]);
         until("up", || rig.channels.ready(DEVICE, &Service::PassThrough));
         until("told", || rig.channels.shares(DEVICE).is_some());
-        let busy = open(&rig);
+        let busy = busy(&rig);
         rig.hub.cut(DEVICE);
         let mut rest = Vec::new();
         let mut reader = busy.reader;
         let _ = reader.read_to_end(&mut rest);
-        assert_eq!(rest, b"{\"ok\":\"stream\"}\necho:", "the stream ended with its link");
+        assert_eq!(rest, b"", "the stream ended with its link");
         // The share is still on in this test, so the next look opens it again.
         until("again", || rig.opened.load(Ordering::SeqCst) == 2 && rig.channels.ready(DEVICE, &Service::PassThrough));
         assert_eq!(rig.opened.load(Ordering::SeqCst), 2);
