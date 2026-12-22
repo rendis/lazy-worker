@@ -35,6 +35,7 @@ pub mod terminal;
 pub mod tray_icon;
 pub mod user_session;
 mod web_page;
+mod web_process;
 mod whiteboard_host;
 
 pub use applications::known_app;
@@ -119,6 +120,8 @@ pub fn documents() -> Arc<dyn super::Documents> {
 /// No folder waits for a backup here.
 #[cfg(test)]
 pub fn mark_out_of_backup(_: &std::path::Path) {}
+
+pub use web_process::watch as watch_web_processes;
 
 /// Whether installing an update ends this app at once, before `install` answers.
 pub const UPDATE_ENDS_APP: bool = true;

@@ -130,6 +130,15 @@ pub fn documents() -> Arc<dyn super::Documents> {
     documents::adapter()
 }
 
+/// WebKit starts its other processes again by itself.
+pub fn watch_web_processes(
+    builder: tauri::Builder<tauri::Wry>,
+    page_ended: fn(&tauri::Webview),
+    _: fn(&tauri::AppHandle),
+) -> tauri::Builder<tauri::Wry> {
+    builder.on_web_content_process_terminate(page_ended)
+}
+
 /// Whether installing an update ends this app at once, before `install` answers.
 pub const UPDATE_ENDS_APP: bool = false;
 

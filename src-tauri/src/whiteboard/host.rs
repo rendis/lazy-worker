@@ -515,13 +515,10 @@ pub fn clear_active_board_if(app: &AppHandle, deleted_id: &str) {
     }
 }
 
-/// The process behind a page ended. Without this the window stays blank, and an overlay keeps taking every click.
-/// The marks lived only in that page, so they are gone. Runs on the main thread.
+/// The process behind a page ended. Without this the window stays blank or shows an error, and an overlay keeps taking
+/// every click. The marks lived only in that page, so they are gone. Runs on the main thread.
 pub fn page_crashed(webview: &tauri::Webview) {
     let (app, label) = (webview.app_handle(), webview.label());
-    if !is_whiteboard_label(label) {
-        return;
-    }
     if let Some(id) = overlay_display_id(label) {
         let _ = mutate_and_apply(app, |ws| ws.on_overlay_lost(&DisplayId::new(id)));
     } else if label == LABEL_BOARD {

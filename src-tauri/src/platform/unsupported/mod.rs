@@ -60,6 +60,14 @@ pub fn system() -> System {
 #[cfg(test)]
 pub fn mark_out_of_backup(_: &Path) {}
 
+pub fn watch_web_processes(
+    builder: tauri::Builder<tauri::Wry>,
+    _: fn(&tauri::Webview),
+    _: fn(&tauri::AppHandle),
+) -> tauri::Builder<tauri::Wry> {
+    builder
+}
+
 /// Whether installing an update ends this app at once, before `install` answers.
 pub const UPDATE_ENDS_APP: bool = false;
 

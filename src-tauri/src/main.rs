@@ -274,6 +274,23 @@ fn remember_running(app: &tauri::AppHandle) {
     };
 }
 
+/// How long the app must have run for a restart to be worth it, so an engine that cannot start does not restart it forever.
+const RESTART_AFTER: Duration = Duration::from_secs(60);
+
+/// No window can draw any more, so the app starts again as it was. The Board saved its last change as the person made it.
+fn web_engine_ended(app: &tauri::AppHandle) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if app.state::<Launched>().0.elapsed() > RESTART_AFTER {
+        ONCE.call_once(|| {
+            remember_running(app);
+            app.request_restart();
+        });
+    }
+}
+
+/// When this run of the app started.
+struct Launched(std::time::Instant);
+
 /// Gives every page of the app what this system can do, before any script of the page runs.
 fn system_facts(system: &platform::System) -> tauri::plugin::TauriPlugin<tauri::Wry> {
     let facts = serde_json::to_string(&system.facts()).expect("the facts are plain values");
@@ -335,9 +352,8 @@ fn main() {
         .plugin(single_instance::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init());
-    #[cfg(target_os = "macos")]
-    let builder = builder.on_web_content_process_terminate(whiteboard::host::page_crashed);
-    let app = builder
+    let app = platform::watch_web_processes(builder, whiteboard::host::page_crashed, web_engine_ended)
+        .manage(Launched(std::time::Instant::now()))
         .manage(reveal::Reveal::default())
         .manage(Arc::new(meetings::floating::Floating::default()))
         .setup(|app| {

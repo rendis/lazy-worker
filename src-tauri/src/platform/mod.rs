@@ -339,6 +339,16 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 
 pub use imp::UPDATE_ENDS_APP;
 
+/// Tells when the process behind the page of a window ended, and when the one that every page needs did: then no window
+/// of the app draws again.
+pub fn watch_web_processes(
+    builder: tauri::Builder<tauri::Wry>,
+    page_ended: fn(&tauri::Webview),
+    engine_ended: fn(&tauri::AppHandle),
+) -> tauri::Builder<tauri::Wry> {
+    imp::watch_web_processes(builder, page_ended, engine_ended)
+}
+
 /// The files of this system, the same adapter `System` holds, for code that works on them outside a request.
 pub fn documents() -> Arc<dyn Documents> {
     imp::documents()
