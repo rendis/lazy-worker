@@ -67,7 +67,7 @@ pub fn system() -> System {
         secrets: secrets(),
         ssh_server: ssh_server::adapter(),
         screen: screen::adapter(),
-        discovery: discovery::adapter(),
+        discovery: discovery(),
         device: device(),
         power: power::adapter(),
         presence: presence::adapter(),
@@ -130,6 +130,10 @@ pub fn clipboard() -> Arc<dyn super::Clipboard> {
 
 pub fn user_session() -> Arc<dyn super::UserSession> {
     user_session::adapter()
+}
+
+pub fn discovery() -> Arc<dyn super::Discovery> {
+    discovery::adapter()
 }
 
 pub fn device() -> Arc<dyn super::DeviceInfo> {

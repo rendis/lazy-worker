@@ -3,12 +3,26 @@
 use super::Code;
 use std::time::Duration;
 
+pub const DISCOVERY_FAILED: Code = "discoveryFailed";
+/// The most services that one search follows, so a hostile network cannot make it grow.
+pub const MAX_ANNOUNCED: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceKind {
     /// A Lazy Worker with an open pairing window.
     Pairing,
     /// Any SSH server.
     SshServers,
+}
+
+impl ServiceKind {
+    /// The DNS-SD type of the service.
+    pub fn dns_type(self) -> &'static str {
+        match self {
+            Self::Pairing => "_lazyworker-pair._tcp",
+            Self::SshServers => "_ssh._tcp",
+        }
+    }
 }
 
 /// One service as the network announced it. Every field is untrusted text.
@@ -25,6 +39,7 @@ pub struct Announced {
 pub type Announcement = Box<dyn Send>;
 
 pub trait Discovery: Send + Sync {
+    /// Searches the local network for `wait`. It blocks.
     fn browse(&self, kind: ServiceKind, wait: Duration) -> Result<Vec<Announced>, Code>;
     /// Announces the open pairing window, the only service this device announces. Nothing when
     /// that failed: the announcement only helps.

@@ -88,12 +88,11 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const addressForm = h("form", { class: "pair-form", novalidate: true },
     settingRowOf({ icon: "network", label: addressField, plain: true, control: h("div", { class: "device-end" }, addressNext.root) }),
     addressError.root,
-    bind(h("p", { class: "setting-note pair-hint" }), desktop.system.can.discovery ? "addAddressHint" : "addAddressOnlyHint"));
-  // Without discovery on this system the window asks for the address only.
-  const { discovery, remoteLogin } = desktop.system.can;
+    bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
+  const { remoteLogin } = desktop.system.can;
   const chooseStep = h("div", { class: "pair-step" },
-    ...(discovery ? [h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
-      foundNote.root, foundRows, othersToggleRow, others.root] : []),
+    h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
+    foundNote.root, foundRows, othersToggleRow, others.root,
     h("div", { class: "device-subhead" }, bind(h("h3"), "addEnterAddress")), addressForm);
 
   const summaryName = h("strong");
@@ -207,7 +206,6 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
 
   /** Searches the network. A quiet search is the repeat of the list: it shows no progress, and it keeps the list when it fails. */
   async function scan(quiet = false): Promise<void> {
-    if (!discovery) return;
     window.clearTimeout(rescanTimer);
     const current = ++scanSequence;
     // macOS may ask to find devices on the network at the first search, so the first one says what for.

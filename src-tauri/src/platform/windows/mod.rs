@@ -6,6 +6,7 @@ pub mod child;
 mod clipboard;
 pub mod console;
 pub mod device_info;
+mod discovery;
 pub mod files;
 pub mod identity;
 pub mod jobs;
@@ -37,7 +38,7 @@ pub use secrets::released;
 #[cfg(test)]
 pub use files::symlink;
 
-use super::{unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Jobs, SecretStore, System, SystemSettings, Terminal, UserSession};
+use super::{unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Jobs, SecretStore, System, SystemSettings, Terminal, UserSession};
 use std::sync::Arc;
 
 /// The identifier of this build, from the configuration it was built with (`build.rs`). A test build has its own.
@@ -56,6 +57,7 @@ pub fn system() -> System {
         user_session: user_session(),
         terminal: terminal(),
         device: device(),
+        discovery: discovery(),
         power: power::adapter(),
         presence: presence::adapter(),
         session_activity: session_activity::adapter(),
@@ -75,6 +77,7 @@ pub fn system() -> System {
             keep_awake: true,
             notifications: true,
             clipboard: true,
+            discovery: true,
             login_item: true,
             settings: true,
             ..Capabilities::none()
@@ -109,6 +112,10 @@ pub fn user_session() -> Arc<dyn UserSession> {
 
 pub fn device() -> Arc<dyn DeviceInfo> {
     device_info::adapter()
+}
+
+pub fn discovery() -> Arc<dyn Discovery> {
+    discovery::adapter()
 }
 
 pub fn terminal() -> Arc<dyn Terminal> {

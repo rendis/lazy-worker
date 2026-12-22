@@ -149,7 +149,7 @@ pub use local::Peer;
 pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp, RunningApp};
 pub use clipboard::Clipboard;
 pub use device_info::{safe_current_user, safe_user, DeviceInfo, DeviceKind, Interface};
-pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
+pub use discovery::{Announced, Announcement, Discovery, ServiceKind, DISCOVERY_FAILED, MAX_ANNOUNCED};
 pub use documents::{BackupExclusion, Documents};
 pub use global_shortcut::{
     GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
@@ -362,6 +362,11 @@ pub fn jobs() -> Arc<dyn Jobs> {
 /// The facts about this device, from the same adapter that `System` holds.
 pub fn device() -> Arc<dyn DeviceInfo> {
     imp::device()
+}
+
+/// The search of the local network, the same adapter `System` holds, for code that runs outside a request.
+pub fn discovery() -> Arc<dyn Discovery> {
+    imp::discovery()
 }
 
 /// The terminal sessions of this system, the same adapter `System` holds, for code that runs outside the app.
