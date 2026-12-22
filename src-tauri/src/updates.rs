@@ -413,7 +413,15 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
         let _ = finished.emit_to("main", "update-progress", UpdateProgress { downloaded: 0, total: None, installing: true });
     };
     if download {
-        let installed = update.download_and_install(on_chunk, on_finish).await.is_ok();
+        let installed = match update.download(on_chunk, on_finish).await {
+            // The installer ends the app at once there, so the Board saves first. Not saved, it shows why, and the update waits.
+            Ok(_) if crate::platform::UPDATE_ENDS_APP && !crate::whiteboard::exit::saved(&app).await => {
+                state.lock().map_err(|_| "updateFailed")?.installing = false;
+                return Ok(());
+            }
+            Ok(package) => update.install(package).is_ok(),
+            Err(_) => false,
+        };
         let mut state = state.lock().map_err(|_| "updateFailed")?;
         // Done either way: a board that cannot be saved holds the restart below, and the next request tries it again.
         state.installing = false;
