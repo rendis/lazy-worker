@@ -441,10 +441,11 @@ export async function previewProxyCommand(id: string): Promise<CommandLine> {
   if (!app) throw "proxyLaunchFailed";
   const tool = app.command ?? builtInClient(app.id)?.command ?? "";
   const proxy = "http://lw:•••@127.0.0.1:<port>";
+  const unlock = "security show-keychain-info login.keychain-db >/dev/null 2>&1 || security unlock-keychain login.keychain-db; ";
   switch (app.route.kind) {
     case "plan": return { line: tool, keyed: false };
     case "devicePlan":
-    case "hubPassThrough": return { line: `HTTPS_PROXY=${proxy} HTTP_PROXY=${proxy} NO_PROXY=localhost,127.0.0.1,::1 ${tool}`, keyed: true };
+    case "hubPassThrough": return { line: `${app.id === "claude-code" ? unlock : ""}HTTPS_PROXY=${proxy} HTTP_PROXY=${proxy} NO_PROXY=localhost,127.0.0.1,::1 ${tool}`, keyed: true };
     default:
       return app.id === "codex-code"
         ? { line: "LAZY_WORKER_TOKEN=••• codex -c 'model_provider=\"lazyworker\"' -c 'model_providers.lazyworker.base_url=\"http://127.0.0.1:<port>/openai/v1\"'", keyed: true }

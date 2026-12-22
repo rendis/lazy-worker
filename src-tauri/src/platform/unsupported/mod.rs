@@ -75,6 +75,7 @@ pub fn documents() -> Arc<dyn Documents> {
 pub fn secrets() -> Arc<dyn SecretStore> {
     Arc::new(Unsupported)
 }
+pub const UNLOCK_LINE: Option<&str> = None;
 /// A system without an adapter has no signed releases.
 pub fn released() -> bool {
     false

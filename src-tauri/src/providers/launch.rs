@@ -211,12 +211,15 @@ fn word(text: &str) -> String {
 }
 
 /// The plan as one line for any terminal: its variables, then the program and its arguments. It runs
-/// exactly what the hand-off would start, except that the shell keeps its other variables.
+/// exactly what the hand-off would start, except that the shell keeps its other variables. Claude Code with no token of a
+/// gateway uses the sign-in of the person, which the line first makes readable in a session over SSH.
 pub fn shell_line(plan: &Plan) -> String {
     let mut parts: Vec<String> = plan.env.iter().map(|(name, value)| format!("{name}={}", if value.is_empty() { String::new() } else { word(value) })).collect();
     parts.push(word(&plan.program));
     parts.extend(plan.args.iter().map(|arg| word(arg)));
-    parts.join(" ")
+    let signs_in = plan.program == "claude" && !plan.env.iter().any(|(name, _)| name == "ANTHROPIC_AUTH_TOKEN");
+    let unlock = crate::platform::unlock_line().filter(|_| signs_in).unwrap_or_default();
+    format!("{unlock}{}", parts.join(" "))
 }
 
 /// The environment of the child: the kept variables of the starting program, then the plan's.
@@ -387,6 +390,19 @@ mod tests {
             env: vec![("OPENAI_API_KEY".into(), "lw_ab".into()), ("EMPTY".into(), String::new()), ("A".into(), "x y".into())],
         };
         assert_eq!(shell_line(&plan), r#"OPENAI_API_KEY=lw_ab EMPTY= A='x y' /bin/zsh -c 'aider --model '\''x'\'''"#);
+    }
+
+    #[test]
+    fn only_a_line_that_uses_the_sign_in_of_claude_code_opens_the_secret_store_first() {
+        let unlock = crate::platform::unlock_line().unwrap_or_default();
+        let through = |client: &Client| shell_line(&pass_through_plan(client, "http://lw:key@127.0.0.1:1", "shell"));
+        let proxied = "HTTPS_PROXY=http://lw:key@127.0.0.1:1 HTTP_PROXY=http://lw:key@127.0.0.1:1 NO_PROXY=localhost,127.0.0.1,::1";
+        assert_eq!(through(&Client::ClaudeCode), format!("{unlock}{proxied} claude"));
+        assert_eq!(through(&Client::Codex), format!("{proxied} codex"));
+        assert_eq!(through(&Client::Other("aider".into())), format!("{proxied} shell -c aider"));
+        // A provider gives Claude Code a token of its launch, so its sign-in is not read.
+        let gateway = Plan { program: "claude".into(), args: Vec::new(), env: vec![("ANTHROPIC_AUTH_TOKEN".into(), "lw_ab".into())] };
+        assert_eq!(shell_line(&gateway), "ANTHROPIC_AUTH_TOKEN=lw_ab claude");
     }
 
     #[test]

@@ -46,6 +46,11 @@ fn release_requirement() -> String {
     format!("identifier \"{RELEASE_IDENTIFIER}\" and {DEVELOPER_ID}")
 }
 
+/// An SSH session starts with the login Keychain locked, even while the person is logged in on the screen, and a program
+/// there reads none of its items (measured on 2026-12-22, macOS 26.6: Claude Code says it is not logged in).
+pub const UNLOCK_LINE: Option<&str> =
+    Some("security show-keychain-info login.keychain-db >/dev/null 2>&1 || security unlock-keychain login.keychain-db; ");
+
 /// The one store of this process: the signature is checked once.
 pub fn adapter() -> Arc<dyn SecretStore> {
     static STORE: std::sync::OnceLock<Arc<dyn SecretStore>> = std::sync::OnceLock::new();

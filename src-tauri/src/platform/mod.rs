@@ -263,6 +263,12 @@ pub fn secrets() -> Arc<dyn SecretStore> {
     imp::secrets()
 }
 
+/// What a line for any terminal runs before a program that keeps its sign-in in the secret store of the system, where a
+/// session may start with that store locked. It asks the person only then, and the line goes on without it.
+pub fn unlock_line() -> Option<&'static str> {
+    imp::UNLOCK_LINE
+}
+
 /// The system settings of this system, the same adapter `System` holds, for code that opens a pane outside a request.
 pub fn settings() -> Arc<dyn SystemSettings> {
     imp::settings()
