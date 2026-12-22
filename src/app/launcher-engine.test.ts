@@ -10,6 +10,7 @@ import {
   isOpenAction,
   parseQuery,
   recordUsage,
+  searchItems,
   shownActions,
   type LauncherWords,
 } from "./launcher-engine.ts";
@@ -388,7 +389,7 @@ test("Board and screen queries override the last used action in either language"
     ["annotate screen", "wb-in-app", "startWhiteboardScreen"],
   ] as const) {
     const usage = recordUsage(emptyUsage(), "tool:whiteboard", previous, query, now);
-    const first = filterItems(items, query, 40, usage)[0];
+    const first = searchItems(items, query, 40, usage).matches[0];
     assert.equal(first.item.id, expected === "openInApp" ? "tool:whiteboard" : "tool:annotate-screen", query);
     assert.equal(first.actions.some(a => a.id === "wb-screen"), expected !== "openInApp");
     const exec = first.actions[first.defaultActionIndex].exec;
@@ -399,7 +400,7 @@ test("Board and screen queries override the last used action in either language"
 
 test("Small typos work across names without changing device-specific screen actions", () => {
   const items = buildItems(sampleSnapshot(), words);
-  assert.match(filterItems(items, "teasm")[0].item.title, /Teams/);
+  assert.match(searchItems(items, "teasm").matches[0].item.title, /Teams/);
   const device = items.find(item => item.actions.some(a => a.id === "open-screen"))!;
   const matches = filterItems(items, "screen " + device.title);
   assert.equal(matches[0].item.id, device.id);
@@ -411,7 +412,7 @@ test("A near match does not displace an exact app name or let learned usage over
   const snapshot = sampleSnapshot();
   snapshot.devices[0].apps.push({ bundleId: "local.beard", name: "Beard", version: "1", open: false });
   const items = buildItems(snapshot, words);
-  assert.equal(filterItems(items, "beard")[0].item.title, "Beard");
+  assert.equal(searchItems(items, "beard").matches[0].item.title, "Beard");
   const device = items.find(item => item.actions.some(a => a.id === "open-screen"))!;
   let usage = emptyUsage();
   for (let i = 0; i < 5; i++) usage = recordUsage(usage, device.id, "open-screen", "screen");
@@ -422,7 +423,94 @@ test("An installed app whose name starts with the query comes before Annotate sc
   const snapshot = sampleSnapshot();
   snapshot.devices[0].apps.push({ bundleId: "com.edovia.screens", name: "Screens 5", version: "5", open: false });
   const items = buildItems(snapshot, words);
-  for (const query of ["screen", "screens", "Screens 5"]) assert.equal(filterItems(items, query)[0].item.title, "Screens 5", query);
-  // A typo or a longer request still means the drawing tool.
-  for (const query of ["scren", "annotate screen"]) assert.equal(filterItems(items, query)[0].item.id, "tool:annotate-screen", query);
+  // A misspelled word gives what the word it was taken for gives.
+  for (const query of ["screen", "screens", "Screens 5", "scren"]) assert.equal(searchItems(items, query).matches[0].item.title, "Screens 5", query);
+  // A longer request still means the drawing tool.
+  for (const query of ["annotate screen", "anotate scren"]) assert.equal(searchItems(items, query).matches[0].item.id, "tool:annotate-screen", query);
+});
+
+test("Drawing is found by what people call it, in either language", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  for (const query of ["lápiz", "lapiz", "pintar", "rayar", "resaltar", "plumón", "pencil", "paint", "highlighter", "lápiz pintar"]) {
+    const found = filterItems(items, query).map(match => match.item.id);
+    assert.ok(found.includes("tool:annotate-screen"), query);
+    assert.ok(found.includes("tool:whiteboard"), query);
+  }
+});
+
+test("Every tool is found by everyday words for what it does", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  for (const [id, queries] of [
+    ["tool:caffeinate", ["no dormir", "insomnia", "cafeína"]],
+    ["tool:activity", ["ausente", "idle", "mover mouse"]],
+    ["tool:proxy", ["red", "conexión", "network"]],
+    ["tool:meetings", ["videollamadas", "zoom"]],
+    ["meeting:record", ["transcripción", "micrófono", "voice"]],
+  ] as const) {
+    for (const query of queries) assert.ok(filterItems(items, query).some(match => match.item.id === id), query);
+  }
+});
+
+test("Words are also separated by punctuation, and names keep theirs", () => {
+  assert.deepEqual(parseQuery("lápiz/pintar").terms, ["lapiz", "pintar"]);
+  assert.deepEqual(parseQuery("¿dibujar, anotar?").terms, ["dibujar", "anotar"]);
+  assert.deepEqual(parseQuery("gpt-4 claude.ai 192.168.1.4").terms, ["gpt-4", "claude.ai", "192.168.1.4"]);
+  const items = buildItems(sampleSnapshot(), words);
+  for (const query of ["lapiz/pintar", "dibujar/anotar", "pencil, paint"]) {
+    assert.ok(filterItems(items, query).some(match => match.item.id === "tool:annotate-screen"), query);
+  }
+  assert.deepEqual(filterItems(items, "/"), []);
+});
+
+test("A misspelled word is taken for the nearest one, and the search says which", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  for (const [query, corrected, id] of [
+    ["lapis", "lápiz", "tool:annotate-screen"],
+    ["lappis", "lápiz", "tool:annotate-screen"],
+    ["laips", "lápiz", "tool:annotate-screen"],
+    ["lappis/pintar", "lápiz pintar", "tool:annotate-screen"],
+    ["anotar pantaya", "anotar pantalla", "tool:annotate-screen"],
+    ["pissara", "pizarra", "tool:whiteboard"],
+    ["pencli", "pencil", "tool:annotate-screen"],
+    ["trnascripsion", "transcripción", "meeting:record"],
+    ["ensender mantener", "encender mantener", "tool:activity"],
+  ] as const) {
+    const found = searchItems(items, query);
+    assert.deepEqual(found.corrected, [corrected], query);
+    assert.ok(found.matches.some(match => match.item.id === id), query);
+    assert.deepEqual(found.matches, filterItems(items, corrected), query);
+  }
+});
+
+test("A word that the rows or the verbs have is searched as typed", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  for (const query of ["", "/", "lapiz", "pant", "encender", "teams", "cerrar teams", "xyzwk", "lap", "gpt-9"]) {
+    assert.deepEqual(searchItems(items, query), { matches: filterItems(items, query), corrected: [] }, query);
+  }
+});
+
+test("A word is never taken for one of a sentence of Help", () => {
+  const items = buildItems(sampleSnapshot(), words, [], [{ id: "pair", title: "Emparejar", subtitle: "Una vez por cada dispositivo", keywords: ["Abre la caja"] }]);
+  assert.deepEqual(searchItems(items, "casa"), { matches: [], corrected: [] });
+  assert.deepEqual(searchItems(items, "emparegar").corrected, ["emparejar"]);
+});
+
+test("Words that are equally near are all searched", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  const found = searchItems(items, "activs");
+  assert.ok(found.corrected.length > 1, String(found.corrected));
+  for (const reading of found.corrected) {
+    for (const match of filterItems(items, reading)) assert.ok(found.matches.some(other => other.item.id === match.item.id), reading);
+  }
+});
+
+test("A guessed verb never makes a destructive action the one that Enter runs", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  for (const [query, corrected] of [["apagr", "apaga"], ["serrar teams", "cerrar teams"]]) {
+    const exact = filterItems(items, corrected);
+    assert.ok(exact.some(match => match.actions[match.defaultActionIndex].tone === "danger"), corrected);
+    const found = searchItems(items, query);
+    assert.deepEqual(found.corrected, [corrected]);
+    for (const match of found.matches) assert.notEqual(match.actions[match.defaultActionIndex].tone, "danger", `${query}: ${match.item.id}`);
+  }
 });
