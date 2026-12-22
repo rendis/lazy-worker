@@ -6,6 +6,7 @@ import { messages, type Language, type Message } from "./messages";
  */
 export const windowsMessages: Record<Language, Partial<Record<Message, string>>> = {
   en: {
+    homeNoDevicesBothHint: "Connect a device to use it from here.",
     caffeinateDescription: "Stops your device from going to sleep during a download, a build or a call.",
     caffeinateUnsupported: "Keep awake is not available on this device.",
     providerKeyFailed: "Could not use the encrypted keys of this device. Try again.",
@@ -85,6 +86,7 @@ export const windowsMessages: Record<Language, Partial<Record<Message, string>>>
     helpLauncherStep2Text: "Try “board” for the library or “screen” to annotate your desktop. A misspelled word like “scren” is taken for the nearest one, and a line over the results says which. You can also type a verb and a name, like “open Teams”. A row about another device says which one. Keep awake, when off, also offers 30 min and 1 h beside Turn on. Ctrl+K in the panel finds the same things.",
   },
   es: {
+    homeNoDevicesBothHint: "Conecta un dispositivo para usarlo desde aquí.",
     caffeinateDescription: "Evita que el dispositivo se duerma durante una descarga, una compilación o una llamada.",
     caffeinateUnsupported: "Mantener despierto no está disponible en este dispositivo.",
     providerKeyFailed: "No se pudieron usar las claves cifradas de este dispositivo. Inténtalo de nuevo.",
