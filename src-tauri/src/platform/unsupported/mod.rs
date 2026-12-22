@@ -56,6 +56,10 @@ pub fn system() -> System {
     }
 }
 
+#[cfg(all(unix, test))]
+#[allow(unused_imports)]
+pub use super::unix::symlink;
+
 /// No folder waits for a backup here.
 #[cfg(test)]
 pub fn mark_out_of_backup(_: &Path) {}
