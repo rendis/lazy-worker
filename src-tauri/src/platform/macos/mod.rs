@@ -45,6 +45,7 @@ mod verification;
 mod whiteboard_host;
 
 pub use applications::known_app;
+pub use global_shortcut::launcher_shortcuts;
 pub use install::installed_identifier;
 #[cfg(test)]
 pub use super::unix::symlink;

@@ -19,8 +19,8 @@ const NOT_ON_WINDOWS: RegExp[] = [
   /^(caffeinateLid|lidChange|remoteAccess|screen|openScreen|capScreen|appMirror|smoothMirror|useApps|filesDiskWarning|filesPrivacy)/,
   // The account of a Mac, seen from here.
   /^addAccount$/,
-  // The Quick launcher and Boards.
-  /^(launcher|shortcutInUse|guideLauncher|sharing(Launcher|Boards|HidesIcon)|wb)/,
+  // Boards, and the exceptions of a capture, which need a signal that Windows does not give.
+  /^(sharing(Launcher|Boards|HidesIcon)|wb)/,
   // Help says what is of macOS in each article.
   /^help/,
 ];

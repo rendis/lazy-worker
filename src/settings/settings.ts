@@ -7,6 +7,7 @@ import type { Message } from "../i18n/messages";
 import { disclosureTrigger, h, mountDisclosure, setAttribute, setCollapse, setDisabled, setText, type Disclosure } from "../ui/dom";
 import { fadeText, setHidden, swapPage } from "../ui/motion";
 import { mountShortcutRecorder, type ShortcutKey } from "./shortcut-recorder";
+import { system } from "../bridge/system";
 import { askKnown } from "../ui/permission";
 import { tabset } from "../ui/tabs";
 import { permissionMissing } from "../ui/ui";
@@ -348,8 +349,10 @@ export function mountSettings(host: SettingsHost) {
     launcherWhileSharing.checked = launcher;
     boardsWhileSharing.checked = boards;
     for (const input of [launcherWhileSharing, boardsWhileSharing]) setDisabled(input, !host.loaded());
-    setHidden(element("sharing-hides-launcher"), launcher);
-    setHidden(element("sharing-hides-boards"), boards);
+    // Without a signal of a capture there are no exceptions: the system leaves the launcher out of every picture.
+    const { captureSignal } = system.can;
+    setHidden(element("sharing-hides-launcher"), launcher && captureSignal);
+    setHidden(element("sharing-hides-boards"), boards || !captureSignal);
     setText(element("launcher-sharing-description"), host.translate(launcher ? "sharingLauncherOn" : "sharingLauncherOff"));
     setText(element("boards-sharing-description"), host.translate(boards ? "sharingBoardsOn" : "sharingBoardsOff"));
   }

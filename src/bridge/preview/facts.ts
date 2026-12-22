@@ -6,7 +6,7 @@ const every: readonly SystemCapability[] = [
 ];
 /** What `platform/windows/mod.rs` declares. */
 const windows: readonly SystemCapability[] = [
-  "processes", "jobs", "terminal", "secrets", "keepAwake", "notifications", "clipboard", "loginItem", "settings", "discovery",
+  "processes", "jobs", "terminal", "secrets", "keepAwake", "notifications", "clipboard", "loginItem", "settings", "discovery", "launcher",
 ];
 
 /** The system that a browser preview shows: macOS, or Windows with `?system=windows`. */

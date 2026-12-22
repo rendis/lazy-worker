@@ -3,7 +3,7 @@
   "identifier": "launcher",
   "description": "Allow the global quick launcher panel to call dispatch (its local-only allowlist), listen for live updates, and drag from its chrome",
   "windows": ["launcher"],
-  "platforms": ["macOS"],
+  "platforms": ["macOS", "windows"],
   "permissions": [
     "allow-dispatch",
     "core:event:allow-listen",

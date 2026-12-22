@@ -8,7 +8,7 @@ import type {
   MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
   Theme, UpdateChannel, UpdateProgress, UpdateStatus,
 } from "../desktop-types";
-import { defaultWhiteboardShortcut } from "../desktop-types";
+import { defaultLauncherShortcut, defaultWhiteboardShortcut } from "../desktop-types";
 import * as preview from "../preview";
 import { native, previewQuery, previewVersion } from "../preview/base";
 import type { Viewer } from "../remote";
@@ -146,18 +146,20 @@ export const systemBridge = {
     if (native) return call("getLauncherStatus");
     const prefs = await preview.preferences.getPreferences();
     const s = prefs.launcherShortcut;
-    const conflict = previewQuery.has("shortcut-conflict") && s.alt && !s.cmd && !s.ctrl && !s.shift && s.key === "space"
+    const first = defaultLauncherShortcut;
+    const conflict = previewQuery.has("shortcut-conflict") && s.alt && !s.cmd && !s.ctrl && s.shift === first.shift && s.key === first.key
       ? "system"
       : undefined;
+    const windows = system.name === "windows";
     return {
       shortcut: s,
       registered: s.enabled && s.key.trim().length > 0 && !conflict,
       conflict,
       presets: [
-        { shortcut: { enabled: true, alt: true, cmd: false, ctrl: false, shift: false, key: "space" }, conflict },
-        { shortcut: { enabled: true, alt: false, cmd: true, ctrl: false, shift: true, key: "space" } },
-        { shortcut: { enabled: true, alt: false, cmd: false, ctrl: true, shift: false, key: "space" }, conflict: "system" },
-        { shortcut: { enabled: true, alt: true, cmd: false, ctrl: false, shift: false, key: "k" } },
+        { shortcut: first, conflict },
+        { shortcut: { ...first, alt: false, cmd: !windows, ctrl: windows, shift: true } },
+        windows ? { shortcut: { ...first, key: "k" } } : { shortcut: { ...first, alt: false, ctrl: true }, conflict: "system" },
+        { shortcut: { ...first, alt: !windows, ctrl: windows, key: "k" } },
       ],
     };
   },

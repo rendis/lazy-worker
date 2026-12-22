@@ -2,6 +2,7 @@
 import { type Language } from "../i18n/messages";
 import { type FilesGrant } from "./files";
 import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, type LiveSummary, type LiveVoices, type MeetingFolderPick, type MeetingOrganized, type MeetingSuggested } from "./meeting-types";
+import { system } from "./system";
 import { type ToolId } from "./tools";
 
 export type Theme = "system" | "light" | "dark";
@@ -253,12 +254,13 @@ export type LauncherShortcut = {
   shift: boolean;
   key: string;
 };
+/** The keys that `launcher_shortcuts` of `platform/<system>/global_shortcut.rs` puts first. */
 export const defaultLauncherShortcut: LauncherShortcut = {
   enabled: true,
   alt: true,
   cmd: false,
   ctrl: false,
-  shift: false,
+  shift: system.name === "windows",
   key: "space",
 };
 export const defaultWhiteboardShortcut: LauncherShortcut = { ...defaultLauncherShortcut, shift: true, key: "d" };

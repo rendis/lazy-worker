@@ -482,6 +482,10 @@ impl LauncherWindow for Unsupported {
     }
 }
 
+pub fn launcher_shortcuts() -> [Shortcut; 4] {
+    ["space", "k", "j", "l"].map(|key| Shortcut { enabled: true, alt: true, cmd: false, ctrl: false, shift: true, key: key.into() })
+}
+
 impl GlobalShortcut for Unsupported {
     fn check_conflict(&self, _: &Shortcut) -> Option<ShortcutConflict> {
         None

@@ -427,6 +427,16 @@ fn other_app_holds_hotkey(code: u32, modifiers: u32) -> bool {
     status == EVENT_HOTKEY_EXISTS_ERR
 }
 
+pub fn launcher_shortcuts() -> [Shortcut; 4] {
+    let keys = |alt, cmd, ctrl, shift, key: &str| Shortcut { enabled: true, alt, cmd, ctrl, shift, key: key.into() };
+    [
+        keys(true, false, false, false, "space"),
+        keys(false, true, false, true, "space"),
+        keys(false, false, true, false, "space"),
+        keys(true, false, false, false, "k"),
+    ]
+}
+
 impl GlobalShortcut for CarbonShortcut {
     fn check_conflict(&self, shortcut: &Shortcut) -> Option<ShortcutConflict> {
         let _access = HOTKEY_ACCESS.lock().unwrap_or_else(|err| err.into_inner());

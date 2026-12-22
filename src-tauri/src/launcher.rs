@@ -212,16 +212,6 @@ struct RemoteCache {
     installs_loading: bool,
 }
 
-/// Recommended shortcut presets checked against active OS shortcuts so the user sees free options immediately.
-fn recommended_presets() -> [Shortcut; 4] {
-    [
-        Shortcut { enabled: true, alt: true, cmd: false, ctrl: false, shift: false, key: "space".into() },
-        Shortcut { enabled: true, alt: false, cmd: true, ctrl: false, shift: true, key: "space".into() },
-        Shortcut { enabled: true, alt: false, cmd: false, ctrl: true, shift: false, key: "space".into() },
-        Shortcut { enabled: true, alt: true, cmd: false, ctrl: false, shift: false, key: "k".into() },
-    ]
-}
-
 #[derive(Default)]
 struct Inner {
     host: Option<Arc<dyn Host>>,
@@ -329,7 +319,7 @@ pub fn status(app: &AppHandle, controller: &Controller) -> Result<Value, &'stati
 fn status_on_main(app: &AppHandle, shortcut: Shortcut, reserved: Shortcut) -> Result<Value, &'static str> {
     let system = app.state::<platform::System>();
     let inner = state(app).inner.lock().map_err(|_| "workerUnavailable")?;
-    inner.binding.status(system.global_shortcut.as_ref(), &shortcut, &reserved, recommended_presets())
+    inner.binding.status(system.global_shortcut.as_ref(), &shortcut, &reserved, platform::launcher_shortcuts())
 }
 
 /// Unregisters the global shortcut and cleans up the panel class before exit.

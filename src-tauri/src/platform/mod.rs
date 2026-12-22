@@ -152,7 +152,7 @@ pub use device_info::{safe_current_user, safe_user, DeviceInfo, DeviceKind, Inte
 pub use discovery::{Announced, Announcement, Discovery, ServiceKind, DISCOVERY_FAILED, MAX_ANNOUNCED};
 pub use documents::{BackupExclusion, Documents};
 pub use global_shortcut::{
-    GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
+    launcher_shortcuts, GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
     SHORTCUT_UNAVAILABLE,
 };
 pub use install::Install;
