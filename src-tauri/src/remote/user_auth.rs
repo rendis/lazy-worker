@@ -112,7 +112,8 @@ pub fn read_file(path: &Path) -> Result<String, &'static str> {
     Ok(text)
 }
 
-#[cfg(test)]
+// The file is one that an sshd leaves.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::remote::{pairing_key, peers::testing::KEY};
@@ -219,7 +220,7 @@ mod tests {
         std::fs::write(&open, line(KEY)).unwrap();
         crate::platform::open_to_everyone(&open).unwrap();
         let linked = dir.join("linked");
-        std::os::unix::fs::symlink(&good, &linked).unwrap();
+        crate::platform::symlink(&good, &linked).unwrap();
         let hard = dir.join("hard");
         std::fs::hard_link(&good, &hard).unwrap();
         let long = dir.join("long");

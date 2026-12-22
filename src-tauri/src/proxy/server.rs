@@ -99,6 +99,10 @@ impl Conn {
 
     fn shutdown(&self, how: Shutdown) {
         let _ = match self {
+            Self::Tcp(stream) if how == Shutdown::Both => {
+                crate::platform::end_tcp(stream);
+                Ok(())
+            }
             Self::Tcp(stream) => stream.shutdown(how),
             Self::Unix(stream) => stream.shutdown(how),
         };

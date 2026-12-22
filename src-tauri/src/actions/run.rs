@@ -217,7 +217,7 @@ fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Do
     Done { state, exit_code }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub mod testing {
     use super::*;
     use std::path::PathBuf;
@@ -246,12 +246,11 @@ pub mod testing {
     }
 
     pub fn alive(pid: i32) -> bool {
-        // SAFETY: signal 0 only checks that the process exists.
-        unsafe { libc::kill(pid, 0) == 0 }
+        platform::process_exists(pid)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{testing::*, *};
     use crate::remote::testing::scratch;

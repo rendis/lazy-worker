@@ -428,6 +428,7 @@ fn a_paste_sends_files_first_then_a_picture_and_its_file_goes_after() {
     assert_eq!(pair.b.paste(&Party::Peer(A.into()), &clipboard, at), Err("notPermitted"));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_is_compressed_before_it_goes() {
     let pair = pair();

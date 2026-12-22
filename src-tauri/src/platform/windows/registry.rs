@@ -30,9 +30,9 @@ fn read(root: HKEY, key: &str, name: &str, kinds: u32) -> Option<(Vec<u16>, usiz
 
 /// A text, with the variables in it expanded.
 pub fn read_text(root: HKEY, key: &str, name: &str) -> Option<OsString> {
-    let (units, size) = read(root, key, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ)?;
-    // The value ends with a zero, which the size counts.
-    Some(OsString::from_wide(&units[..(size / 2).saturating_sub(1)]))
+    let (units, _) = read(root, key, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ)?;
+    // The text ends at its zero: for one with variables, the size that comes back counts more than the text.
+    Some(OsString::from_wide(units.split(|unit| *unit == 0).next()?))
 }
 
 /// A number of this user.

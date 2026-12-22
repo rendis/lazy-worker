@@ -7,9 +7,9 @@
 use super::identity::{sid_text, this_user_sid, ADMINISTRATORS_SID, SYSTEM_SID};
 use crate::platform::{private::Fault, Code, UNSUPPORTED};
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io,
-    os::windows::{ffi::OsStrExt, fs::FileExt, io::FromRawHandle},
+    os::windows::{ffi::OsStrExt, fs::{FileExt, OpenOptionsExt}, io::FromRawHandle},
     path::Path,
     ptr::null_mut,
 };
@@ -20,7 +20,7 @@ use windows_sys::Win32::{
         GetAce, SetFileSecurityW, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
         PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
     },
-    Storage::FileSystem::{CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS, SYNCHRONIZE},
+    Storage::FileSystem::{CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS, SYNCHRONIZE},
     System::Memory::VirtualLock,
 };
 
@@ -225,6 +225,12 @@ pub fn write_at(file: &File, mut buffer: &[u8], mut offset: u64) -> io::Result<(
 /// Flushes the file. Windows has one flush, which asks the drive too, so `durable` changes nothing.
 pub fn sync(file: &File, _durable: bool) -> io::Result<()> {
     file.sync_all()
+}
+
+/// Flushes what changed in a folder: a new file, or a rename. Windows opens a folder only for a backup, and flushes it
+/// only through a handle that may write.
+pub fn sync_dir(dir: &Path, _durable: bool) -> io::Result<()> {
+    OpenOptions::new().read(true).write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()
 }
 
 /// Keeps `length` bytes at `pointer` out of the page file. Returns whether the system did it.

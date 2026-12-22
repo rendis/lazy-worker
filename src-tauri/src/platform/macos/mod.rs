@@ -44,6 +44,8 @@ mod verification;
 mod whiteboard_host;
 
 pub use install::installed_identifier;
+#[cfg(test)]
+pub use super::unix::symlink;
 
 use super::{Capabilities, SecretStore, System};
 use std::sync::Arc;

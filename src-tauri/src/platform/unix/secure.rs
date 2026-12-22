@@ -100,6 +100,11 @@ pub fn sync(file: &File, durable: bool) -> io::Result<()> {
     }
 }
 
+/// Flushes what changed in a folder: a new file, or a rename.
+pub fn sync_dir(dir: &Path, durable: bool) -> io::Result<()> {
+    sync(&File::open(dir)?, durable)
+}
+
 /// Keeps `length` bytes at `pointer` out of swap. Returns whether the system did it.
 pub fn lock_memory(pointer: *const u8, length: usize) -> bool {
     // SAFETY: the caller passes a region that it owns and that does not move while it is locked.

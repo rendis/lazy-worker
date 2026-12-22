@@ -661,7 +661,8 @@ pub fn forget_peer(app: &AppHandle, peer: Option<&str>) {
     }
 }
 
-#[cfg(test)]
+// Every run here is a line of `/bin/sh`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::{
         run::testing::{alive, runner},

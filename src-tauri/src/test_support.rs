@@ -44,3 +44,27 @@ pub fn fresh_path(label: &str) -> PathBuf {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
     temp_root().join(format!("{label}-{}", COUNTER.fetch_add(1, Ordering::Relaxed)))
 }
+
+/// A process that only waits, for the tests that need the id of one that runs.
+pub fn sleeper() -> std::process::Child {
+    crate::spawn::command(crate::platform::user_session().login_shell()).args(crate::platform::line_arguments("sleep 30")).spawn().expect("a process that waits")
+}
+
+/// The id of a process that already ended.
+pub fn ended_process() -> i32 {
+    let mut child = crate::spawn::command(crate::platform::user_session().login_shell()).args(crate::platform::line_arguments("exit")).spawn().expect("a process that ends");
+    child.wait().expect("its end");
+    child.id() as i32
+}
+
+/// A file with nothing in it, open for reading.
+pub fn empty_file() -> std::fs::File {
+    let path = fresh_path("empty");
+    std::fs::write(&path, "").expect("an empty file");
+    std::fs::File::open(path).expect("an empty file")
+}
+
+/// `path`, which starts at the root, as an absolute path of this system: Windows wants a drive before it.
+pub fn rooted(path: &str) -> String {
+    if std::path::Path::new(path).is_absolute() { path.to_owned() } else { format!("C:{path}") }
+}

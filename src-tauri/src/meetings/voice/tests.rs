@@ -5,7 +5,7 @@
 use super::*;
 use crate::meetings::settings::TranscriptionEngine;
 use crate::platform::{fake, Heard, InputDevice, ModelFiles, Phrase, SpeechFiles, Voice};
-use std::{fs::File, path::PathBuf};
+use std::path::PathBuf;
 
 struct Folder(PathBuf);
 
@@ -16,7 +16,7 @@ impl Drop for Folder {
 }
 
 fn null_files() -> Files {
-    Arc::new(|_, _| Ok(ModelFiles { speech: SpeechFiles::Whisper(File::open("/dev/null").unwrap()), voice_segmentation: File::open("/dev/null").unwrap(), voice_embedding: File::open("/dev/null").unwrap(), voice_activity: File::open("/dev/null").unwrap() }))
+    Arc::new(|_, _| Ok(ModelFiles { speech: SpeechFiles::Whisper(crate::test_support::empty_file()), voice_segmentation: crate::test_support::empty_file(), voice_embedding: crate::test_support::empty_file(), voice_activity: crate::test_support::empty_file() }))
 }
 
 struct Fixture {

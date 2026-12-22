@@ -310,7 +310,7 @@ impl Drop for Gateway {
         let _ = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, self.shared.port).into(), Duration::from_secs(1));
         if let Ok(open) = self.shared.open.lock() {
             for stream in open.values() {
-                let _ = stream.shutdown(Shutdown::Both);
+                crate::platform::end_tcp(stream);
             }
         }
         if let Some(relay) = &self.shared.relay {

@@ -16,7 +16,7 @@ pub mod destination;
 pub mod device_key;
 pub mod discovery;
 pub mod files;
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 pub mod helper;
 pub mod hub;
 pub mod hub_channels;
@@ -320,6 +320,7 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_control_directory_must_hold_the_names_that_ssh_binds() {
         assert!(socket_fits(Path::new("/tmp/lw-501")));
@@ -340,6 +341,7 @@ mod tests {
         assert_eq!(socket_path(&edge_dir), Path::new(&edge));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_socket_path_that_is_too_long_moves_to_a_private_directory_for_both_sides() {
         let long = format!("/Users/{}/Library/Application Support/com.rendis.lazyworker/remote", "n".repeat(60));
@@ -390,6 +392,7 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn layout_opens_private_directories_with_a_socket_path_that_fits() {
         let base = testing::scratch("open");
@@ -420,7 +423,7 @@ mod tests {
     #[test]
     fn private_dir_refuses_a_link_and_a_file() {
         let base = testing::scratch("link");
-        std::os::unix::fs::symlink(&base, base.join("link")).unwrap();
+        crate::platform::symlink(&base, base.join("link")).unwrap();
         assert_eq!(
             ensure_private_dir(&base.join("link")),
             Err("remoteDirInvalid")

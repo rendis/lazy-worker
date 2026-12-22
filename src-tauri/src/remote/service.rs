@@ -2220,10 +2220,11 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn removing_a_device_cuts_its_connection_and_its_line_and_is_logged() {
         let home = scratch("svc-home");
-        let short = PathBuf::from(format!("/tmp/lw-svc-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc");
         let _ = fs::remove_dir_all(&short);
         let layout = Layout::for_paths(short.clone(), None);
         fs::create_dir(&short).unwrap();
@@ -2280,14 +2281,15 @@ mod tests {
         fs::remove_dir_all(short).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn files_are_granted_only_here_for_a_time_and_end_with_their_uploads() {
         use crate::devices::{FilesMode, FilesScope};
         use serde_json::json;
         let home = fs::canonicalize(scratch("svc-files-home")).unwrap();
-        let short = PathBuf::from(format!("/tmp/lw-svc-files-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        fs::create_dir(&short).unwrap();
+        // The folder over the layout is closed to every grant, so it holds nothing else.
+        let short = crate::test_support::fresh_path("svc-files").join("remote");
+        fs::create_dir_all(&short).unwrap();
         crate::platform::make_private(&short).unwrap();
         fs::create_dir(home.join("Shared")).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
@@ -2352,7 +2354,7 @@ mod tests {
 
     #[test]
     fn a_store_that_cannot_open_is_reported_and_nothing_runs() {
-        let short = PathBuf::from(format!("/tmp/lw-svc-bad-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-bad");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
         crate::platform::make_private(&short).unwrap();
@@ -2367,10 +2369,11 @@ mod tests {
         fs::remove_dir_all(short).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_hub_keeps_its_share_and_a_device_hears_only_its_controller() {
         use crate::remote::{controlled::Share, hub_channels::HubShares};
-        let short = PathBuf::from(format!("/tmp/lw-svc-hub-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-hub");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
         crate::platform::make_private(&short).unwrap();
@@ -2496,7 +2499,7 @@ mod tests {
     #[test]
     fn the_hub_shares_what_is_on_with_every_device_it_controls_and_nobody_else() {
         use crate::{providers::SharedServer, remote::{controlled::Share, stream::Service as Shared}};
-        let short = PathBuf::from(format!("/tmp/lw-svc-hubon-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-hubon");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
         crate::platform::make_private(&short).unwrap();
@@ -2584,7 +2587,7 @@ mod tests {
 
     #[test]
     fn a_cached_icon_is_served_without_asking_and_bad_requests_are_refused() {
-        let short = PathBuf::from(format!("/tmp/lw-svc-icon-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-icon");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
         crate::platform::make_private(&short).unwrap();
@@ -2655,7 +2658,7 @@ mod tests {
     /// A service with one paired device and its line, in short directories because of the socket path.
     fn fixture(label: &str) -> Fixture {
         let home = scratch(label);
-        let short = PathBuf::from(format!("/tmp/lw-svc-{label}-{}", std::process::id()));
+        let short = crate::test_support::fresh_path(&format!("svc-{label}"));
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
         crate::platform::make_private(&short).unwrap();
@@ -2699,6 +2702,7 @@ mod tests {
 
     const FROM: &str = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10\"";
 
+    #[cfg(unix)]
     #[test]
     fn a_grant_and_its_end_keep_the_line_without_pty_and_are_logged() {
         let fixture = fixture("svc-shell-line");
@@ -2742,6 +2746,7 @@ mod tests {
         assert!(service.shell_of(ID_A).is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_grant_needs_no_change_of_the_file_of_keys() {
         let fixture = fixture("svc-shell-fail");
@@ -2749,13 +2754,14 @@ mod tests {
         let before = fs::read(&file).unwrap();
         let moved = fixture.home.join("elsewhere");
         fs::rename(&file, &moved).unwrap();
-        std::os::unix::fs::symlink(&moved, &file).unwrap();
+        crate::platform::symlink(&moved, &file).unwrap();
         assert_eq!(fixture.service.grant_shell(ID_A, Some(5)).map(|_| ()), Ok(()));
         assert!(fixture.service.shell_of(ID_A).is_some());
         assert_eq!(fs::read(&moved).unwrap(), before);
         assert_eq!(requests(&fixture), [("shellGranted".to_owned(), "ok".to_owned())]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_line_that_could_not_be_rewritten_when_a_grant_ended_is_tried_again_on_every_tick() {
         let fixture = fixture("svc-shell-retry");
@@ -2764,7 +2770,7 @@ mod tests {
         let file = fixture.home.join(".ssh/authorized_keys");
         let moved = fixture.home.join("elsewhere");
         fs::rename(&file, &moved).unwrap();
-        std::os::unix::fs::symlink(&moved, &file).unwrap();
+        crate::platform::symlink(&moved, &file).unwrap();
         // The access ends at once, and the failure is logged once.
         assert_eq!(service.revoke_shell(ID_A), Err("authorizedKeysUnsafe"));
         assert!(service.shell_of(ID_A).is_none());
@@ -2785,6 +2791,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), written);
     }
 
+    #[cfg(unix)]
     #[test]
     fn losing_actions_is_reported_once_and_logged() {
         let fixture = fixture("svc-perm-actions");
@@ -2808,6 +2815,7 @@ mod tests {
         assert_eq!(requests(&fixture).iter().filter(|(name, _)| name == "peerPermissions").count(), 4);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_server_answers_a_shell_only_while_granted_and_ends_it_on_revoke_expiry_cut_and_remove() {
         let fixture = fixture("svc-shell-ends");
@@ -2860,10 +2868,11 @@ mod tests {
         assert_eq!(starts, 6);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_grant_found_expired_at_start_is_revoked_before_the_line_is_used() {
         let home = scratch("svc-shell-start");
-        let short = PathBuf::from(format!("/tmp/lw-svc-start-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-start");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
         crate::platform::make_private(&short).unwrap();
@@ -2902,6 +2911,7 @@ mod tests {
         fs::remove_dir_all(short).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_change_to_the_keys_during_a_shell_raises_a_warning_that_can_be_dismissed() {
         let fixture = fixture("svc-shell-keys");
@@ -2942,6 +2952,7 @@ mod tests {
         assert_eq!(service.warnings().len(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_line_planted_with_our_comment_during_a_shell_warns_and_goes_when_the_grant_ends() {
         let fixture = fixture("svc-shell-planted");

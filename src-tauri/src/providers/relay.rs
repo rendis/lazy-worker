@@ -17,7 +17,7 @@ use super::gateway::{
 use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{Shutdown, TcpStream},
+    net::TcpStream,
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
@@ -207,7 +207,7 @@ pub(super) fn relay(stream: &mut TcpStream, shared: &Shared, relay: &Relay, id: 
     });
     let finish = |stream: &mut TcpStream, uploader: thread::JoinHandle<u64>, entry: &mut LogEntry| {
         end.close();
-        let _ = stream.shutdown(Shutdown::Both);
+        crate::platform::end_tcp(stream);
         entry.bytes_in = rest.len() as u64 + uploader.join().unwrap_or(0);
     };
 
@@ -268,7 +268,7 @@ pub(crate) mod tests {
 
     impl StreamEnd for SocketEnd {
         fn close(&self) {
-            let _ = self.0.shutdown(Shutdown::Both);
+            let _ = self.0.shutdown(std::net::Shutdown::Both);
         }
     }
 

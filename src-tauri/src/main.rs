@@ -287,7 +287,7 @@ fn main() {
     // Windows only connects to other devices, so no sshd there starts this app.
     // Started by sshd as `remote --peer <id>` or `remote --pair`: relay lines and exit, before any window code.
     #[cfg(unix)]
-    if let Some(code) = remote::helper::run_if_requested() {
+    if let Some(code) = remote::helper::shell::run_if_requested() {
         std::process::exit(code);
     }
     // Started by the `.command` script of a launch with a provider: take the plan and `exec` the client.

@@ -957,5 +957,6 @@ fn connection(stream: LocalStream, mut slot: Slot) {
     }
 }
 
-#[cfg(test)]
+// The helper that sshd starts is at the other end of every test here, and only Unix devices are controlled.
+#[cfg(all(test, unix))]
 mod tests;

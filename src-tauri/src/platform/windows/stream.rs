@@ -1,28 +1,39 @@
-//! The local two-way streams of Windows: its Unix sockets (Windows 10 1803 and later), which have a path like those of
-//! Unix, and whose other end the system names.
+//! The local two-way streams of Windows: its Unix sockets (Windows 10 1803 and later) between processes, which have a
+//! path like those of Unix and whose other end the system names, and `memory_stream` inside this one.
 //!
-//! The standard library has no type for them. `LocalStream` keeps one inside a `TcpStream`, whose reads, writes, and
-//! timeouts are the calls of any stream socket of Windows. Windows has no `socketpair`, so a pair is a connection to a
-//! listener of this process.
+//! The standard library has no type for these sockets. `Socket` keeps one inside a `TcpStream`, whose reads, writes, and
+//! timeouts are the calls of any stream socket of Windows.
+//!
+//! Windows resets a stream whose end closes with input that nobody read, and the reset takes with it what that end
+//! wrote before. So a socket is closed only once the other end is done, or after `LINGER`.
 
-use super::identity::user_of_process;
-use crate::platform::{Peer, ProcessId};
+use super::{
+    identity::user_of_process,
+    memory_stream::{self, AsyncEnd, End},
+};
+use crate::platform::{this_user, Peer, ProcessId};
 use std::{
     io::{self, Read, Write},
     mem::zeroed,
     net::{Shutdown, TcpStream},
     os::windows::io::{AsRawSocket, FromRawSocket, RawSocket},
-    path::{Path, PathBuf},
+    path::Path,
     ptr::{null, null_mut},
-    sync::{Mutex, OnceLock},
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::Networking::WinSock::{
-    accept, bind, connect, listen, WSAGetLastError, WSAIoctl, WSAPoll, WSASocketW, WSAStartup, AF_UNIX, INVALID_SOCKET, POLLRDNORM, SOCKADDR,
-    SOCKET, SOCK_STREAM, WSADATA, WSAPOLLFD, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
+use windows_sys::Win32::{
+    Networking::WinSock::{
+        accept, bind, connect, listen, WSAGetLastError, WSAIoctl, WSAPoll, WSASocketW, WSAStartup, AF_UNIX, INVALID_SOCKET, POLLRDNORM,
+        SOCKADDR, SOCKET, SOCK_STREAM, WSADATA, WSAPOLLFD, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
+    },
+    System::IO::CancelIoEx,
 };
 
-pub use tokio::net::TcpStream as AsyncLocalStream;
+pub use super::memory_stream::AsyncEnd as AsyncLocalStream;
 
 /// `SIO_AF_UNIX_GETPEERPID` of `afunix.h`: the process at the other end.
 const GET_PEER_PID: u32 = 0x5800_0100;
@@ -30,6 +41,8 @@ const GET_PEER_PID: u32 = 0x5800_0100;
 const PATH_ROOM: usize = 108;
 /// Connections that wait for `accept`.
 const BACKLOG: i32 = 128;
+/// How long a closed socket waits for the other end to finish.
+const LINGER: Duration = Duration::from_secs(5);
 
 /// `sockaddr_un` of `afunix.h`.
 #[repr(C)]
@@ -79,78 +92,141 @@ fn raw(stream: &TcpStream) -> SOCKET {
     stream.as_raw_socket() as SOCKET
 }
 
+/// A socket to another process.
+struct Socket {
+    stream: TcpStream,
+    /// This end was shut for reading. Windows neither wakes a read for that nor tells `WSAPoll`.
+    shut: AtomicBool,
+}
+
+impl Socket {
+    fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        if matches!(how, Shutdown::Read | Shutdown::Both) {
+            self.shut.store(true, Ordering::Release);
+            // Only the calls end, not the socket: see `LINGER`.
+            wake(&self.stream);
+        }
+        if matches!(how, Shutdown::Write | Shutdown::Both) {
+            self.stream.shutdown(Shutdown::Write)?;
+        }
+        Ok(())
+    }
+
+    fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.shut.load(Ordering::Acquire) {
+            return Ok(0);
+        }
+        match (&self.stream).read(buffer) {
+            Err(_) if self.shut.load(Ordering::Acquire) => Ok(0),
+            read => read.map_err(like_unix),
+        }
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let Ok(stream) = self.stream.try_clone() else { return };
+        if stream.shutdown(Shutdown::Write).is_err() {
+            return;
+        }
+        let _ = std::thread::Builder::new().name("local-close".into()).spawn(move || {
+            let until = Instant::now() + LINGER;
+            let mut stream = stream;
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(LINGER));
+            while Instant::now() < until && stream.read(&mut [0u8; 4096]).is_ok_and(|count| count > 0) {}
+        });
+    }
+}
+
+#[derive(Clone)]
+enum Kind {
+    Socket(Arc<Socket>),
+    Memory(Arc<End>),
+}
+
 /// One end of a local stream.
-#[derive(Debug)]
-pub struct LocalStream(TcpStream);
+pub struct LocalStream(Kind);
+
+impl std::fmt::Debug for LocalStream {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self.0 {
+            Kind::Socket(_) => "LocalStream(socket)",
+            Kind::Memory(_) => "LocalStream(memory)",
+        })
+    }
+}
 
 impl LocalStream {
+    fn of(stream: TcpStream) -> Self {
+        Self(Kind::Socket(Arc::new(Socket { stream, shut: AtomicBool::new(false) })))
+    }
+
     pub fn connect(path: impl AsRef<Path>) -> io::Result<Self> {
         let (stream, address) = (socket()?, address(path.as_ref())?);
         // SAFETY: the address is valid for its size through the call.
         if unsafe { connect(raw(&stream), (&raw const address).cast::<SOCKADDR>(), size_of::<Address>() as i32) } != 0 {
             return Err(last_error());
         }
-        Ok(Self(stream))
+        Ok(Self::of(stream))
     }
 
     /// Two ends of one stream, both of this process.
     pub fn pair() -> io::Result<(Self, Self)> {
-        static LISTENER: Mutex<Option<(LocalListener, PathBuf)>> = Mutex::new(None);
-        let mut listener = LISTENER.lock().unwrap_or_else(|error| error.into_inner());
-        if listener.is_none() {
-            let path = pair_path()?;
-            *listener = Some((LocalListener::bind(&path)?, path));
-        }
-        let Some((listener, path)) = listener.as_ref() else { return Err(io::ErrorKind::NotFound.into()) };
-        let ours = Self::connect(path)?;
-        loop {
-            // Another process of this user could reach the path. The system says who connected, and only this process
-            // holds an end of a pair. The lock lets one thread of it connect at a time.
-            let (theirs, ()) = listener.accept()?;
-            if peer(&theirs).and_then(|peer| peer.process) == Some(ProcessId(std::process::id())) {
-                return Ok((ours, theirs));
+        let (one, other) = memory_stream::pair();
+        Ok((Self(Kind::Memory(Arc::new(one))), Self(Kind::Memory(Arc::new(other)))))
+    }
+
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self(self.0.clone()))
+    }
+
+    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        match &self.0 {
+            Kind::Socket(socket) => socket.shutdown(how),
+            Kind::Memory(end) => {
+                end.shutdown(how);
+                Ok(())
             }
         }
     }
 
-    pub fn try_clone(&self) -> io::Result<Self> {
-        self.0.try_clone().map(Self)
-    }
-
-    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
-        self.0.shutdown(how)
-    }
-
     pub fn set_nonblocking(&self, on: bool) -> io::Result<()> {
-        self.0.set_nonblocking(on)
+        match &self.0 {
+            Kind::Socket(socket) => socket.stream.set_nonblocking(on),
+            Kind::Memory(end) => {
+                end.set_nonblocking(on);
+                Ok(())
+            }
+        }
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.0.set_read_timeout(timeout)
+        match &self.0 {
+            Kind::Socket(socket) => socket.stream.set_read_timeout(timeout),
+            Kind::Memory(end) => {
+                end.set_read_timeout(timeout);
+                Ok(())
+            }
+        }
     }
 
     pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.0.set_write_timeout(timeout)
+        match &self.0 {
+            Kind::Socket(socket) => socket.stream.set_write_timeout(timeout),
+            Kind::Memory(end) => {
+                end.set_write_timeout(timeout);
+                Ok(())
+            }
+        }
     }
 
     pub fn read_timeout(&self) -> io::Result<Option<Duration>> {
-        self.0.read_timeout()
-    }
-}
-
-/// Where the listener of the pairs is: a private folder of this user, with a name of this process.
-fn pair_path() -> io::Result<PathBuf> {
-    let folder = std::env::temp_dir().join("lw-pairs");
-    super::secure::create_private_dir(&folder)?;
-    for entry in std::fs::read_dir(&folder)?.flatten() {
-        let ended = entry.file_name().to_str().and_then(|name| name.parse().ok()).is_some_and(|pid: u32| user_of_process(pid).is_none());
-        if ended {
-            let _ = std::fs::remove_file(entry.path());
+        match &self.0 {
+            Kind::Socket(socket) => socket.stream.read_timeout(),
+            Kind::Memory(end) => Ok(end.read_timeout()),
         }
     }
-    let path = folder.join(std::process::id().to_string());
-    let _ = std::fs::remove_file(&path);
-    Ok(path)
 }
 
 /// Windows says `TimedOut` where Unix says `WouldBlock`. The callers know the second.
@@ -160,7 +236,10 @@ fn like_unix(error: io::Error) -> io::Error {
 
 impl Read for &LocalStream {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        (&self.0).read(buffer).map_err(like_unix)
+        match &self.0 {
+            Kind::Socket(socket) => socket.read(buffer),
+            Kind::Memory(end) => end.read(buffer),
+        }
     }
 }
 
@@ -172,7 +251,10 @@ impl Read for LocalStream {
 
 impl Write for &LocalStream {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        (&self.0).write(buffer).map_err(like_unix)
+        match &self.0 {
+            Kind::Socket(socket) => (&socket.stream).write(buffer).map_err(like_unix),
+            Kind::Memory(end) => end.write(buffer),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -221,7 +303,7 @@ impl LocalListener {
             return Err(last_error());
         }
         // SAFETY: the call above opened this socket, and only the new value owns it.
-        Ok((LocalStream(unsafe { TcpStream::from_raw_socket(socket as RawSocket) }), ()))
+        Ok((LocalStream::of(unsafe { TcpStream::from_raw_socket(socket as RawSocket) }), ()))
     }
 
     pub fn incoming(&self) -> impl Iterator<Item = io::Result<LocalStream>> + '_ {
@@ -229,14 +311,37 @@ impl LocalListener {
     }
 }
 
-/// Hands a stream that does not block to the async runtime, which takes any stream socket of Windows as this type.
+/// Hands a stream to the async runtime. The links that it carries are all inside this process: `ssh.exe` talks to
+/// this app through pipes, which threads copy into one end of a pair.
 pub fn into_async(stream: LocalStream) -> io::Result<AsyncLocalStream> {
-    AsyncLocalStream::from_std(stream.0)
+    match stream.0 {
+        Kind::Memory(end) => Ok(AsyncEnd(end)),
+        Kind::Socket(_) => Err(io::ErrorKind::Unsupported.into()),
+    }
+}
+
+/// Ends the calls that wait on a socket in other threads, which Windows leaves waiting when the socket is shut.
+fn wake(stream: &TcpStream) {
+    // SAFETY: the socket is open, and a null pointer names every call that waits on it.
+    unsafe { CancelIoEx(stream.as_raw_socket() as _, null()) };
+}
+
+/// Ends a TCP stream both ways, and every read and write that waits on it.
+pub fn end_tcp(stream: &TcpStream) {
+    let _ = stream.shutdown(Shutdown::Both);
+    wake(stream);
 }
 
 /// Waits at most `wait` until a read will not block: data, the end, or an error. `false` when nothing came.
 pub fn wait_readable(stream: &LocalStream, wait: Duration) -> io::Result<bool> {
-    let mut watched = WSAPOLLFD { fd: raw(&stream.0), events: POLLRDNORM, revents: 0 };
+    let socket = match &stream.0 {
+        Kind::Socket(socket) => socket,
+        Kind::Memory(end) => return Ok(end.wait_readable(wait)),
+    };
+    if socket.shut.load(Ordering::Acquire) {
+        return Ok(true);
+    }
+    let mut watched = WSAPOLLFD { fd: raw(&socket.stream), events: POLLRDNORM, revents: 0 };
     let millis = wait.as_millis().clamp(1, i32::MAX as u128) as i32;
     // SAFETY: one live entry, and the count says one.
     match unsafe { WSAPoll(&mut watched, 1, millis) } {
@@ -248,9 +353,13 @@ pub fn wait_readable(stream: &LocalStream, wait: Duration) -> io::Result<bool> {
 
 /// The user and the process at the other end, as the system says.
 pub fn peer(stream: &LocalStream) -> Option<Peer> {
+    let Kind::Socket(socket) = &stream.0 else {
+        return Some(Peer { user: this_user(), process: Some(ProcessId(std::process::id())) });
+    };
     let (mut pid, mut length) = (0u32, 0u32);
     // SAFETY: `pid` and `length` are valid for writes of the size that the call is told.
-    let failed = unsafe { WSAIoctl(raw(&stream.0), GET_PEER_PID, null(), 0, (&raw mut pid).cast(), size_of::<u32>() as u32, &mut length, null_mut(), None) };
+    let failed =
+        unsafe { WSAIoctl(raw(&socket.stream), GET_PEER_PID, null(), 0, (&raw mut pid).cast(), size_of::<u32>() as u32, &mut length, null_mut(), None) };
     if failed != 0 || pid == 0 {
         return None;
     }
@@ -260,41 +369,82 @@ pub fn peer(stream: &LocalStream) -> Option<Peer> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::this_user;
+    use std::thread;
+
+    /// The two kinds of stream, with the folder of the socket.
+    fn both(test: impl Fn(LocalStream, LocalStream)) {
+        let (one, other) = LocalStream::pair().unwrap();
+        test(one, other);
+        let path = crate::test_support::temp_root().join(format!("s{}", thread::current().name().unwrap_or("").len()));
+        let _ = std::fs::remove_file(&path);
+        let listener = LocalListener::bind(&path).unwrap();
+        let one = LocalStream::connect(&path).unwrap();
+        test(one, listener.accept().unwrap().0);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn the_system_names_this_process_at_the_other_end() {
-        let (one, other) = LocalStream::pair().unwrap();
-        for end in [&one, &other] {
-            assert_eq!(peer(end), Some(Peer { user: this_user(), process: Some(ProcessId(std::process::id())) }));
-        }
+        both(|one, other| {
+            for end in [&one, &other] {
+                assert_eq!(peer(end), Some(Peer { user: this_user(), process: Some(ProcessId(std::process::id())) }));
+            }
+        });
     }
 
     #[test]
     fn a_shutdown_wakes_a_blocked_read_of_the_same_end() {
-        let (one, _other) = LocalStream::pair().unwrap();
-        let reader = one.try_clone().unwrap();
-        let read = std::thread::spawn(move || (&reader).read(&mut [0u8; 8]));
-        std::thread::sleep(Duration::from_millis(100));
-        one.shutdown(Shutdown::Both).unwrap();
-        assert!(matches!(read.join().unwrap(), Ok(0) | Err(_)));
+        both(|one, _other| {
+            let reader = one.try_clone().unwrap();
+            let read = thread::spawn(move || (&reader).read(&mut [0u8; 8]));
+            thread::sleep(Duration::from_millis(100));
+            one.shutdown(Shutdown::Both).unwrap();
+            assert_eq!(read.join().unwrap().unwrap(), 0);
+            assert!(wait_readable(&one, Duration::from_millis(1)).unwrap());
+        });
     }
 
     #[test]
-    fn many_threads_make_pairs_that_never_mix() {
-        let threads: Vec<_> = (0..16u8)
-            .map(|id| {
-                std::thread::spawn(move || {
-                    for _ in 0..50 {
-                        let (mut one, mut other) = LocalStream::pair().unwrap();
-                        one.write_all(&[id; 32]).unwrap();
-                        let mut got = [0u8; 32];
-                        other.read_exact(&mut got).unwrap();
-                        assert_eq!(got, [id; 32]);
-                    }
-                })
-            })
-            .collect();
-        threads.into_iter().for_each(|thread| thread.join().unwrap());
+    fn what_an_end_wrote_is_read_after_it_closed_with_input_that_nobody_read() {
+        both(|one, other| {
+            (&one).write_all(b"a request with a body").unwrap();
+            (&other).write_all(b"403").unwrap();
+            drop(other);
+            thread::sleep(Duration::from_millis(50));
+            let mut answer = Vec::new();
+            (&one).read_to_end(&mut answer).unwrap();
+            assert_eq!(answer, b"403");
+        });
+    }
+
+    #[test]
+    fn the_end_of_a_tcp_stream_wakes_a_blocked_read_of_the_same_end() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let one = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _other = listener.accept().unwrap();
+        let mut reader = one.try_clone().unwrap();
+        let read = thread::spawn(move || reader.read(&mut [0u8; 8]));
+        thread::sleep(Duration::from_millis(100));
+        end_tcp(&one);
+        assert!(!matches!(read.join().unwrap(), Ok(1..)));
+        assert_eq!((&one).read(&mut [0u8; 8]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_full_stream_makes_its_writer_wait_and_a_reader_that_goes_ends_the_wait() {
+        let (one, other) = LocalStream::pair().unwrap();
+        let sent = vec![7u8; 300 * 1024];
+        let writer = thread::spawn({
+            let sent = sent.clone();
+            move || (&one).write_all(&sent)
+        });
+        let mut got = Vec::new();
+        (&other).read_to_end(&mut got).unwrap();
+        assert!(writer.join().unwrap().is_ok() && got == sent);
+        let (one, other) = LocalStream::pair().unwrap();
+        let writer = thread::spawn(move || (&one).write_all(&sent));
+        thread::sleep(Duration::from_millis(50));
+        drop(other);
+        assert_eq!(writer.join().unwrap().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 }

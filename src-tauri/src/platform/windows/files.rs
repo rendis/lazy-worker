@@ -24,6 +24,16 @@ use windows_sys::Win32::{
     UI::Shell::{FOLDERID_RoamingAppData, SHGetKnownFolderPath},
 };
 
+/// Windows tells a link to a folder from one to a file, and lets an administrator or a developer make them.
+#[cfg(test)]
+pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
 /// Opens a file to read it. A link in its place is refused, not followed.
 pub fn open_no_follow(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;

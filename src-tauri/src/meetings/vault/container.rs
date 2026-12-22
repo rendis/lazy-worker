@@ -137,7 +137,7 @@ fn build_header(key: &SecretKey, recovery: Option<&Recovery>) -> Vec<u8> {
 /// Makes a rename or a new file durable. With `durable` the drive is asked to flush too (`F_FULLFSYNC`, as SQLite does
 /// for its directory): a plain `fsync` can leave a rename undone after a power loss.
 fn sync_dir(dir: &Path, durable: bool) -> Result<(), Code> {
-    io_failed(File::open(dir).and_then(|directory| platform::sync(&directory, durable)))
+    io_failed(platform::sync_dir(dir, durable))
 }
 
 pub fn exists(dir: &Path) -> bool {

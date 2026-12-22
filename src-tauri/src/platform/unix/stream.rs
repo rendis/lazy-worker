@@ -3,6 +3,7 @@
 use crate::platform::Duplex;
 use std::{
     io,
+    net::{Shutdown, TcpStream},
     os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd},
     time::Duration,
 };
@@ -13,6 +14,11 @@ pub use tokio::net::UnixStream as AsyncLocalStream;
 /// Hands a stream that does not block to the async runtime.
 pub fn into_async(stream: LocalStream) -> io::Result<AsyncLocalStream> {
     AsyncLocalStream::from_std(stream)
+}
+
+/// Ends a TCP stream both ways, and every read and write that waits on it.
+pub fn end_tcp(stream: &TcpStream) {
+    let _ = stream.shutdown(Shutdown::Both);
 }
 
 /// Waits at most `wait` until a read will not block: data, the end, or an error. `false` when nothing came.

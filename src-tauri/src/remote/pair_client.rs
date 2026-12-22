@@ -263,7 +263,8 @@ fn wait(child: &Arc<Mutex<Child>>) -> Option<i32> {
     }
 }
 
-#[cfg(test)]
+// Both sides pair here, and only a Unix device has the file of keys of the other side.
+#[cfg(all(test, unix))]
 mod tests {
     use crate::platform::LocalStream;
     use super::*;

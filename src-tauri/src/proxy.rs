@@ -822,6 +822,7 @@ mod tests {
         assert_eq!(routes(&again), routes(&settings));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_built_in_tool_runs_as_it_ships() {
         let mut settings = ProxySettings::default();

@@ -258,7 +258,8 @@ fn run_limited(
     }
 }
 
-#[cfg(test)]
+// Only macOS lists its applications for another device.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

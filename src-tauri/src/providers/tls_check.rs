@@ -411,7 +411,8 @@ impl Checks {
     }
 }
 
-#[cfg(test)]
+// The certificates come from the `openssl` of the system, which Windows does not have.
+#[cfg(all(test, unix))]
 mod tests {
     //! The certificates are made for each test run with the system `openssl`, so no private key is
     //! kept in the repository: a root `O=Lazy Worker Test, CN=Lazy Worker Test Root` that signs the

@@ -936,11 +936,12 @@ pub fn touch_locations(locations: &[PathBuf], home: Option<&Path>) -> Vec<Checke
         .collect()
 }
 
-#[cfg(test)]
+// Only a Unix device shares its files.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::{devices::ShellUntil, remote::testing::scratch};
-    use std::os::unix::fs::symlink;
+    use crate::platform::symlink;
 
     fn grant(folders: &[&Path], mode: FilesMode) -> FilesGrant {
         FilesGrant {
@@ -1347,10 +1348,8 @@ mod tests {
         let fresh = s.shared.join(".lw-upload-11111111111111111111111111111111.part");
         fs::write(&stale, b"left").unwrap();
         fs::write(&fresh, b"busy").unwrap();
-        let old = std::ffi::CString::new(stale.to_str().unwrap()).unwrap();
-        let hour_ago = libc::timeval { tv_sec: crate::remote::now() as libc::time_t - 3600, tv_usec: 0 };
-        // SAFETY: the path ends with a zero, and both times are valid values.
-        assert_eq!(unsafe { libc::utimes(old.as_ptr(), [hour_ago, hour_ago].as_ptr()) }, 0);
+        let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options().write(true).open(&stale).unwrap().set_modified(hour_ago).unwrap();
         let id = s.begin("", "new.bin", 2).unwrap()["uploadId"].as_str().unwrap().to_owned();
         assert!(!stale.exists(), "a partial file past the idle time goes");
         assert!(fresh.exists(), "a recent one may belong to an upload of another moment");

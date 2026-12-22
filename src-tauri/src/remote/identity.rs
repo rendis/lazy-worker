@@ -4,12 +4,7 @@
 
 use crate::platform::ssh_tools;
 use super::{check_private_file, known_hosts, read_small, write_atomic, write_new, Layout};
-use std::{
-    fs::{self, File},
-    io::Read,
-    path::Path,
-    process::Stdio,
-};
+use std::{fs, path::Path, process::Stdio};
 
 /// 16 random bytes in lowercase hex. It names a device for good.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -65,7 +60,7 @@ fn load_or_create_device_id(path: &Path) -> Result<DeviceId, &'static str> {
     if let Some(text) = read_small(path)? {
         return DeviceId::parse(text.trim_end_matches('\n'));
     }
-    let id = DeviceId::parse(&random_hex()?)?;
+    let id = DeviceId::parse(&crate::sealed::random_hex(16))?;
     write_new(path, format!("{}\n", id.0).as_bytes())?;
     // A second writer may have won the race, so read back the stored one.
     let text = read_small(path)?.ok_or("remoteIo")?;
@@ -74,15 +69,7 @@ fn load_or_create_device_id(path: &Path) -> Result<DeviceId, &'static str> {
 
 /// A new random id, for a name that lives only for a moment.
 pub(super) fn random_id() -> Result<DeviceId, &'static str> {
-    DeviceId::parse(&random_hex()?)
-}
-
-fn random_hex() -> Result<String, &'static str> {
-    let mut bytes = [0u8; 16];
-    File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .map_err(|_| "remoteIo")?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    DeviceId::parse(&crate::sealed::random_hex(16))
 }
 
 fn load_or_create_key(layout: &Layout, id: &DeviceId) -> Result<String, &'static str> {

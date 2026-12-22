@@ -1628,6 +1628,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_preview_shows_the_line_of_each_route_with_no_key_and_starts_nothing() {
         let dir = directory("preview");
@@ -1652,6 +1653,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_copied_line_holds_its_own_key_for_any_terminal_until_revoked_idle_or_its_route_ends() {
         use std::io::{Read, Write};
@@ -1726,7 +1728,7 @@ mod tests {
         }
         fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str> {
             self.opened.lock().unwrap().push(launch.clone());
-            *self.running.lock().unwrap() = Some(crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap());
+            *self.running.lock().unwrap() = Some(crate::test_support::sleeper());
             Ok(())
         }
         fn quit(&self, _bundle: &str, pid: i32) -> Result<(), &'static str> {
@@ -1844,7 +1846,7 @@ mod tests {
     /// A desktop whose app runs now as a `sleep` process, and the launch of it that a restart finds.
     fn running_app(listener: launches::Listener) -> (Arc<FakeDesktop>, launches::Remembered) {
         let desktop = Arc::new(FakeDesktop::default());
-        let child = crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap();
+        let child = crate::test_support::sleeper();
         let pid = child.id() as i32;
         *desktop.running.lock().unwrap() = Some(child);
         let entry = launches::Remembered {
@@ -2054,10 +2056,7 @@ mod tests {
 
     /// The id of a process that already exited.
     fn dead_pid() -> i32 {
-        let mut child = crate::spawn::command("/usr/bin/true").spawn().unwrap();
-        let pid = child.id() as i32;
-        child.wait().unwrap();
-        pid
+        crate::test_support::ended_process()
     }
 
     #[test]

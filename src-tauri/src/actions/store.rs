@@ -237,11 +237,10 @@ pub mod testing {
 mod tests {
     use super::{testing::*, *};
     use crate::remote::testing::scratch;
-    use std::os::unix::fs::PermissionsExt;
 
-    fn write_file(path: &std::path::Path, text: &str, mode: u32) {
+    fn write_file(path: &std::path::Path, text: &str) {
         fs::write(path, text).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        crate::platform::make_private(path).unwrap();
     }
 
     #[test]
@@ -281,7 +280,7 @@ mod tests {
         let dir = scratch("actions-description");
         let path = dir.join("actions.json");
         let old = r#"{"actions":[{"id":"0123456789abcdef0123456789abcdef","name":"Backup","command":"echo hi","timeoutSeconds":300,"schedule":null,"notifyOnFailure":false,"scheduledBy":null,"lastRun":null}],"checkedAt":null}"#;
-        write_file(&path, old, 0o600);
+        write_file(&path, old);
         let store = Store::open(path.clone()).unwrap();
         assert_eq!(store.get(ID_A).unwrap().description, None);
         store
@@ -307,7 +306,7 @@ mod tests {
         let dir = scratch("actions-bad");
         let path = dir.join("actions.json");
         let good = r#"{"actions":[{"id":"0123456789abcdef0123456789abcdef","name":"Backup","command":"echo hi","timeoutSeconds":300,"schedule":null,"notifyOnFailure":false,"scheduledBy":null,"lastRun":null}],"checkedAt":null}"#;
-        write_file(&path, good, 0o600);
+        write_file(&path, good);
         assert!(Store::open(path.clone()).is_ok());
         let cases = [
             ("garbage", "actionsFileInvalid"),
@@ -325,17 +324,18 @@ mod tests {
             (&good.replace("\"scheduledBy\":null", "\"scheduledBy\":\"someone\""), "actionsFileInvalid"),
         ];
         for (text, code) in cases {
-            write_file(&path, text, 0o600);
+            write_file(&path, text);
             assert_eq!(Store::open(path.clone()).err(), Some(code), "{text}");
             // The file is not replaced.
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
         // Two actions with the same id.
         let one = r#"{"id":"0123456789abcdef0123456789abcdef","name":"A","command":"x","timeoutSeconds":5,"schedule":null,"notifyOnFailure":false,"scheduledBy":null,"lastRun":null}"#;
-        write_file(&path, &format!("{{\"actions\":[{one},{one}],\"checkedAt\":null}}"), 0o600);
+        write_file(&path, &format!("{{\"actions\":[{one},{one}],\"checkedAt\":null}}"));
         assert_eq!(Store::open(path.clone()).err(), Some("actionsFileInvalid"));
         // A file that others can read.
-        write_file(&path, good, 0o644);
+        write_file(&path, good);
+        crate::platform::open_to_everyone(&path).unwrap();
         assert_eq!(Store::open(path).err(), Some("actionsFileUnsafe"));
         fs::remove_dir_all(dir).unwrap();
     }

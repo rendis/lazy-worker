@@ -226,10 +226,14 @@ fn splice(tcp: TcpStream, stream: DeviceStream) {
             _ => break false,
         }
     };
-    let _ = to_tcp.shutdown(if clean { Shutdown::Write } else { Shutdown::Both });
+    if clean {
+        let _ = to_tcp.shutdown(Shutdown::Write);
+    } else {
+        crate::platform::end_tcp(&to_tcp);
+    }
     let _ = upload.join();
     end.close();
-    let _ = to_tcp.shutdown(Shutdown::Both);
+    crate::platform::end_tcp(&to_tcp);
 }
 
 /// Opens one stream to the screen of the device.
@@ -258,7 +262,7 @@ impl Shared {
         }
         let open: Vec<TcpStream> = self.open.lock().map(|mut open| open.drain().map(|(_, client)| client).collect()).unwrap_or_default();
         for client in open {
-            let _ = client.shutdown(Shutdown::Both);
+            crate::platform::end_tcp(&client);
         }
     }
 
@@ -372,7 +376,7 @@ fn serve(client: TcpStream, shared: &Shared) {
     match (shared.opener)().and_then(answer) {
         Ok(stream) => splice(client, stream),
         Err(code) => {
-            let _ = client.shutdown(Shutdown::Both);
+            crate::platform::end_tcp(&client);
             if lost_access(code) {
                 shared.stop(code);
             }
@@ -431,7 +435,8 @@ fn stream_status(line: &[u8]) -> Result<(), &'static str> {
     Err(KNOWN.iter().find(|known| **known == code).copied().unwrap_or("screenOpenFailed"))
 }
 
-#[cfg(test)]
+// The scripts turn on the screen sharing of macOS.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

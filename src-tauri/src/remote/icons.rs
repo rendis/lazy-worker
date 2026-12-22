@@ -229,7 +229,7 @@ mod tests {
         let base = scratch("icons-link");
         let icons = Icons::open(base.join("icons")).unwrap();
         fs::write(base.join("secret"), "x").unwrap();
-        std::os::unix::fs::symlink(base.join("secret"), icons.path(DEVICE, "com.example.x", "1")).unwrap();
+        crate::platform::symlink(base.join("secret"), icons.path(DEVICE, "com.example.x", "1")).unwrap();
         assert!(icons.cached(DEVICE, "com.example.x", "1").is_none());
         fs::remove_dir_all(base).unwrap();
     }

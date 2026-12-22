@@ -7,7 +7,8 @@ pub mod files;
 pub mod identity;
 pub mod jobs;
 pub mod login_item;
-pub mod notifier;
+pub mod memory_stream;
+mod notifier;
 pub mod panel_window;
 pub mod power;
 pub mod presence;
@@ -23,6 +24,9 @@ pub mod tray_icon;
 pub mod user_session;
 
 pub use super::unsupported::{meeting_window, released, secrets, settings};
+
+#[cfg(test)]
+pub use files::symlink;
 
 use super::{unsupported, Capabilities, Jobs, DeviceInfo, System, Terminal, UserSession};
 use std::sync::Arc;
@@ -78,7 +82,7 @@ pub mod local {
 
 /// The channel paths and users of Windows.
 pub mod channel {
-    pub use super::stream::{into_async, wait_readable, AsyncLocalStream, LocalListener, LocalStream};
+    pub use super::stream::{end_tcp, into_async, wait_readable, AsyncLocalStream, LocalListener, LocalStream};
     use super::identity::{this_user_sid, SYSTEM_SID};
     use crate::platform::{local::CHANNEL_PATH_TOO_LONG, Code, UserId};
     use std::path::{Path, PathBuf};

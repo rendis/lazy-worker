@@ -427,7 +427,8 @@ pub fn open_sharing_settings() -> Result<(), &'static str> {
     if opened { Ok(()) } else { Err("sharingSettingsFailed") }
 }
 
-#[cfg(test)]
+// The scripts turn on the SSH server of macOS.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::remote::testing::scratch;

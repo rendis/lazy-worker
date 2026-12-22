@@ -112,6 +112,9 @@ pub use windows::user_session::line_arguments;
 /// Local channels: a Unix socket at a path of this device, on macOS and on Windows. `into_async` hands one to the async
 /// runtime.
 pub use channel::{into_async, AsyncLocalStream, LocalListener, LocalStream};
+/// Ends a TCP stream both ways from any thread. Use it in place of `shutdown(Both)`, which leaves a read of another
+/// thread waiting on Windows.
+pub use channel::end_tcp;
 pub use channel::{channel_path, system_user, this_user};
 /// One end of a local stream whose reads always see the end of the other side; see `duplex`.
 pub use duplex::{end as end_local, Duplex};
@@ -122,8 +125,13 @@ pub use unix::signals::reset_signals;
 #[cfg(all(unix, test))]
 pub use unix::signals::HANGUP_EXIT;
 /// Whether a process with this id runs. Only the tests ask it, for the folders of test processes that ended.
-#[cfg(all(unix, test))]
-pub use unix::process::exists as process_exists;
+#[cfg(test)]
+pub fn process_exists(pid: i32) -> bool {
+    u32::try_from(pid).is_ok_and(|pid| system().processes.exists(ProcessId(pid)))
+}
+/// Makes a link at `link` that points to `target`, for the tests of whatever must not follow one.
+#[cfg(test)]
+pub use imp::symlink;
 /// The longest path `channel_path` accepts, for the tests of its callers.
 #[cfg(test)]
 pub use channel::CHANNEL_PATH_MAX;
@@ -181,7 +189,7 @@ pub use whiteboard_host::{
 // Files that only this user reads, and what the vault of Meetings needs to keep a secret off the disk and out of swap.
 #[cfg(test)]
 pub use channel_secure::{core_dump_limit, mode as file_mode, open_to_everyone};
-pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, write_at};
+pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, sync_dir, write_at};
 
 /// What the domain asks about files and folders that the standard library does not say on every system.
 pub use private::ensure_private_dir;

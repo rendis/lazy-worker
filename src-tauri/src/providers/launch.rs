@@ -355,6 +355,7 @@ mod tests {
         plan.env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_copied_line_runs_what_the_hand_off_starts_and_quotes_only_what_needs_it() {
         let plan = Plan {
@@ -449,7 +450,8 @@ mod tests {
     fn another_command_gets_both_addresses_and_a_model() {
         let server = sample();
         let plan = plan(&Client::Other("opencode".into()), &server, 8901, TOKEN, Some("kimi-k3"), None, "/bin/zsh").unwrap();
-        assert_eq!((plan.program.as_str(), plan.args.as_slice()), ("/bin/zsh", ["-c".to_owned(), "opencode".to_owned()].as_slice()));
+        assert_eq!(plan.program, "/bin/zsh");
+        assert_eq!(plan.args, platform::line_arguments("opencode").into_iter().map(|part| part.into_string().unwrap()).collect::<Vec<_>>());
         no_token_in_arguments(&plan);
         assert_eq!(env(&plan, "OPENAI_BASE_URL"), Some("http://127.0.0.1:8901/openai/v1"));
         assert_eq!(env(&plan, "OPENAI_API_KEY"), Some(TOKEN));
@@ -462,6 +464,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_child_keeps_only_the_allowed_variables() {
         let own = [

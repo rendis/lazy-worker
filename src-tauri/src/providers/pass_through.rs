@@ -28,7 +28,7 @@ use base64::Engine;
 use std::{
     collections::{HashMap, VecDeque},
     io::{self, BufRead, BufReader, Read, Write},
-    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    net::{Ipv4Addr, TcpListener, TcpStream},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -211,7 +211,7 @@ impl Drop for Relay {
         self.shared.stop.store(true, Ordering::SeqCst);
         let open: Vec<Open> = self.shared.open.lock().map(|mut open| open.drain().map(|(_, open)| open).collect()).unwrap_or_default();
         for Open { client, end } in open {
-            let _ = client.shutdown(Shutdown::Both);
+            crate::platform::end_tcp(&client);
             if let Some(end) = end {
                 end.close();
             }
@@ -488,7 +488,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     }
     let _ = client.flush();
     end.close();
-    let _ = client.shutdown(Shutdown::Both);
+    crate::platform::end_tcp(&client);
     let _ = uploader.join();
     Ok(())
 }

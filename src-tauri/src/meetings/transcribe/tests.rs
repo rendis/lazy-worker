@@ -7,7 +7,7 @@ use crate::{
         fake, Phrase, SpeechFiles, Voice, SAMPLE_RATE,
     },
 };
-use std::{fs::File, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 pub(super) struct Folder(pub PathBuf);
 
@@ -126,7 +126,7 @@ fn fixture(answer: impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'sta
 }
 
 fn null_files() -> Files {
-    Arc::new(|_| Ok(ModelFiles { speech: SpeechFiles::Whisper(File::open("/dev/null").unwrap()), voice_segmentation: File::open("/dev/null").unwrap(), voice_embedding: File::open("/dev/null").unwrap(), voice_activity: File::open("/dev/null").unwrap() }))
+    Arc::new(|_| Ok(ModelFiles { speech: SpeechFiles::Whisper(crate::test_support::empty_file()), voice_segmentation: crate::test_support::empty_file(), voice_embedding: crate::test_support::empty_file(), voice_activity: crate::test_support::empty_file() }))
 }
 
 pub(super) fn meeting(vault: &Vault) -> String {
@@ -797,7 +797,7 @@ fn provisional_voice_is_diarized(b_until: u64) {
 /// Files for either speech model, chosen from the settings of the recording, as the app's `open_for` does.
 fn both_models() -> Files {
     Arc::new(|settings| {
-        let none = || File::open("/dev/null").unwrap();
+        let none = || crate::test_support::empty_file();
         let speech = match settings.transcription_engine {
             TranscriptionEngine::Whisper => SpeechFiles::Whisper(none()),
             TranscriptionEngine::CohereNano => SpeechFiles::CohereNano { weights: none(), tokenizer: none(), alignment: none(), whisper: None },
@@ -865,7 +865,7 @@ fn the_speech_model_changes_mid_recording_and_no_audio_is_lost_or_heard_twice() 
 fn a_model_that_cannot_load_leaves_the_recording_with_the_one_it_had() {
     let calls = Arc::new(AtomicUsize::new(0));
     let opened = calls.clone();
-    let none = || File::open("/dev/null").unwrap();
+    let none = || crate::test_support::empty_file();
     let files: Files = Arc::new(move |settings| {
         if settings.transcription_engine == TranscriptionEngine::CohereNano {
             opened.fetch_add(1, Ordering::SeqCst);
