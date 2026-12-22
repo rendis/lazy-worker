@@ -417,3 +417,12 @@ test("A near match does not displace an exact app name or let learned usage over
   for (let i = 0; i < 5; i++) usage = recordUsage(usage, device.id, "open-screen", "screen");
   assert.equal(filterItems(items, "screen", 1, usage)[0].item.id, "tool:annotate-screen");
 });
+
+test("An installed app whose name starts with the query comes before Annotate screen", () => {
+  const snapshot = sampleSnapshot();
+  snapshot.devices[0].apps.push({ bundleId: "com.edovia.screens", name: "Screens 5", version: "5", open: false });
+  const items = buildItems(snapshot, words);
+  for (const query of ["screen", "screens", "Screens 5"]) assert.equal(filterItems(items, query)[0].item.title, "Screens 5", query);
+  // A typo or a longer request still means the drawing tool.
+  for (const query of ["scren", "annotate screen"]) assert.equal(filterItems(items, query)[0].item.id, "tool:annotate-screen", query);
+});

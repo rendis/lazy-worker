@@ -1541,7 +1541,9 @@ export function filterItems(
   results.sort((a, b) => b.score - a.score || b.item.priority - a.item.priority || a.item.title.localeCompare(b.item.title));
   // Bare Board/Screen searches take precedence over learned remote device actions.
   const exactName = destination && results.some(match => normalize(match.item.title) === parsed.raw && match.item.id !== destination);
-  if (destination && (!exactName || BOARD_NAMES.includes(parsed.raw) || SCREEN_NAMES.includes(parsed.raw))) {
+  // An installed app whose name starts with what was typed, such as "Screens", is what the person looks for.
+  const app = destination && results.some(match => /^(remote-app|ai):/.test(match.item.id) && normalize(match.item.title).startsWith(parsed.raw));
+  if (destination && !app && (!exactName || BOARD_NAMES.includes(parsed.raw) || SCREEN_NAMES.includes(parsed.raw))) {
     const index = results.findIndex(match => match.item.id === destination);
     if (index > 0) results.unshift(...results.splice(index, 1));
   }
