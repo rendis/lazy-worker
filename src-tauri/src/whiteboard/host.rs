@@ -23,7 +23,7 @@ use std::{
         mpsc, Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     window::Color, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -46,6 +46,8 @@ const CONTROLS_MAX_HEIGHT: f64 = 280.0;
 const CONTROLS_TOP_MARGIN: f64 = 14.0;
 const MAIN_THREAD_WAIT: Duration = Duration::from_secs(3);
 const POINTER_POLL: Duration = Duration::from_millis(60);
+/// A page that lasts this long after a crash starts over with an immediate reload.
+const RELOAD_STABLE: Duration = Duration::from_secs(60);
 
 /// Event emitted to Whiteboard windows whenever workspace state or display overlay geometry changes.
 pub const STATE_EVENT: &str = "whiteboard-state";
@@ -168,8 +170,39 @@ impl PendingMove {
     }
 }
 
+/// Spaces the reloads of pages that keep crashing. Each reload starts a process, so a page that crashes while it loads
+/// would otherwise start them without end.
+#[derive(Default)]
+struct Reloads(HashMap<String, (Instant, u32)>);
+
+impl Reloads {
+    /// How long to wait before the page reloads: not at all after a first crash, then 1, 2, 4 and 8 seconds.
+    fn crashed(&mut self, label: &str, now: Instant) -> Duration {
+        let earlier = self
+            .0
+            .get(label)
+            .filter(|(at, _)| now.saturating_duration_since(*at) < RELOAD_STABLE)
+            .map_or(0, |(_, count)| *count);
+        self.0.insert(label.to_owned(), (now, earlier.saturating_add(1)));
+        match earlier {
+            0 => Duration::ZERO,
+            _ => Duration::from_secs(1 << (earlier - 1).min(3)),
+        }
+    }
+
+    /// False once the window was closed or its page crashed again: that reload is no longer the one to run.
+    fn is_current(&self, label: &str, crash: Instant) -> bool {
+        self.0.get(label).is_some_and(|(at, _)| *at == crash)
+    }
+
+    fn forget(&mut self, label: &str) {
+        self.0.remove(label);
+    }
+}
+
 #[derive(Default)]
 struct Inner {
+    reloads: Reloads,
     pending_move: Option<PendingMove>,
     move_serial: u64,
     workspace: Workspace,
@@ -462,7 +495,29 @@ pub fn page_crashed(webview: &tauri::Webview) {
     } else if label == LABEL_BOARD {
         let _ = set_stroke_active(app, None);
     }
-    let _ = webview.reload();
+    let crash = Instant::now();
+    let wait = state(app)
+        .and_then(|host| host.inner.lock().ok().map(|mut inner| inner.reloads.crashed(label, crash)))
+        .unwrap_or_default();
+    if wait.is_zero() {
+        let _ = webview.reload();
+        return;
+    }
+    let (handle, label) = (app.clone(), label.to_owned());
+    thread::spawn(move || {
+        thread::sleep(wait);
+        let app = handle.clone();
+        // On the main thread, where windows close, so the window cannot be replaced between the check and the reload.
+        let _ = handle.run_on_main_thread(move || {
+            let current = state(&app).is_some_and(|host| {
+                !host.stopping.load(Ordering::SeqCst)
+                    && host.inner.lock().is_ok_and(|inner| inner.reloads.is_current(&label, crash))
+            });
+            if let Some(win) = current.then(|| app.get_webview_window(&label)).flatten() {
+                let _ = win.reload();
+            }
+        });
+    });
 }
 
 /// Starts or raises Screen annotation on the monitor under the pointer.
@@ -843,6 +898,9 @@ fn finish_session(app: &AppHandle, finish: fn(&mut Workspace) -> HostPlan) -> Re
 }
 
 fn destroy_overlay(app: &AppHandle, label: &str) -> Result<(), &'static str> {
+    if let Some(mut inner) = state(app).and_then(|host| host.inner.lock().ok()) {
+        inner.reloads.forget(label);
+    }
     if let Some(win) = app.get_webview_window(label) {
         let adapter = app.state::<platform::System>().whiteboard_host.clone();
         let _ = platform::with_native(&win, move |native| {
@@ -1658,6 +1716,34 @@ fn ensure_board_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_keeps_crashing_reloads_more_and_more_slowly() {
+        let mut reloads = Reloads::default();
+        let mut now = Instant::now();
+        for seconds in [0, 1, 2, 4, 8, 8] {
+            let wait = reloads.crashed(LABEL_BOARD, now);
+            assert_eq!(wait, Duration::from_secs(seconds));
+            now += wait + Duration::from_millis(200);
+        }
+        // Another page has a count of its own, and a page that lasted starts over.
+        assert_eq!(reloads.crashed(LABEL_CONTROLS, now), Duration::ZERO);
+        assert_eq!(reloads.crashed(LABEL_BOARD, now + RELOAD_STABLE), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_reload_that_waits_is_dropped_after_a_newer_crash_or_a_closed_window() {
+        let mut reloads = Reloads::default();
+        let first = Instant::now();
+        let second = first + Duration::from_secs(1);
+        reloads.crashed(LABEL_BOARD, first);
+        assert!(reloads.is_current(LABEL_BOARD, first));
+        reloads.crashed(LABEL_BOARD, second);
+        assert!(!reloads.is_current(LABEL_BOARD, first));
+        assert!(reloads.is_current(LABEL_BOARD, second));
+        reloads.forget(LABEL_BOARD);
+        assert!(!reloads.is_current(LABEL_BOARD, second));
+    }
 
     #[test]
     fn controls_nudge_stays_on_the_active_display_and_reverses_at_the_edge() {
