@@ -59,6 +59,8 @@ Why it leaves something out, and what to do instead:
 - **The SSH client.** Lazy Worker connects with the SSH client of Windows. Most devices have it. Where it is missing, **Connect a device** explains it and installs it from Windows Update, and Windows asks for an administrator.
 - **A shared screen.** The windows of Lazy Worker stay out of a recording or a shared screen, but your drawings and boards show in it.
 
+To uninstall it, open **Settings → Apps → Installed apps** in Windows, find Lazy Worker and choose **Uninstall**. Your settings, boards and paired devices stay for the next time, unless you mark **Delete the application data**.
+
 Shortcuts on Windows: `Alt+Shift+Space` opens the Quick launcher, `Ctrl+K` searches in the panel, and `Alt+Shift+D` draws on the screen. In the drawing bar, hold `Alt` to see the letter of each button.
 
 In the app, **Help → What Windows does not do yet** says the same.

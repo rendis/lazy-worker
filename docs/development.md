@@ -196,8 +196,14 @@ The server uses plain HTTP. Use it only on a network you trust, and never to shi
 
 The in-process tests need no second device. `cargo test --manifest-path src-tauri/Cargo.toml` runs the dispatcher routing and access tests, the pairing exchange, the socket server with a fake helper, the client with a fake transport, and the managed `authorized_keys` lines.
 
-## Add Windows support
+## Work on the Windows version
 
-Build the project on Windows using the [Windows development prerequisites](https://v2.tauri.app/start/prerequisites/#windows). The shared UI, scheduling rules, and preferences already have a platform boundary. Activity and Caffeinate display an unavailable state on Windows until Windows adapters are added. Proxy detects and opens its clients only on macOS, in `src-tauri/src/proxy/apps.rs`.
+What it does and what it leaves out is in [Lazy Worker on Windows](user-guide.md#lazy-worker-on-windows). Its adapters are in `src-tauri/src/platform/windows/`, one file per intent. An intent without an adapter answers `unsupported`, and its flag in `capabilities` stays off, so the interface says so instead of offering it.
 
-Add Windows adapters for the relevant traits in [platform](../src-tauri/src/platform/) and select the implementation in `platform/mod.rs`. Keep scheduling and preferences in the shared core. Check the platform boundary with `npm run check:platform`.
+You need Windows 11 with the [prerequisites of Tauri](https://v2.tauri.app/start/prerequisites/#windows), Rust and Node. On an ARM device, also add the Clang component of the Visual Studio build tools.
+
+- Run it: `npm run tauri dev`.
+- Test it: `cargo test --manifest-path src-tauri/Cargo.toml`. The tests of what only a controlled device does need macOS.
+- Build the installer: `npm run tauri build -- --bundles nsis`. It installs for the current user, with no administrator, and Windows lists it in Settings → Apps to uninstall it.
+- See its interface from another system: open the browser preview with `?system=windows`.
+- Build the x64 and ARM64 installers from a Mac: put `windowsBuilder` in `.release.local.json`, as in [release.local.example.json](../scripts/release.local.example.json), then run `node scripts/windows-installers.mjs`.
