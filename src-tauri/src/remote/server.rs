@@ -4,13 +4,12 @@
 //! again, so a removed or downgraded device loses access on its next request, on the same open
 //! connection. The socket answers only our own user.
 
-use crate::platform::{LocalListener, LocalStream};
+use crate::platform::{self, LocalListener, LocalStream};
 use super::{
     askpass,
     device_key::Secret,
     identity::DeviceId,
     log::{Entry, Log},
-    our_uid,
     pake::SESSION_TIMEOUT,
     pairing::Pairing,
     peer_is_this_user,
@@ -27,9 +26,6 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{BufReader, Cursor, Read, Write},
-    os::unix::{
-        fs::{FileTypeExt, MetadataExt},
-    },
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -363,11 +359,12 @@ impl Server {
         let name = path.file_name().and_then(|name| name.to_str()).ok_or("remoteIo")?;
         crate::platform::channel_path(directory, name)?;
         let meta = fs::symlink_metadata(directory).map_err(|_| "remoteIo")?;
-        if !meta.is_dir() || meta.uid() != our_uid() || meta.mode() & 0o077 != 0 {
+        if !meta.is_dir() || platform::check_private(directory).is_err() {
             return Err("remoteDirInvalid");
         }
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.file_type().is_socket() && meta.uid() == our_uid() => {
+        match platform::is_our_channel(&path) {
+            // A socket that a past run left.
+            Ok(true) => {
                 fs::remove_file(&path).map_err(|_| "remoteIo")?;
             }
             Ok(_) => return Err("socketPathBusy"),

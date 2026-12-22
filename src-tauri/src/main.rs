@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(unix)]
 mod actions;
 mod activity;
 mod apps;
@@ -18,9 +17,7 @@ mod meetings;
 mod platform;
 mod preferences;
 mod proxy;
-#[cfg(unix)]
 mod providers;
-#[cfg(unix)]
 mod remote;
 mod resume;
 mod reveal;

@@ -81,6 +81,10 @@ use windows::channel;
 use unix::secure as channel_secure;
 #[cfg(windows)]
 use windows::secure as channel_secure;
+#[cfg(unix)]
+use unix::files;
+#[cfg(windows)]
+use windows::files;
 
 /// Local channels: a Unix socket at a path of this device, on macOS and on Windows. `into_async` hands one to the async
 /// runtime.
@@ -151,6 +155,9 @@ pub use whiteboard_host::{
 #[cfg(test)]
 pub use channel_secure::{core_dump_limit, mode as file_mode, open_to_everyone};
 pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, write_at};
+
+/// What the domain asks about files and folders that the standard library does not say on every system.
+pub use files::{check_ours, create_shared_dir, free_space, is_link_refusal, is_our_channel, is_privacy_denial, is_trusted_entry, open_no_follow, owned_by_us, rename_new, same_entry};
 
 use serde::Serialize;
 use std::sync::Arc;

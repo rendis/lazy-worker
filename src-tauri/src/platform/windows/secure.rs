@@ -30,7 +30,7 @@ const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 /// An entry that only the files inside a folder inherit. It says nothing about the folder itself.
 const INHERIT_ONLY_ACE: u8 = 8;
 
-fn wide(path: &Path) -> Vec<u16> {
+pub(super) fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 

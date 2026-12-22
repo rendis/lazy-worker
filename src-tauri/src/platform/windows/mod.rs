@@ -1,6 +1,7 @@
 //! The Windows adapters, one file per intent. An intent that Windows has no adapter for answers `unsupported`, and its
 //! flag in `capabilities` stays off, so the webview says so instead of offering it.
 
+pub mod files;
 pub mod identity;
 pub mod secure;
 pub mod stream;

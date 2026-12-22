@@ -23,7 +23,7 @@ src-tauri/src/dispatch/tools.rs:1
 src-tauri/src/inbox.rs:5
 src-tauri/src/lid.rs:4
 src-tauri/src/login_launch.rs:2
-src-tauri/src/main.rs:32
+src-tauri/src/main.rs:29
 src-tauri/src/notifications.rs:7
 src-tauri/src/panel.rs:8
 src-tauri/src/preferences.rs:5
@@ -36,10 +36,10 @@ src-tauri/src/remote/access.rs:25
 src-tauri/src/remote/advert.rs:2
 src-tauri/src/remote/askpass.rs:9
 src-tauri/src/remote/attach.rs:17
-src-tauri/src/remote/authorized_keys.rs:3
+src-tauri/src/remote/authorized_keys.rs:4
 src-tauri/src/remote/device_key.rs:1
 src-tauri/src/remote/discovery.rs:4
-src-tauri/src/remote/files.rs:18
+src-tauri/src/remote/files.rs:6
 src-tauri/src/remote/helper.rs:28
 src-tauri/src/remote/icons.rs:2
 src-tauri/src/remote/identity.rs:7
@@ -56,7 +56,7 @@ src-tauri/src/remote/shell.rs:22
 src-tauri/src/remote/ssh.rs:2
 src-tauri/src/remote/ssh/tests.rs:29
 src-tauri/src/remote/terminal.rs:2
-src-tauri/src/remote/transfers.rs:2
+src-tauri/src/remote/transfers.rs:1
 src-tauri/src/remote/user_auth.rs:4
 src-tauri/src/remote/window.rs:1
 src-tauri/src/reveal.rs:1

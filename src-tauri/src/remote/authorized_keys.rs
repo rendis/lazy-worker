@@ -7,18 +7,17 @@
 //! every state of the grant. A line of an older build that still has `pty` is written again
 //! without it at the next refresh, which runs at launch.
 
+use crate::platform;
 use super::{
     identity::{parse_public_key, DeviceId},
-    our_uid,
     pairing_key,
     peers::{validate_network, Peer},
     write_atomic,
 };
 use std::{
     collections::BTreeMap,
-    fs::{self, DirBuilder},
+    fs,
     io::ErrorKind,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -82,20 +81,6 @@ pub struct AuthorizedKeys {
 /// Checks the helper path and gives the path that a line names.
 type Trust = fn(&Path) -> Result<PathBuf, &'static str>;
 
-/// The group of the administrators on macOS. They can become root, so a directory of root that
-/// they can write is as safe as one that root alone can write.
-const ADMIN_GID: u32 = 80;
-
-/// True when an owner and a mode let nobody but root, us, and for root's directories the
-/// administrators, change the entry.
-fn entry_safe(uid: u32, gid: u32, mode: u32, ours: u32) -> bool {
-    let owner = uid == 0 || uid == ours;
-    let group_only_admin = uid == 0 && gid == ADMIN_GID;
-    let others = mode & 0o002 == 0;
-    let group = mode & 0o020 == 0 || group_only_admin;
-    owner && others && group
-}
-
 /// Checks the file and each directory from it up to `floor`, and the path for a translocation.
 /// Nothing above `floor` is looked at.
 fn trusted_from(path: &Path, floor: &Path) -> Result<PathBuf, &'static str> {
@@ -103,11 +88,9 @@ fn trusted_from(path: &Path, floor: &Path) -> Result<PathBuf, &'static str> {
     if real.to_string_lossy().contains("/AppTranslocation/") {
         return Err("helperPathUnsafe");
     }
-    let ours = our_uid();
     let mut entry: Option<&Path> = Some(real.as_path());
     while let Some(current) = entry {
-        let meta = fs::symlink_metadata(current).map_err(|_| "helperPathUnsafe")?;
-        if !entry_safe(meta.uid(), meta.gid(), meta.mode(), ours) {
+        if !platform::is_trusted_entry(current).unwrap_or(false) {
             return Err("helperPathUnsafe");
         }
         if current == floor {
@@ -346,13 +329,12 @@ impl AuthorizedKeys {
     /// Makes `~/.ssh` when it is missing, and checks that it is ours and that others cannot write it.
     fn prepare_dir(&self) -> Result<(), &'static str> {
         let dir = self.ssh_dir();
-        match DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(_) => return Err("sshDirUnsafe"),
+        // One that exists keeps its access. Only a missing one is made.
+        if fs::symlink_metadata(&dir).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+            platform::create_private_dir(&dir).map_err(|_| "sshDirUnsafe")?;
         }
         let meta = fs::symlink_metadata(&dir).map_err(|_| "sshDirUnsafe")?;
-        if !meta.is_dir() || meta.uid() != our_uid() || meta.mode() & 0o022 != 0 {
+        if !meta.is_dir() || platform::check_ours(&dir).is_err() {
             return Err("sshDirUnsafe");
         }
         Ok(())
@@ -363,13 +345,7 @@ impl AuthorizedKeys {
         let path = self.file();
         match fs::symlink_metadata(&path) {
             Ok(meta) => {
-                let kind = meta.file_type();
-                if !kind.is_file()
-                    || kind.is_symlink()
-                    || kind.is_socket()
-                    || meta.uid() != our_uid()
-                    || meta.len() > MAX_FILE
-                {
+                if !meta.is_file() || meta.len() > MAX_FILE || !platform::owned_by_us(&path).unwrap_or(false) {
                     return Err("authorizedKeysUnsafe");
                 }
                 fs::read(&path).map_err(|_| "authorizedKeysIo")
@@ -450,6 +426,7 @@ impl AuthorizedKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use crate::remote::{
         peers::testing::{peer, ID_A, ID_B, KEY},
         testing::scratch,
@@ -741,18 +718,6 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         fs::write(&program, "x").unwrap();
         crate::platform::open_to_everyone(&program).unwrap();
         (fs::canonicalize(root).unwrap(), fs::canonicalize(program).unwrap())
-    }
-
-    #[test]
-    fn an_entry_is_safe_only_when_root_or_we_own_it_and_group_and_others_cannot_write() {
-        assert!(entry_safe(0, 0, 0o755, 501));
-        assert!(entry_safe(501, 20, 0o755, 501));
-        assert!(entry_safe(0, ADMIN_GID, 0o775, 501), "/Applications");
-        assert!(!entry_safe(501, 20, 0o775, 501), "group write on ours");
-        assert!(!entry_safe(0, 0, 0o775, 501), "group write on root, not admin");
-        assert!(!entry_safe(501, 20, 0o757, 501), "others write");
-        assert!(!entry_safe(0, 0, 0o777, 501));
-        assert!(!entry_safe(502, 20, 0o755, 501), "someone else owns it");
     }
 
     #[test]

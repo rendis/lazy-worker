@@ -8,11 +8,11 @@
 //! One worker is enough: a device has one session, and its calls take turns, so more workers would
 //! wait on the same link. The mailbox sends and fetches its files through this queue too.
 
+use crate::platform;
 use super::files::CHUNK;
 use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::os::unix::fs::OpenOptionsExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -519,7 +519,7 @@ impl Shared {
     /// chunk is checked before any byte is kept.
     fn mailbox_fetch(&self, id: u64, device: &str, item: &str, size: u64, part: &Path, stop: &AtomicBool) -> Result<(), &'static str> {
         self.progress(id, Some(size), 0);
-        let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(part).map_err(|_| "filesDenied")?;
+        let mut out = platform::open_private(part, true).map_err(|_| "filesDenied")?;
         let mut offset = 0u64;
         let outcome = loop {
             if stop.load(Ordering::Acquire) {
