@@ -19,8 +19,8 @@ import { fitScale } from "./engine/drawing";
 import { boxCorners, fitDisplayMarks } from "./engine/selection";
 import { mountWhiteboardWorkspace } from "./engine/workspace-ui";
 import { applyWhiteboardLook, installWhiteboardWindowEnv, nudgeScreenControls } from "./window-env";
-import { tr } from "./words";
 import { lettersDown } from "./keys";
+import { tr } from "./words";
 
 type LucideNode = Parameters<typeof createElement>[0];
 const OVERLAY_PREFIX = "whiteboard-overlay-";

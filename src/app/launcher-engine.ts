@@ -1223,7 +1223,7 @@ export function buildItems(
           exec: { kind: "openShell", deviceId: device.id, deviceName: device.name },
         });
       }
-      actions.push({
+      if (system.can.deviceWindows) actions.push({
         id: "open-device-win",
         label: w.openWindow,
         glyph: "panel-top",
@@ -1234,7 +1234,7 @@ export function buildItems(
         exec: { kind: "openDeviceWindow", deviceId: device.id, deviceName: device.name },
       });
     } else {
-      if (system.can.deviceWindows) actions.push({
+      actions.push({
         id: "check-device",
         label: w.check,
         glyph: "refresh-cw",
