@@ -161,6 +161,9 @@ impl Handler for Dispatcher {
             channels.hold_with(&peer, service, stream.into_inner(), |up| {
                 let _ = tauri::Emitter::emit_to(&app, "main", super::hub_channels::CHANGED_EVENT, ());
                 if up {
+                    if let Some(guard) = app.try_state::<crate::dispatch::AppGuard>() {
+                        guard.check_pending();
+                    }
                     if let Some(summaries) = app
                         .try_state::<crate::Controller>()
                         .and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.summaries()))
