@@ -1,0 +1,1 @@
+{"name":"whiteboard-study","private":true,"type":"module","scripts":{"dev":"vite --host 127.0.0.1"},"dependencies":{"fabric":"7.4.0","perfect-freehand":"1.2.3"}}

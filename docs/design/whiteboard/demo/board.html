@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Pizarra · Lazy Worker</title>
+    <link rel="stylesheet" href="./board.css" />
+  </head>
+  <body>
+    <svg id="surface" tabindex="0" role="application" aria-label="Pizarra infinita"></svg>
+    <div id="spotlight"></div>
+    <header id="document" class="glass"></header>
+    <div id="history" class="glass"></div>
+    <div id="zoom" class="glass"></div>
+    <div id="tools" class="glass" role="toolbar" aria-label="Herramientas"></div>
+    <div id="quick" class="glass" role="toolbar" hidden></div>
+    <div id="context" class="glass" hidden></div>
+    <aside id="options" class="glass" hidden></aside>
+    <div role="status" id="feedback" hidden></div>
+    <script type="module" src="./board.js"></script>
+  </body>
+</html>

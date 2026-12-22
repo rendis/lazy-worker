@@ -1,0 +1,49 @@
+/* A plain control owns its focus ring. In a compound field the wrapper owns it. */
+:root {
+  --field-focus: #91e5da;
+}
+:is(input, textarea, select):focus {
+  outline: 1px solid var(--field-focus);
+  outline-offset: -1px;
+}
+.wb-write-field:focus {
+  --field-focus: #117c73;
+}
+.wb-icon-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #111b245e;
+}
+.wb-icon-field:focus-within:not(:has(> button:focus)) {
+  border-color: var(--field-focus);
+  background: #0d1a2344;
+}
+.wb-icon-field > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+:is(#options, .wx-dialog) .wb-icon-field > input {
+  max-width: none;
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  padding: 6px 0;
+  color: inherit;
+  border: none;
+  background: transparent;
+}
+.wb-icon-field > input::placeholder {
+  color: #d4e1e5;
+}
+.wb-icon-field > input:focus {
+  outline: none;
+}
+:is(#options, .wx-dialog) .wb-icon-field > button:focus-visible {
+  outline-offset: -3px;
+}

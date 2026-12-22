@@ -1,0 +1,29 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Pizarra · Lazy Worker</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;color:#292723;font:15px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff} [hidden]{display:none!important}
+main{margin:8vh 9vw}h1{font-size:5vw;letter-spacing:-.05em;margin:3vh 0}small{color:#746f68;font-weight:600;letter-spacing:.08em}
+#chart{width:100%;height:52vh}button,select,input{font:inherit;border:0;border-radius:9px;background:#3020100b;color:inherit;padding:9px 12px}button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px}button:hover{background:#30201016}button.on,.primary,.primary:hover{background:#168781;color:white}svg{width:20px;height:20px}
+.panel,dialog,nav,header{background:#f7f5f0f5;box-shadow:0 5px 24px #2e211522,0 0 0 1px #34241110;border-radius:16px;backdrop-filter:blur(22px);border:0}
+dialog{width:min(480px,94vw);padding:26px;color:inherit}dialog::backdrop{background:#26232345}h2{margin:0 0 12px;font:600 30px Georgia}p{line-height:1.5;color:#615c56}footer,nav,header,.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}footer{margin-top:22px}hr{border:0;border-top:1px solid #34241120;margin:20px 0}
+nav,#pop{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;padding:7px;width:max-content;max-width:97vw;justify-content:center}
+nav button{padding:9px;background:none}nav i{height:22px;border-right:1px solid #17120c21}
+#pop{bottom:90px;padding:16px;max-width:94vw;max-height:64vh;overflow:auto}label{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:7px 0}input[type=color]{width:45px;padding:2px}
+#paper,#screen,#spot{position:fixed;inset:0}#paper{background:radial-gradient(#e1dcd1 1px,transparent 1px) 0 0 /22px 22px,#fdfaf3;overflow:hidden}
+#paper:not(.float){left:0!important;top:0!important}#paper.float{inset:10% auto auto 17%;width:66%;height:65%;border-radius:18px;box-shadow:0 14px 52px #21150136;border:1px solid #ddd}
+header{position:absolute;left:12px;top:12px;padding:5px 8px;cursor:move;font-size:13px}header button{padding:5px}
+canvas{touch-action:none;cursor:crosshair;display:block}#spot{pointer-events:none}#status{position:fixed;top:18px;right:20px;padding:9px 15px;font-size:13px;pointer-events:none}
+</style>
+<main><small>INFORME SEMESTRAL　 /　 2026</small><h1>Ventas por mes</h1>
+<svg id="chart" viewBox="0 0 960 340"></svg></main>
+<canvas id="screen"></canvas><section id="paper" hidden><canvas id="board"></canvas><header>⠿　Pizarra<button id="expand">Ampliar</button><button id="back">Volver a pantalla</button></header></section>
+<div id="spot"></div><div class="panel" id="status" hidden></div>
+<nav></nav><div class="panel" id="pop" hidden></div>
+<dialog id="home"><h2>Pizarra</h2><p>Marca algo en la pantalla o abre una pizarra para explicar una idea.</p>
+<div class="row"><button class="primary" id="start">Anotar en pantalla</button><button id="fresh">Nueva pizarra</button><button id="open">Abrir…</button></div>
+<hr><small>PRUEBA INTERACTIVA</small><p>La pantalla de ejemplo es una presentación. Pulsa B para cambiar de superficie o ? para ver los atajos.</p>
+<button id="example">Probar trazos y figuras</button><input hidden type="file" id="file" accept=".json"><p role="alert" id="error"></p></dialog>
+<dialog id="finish"><h2>¿Guardar los cambios?</h2><p>El archivo incluye las anotaciones y la pizarra. La presentación queda fuera.</p>
+<label>Nombre <input id="name" value="Ventas del semestre" maxlength="80"></label>
+<footer><button class="primary" id="save">Descargar copia</button><button id="cancel">Cancelar</button><button id="discard">Descartar…</button></footer>
+<p>La demo mantiene el original abierto tras descargar. Comprueba la copia antes de descartarlo.</p></dialog>
+<script type="module" src="./main.js"></script></html>

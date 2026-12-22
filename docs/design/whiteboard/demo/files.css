@@ -1,0 +1,200 @@
+.wb-files {
+  box-sizing: border-box;
+  width: min(384px, calc(100vw - 32px));
+  max-height: calc(100dvh - 20px);
+  overflow: visible;
+  margin: auto;
+  inset: 0;
+  padding: 16px;
+  border: 1px solid #dedfd6;
+  border-radius: 18px;
+
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+}
+.wb-files::backdrop {
+  background: #24353147;
+}
+.wb-files h2 {
+  margin: 0;
+}
+.wb-files h3 {
+  margin: 16px 0 6px;
+  font-size: 12px;
+  color: #c5d6dd;
+}
+.wb-files p {
+  margin: 6px 0 16px;
+  color: #e3ecf0;
+}
+.wb-files label {
+  margin-top: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+}
+.wb-files input:not([hidden]) {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-width: 0;
+  background: #111b245e;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+.wb-files button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: inherit;
+  background: #ffffff10;
+  font: inherit;
+  cursor: pointer;
+}
+.wb-files button:hover {
+  background: #ffffff26;
+}
+.wb-files button:focus-visible {
+  outline: 2px solid #86efdc;
+  outline-offset: -2px;
+}
+.wb-files .wb-files-primary {
+  background: #c2f5ec;
+  color: #063f3b;
+  border-color: transparent;
+}
+.wb-files .wb-files-primary:hover {
+  background: #a4e9dd;
+}
+.wb-files-actions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.wb-files ul {
+  padding: 0;
+  list-style: none;
+  margin: 0;
+  max-height: min(40vh, 220px);
+  overflow: auto;
+}
+.wb-files li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+}
+.wb-files li button {
+  background: transparent;
+  border: 0;
+  min-height: 32px;
+  padding: 6px;
+  color: #d4e1e5;
+}
+.wb-files li button:first-child {
+  flex: 1;
+  min-width: 0;
+  gap: 9px;
+  text-align: left;
+}
+.wb-files li span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #fff;
+}
+.wb-files li button:last-child {
+  width: 32px;
+}
+.wb-files li button:hover,
+.wb-files li button:focus-visible {
+  background: #ffffff15;
+}
+.wb-files li button:last-child:hover {
+  color: #ffbdb7;
+  background: #ff686823;
+}
+.wb-files .wb-files-primary:focus-visible {
+  outline-color: #075752;
+}
+.wb-files .wb-files-status {
+  margin: 10px 0 0;
+  color: #fff;
+}
+.wb-files .wb-files-status:empty {
+  display: none;
+}
+.wb-files-confirm {
+  position: absolute;
+  z-index: 1;
+  bottom: auto;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 9px;
+  border: 1px solid #bdc9c2;
+  border-radius: 9px;
+  background: #23333e;
+  box-shadow: 0 2px 9px #0002;
+}
+.wb-files-confirm strong {
+  display: block;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+.wb-files-confirm button + button {
+  margin-left: 4px;
+}
+
+.wb-files svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.wb-destinations {
+  display: grid;
+  gap: 6px;
+  margin-top: 3px;
+}
+.wb-destinations button,
+.wb-files-primary {
+  min-height: 35px;
+}
+.wb-files-actions button:not(.wb-files-primary) {
+  background: #ffffff0e;
+  border: 0;
+  min-height: 35px;
+}
+.wb-files-actions button:not(.wb-files-primary):hover {
+  background: #ffffff1e;
+}
+.wb-files-actions:has(button:only-child) button {
+  width: 100%;
+  padding-block: 4px;
+}
+
+.wb-files form {
+  min-width: 0;
+  max-height: calc(100dvh - 54px);
+  overflow: auto;
+}
+
+.wb-files button svg {
+  width: 15px;
+  height: 15px;
+}

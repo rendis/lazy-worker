@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pizarra · Recorrido visual</title>
+<style>
+body{margin:0;background:#eae8e2;color:#302e29;font:14px system-ui}
+header,nav{display:flex;align-items:center;gap:10px;padding:12px 2vw}
+header{justify-content:center}span{font-variant-numeric:tabular-nums;color:#645f55}
+a{color:inherit;text-decoration:none}header a{border-radius:9px;padding:7px 12px;background:#fffc}
+header a:last-child{background:#127871;color:white}
+main img{display:block;max-width:96vw;width:auto;height:auto;max-height:calc(100vh - 174px);margin:auto;border-radius:12px;box-shadow:0 4px 14px #463a261c}
+nav{overflow:auto;justify-content:safe center}
+nav a{padding:3px;border:2px solid transparent;border-radius:9px;text-align:center;font-size:12px}
+nav img{width:94px;display:block;border-radius:5px;margin-bottom:3px}
+nav [aria-current]{border-color:#147d76;background:white}
+@media(max-width:650px){header{flex-wrap:wrap}nav img{width:70px}}
+</style>
+</head>
+<body>
+<header><a id="prev" aria-label="Anterior">←</a><span></span><b></b><a id="next" aria-label="Siguiente">→</a><a href="./board.html" id="demo">Probar dibujo ↗</a></header>
+<main><a><img alt=""></a></main>
+<nav aria-label="Conceptos"></nav>
+<script>
+const scenes = [
+ ['panel','Panel'],['launcher','Lanzador'],['meeting','Reuniones'],['annotate','Anotación'],
+ ['focus','Foco'],['floating','Flotante'],['board','Pizarra'],['shapes','Figuras'],
+ ['arrows','Flechas'],['keys','Atajos'],['finish','Cerrar'],['save','Guardar'],['export','Exportar']
+]
+const $ = selector => document.querySelector(selector)
+const links = scenes.map(([id,title],i)=>{
+ const a=document.createElement('a')
+ a.href='#'+(i+1)
+ const image=new Image()
+ image.src='concepts/'+id+'.png'
+ image.alt=''
+ a.append(image,title)
+ $('nav').append(a)
+ return a
+})
+function show(){
+ const i=scenes[Number(location.hash.slice(1))-1]?Number(location.hash.slice(1))-1:0
+ const [id,title]=scenes[i]
+ $('main img').src=$('main a').href='concepts/'+id+'.png'
+ $('main img').alt='Pizarra · '+title
+ $('b').textContent=title
+ $('span').textContent=(i+1)+' / '+scenes.length
+ $('#prev').href=links[(i+links.length-1)%links.length].href
+ $('#next').href=links[(i+1)%links.length].href
+ links.forEach((a,j)=>j===i?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'))
+ links[i].scrollIntoView({block:'nearest',inline:'center'})
+}
+if(location.protocol==='file:')$('#demo').href='http://127.0.0.1:5189/board.html'
+onkeydown=e=>{
+ if(e.key==='ArrowLeft')$('#prev').click()
+ if(e.key==='ArrowRight')$('#next').click()
+}
+onhashchange=show
+show()
+</script>
+</body>
+</html>
