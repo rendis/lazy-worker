@@ -55,6 +55,7 @@ import {
   X,
 } from "lucide";
 import type { Message } from "../../i18n/messages";
+import { shownKeys } from "../keys";
 import { tr } from "../words";
 import { colorName } from "./contrast";
 import { svg } from "./geometry";
@@ -167,6 +168,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   narrate: { label: "wbNarration", icon: Clapperboard },
   finish: { label: "wbDone", icon: X, key: "⌘ W" },
 };
+for (const command of Object.values(COMMANDS)) if (command.key) command.key = shownKeys(command.key);
 
 export const PALETTE = ["#222523", "#d52e36", "#ffdf35", "#11816c", "#1674ce", "#ffffff"] as const;
 export const PAPER_COLORS = ["#ffffff", "#f9f8ed", "#3b3b3b"] as const;

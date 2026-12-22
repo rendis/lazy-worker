@@ -47,6 +47,7 @@ import {
 import { setIconRenderer } from "../../ui/dom";
 import { hideNow } from "../../ui/motion";
 import { confirmCard, type ConfirmCard, iconField } from "../../ui/ui";
+import { lettersDown, takeLetterKey } from "../keys";
 import { tr } from "../words";
 import { barMotion, glideFit, hidePanel, onToolHover, panelMotion, revealOptions, segment, selectionMotion, showPanel } from "./bar-motion";
 import { recognize } from "./brush";
@@ -2042,13 +2043,9 @@ export function mountWhiteboardWorkspace(
     const targetEl = ev.target as HTMLElement | null;
     if (targetEl?.closest("input,textarea,select,[contenteditable=true]")) return;
 
-    if (ev.key === "Control" && !ev.metaKey && !ev.altKey) {
+    if (lettersDown(ev)) {
       setCtrlHints(true, true);
-      return;
-    }
-    if (ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-      setCtrlHints(true, true);
-      if (ev.repeat) return;
+      if (takeLetterKey(ev) || ev.repeat) return;
       const key = ev.key.toUpperCase();
       const candidates = Array.from(
         document.querySelectorAll<HTMLButtonElement>("button[data-ctrl-key]:not(:disabled)"),
@@ -2065,7 +2062,7 @@ export function mountWhiteboardWorkspace(
     }
   };
   const onCtrlKeyUp = (ev: KeyboardEvent) => {
-    if (ev.key === "Control") setCtrlHints(false, true);
+    if (takeLetterKey(ev)) setCtrlHints(false, true);
   };
   const onCtrlBlur = () => setCtrlHints(false, true);
 

@@ -6,6 +6,7 @@
  * - On Screen (`e.transparent`), pan, zoom, pinch, wheel-pan, Space-pan, fit (`0`),
  *   and viewport-shift on resize are strictly blocked at the input boundary.
  */
+import { commandDown, lettersDown } from "../keys";
 import { tr } from "../words";
 import { toolSize } from "./tool-size";
 import { creationCursors } from "./cursors";
@@ -412,9 +413,9 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
 
   const onKeyDown = (ev: KeyboardEvent) => {
     if (ev.defaultPrevented || e.editing || ev.isComposing || document.querySelector("dialog[open]")) return;
-    if (ev.ctrlKey && !ev.metaKey && !ev.altKey) return;
+    if (lettersDown(ev)) return;
     const k = ev.key.toLowerCase();
-    const mod = ev.metaKey;
+    const mod = commandDown(ev);
     const targetEl = ev.target as HTMLElement | null;
 
     if (k === "escape") {

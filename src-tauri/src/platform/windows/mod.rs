@@ -8,6 +8,7 @@ pub mod console;
 pub mod device_info;
 mod discovery;
 pub mod files;
+mod frames;
 mod global_shortcut;
 pub mod identity;
 pub mod jobs;
@@ -33,6 +34,7 @@ pub mod terminal;
 pub mod tray_icon;
 pub mod user_session;
 mod web_page;
+mod whiteboard_host;
 
 pub use applications::known_app;
 pub use global_shortcut::launcher_shortcuts;
@@ -69,6 +71,7 @@ pub fn system() -> System {
         login_item: login_item::adapter(),
         global_shortcut: global_shortcut::adapter(),
         launcher_window: launcher_window::adapter(),
+        whiteboard_host: whiteboard_host::adapter(),
         secrets: secrets(),
         clipboard: clipboard(),
         settings: settings(),
@@ -86,6 +89,7 @@ pub fn system() -> System {
             login_item: true,
             settings: true,
             launcher: true,
+            whiteboard: true,
             ..Capabilities::none()
         },
         ..unsupported::system()

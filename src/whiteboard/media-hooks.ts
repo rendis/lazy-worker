@@ -1,4 +1,5 @@
 import { desktop } from "../bridge/desktop";
+import { system } from "../bridge/system";
 import { uint8ToBase64 } from "./engine/capture-preview";
 import type { WhiteboardWorkspaceHooks } from "./engine/workspace-ui";
 
@@ -7,7 +8,7 @@ export function mediaHooks(screen: boolean): Pick<WhiteboardWorkspaceHooks, "onS
   const preview = desktop.currentWindowLabel() === "preview";
   return {
     onFetchImage: preview ? undefined : desktop.fetchWhiteboardImage,
-    onRecognizeInk: preview ? undefined : (width, height, pixels) =>
+    onRecognizeInk: preview || !system.can.handwriting ? undefined : (width, height, pixels) =>
       desktop.recognizeWhiteboardInk(width, height, uint8ToBase64(pixels)),
     async onStoreImageBytes(bytes, mime) {
       if (preview) {

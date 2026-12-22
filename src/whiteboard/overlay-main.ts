@@ -19,6 +19,7 @@ import { boxCorners, fitDisplayMarks } from "./engine/selection";
 import { mountWhiteboardWorkspace } from "./engine/workspace-ui";
 import { applyWhiteboardLook, installWhiteboardWindowEnv, nudgeScreenControls } from "./window-env";
 import { tr } from "./words";
+import { lettersDown } from "./keys";
 
 type LucideNode = Parameters<typeof createElement>[0];
 const OVERLAY_PREFIX = "whiteboard-overlay-";
@@ -552,7 +553,7 @@ document.addEventListener("keydown", event => {
   if (
     event.defaultPrevented ||
     event.isComposing ||
-    event.altKey ||
+    (event.altKey && !lettersDown(event)) ||
     event.metaKey ||
     workspace.editor.editing ||
     document.querySelector("dialog[open]")
@@ -563,8 +564,8 @@ document.addEventListener("keydown", event => {
     return;
   }
 
-  // Control-hold unified Screen bar shortcuts work even when focus is on the Screen overlay canvas.
-  if (event.ctrlKey && !event.shiftKey && !event.repeat) {
+  // The letters of the Screen bar work even when focus is on the Screen overlay canvas.
+  if (lettersDown(event) && !event.shiftKey && !event.repeat) {
     const k = event.key.toLowerCase();
     const inkKey = currentSnapshot?.overlayUi?.lastInk || "pen";
     const topActions: Record<string, () => void> = {

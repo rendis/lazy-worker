@@ -6,7 +6,7 @@ import { previewSystem } from "./preview/facts";
 export type SystemCapability =
   | "processes" | "jobs" | "terminal" | "applications" | "documents" | "secrets" | "remoteLogin" | "screenSharing" | "deviceWindows"
   | "discovery" | "keepAwake" | "lidSleep" | "notifications" | "clipboard" | "loginItem" | "settings" | "meetings" | "whiteboard"
-  | "launcher" | "buttonsOverPage" | "glass" | "captureSignal";
+  | "launcher" | "buttonsOverPage" | "glass" | "captureSignal" | "handwriting";
 export type SystemFacts = {
   name: "macos" | "windows" | "other";
   can: Record<SystemCapability, boolean>;
@@ -20,16 +20,21 @@ declare global {
 
 export const system: SystemFacts = (typeof window === "undefined" ? undefined : window.__LAZY_WORKER_SYSTEM__) ?? previewSystem();
 if (system.name === "windows") useWindowsWords();
+if (typeof document !== "undefined") document.documentElement.dataset.system = system.name;
 
 /** Whether this system has what `need` names: a capability, or an option of Keep awake as `awake.disk`. */
 function has(need: string): boolean {
   return need.startsWith("awake.") ? system.awake[need.slice("awake.".length) as keyof SystemFacts["awake"]] : system.can[need as SystemCapability];
 }
 
-/** Takes out of the page what needs something this system lacks: `data-needs="<capability>"`. */
+/**
+ * Takes out of the page what needs something this system lacks (`data-needs="<capability>"`), and the line that says so
+ * where the system has it (`data-lacks="<capability>"`).
+ */
 export function dropUnsupported(page: ParentNode): void {
-  for (const node of page.querySelectorAll<HTMLElement>("[data-needs]")) {
-    if (has(node.dataset.needs!)) continue;
+  for (const node of page.querySelectorAll<HTMLElement>("[data-needs], [data-lacks]")) {
+    const { needs, lacks } = node.dataset;
+    if ((!needs || has(needs)) && (!lacks || !has(lacks))) continue;
     node.dataset.missing = "";
     node.inert = true;
   }

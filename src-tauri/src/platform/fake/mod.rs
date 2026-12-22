@@ -138,6 +138,7 @@ pub fn system() -> System {
             buttons_over_page: true,
             glass: true,
             capture_signal: true,
+            handwriting: true,
         },
     }
 }

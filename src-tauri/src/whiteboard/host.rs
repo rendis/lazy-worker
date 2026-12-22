@@ -1647,6 +1647,7 @@ fn ensure_overlay_window(app: &AppHandle, label: &str, frame: Rect) -> Option<We
         .transparent(true)
         .decorations(false)
         .resizable(false)
+        .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)
         .incognito(true)
@@ -1683,6 +1684,7 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
         .transparent(true)
         .decorations(false)
         .resizable(false)
+        .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)
         .incognito(true)
@@ -1715,10 +1717,10 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
             let Some(host) = state(&event_app) else {
                 return;
             };
-            let (Ok(pos), Ok(scale)) = (tracked.outer_position(), tracked.scale_factor()) else {
+            let (Ok(pos), Ok(scale)) = (tracked.inner_position(), tracked.scale_factor()) else {
                 return;
             };
-            let lp = pos.to_logical::<f64>(scale);
+            let lp = event_app.state::<platform::System>().whiteboard_host.place_of_pixel(pos.x, pos.y, scale);
             let dragged = host.inner.lock().ok().and_then(|mut inner| inner.record_controls_drag(Point::new(lp.x, lp.y)));
             if let (Some(display), Ok(snap)) = (dragged, snapshot(&event_app)) {
                 let _ = event_app.emit_to(LABEL_CONTROLS, STATE_EVENT, &snap);
@@ -1781,13 +1783,13 @@ fn ensure_board_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow> {
                 return;
             }
             let (Ok(pos), Ok(size), Ok(scale)) = (
-                tracked.outer_position(),
-                tracked.outer_size(),
+                tracked.inner_position(),
+                tracked.inner_size(),
                 tracked.scale_factor(),
             ) else {
                 return;
             };
-            let lp = pos.to_logical::<f64>(scale);
+            let lp = event_app.state::<platform::System>().whiteboard_host.place_of_pixel(pos.x, pos.y, scale);
             let ls = size.to_logical::<f64>(scale);
             let rect = Rect::new(lp.x, lp.y, ls.width, ls.height);
             let moved_display_plan = host.inner.lock().ok().and_then(|mut inner| {

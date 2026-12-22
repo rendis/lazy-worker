@@ -256,6 +256,8 @@ pub struct Capabilities {
     pub glass: bool,
     /// The system tells when another app captures the screen, so what cannot be left out of a capture hides meanwhile.
     pub capture_signal: bool,
+    /// The text of handwriting in Boards.
+    pub handwriting: bool,
 }
 
 impl Capabilities {
