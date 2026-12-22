@@ -7,6 +7,6 @@
 - Run the pinned HyperFrames check and inspect every frame around a sculpt change, the hand contact and the final status change in the encoded MP4.
 - Keep puppet sheets at their intrinsic dimensions. Select one 512 px cell with the SVG viewBox.
 - Give each tool its own gesture that fits its prop. Miga shoves the pointer in Activity only.
-- Keep the cast: Miga is the hero and the tool, the Inspector is the antagonist who watches and blocks. He appears only with the problem and always loses.
+- Keep the cast: Miga is the hero and the tool, the Inspector is the antagonist who watches and blocks. He appears only when the tool gets around something that watches or blocks, and he always loses. Leave him out of every other episode.
 - Show the problem without the tool before the fix. Give the problem a visible meter so the fix has a visible effect.
 - Set opening states with `gsap.set` outside the timeline so frame 0 renders them.

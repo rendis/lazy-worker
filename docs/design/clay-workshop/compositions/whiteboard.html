@@ -2,10 +2,6 @@
   <style>
     #root { position:absolute; inset:0; overflow:hidden }
     .set.blank { background-image:url("assets/workshop-blank.webp") }
-    .peek { position:absolute; left:0; top:0; width:420px; height:800px; overflow:hidden }
-    .boss { position:absolute; left:-30px; top:346px; width:512px; height:512px }
-    .boss .pose { transform-origin:50% 95% }
-    .boss .lids { display:none }
     .display { position:absolute; left:986px; top:218px; width:668px; height:416px; border-radius:36px; overflow:hidden;
       background:linear-gradient(145deg,#174e55,#0e323a); box-shadow:inset 0 6px 16px #041a24aa }
     .display svg { position:absolute; inset:0; width:100%; height:100% }
@@ -37,16 +33,6 @@
         </svg>
         <div class="meter"><div id="whiteboard-meter"></div></div>
       </div>
-      <div class="peek">
-        <div class="boss" id="whiteboard-boss">
-          <div class="pose" id="whiteboard-boss-pose">
-            <svg id="whiteboard-boss-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
-              <image href="assets/inspector-poses.webp" width="1536" height="1024"/>
-            </svg>
-            <div class="lids" id="whiteboard-boss-lids"></div>
-          </div>
-        </div>
-      </div>
       <div class="shadow miga-shadow" id="whiteboard-shadow" style="opacity:0"></div>
       <div class="miga" id="whiteboard-puppet">
         <div class="pose" id="whiteboard-pose">
@@ -65,23 +51,16 @@
     const {move, pose, swap, blink, wait, arrive, thumbsUp} = makeClayPuppet(film, {
       sculpt:"#whiteboard-sculpt", lids:"#whiteboard-lids", pose:"#whiteboard-pose", body:"#whiteboard-puppet", shadow:"#whiteboard-shadow"
     });
-    const boss = makeClayPuppet(film, {
-      sculpt:"#whiteboard-boss-sculpt", lids:"#whiteboard-boss-lids", pose:"#whiteboard-boss-pose", body:"#whiteboard-boss", shadow:"#whiteboard-boss"
-    });
-    const CHECK = 1, OUTSMARTED = 4, GRUMPY = 5;
     const NOTES = 6, POINT = 7, HIPS = 4;
     const HOME = 440;
     const miga = ["#whiteboard-puppet", "#whiteboard-shadow"];
     const camera = "#whiteboard-stage";
     const wide = {scale:1, x:0, y:0}, close = {scale:1.14, x:-120, y:-70};
     gsap.set(camera, {transformOrigin:"0 0", ...wide});
-    gsap.set("#whiteboard-boss", {y:470});
-    boss.pose(CHECK, 0);
     wait(HOME);
     arrive(.1);
     move(camera, wide, close, .08, 1.4, "power2.inOut");
     move("#whiteboard-meter", {scaleX:1}, {scaleX:.09}, .12, 1.7, "power1.inOut");
-    move("#whiteboard-boss", {y:470}, {y:0}, 1.55, .38, "back.out(1.6)");
     move(camera, close, wide, 2.1, .62, "power3.inOut");
     const reach = swap(POINT, 2.3);
     const hit = reach + .34;
@@ -108,8 +87,6 @@
     draw("#whiteboard-ring",805,5.48,.71);
     draw("#whiteboard-arrow",460,6.14,.59);
     move("#whiteboard-meter", {scaleX:.09}, {scaleX:1, backgroundColor:"#87dc85"}, 6.65, .56, "power2.out");
-    boss.swap(OUTSMARTED, 6.9);
-    boss.swap(GRUMPY, 7.65);
     thumbsUp(7.35);
     blink(2, 8.02);
     window.__timelines.whiteboard = film;
