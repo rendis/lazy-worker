@@ -585,7 +585,6 @@
 /* The result of a pairing fills its window: `resultPanel` centers it. */
 .pair-result { display: grid; align-content: center; height: 100%; }
 .pair-result .guide-actions { flex-wrap: wrap; justify-content: center; gap: 8px; }
-.pair-reverse-note { max-width: 44ch; margin: 0 auto; text-align: center; }
 
 /* The applications of a device: the play button shows progress while an application opens. */
 .play-icons { display: inline-grid; }
@@ -888,7 +887,12 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 
 /* Update all: a notice under the heading of the devices this one controls, its question in place, then one line per
    device that says how far its update is. */
-.device-updates { display: grid; gap: 6px; padding-block-end: 10px; }
+/* A column of flex, not a grid: WebKit keeps the old height of a grid row when the pane narrows and its words wrap. */
+.device-updates { display: flex; flex-direction: column; gap: 6px; padding-block-end: 10px; }
+/* Beside the detail the list is narrow, so the button goes under the words, at the end. */
+.device-list[data-split] .device-updates-ask { flex-wrap: wrap; }
+.device-list[data-split] .device-updates-ask > span { flex-basis: calc(100% - 26px); }
+.device-list[data-split] .device-updates-ask > .access-action { margin-inline-start: auto; }
 .device-updates > [hidden] { display: none; }
 .device-updates-list {
   display: grid;
@@ -913,6 +917,10 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .device-updates-why { color: var(--pending-color); font-size: 12.5px; font-weight: 560; line-height: 1.35; }
 .device-updates-end { display: inline-flex; flex: none; align-items: center; }
 .device-updates-end > [hidden] { display: none; }
+/* Beside the detail, the state goes under the name, so the name keeps the whole line. */
+.device-list[data-split] .device-updates-row { flex-wrap: wrap; row-gap: 2px; padding-block: 8px; }
+.device-list[data-split] .device-updates-text { flex-basis: calc(100% - 26px); }
+.device-list[data-split] .device-updates-end { margin-inline-start: 26px; }
 .device-updates-state[aria-busy="true"]::before { animation: device-updates-pulse 1.2s ease-in-out infinite; }
 @keyframes device-updates-pulse { 50% { opacity: .35; } }
 /* The Lazy Worker version after the state in a device's pane: muted, amber with its Update link while it is older than this device's. */

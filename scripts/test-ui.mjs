@@ -539,7 +539,8 @@ async function run() {
       await p.locator("#pair-device-window .pair-result .guide-actions").waitFor({ state: "visible", timeout: 15000 });
       await p.waitForTimeout(9000);
       assert(await p.locator("#pair-device-window .pair-result .guide-actions").isVisible(), "the pairing result does not close by itself");
-      assert(await p.locator("#pair-device-window .pair-result .guide-actions button").count() === 3, "the result offers adjust, the other direction and done");
+      assert(await p.locator("#pair-device-window .pair-result .guide-actions button").count() === 2, "the result offers adjust and done");
+      assert(await p.locator("#pair-device-window .pair-result .result-next button").count() === 1, "the other direction has its own row under them");
       await ctx.close();
     }
     console.log("  ok  Devices: four tabs, header actions, offline page, Ask for access, owner question, open result");

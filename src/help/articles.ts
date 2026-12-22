@@ -286,7 +286,7 @@ export const articles: readonly HelpArticle[] = [
     title: "helpUpdateTitle", summary: "helpUpdateSummary",
     steps: [
       { title: "helpUpdateStep1", text: "helpUpdateStep1Text", shot: { alt: "helpUpdateStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-about"}],"target":"#auto-update-row"} } },
-      { title: "helpUpdateStep2", text: "helpUpdateStep2Text", shot: { alt: "helpUpdateStep2Alt", scene: {"query":"?update-all","open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"button:has-text(\"{updateAll}\")","frame":"#device-list","height":260} } },
+      { title: "helpUpdateStep2", text: "helpUpdateStep2Text", shot: { alt: "helpUpdateStep2Alt", scene: {"query":"?update-all=many","open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"button:has-text(\"{updateAll}\")","frame":"#device-list","height":260} } },
       { title: "helpUpdateStep3", text: "helpUpdateStep3Text" },
     ],
     tip: "helpUpdateTip",

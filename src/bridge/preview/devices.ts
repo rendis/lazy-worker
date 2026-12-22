@@ -249,11 +249,16 @@ function previewDeviceList(now: number): DevicesOverview {
       // The samples show a current device (studio), an offline one with its last seen version (old), and, with `?update-all`,
       // an online one that runs an older version (lab).
       // `?update-all` adds a device that runs an older version, so Update all shows; `?update-all=fail` makes its first
-      // update fail, and Try again then works.
+      // update fail, and Try again then works; `?update-all=many` adds a second one.
       ...previewQuery.has("update-all") ? [{
         id: "lab", name: "Mac mini del laboratorio", kind: "desktop" as const, online: true,
         user: "lab", host: "mac-mini.local", port: 22, added: now - 3 * 86400, tools: [], apps: { pinned: [] },
         ...previewHubShareOf("lab", true),
+      }] : [],
+      ...previewQuery.get("update-all") === "many" ? [{
+        id: "workshop", name: "Mac mini del taller", kind: "desktop" as const, online: true,
+        user: "taller", host: "mac-mini-taller.local", port: 22, added: now - 3 * 86400, tools: [], apps: { pinned: [] },
+        ...previewHubShareOf("workshop", true),
       }] : [],
       // `?route-samples` adds a device that gave this Mac no Control, so its provider servers show without use.
       ...previewQuery.has("route-samples") ? [{
@@ -295,28 +300,28 @@ export async function getSession(): Promise<Session> {
 
 /** The version a sample device updates to. */
 const previewNextVersion = previewVersion.replace(/(\d+)$/, digits => String(Number(digits) + 1));
-/** The older version of the `?update-all` device until it updates, and how many updates of it were asked. */
-let previewLabVersion = "1.0.0-beta.44";
+/** The older version of each `?update-all` device until it updates, and how many updates of the first were asked. */
+const previewOlder = new Map([["lab", "1.0.0-beta.44"], ["workshop", "1.0.0-beta.44"]]);
 let previewLabTries = 0;
 
 export async function remoteCheckForUpdate(id: string): Promise<UpdateStatus> {
   await new Promise(resolve => setTimeout(resolve, 600));
-  if (id !== "lab") return { version: null, back: false, checked: Math.floor(Date.now() / 1000) };
+  if (!previewOlder.has(id)) return { version: null, back: false, checked: Math.floor(Date.now() / 1000) };
   return { version: previewVersion, back: false, checked: Math.floor(Date.now() / 1000) };
 }
 
 /** The sample device downloads for a few seconds, then its app restarts and answers with the new version. */
 export async function remoteRestartToUpdate(id: string): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 3000));
-  previewLabTries += 1;
+  if (id === "lab") previewLabTries += 1;
   if (id === "lab" && previewQuery.get("update-all") === "fail" && previewLabTries === 1) throw "updateWaitsForMeeting";
-  previewLabRestarting = true;
-  window.setTimeout(() => { previewLabVersion = previewVersion; previewLabRestarting = false; }, 4000);
+  previewRestarting.add(id);
+  window.setTimeout(() => { previewOlder.set(id, previewVersion); previewRestarting.delete(id); }, 4000);
   // `?update-all=installing`: its automatic update got there first, so it says so and restarts by itself all the same.
   if (id === "lab" && previewQuery.get("update-all") === "installing") throw "updateAlreadyInstalling";
 }
-/** While its app restarts, the sample device does not answer. */
-let previewLabRestarting = false;
+/** While its app restarts, a sample device does not answer. */
+const previewRestarting = new Set<string>();
 
 export async function remoteName(): Promise<string> {
   return previewDevices().devices.find(item => item.id === remoteId)?.name ?? "Device";
@@ -333,8 +338,8 @@ export async function remoteStatuses(id: string): Promise<Statuses> {
 
 export async function remoteSession(id: string): Promise<Session> {
   const session = { ...(await getSession()), shell: previewShellOf(id), device: { id, name: "", kind: "desktop" as const } };
-  if (id === "lab" && previewLabRestarting) throw "appNotRunning";
-  return id === "lab" ? { ...session, version: previewLabVersion } : session;
+  if (previewRestarting.has(id)) throw "appNotRunning";
+  return { ...session, version: previewOlder.get(id) ?? session.version };
 }
 
 export async function remoteSetToolActive(id: string, tool: ToolId, active: boolean): Promise<Statuses> {

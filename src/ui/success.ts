@@ -29,14 +29,18 @@ export function connectVisual(left = "laptop", right = "monitor") {
 }
 
 /**
- * A result: its picture, one line, and the actions. `show` sets the line and starts the picture.
+ * A result: its picture, one line, and the actions. `show` sets the line and starts the picture. `next` is an optional
+ * step that is not part of what ended: a row of its own under the actions, with its words beside the button they explain.
  */
-export function resultPanel(options: { visual?: ReturnType<typeof connectVisual>; actions: Child[] }) {
+export function resultPanel(options: { visual?: ReturnType<typeof connectVisual>; actions: Child[]; next?: { icon: string; title: HTMLElement; text: HTMLElement; action: HTMLElement } }) {
   const text = h("p", { class: "result-text", role: "status" });
   const actions = h("div", { class: "guide-actions" }, ...options.actions);
-  const root = h("div", { class: "result-panel" }, options.visual?.root, text, actions);
+  const next = options.next && h("div", { class: "result-next" }, icon(options.next.icon),
+    h("div", { class: "result-next-words" }, options.next.title, options.next.text), options.next.action);
+  const root = h("div", { class: "result-panel" }, options.visual?.root, text, actions, next);
   return {
     root,
+    next,
     /** Shows `line`. With `success`, the picture plays; otherwise it stays still. */
     show(line: string, success: boolean): void {
       setText(text, line);

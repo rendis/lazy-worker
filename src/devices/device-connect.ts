@@ -123,11 +123,15 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     h("div", { class: "guide-actions" }, pairButton));
   // The end of a pairing that worked: the two devices connect, and the window stays with what the person can do next.
   const addOpen = actionButton({ tone: "primary", icon: "arrow-right", label: h("span") });
-  const addReverse = actionButton({ icon: "arrow-left-right", label: bind(h("span"), "pairReverse") });
+  const addReverse = actionButton({ icon: "lock-keyhole-open", label: bind(h("span"), "pairReverse") });
   const addDone = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
-  const addReverseNote = h("p", { class: "setting-note pair-reverse-note" });
-  const addResult = resultPanel({ visual: connectVisual(), actions: [addOpen, addReverse, addDone] });
-  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root, addReverseNote);
+  const addReverseTitle = h("strong");
+  const addReverseNote = h("span", { class: "setting-note" });
+  const addResult = resultPanel({
+    visual: connectVisual(), actions: [addOpen, addDone],
+    next: { icon: "arrow-left-right", title: addReverseTitle, text: addReverseNote, action: addReverse },
+  });
+  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
   addBody.append(chooseStep, pairStep, doneStep);
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
@@ -388,6 +392,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
         showStep("done");
         addResult.show(fill(t("pairPaired"), { name: device.name }), true);
         setText(addOpen.querySelector("span")!, fill(t("pairOpenDevice"), { name: device.name }));
+        setText(addReverseTitle, fill(t("pairReverseHereTitle"), { name: device.name }));
         setText(addReverseNote, fill(t("pairReverseHere"), { name: device.name }));
         addOpen.focus();
       }

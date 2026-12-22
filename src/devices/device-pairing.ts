@@ -243,12 +243,15 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const doneButton = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
   // What the person here can do now with the device that paired. The window stays until the person is done.
   const adjustButton = actionButton({ tone: "primary", icon: "shield", label: bind(h("span"), "pairAdjust") });
-  const reverseButton = actionButton({ icon: "arrow-left-right", label: bind(h("span"), "pairReverse") });
-  const reverseNote = h("p", { class: "setting-note pair-reverse-note" });
-  const pairResult = resultPanel({ visual: connectVisual(), actions: [adjustButton, reverseButton, doneButton] });
+  const reverseButton = actionButton({ icon: "link", label: bind(h("span"), "pairReverse") });
+  const reverseTitle = h("strong");
+  const pairResult = resultPanel({
+    visual: connectVisual(), actions: [adjustButton, doneButton],
+    next: { icon: "arrow-left-right", title: reverseTitle, text: bind(h("span", { class: "setting-note" }), "pairReverseNote"), action: reverseButton },
+  });
   /** The outcome the result shows now, so a new render does not play it again. */
   let resultShown: string | undefined;
-  const doneStage = h("div", { class: "pair-step pair-result" }, pairResult.root, reverseNote);
+  const doneStage = h("div", { class: "pair-step pair-result" }, pairResult.root);
   pairBody.append(setupStage, openStage, doneStage);
 
   /** Puts the choices back at the safe default, for the next window. */
@@ -321,9 +324,8 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     }
     const paired = stage === "done" && outcomeName !== undefined;
     setHidden(adjustButton, !paired);
-    setHidden(reverseButton, !paired);
-    fadeText(reverseNote, paired ? fill(t("pairReverseNote"), { name: outcomeName ?? "" }) : "");
-    setHidden(reverseNote, !paired);
+    if (paired) setText(reverseTitle, fill(t("pairReverseTitle"), { name: outcomeName ?? "" }));
+    setHidden(pairResult.next!, !paired);
     const outcome = stage !== "done" ? undefined : outcomeName === undefined ? t("pairEnded") : fill(t("pairPaired"), { name: outcomeName });
     if (outcome !== resultShown) {
       resultShown = outcome;
