@@ -6,7 +6,7 @@
 use crate::{
     activity, apps, caffeinate,
     capabilities::{Capability, Level},
-    devices, inbox, lid,
+    devices, inbox,
     lid::LidMode,
     meetings,
     preferences::{NotificationSettings, Preferences},

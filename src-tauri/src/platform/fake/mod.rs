@@ -20,6 +20,7 @@ mod meeting_window;
 mod meetings;
 mod notifier;
 mod power;
+mod presence;
 mod processes;
 mod screen;
 mod screen_cover;
@@ -55,6 +56,7 @@ pub use meeting_window::FloatingWindow;
 pub use meetings::MeetingSupport;
 pub use notifier::{Notifier, Posted};
 pub use power::Power;
+pub use presence::Presence;
 pub use processes::Processes;
 pub use screen::ScreenSharing;
 pub use screen_cover::ScreenCover;
@@ -90,6 +92,7 @@ pub fn system() -> System {
         discovery: Arc::new(Discovery::default()),
         device: Arc::new(DeviceInfo::default()),
         power: Arc::new(Power::default()),
+        presence: Arc::new(Presence::default()),
         notifier: Arc::new(Notifier::default()),
         clipboard: Arc::new(Clipboard::default()),
         login_item: Arc::new(LoginItem::default()),

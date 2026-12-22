@@ -170,9 +170,6 @@ fn split(line: &[u16]) -> Option<Vec<OsString>> {
 
 struct Watch(Handle);
 
-// SAFETY: a process handle may be used from any thread.
-unsafe impl Send for Watch {}
-
 impl ExitWatch for Watch {
     fn running(&mut self) -> Result<bool, Code> {
         runs(&self.0)

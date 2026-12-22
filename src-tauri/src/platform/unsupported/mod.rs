@@ -27,6 +27,7 @@ pub fn system() -> System {
         discovery: discovery(),
         device: device(),
         power: power(),
+        presence: Arc::new(Unsupported),
         notifier: notifier(),
         clipboard: clipboard(),
         login_item: login_item(),
@@ -348,10 +349,13 @@ impl Power for Unsupported {
     fn supports(&self) -> KeepAwake {
         KeepAwake::default()
     }
-    fn hold(&self, _: &KeepAwake, _: Option<u64>) -> Result<Box<dyn AwakeHold>, Code> {
+    fn hold(&self, _: &KeepAwake, _: Option<u32>) -> Result<Box<dyn AwakeHold>, Code> {
         Err(UNSUPPORTED)
     }
-    fn on_charger(&self) -> bool {
+    fn on_charger(&self) -> Option<bool> {
+        None
+    }
+    fn supports_lid(&self) -> bool {
         false
     }
     fn lid_sleep_disabled(&self) -> bool {
@@ -364,6 +368,21 @@ impl Power for Unsupported {
         false
     }
     fn authorize_lid(&self) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Presence for Unsupported {
+    fn supported(&self) -> bool {
+        false
+    }
+    fn permission(&self) -> InputPermission {
+        InputPermission::Unsupported
+    }
+    fn request_permission(&self) -> Result<(), Code> {
+        Err("accessibilityRequestFailed")
+    }
+    fn start(&self, _: &KeepAwake) -> Result<Box<dyn PresenceSession>, Code> {
         Err(UNSUPPORTED)
     }
 }

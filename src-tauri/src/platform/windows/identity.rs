@@ -18,6 +18,9 @@ pub const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
 /// A handle that closes with its scope.
 pub struct Handle(pub HANDLE);
 
+// SAFETY: a kernel handle belongs to the process, not to a thread, so any thread may use and close it.
+unsafe impl Send for Handle {}
+
 impl Drop for Handle {
     fn drop(&mut self) {
         // SAFETY: the handle came from a call that opened it, and nothing closes it twice.

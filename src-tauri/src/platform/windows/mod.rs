@@ -9,10 +9,13 @@ pub mod jobs;
 pub mod login_item;
 pub mod notifier;
 pub mod panel_window;
+pub mod power;
+pub mod presence;
 pub mod processes;
 pub mod registry;
 pub mod screen_cover;
 pub mod secure;
+pub mod session_activity;
 pub mod ssh_tools;
 pub mod stream;
 pub mod terminal;
@@ -38,6 +41,9 @@ pub fn system() -> System {
         user_session: user_session(),
         terminal: terminal(),
         device: device(),
+        power: power::adapter(),
+        presence: presence::adapter(),
+        session_activity: session_activity::adapter(),
         notifier: notifier::adapter(),
         screen_cover: screen_cover::adapter(),
         login_item: login_item::adapter(),

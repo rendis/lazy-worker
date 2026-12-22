@@ -22,11 +22,13 @@ mod meetings;
 mod notifier;
 pub mod panel_window;
 mod power;
+mod presence;
 mod processes;
 mod screen;
 mod screen_cover;
 mod secrets;
 mod session_activity;
+pub mod activity_helper;
 mod app_mirror;
 mod settings;
 mod ssh_server;
@@ -62,6 +64,7 @@ pub fn system() -> System {
         discovery: discovery::adapter(),
         device: device(),
         power: power::adapter(),
+        presence: presence::adapter(),
         notifier: notifier::adapter(),
         clipboard: clipboard::adapter(),
         login_item: login_item::adapter(),

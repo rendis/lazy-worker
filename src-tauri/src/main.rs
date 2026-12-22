@@ -369,8 +369,8 @@ fn main() {
             // The launches whose clients ran when the last Lazy Worker ended. They come back below.
             let remembered = providers::launches::load(&directory);
             let mut tools = Tools {
-                activity: Activity::new(preferences, path, system.processes.clone()),
-                caffeinate: Caffeinate::new(system.processes.clone()),
+                activity: Activity::new(preferences, path, system.processes.clone(), system.presence.clone()),
+                caffeinate: Caffeinate::new(system.processes.clone(), system.power.clone()),
                 proxy: Proxy::new(),
                 meetings: meetings::Meetings::new(
                     system.meeting_support.clone(),
@@ -384,7 +384,7 @@ fn main() {
                     system.secrets.clone(),
                     directory.join("models"),
                 ),
-                lid: lid::Lid::new(directory.clone()),
+                lid: lid::Lid::new(directory.clone(), system.power.clone()),
                 providers: providers::Providers::system(
                     system.secrets.clone(),
                     providers::launches::Store::at(&directory, remembered.clone()),
@@ -736,7 +736,7 @@ fn main() {
                 };
                 tools.activity.tick();
                 tools.caffeinate.status();
-                tools.caffeinate.follow_charger(lid::Lid::on_charger);
+                tools.caffeinate.follow_charger();
                 tools.proxy.status();
                 tools.reconcile_lid();
                 let vault = tools.meetings.vault();

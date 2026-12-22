@@ -32,7 +32,7 @@ impl Awdl {
     fn user(&self) -> Option<&str> {
         // The name comes from the user id of this process, never from the environment, which whoever started the
         // app can set.
-        self.user.get_or_init(|| crate::remote::access::current_user().filter(|user| crate::lid::safe_user(user))).as_deref()
+        self.user.get_or_init(crate::platform::safe_current_user).as_deref()
     }
 }
 

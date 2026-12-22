@@ -1,51 +1,46 @@
-use crate::platform::{ExitWatch, ProcessId, Processes};
+use crate::platform::{ExitWatch, InputPermission, KeepAwake, Presence, PresenceSession, ProcessId, Processes};
 use crate::preferences::{self, ActivityAwake, Preferences};
 use crate::run_for::{End, RunMode};
 use chrono::Local;
 use serde::Serialize;
 use std::{
-    marker::PhantomData,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod platform;
+/// What a session keeps awake, as Awake's own choices do.
+fn keep_awake(awake: ActivityAwake) -> KeepAwake {
+    match awake {
+        ActivityAwake::Charger => KeepAwake { system_on_charger: true, ..KeepAwake::default() },
+        ActivityAwake::Always => KeepAwake { system_idle: true, ..KeepAwake::default() },
+    }
+}
 
-#[cfg(not(target_os = "macos"))]
-#[path = "unsupported.rs"]
-mod platform;
-
-#[cfg(target_os = "macos")]
-pub(crate) use platform::helper_command;
-pub use platform::{accessibility_status, request_accessibility};
-
-/// What a running Activity needs from the system. The worker moves the pointer and keeps
-/// the Mac from sleeping as `awake` says, and dropping it ends both. A session that runs while a
-/// process lives watches it through `Processes`.
-pub trait Adapter {
-    const SUPPORTED: bool;
-    type Worker;
-    fn start_worker(awake: ActivityAwake) -> Result<Self::Worker, &'static str>;
-    fn is_running(worker: &mut Self::Worker) -> bool;
+/// Whether the system lets this app send input, as the webview reads it.
+pub fn accessibility_status(presence: &dyn Presence) -> &'static str {
+    match presence.permission() {
+        InputPermission::Granted => "granted",
+        InputPermission::Required => "required",
+        InputPermission::Unavailable => "unavailable",
+        InputPermission::Unsupported => "unsupported",
+    }
 }
 
 /// Says when the process of a Process session ends.
 type Watch = Box<dyn ExitWatch>;
 
-enum Mode<W> {
+enum Mode {
     /// Started by the power button, Quick start, or a resume. It ends as its Run for says.
-    Manual(End<W>),
+    Manual(End<Watch>),
     /// Started by the schedule. It ends when the schedule does.
     Scheduled,
 }
 
-struct Session<A: Adapter> {
-    worker: A::Worker,
+struct Session {
+    worker: Box<dyn PresenceSession>,
     awake: ActivityAwake,
-    mode: Mode<Watch>,
+    mode: Mode,
     started_at: Instant,
 }
 
@@ -59,18 +54,18 @@ pub struct Status {
     pub error: Option<&'static str>,
 }
 
-pub struct Activity<A: Adapter = platform::System> {
+pub struct Activity {
     preferences: Preferences,
     path: PathBuf,
-    session: Option<Session<A>>,
+    session: Option<Session>,
     skip_schedule: bool,
     error: Option<&'static str>,
     processes: Arc<dyn Processes>,
-    adapter: PhantomData<A>,
+    presence: Arc<dyn Presence>,
 }
 
-impl<A: Adapter> Activity<A> {
-    pub fn new(preferences: Preferences, path: PathBuf, processes: Arc<dyn Processes>) -> Self {
+impl Activity {
+    pub fn new(preferences: Preferences, path: PathBuf, processes: Arc<dyn Processes>, presence: Arc<dyn Presence>) -> Self {
         Self {
             preferences,
             path,
@@ -78,7 +73,7 @@ impl<A: Adapter> Activity<A> {
             skip_schedule: false,
             error: None,
             processes,
-            adapter: PhantomData,
+            presence,
         }
     }
 
@@ -111,7 +106,7 @@ impl<A: Adapter> Activity<A> {
             None => ("off", None),
         };
         Status {
-            supported: A::SUPPORTED,
+            supported: self.presence.supported(),
             mode,
             seconds_left,
             elapsed_seconds: self
@@ -143,7 +138,7 @@ impl<A: Adapter> Activity<A> {
         }
 
         if let Some(session) = self.session.as_mut() {
-            if !A::is_running(&mut session.worker) {
+            if !session.worker.running() {
                 self.error = Some("workerExited");
                 self.session = None;
                 self.skip_schedule = in_schedule;
@@ -158,7 +153,7 @@ impl<A: Adapter> Activity<A> {
             }
         }
 
-        if A::SUPPORTED && in_schedule && !self.skip_schedule && self.session.is_none() {
+        if self.presence.supported() && in_schedule && !self.skip_schedule && self.session.is_none() {
             self.start(Mode::Scheduled);
             self.skip_schedule = self.session.is_none();
         }
@@ -204,7 +199,7 @@ impl<A: Adapter> Activity<A> {
         }
     }
 
-    /// Starts a worker with the new choice before the old one goes, so the Mac is never left
+    /// Starts a worker with the new choice before the old one goes, so the device is never left
     /// without a hold. If it cannot start, the old one keeps running.
     fn apply_awake(&mut self) {
         let awake = self.preferences.activity_awake;
@@ -215,7 +210,7 @@ impl<A: Adapter> Activity<A> {
         else {
             return;
         };
-        match A::start_worker(awake) {
+        match self.presence.start(&keep_awake(awake)) {
             Ok(worker) => {
                 session.worker = worker;
                 session.awake = awake;
@@ -224,9 +219,9 @@ impl<A: Adapter> Activity<A> {
         }
     }
 
-    fn start(&mut self, mode: Mode<Watch>) {
+    fn start(&mut self, mode: Mode) {
         let awake = self.preferences.activity_awake;
-        match A::start_worker(awake) {
+        match self.presence.start(&keep_awake(awake)) {
             Ok(worker) => {
                 self.session = Some(Session {
                     worker,
@@ -260,6 +255,12 @@ mod tests {
 
     struct FakeWorker(ActivityAwake);
 
+    impl PresenceSession for FakeWorker {
+        fn running(&mut self) -> bool {
+            WORKER_ALIVE.with(Cell::get)
+        }
+    }
+
     impl Drop for FakeWorker {
         fn drop(&mut self) {
             HELD.with(|held| {
@@ -272,30 +273,36 @@ mod tests {
 
     struct Fake;
 
-    impl Adapter for Fake {
-        const SUPPORTED: bool = true;
-        type Worker = FakeWorker;
-
-        fn start_worker(awake: ActivityAwake) -> Result<FakeWorker, &'static str> {
-            WORKER_ALIVE.with(|alive| alive.set(true));
-            HELD.with(|held| held.borrow_mut().push(awake));
-            Ok(FakeWorker(awake))
+    impl Presence for Fake {
+        fn supported(&self) -> bool {
+            true
         }
 
-        fn is_running(_: &mut FakeWorker) -> bool {
-            WORKER_ALIVE.with(Cell::get)
+        fn permission(&self) -> InputPermission {
+            InputPermission::Granted
+        }
+
+        fn request_permission(&self) -> Result<(), &'static str> {
+            Ok(())
+        }
+
+        fn start(&self, awake: &KeepAwake) -> Result<Box<dyn PresenceSession>, &'static str> {
+            let awake = if awake.system_idle { ActivityAwake::Always } else { ActivityAwake::Charger };
+            WORKER_ALIVE.with(|alive| alive.set(true));
+            HELD.with(|held| held.borrow_mut().push(awake));
+            Ok(Box::new(FakeWorker(awake)))
         }
     }
 
-    fn activity(name: &str) -> Activity<Fake> {
+    fn activity(name: &str) -> Activity {
         activity_with(name, Arc::default())
     }
 
     /// An Activity whose Process sessions watch the processes of `processes`.
-    fn activity_with(name: &str, processes: Arc<fake::Processes>) -> Activity<Fake> {
+    fn activity_with(name: &str, processes: Arc<fake::Processes>) -> Activity {
         let path =
             crate::remote::testing::scratch(&format!("activity-{name}")).join("preferences.json");
-        Activity::new(Preferences::default(), path, processes)
+        Activity::new(Preferences::default(), path, processes, Arc::new(Fake))
     }
 
     #[test]
@@ -383,7 +390,7 @@ mod tests {
         assert_eq!(held(), []);
     }
 
-    fn run(activity: &mut Activity<Fake>, run: RunFor) -> Result<(), &'static str> {
+    fn run(activity: &mut Activity, run: RunFor) -> Result<(), &'static str> {
         let mut preferences = activity.preferences();
         preferences.activity_run = run;
         activity.save_preferences(preferences)

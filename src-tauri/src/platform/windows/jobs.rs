@@ -125,9 +125,6 @@ struct Started {
     output: Option<PipeReader>,
 }
 
-// SAFETY: the handle of a job may be used from any thread.
-unsafe impl Send for Started {}
-
 unsafe extern "system" fn keep_running(_: u32) -> BOOL {
     1
 }

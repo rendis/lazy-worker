@@ -58,7 +58,7 @@ fn show_guide(kind: &'static str) {
         let _ = child.kill();
         let _ = child.wait();
     }
-    let started = crate::activity::helper_command().and_then(|mut command| {
+    let started = super::activity_helper::command().and_then(|mut command| {
         command
             .args(["--settings-guide", kind, if spanish { "es" } else { "en" }])
             .stdin(Stdio::null())

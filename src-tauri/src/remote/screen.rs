@@ -20,7 +20,7 @@ use super::{
     server::StreamServe,
 };
 use crate::{
-    lid::safe_user,
+    platform::safe_user,
     platform::Duplex,
     providers::{DeviceStream, StreamEnd},
 };

@@ -8,7 +8,7 @@
 use super::ssh::tool;
 use crate::{
     devices::{PasswordLogin, RemoteAccess, RemoteLogin},
-    lid::safe_user,
+    platform::safe_user,
 };
 use std::{
     net::{SocketAddr, TcpStream},
@@ -193,7 +193,7 @@ fn remote_login_on() -> bool {
 
 /// The user of this process, or nothing when the name is not one that is safe to pass on.
 pub(crate) fn current_user() -> Option<String> {
-    crate::platform::device().current_user().filter(|user| safe_user(user))
+    crate::platform::safe_current_user()
 }
 
 /// Asks the local server which methods it offers, without trying any.

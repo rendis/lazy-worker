@@ -31,3 +31,30 @@ pub trait DeviceInfo: Send + Sync {
     /// The major version of the system, which decides what a settings guide shows.
     fn system_major(&self) -> Option<u32>;
 }
+
+/// A short user name can enter a line that an administrator runs, such as a sudoers rule, as it is.
+pub fn safe_user(user: &str) -> bool {
+    !user.is_empty()
+        && user.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+        })
+}
+
+/// The short name of the person who runs this process, only when it is a safe one.
+pub fn safe_current_user() -> Option<String> {
+    super::device().current_user().filter(|user| safe_user(user))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_a_user_name_that_could_change_the_rule() {
+        assert!(safe_user("rendis"));
+        assert!(safe_user("first.last-2"));
+        assert!(!safe_user("a, ALL"));
+        assert!(!safe_user("a'b"));
+        assert!(!safe_user(""));
+    }
+}

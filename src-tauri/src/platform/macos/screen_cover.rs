@@ -38,7 +38,7 @@ impl Watching for Running {
 
 impl ScreenCover for Helper {
     fn watch(&self, mut report: Report) -> Result<Box<dyn Watching>, Code> {
-        let mut child = crate::activity::helper_command()
+        let mut child = super::activity_helper::command()
             .map_err(|_| FAILED)?
             .arg("--monitor-presentation")
             .stdin(Stdio::piped())

@@ -2,15 +2,17 @@ use super::Calls;
 use crate::platform::{self, AwakeHold, Code, KeepAwake};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 
 /// Supports every field. Records each hold and counts the live ones.
 #[derive(Default)]
 pub struct Power {
-    pub held: Calls<(KeepAwake, Option<u64>)>,
+    pub held: Calls<(KeepAwake, Option<u32>)>,
     pub live: Arc<AtomicUsize>,
-    pub on_charger: bool,
+    /// What a reading of the charger answers.
+    pub charger: Mutex<Option<bool>>,
+    pub charger_readings: AtomicUsize,
     pub lid_sleep_disabled: AtomicBool,
     pub lid_authorized: AtomicBool,
 }
@@ -34,14 +36,19 @@ impl platform::Power for Power {
         KeepAwake { system_idle: true, display: true, disk: true, system_on_charger: true, user_active: true }
     }
 
-    fn hold(&self, how: &KeepAwake, seconds: Option<u64>) -> Result<Box<dyn AwakeHold>, Code> {
+    fn hold(&self, how: &KeepAwake, seconds: Option<u32>) -> Result<Box<dyn AwakeHold>, Code> {
         self.held.push((*how, seconds));
         self.live.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Hold(self.live.clone())))
     }
 
-    fn on_charger(&self) -> bool {
-        self.on_charger
+    fn on_charger(&self) -> Option<bool> {
+        self.charger_readings.fetch_add(1, Ordering::SeqCst);
+        *self.charger.lock().unwrap()
+    }
+
+    fn supports_lid(&self) -> bool {
+        true
     }
 
     fn lid_sleep_disabled(&self) -> bool {

@@ -36,6 +36,7 @@ mod meetings;
 mod notifier;
 pub mod panel_window;
 mod power;
+mod presence;
 pub mod private;
 mod processes;
 mod screen;
@@ -130,11 +131,14 @@ pub use channel::CHANNEL_PATH_MAX;
 pub use imp::local::peer;
 /// Runs a closure with the native window and web view of a Tauri window, on the thread that owns windows.
 pub use imp::meeting_window::with_native;
+/// The helper that draws the icons of applications.
+#[cfg(target_os = "macos")]
+pub use imp::activity_helper;
 pub use local::Peer;
 
 pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp, RunningApp};
 pub use clipboard::Clipboard;
-pub use device_info::{DeviceInfo, DeviceKind, Interface};
+pub use device_info::{safe_current_user, safe_user, DeviceInfo, DeviceKind, Interface};
 pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
 pub use documents::{BackupExclusion, Documents};
 pub use global_shortcut::{
@@ -153,6 +157,7 @@ pub use meeting_window::{FloatingWindow, Frame, Look, Native};
 pub use meetings::{MeetingSupport, Reason, Support};
 pub use notifier::{Answer, Button, Notice, Notifier, OnAnswer, Permission, Sound};
 pub use power::{AwakeHold, KeepAwake, Power};
+pub use presence::{InputPermission, Presence, PresenceSession};
 pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
 pub use screen::{ScreenSharing, ScreenState};
 pub use screen_cover::{Cover, Report as CoverReport, ScreenCover, Watching};
@@ -253,6 +258,7 @@ pub struct System {
     pub discovery: Arc<dyn Discovery>,
     pub device: Arc<dyn DeviceInfo>,
     pub power: Arc<dyn Power>,
+    pub presence: Arc<dyn Presence>,
     pub notifier: Arc<dyn Notifier>,
     pub clipboard: Arc<dyn Clipboard>,
     pub login_item: Arc<dyn LoginItem>,
@@ -359,7 +365,7 @@ mod tests {
         assert_eq!(system.clipboard.write("text", true), Err(UNSUPPORTED));
         assert_eq!(system.web_page.open("https://example.com/"), Err(UNSUPPORTED));
         assert!(system.processes.list_own().is_empty());
-        assert!(!system.power.on_charger());
+        assert_eq!(system.power.on_charger(), None);
     }
 
     #[test]

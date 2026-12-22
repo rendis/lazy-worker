@@ -12,15 +12,19 @@ pub(super) async fn run(
     match request {
         Request::GetStatuses => json(locked("workerUnavailable")?.statuses()),
         Request::GetLidStatus => json(locked("workerUnavailable")?.lid.status()),
-        Request::GetActivityAccessibility => json(
-            tauri::async_runtime::spawn_blocking(activity::accessibility_status)
-                .await
-                .unwrap_or("unavailable"),
-        ),
-        Request::ListCaffeinateProcesses => {
-            let applications = app.state::<crate::platform::System>().applications.clone();
+        Request::GetActivityAccessibility => {
+            let presence = app.state::<crate::platform::System>().presence.clone();
             json(
-                tauri::async_runtime::spawn_blocking(move || caffeinate::list_processes(applications.running_apps()))
+                tauri::async_runtime::spawn_blocking(move || activity::accessibility_status(&*presence))
+                    .await
+                    .unwrap_or("unavailable"),
+            )
+        }
+        Request::ListCaffeinateProcesses => {
+            let system = app.state::<crate::platform::System>();
+            let (applications, processes) = (system.applications.clone(), system.processes.clone());
+            json(
+                tauri::async_runtime::spawn_blocking(move || caffeinate::list_processes(applications.running_apps(), &*processes))
                     .await
                     .map_err(|_| "caffeinateProcessListFailed")??,
             )
@@ -84,13 +88,16 @@ pub(super) async fn run(
         Request::StopSelectedTools => json(locked("workerUnavailable")?.stop_selected()),
         Request::SetLidMode { mode } => {
             if cfg!(feature = "local-preview") { return Err("unsupported"); }
-            set_lid_mode(origin, controller, mode).await
+            set_lid_mode(origin, app, controller, mode).await
         }
-        Request::RequestActivityAccessibility => json(
-            tauri::async_runtime::spawn_blocking(activity::request_accessibility)
-                .await
-                .map_err(|_| "accessibilityRequestFailed")??,
-        ),
+        Request::RequestActivityAccessibility => {
+            let presence = app.state::<crate::platform::System>().presence.clone();
+            json(
+                tauri::async_runtime::spawn_blocking(move || presence.request_permission())
+                    .await
+                    .map_err(|_| "accessibilityRequestFailed")??,
+            )
+        }
         _ => Err("badRequest"),
     }
 }
@@ -98,6 +105,7 @@ pub(super) async fn run(
 /// Saves the closed-lid choice. A choice that changes the system asks for the one-time permission first.
 async fn set_lid_mode(
     origin: Origin,
+    app: &AppHandle,
     controller: &Controller,
     mode: LidMode,
 ) -> Result<Value, &'static str> {
@@ -106,9 +114,10 @@ async fn set_lid_mode(
         let tools = controller.lock().map_err(|_| "workerUnavailable")?;
         mode != LidMode::Sleep || tools.lid.status().external || tools.lid.managed()
     };
-    if origin.lid_prompt(changes_system, lid::Lid::is_authorized())? {
+    let power = app.state::<crate::platform::System>().power.clone();
+    if origin.lid_prompt(changes_system, power.lid_authorized())? {
         // The administrator prompt can stay open for a long time, so it runs without the lock.
-        tauri::async_runtime::spawn_blocking(lid::Lid::authorize)
+        tauri::async_runtime::spawn_blocking(move || if power.lid_authorized() { Ok(()) } else { power.authorize_lid() })
             .await
             .map_err(|_| "lidAuthorizationFailed")??;
     }
