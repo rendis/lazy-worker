@@ -114,6 +114,9 @@ extern "C" {
 
 type Callback = Arc<dyn Fn() + Send + Sync>;
 
+// Carbon initializes shared event tables even during a conflict probe. Serialize the
+// native calls and ownership changes so probes cannot race registration or teardown.
+static HOTKEY_ACCESS: Mutex<()> = Mutex::new(());
 static CALLBACKS: OnceLock<Mutex<HashMap<u32, Callback>>> = OnceLock::new();
 /// `(code, modifiers)` pairs currently owned by this process so conflict probing ignores our own active hotkey.
 static OWNED_HOTKEYS: OnceLock<Mutex<HashMap<u32, (u32, u32)>>> = OnceLock::new();
@@ -278,6 +281,7 @@ struct CarbonRegistration {
 
 impl Drop for CarbonRegistration {
     fn drop(&mut self) {
+        let _access = HOTKEY_ACCESS.lock().unwrap_or_else(|err| err.into_inner());
         if let Ok(mut map) = callbacks().lock() {
             map.remove(&self.id);
         }
@@ -425,6 +429,7 @@ fn other_app_holds_hotkey(code: u32, modifiers: u32) -> bool {
 
 impl GlobalShortcut for CarbonShortcut {
     fn check_conflict(&self, shortcut: &Shortcut) -> Option<ShortcutConflict> {
+        let _access = HOTKEY_ACCESS.lock().unwrap_or_else(|err| err.into_inner());
         let normalized = shortcut.normalized().ok()?;
         let code = key_code(&normalized.key)?;
         let modifiers = modifier_bits(&normalized);
@@ -442,6 +447,7 @@ impl GlobalShortcut for CarbonShortcut {
         shortcut: &Shortcut,
         on_press: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn ShortcutRegistration>, Code> {
+        let _access = HOTKEY_ACCESS.lock().unwrap_or_else(|err| err.into_inner());
         let normalized = shortcut.normalized()?;
         let code = key_code(&normalized.key).ok_or(SHORTCUT_INVALID)?;
         let modifiers = modifier_bits(&normalized);
@@ -520,6 +526,9 @@ mod tests {
 
     #[test]
     fn register_and_unregister_unused_shortcut_succeeds() {
+        // The exclusive combination is shared by every parallel copy of this suite.
+        let lock = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        lock.lock().unwrap();
         let adapter = CarbonShortcut;
         let combo = Shortcut {
             enabled: true,
