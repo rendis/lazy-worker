@@ -4,5 +4,5 @@ use crate::platform::{unix::jobs::Groups, Jobs};
 use std::sync::Arc;
 
 pub fn adapter() -> Arc<dyn Jobs> {
-    Arc::new(Groups(super::processes::adapter()))
+    Arc::new(Groups)
 }

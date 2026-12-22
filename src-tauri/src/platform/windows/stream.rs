@@ -195,6 +195,10 @@ impl Write for LocalStream {
 pub struct LocalListener(TcpStream);
 
 impl LocalListener {
+    pub fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        self.0.set_nonblocking(on)
+    }
+
     /// The path must be new. Its folder says who may connect.
     pub fn bind(path: impl AsRef<Path>) -> io::Result<Self> {
         let (stream, address) = (socket()?, address(path.as_ref())?);

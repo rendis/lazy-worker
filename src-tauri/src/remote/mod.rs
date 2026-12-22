@@ -16,6 +16,7 @@ pub mod destination;
 pub mod device_key;
 pub mod discovery;
 pub mod files;
+#[cfg(unix)]
 pub mod helper;
 pub mod hub;
 pub mod hub_channels;
@@ -49,7 +50,7 @@ pub mod user_auth;
 pub mod window;
 pub mod wire;
 
-use crate::platform::{self, private::Fault};
+use crate::platform;
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -213,23 +214,7 @@ pub(crate) fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Creates the directory with mode 0700. Fixes the mode of an existing one that we own and
-/// refuses one that someone else owns or that is a link.
-pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), &'static str> {
-    match fs::symlink_metadata(path) {
-        // The path is looked at before anything changes: a link never lends its target our permissions.
-        Ok(meta) if !meta.is_dir() => return Err("remoteDirInvalid"),
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => platform::create_private_dir(path).map_err(|_| "remoteIo")?,
-        Err(_) => return Err("remoteIo"),
-    }
-    match platform::check_private(path) {
-        Ok(()) => Ok(()),
-        Err(Fault::Open) => platform::make_private(path).map_err(|_| "remoteIo"),
-        Err(Fault::Owner) => Err("remoteDirOwner"),
-        Err(Fault::Io) => Err("remoteIo"),
-    }
-}
+pub(crate) use platform::ensure_private_dir;
 
 /// Checks a regular file that we own and that group and others cannot touch.
 pub(crate) fn check_private_file(path: &Path) -> Result<(), &'static str> {

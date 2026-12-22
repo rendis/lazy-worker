@@ -170,8 +170,8 @@ mod tests {
             cwd: None,
             io: platform::Io::Inherit,
         };
-        system.terminal.open("Client", &run).unwrap();
-        assert_eq!(terminal.opened.all(), vec![("Client".to_owned(), run)]);
+        system.terminal.open("Client", &run, platform::Setup::Person).unwrap();
+        assert_eq!(terminal.opened.all(), vec![("Client".to_owned(), run, platform::Setup::Person)]);
     }
 
     #[test]

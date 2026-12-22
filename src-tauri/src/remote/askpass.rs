@@ -148,14 +148,14 @@ impl Claim<'_> {
     }
 }
 
-/// The caller of a connection, or nothing when any part of it cannot be read.
+/// The caller of a connection, or nothing when its own part cannot be read.
 pub fn caller(processes: &dyn Processes, stream: &LocalStream) -> Option<Caller> {
     let pid = platform::peer(stream)?.process?;
     let mut ancestors = Vec::new();
     let mut parent = processes.owner(pid)?.parent;
     while parent.0 > 1 && ancestors.len() < MAX_ANCESTORS {
-        let owner = processes.owner(parent)?;
-        let program = processes.program(parent)?;
+        // A process above that is gone or hidden ends the walk. `verify` needs what it looks for to be on the list.
+        let (Some(owner), Some(program)) = (processes.owner(parent), processes.program(parent)) else { break };
         ancestors.push(Ancestor { pid: i32::try_from(parent.0).ok()?, user: owner.user, program });
         parent = owner.parent;
     }

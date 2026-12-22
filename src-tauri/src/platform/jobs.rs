@@ -1,6 +1,6 @@
 //! Starting a program as a job: in a group of its own, which ends whole.
 
-use super::{Code, ProcessId, ProcessIdentity};
+use super::{Code, ProcessId};
 use std::{ffi::OsString, io::Read, path::PathBuf, time::Duration};
 
 /// What a job reads and where its output goes.
@@ -41,7 +41,6 @@ pub trait Jobs: Send + Sync {
     /// Starts `run` in a group of its own that `Job::end` ends whole.
     fn start(&self, run: &Run) -> Result<Box<dyn Job>, Code>;
     /// The hand-off of a launch: this process becomes the client, or starts it, waits, and exits with its code.
-    /// `report` gets the client's identity before control passes, so the app learns the real
-    /// client process on a system without `exec`. Returns only on failure.
-    fn become_client(&self, run: &Run, report: &mut dyn FnMut(ProcessIdentity)) -> Code;
+    /// The two end together, so the process id of the hand-off stands for the client. Returns only on failure.
+    fn become_client(&self, run: &Run) -> Code;
 }

@@ -41,10 +41,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::providers::ProviderServer;
-/// Providers exist only where the gateway runs. Elsewhere their requests parse and answer `unsupported`.
 use crate::remote::{controlled::Share as HubShare, hub_channels::HubShares};
-/// Sharing between a hub and its devices runs over SSH, which only Unix has here.
-
 
 pub use origin::{Access, Origin, PeerId, Permissions, PROTOCOL};
 pub use request::{MailboxParty, MeetingPermission, Request, WebNotificationKind};

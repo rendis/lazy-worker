@@ -1,7 +1,7 @@
 //! The session of the person on Unix: the login shell and home of the user database.
 
 use crate::platform::{Code, Io, Run, UserSession};
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
 const FALLBACK_SHELL: &str = "/bin/zsh";
 /// The variables that a started program keeps, with every `LC_*`. A secret never reaches the environment of the app,
@@ -48,6 +48,11 @@ fn passwd() -> (Option<String>, Option<String>) {
     (text(entry.pw_shell), text(entry.pw_dir))
 }
 
+/// The arguments that give one line to the shell.
+pub fn line_arguments(line: &str) -> Vec<OsString> {
+    vec!["-c".into(), line.into()]
+}
+
 /// Quotes a word for a POSIX shell only when it needs it, so a copied line stays readable.
 fn word(text: &str) -> String {
     let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@,+%=".contains(&byte));
@@ -68,17 +73,17 @@ impl UserSession for Session {
         if login {
             args.push("-l".into());
         }
-        args.extend(["-c".into(), line.into()]);
+        args.extend(line_arguments(line));
         let mut env: Vec<(String, String)> = std::env::vars_os()
             .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-            .filter(|(name, _)| (KEPT.contains(&name.as_str()) && name != "HOME") || name.starts_with("LC_"))
+            .filter(|(name, _)| self.keeps(name) && name != "HOME")
             .collect();
         env.push(("HOME".into(), self.home.to_string_lossy().into_owned()));
         Run { program: self.shell.clone(), args, env, cwd: Some(self.home.clone()), io: Io::Captured }
     }
 
-    fn base_environment(&self) -> &'static [&'static str] {
-        KEPT
+    fn keeps(&self, name: &str) -> bool {
+        KEPT.contains(&name) || name.starts_with("LC_")
     }
 
     fn command_path(&self) -> Vec<PathBuf> {

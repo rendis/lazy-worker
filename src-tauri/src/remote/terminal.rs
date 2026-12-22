@@ -263,16 +263,6 @@ pub fn chaff_time() -> Duration {
     CHAFF_MIN + Duration::from_millis(extra)
 }
 
-/// The size of the terminal on `fd`, or nothing when it is not a terminal.
-pub fn window_size(fd: i32) -> Option<(u16, u16)> {
-    // SAFETY: the struct is plain data, so all zeros is a valid value.
-    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-    // SAFETY: `TIOCGWINSZ` writes one `winsize` into `size`, which outlives the call.
-    let got = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut size) };
-    let fits = |value: u16| (1..=MAX_DIMENSION).contains(&value);
-    (got == 0 && fits(size.ws_row) && fits(size.ws_col)).then_some((size.ws_row, size.ws_col))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

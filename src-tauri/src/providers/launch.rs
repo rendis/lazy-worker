@@ -25,14 +25,13 @@
 //!    process took within two minutes ends too.
 
 use super::settings::ProviderServer;
-use crate::platform::Processes;
+use crate::platform::{self, Io, Processes, Run};
 use serde::{Deserialize, Serialize};
 use crate::platform::{LocalListener, LocalStream};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -41,9 +40,6 @@ pub const ARGUMENT: &str = "provider-launch";
 /// The variable that carries the token to Codex. Its name goes in `env_key`, never the token.
 pub const CODEX_TOKEN_VARIABLE: &str = "LAZY_WORKER_TOKEN";
 const MAX_PLAN: usize = 64 * 1024;
-
-/// The variables a child keeps from the login shell that started it.
-const KEPT: [&str; 8] = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM", "PATH"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Client {
@@ -180,7 +176,7 @@ pub fn plan(
                 super::settings::check_model(model)?;
                 set(&mut env, "LW_MODEL", model);
             }
-            Plan { program: shell.to_owned(), args: vec!["-c".into(), command.clone()], env }
+            Plan { program: shell.to_owned(), args: line_arguments(command), env }
         }
     };
     Ok(plan)
@@ -197,60 +193,43 @@ pub fn pass_through_plan(client: &Client, proxy: &str, shell: &str) -> Plan {
     match client {
         Client::ClaudeCode => Plan { program: "claude".into(), args: Vec::new(), env },
         Client::Codex => Plan { program: "codex".into(), args: Vec::new(), env },
-        Client::Other(command) => Plan { program: shell.to_owned(), args: vec!["-c".into(), command.clone()], env },
+        Client::Other(command) => Plan { program: shell.to_owned(), args: line_arguments(command), env },
     }
 }
 
-/// Quotes a word for a POSIX shell only when it needs it, so a copied line stays readable.
-fn word(text: &str) -> String {
-    let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@,+%=".contains(&byte));
-    if plain { text.to_owned() } else { quote(text) }
+/// The words that give one line to the shell of the person.
+fn line_arguments(line: &str) -> Vec<String> {
+    platform::line_arguments(line).into_iter().map(|word| word.to_string_lossy().into_owned()).collect()
+}
+
+fn run_of(plan: &Plan, env: Vec<(String, String)>) -> Run {
+    Run { program: (&plan.program).into(), args: plan.args.iter().map(Into::into).collect(), env, cwd: None, io: Io::Inherit }
 }
 
 /// The plan as one line for any terminal: its variables, then the program and its arguments. It runs
 /// exactly what the hand-off would start, except that the shell keeps its other variables.
-pub fn shell_line(plan: &Plan) -> String {
-    let mut parts: Vec<String> = plan.env.iter().map(|(name, value)| format!("{name}={}", if value.is_empty() { String::new() } else { word(value) })).collect();
-    parts.push(word(&plan.program));
-    parts.extend(plan.args.iter().map(|arg| word(arg)));
-    parts.join(" ")
+pub fn shell_line(plan: &Plan) -> Result<String, &'static str> {
+    platform::user_session().render_line(&run_of(plan, plan.env.clone()))
 }
 
 /// The environment of the child: the kept variables of the starting program, then the plan's.
-pub fn child_env(own: impl IntoIterator<Item = (OsString, OsString)>, plan: &[(String, String)]) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = own
+fn child_env(own: impl IntoIterator<Item = (OsString, OsString)>, plan: &[(String, String)]) -> Vec<(String, String)> {
+    let session = platform::user_session();
+    let mut env: Vec<(String, String)> = own
         .into_iter()
-        .filter(|(name, _)| {
-            name.to_str()
-                .is_some_and(|name| KEPT.contains(&name) || name.starts_with("LC_"))
-        })
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| name == "TERM" || session.keeps(name))
         .collect();
     for (name, value) in plan {
-        env.retain(|(key, _)| key.to_str() != Some(name));
-        env.push((name.into(), value.into()));
+        env.retain(|(key, _)| key != name);
+        env.push((name.clone(), value.clone()));
     }
     env
 }
 
-/// The command the starting program `exec`s.
-pub fn command(plan: &Plan, own: impl IntoIterator<Item = (OsString, OsString)>) -> Command {
-    let mut command = crate::spawn::command(&plan.program);
-    command.args(&plan.args).env_clear().envs(child_env(own, &plan.env));
-    command
-}
-
-/// Quotes text for a POSIX shell.
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
-/// The line that the `.command` script runs. It names a socket and this program. Nothing secret.
-pub fn script_line(program: &Path, socket: &Path) -> String {
-    format!(
-        "exec {} {ARGUMENT} {}",
-        quote(&program.to_string_lossy()),
-        quote(&socket.to_string_lossy())
-    )
+/// What a terminal runs for a hand-off. It names a socket and this program. Nothing secret.
+pub fn hand_off_run(program: &Path, socket: &Path) -> Run {
+    Run { program: program.to_owned(), args: vec![ARGUMENT.into(), socket.into()], env: Vec::new(), cwd: None, io: Io::Inherit }
 }
 
 /// The app side of one hand-off.
@@ -337,7 +316,7 @@ pub fn receive(socket: &Path) -> Result<Plan, &'static str> {
 use std::io::Read as _;
 
 /// Started as `<program> provider-launch <socket>` by the `.command` script. It never returns when
-/// the client starts, because `exec` replaces it.
+/// the client starts, because this process becomes it.
 pub fn run_if_requested() -> Option<i32> {
     let args: Vec<OsString> = std::env::args_os().collect();
     if args.get(1).is_none_or(|word| word != ARGUMENT) || args.len() != 3 {
@@ -348,13 +327,13 @@ pub fn run_if_requested() -> Option<i32> {
         Ok(plan) => plan,
         Err(_) => {
             eprintln!("Lazy Worker could not start this session. Open it again from Lazy Worker.");
+            platform::console::hold_window();
             return Some(1);
         }
     };
-    use std::os::unix::process::CommandExt;
-    let error = command(&plan, std::env::vars_os()).exec();
-    let _ = error;
+    let _ = platform::jobs().become_client(&run_of(&plan, child_env(std::env::vars_os(), &plan.env)));
     eprintln!("Lazy Worker could not start {}. Check that it is installed.", plan.program);
+    platform::console::hold_window();
     Some(127)
 }
 
@@ -383,7 +362,7 @@ mod tests {
             args: vec!["-c".into(), "aider --model 'x'".into()],
             env: vec![("OPENAI_API_KEY".into(), "lw_ab".into()), ("EMPTY".into(), String::new()), ("A".into(), "x y".into())],
         };
-        assert_eq!(shell_line(&plan), r#"OPENAI_API_KEY=lw_ab EMPTY= A='x y' /bin/zsh -c 'aider --model '\''x'\'''"#);
+        assert_eq!(shell_line(&plan).unwrap(), r#"OPENAI_API_KEY=lw_ab EMPTY= A='x y' /bin/zsh -c 'aider --model '\''x'\'''"#);
     }
 
     #[test]
@@ -494,14 +473,15 @@ mod tests {
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
         let plan = [("ANTHROPIC_BASE_URL".to_owned(), "http://127.0.0.1:1/anthropic".to_owned())];
         let env = child_env(own.clone(), &plan);
-        let names: Vec<_> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
+        let names: Vec<_> = env.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM", "PATH", "ANTHROPIC_BASE_URL"]);
         assert_eq!(env.last().unwrap().1, "http://127.0.0.1:1/anthropic");
 
         // The real process sees the same: nothing of the app's own environment comes through.
         let probe = Plan { program: "/usr/bin/env".into(), args: Vec::new(), env: vec![("LW_MODEL".into(), "m".into())] };
-        let output = command(&probe, own).output().unwrap();
-        let printed = String::from_utf8(output.stdout).unwrap();
+        let mut job = platform::jobs().start(&Run { io: Io::Captured, ..run_of(&probe, child_env(own, &probe.env)) }).unwrap();
+        let mut printed = String::new();
+        job.output().unwrap().read_to_string(&mut printed).unwrap();
         let mut lines: Vec<_> = printed.lines().map(|line| line.split('=').next().unwrap()).collect();
         lines.sort_unstable();
         assert_eq!(lines, ["HOME", "LANG", "LC_ALL", "LOGNAME", "LW_MODEL", "PATH", "SHELL", "TERM", "TMPDIR", "USER"]);
@@ -516,9 +496,8 @@ mod tests {
         assert_eq!(mode, 0o600);
         assert_eq!(crate::platform::file_mode(&directory).unwrap(), 0o700);
 
-        let line = script_line(Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker"), &socket);
-        assert!(line.starts_with("exec '/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker' provider-launch '"));
-        assert!(!line.contains(TOKEN));
+        let run = hand_off_run(Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker"), &socket);
+        assert_eq!((run.args, run.env), (vec![ARGUMENT.into(), socket.clone().into()], Vec::new()), "it names a socket and nothing secret");
 
         let plan = Plan { program: "claude".into(), args: Vec::new(), env: vec![("ANTHROPIC_AUTH_TOKEN".into(), TOKEN.into())] };
         let sent = plan.clone();

@@ -17,18 +17,11 @@ pub enum Language {
     Es,
 }
 
-#[cfg(target_os = "macos")]
+/// The first language of the person that the app speaks.
 pub fn system_language() -> Language {
-    use objc2_foundation::NSLocale;
-
-    preferred_language(
-        NSLocale::preferredLanguages()
-            .iter()
-            .map(|tag| tag.to_string()),
-    )
+    preferred_language(platform::device().languages())
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn preferred_language(tags: impl IntoIterator<Item = impl AsRef<str>>) -> Language {
     tags.into_iter()
         .find_map(|tag| match tag.as_ref().split(['-', '_']).next()? {
@@ -41,10 +34,7 @@ fn preferred_language(tags: impl IntoIterator<Item = impl AsRef<str>>) -> Langua
 
 /// True when the app speaks Spanish: chosen, or the system's first known language.
 pub fn speaks_spanish(language: Language) -> bool {
-    #[cfg(target_os = "macos")]
-    if matches!(language, Language::System) {
-        return matches!(system_language(), Language::Es);
-    }
+    let language = if matches!(language, Language::System) { system_language() } else { language };
     matches!(language, Language::Es)
 }
 

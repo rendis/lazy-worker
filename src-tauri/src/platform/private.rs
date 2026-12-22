@@ -1,6 +1,9 @@
 //! What makes a file or a folder private to this user. Each system says it its own way (permission bits, an access
 //! list), and the domain only needs to know what is wrong with one that is not.
 
+use super::Code;
+use std::{fs, io::ErrorKind, path::Path};
+
 /// Why a file or folder is not private.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -10,6 +13,24 @@ pub enum Fault {
     Owner,
     /// Another user can reach it.
     Open,
+}
+
+/// Creates the directory with mode 0700. Fixes the mode of an existing one that we own and
+/// refuses one that someone else owns or that is a link.
+pub fn ensure_private_dir(path: &Path) -> Result<(), Code> {
+    match fs::symlink_metadata(path) {
+        // The path is looked at before anything changes: a link never lends its target our permissions.
+        Ok(meta) if !meta.is_dir() => return Err("remoteDirInvalid"),
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => super::create_private_dir(path).map_err(|_| "remoteIo")?,
+        Err(_) => return Err("remoteIo"),
+    }
+    match super::check_private(path) {
+        Ok(()) => Ok(()),
+        Err(Fault::Open) => super::make_private(path).map_err(|_| "remoteIo"),
+        Err(Fault::Owner) => Err("remoteDirOwner"),
+        Err(Fault::Io) => Err("remoteIo"),
+    }
 }
 
 #[cfg(test)]

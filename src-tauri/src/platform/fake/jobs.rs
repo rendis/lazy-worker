@@ -1,5 +1,5 @@
 use super::Calls;
-use crate::platform::{self, Code, Job, ProcessId, ProcessIdentity, Run};
+use crate::platform::{self, Code, Job, ProcessId, Run};
 use std::{io::Read, time::Duration};
 
 /// Records each run. Every job ends at once with exit code 0 and no output.
@@ -32,9 +32,8 @@ impl platform::Jobs for Jobs {
         Ok(Box::new(Done(ProcessId(2000 + self.started.all().len() as u32))))
     }
 
-    fn become_client(&self, run: &Run, report: &mut dyn FnMut(ProcessIdentity)) -> Code {
+    fn become_client(&self, run: &Run) -> Code {
         self.started.push(run.clone());
-        report(ProcessIdentity { pid: ProcessId(std::process::id()), started: (0, 0) });
         "fakeBecameClient"
     }
 }

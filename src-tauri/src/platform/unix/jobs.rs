@@ -1,11 +1,10 @@
 //! Jobs on Unix: a program in a process group of its own. A signal to the group reaches all that it started there.
 
-use crate::platform::{Code, Io, Job, Jobs, ProcessId, ProcessIdentity, Processes, Run};
+use crate::platform::{Code, Io, Job, Jobs, ProcessId, Run};
 use std::{
     io::{PipeReader, Read},
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
-    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -13,7 +12,7 @@ use std::{
 const FAILED: Code = "jobFailed";
 const POLL: Duration = Duration::from_millis(20);
 
-pub struct Groups(pub Arc<dyn Processes>);
+pub struct Groups;
 
 fn command(run: &Run) -> Command {
     let mut command = crate::spawn::command(&run.program);
@@ -60,10 +59,7 @@ impl Jobs for Groups {
     }
 
     /// `exec` keeps the process, so the client is this one.
-    fn become_client(&self, run: &Run, report: &mut dyn FnMut(ProcessIdentity)) -> Code {
-        if let Some(info) = self.0.info(ProcessId(std::process::id())) {
-            report(ProcessIdentity { pid: info.pid, started: info.started });
-        }
+    fn become_client(&self, run: &Run) -> Code {
         let _ = command(run).exec();
         FAILED
     }

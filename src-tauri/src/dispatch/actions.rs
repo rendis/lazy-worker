@@ -19,7 +19,7 @@ pub(super) async fn run(
             .map(|()| Value::Null);
         }
         Request::ActionCommandLine { command, copy } => {
-            crate::remote::shell::action_line(&crate::actions::login_shell(), &command)
+            crate::remote::shell::action_line(&command)
                 .and_then(|line| answer_line(line, copy))
         }
         request @ (Request::ListActions

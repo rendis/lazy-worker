@@ -90,6 +90,21 @@ use windows::files;
 pub use unix::ssh_tools;
 #[cfg(windows)]
 pub use windows::ssh_tools;
+/// Lets this process hold as many open files as the links need.
+#[cfg(unix)]
+pub use unix::open_files::raise_open_files;
+#[cfg(windows)]
+pub use windows::raise_open_files;
+/// The console of a program that this app runs in a terminal.
+#[cfg(unix)]
+pub use unix::console;
+#[cfg(windows)]
+pub use windows::console;
+/// The arguments that give one line to the shell of `UserSession::login_shell`.
+#[cfg(unix)]
+pub use unix::user_session::line_arguments;
+#[cfg(windows)]
+pub use windows::user_session::line_arguments;
 
 /// Local channels: a Unix socket at a path of this device, on macOS and on Windows. `into_async` hands one to the async
 /// runtime.
@@ -117,7 +132,7 @@ pub use local::Peer;
 
 pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp, RunningApp};
 pub use clipboard::Clipboard;
-pub use device_info::{DeviceInfo, DeviceKind};
+pub use device_info::{DeviceInfo, DeviceKind, Interface};
 pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
 pub use documents::{BackupExclusion, Documents};
 pub use global_shortcut::{
@@ -144,7 +159,7 @@ pub use session_activity::SessionActivity;
 pub use app_mirror::{valid_bundle_id, AppMirror, MirrorPermission, MirrorProcess, MirrorSession, MirrorSize, MirrorStatus, MirrorWords, MIRROR_FAILED, MIRROR_NEEDS_SHELL, MIRROR_NOT_ALLOWED, MIRROR_UNSUPPORTED};
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
-pub use terminal::Terminal;
+pub use terminal::{Setup, Terminal};
 pub use language_model::{Embedding, LanguageModel};
 pub use model_servers::{ModelServer, ModelServers, StartedServer, SERVER_NOT_INSTALLED};
 #[allow(unused_imports)]
@@ -162,6 +177,7 @@ pub use channel_secure::{core_dump_limit, mode as file_mode, open_to_everyone};
 pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, write_at};
 
 /// What the domain asks about files and folders that the standard library does not say on every system.
+pub use private::ensure_private_dir;
 pub use files::{check_ours, create_shared_dir, free_space, is_link_refusal, is_our_channel, is_privacy_denial, is_trusted_entry, open_no_follow, open_sole_private, owned_by_us, rename_new, same_entry, same_path, config_root, short_private_dir};
 
 use serde::Serialize;
@@ -286,6 +302,29 @@ pub fn user_session() -> Arc<dyn UserSession> {
 pub fn jobs() -> Arc<dyn Jobs> {
     imp::jobs()
 }
+
+/// The facts about this device, from the same adapter that `System` holds.
+pub fn device() -> Arc<dyn DeviceInfo> {
+    imp::device()
+}
+
+/// The terminal sessions of this system, the same adapter `System` holds, for code that runs outside the app.
+pub fn terminal() -> Arc<dyn Terminal> {
+    imp::terminal()
+}
+
+/// Words that a shell reads as syntax unless they are quoted, for the tests of whatever writes a line.
+#[cfg(test)]
+pub const SHELL_TRICKS: [&str; 8] = [
+    "echo hi",
+    "echo 'it''s'",
+    "echo \"$HOME\" `id` $(id)",
+    "a\nb\n'c'\n",
+    "'",
+    "''",
+    "printf '%s' \"a\\\"b\" ; echo $? && ls | wc",
+    "é ü ñ 日本 \\ \t",
+];
 
 /// A session with a shell and a home that a test owns.
 #[cfg(all(unix, test))]

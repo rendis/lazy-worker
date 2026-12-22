@@ -1,19 +1,53 @@
 //! The Windows adapters, one file per intent. An intent that Windows has no adapter for answers `unsupported`, and its
 //! flag in `capabilities` stays off, so the webview says so instead of offering it.
 
+pub mod console;
+pub mod device_info;
 pub mod files;
 pub mod identity;
+pub mod jobs;
+pub mod processes;
 pub mod secure;
 pub mod ssh_tools;
 pub mod stream;
+pub mod terminal;
+pub mod user_session;
 
-pub use super::unsupported::{installed_identifier, jobs, user_session, meeting_window, released, secrets, settings};
+pub use super::unsupported::{installed_identifier, meeting_window, released, secrets, settings};
 
-use super::{unsupported, System};
+use super::{unsupported, Capabilities, Jobs, DeviceInfo, System, Terminal, UserSession};
+use std::sync::Arc;
 
 pub fn system() -> System {
-    unsupported::system()
+    System {
+        processes: processes::adapter(),
+        jobs: jobs(),
+        user_session: user_session(),
+        terminal: terminal(),
+        device: device(),
+        capabilities: Capabilities { processes: true, jobs: true, terminal: true, ..Capabilities::none() },
+        ..unsupported::system()
+    }
 }
+
+pub fn jobs() -> Arc<dyn Jobs> {
+    jobs::adapter()
+}
+
+pub fn user_session() -> Arc<dyn UserSession> {
+    user_session::adapter()
+}
+
+pub fn device() -> Arc<dyn DeviceInfo> {
+    device_info::adapter()
+}
+
+pub fn terminal() -> Arc<dyn Terminal> {
+    terminal::adapter()
+}
+
+/// Windows has no small limit of open files for a process.
+pub fn raise_open_files() {}
 
 /// The local channel facts of Windows.
 pub mod local {

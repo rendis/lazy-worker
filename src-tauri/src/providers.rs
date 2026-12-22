@@ -52,7 +52,7 @@ pub fn sample_server() -> ProviderServer {
 use gateway::{Config, Gateway, Log, Upstreams};
 use launch::{Client, Handoff};
 use serde::Serialize;
-use crate::platform::{ProcessId, Processes};
+use crate::platform::{self, ProcessId, Processes};
 use sessions::{new_token, random_hex, Route, Session, Sessions};
 pub use keys::Secret;
 use std::{
@@ -104,8 +104,8 @@ fn bounded(names: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// Opens the `.command` line in Terminal. Tests give their own.
-pub type Opener = dyn Fn(&str, &str) -> Result<(), &'static str> + Send + Sync;
+/// Opens the hand-off in a terminal under a title. Tests give their own.
+pub type Opener = dyn Fn(&str, &platform::Run) -> Result<(), &'static str> + Send + Sync;
 
 /// Opens a desktop app and finds its process by bundle id. Tests give their own.
 pub trait Desktop: Send + Sync {
@@ -149,15 +149,15 @@ pub struct Line {
 }
 
 impl Line {
-    fn copied(plan: &launch::Plan, token: &str, session: &str) -> Self {
-        let full = launch::shell_line(plan);
-        Self { shown: full.replace(token, MASK), secret: Some(Secret::new(full.into_bytes())), session: Some(session.to_owned()) }
+    fn copied(plan: &launch::Plan, token: &str, session: &str) -> Result<Self, &'static str> {
+        let full = launch::shell_line(plan)?;
+        Ok(Self { shown: full.replace(token, MASK), secret: Some(Secret::new(full.into_bytes())), session: Some(session.to_owned()) })
     }
 
     /// A plan built with `PREVIEW_TOKEN` and port 0, which a launch gives its own port in place of.
-    fn preview(plan: &launch::Plan) -> Self {
-        let shown = launch::shell_line(plan).replace(PREVIEW_TOKEN, MASK).replace("127.0.0.1:0", "127.0.0.1:<port>");
-        Self { shown, secret: None, session: None }
+    fn preview(plan: &launch::Plan) -> Result<Self, &'static str> {
+        let shown = launch::shell_line(plan)?.replace(PREVIEW_TOKEN, MASK).replace("127.0.0.1:0", "127.0.0.1:<port>");
+        Ok(Self { shown, secret: None, session: None })
     }
 }
 
@@ -888,7 +888,7 @@ impl Providers {
         delivery: Delivery,
     ) -> Result<Option<Line>, &'static str> {
         if let Delivery::Preview = delivery {
-            return Ok(Some(Line::preview(&launch::plan(client, server, server.port, PREVIEW_TOKEN, model, proxy, shell)?)));
+            return Line::preview(&launch::plan(client, server, server.port, PREVIEW_TOKEN, model, proxy, shell)?).map(Some);
         }
         let port = self.saved_port(&server.id).ok_or("providerOff")?;
         self.start_session(random_hex(8), &server.id, Route::Saved, proxy, delivery, |token| {
@@ -911,7 +911,7 @@ impl Providers {
         streams: Arc<dyn DeviceStreams>,
     ) -> Result<Option<Line>, &'static str> {
         if let Delivery::Preview = delivery {
-            return Ok(Some(Line::preview(&launch::plan(client, server, 0, PREVIEW_TOKEN, model, None, shell)?)));
+            return Line::preview(&launch::plan(client, server, 0, PREVIEW_TOKEN, model, None, shell)?).map(Some);
         }
         let launch = random_hex(8);
         // A name that no server of this Mac has, so a token of this launch opens no gateway of this Mac.
@@ -943,7 +943,7 @@ impl Providers {
         streams: Arc<dyn DeviceStreams>,
     ) -> Result<Option<Line>, &'static str> {
         if let Delivery::Preview = delivery {
-            return Ok(Some(Line::preview(&launch::pass_through_plan(client, &pass_through::proxy_url(0, PREVIEW_TOKEN), shell))));
+            return Line::preview(&launch::pass_through_plan(client, &pass_through::proxy_url(0, PREVIEW_TOKEN), shell)).map(Some);
         }
         let launch = random_hex(8);
         // A name that no provider server has, so the key of this launch opens no gateway.
@@ -1125,7 +1125,10 @@ impl Providers {
         };
         // A copied line holds the token. Nothing opens, and only the pasteboard gets the full line.
         if let Some(copy) = &mut session.copy {
-            let line = Line::copied(&plan, &token, &launch);
+            let line = match Line::copied(&plan, &token, &launch) {
+                Ok(line) => line,
+                Err(error) => return fail(error),
+            };
             copy.line = line.shown.clone();
             self.0.sessions.add(session);
             return Ok(Some(line));
@@ -1137,7 +1140,7 @@ impl Providers {
             Ok(handoff) => handoff,
             Err(error) => return fail(error),
         };
-        let line = launch::script_line(&self.0.program, handoff.path());
+        let run = launch::hand_off_run(&self.0.program, handoff.path());
         let sessions = self.0.sessions.clone();
         let waiting = launch.clone();
         let weak = Arc::downgrade(&self.0);
@@ -1157,7 +1160,7 @@ impl Providers {
                 }
             }
         });
-        match open(&format!("provider-{launch}"), &line) {
+        match open(&format!("provider-{launch}"), &run) {
             Ok(()) => Ok(None),
             Err(error) => fail(error),
         }
@@ -1254,6 +1257,11 @@ pub fn test_providers(keys: Box<dyn KeyStore>, directory: &std::path::Path) -> P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words of a hand-off, as the terminal gets them.
+    fn words(run: &platform::Run) -> String {
+        run.args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>().join(" ")
+    }
     use settings::tests::sample;
     use std::sync::atomic::AtomicUsize;
 
@@ -1369,8 +1377,8 @@ mod tests {
         let mut server = sample();
         let opened = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = opened.clone();
-        let open = move |_: &str, line: &str| {
-            seen.lock().unwrap().push(line.to_owned());
+        let open = move |_: &str, run: &platform::Run| {
+            seen.lock().unwrap().push(words(run));
             Ok(())
         };
         // Off means off: no gateway of its own starts, and nothing opens.
@@ -1528,8 +1536,8 @@ mod tests {
         let opened = streams.opened.clone();
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = lines.clone();
-        let open = move |_: &str, line: &str| {
-            seen.lock().unwrap().push(line.to_owned());
+        let open = move |_: &str, run: &platform::Run| {
+            seen.lock().unwrap().push(words(run));
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
@@ -1572,8 +1580,8 @@ mod tests {
         let (opened, received) = (streams.opened.clone(), streams.received.clone());
         let lines = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let seen = lines.clone();
-        let open = move |name: &str, line: &str| {
-            seen.lock().unwrap().push((name.to_owned(), line.to_owned()));
+        let open = move |name: &str, run: &platform::Run| {
+            seen.lock().unwrap().push((name.to_owned(), words(run)));
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
@@ -2015,8 +2023,8 @@ mod tests {
         let providers = providers_at(&dir);
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = lines.clone();
-        let open = move |_: &str, line: &str| {
-            seen.lock().unwrap().push(line.to_owned());
+        let open = move |_: &str, run: &platform::Run| {
+            seen.lock().unwrap().push(words(run));
             Ok(())
         };
         let owner = Owner { client: "claude-code".into(), route: crate::proxy::Route::DevicePlan { device: DEVICE.into() } };
@@ -2061,7 +2069,7 @@ mod tests {
         assert!(providers.is_on(&server.id));
         let lines = Arc::new(AtomicUsize::new(0));
         let count = lines.clone();
-        let open = move |_: &str, _: &str| {
+        let open = move |_: &str, _: &platform::Run| {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         };
@@ -2074,7 +2082,7 @@ mod tests {
 
         // A launch that cannot open revokes its token at once.
         start_free(&providers, &mut server);
-        let failing = |_: &str, _: &str| Err("proxyLaunchFailed");
+        let failing = |_: &str, _: &platform::Run| Err("proxyLaunchFailed");
         assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&failing, None)).err(), Some("proxyLaunchFailed"));
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
         assert!(providers.0.own.lock().unwrap().is_empty());
@@ -2094,7 +2102,7 @@ mod tests {
         providers.start_quick(&[server.clone()]);
         assert!(providers.is_on(&server.id));
         server.port = providers.0.saved.lock().unwrap()[&server.id].port();
-        let open = |_: &str, _: &str| Ok(());
+        let open = |_: &str, _: &platform::Run| Ok(());
         providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open, None)).unwrap();
         providers.stop_all();
         assert!(!providers.is_on(&server.id));

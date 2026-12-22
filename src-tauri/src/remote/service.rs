@@ -541,7 +541,7 @@ impl Service {
     /// Opens the stores and starts the socket. Call it once, after the instance lock.
     pub fn start(app: &AppHandle, config_dir: &std::path::Path) -> Self {
         // Before the first link or listener: every stream needs several open files.
-        super::mux::raise_open_files();
+        crate::platform::raise_open_files();
         let home = app.path().home_dir().ok();
         // A preview must not reconcile or remove the installed app's grants, even on first launch.
         let helper = if cfg!(feature = "local-preview") {
@@ -1562,8 +1562,7 @@ impl Service {
         let running = self.running()?;
         let key = running.layout.private_key();
         let device = super::read_small(&running.layout.device_id_file()).ok().flatten();
-        // SAFETY: `getpid` takes no arguments.
-        let app = unsafe { libc::getpid() };
+        let app = i32::try_from(std::process::id()).unwrap_or(0);
         super::askpass::answer(caller, super::askpass::program().as_deref(), app, prompt, &key, || {
             let device = device?;
             super::device_key::store().get(device.trim_end()).ok().flatten()
@@ -1578,7 +1577,7 @@ impl Service {
         self.device(id).ok_or("notPermitted")?.destination()?;
         let program = super::askpass::program().ok_or("terminalFailed")?;
         let token = running.shell_tokens.issue(&peer, super::attach::OPEN_FOR)?;
-        shell::open(&running.layout, &program, &peer, &token)
+        shell::open(&program, &peer, &token)
     }
 
     /// Opens a shell on a device that this one controls, for a terminal that the person here
@@ -1843,12 +1842,8 @@ impl Service {
     /// command can be tried before it is saved. It writes a file and starts a program, so call it
     /// off the main thread. Only the person at this device sends it.
     pub fn test_action(&self, command: &str) -> Result<(), &'static str> {
-        let running = self.running()?;
-        shell::test_in_terminal(
-            &running.layout.remote_dir().join("terminal"),
-            &crate::actions::login_shell(),
-            command,
-        )
+        self.running()?;
+        shell::test_in_terminal(command)
     }
 
     pub fn pairing_state(&self) -> devices::Pairing {

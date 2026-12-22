@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// Provider servers run only where the gateway does.
-
 /// Runs a provider request. Keys go to the Keychain and come back as `hasKey` only.
 pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
     use super::launch::{provider_route, route_line, Mode};

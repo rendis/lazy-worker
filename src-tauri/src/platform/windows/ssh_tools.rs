@@ -15,8 +15,13 @@ fn folder(ask: unsafe extern "system" fn(*mut u16, u32) -> u32) -> PathBuf {
     PathBuf::from(OsString::from_wide(&buffer[..length.min(buffer.len())]))
 }
 
+/// The folder of the programs of Windows, which only the system writes.
+pub fn system_folder() -> PathBuf {
+    folder(GetSystemDirectoryW)
+}
+
 fn program(name: &str) -> String {
-    folder(GetSystemDirectoryW).join("OpenSSH").join(name).to_string_lossy().into_owned()
+    system_folder().join("OpenSSH").join(name).to_string_lossy().into_owned()
 }
 
 pub fn client() -> &'static str {
@@ -36,7 +41,7 @@ pub fn keyscan() -> &'static str {
 
 /// The whole environment of these programs. Without `SystemRoot` no program of Windows opens a socket.
 pub fn environment() -> Vec<(&'static str, OsString)> {
-    let mut list = vec![("SystemRoot", folder(GetSystemWindowsDirectoryW).into_os_string()), ("PATH", folder(GetSystemDirectoryW).into_os_string())];
+    let mut list = vec![("SystemRoot", folder(GetSystemWindowsDirectoryW).into_os_string()), ("PATH", system_folder().into_os_string())];
     for name in ["USERPROFILE", "ProgramData", "TEMP"] {
         list.extend(std::env::var_os(name).map(|value| (name, value)));
     }

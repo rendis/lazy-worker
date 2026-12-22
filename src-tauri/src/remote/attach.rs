@@ -22,6 +22,7 @@ use super::{
     wire::{read_line, MAX_RESPONSE_LINE},
     Layout,
 };
+use crate::platform::console;
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -29,8 +30,8 @@ use std::{
     path::Path,
     process::{Child, ChildStdin, ChildStdout},
     sync::{
-        atomic::{AtomicI32, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+        mpsc, Arc, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -309,6 +310,7 @@ pub fn run_if_requested() -> Option<i32> {
     }
     let fail = |text: &str| {
         eprintln!("Lazy Worker: {text}");
+        console::hold_window();
         Some(1)
     };
     let [_, _, peer, token] = args.as_slice() else { return fail(REFUSED) };
@@ -319,7 +321,11 @@ pub fn run_if_requested() -> Option<i32> {
     let Some(socket) = super::app_socket::own_socket() else {
         return fail("the home folder is unknown.");
     };
-    Some(attach(&socket, peer, token))
+    let code = attach(&socket, peer, token);
+    if code != 0 {
+        console::hold_window();
+    }
+    Some(code)
 }
 
 /// Plain words for the person at the terminal, for a shell that did not open.
@@ -332,6 +338,12 @@ fn refusal_text(code: &str) -> String {
         "busy" => "That device has as many shells open as it allows.".to_owned(),
         _ => format!("The shell did not open ({code})."),
     }
+}
+
+/// The size of the window here, when a frame can carry it.
+fn window_size() -> Option<(u16, u16)> {
+    let fits = |value: u16| (1..=terminal::MAX_DIMENSION).contains(&value);
+    console::size().filter(|&(rows, cols)| fits(rows) && fits(cols))
 }
 
 /// Asks the app for the shell, then relays this terminal to it until the shell ends.
@@ -364,33 +376,23 @@ fn attach(socket: &Path, peer: &str, token: &str) -> i32 {
         return 1;
     }
     let _ = reader.get_ref().set_read_timeout(None);
-    let raw = RawMode::enter();
+    let raw = console::Raw::enter();
     let writer = Arc::new(Mutex::new(writer));
     let send = {
         let writer = writer.clone();
         move |frame: Frame| writer.lock().unwrap_or_else(|error| error.into_inner()).write_all(&frame.encode()).is_ok()
     };
     // The size now, and again on each change of the window.
-    if let Some((rows, cols)) = terminal::window_size(0) {
+    if let Some((rows, cols)) = window_size() {
         send(Frame::Resize { rows, cols });
     }
-    if let Some(changes) = window_changes() {
+    {
         let send = send.clone();
-        thread::spawn(move || {
-            let mut changes = changes;
-            let mut byte = [0u8; 64];
-            while matches!(changes.read(&mut byte), Ok(count) if count > 0) {
-                if let Some((rows, cols)) = terminal::window_size(0) {
-                    if !send(Frame::Resize { rows, cols }) {
-                        break;
-                    }
-                }
-            }
-        });
+        console::on_resize(move || window_size().is_none_or(|(rows, cols)| send(Frame::Resize { rows, cols })));
     }
     // What the person types. The end of the input sends nothing: the shell ends on its own.
     thread::spawn(move || {
-        let mut stdin = std::io::stdin().lock();
+        let mut stdin = console::input();
         let mut chunk = vec![0u8; 4096];
         loop {
             match stdin.read(&mut chunk) {
@@ -403,7 +405,7 @@ fn attach(socket: &Path, peer: &str, token: &str) -> i32 {
             }
         }
     });
-    let mut stdout = std::io::stdout().lock();
+    let mut stdout = console::output();
     let code = loop {
         match Frame::read(&mut reader) {
             Ok(Some(Frame::Data(bytes))) => {
@@ -422,95 +424,6 @@ fn attach(socket: &Path, peer: &str, token: &str) -> i32 {
     };
     drop(raw);
     code
-}
-
-/// The settings of the terminal before raw mode, for every way out: a normal end, a signal, and a panic.
-static SAVED: OnceLock<libc::termios> = OnceLock::new();
-/// The pipe that a change of the window size writes to, from its signal handler.
-static WINDOW_PIPE: AtomicI32 = AtomicI32::new(-1);
-
-/// Puts the settings back. It only calls `tcsetattr`, so a signal handler may call it.
-fn restore_terminal() {
-    if let Some(saved) = SAVED.get() {
-        // SAFETY: `tcsetattr` reads the saved settings, which live for the whole program.
-        unsafe { libc::tcsetattr(0, libc::TCSANOW, saved) };
-    }
-}
-
-extern "C" fn on_ending_signal(signal: libc::c_int) {
-    restore_terminal();
-    // SAFETY: `signal` and `raise` are async-signal-safe. The default action then ends the program.
-    unsafe {
-        libc::signal(signal, libc::SIG_DFL);
-        libc::raise(signal);
-    }
-}
-
-extern "C" fn on_window_change(_: libc::c_int) {
-    let fd = WINDOW_PIPE.load(Ordering::Relaxed);
-    if fd >= 0 {
-        // SAFETY: `write` is async-signal-safe. A full pipe already holds a change to read.
-        unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1) };
-    }
-}
-
-/// The terminal of this program in raw mode, as ssh puts it, while this lives. Nothing when the
-/// input is not a terminal.
-struct RawMode;
-
-impl RawMode {
-    fn enter() -> Option<Self> {
-        // SAFETY: the struct is plain data, so all zeros is a valid value.
-        let mut settings: libc::termios = unsafe { std::mem::zeroed() };
-        // SAFETY: `isatty` and `tcgetattr` read the state of descriptor 0 into `settings`.
-        if unsafe { libc::isatty(0) } != 1 || unsafe { libc::tcgetattr(0, &mut settings) } != 0 {
-            return None;
-        }
-        let _ = SAVED.set(settings);
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            restore_terminal();
-            previous(info);
-        }));
-        for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
-            // SAFETY: the handler only calls async-signal-safe functions.
-            unsafe { libc::signal(signal, on_ending_signal as *const () as libc::sighandler_t) };
-        }
-        let mut raw = settings;
-        // SAFETY: `cfmakeraw` changes the copy, and `tcsetattr` reads it.
-        unsafe {
-            libc::cfmakeraw(&mut raw);
-            libc::tcsetattr(0, libc::TCSADRAIN, &raw);
-        }
-        Some(Self)
-    }
-}
-
-impl Drop for RawMode {
-    fn drop(&mut self) {
-        restore_terminal();
-    }
-}
-
-/// A pipe that gets a byte on each change of the window size, or nothing when it cannot be made.
-fn window_changes() -> Option<std::fs::File> {
-    use std::os::fd::FromRawFd;
-    let mut ends = [-1; 2];
-    // SAFETY: `pipe` writes two new descriptors into `ends`.
-    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
-        return None;
-    }
-    for fd in ends {
-        // SAFETY: `fcntl` sets flags on descriptors that this process owns.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-    // SAFETY: as above. A full pipe must never block the handler.
-    unsafe { libc::fcntl(ends[1], libc::F_SETFL, libc::O_NONBLOCK) };
-    WINDOW_PIPE.store(ends[1], Ordering::Relaxed);
-    // SAFETY: the handler only calls async-signal-safe functions.
-    unsafe { libc::signal(libc::SIGWINCH, on_window_change as *const () as libc::sighandler_t) };
-    // SAFETY: the read end is a new descriptor that nothing else owns.
-    Some(unsafe { std::fs::File::from_raw_fd(ends[0]) })
 }
 
 #[cfg(test)]

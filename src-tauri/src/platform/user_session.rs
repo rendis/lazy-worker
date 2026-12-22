@@ -9,8 +9,8 @@ pub trait UserSession: Send + Sync {
     fn login_shell(&self) -> PathBuf;
     /// A run of one command line in that shell. `login` reads the person's startup files first.
     fn shell_command(&self, line: &str, login: bool) -> Run;
-    /// The names of the variables a started program keeps from this process.
-    fn base_environment(&self) -> &'static [&'static str];
+    /// Whether a started program keeps the variable `name` of this process.
+    fn keeps(&self, name: &str) -> bool;
     /// Where the login shell looks for commands.
     fn command_path(&self) -> Vec<PathBuf>;
     /// The line a person pastes into a terminal of this system to start `run`.

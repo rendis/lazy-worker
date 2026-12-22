@@ -122,7 +122,7 @@ pub fn desktop_line(id: &str) -> Option<String> {
     args.push("--args".to_owned());
     args.extend(launch.args);
     let plan = crate::providers::launch::Plan { program: "open".into(), args, env: Vec::new() };
-    Some(crate::providers::launch::shell_line(&plan).replace("127.0.0.1:0", "127.0.0.1:<port>"))
+    Some(crate::providers::launch::shell_line(&plan).ok()?.replace("127.0.0.1:0", "127.0.0.1:<port>"))
 }
 
 /// Opens desktop apps through the system and finds their processes.
@@ -179,12 +179,9 @@ pub fn launch(settings: &ProxySettings, id: &str) -> Result<(), &'static str> {
     platform::launch(id, &command(settings, id)?)
 }
 
-/// Runs a command line in Terminal through a `.command` script named `name`.
-pub fn open_in_terminal(name: &str, command: &str) -> Result<(), &'static str> {
-    if command.starts_with("open ") {
-        return Err("proxyLaunchFailed");
-    }
-    platform::launch(name, command)
+/// Runs the hand-off of a launch in a terminal, with the setup of the person, so the client is found.
+pub fn open_in_terminal(name: &str, run: &crate::platform::Run) -> Result<(), &'static str> {
+    crate::platform::terminal().open(name, run, crate::platform::Setup::Person).map_err(|_| "proxyLaunchFailed")
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -227,7 +224,7 @@ pub fn network() -> Network {
         .map(|address| address.ip())
         .filter(|address| !address.is_loopback() && !address.is_unspecified());
     Network {
-        hostname: platform::hostname(),
+        hostname: crate::platform::device().local_hostname().map(|name| format!("{name}.local")),
         addresses: address.iter().map(ToString::to_string).collect(),
     }
 }
@@ -246,7 +243,7 @@ pub fn quit_running_app(bundle: &str, pid: i32) -> Result<(), &'static str> {
 mod platform {
     use super::Installs;
     use std::{
-        env, fs,
+        env,
         io::Read,
         path::PathBuf,
         process::Stdio,
@@ -268,18 +265,6 @@ mod platform {
             .ok()
             .filter(|shell| shell.ends_with("/zsh") || shell.ends_with("/bash"))
             .unwrap_or_else(|| "/bin/zsh".into())
-    }
-
-    pub fn hostname() -> Option<String> {
-        let output = crate::spawn::command("/usr/sbin/scutil")
-            .args(["--get", "LocalHostName"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        let name = String::from_utf8(output.stdout).ok()?;
-        let name = name.trim();
-        (output.status.success() && !name.is_empty()).then(|| format!("{name}.local"))
     }
 
     /// An app started from Finder has a short PATH. The login shell has the one the user sees in a terminal.
@@ -431,36 +416,13 @@ mod platform {
             };
         }
 
-        let directory = env::temp_dir().join("lazy-worker");
-        fs::create_dir_all(&directory).map_err(|_| "proxyLaunchFailed")?;
-        let script = directory.join(format!("{id}.command"));
-        // The interactive login shell gives the command the PATH the user has in a terminal.
-        // Clearing the screen first leaves only the tool's own interface in the window.
-        fs::write(
-            &script,
-            format!("#!{} -il\nprintf '\\033[3J\\033[H\\033[2J'\n{command}\n", shell()),
-        )
-            .and_then(|()| crate::platform::make_private(&script))
-            .map_err(|_| "proxyLaunchFailed")?;
-        let opened = crate::spawn::command("/usr/bin/open")
-            .args(["-a", "Terminal"])
-            .arg(&script)
-            .stdin(Stdio::null())
-            .status();
-        match opened {
-            Ok(status) if status.success() => Ok(()),
-            _ => Err("proxyLaunchFailed"),
-        }
+        crate::platform::terminal().open_line(id, command).map_err(|_| "proxyLaunchFailed")
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod platform {
     use super::Installs;
-
-    pub fn hostname() -> Option<String> {
-        None
-    }
 
     pub fn detect() -> Installs {
         Installs::default()

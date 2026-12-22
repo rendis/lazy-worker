@@ -217,7 +217,7 @@ pub(super) async fn run(
             }
         }
         Request::GetTailnetAddress => {
-            json(crate::remote::authorized_keys::tailnet_address(&crate::proxy::own_interfaces()).map(|address| address.to_string()))
+            json(crate::remote::authorized_keys::tailnet_address(&crate::platform::device().interfaces()).map(|address| address.to_string()))
         }
         Request::CheckDevice { id } => {
             return tauri::async_runtime::spawn_blocking({

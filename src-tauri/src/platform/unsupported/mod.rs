@@ -6,7 +6,6 @@ use super::*;
 use std::{
     collections::HashSet,
     ffi::OsString,
-    net::IpAddr,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -169,7 +168,7 @@ impl Jobs for Unsupported {
     fn start(&self, _: &Run) -> Result<Box<dyn Job>, Code> {
         Err(UNSUPPORTED)
     }
-    fn become_client(&self, _: &Run, _: &mut dyn FnMut(ProcessIdentity)) -> Code {
+    fn become_client(&self, _: &Run) -> Code {
         UNSUPPORTED
     }
 }
@@ -184,8 +183,8 @@ impl UserSession for Unsupported {
     fn shell_command(&self, _: &str, _: bool) -> Run {
         Run { program: PathBuf::new(), args: Vec::new(), env: Vec::new(), cwd: None, io: Io::Detached }
     }
-    fn base_environment(&self) -> &'static [&'static str] {
-        &[]
+    fn keeps(&self, _: &str) -> bool {
+        false
     }
     fn command_path(&self) -> Vec<PathBuf> {
         Vec::new()
@@ -196,7 +195,10 @@ impl UserSession for Unsupported {
 }
 
 impl Terminal for Unsupported {
-    fn open(&self, _: &str, _: &Run) -> Result<(), Code> {
+    fn open(&self, _: &str, _: &Run, _: Setup) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn open_line(&self, _: &str, _: &str) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
 }
@@ -328,7 +330,7 @@ impl DeviceInfo for Unsupported {
     fn local_hostname(&self) -> Option<String> {
         None
     }
-    fn own_addresses(&self) -> Vec<IpAddr> {
+    fn interfaces(&self) -> Vec<Interface> {
         Vec::new()
     }
     fn languages(&self) -> Vec<String> {

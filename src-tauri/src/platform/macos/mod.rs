@@ -58,7 +58,7 @@ pub fn system() -> System {
         ssh_server: ssh_server::adapter(),
         screen: screen::adapter(),
         discovery: discovery::adapter(),
-        device: device_info::adapter(),
+        device: device(),
         power: power::adapter(),
         notifier: notifier::adapter(),
         clipboard: clipboard::adapter(),
@@ -82,12 +82,20 @@ pub fn system() -> System {
         session_activity: session_activity::adapter(),
         install: install::adapter(),
         whiteboard_host: whiteboard_host::adapter(),
-        capabilities: Capabilities { processes: true, jobs: true, meetings, whiteboard: true, ..Capabilities::none() },
+        capabilities: Capabilities { processes: true, jobs: true, terminal: true, meetings, whiteboard: true, ..Capabilities::none() },
     }
 }
 
 pub fn user_session() -> Arc<dyn super::UserSession> {
     user_session::adapter()
+}
+
+pub fn device() -> Arc<dyn super::DeviceInfo> {
+    device_info::adapter()
+}
+
+pub fn terminal() -> Arc<dyn super::Terminal> {
+    terminal::adapter()
 }
 
 pub fn jobs() -> Arc<dyn super::Jobs> {

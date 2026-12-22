@@ -1385,8 +1385,8 @@ fn the_hub_serves_a_device_over_one_link_for_each_service_that_only_the_hub_open
     let streams: Arc<dyn DeviceStreams> = Arc::new(HubStreams(rig.hub_channels.clone()));
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened = lines.clone();
-    let open = move |_: &str, line: &str| {
-        opened.lock().unwrap().push(line.to_owned());
+    let open = move |_: &str, run: &crate::platform::Run| {
+        opened.lock().unwrap().push(run.args[1].to_string_lossy().into_owned());
         Ok(())
     };
     device.launch_device(ID_A, &stand_in, &Client::ClaudeCode, None, "/bin/zsh", crate::providers::Delivery::Open(&open, None), streams.clone()).unwrap();
@@ -1649,8 +1649,8 @@ fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cu
     });
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened = lines.clone();
-    let open = move |_: &str, line: &str| {
-        opened.lock().unwrap().push(line.to_owned());
+    let open = move |_: &str, run: &crate::platform::Run| {
+        opened.lock().unwrap().push(run.args[1].to_string_lossy().into_owned());
         Ok(())
     };
     controller
@@ -1810,8 +1810,8 @@ fn a_tunnel_through_the_pass_through_of_another_device_carries_bytes_both_ways_a
     });
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened = lines.clone();
-    let open = move |_: &str, line: &str| {
-        opened.lock().unwrap().push(line.to_owned());
+    let open = move |_: &str, run: &crate::platform::Run| {
+        opened.lock().unwrap().push(run.args[1].to_string_lossy().into_owned());
         Ok(())
     };
     controller.launch_pass_through(peer().as_str(), &Client::ClaudeCode, "/bin/zsh", crate::providers::Delivery::Open(&open, None), streams).unwrap();

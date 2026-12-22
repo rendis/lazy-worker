@@ -1,5 +1,6 @@
 //! What this device shows in the Devices view: its name and its kind.
 
+use crate::platform;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,25 +376,6 @@ pub struct KeysWarning {
     pub time: u64,
 }
 
-#[cfg(target_os = "macos")]
-#[path = "devices/macos.rs"]
-mod platform;
-
-#[cfg(not(target_os = "macos"))]
-mod platform {
-    use super::{Device, Kind};
-
-    pub fn this_device() -> Device {
-        let name = std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_default();
-        Device {
-            name: name.trim().to_owned(),
-            kind: Kind::Desktop,
-        }
-    }
-}
-
 /// What the Devices view reads from the stores, before the system is asked anything.
 pub struct Stores {
     pub controllers: Vec<Controller>,
@@ -409,14 +391,19 @@ pub struct Stores {
 
 /// This device by its name and kind. It runs commands, so call it off the main thread.
 pub fn this_device() -> Device {
-    platform::this_device()
+    let device = platform::device();
+    let kind = match device.kind() {
+        platform::DeviceKind::Laptop => Kind::Laptop,
+        platform::DeviceKind::Desktop => Kind::Desktop,
+    };
+    Device { name: device.name().unwrap_or_default(), kind }
 }
 
 /// Reads the system, so call it off the main thread.
 pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
     Overview {
         this_device: ThisDevice {
-            device: platform::this_device(),
+            device: this_device(),
             remote_access,
             pairing: stores.pairing,
             account: crate::remote::pairing::current_account(),
@@ -432,23 +419,6 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
         devices: stores.devices,
         leaving: stores.leaving,
     }
-}
-
-/// `pmset -g batt` lists an `InternalBattery` item on a laptop. A desktop lists only its power source.
-#[cfg(any(target_os = "macos", test))]
-fn kind_from_power_report(report: &str) -> Kind {
-    if report.contains("InternalBattery") {
-        Kind::Laptop
-    } else {
-        Kind::Desktop
-    }
-}
-
-/// The name a command printed: one trimmed line, or nothing when it is empty.
-#[cfg(any(target_os = "macos", test))]
-fn name_from_output(output: &str) -> Option<String> {
-    let name = output.lines().next()?.trim();
-    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[cfg(test)]
@@ -472,31 +442,6 @@ mod tests {
         let counts = ShareCounts::new(&[&all, &kept, &all], &providers);
         assert_eq!(counts.pass_through, 2);
         assert_eq!((counts.providers["p-kimi"], counts.providers["p-glm"]), (2, 3));
-    }
-
-    #[test]
-    fn a_power_report_with_an_internal_battery_is_a_laptop() {
-        let report = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1) 87%; discharging; 5:12 remaining present: true\n";
-        assert_eq!(kind_from_power_report(report), Kind::Laptop);
-    }
-
-    #[test]
-    fn a_power_report_without_a_battery_is_a_desktop() {
-        assert_eq!(
-            kind_from_power_report("Now drawing from 'AC Power'\n"),
-            Kind::Desktop
-        );
-        assert_eq!(kind_from_power_report(""), Kind::Desktop);
-    }
-
-    #[test]
-    fn a_name_is_the_first_line_without_its_edges() {
-        assert_eq!(
-            name_from_output("  Alex’s MacBook Pro \n"),
-            Some("Alex’s MacBook Pro".into())
-        );
-        assert_eq!(name_from_output("\n"), None);
-        assert_eq!(name_from_output(""), None);
     }
 
     #[test]

@@ -3,7 +3,6 @@ mod server;
 
 pub use apps::{desktop_bundle, BuiltIn, desktop_launch, desktop_line, detect, launch, network, open_in_terminal, plan_command, quit_running_app, running_app_pid, DesktopLaunch, Installs, SystemDesktop};
 pub use server::{LogEntry, Peer, Streams};
-pub(crate) use server::interfaces::own_interfaces;
 
 use serde::{Deserialize, Serialize};
 use server::Server;

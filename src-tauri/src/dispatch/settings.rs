@@ -27,10 +27,7 @@ pub(super) async fn run(
             json(true)
         }
         Request::GetSystemLanguage => {
-            #[cfg(target_os = "macos")]
-            return json(Some(crate::preferences::system_language()));
-            #[cfg(not(target_os = "macos"))]
-            json(None::<Language>)
+            json(Some(crate::preferences::system_language()))
         }
         Request::GetViewer => {
             let preferences = locked("workerUnavailable")?.activity.preferences();

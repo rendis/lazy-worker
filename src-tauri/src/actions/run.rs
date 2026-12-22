@@ -295,7 +295,7 @@ mod tests {
         let names: Vec<&str> = view.output.lines().filter_map(|line| line.split('=').next()).collect();
         assert!(names.contains(&"HOME"), "{names:?}");
         for name in &names {
-            assert!(platform::user_session().base_environment().contains(name) || name.starts_with("LC_") || SHELL_SETS.contains(name), "{name}");
+            assert!(platform::user_session().keeps(name) || SHELL_SETS.contains(name), "{name}");
         }
         fs::remove_dir_all(home).unwrap();
     }

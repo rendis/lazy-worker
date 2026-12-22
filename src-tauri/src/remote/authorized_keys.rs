@@ -7,6 +7,7 @@
 //! every state of the grant. A line of an older build that still has `pty` is written again
 //! without it at the next refresh, which runs at launch.
 
+use crate::platform::Interface;
 use crate::platform;
 use super::{
     identity::{parse_public_key, DeviceId},
@@ -36,16 +37,16 @@ pub const DEFAULT_NETWORKS: [&str; 6] = [
 /// tailnet (`on_tailnet`). It stands after the private IPv4 networks.
 pub const TAILNET: &str = "100.64.0.0/10";
 
-/// Whether this Mac has an address of `TAILNET` on a tunnel (`utun`), as Tailscale and other overlay
+/// Whether this Mac has an address of `TAILNET` on a tunnel, as Tailscale and other overlay
 /// networks make one. The same range on another interface is the network of a provider.
-pub fn on_tailnet(interfaces: &[(String, std::net::IpAddr)]) -> bool {
+pub fn on_tailnet(interfaces: &[Interface]) -> bool {
     tailnet_address(interfaces).is_some()
 }
 
-/// The first address of `TAILNET` on a tunnel (`utun`) of this Mac, as `on_tailnet` finds it.
-pub fn tailnet_address(interfaces: &[(String, std::net::IpAddr)]) -> Option<std::net::Ipv4Addr> {
-    interfaces.iter().find_map(|(name, address)| match address {
-        std::net::IpAddr::V4(v4) if name.starts_with("utun") && in_tailnet(*v4) => Some(*v4),
+/// The first address of `TAILNET` on a tunnel of this Mac, as `on_tailnet` finds it.
+pub fn tailnet_address(interfaces: &[Interface]) -> Option<std::net::Ipv4Addr> {
+    interfaces.iter().find_map(|interface| match interface.address {
+        std::net::IpAddr::V4(v4) if interface.tunnel && in_tailnet(v4) => Some(v4),
         _ => None,
     })
 }
@@ -57,7 +58,7 @@ pub fn in_tailnet(address: std::net::Ipv4Addr) -> bool {
 
 /// Whether this Mac is on a tailnet now. A test is never, unless it says so (`with_tailnet`).
 fn tailnet_now() -> bool {
-    !cfg!(test) && on_tailnet(&crate::proxy::own_interfaces())
+    !cfg!(test) && on_tailnet(&crate::platform::device().interfaces())
 }
 
 const COMMENT_PREFIX: &str = "lazy-worker:";
@@ -468,7 +469,7 @@ command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}"
     #[test]
     fn only_a_tunnel_with_a_shared_range_address_is_a_tailnet() {
         let on = |list: &[(&str, &str)]| {
-            on_tailnet(&list.iter().map(|(name, ip)| (name.to_string(), ip.parse().unwrap())).collect::<Vec<_>>())
+            on_tailnet(&list.iter().map(|(name, ip)| Interface { address: ip.parse().unwrap(), tunnel: name.starts_with("utun") }).collect::<Vec<_>>())
         };
         assert!(on(&[("en0", "192.168.1.4"), ("utun4", "100.101.102.103")]));
         assert!(on(&[("utun0", "100.64.0.1")]) && on(&[("utun9", "100.127.255.254")]));
@@ -482,7 +483,7 @@ command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}"
     #[test]
     fn the_tailnet_address_is_the_first_on_a_tunnel_and_nothing_off_a_tailnet() {
         let address = |list: &[(&str, &str)]| {
-            tailnet_address(&list.iter().map(|(name, ip)| (name.to_string(), ip.parse().unwrap())).collect::<Vec<_>>())
+            tailnet_address(&list.iter().map(|(name, ip)| Interface { address: ip.parse().unwrap(), tunnel: name.starts_with("utun") }).collect::<Vec<_>>())
                 .map(|found| found.to_string())
         };
         assert_eq!(
