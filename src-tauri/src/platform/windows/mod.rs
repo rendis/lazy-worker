@@ -7,7 +7,7 @@ pub mod secure;
 pub mod ssh_tools;
 pub mod stream;
 
-pub use super::unsupported::{meeting_window, released, secrets, settings};
+pub use super::unsupported::{installed_identifier, jobs, user_session, meeting_window, released, secrets, settings};
 
 use super::{unsupported, System};
 

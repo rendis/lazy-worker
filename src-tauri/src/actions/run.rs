@@ -1,15 +1,13 @@
-//! Runs one shell command in its own process group and keeps what it prints.
+//! Runs one shell command as a job of its own and keeps what it prints.
 //!
-//! The command runs as `$SHELL -l -c <command>` with stdin closed and the home folder as its working
-//! folder. Output and errors share one pipe, so they stay in the order they were written. Stop and the
-//! time limit send SIGTERM to the whole group, and SIGKILL after a short wait.
+//! The command runs in the login shell of the person (`UserSession::shell_command`) with no input and the home folder as
+//! its working folder. Output and errors share one stream, so they stay in the order they were written. Stop and the
+//! time limit end the whole job (`Job::end`), politely and then by force after a short wait.
 
+use crate::platform::{self, Io, Jobs, Run, UserSession};
 use serde::Serialize;
 use std::{
     io::Read,
-    os::unix::process::CommandExt,
-    path::PathBuf,
-    process::Stdio,
     sync::{Arc, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
@@ -17,7 +15,6 @@ use std::{
 
 /// The most output that a run keeps. The tail stays, and the run says that it was cut.
 pub const MAX_OUTPUT: usize = 256 * 1024;
-const FALLBACK_SHELL: &str = "/bin/zsh";
 /// How long a command that is told to end has before it is killed.
 const KILL_AFTER: Duration = Duration::from_secs(3);
 /// How long the end of the output is awaited after the command ended, when a process that it started still holds the pipe.
@@ -25,60 +22,20 @@ const DRAIN: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(20);
 
 /// How a command is started. Tests replace it so they need no login shell.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Runner {
-    pub shell: PathBuf,
-    pub home: PathBuf,
-    /// Passes `-l`, so the command sees the PATH that the user's terminal has.
+    pub jobs: Arc<dyn Jobs>,
+    pub session: Arc<dyn UserSession>,
+    /// Reads the startup files of the person, so the command sees the PATH that their terminal has.
     pub login: bool,
     pub kill_after: Duration,
 }
 
-/// The variables of the app's environment that a command keeps. A secret never reaches the
-/// app's own environment, and nothing else of it reaches a command.
-const ENV_ALLOWED: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"];
-
-extern "C" {
-    fn geteuid() -> u32;
-}
-
 impl Runner {
-    /// The shell and home of the user that runs this app, from the user database.
+    /// The shell and home of the user that runs this app.
     pub fn system() -> Self {
-        let (shell, home) = passwd();
-        let shell = shell
-            .map(PathBuf::from)
-            .filter(|shell| shell.is_absolute() && shell.is_file())
-            .unwrap_or_else(|| PathBuf::from(FALLBACK_SHELL));
-        let home = home
-            .map(PathBuf::from)
-            .filter(|home| home.is_absolute() && home.is_dir())
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()))
-            .unwrap_or_else(|| PathBuf::from("/"));
-        Self {
-            shell,
-            home,
-            login: true,
-            kill_after: KILL_AFTER,
-        }
+        Self { jobs: platform::jobs(), session: platform::user_session(), login: true, kill_after: KILL_AFTER }
     }
-}
-
-/// The login shell and the home folder in the user database.
-fn passwd() -> (Option<String>, Option<String>) {
-    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut found: *mut libc::passwd = std::ptr::null_mut();
-    let mut buffer = vec![0 as libc::c_char; 8192];
-    // SAFETY: the entry and the buffer outlive the call, and the length is the buffer's own.
-    let status = unsafe { libc::getpwuid_r(geteuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
-    if status != 0 || found.is_null() {
-        return (None, None);
-    }
-    let text = |pointer: *const libc::c_char| {
-        // SAFETY: a non-null field of a found entry points to a text that ends with a zero inside the buffer.
-        (!pointer.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(pointer) }.to_string_lossy().into_owned())
-    };
-    (text(entry.pw_shell), text(entry.pw_dir))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -172,13 +129,6 @@ fn append(inner: &mut Inner, chunk: &[u8]) {
     }
 }
 
-fn signal_group(group: i32, signal: i32) {
-    // SAFETY: `kill` takes numbers only. A negative number names the process group, which this run made.
-    unsafe {
-        libc::kill(-group, signal);
-    }
-}
-
 /// Starts the command and returns at once. `done` is called from the thread that watches it, after the state is final.
 pub fn spawn(
     runner: &Runner,
@@ -219,36 +169,14 @@ fn failed() -> Done {
 }
 
 fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Done {
-    let Ok((mut reader, writer)) = std::io::pipe() else {
+    let run = Run { io: Io::Captured, ..runner.session.shell_command(command, runner.login) };
+    let Ok(mut job) = runner.jobs.start(&run) else {
         return failed();
     };
-    let Ok(second) = writer.try_clone() else {
+    let Some(mut reader) = job.output() else {
+        job.end(runner.kill_after);
         return failed();
     };
-    let mut process = crate::spawn::command(&runner.shell);
-    if runner.login {
-        process.arg("-l");
-    }
-    process.env_clear().envs(std::env::vars_os().filter(|(name, _)| {
-        name.to_str().is_some_and(|name| ENV_ALLOWED.contains(&name) || name.starts_with("LC_"))
-    }));
-    process
-        .arg("-c")
-        .arg(command)
-        .env("HOME", &runner.home)
-        .current_dir(&runner.home)
-        .stdin(Stdio::null())
-        .stdout(second)
-        .stderr(writer)
-        .process_group(0);
-    let spawned = process.spawn();
-    // The command holds the only write ends now. Without this, the reader would never see the end.
-    drop(process);
-    let Ok(mut child) = spawned else {
-        return failed();
-    };
-    let group = i32::try_from(child.id()).unwrap_or(0);
-
     let sink = handle.clone();
     let output = thread::spawn(move || {
         let mut chunk = [0u8; 8192];
@@ -261,82 +189,48 @@ fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Do
     });
 
     let started = Instant::now();
-    let mut asked: Option<Instant> = None;
-    let mut by_stop = false;
-    let mut timed_out = false;
-    let mut killed = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+    let (state, exit_code) = loop {
+        match job.try_wait() {
+            Ok(Some(code)) => break (State::Finished, code),
             Ok(None) => {}
-            Err(_) => break None,
+            Err(_) => break (State::Failed, None),
         }
-        let now = Instant::now();
-        if asked.is_none() {
-            let stopping = handle.0.stop.load(std::sync::atomic::Ordering::SeqCst);
-            if stopping || now.duration_since(started) >= limit {
-                by_stop = stopping;
-                timed_out = !stopping;
-                asked = Some(now);
-                signal_group(group, libc::SIGTERM);
-            }
-        } else if !killed && asked.is_some_and(|at| now.duration_since(at) >= runner.kill_after) {
-            killed = true;
-            signal_group(group, libc::SIGKILL);
+        if handle.0.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            break (State::Stopped, None);
+        }
+        if started.elapsed() >= limit {
+            break (State::TimedOut, None);
         }
         thread::sleep(POLL);
     };
+    // An action ends with all it started, also after its command ended by itself, so a device that may run actions
+    // cannot leave a program running here. A program that must stay is opened with `open` or launchd.
+    job.end(runner.kill_after);
+    // A stopped command may have handled the request to end, and then it has a code of its own.
+    let exit_code = exit_code.or_else(|| job.try_wait().ok().flatten().flatten());
 
-    // An action ends with all it started in its group, so a device that may run actions cannot
-    // leave a program running here. A program that must stay is opened with `open` or launchd.
-    if asked.is_none() {
-        signal_group(group, libc::SIGTERM);
-        let wait = Instant::now() + runner.kill_after;
-        // SAFETY: signal 0 only checks that the group still has a process.
-        while unsafe { libc::kill(-group, 0) } == 0 && Instant::now() < wait {
-            thread::sleep(POLL);
-        }
-        signal_group(group, libc::SIGKILL);
-    }
-
-    // A process that the command started can hold the pipe after the command itself ended.
-    // After a stop or a time limit it gets the same short wait, and then it is killed with the rest.
-    let drain_until = match asked {
-        Some(at) => at + runner.kill_after,
-        None => Instant::now() + DRAIN,
-    };
+    // A process that left the job can still hold the stream.
+    let drain_until = Instant::now() + DRAIN;
     while !output.is_finished() && Instant::now() < drain_until {
         thread::sleep(POLL);
     }
-    if asked.is_some() && !output.is_finished() {
-        signal_group(group, libc::SIGKILL);
-        let wait = Instant::now() + DRAIN;
-        while !output.is_finished() && Instant::now() < wait {
-            thread::sleep(POLL);
-        }
-    }
-    let exit_code = status.and_then(|status| status.code());
-    let state = if status.is_none() {
-        State::Failed
-    } else if by_stop {
-        State::Stopped
-    } else if timed_out {
-        State::TimedOut
-    } else {
-        State::Finished
-    };
     Done { state, exit_code }
 }
 
 #[cfg(test)]
 pub mod testing {
     use super::*;
+    use std::path::PathBuf;
 
     /// `/bin/sh` without a login shell, in a folder that the test owns.
     pub fn runner(home: PathBuf) -> Runner {
+        runner_of("/bin/sh", home)
+    }
+
+    pub fn runner_of(shell: &str, home: PathBuf) -> Runner {
         Runner {
-            shell: PathBuf::from("/bin/sh"),
-            home,
+            jobs: platform::jobs(),
+            session: Arc::new(platform::TestSession { shell: PathBuf::from(shell), home }),
             login: false,
             kill_after: Duration::from_millis(300),
         }
@@ -401,7 +295,7 @@ mod tests {
         let names: Vec<&str> = view.output.lines().filter_map(|line| line.split('=').next()).collect();
         assert!(names.contains(&"HOME"), "{names:?}");
         for name in &names {
-            assert!(ENV_ALLOWED.contains(name) || name.starts_with("LC_") || SHELL_SETS.contains(name), "{name}");
+            assert!(platform::user_session().base_environment().contains(name) || name.starts_with("LC_") || SHELL_SETS.contains(name), "{name}");
         }
         fs::remove_dir_all(home).unwrap();
     }
@@ -409,8 +303,7 @@ mod tests {
     #[test]
     fn a_command_that_cannot_start_fails() {
         let home = scratch("run-fail");
-        let mut bad = runner(home.clone());
-        bad.shell = PathBuf::from("/nonexistent/shell");
+        let bad = runner_of("/nonexistent/shell", home.clone());
         let view = run(&bad, "echo hi", 10);
         assert_eq!((view.state, view.exit_code), (State::Failed, None));
         fs::remove_dir_all(home).unwrap();
@@ -518,7 +411,7 @@ mod tests {
     #[test]
     fn the_system_runner_has_an_absolute_shell_and_home() {
         let runner = Runner::system();
-        assert!(runner.shell.is_absolute() && runner.home.is_absolute());
+        assert!(runner.session.login_shell().is_absolute() && runner.session.home().is_some_and(|home| home.is_absolute()));
         assert!(runner.login);
     }
 }

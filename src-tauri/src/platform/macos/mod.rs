@@ -82,15 +82,23 @@ pub fn system() -> System {
         session_activity: session_activity::adapter(),
         install: install::adapter(),
         whiteboard_host: whiteboard_host::adapter(),
-        capabilities: Capabilities { processes: true, meetings, whiteboard: true, ..Capabilities::none() },
+        capabilities: Capabilities { processes: true, jobs: true, meetings, whiteboard: true, ..Capabilities::none() },
     }
 }
 
-/// The secret store of this process, the one `System` holds.
+pub fn user_session() -> Arc<dyn super::UserSession> {
+    user_session::adapter()
+}
+
+pub fn jobs() -> Arc<dyn super::Jobs> {
+    jobs::adapter()
+}
+
 pub fn settings() -> Arc<dyn crate::platform::SystemSettings> {
     settings::adapter()
 }
 
+/// The secret store of this process, the one `System` holds.
 pub fn secrets() -> Arc<dyn SecretStore> {
     secrets::adapter()
 }

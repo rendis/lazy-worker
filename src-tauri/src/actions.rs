@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager};
 
 /// The login shell that an action runs in, from the user database.
 pub fn login_shell() -> PathBuf {
-    Runner::system().shell
+    crate::platform::user_session().login_shell()
 }
 
 /// Checks the command text of an action: not empty, no NUL byte, at most 4 KiB.

@@ -19,13 +19,11 @@ impl Job for Done {
         Some(Box::new(std::io::empty()))
     }
 
-    fn try_wait(&mut self) -> Result<Option<i32>, Code> {
-        Ok(Some(0))
+    fn try_wait(&mut self) -> Result<Option<Option<i32>>, Code> {
+        Ok(Some(Some(0)))
     }
 
-    fn end(&mut self, _: Duration) -> i32 {
-        0
-    }
+    fn end(&mut self, _: Duration) {}
 }
 
 impl platform::Jobs for Jobs {

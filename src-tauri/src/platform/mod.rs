@@ -277,6 +277,20 @@ pub fn secrets() -> Arc<dyn SecretStore> {
     imp::secrets()
 }
 
+/// The session of the person, the same adapter `System` holds, for code that runs outside the app or before it.
+pub fn user_session() -> Arc<dyn UserSession> {
+    imp::user_session()
+}
+
+/// The jobs of this system, the same adapter `System` holds, for code that runs outside the app or before it.
+pub fn jobs() -> Arc<dyn Jobs> {
+    imp::jobs()
+}
+
+/// A session with a shell and a home that a test owns.
+#[cfg(all(unix, test))]
+pub use unix::user_session::Session as TestSession;
+
 /// The system settings of this system, the same adapter `System` holds, for code that opens a pane outside a request.
 pub fn settings() -> Arc<dyn SystemSettings> {
     imp::settings()
