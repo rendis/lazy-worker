@@ -14,8 +14,9 @@ import { actionButton, confirmCard, iconButton, infoTip, progressBar, switchCont
 import { mountWindow } from "../ui/windows";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { needs, progressOf, setSlot } from "./meeting-readiness";
-import { planGlyph } from "./meetings-engine";
-import { isLow, planName, usageText } from "./meeting-plans";
+import { OWN_SERVERS, planGlyph } from "./meetings-engine";
+import { effortWord, isLow, planName, usageText } from "./meeting-plans";
+import { roleFlag, roleProblem, withoutModel } from "./meeting-roles";
 
 /** A job of Meetings: one row of the table, whatever does it. A new job is one more row. */
 export type Job = "speech" | "voices" | "format" | "summary" | "slides" | "search";
@@ -42,7 +43,7 @@ type Host = {
   chooseRole(role: MeetingRole, from: HTMLElement): void;
   /** Adds a provider: from the catalog, or straight to the form of one template (`openrouter`, `ollama`, `lmstudio`). */
   addProvider(from: HTMLElement, template?: string): void;
-  /** What keeps the summaries from working now, apart from a model. */
+  /** What keeps a job that is on from working now, apart from a model. */
   engineProblem(): Message | undefined;
   refresh(): Promise<void>;
   refreshIcons(): void;
@@ -116,7 +117,6 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     void Promise.all(kinds.map(act)).then(() => host.refresh()).catch(host.fail);
   // A name never breaks at its hyphen ("Qwen3-VL"): the non-breaking hyphen keeps it whole when the line wraps.
   const names = (kinds: MeetingModelKind[]) => kinds.map(kind => (models()?.[kind].name ?? "").replace(/-/g, "\u2011")).join(" + ");
-  const chosen = () => summariesChosen(settings());
 
   type Spec = {
     id: Job; glyph: string; title: Message;
@@ -258,144 +258,87 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
 
   /** A model of a service by its name, never its id. */
   const named = (id: string | undefined | null) => (id ? modelName(id) : "");
-  const effortWordOf = (effort: MeetingsSettings["summary"]["effort"]) =>
-    effort ? fill(t("meetingsEffortWord"), { effort: t(effort === "low" ? "meetingsEffortLow" : effort === "medium" ? "meetingsEffortMedium" : "meetingsEffortHigh").toLowerCase() }) : "";
-  const profileLine = (role: MeetingRole, emptyKey: Message, withUsage = false) => {
+  const profileLine = (role: MeetingRole) => {
     const { engine, effort } = settings()[role];
-    if (engine.kind === "unset") return t(emptyKey);
     if (engine.kind === "plan") {
       return [
         planName(engine.plan, t),
         named(engine.model ?? host.state()?.suggested[role][engine.plan]),
-        effortWordOf(effort),
-        withUsage ? usageText(host.state()?.plans[engine.plan].usage, t, host.language()) : "",
+        effort ? fill(t("meetingsEffortWord"), { effort: effortWord(effort, t).toLowerCase() }) : "",
+        role === "summary" ? usageText(host.state()?.plans[engine.plan].usage, t, host.language()) : "",
       ].filter(Boolean).join(" · ");
     }
-    return [host.servers().find(server => server.id === engine.server)?.name, named(engine.model)].filter(Boolean).join(" · ");
+    return engine.kind === "unset" ? "" : [host.servers().find(server => server.id === engine.server)?.name, named(engine.model)].filter(Boolean).join(" · ");
   };
-  const roleProblem = (role: MeetingRole): Message | undefined => {
-    const state = host.state();
-    if (!state) return undefined;
-    const engine = settings()[role].engine;
-    if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return "problemSignedOut";
-    if (engine.kind === "provider" && !host.servers().some(server => server.id === engine.server)) return "problemProvider";
-    return undefined;
-  };
-  /** Direct trash button that unselects the AI model of a role without deleting any provider or local file. */
-  const removeButton = (role: MeetingRole) => {
-    const remove = iconButton({
-      icon: "trash-2",
-      label: t("jobsRemoveModel"),
-      onClick: () => host.change(current => ({ ...current, [role]: { engine: { kind: "unset" }, effort: null } })),
+
+  /**
+   * The row of a job that a service does: who does it in words, its choice (or the sign-in that ended), its switch, and a
+   * trash button that leaves it with no model. `line` draws the words of a job that also uses a model of this device.
+   */
+  function serviceRow(role: MeetingRole, spec: Pick<Spec, "glyph" | "title" | "info"> & Partial<Pick<Spec, "active">> & {
+    unchosen?: Message; line?(who: string): string; low?(): boolean; off?: Spec["idle"];
+  }) {
+    const flag = roleFlag[role];
+    const on = () => settings()[flag];
+    const has = () => settings()[role].engine.kind !== "unset";
+    const problem = () => (on() ? roleProblem(role, settings(), host.state(), host.servers()) : undefined);
+    const words = h("span");
+    const choose = actionButton({ icon: "sliders-horizontal", label: words, onClick: () => {
+      const { engine } = settings()[role];
+      // A plan whose sign-in ended asks for it again where the person is, without a list in between.
+      if (problem() === "problemSignedOut" && engine.kind === "plan") host.signIn(choose, engine.plan);
+      else if (role === "summary" && !has()) pick("summary", choose);
+      else host.chooseRole(role, choose);
+    } });
+    const power = switchControl({ attributes: { "aria-label": t(spec.title) } });
+    power.input.addEventListener("change", () => {
+      const checked = power.input.checked;
+      host.change(current => ({ ...current, [flag]: checked, firstUseDone: true }));
     });
-    const update = () => {
-      const has = settings()[role].engine.kind !== "unset";
-      remove.button.disabled = !host.enabled() || !has;
-      remove.setLabel(t(has ? "jobsRemoveModel" : "jobsRemoveModelNone"));
-    };
-    return { root: remove.root, update };
-  };
+    const remove = iconButton({ icon: "trash-2", label: t("jobsRemoveModel"), onClick: () => host.change(current => withoutModel(current, role)) });
+    const entry = row({
+      id: role, glyph: spec.glyph, title: spec.title, info: spec.info,
+      all: () => [],
+      active: spec.active ?? (() => []),
+      line: () => {
+        const why = problem();
+        if (why) return t(why);
+        const who = has() ? profileLine(role) : on() ? t(spec.unchosen ?? "jobsUnchosen") : t("meetingsEngineNone");
+        return spec.line?.(who) ?? who;
+      },
+      warn: () => Boolean(problem()) || (on() && spec.low?.() === true),
+      idle: () => {
+        if (!on()) return spec.off?.() ?? { text: t("off"), tone: "dim" };
+        if (problem() || spec.low?.()) return { text: t("statusAttention"), tone: "warn" };
+        if (!has()) return { text: "" };
+        return { text: t(settings()[role].engine.kind === "plan" ? "meetingsPlanConnected" : "jobsReadyPlain"), tone: "good" };
+      },
+      control: h("span", { class: "meetings-job-controls" }, choose, power.root),
+      endAction: remove.root,
+      draw: () => {
+        const signedOut = problem() === "problemSignedOut";
+        const waits = on() && !has();
+        power.input.checked = on();
+        power.input.disabled = !host.enabled();
+        power.input.setAttribute("aria-label", t(spec.title));
+        setText(words, t(signedOut ? "meetingsPlanSignIn" : has() ? "jobsChange" : "statusChoose"));
+        choose.toggleAttribute("data-attention", signedOut || waits);
+        choose.disabled = !host.enabled();
+        entry.root.toggleAttribute("data-unset", waits || Boolean(problem()));
+        remove.button.disabled = !host.enabled() || !has();
+        remove.setLabel(t(has() ? "jobsRemoveModel" : "jobsRemoveModelNone"));
+      },
+    });
+    return entry;
+  }
 
-  // --- Live text (format) --------------------------------------------------------------------------------------------
-
-  const formatWords = choiceWords();
-  const formatChoose = actionButton({ icon: "sliders-horizontal", label: formatWords, onClick: () => {
-    const engine = settings().format.engine;
-    if (roleProblem("format") === "problemSignedOut" && engine.kind === "plan") host.signIn(formatChoose, engine.plan);
-    else host.chooseRole("format", formatChoose);
-  } });
-  const formatSwitch = switchControl({ attributes: { "aria-label": t("meetingsTaskFormat") } });
-  formatSwitch.input.addEventListener("change", () => {
-    const formatEnabled = formatSwitch.input.checked;
-    host.change(current => ({ ...current, formatEnabled, firstUseDone: true }));
-  });
-  const formatRemove = removeButton("format");
-  const format = row({
-    id: "format", glyph: "type", title: "meetingsTaskFormat", info: "jobsInfoFormat",
-    all: () => [],
-    active: () => [],
-    line: () => {
-      const problem = settings().formatEnabled ? roleProblem("format") : undefined;
-      if (problem) return t(problem);
-      return profileLine("format", settings().formatEnabled ? "jobsUnchosen" : "meetingsEngineNone");
-    },
-    warn: () => settings().formatEnabled && (settings().format.engine.kind === "unset" || Boolean(roleProblem("format"))),
-    idle: () => {
-      if (!settings().formatEnabled) return { text: t("off"), tone: "dim" };
-      if (roleProblem("format")) return { text: t("statusAttention"), tone: "warn" };
-      const engine = settings().format.engine;
-      if (engine.kind === "unset") return { text: "" };
-      return { text: t(engine.kind === "plan" ? "meetingsPlanConnected" : "jobsReadyPlain"), tone: "good" };
-    },
-    control: h("span", { class: "meetings-job-controls" }, formatChoose, formatSwitch.root),
-    endAction: formatRemove.root,
-    draw: () => {
-      const on = settings().formatEnabled;
-      const has = settings().format.engine.kind !== "unset";
-      const signedOut = on && roleProblem("format") === "problemSignedOut";
-      formatSwitch.input.checked = on;
-      formatSwitch.input.disabled = !host.enabled();
-      formatSwitch.input.setAttribute("aria-label", t("meetingsTaskFormat"));
-      setText(formatWords, t(signedOut ? "meetingsPlanSignIn" : has ? "jobsChange" : "statusChoose"));
-      formatChoose.toggleAttribute("data-attention", signedOut || (on && !has));
-      formatChoose.disabled = !host.enabled();
-      format.root.toggleAttribute("data-unset", on && (!has || Boolean(roleProblem("format"))));
-      formatRemove.update();
-    },
-  });
-
-  // --- Summaries -----------------------------------------------------------------------------------------------------
-
-  const summaryWords = choiceWords();
-  const summaryChoose = actionButton({ icon: "sliders-horizontal", label: summaryWords });
-  summaryChoose.addEventListener("click", () => {
-    const engine = settings().summary.engine;
-    // A plan whose sign-in ended asks for it again where the person is, without a list in between.
-    if (roleProblem("summary") === "problemSignedOut" && engine.kind === "plan") host.signIn(summaryChoose, engine.plan);
-    else if (chosen()) host.chooseRole("summary", summaryChoose);
-    else pick("summary", summaryChoose);
-  });
-  const summarySwitch = switchControl({ attributes: { "aria-label": t("jobsSummary") } });
-  summarySwitch.input.addEventListener("change", () => {
-    const summariesEnabled = summarySwitch.input.checked;
-    host.change(current => ({ ...current, summariesEnabled, firstUseDone: true }));
-  });
-  const summaryRemove = removeButton("summary");
-  /** The plan that writes the summaries has less left than the limit of the person. */
-  const lowPlan = () => {
-    const engine = settings().summary.engine;
-    return settings().summariesEnabled && engine.kind === "plan" && isLow(host.state()?.plans[engine.plan].usage, settings().planLimit);
-  };
-  const summary = row({
-    id: "summary", glyph: "sparkles", title: "jobsSummary", info: "jobsInfoSummary",
-    all: () => [],
-    active: () => [],
-    line: () => {
-      const on = settings().summariesEnabled;
-      const problem = on ? roleProblem("summary") : undefined;
-      if (problem) return t(problem);
-      return profileLine("summary", on ? "jobsUnchosen" : "meetingsEngineNone", true);
-    },
-    warn: () => lowPlan() || (settings().summariesEnabled && Boolean(roleProblem("summary"))),
-    idle: () => {
-      if (!settings().summariesEnabled) return { text: t("off"), tone: "dim" };
-      if (roleProblem("summary") || lowPlan()) return { text: t("statusAttention"), tone: "warn" };
-      if (!chosen()) return { text: "" };
-      return { text: t(settings().summary.engine.kind === "plan" ? "meetingsPlanConnected" : "jobsReadyPlain"), tone: "good" };
-    },
-    control: h("span", { class: "meetings-job-controls" }, summaryChoose, summarySwitch.root),
-    endAction: summaryRemove.root,
-    draw: () => {
-      const on = settings().summariesEnabled;
-      const signedOut = on && roleProblem("summary") === "problemSignedOut";
-      summarySwitch.input.checked = on;
-      summarySwitch.input.disabled = !host.enabled();
-      summarySwitch.input.setAttribute("aria-label", t("jobsSummary"));
-      setText(summaryWords, t(signedOut ? "meetingsPlanSignIn" : chosen() ? "jobsChange" : "statusChoose"));
-      summaryChoose.toggleAttribute("data-attention", signedOut || (on && !chosen()));
-      summaryChoose.disabled = !host.enabled();
-      summary.root.toggleAttribute("data-unset", on && (!chosen() || Boolean(roleProblem("summary"))));
-      summaryRemove.update();
+  const format = serviceRow("format", { glyph: "type", title: "meetingsTaskFormat", info: "jobsInfoFormat" });
+  const summary = serviceRow("summary", {
+    glyph: "sparkles", title: "jobsSummary", info: "jobsInfoSummary",
+    // The plan that writes the summaries has less left than the limit of the person.
+    low: () => {
+      const { engine } = settings().summary;
+      return engine.kind === "plan" && isLow(host.state()?.plans[engine.plan].usage, settings().planLimit);
     },
   });
 
@@ -405,51 +348,12 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
     return { text: fill(t(model?.status === "ready" ? "jobsOffKept" : "jobsOffSize"), { size: size(model?.status === "ready" ? model.disk : model?.bytes ?? 0) }), tone: "dim" as const };
   };
 
-  // --- Shared slides -------------------------------------------------------------------------------------------------
-
-  const slidesSwitch = switchControl({ attributes: { "aria-label": t("needScreens") } });
-  slidesSwitch.input.addEventListener("change", () => {
-    const sharedScreens = slidesSwitch.input.checked;
-    host.change(current => ({ ...current, sharedScreens, firstUseDone: true }));
-  });
   // The model that looks at the frames is the person's choice, as the summaries' is.
-  const slidesWords = choiceWords();
-  const slidesChoose = actionButton({ icon: "sliders-horizontal", label: slidesWords, onClick: () => {
-    const engine = settings().slides.engine;
-    if (roleProblem("slides") === "problemSignedOut" && engine.kind === "plan") host.signIn(slidesChoose, engine.plan);
-    else host.chooseRole("slides", slidesChoose);
-  } });
-  const slidesRemove = removeButton("slides");
-  const slidesUnchosen = () => settings().sharedScreens && settings().slides.engine.kind === "unset";
-  const slides = row({
-    id: "slides", glyph: "monitor", title: "needScreens", info: "jobsInfoSlides",
-    all: () => [],
+  const slides = serviceRow("slides", {
+    glyph: "monitor", title: "needScreens", info: "jobsInfoSlides", unchosen: "jobsSlidesUnchosen",
     active: () => (settings().sharedScreens ? ["screens"] : []),
-    line: () => {
-      const problem = settings().sharedScreens ? roleProblem("slides") : undefined;
-      if (problem) return t(problem);
-      const who = settings().slides.engine.kind === "unset"
-        ? (settings().sharedScreens ? t("jobsSlidesUnchosen") : "")
-        : profileLine("slides", "jobsSlidesUnchosen");
-      return [who, fill(t("jobsSlidesLine"), { model: names(["screens"]) })].filter(Boolean).join(" · ");
-    },
-    warn: () => slidesUnchosen() || (settings().sharedScreens && Boolean(roleProblem("slides"))),
-    idle: () => off("screens"),
-    control: h("span", { class: "meetings-job-controls" }, slidesChoose, slidesSwitch.root),
-    endAction: slidesRemove.root,
-    draw: () => {
-      const on = settings().sharedScreens;
-      const has = settings().slides.engine.kind !== "unset";
-      const signedOut = on && roleProblem("slides") === "problemSignedOut";
-      slidesSwitch.input.checked = on;
-      slidesSwitch.input.disabled = !host.enabled();
-      slidesSwitch.input.setAttribute("aria-label", t("needScreens"));
-      setText(slidesWords, t(signedOut ? "meetingsPlanSignIn" : has ? "jobsChange" : "statusChoose"));
-      slidesChoose.toggleAttribute("data-attention", signedOut || slidesUnchosen());
-      slidesChoose.disabled = !host.enabled();
-      slides.root.toggleAttribute("data-unset", on && (!has || Boolean(roleProblem("slides"))));
-      slidesRemove.update();
-    },
+    line: who => [settings().sharedScreens || settings().slides.engine.kind !== "unset" ? who : "", fill(t("jobsSlidesLine"), { model: names(["screens"]) })].filter(Boolean).join(" · "),
+    off: () => off("screens"),
   });
 
   // Search by topic offers no choice: its model comes by itself, as the voices do.
@@ -569,9 +473,6 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
 }
 
 /** One line of the list: who may do a job, with what it means for the person. Every option declares the same. */
-/** The provider templates that run a model on this device, which the person loads there: the app recommends none. */
-const OWN_SERVERS = ["ollama", "lmstudio"];
-
 type Option = {
   id: string; group: Message; glyph: string; name: string; note: string;
   tags: { text: string; tone?: "good" }[];

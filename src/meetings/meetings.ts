@@ -1,5 +1,5 @@
 import "./meetings.css";
-import { desktop, defaults, type ActivityAccessibility, type HubShareList, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
+import { desktop, defaults, type ActivityAccessibility, type DevicesOverview, type HubShareList, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
 import { speechModels } from "../bridge/meeting-asr";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
@@ -10,10 +10,11 @@ const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "j
 import { mountEnginePicker, OWN_SERVERS, planGlyph, rememberedModel } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
 import { mountMeetingPages } from "./meetings-pages";
-import { costText, effortMark, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
+import { costText, effortMark, effortWord, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { engineNoticeClosed, mountBanner } from "./meeting-banner";
 import { mountStatus, needs, setSlot } from "./meeting-readiness";
+import { repeatWhile, roleFlag, roleProblem, withoutModel, workingRoles } from "./meeting-roles";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
@@ -55,6 +56,9 @@ type Host = {
 
 type Device = ExitDevice;
 
+/** How often the way out through a paired device is read again while it is in view. */
+const EXIT_LOOK_MS = 30_000;
+
 export function mountMeetings(host: Host) {
   const t = host.translate;
   const { bind, track, retranslate } = labels(t);
@@ -75,6 +79,11 @@ export function mountMeetings(host: Host) {
   let controllers: ExitController[] = [];
   let hubs: HubShareList[] = [];
   let hubsKnown = false;
+  function keepDevices(overview: DevicesOverview): void {
+    devices = overview.devices.map(({ id, name, online }) => ({ id, name, online }));
+    controllers = overview.thisDevice.controllers.map(({ id, name }) => ({ id, name }));
+    devicesKnown = true;
+  }
   /** The provider servers of this device, which Proxy lists too. The engine button names the one that is chosen. */
   let servers: ProviderServerState[] = [];
   /** What `render` shows again after a change: the controls and the texts that depend on a value. */
@@ -410,12 +419,6 @@ export function mountMeetings(host: Host) {
 
   /** The engine of one job in a row: who does it now in words (engine, model with its cost, effort), Change, its on/off
       switch, and a direct trash icon to clear the model. Matches the floating setup modal (`meeting-jobs.ts`). */
-  const efforts = [["low", "meetingsEffortLow"], ["medium", "meetingsEffortMedium"], ["high", "meetingsEffortHigh"]] as const;
-  const roleFlag: Record<MeetingRole, "formatEnabled" | "summariesEnabled" | "sharedScreens"> = {
-    format: "formatEnabled",
-    summary: "summariesEnabled",
-    slides: "sharedScreens",
-  };
   function task(role: MeetingRole, glyph: string, titleKey: Message, noteKey: Message) {
     const label = bind(h("span", { class: "setting-label", id: uid() }), titleKey);
     // What the job is, then who does it now: the engine, its model with what it costs, and the effort.
@@ -431,7 +434,7 @@ export function mountMeetings(host: Host) {
     const power = toggle(label, () => settings[flag], on => change(current => ({ ...current, [flag]: on, firstUseDone: true })));
     const removeIcon = iconButton({
       icon: "trash-2", label: t("jobsRemoveModel"),
-      onClick: () => change(current => ({ ...current, [role]: { engine: { kind: "unset" }, effort: null } })),
+      onClick: () => change(current => withoutModel(current, role)),
     });
     const { button: remove, root: removeTip } = removeIcon;
     const controls = h("span", { class: "meetings-end meetings-task-controls" }, choose, power, removeTip);
@@ -507,16 +510,16 @@ export function mountMeetings(host: Host) {
       const words = [engineName(saved.engine)];
       if (has) words.push(model?.name ?? id, costText(model, t, host.language()));
       const why = unlisted ? fill(t("meetingsModelsUnlisted"), { reason: t(unlisted) }) : "";
+      const effortText = saved.effort ? fill(t("meetingsEffortWord"), { effort: effortWord(saved.effort, t).toLowerCase() }) : "";
       said = {
-        label: t(titleKey), glyph, engine: words[0], model: words[1] ?? "", cost: words[2] ?? "", effort: saved.effort,
-        effortText: saved.effort ? fill(t("meetingsEffortWord"), { effort: t(efforts.find(([value]) => value === saved.effort)![1]).toLowerCase() }) : "",
+        label: t(titleKey), glyph, engine: words[0], model: words[1] ?? "", cost: words[2] ?? "", effort: saved.effort, effortText,
       };
       // The effort goes last with its icon, the same one as in the window that chooses it.
       const line = [words.filter(Boolean).join(" · "), saved.effort ?? "", why].join("|");
       if (now.dataset.line !== line) {
         now.dataset.line = line;
         const effort = saved.effort
-          ? h("span", { class: "meetings-task-effort" }, effortMark(saved.effort), fill(t("meetingsEffortWord"), { effort: t(efforts.find(([value]) => value === saved.effort)![1]).toLowerCase() }))
+          ? h("span", { class: "meetings-task-effort" }, effortMark(saved.effort), effortText)
           : undefined;
         // Each piece of the line is whole: the engine, the model, its price and the effort wrap as units, never inside.
         const pieces = [...words.map((word, at) => word && h("span", { class: at === 2 ? "meetings-task-price" : undefined }, word)).filter((piece): piece is HTMLElement => !!piece), ...(effort ? [effort] : [])];
@@ -571,10 +574,14 @@ export function mountMeetings(host: Host) {
 
   // Whether a finished meeting gets its type, tags and folder by itself. On is the default; off, they wait as suggestions.
   const autoOrganize = subRow("meetingsAutoOrganize", "meetingsAutoOrganizeNote");
-  autoOrganize.root.append(toggle(autoOrganize.label, () => settings.autoOrganize, on => change(current => ({ ...current, autoOrganize: on }))));
-  const autoOrganizeNote = () => setText(autoOrganize.note!, t(settings.autoOrganize ? "meetingsAutoOrganizeNoteOn" : "meetingsAutoOrganizeNote"));
+  autoOrganize.root.append(toggle(autoOrganize.label, () => settings.autoOrganize, on => change(current => ({ ...current, autoOrganize: on })), () => !settings.summariesEnabled));
+  const autoOrganizeNote = () => setText(autoOrganize.note!, t(!settings.summariesEnabled ? "meetingsAutoOrganizeNoteNoSummaries"
+    : settings.autoOrganize ? "meetingsAutoOrganizeNoteOn" : "meetingsAutoOrganizeNote"));
   track(autoOrganizeNote, false);
-  renders.push(autoOrganizeNote);
+  renders.push(() => {
+    autoOrganize.root.toggleAttribute("data-dim", !settings.summariesEnabled);
+    autoOrganizeNote();
+  });
 
   // Whether the app starts and stops the person's own model server: shown only while a job uses one.
   const ownStart = subRow("meetingsOwnStart", "meetingsOwnStartNote");
@@ -721,18 +728,10 @@ export function mountMeetings(host: Host) {
   // --- Whether the chosen engines can work -----------------------------------------------------------------------------
 
   /** The first enabled AI job whose chosen service cannot work right now, with its reason. */
-  function engineProblemEntry(): { job: "format" | "summary" | "slides"; reason: Message } | undefined {
-    if (!state) return undefined;
-    const entries: { job: "format" | "summary" | "slides"; engine: typeof settings.summary.engine }[] = [
-      ...(settings.formatEnabled ? [{ job: "format" as const, engine: settings.format.engine }] : []),
-      ...(settings.summariesEnabled ? [{ job: "summary" as const, engine: settings.summary.engine }] : []),
-      ...(settings.sharedScreens ? [{ job: "slides" as const, engine: settings.slides.engine }] : []),
-    ];
-    for (const { job, engine } of entries) {
-      if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return { job, reason: "problemSignedOut" };
-    }
-    for (const { job, engine } of entries) {
-      if (engine.kind === "provider" && !servers.some(server => server.id === engine.server)) return { job, reason: "problemProvider" };
+  function engineProblemEntry(): { job: MeetingRole; reason: Message } | undefined {
+    for (const job of ["format", "summary", "slides"] as const) {
+      const reason = settings[roleFlag[job]] ? roleProblem(job, settings, state, servers) : undefined;
+      if (reason) return { job, reason };
     }
     return undefined;
   }
@@ -747,11 +746,11 @@ export function mountMeetings(host: Host) {
 
   // --- Connection ----------------------------------------------------------------------------------------------------
 
-  /** Both jobs: the Resumen engine, then the Formato one when it is another service. Resolves with the slower answer. */
+  /** Each job that works, once. Resolves with the slowest answer. */
   async function testEngines(): Promise<number> {
-    const { millis: summaryMillis } = await desktop.testMeetingEngine("summary");
-    const formatMillis = settings.format.engine.kind === "unset" ? 0 : (await desktop.testMeetingEngine("format")).millis;
-    return Math.max(summaryMillis, formatMillis);
+    let slowest = 0;
+    for (const role of workingRoles(settings)) slowest = Math.max(slowest, (await desktop.testMeetingEngine(role)).millis);
+    return slowest;
   }
 
   {
@@ -786,7 +785,7 @@ export function mountMeetings(host: Host) {
       host.refreshIcons();
     });
     test.root.append(h("span", { class: "meetings-end" }, testState, testButton));
-    renders.push(() => { testButton.disabled = !enabled; });
+    renders.push(() => { testButton.disabled = !enabled || workingRoles(settings).length === 0; });
     connection.append(output.root, test.root);
   }
 
@@ -1028,7 +1027,7 @@ export function mountMeetings(host: Host) {
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
     settings: () => settings, change, live, record: () => record.click(),
     beforeLock: () => pages.prepareNotesForLock(), onLocked: () => pages.clearPrivatePages(),
-    summaries: host.remote ? undefined : { chosen: () => !state || !settings.summariesEnabled || summariesChosen(settings), choose: from => jobs.open(from, "summary") },
+    summaries: host.remote ? undefined : { chosen: () => !state || summariesChosen(settings), choose: from => jobs.open(from, "summary") },
   });
   renders.push(() => library.summariesChanged());
   // The page reads as the Settings view does: its title, the tabs under it, the same gutter at both sides.
@@ -1290,8 +1289,19 @@ export function mountMeetings(host: Host) {
   gear.addEventListener("click", () => openSettings(true));
   // The settings are a place visited from the library: leaving Meetings leaves them, so coming back shows the library.
   const meetingsView = record.closest<HTMLElement>("[data-module-view]");
+  // Nothing says that a paired device went away or came back, so while the way out through one is in view it is read again.
+  const watchExit = repeatWhile(() => !host.remote && settings.output.kind === "device" && !document.hidden && !body.closest("[hidden]"), EXIT_LOOK_MS, () => {
+    void desktop.getDevices().then(keepDevices, () => {}).then(() => {
+      exit.refresh(true);
+      for (const apply of renders) apply();
+      banner.render();
+    });
+  });
+  renders.push(watchExit);
+  document.addEventListener("visibilitychange", watchExit);
   if (meetingsView) {
     new MutationObserver(() => {
+      watchExit();
       if (!meetingsView.hidden) return;
       if (tabs.selected() === "settings") tabs.select("library");
     }).observe(meetingsView, { attributes: true, attributeFilter: ["hidden"] });
@@ -1555,11 +1565,7 @@ export function mountMeetings(host: Host) {
       servers = nextServers;
       voices = nextVoices.length;
       // A read that failed keeps the list it had, so a chosen device is never said to be gone for it.
-      if (overview) {
-        devices = overview.devices.map(({ id, name, online }) => ({ id, name, online }));
-        controllers = overview.thisDevice.controllers.map(({ id, name }) => ({ id, name }));
-        devicesKnown = true;
-      }
+      if (overview) keepDevices(overview);
       if (nextHubs) {
         hubs = nextHubs;
         hubsKnown = true;

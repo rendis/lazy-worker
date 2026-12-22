@@ -263,7 +263,7 @@
 .meetings-prep-bar-box { flex: 1 1 140px; min-width: 100px; max-width: 320px; }
 .meetings-prep-bar-box > div { display: flex; align-items: center; min-height: 0; }
 .meetings-prep-bar { width: 100%; }
-.meetings-prep-figure { flex: none; color: var(--secondary); font-weight: 500; font-variant-numeric: tabular-nums; }
+.meetings-prep-figure { flex: 0 0 100%; color: var(--secondary); font-weight: 500; font-variant-numeric: tabular-nums; }
 .meetings-prep .notice-wash > .meetings-prep-end { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 10px; margin-inline-start: auto; }
 .meetings-prep-ready { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--secondary); }
 .meetings-prep-ready .lucide { width: 16px; height: 16px; flex: none; }

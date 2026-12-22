@@ -825,15 +825,25 @@ impl Summaries {
                 (state.resumed, state.run_format)
             };
             let format_on = self.settings().format_enabled;
+            let mut offline = false;
             if format_on && run_format {
                 while self.pending(track).0 > 0 && !track.state.lock().unwrap().gone {
                     let result = self.format(meeting, track);
+                    // The way out is away: the meeting keeps its flag, and `resume` formats it when it answers again.
+                    if result == Err(EXIT_OFFLINE) {
+                        offline = true;
+                        self.state(meeting, "format", "failed", Some(EXIT_OFFLINE));
+                        if let Some(entry) = self.resumed.lock().unwrap().get_mut(meeting) {
+                            entry.1 = false;
+                        }
+                        break;
+                    }
                     if self.format_result(meeting, track, result) {
                         break;
                     }
                 }
             }
-            if !track.state.lock().unwrap().gone && (!resumed || (format_on && run_format)) {
+            if !offline && !track.state.lock().unwrap().gone && (!resumed || (format_on && run_format)) {
                 let _ = self.vault.edit_meta(meeting, |meta| meta.format_pending = false);
             }
         }

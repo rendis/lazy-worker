@@ -363,10 +363,10 @@ export function mountExit(host: Host) {
       if (output.kind === "hub" && output.via !== undefined) return placeOf(output);
       return fill(t("meetingsExitVia"), { device: placeOf(output) });
     },
-    /** Reads what the chosen device shares, at most once each `READ_AGAIN_MS`, and redraws the modal if open. */
-    refresh(): void {
+    /** Reads what the chosen device shares, at most once each `READ_AGAIN_MS` unless `fresh`, and redraws the modal. */
+    refresh(fresh = false): void {
       const output = currentOutput();
-      if (output.kind === "device") void read(output.device);
+      if (output.kind === "device") void read(output.device, fresh);
       render();
     },
     open(from?: HTMLElement): void {
