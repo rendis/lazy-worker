@@ -275,7 +275,7 @@ fn remember_running(app: &tauri::AppHandle) {
 }
 
 /// How long the app must have run for a restart to be worth it, so an engine that cannot start does not restart it forever.
-const RESTART_AFTER: Duration = Duration::from_secs(60);
+const RESTART_AFTER: Duration = Duration::from_secs(20);
 
 /// No window can draw any more, so the app starts again as it was. The Board saved its last change as the person made it.
 fn web_engine_ended(app: &tauri::AppHandle) {
