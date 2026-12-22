@@ -1,13 +1,9 @@
 //! The session of the person on Windows: PowerShell as the shell, and the `PATH` of the registry, which has what was
 //! installed after this app started.
 
-use super::ssh_tools::system_folder;
+use super::{registry, ssh_tools::system_folder};
 use crate::platform::{Code, Io, Run, UserSession, UNSUPPORTED};
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, sync::Arc};
-use windows_sys::Win32::{
-    Foundation::ERROR_SUCCESS,
-    System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ},
-};
+use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 /// The variables that a started program keeps: what the programs of Windows need to run, and nothing that names a key
 /// or a proxy. Windows does not tell `Path` from `PATH`.
@@ -27,19 +23,6 @@ pub struct Session;
 /// The arguments that give one line to the shell.
 pub fn line_arguments(line: &str) -> Vec<OsString> {
     ["-NoLogo", "-NoProfile", "-Command", line].map(OsString::from).to_vec()
-}
-
-fn registry_path(root: HKEY, key: &str) -> Option<OsString> {
-    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (key, name) = (wide(key), wide("Path"));
-    let mut buffer = vec![0u16; 32_768];
-    let mut size = (buffer.len() * 2) as u32;
-    // SAFETY: the names end with a zero and the buffer is valid for the size that the call is told. The call expands
-    // the variables in the value and ends it with a zero.
-    let status = unsafe {
-        RegGetValueW(root, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size)
-    };
-    (status == ERROR_SUCCESS).then(|| OsString::from_wide(&buffer[..(size as usize / 2).saturating_sub(1)]))
 }
 
 /// One word for PowerShell. It reads every character inside single quotes as it is, except the quote itself, which is
@@ -87,8 +70,8 @@ impl UserSession for Session {
 
     fn command_path(&self) -> Vec<PathBuf> {
         let mut folders: Vec<PathBuf> = [
-            registry_path(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-            registry_path(HKEY_CURRENT_USER, "Environment"),
+            registry::read_text(registry::MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "Path"),
+            registry::read_text(registry::USER, "Environment", "Path"),
             std::env::var_os("PATH"),
         ]
         .iter()

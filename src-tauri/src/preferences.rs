@@ -83,17 +83,6 @@ pub enum SoundName {
     Glass,
 }
 
-impl SoundName {
-    /// The name of the system sound.
-    pub fn system_name(self) -> &'static str {
-        match self {
-            Self::Tink => "Tink",
-            Self::Pop => "Pop",
-            Self::Glass => "Glass",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NotificationSettings {

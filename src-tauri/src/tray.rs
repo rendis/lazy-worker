@@ -1,19 +1,10 @@
 use crate::{panel, preferences::speaks_spanish, Controller, ToolId};
-use objc2::{define_class, msg_send, rc::Retained, AnyThread, MainThreadMarker};
-use objc2_app_kit::{
-    NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-    NSAutoresizingMaskOptions, NSBezierPath, NSColor, NSCompositingOperation, NSImage, NSRectFillUsingOperation, NSView,
-};
-use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize};
-use std::{
-    io::{self, Cursor},
-    sync::Mutex,
-};
+use crate::platform::tray_icon::{self, Badges};
+use std::{io, sync::Mutex};
 use tauri::{
     async_runtime,
-    image::Image,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-    tray::{TrayIcon, TrayIconBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager,
 };
 
@@ -74,6 +65,8 @@ struct MenuState {
     recording: bool,
     /// The person hid the floating window of the recording: the menu offers to show it.
     window_hidden: bool,
+    /// The colors that the bar behind the icon asks for.
+    bar: tray_icon::Bar,
 }
 
 impl MenuState {
@@ -129,11 +122,16 @@ impl MenuState {
             meetings,
             recording: statuses.meetings.recording,
             window_hidden: crate::meetings::floating::hidden(app),
+            bar: tray_icon::bar(),
         })
     }
 
     fn has_active_tool(&self) -> bool {
         self.activity.active || self.caffeinate.active || self.proxy.active || self.meetings.active || self.recording
+    }
+
+    fn badges(&self) -> Badges {
+        Badges { running: self.has_active_tool(), unread: self.unread > 0 }
     }
 
     fn labels(&self) -> Labels {
@@ -309,12 +307,6 @@ impl Controls {
                 self.menu.remove(&self.notifications)?;
             }
         }
-        if (rendered.unread > 0) != (state.unread > 0) {
-            let tray = app
-                .tray_by_id(TRAY_ID)
-                .ok_or_else(|| io::Error::other("Missing status item"))?;
-            set_unread_dot(&tray, state.unread > 0)?;
-        }
         if rendered.spanish != state.spanish || rendered.update_available != state.update_available {
             self.open.set_text(labels.open)?;
         }
@@ -340,11 +332,11 @@ impl Controls {
         self.record.set_enabled(state.meetings.supported)?;
         self.window.set_text(labels.window)?;
         self.window.set_enabled(state.window_hidden)?;
-        if rendered.has_active_tool() != state.has_active_tool() {
+        if rendered.badges() != state.badges() || rendered.bar != state.bar {
             let tray = app
                 .tray_by_id(TRAY_ID)
                 .ok_or_else(|| io::Error::other("Missing status item"))?;
-            set_activity_dot(&tray, state.has_active_tool())?;
+            tray_icon::draw(&tray, state.badges(), state.bar)?;
         }
         *self.rendered.lock().unwrap() = state;
         Ok(())
@@ -425,14 +417,18 @@ pub fn install(app: &App) -> tauri::Result<()> {
         }
     }
     let tray = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(windup_icon()?)
-        .icon_as_template(true)
         .tooltip("Lazy Worker")
         .menu(menu)
+        .show_menu_on_left_click(!tray_icon::CLICK_OPENS_PANEL)
         .on_menu_event(handle_menu_event)
+        .on_tray_icon_event(|tray, event| {
+            let left = matches!(event, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. });
+            if tray_icon::CLICK_OPENS_PANEL && left {
+                let _ = panel::show(tray.app_handle());
+            }
+        })
         .build(app)?;
-    set_activity_dot(&tray, state.has_active_tool())?;
-    set_unread_dot(&tray, state.unread > 0)?;
+    tray_icon::draw(&tray, state.badges(), state.bar)?;
     app.manage(controls);
     Ok(())
 }
@@ -569,230 +565,11 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     });
 }
 
-/// The template of the menu bar glyph: a winding key on a 32×18pt canvas, with room right of it for the badge.
-const WINDUP: &[u8] = include_bytes!("../icons/tray@2x.png");
-
-fn windup_icon() -> tauri::Result<Image<'static>> {
-    let mut reader = png::Decoder::new(Cursor::new(WINDUP))
-        .read_info()
-        .map_err(io::Error::other)?;
-    let size = reader
-        .output_buffer_size()
-        .ok_or_else(|| io::Error::other("Invalid status icon dimensions"))?;
-    let mut rgba = vec![0; size];
-    let frame = reader.next_frame(&mut rgba).map_err(io::Error::other)?;
-    if frame.color_type != png::ColorType::Rgba || frame.bit_depth != png::BitDepth::Eight {
-        return Err(io::Error::other("The status icon must be an 8-bit RGBA PNG").into());
-    }
-    Ok(Image::new_owned(rgba, frame.width, frame.height))
-}
-
 pub fn set_visible(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     let tray = app
         .tray_by_id(TRAY_ID)
         .ok_or_else(|| io::Error::other("Missing status item"))?;
-    tray.with_inner_tray_icon(move |tray| {
-        let item = tray
-            .ns_status_item()
-            .ok_or_else(|| io::Error::other("Missing native status item"))?;
-        // Use the existing status item so its activity badge survives hiding.
-        item.setVisible(visible);
-        Ok(())
-    })?
-}
-
-/// While a tool runs, the winding key turns terracotta, as if it were wound up. `ActivityKey` draws it, and the
-/// template image goes blank meanwhile, so no edge of the plain glyph shows around it.
-fn set_activity_dot(tray: &TrayIcon, active: bool) -> tauri::Result<()> {
-    let icon = if active {
-        let (width, height) = windup_icon().map(|image| (image.width(), image.height()))?;
-        Image::new_owned(vec![0; (width * height * 4) as usize], width, height)
-    } else {
-        windup_icon()?
-    };
-    tray.set_icon(Some(icon))?;
-    tray.set_icon_as_template(true)?;
-    tray.with_inner_tray_icon(move |tray| {
-        let mtm = MainThreadMarker::new().expect("Status item update must run on the main thread");
-        let button = tray
-            .ns_status_item()
-            .and_then(|item| item.button(mtm))
-            .ok_or_else(|| io::Error::other("Missing status item button"))?;
-        let subviews = button.subviews();
-        if let Some(key) = subviews.iter().find_map(|view| view.downcast::<ActivityKey>().ok()) {
-            key.setHidden(!active);
-        } else {
-            let key = ActivityKey::new(mtm, button.bounds());
-            key.setHidden(!active);
-            button.addSubview(&key);
-        }
-        // The badge takes the color of the menu bar text while the key is terracotta.
-        for view in button.subviews().iter() {
-            if let Ok(dot) = view.downcast::<UnreadDot>() {
-                dot.setNeedsDisplay(true);
-            }
-        }
-        Ok(())
-    })?
-}
-
-/// The 32×18pt canvas of the glyph, centered in a view of the status item button.
-fn glyph_canvas(view: &NSView) -> NSRect {
-    let size = view.bounds().size;
-    NSRect::new(NSPoint::new(size.width / 2.0 - 16.0, size.height / 2.0 - 9.0), NSSize::new(32.0, 18.0))
-}
-
-/// True while the key shows that a tool runs.
-fn key_is_terracotta(view: &NSView) -> bool {
-    // SAFETY: AppKit calls `drawRect:` on the main thread, and the superview is only read.
-    unsafe { view.superview() }.is_some_and(|button| {
-        button
-            .subviews()
-            .iter()
-            .any(|sibling| sibling.downcast::<ActivityKey>().is_ok_and(|key| !key.isHidden()))
-    })
-}
-
-define_class!(
-    // SAFETY: The view uses AppKit's main-thread model and draws inside its bounds.
-    #[unsafe(super(NSView))]
-    #[name = "LazyWorkerActivityKey"]
-    struct ActivityKey;
-
-    impl ActivityKey {
-        /// A tool runs: the winding key in terracotta, drawn from the same template so it keeps its exact shape.
-        #[unsafe(method(drawRect:))]
-        fn draw_key(&self, _dirty_rect: NSRect) {
-            let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(WINDUP)) else {
-                return;
-            };
-            let canvas = glyph_canvas(self);
-            image.drawInRect(canvas);
-            set_badge_fill(self);
-            NSRectFillUsingOperation(canvas, NSCompositingOperation::SourceAtop);
-        }
-
-        #[unsafe(method(viewDidChangeEffectiveAppearance))]
-        fn appearance_changed(&self) {
-            // SAFETY: Forward AppKit's appearance callback to NSView first.
-            let _: () = unsafe { msg_send![super(self), viewDidChangeEffectiveAppearance] };
-            self.setNeedsDisplay(true);
-        }
-
-        #[unsafe(method(hitTest:))]
-        fn hit_test(&self, _point: NSPoint) -> *mut NSView {
-            // The tray's existing mouse target receives clicks across the full status item.
-            std::ptr::null_mut()
-        }
-    }
-);
-
-/// Sets the fill of a badge in the menu bar to the terracotta of the current appearance.
-fn set_badge_fill(view: &NSView) {
-    // SAFETY: These are constant AppKit appearance names.
-    let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
-    let appearances = NSArray::from_slice(&[light, dark]);
-    let uses_dark_palette = view
-        .effectiveAppearance()
-        .bestMatchFromAppearancesWithNames(&appearances)
-        .is_some_and(|name| name.isEqualToString(dark));
-    let (red, green, blue) = if uses_dark_palette {
-        (0xE4, 0x97, 0x84)
-    } else {
-        (0xA3, 0x4F, 0x44)
-    };
-    NSColor::colorWithSRGBRed_green_blue_alpha(
-        f64::from(red) / 255.0,
-        f64::from(green) / 255.0,
-        f64::from(blue) / 255.0,
-        1.0,
-    )
-    .setFill();
-}
-
-fn set_unread_dot(tray: &TrayIcon, unread: bool) -> tauri::Result<()> {
-    tray.with_inner_tray_icon(move |tray| {
-        let mtm = MainThreadMarker::new().expect("Status item update must run on the main thread");
-        let button = tray
-            .ns_status_item()
-            .and_then(|item| item.button(mtm))
-            .ok_or_else(|| io::Error::other("Missing status item button"))?;
-        if let Some(dot) = button
-            .subviews()
-            .iter()
-            .find_map(|view| view.downcast::<UnreadDot>().ok())
-        {
-            dot.setHidden(!unread);
-        } else {
-            let dot = UnreadDot::new(mtm, button.bounds());
-            dot.setHidden(!unread);
-            button.addSubview(&dot);
-        }
-        Ok(())
-    })?
-}
-
-define_class!(
-    // SAFETY: The view uses AppKit's main-thread model and draws inside its bounds.
-    #[unsafe(super(NSView))]
-    #[name = "LazyWorkerUnreadDot"]
-    struct UnreadDot;
-
-    impl UnreadDot {
-        /// Something waits for the person: one terracotta dot at the top right of the glyph, in the space the
-        /// template reserves, as a badge on an app icon.
-        #[unsafe(method(drawRect:))]
-        fn draw_dot(&self, _dirty_rect: NSRect) {
-            // Beside a terracotta key, the badge takes the color of the menu bar text, so the two stay apart.
-            if key_is_terracotta(self) {
-                NSColor::labelColor().setFill();
-            } else {
-                set_badge_fill(self);
-            }
-            let center = self.bounds().size;
-            let size = 6.0;
-            let origin = NSPoint::new(center.width / 2.0 + 5.0, center.height / 2.0 + 2.0);
-            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(origin, NSSize::new(size, size))).fill();
-        }
-
-        #[unsafe(method(viewDidChangeEffectiveAppearance))]
-        fn appearance_changed(&self) {
-            // SAFETY: Forward AppKit's appearance callback to NSView first.
-            let _: () = unsafe { msg_send![super(self), viewDidChangeEffectiveAppearance] };
-            self.setNeedsDisplay(true);
-        }
-
-        #[unsafe(method(hitTest:))]
-        fn hit_test(&self, _point: NSPoint) -> *mut NSView {
-            std::ptr::null_mut()
-        }
-    }
-);
-
-impl UnreadDot {
-    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        // SAFETY: Initialize the view on the main thread with the status button's bounds.
-        let view: Retained<Self> =
-            unsafe { msg_send![super(mtm.alloc().set_ivars(())), initWithFrame: frame] };
-        view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
-        view
-    }
-}
-
-impl ActivityKey {
-    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        // SAFETY: Initialize the view on the main thread with the status button's bounds.
-        let view: Retained<Self> =
-            unsafe { msg_send![super(mtm.alloc().set_ivars(())), initWithFrame: frame] };
-        view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
-        view
-    }
+    tray_icon::set_visible(&tray, visible)
 }
 
 #[cfg(test)]

@@ -44,16 +44,10 @@ pub(super) async fn run(
         // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
         Request::WindowReady => Err("notPermitted"),
         Request::GetLoginLaunch => {
-            #[cfg(target_os = "macos")]
-            return json(crate::login_launch::get_login_launch(app.clone())?);
-            #[cfg(not(target_os = "macos"))]
-            Err("unsupported")
+            json(app.state::<crate::platform::System>().login_item.enabled()?)
         }
         Request::GetUpdateStatus => {
-            #[cfg(target_os = "macos")]
-            return json(crate::updates::get_update_status(app.clone()));
-            #[cfg(not(target_os = "macos"))]
-            Err("unsupported")
+            json(crate::updates::get_update_status(app.clone()))
         }
         Request::AllowKeychain => {
             // The read that waited runs now, while the person reads the guide: this device's key. A first launch has no
@@ -71,17 +65,11 @@ pub(super) async fn run(
             Ok(Value::Null)
         }
         Request::CheckForUpdate => {
-            #[cfg(target_os = "macos")]
-            return json(crate::updates::check_for_update(app.clone()).await?);
-            #[cfg(not(target_os = "macos"))]
-            Err("unsupported")
+            json(crate::updates::check_for_update(app.clone()).await?)
         }
         Request::RestartToUpdate => {
             // Another device never cuts a meeting short here: the device updates itself once the meeting is done.
-            #[cfg(target_os = "macos")]
-            return crate::updates::restart_for(app.clone(), matches!(origin, Origin::Remote(_))).await.map(|()| Value::Null);
-            #[cfg(not(target_os = "macos"))]
-            Err("unsupported")
+            crate::updates::restart_for(app.clone(), matches!(origin, Origin::Remote(_))).await.map(|()| Value::Null)
         }
         Request::SetLanguage { language } => update(app, controller, |p| p.language = language),
         Request::SetTheme { theme } => update(app, controller, |p| p.theme = theme),
@@ -152,15 +140,7 @@ pub(super) async fn run(
             }
             json(normalized)
         }
-        Request::SetLoginLaunch { enabled } => {
-            #[cfg(target_os = "macos")]
-            return json(crate::login_launch::set_login_launch(app.clone(), enabled)?);
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = enabled;
-                Err("unsupported")
-            }
-        }
+        Request::SetLoginLaunch { enabled } => json(app.state::<crate::platform::System>().login_item.set(enabled)?),
         _ => Err("badRequest"),
     }
 }

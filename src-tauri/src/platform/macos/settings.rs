@@ -71,9 +71,21 @@ fn show_guide(kind: &'static str) {
     }
 }
 
+/// The Notifications pane at one app. It holds the bundle identifier and nothing else.
+fn notifications_at(identifier: &str) -> Option<String> {
+    let valid = !identifier.is_empty()
+        && identifier.len() <= 255
+        && identifier
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'));
+    valid.then(|| format!("{}?id={identifier}", address(Pane::Notifications)))
+}
+
 impl SystemSettings for Open {
     fn open(&self, pane: Pane) -> Result<(), Code> {
-        let opened = crate::spawn::command("/usr/bin/open").arg(address(pane)).stdin(Stdio::null()).status().is_ok_and(|status| status.success());
+        let at_app = (pane == Pane::Notifications).then(|| super::installed_identifier().and_then(|id| notifications_at(&id))).flatten();
+        let address = at_app.unwrap_or_else(|| address(pane).to_owned());
+        let opened = crate::spawn::command("/usr/bin/open").arg(address).stdin(Stdio::null()).status().is_ok_and(|status| status.success());
         if !opened {
             return Err(FAILED);
         }
@@ -94,6 +106,17 @@ mod tests {
             assert!(address(pane).starts_with("x-apple.systempreferences:com.apple.preference"));
         }
         assert!(address(Pane::Microphone).ends_with("Privacy_Microphone") && address(Pane::ScreenRecording).ends_with("Privacy_ScreenCapture"));
+    }
+
+    #[test]
+    fn the_notifications_address_holds_only_a_bundle_identifier() {
+        assert_eq!(
+            notifications_at("com.rendis.lazyworker").as_deref(),
+            Some("x-apple.systempreferences:com.apple.preference.notifications?id=com.rendis.lazyworker")
+        );
+        assert!(notifications_at("").is_none());
+        assert!(notifications_at("com.x&y=1").is_none());
+        assert!(notifications_at("com x").is_none());
     }
 
     #[test]

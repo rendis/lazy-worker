@@ -20,6 +20,7 @@ mod meeting_screen;
 pub mod meeting_window;
 mod meetings;
 mod notifier;
+pub mod panel_window;
 mod power;
 mod processes;
 mod screen;
@@ -35,6 +36,7 @@ mod language_model;
 mod model_servers;
 mod speakers;
 mod transcriber;
+pub mod tray_icon;
 mod user_session;
 mod verification;
 mod whiteboard_host;
@@ -82,7 +84,7 @@ pub fn system() -> System {
         session_activity: session_activity::adapter(),
         install: install::adapter(),
         whiteboard_host: whiteboard_host::adapter(),
-        capabilities: Capabilities { processes: true, jobs: true, terminal: true, meetings, whiteboard: true, ..Capabilities::none() },
+        capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, meetings, whiteboard: true, ..Capabilities::none() },
     }
 }
 

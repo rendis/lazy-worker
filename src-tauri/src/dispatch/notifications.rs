@@ -47,41 +47,26 @@ pub(super) async fn run(
             p.notifications = NotificationSettings { mode, sound, sound_name };
         }),
         Request::GetNotificationPermission => {
-            #[cfg(target_os = "macos")]
-            return tauri::async_runtime::spawn_blocking(crate::notifications::permission)
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || crate::notifications::permission(&handle))
                 .await
                 .map(|status| Value::String(status.into()))
-                .map_err(|_| "workerUnavailable");
-            #[cfg(not(target_os = "macos"))]
-            Ok(Value::String("unknown".into()))
+                .map_err(|_| "workerUnavailable")
         }
         Request::RequestNotificationPermission => {
-            #[cfg(target_os = "macos")]
-            {
-                crate::notifications::request_permission(app);
-                Ok(Value::Null)
-            }
-            #[cfg(not(target_os = "macos"))]
-            Err("unsupported")
+            crate::notifications::request_permission(app);
+            Ok(Value::Null)
         }
         Request::OpenLocalNetworkSettings => app.state::<crate::platform::System>().settings.open(crate::platform::Pane::LocalNetwork).map(|()| Value::Null),
-        Request::OpenNotificationSettings => {
-            #[cfg(target_os = "macos")]
-            return crate::notifications::open_settings(&app.config().identifier).map(|()| Value::Null);
-            #[cfg(not(target_os = "macos"))]
-            Err("unsupported")
-        }
+        Request::OpenNotificationSettings => app
+            .state::<crate::platform::System>()
+            .settings
+            .open(crate::platform::Pane::Notifications)
+            .map(|()| Value::Null)
+            .map_err(|_| "notificationSettingsFailed"),
         Request::PlayNotificationSound { sound_name } => {
-            #[cfg(target_os = "macos")]
-            {
-                crate::notifications::play(app, sound_name);
-                Ok(Value::Null)
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = sound_name;
-                Err("unsupported")
-            }
+            crate::notifications::play(app, sound_name);
+            Ok(Value::Null)
         }
         _ => Err("badRequest"),
     }

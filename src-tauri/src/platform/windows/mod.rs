@@ -6,17 +6,30 @@ pub mod device_info;
 pub mod files;
 pub mod identity;
 pub mod jobs;
+pub mod login_item;
+pub mod notifier;
+pub mod panel_window;
 pub mod processes;
+pub mod registry;
+pub mod screen_cover;
 pub mod secure;
 pub mod ssh_tools;
 pub mod stream;
 pub mod terminal;
+pub mod tray_icon;
 pub mod user_session;
 
-pub use super::unsupported::{installed_identifier, meeting_window, released, secrets, settings};
+pub use super::unsupported::{meeting_window, released, secrets, settings};
 
 use super::{unsupported, Capabilities, Jobs, DeviceInfo, System, Terminal, UserSession};
 use std::sync::Arc;
+
+/// The identifier of this build, from the configuration it was built with (`build.rs`). A test build has its own.
+pub const IDENTIFIER: &str = env!("LAZY_WORKER_IDENTIFIER");
+
+pub fn installed_identifier() -> Option<String> {
+    Some(IDENTIFIER.to_owned())
+}
 
 pub fn system() -> System {
     System {
@@ -25,7 +38,10 @@ pub fn system() -> System {
         user_session: user_session(),
         terminal: terminal(),
         device: device(),
-        capabilities: Capabilities { processes: true, jobs: true, terminal: true, ..Capabilities::none() },
+        notifier: notifier::adapter(),
+        screen_cover: screen_cover::adapter(),
+        login_item: login_item::adapter(),
+        capabilities: Capabilities { processes: true, jobs: true, terminal: true, notifications: true, login_item: true, ..Capabilities::none() },
         ..unsupported::system()
     }
 }

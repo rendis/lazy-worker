@@ -528,7 +528,6 @@ pub fn dismiss_route(app: &AppHandle, route: &str, kind: Option<Kind>) {
 /// Tells the main window and the menu bar that the list changed.
 pub fn changed(app: &AppHandle) {
     let _ = app.emit_to("main", CHANGED_EVENT, ());
-    #[cfg(target_os = "macos")]
     crate::tray::refresh(app);
 }
 
@@ -550,12 +549,9 @@ pub fn record(app: &AppHandle, new: NewEntry, alert: Alert, repeat: Repeat) {
 
 /// With `Alert::Yes`, sounds and shows a macOS banner for a new entry, as the preferences allow.
 fn announce(app: &AppHandle, entry: &Entry, alert: Alert) {
-    #[cfg(target_os = "macos")]
     if alert == Alert::Yes {
         crate::notifications::alert(app, entry);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, alert, entry);
 }
 
 #[cfg(test)]

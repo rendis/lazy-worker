@@ -57,7 +57,6 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
         // It needs the window that sent it, which only this call knows.
         Plan::Here if matches!(parsed, Request::WindowReady) => {
             // Queued on the main thread before the window shows, so the title bar is in place on its first frame.
-            #[cfg(target_os = "macos")]
             if window.label() != crate::launcher::LABEL
                 && !crate::whiteboard::host::is_whiteboard_label(window.label())
             {
@@ -214,12 +213,9 @@ fn update(
     tools.activity.save_preferences(preferences)?;
     tools.proxy.apply_settings(&proxy);
     drop(tools);
-    #[cfg(target_os = "macos")]
     if presentation_changed {
         crate::presentation::refresh(app);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, presentation_changed);
     Ok(Value::Null)
 }
 

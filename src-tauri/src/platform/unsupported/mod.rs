@@ -369,12 +369,13 @@ impl Power for Unsupported {
 }
 
 impl Notifier for Unsupported {
-    fn install(&self, _: OnClick) {}
+    fn install(&self, _: OnAnswer) {}
     fn permission(&self) -> Permission {
         Permission::Unknown
     }
-    fn request(&self, _: Box<dyn FnOnce() + Send>) {}
+    fn request(&self, _: Box<dyn Fn() + Send>) {}
     fn post(&self, _: &Notice) {}
+    fn withdraw(&self, _: &str) {}
     fn play(&self, _: Sound) {}
 }
 
@@ -571,6 +572,50 @@ pub mod meeting_window {
 
     pub fn with_native(_: &tauri::WebviewWindow, _: impl FnOnce(Native) + Send + 'static) -> Result<(), Code> {
         Err(UNSUPPORTED)
+    }
+}
+
+/// The panel of a system without an adapter: a plain window with the title bar of the system.
+pub mod panel_window {
+    use crate::platform::panel_window::WindowButtons;
+    use tauri::{utils::config::WindowEffectsConfig, WebviewWindow};
+
+    pub fn material() -> WindowEffectsConfig {
+        WindowEffectsConfig::default()
+    }
+
+    pub fn measure_buttons(_: &WebviewWindow) -> Option<WindowButtons> {
+        None
+    }
+
+    pub fn prepare(_: &WebviewWindow) {}
+
+    pub fn show_without_focus(window: &WebviewWindow) -> tauri::Result<()> {
+        window.show()
+    }
+}
+
+/// The tray icon of a system without an adapter: the glyph as it is, with no badge.
+pub mod tray_icon {
+    use crate::platform::tray_icon::{windup, Badges};
+    use tauri::{image::Image, tray::TrayIcon};
+
+    pub const CLICK_OPENS_PANEL: bool = false;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Bar;
+
+    pub fn bar() -> Bar {
+        Bar
+    }
+
+    pub fn draw(tray: &TrayIcon, _: Badges, _: Bar) -> tauri::Result<()> {
+        let (rgba, width, height) = windup()?;
+        tray.set_icon(Some(Image::new_owned(rgba, width, height)))
+    }
+
+    pub fn set_visible(tray: &TrayIcon, visible: bool) -> tauri::Result<()> {
+        tray.set_visible(visible)
     }
 }
 

@@ -5,7 +5,6 @@
 
 use tauri::AppHandle;
 
-#[cfg(target_os = "macos")]
 mod native {
     use super::AppHandle;
     use tauri::{Manager, WebviewWindow};
@@ -54,32 +53,14 @@ mod native {
 
 /// The files that the person chose, or none when the person closed the picker.
 pub fn files(app: &AppHandle) -> Result<Vec<String>, &'static str> {
-    #[cfg(target_os = "macos")]
-    return Ok(native::files(app));
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Err("unsupported")
-    }
+    Ok(native::files(app))
 }
 
 pub fn folder(app: &AppHandle) -> Result<Option<String>, &'static str> {
-    #[cfg(target_os = "macos")]
-    return Ok(native::folder(app));
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Err("unsupported")
-    }
+    Ok(native::folder(app))
 }
 
 /// Where the person wants to save a file, starting in Downloads.
 pub fn save(app: &AppHandle, name: &str) -> Result<Option<String>, &'static str> {
-    #[cfg(target_os = "macos")]
-    return Ok(native::save(app, name));
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, name);
-        Err("unsupported")
-    }
+    Ok(native::save(app, name))
 }

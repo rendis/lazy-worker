@@ -77,7 +77,6 @@ fn reveal(app: &AppHandle, label: &str, creation: Option<u64>) {
         return;
     }
     // The panel stays hidden while a presentation hides it.
-    #[cfg(target_os = "macos")]
     if label == "main" && crate::presentation::is_hidden(app) {
         return;
     }

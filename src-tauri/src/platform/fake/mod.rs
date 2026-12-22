@@ -205,11 +205,11 @@ mod tests {
         let notifier = Arc::new(Notifier::default());
         let system = System { documents: documents.clone(), notifier: notifier.clone(), ..system() };
         system.documents.reveal("/file".as_ref()).unwrap();
-        system.notifier.post(&platform::Notice { id: "1", title: "Title", body: "Body", route: "tools" });
+        system.notifier.post(&platform::Notice { id: "1", title: "Title", body: "Body", route: "tools", buttons: &[] });
         assert_eq!(documents.calls.all(), vec![Document::Reveal("/file".into())]);
         assert_eq!(
             notifier.posted.all(),
-            vec![Posted { id: "1".into(), title: "Title".into(), body: "Body".into(), route: "tools".into() }]
+            vec![Posted { id: "1".into(), title: "Title".into(), body: "Body".into(), route: "tools".into(), buttons: Vec::new() }]
         );
     }
 }

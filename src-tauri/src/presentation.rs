@@ -76,7 +76,8 @@ fn update(app: &AppHandle) {
         return;
     };
     presentation.want = want;
-    if want == Want::default() {
+    let protects = app.state::<platform::System>().screen_cover.protects_windows();
+    if want == Want::default() || protects {
         presentation.watch.take();
         presentation.hidden = false;
     } else if presentation.watch.is_none() {
@@ -90,9 +91,10 @@ fn update(app: &AppHandle) {
     presentation.tell_own_capture();
     // A meeting window that is not covered by the system either: its pictures never reach a capture of the screen.
     floating::protect(app, preferences.meetings.hide_on_capture);
-    if presentation.main_protected != want.meetings {
-        presentation.main_protected = want.meetings;
-        set_main_protected(app, want.meetings);
+    let protect = want.meetings || (protects && want.everything);
+    if presentation.main_protected != protect {
+        presentation.main_protected = protect;
+        set_main_protected(app, protect);
     }
     presentation.update_visibility(app);
 }

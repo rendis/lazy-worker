@@ -30,19 +30,11 @@ mod whiteboard;
 #[cfg(test)]
 mod test_support;
 
-#[cfg(target_os = "macos")]
-mod login_launch;
-#[cfg(target_os = "macos")]
 mod notifications;
-#[cfg(target_os = "macos")]
 mod panel;
-#[cfg(target_os = "macos")]
 mod presentation;
-#[cfg(target_os = "macos")]
 mod single_instance;
-#[cfg(target_os = "macos")]
 mod tray;
-#[cfg(target_os = "macos")]
 mod updates;
 
 use activity::Activity;
@@ -272,7 +264,6 @@ struct FirstRun(bool);
 pub(crate) const SETUP_PENDING: &str = "setup-pending";
 
 /// Records the running tools, so the launch after an update starts them again.
-#[cfg(target_os = "macos")]
 fn remember_running(app: &tauri::AppHandle) {
     let Ok(directory) = app.path().app_config_dir() else {
         return;
@@ -330,12 +321,12 @@ fn main() {
                 responder.respond(whiteboard::storage::protocol::respond(store.as_deref(), &window, &uri));
             });
         });
-    #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(single_instance::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_dialog::init())
-        .on_web_content_process_terminate(whiteboard::host::page_crashed);
+        .plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(whiteboard::host::page_crashed);
     let app = builder
         .manage(reveal::Reveal::default())
         .manage(Arc::new(meetings::floating::Floating::default()))
@@ -717,7 +708,6 @@ fn main() {
                 }
                 Err(code) => eprintln!("Lazy Worker: the actions are off ({code})"),
             }
-            #[cfg(target_os = "macos")]
             let tray_app = {
                 panel::install(app)?;
                 tray::install(app)?;
@@ -766,14 +756,11 @@ fn main() {
                         summaries.resume();
                     });
                 }
-                #[cfg(target_os = "macos")]
-                {
-                    tray::refresh(&tray_app);
-                    meetings::floating::sync(&tray_app);
-                    whiteboard::host::tick(&tray_app);
-                    presentation::refresh(&tray_app);
-                    single_instance::reopen_if_requested(&tray_app);
-                }
+                tray::refresh(&tray_app);
+                meetings::floating::sync(&tray_app);
+                whiteboard::host::tick(&tray_app);
+                presentation::refresh(&tray_app);
+                single_instance::reopen_if_requested(&tray_app);
             });
             Ok(())
         })
@@ -794,7 +781,6 @@ fn main() {
         RunEvent::Exit => {
             launcher::stop(app);
             whiteboard::host::stop(app);
-            #[cfg(target_os = "macos")]
             presentation::stop(app);
             if let Some(actions) = app.try_state::<actions::Actions>() {
                 actions.stop();

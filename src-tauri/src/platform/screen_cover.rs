@@ -27,6 +27,11 @@ pub trait Watching: Send {
 }
 
 pub trait ScreenCover: Send + Sync {
+    /// The system keeps a protected window (`set_content_protected`) out of every capture, from its first frame. Then no
+    /// watch is needed, and there is nothing to hide.
+    fn protects_windows(&self) -> bool {
+        false
+    }
     /// Starts watching. The reports come from a thread of the adapter.
     fn watch(&self, report: Report) -> Result<Box<dyn Watching>, Code>;
 }

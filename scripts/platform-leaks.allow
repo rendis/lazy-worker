@@ -6,15 +6,8 @@ src-tauri/src/apps/macos.rs:6
 src-tauri/src/caffeinate.rs:4
 src-tauri/src/caffeinate/macos.rs:3
 src-tauri/src/clipboard.rs:4
-src-tauri/src/dispatch.rs:2
-src-tauri/src/dispatch/notifications.rs:4
-src-tauri/src/dispatch/settings.rs:5
-src-tauri/src/inbox.rs:2
 src-tauri/src/lid.rs:4
-src-tauri/src/login_launch.rs:2
-src-tauri/src/main.rs:15
-src-tauri/src/notifications.rs:7
-src-tauri/src/panel.rs:8
+src-tauri/src/main.rs:4
 src-tauri/src/providers.rs:17
 src-tauri/src/providers/launch.rs:10
 src-tauri/src/providers/tls_check.rs:1
@@ -30,7 +23,6 @@ src-tauri/src/remote/icons.rs:1
 src-tauri/src/remote/identity.rs:2
 src-tauri/src/remote/mailbox.rs:6
 src-tauri/src/remote/mod.rs:2
-src-tauri/src/remote/pick.rs:4
 src-tauri/src/remote/screen.rs:8
 src-tauri/src/remote/server/tests.rs:8
 src-tauri/src/remote/service.rs:2
@@ -38,6 +30,4 @@ src-tauri/src/remote/ssh/tests.rs:29
 src-tauri/src/remote/transfers.rs:1
 src-tauri/src/remote/user_auth.rs:1
 src-tauri/src/remote/window.rs:1
-src-tauri/src/reveal.rs:1
 src-tauri/src/spawn.rs:16
-src-tauri/src/tray.rs:3
