@@ -16,13 +16,12 @@ export function mountCaffeinateForm() {
   const power = [...form.querySelectorAll<HTMLInputElement>('input[name="caffeinate-power"]')];
   const powerModes = form.querySelector<HTMLElement>(".caffeinate-power-modes")!;
   const flag = (name: CaffeinateFlag) => options.find(option => option.dataset.caffeinateOption === name)!;
-  // One choice stands for three flags: `-s` works on the charger only, `-i` always, and `-d` also keeps the screen on.
+  // When to stay awake stands for two flags: `-s` works on the charger only, `-i` always. The screen has its own switch, `-d`.
   form.addEventListener("input", event => {
     const input = event.target as HTMLInputElement;
     if (input.name !== "caffeinate-power") return;
     flag("s").checked = input.value === "charger";
     flag("i").checked = input.value !== "charger";
-    flag("d").checked = input.value === "screen";
     powerModes.dataset.selection = input.value;
   });
   // Advanced opens and closes while a session runs, so its switches can be read.
@@ -52,10 +51,9 @@ export function mountCaffeinateForm() {
   function set(settings: CaffeinateSettings): void {
     runFor.set(settings);
     for (const option of options) option.checked = settings.flags[option.dataset.caffeinateOption as CaffeinateFlag];
-    // Saved settings with neither flag, or with both, keep the device awake always; the screen flag also keeps it awake on battery.
-    const screen = flag("d").checked;
-    const charger = flag("s").checked && !flag("i").checked && !screen;
-    const shown = screen ? "screen" : charger ? "charger" : "always";
+    // Saved settings with neither flag, or with both, keep the device awake always.
+    const charger = flag("s").checked && !flag("i").checked;
+    const shown = charger ? "charger" : "always";
     if (!charger) flag("i").checked = true;
     for (const input of power) input.checked = input.value === shown;
     powerModes.dataset.selection = shown;

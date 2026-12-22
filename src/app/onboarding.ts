@@ -42,6 +42,7 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
   /** Whether this build is a beta: then the first step says it gets the test versions. */
   let beta = false;
   const awakeOn = root.querySelector<HTMLInputElement>("input[data-onboarding-awake-on]")!;
+  const awakeScreen = root.querySelector<HTMLInputElement>("input[data-onboarding-awake-screen]")!;
   const later = root.querySelector<HTMLElement>("#onboarding-permissions-later")!;
   const mirrors = [...root.querySelectorAll<HTMLInputElement>("[data-mirror]")];
   const detectRow = root.querySelector<HTMLElement>("#onboarding-detect-row")!;
@@ -89,13 +90,14 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
    * closes (`SETUP_PENDING`); this keeps the place. It is removed when the setup closes.
    */
   const PROGRESS = "lazy-worker-setup-progress";
-  type Progress = { step: Step; mirrors: Record<string, boolean>; detect: boolean; awakeOn?: boolean; awake: Record<string, string> };
+  type Progress = { step: Step; mirrors: Record<string, boolean>; detect: boolean; awakeOn?: boolean; awakeScreen?: boolean; awake: Record<string, string> };
   function keep(): void {
     const progress: Progress = {
       step,
       mirrors: Object.fromEntries(mirrors.map(mirror => [mirror.dataset.mirror!, mirror.checked])),
       detect: detect.checked,
       awakeOn: awakeOn.checked,
+      awakeScreen: awakeScreen.checked,
       awake: Object.fromEntries(["run", "power", "lid"].flatMap(name => { const value = awakeChoice(name); return value ? [[name, value]] : []; })),
     };
     try { localStorage.setItem(PROGRESS, JSON.stringify(progress)); } catch { /* A full or blocked store only loses the place. */ }
@@ -169,6 +171,9 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
     const run = awakeChoice("run"), power = awakeChoice("power"), lid = awakeChoice("lid");
     if (run) press(`#caffeinate-run-mode-${run}`);
     if (power) press(`#caffeinate-form input[name="caffeinate-power"][value="${power}"]`);
+    // Off is the usual setup, and Awake may already hold it on for a person who ran the setup again.
+    const screen = document.querySelector<HTMLInputElement>('#caffeinate-form [data-caffeinate-option="d"]');
+    if (screen && screen.checked !== awakeScreen.checked) screen.click();
     if (lid && !lidRow.hidden) press(`#caffeinate-lid input[value="${lid}"]`);
   }
 
@@ -206,6 +211,7 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
       detect.checked = detection.on();
       setHidden(detectRow, !detection.supported());
       awakeOn.checked = true;
+      awakeScreen.checked = false;
       // The lid row shows only on a device with a lid that macOS lets the app keep awake.
       setHidden(lidRow, true);
       void desktop.getLidStatus().then(status => setHidden(lidRow, !status.supported)).catch(() => {});
@@ -231,6 +237,7 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
         }
         if (!detectRow.hidden) detect.checked = progress.detect;
         if (progress.awakeOn !== undefined) awakeOn.checked = progress.awakeOn;
+        if (progress.awakeScreen !== undefined) awakeScreen.checked = progress.awakeScreen;
         for (const [name, value] of Object.entries(progress.awake)) {
           const input = root.querySelector<HTMLInputElement>(`[data-onboarding-awake="${name}"] input[value="${value}"]`);
           if (input && !input.checked) input.click();

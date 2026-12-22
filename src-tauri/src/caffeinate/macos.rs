@@ -59,6 +59,8 @@ fn parse_processes(output: &str, transient_pid: u32) -> Vec<RunningProcess> {
 pub struct Worker {
     assertion: Assertion,
     target: Target,
+    /// Keeps the screen on while the charger is connected.
+    screen: Option<Assertion>,
 }
 
 enum Target {
@@ -70,7 +72,7 @@ impl Worker {
     pub fn start(settings: &CaffeinateSettings, processes: &dyn Processes) -> Result<Self, &'static str> {
         let target = Target::watch_process(settings, processes)?;
         let assertion = Assertion::start(settings)?;
-        Ok(Self { assertion, target })
+        Ok(Self { assertion, target, screen: None })
     }
 
     pub fn reconfigure(
@@ -92,6 +94,15 @@ impl Worker {
             self.target = target;
         }
         Ok(())
+    }
+
+    /// Starts or ends the hold of the screen. One that could not start, or that ended, is tried again on the next call.
+    pub fn hold_screen(&mut self, on: bool) {
+        if !on {
+            self.screen = None;
+        } else if self.screen.as_mut().is_none_or(|screen| screen.is_running() != Ok(true)) {
+            self.screen = Assertion::hold(["-d"], None).ok();
+        }
     }
 
     pub fn is_running(&mut self) -> Result<bool, &'static str> {
@@ -123,15 +134,19 @@ struct Assertion {
 
 impl Assertion {
     fn start(settings: &CaffeinateSettings) -> Result<Self, &'static str> {
-        let timed = settings.run.mode == RunMode::Timer;
+        let seconds = (settings.run.mode == RunMode::Timer).then_some(settings.run.seconds);
+        Self::hold(settings.flags.session(), seconds)
+    }
+
+    fn hold(flags: impl IntoIterator<Item = &'static str>, seconds: Option<u32>) -> Result<Self, &'static str> {
         let mut command = crate::spawn::command("/usr/bin/caffeinate");
         // Watch the app itself so a forced exit also releases the assertion.
         command
-            .args(settings.flags.enabled())
+            .args(flags)
             .arg("-w")
             .arg(process::id().to_string());
-        if timed {
-            command.arg("-t").arg(settings.run.seconds.to_string());
+        if let Some(seconds) = seconds {
+            command.arg("-t").arg(seconds.to_string());
         }
         let child = command
             .stdin(Stdio::null())
@@ -139,7 +154,7 @@ impl Assertion {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| "caffeinateStartFailed")?;
-        Ok(Self { child, timed })
+        Ok(Self { child, timed: seconds.is_some() })
     }
 
     fn is_running(&mut self) -> Result<bool, &'static str> {
@@ -163,6 +178,34 @@ impl Drop for Assertion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::caffeinate::{Caffeinate, CHARGER_CHECK_TICKS};
+
+    #[test]
+    fn the_screen_is_held_while_the_charger_is_connected() {
+        let mut caffeinate = Caffeinate::new(std::sync::Arc::new(crate::platform::fake::Processes::default()));
+        let mut settings = CaffeinateSettings::default();
+        settings.flags.d = true;
+        assert_eq!(caffeinate.set_active(true, &settings).mode, "manual");
+        let held = |caffeinate: &Caffeinate| caffeinate.session.as_ref().unwrap().worker.screen.is_some();
+        let check = |caffeinate: &mut Caffeinate, on_charger: bool| {
+            (0..CHARGER_CHECK_TICKS).for_each(|_| caffeinate.follow_charger(|| on_charger));
+        };
+        assert!(!held(&caffeinate));
+        check(&mut caffeinate, true);
+        assert!(held(&caffeinate));
+        check(&mut caffeinate, false);
+        assert!(!held(&caffeinate));
+        check(&mut caffeinate, true);
+        assert!(held(&caffeinate));
+
+        // Without the screen, the session goes on and the charger is not read again.
+        settings.flags.d = false;
+        caffeinate.apply_settings(settings);
+        assert!(!held(&caffeinate));
+        caffeinate.follow_charger(|| panic!("the charger is read for nothing"));
+        assert_eq!(caffeinate.status().mode, "manual");
+    }
+
     #[test]
     fn reconfiguring_a_process_keeps_the_target_and_handles_failed_replacement() {
         let mut child = crate::spawn::command("/bin/cat")

@@ -72,6 +72,11 @@ impl Lid {
         }
     }
 
+    /// True while the charger is connected.
+    pub fn on_charger() -> bool {
+        platform::on_charger()
+    }
+
     /// True when the one-time permission is in place.
     pub fn is_authorized() -> bool {
         platform::authorized()

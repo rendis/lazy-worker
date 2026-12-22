@@ -39,8 +39,13 @@ mod platform {
         ) -> Result<(), &'static str> {
             Err("caffeinateUnsupported")
         }
+
+        pub fn hold_screen(&mut self, _on: bool) {}
     }
 }
+
+// Reading the power source starts a process, so the charger is checked every few ticks.
+const CHARGER_CHECK_TICKS: u8 = 5;
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -66,6 +71,18 @@ impl Default for CaffeinateFlags {
 }
 
 impl CaffeinateFlags {
+    /// The screen stays on, and only on the charger. macOS has no such assertion: `-d` holds on battery too, and keeps
+    /// the device awake with it. So the screen gets an assertion of its own, which lives while the charger is connected.
+    fn screen_follows_charger(&self) -> bool {
+        self.d && self.s && !self.i
+    }
+
+    /// The flags of the assertion that lasts the whole session.
+    fn session(&self) -> impl Iterator<Item = &'static str> {
+        let screen = !self.screen_follows_charger();
+        self.enabled().filter(move |flag| screen || *flag != "-d")
+    }
+
     fn enabled(&self) -> impl Iterator<Item = &'static str> {
         [
             (self.i, "-i"),
@@ -141,6 +158,8 @@ struct Session {
     worker: platform::Worker,
     started_at: Instant,
     settings: CaffeinateSettings,
+    /// Counts the ticks between two readings of the charger.
+    ticks: u8,
 }
 
 pub struct Caffeinate {
@@ -189,6 +208,20 @@ impl Caffeinate {
         status
     }
 
+    /// Keeps the screen on while the charger is connected, for a session that asks for it. Call it on every clock tick.
+    pub fn follow_charger(&mut self, on_charger: impl FnOnce() -> bool) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if !session.settings.flags.screen_follows_charger() {
+            return;
+        }
+        if session.ticks == 0 {
+            session.worker.hold_screen(on_charger());
+        }
+        session.ticks = (session.ticks + 1) % CHARGER_CHECK_TICKS;
+    }
+
     pub fn set_active(&mut self, active: bool, settings: &CaffeinateSettings) -> Status {
         if !active {
             self.session = None;
@@ -230,6 +263,11 @@ impl Caffeinate {
         if end_changed || settings.run.timeout().is_some() {
             session.started_at = Instant::now();
         }
+        if !settings.flags.screen_follows_charger() {
+            session.worker.hold_screen(false);
+        }
+        // The next tick reads the charger at once.
+        session.ticks = 0;
         session.settings = settings;
     }
 
@@ -242,6 +280,7 @@ impl Caffeinate {
             worker,
             started_at: Instant::now(),
             settings: settings.clone(),
+            ticks: 0,
         })
     }
 }
@@ -301,6 +340,16 @@ mod tests {
         assert_eq!(settings.validate(), Err("runForInvalidDuration"));
         settings.flags.s = false;
         assert_eq!(settings.validate(), Err("caffeinateNoFlags"));
+    }
+
+    #[test]
+    fn the_screen_follows_the_charger_only_when_the_device_does() {
+        let flags = |i, s, d| CaffeinateFlags { i, d, m: false, s, u: false };
+        let session = |flags: CaffeinateFlags| flags.session().collect::<Vec<_>>();
+        assert_eq!(session(flags(false, true, true)), ["-s"]);
+        assert_eq!(session(flags(true, false, true)), ["-i", "-d"]);
+        assert_eq!(session(flags(true, true, true)), ["-i", "-d", "-s"]);
+        assert_eq!(session(flags(false, false, true)), ["-d"]);
     }
 
     #[cfg(target_os = "macos")]

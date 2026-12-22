@@ -352,7 +352,9 @@ async function run() {
         assert(await p.locator("#onboarding-back").isVisible(), "the second step has Back");
         assert(await p.evaluate(() => { const s = document.querySelector(".onboarding-steps"); return s.scrollHeight <= s.clientHeight; }), "the Keep awake step fits without scrolling");
         await checkNoHorizontalOverflow(p, "onboarding keep awake");
+        assert(!(await p.locator("input[data-onboarding-awake-screen]").isChecked()), "the screen turns off as usual unless the person asks");
         await p.locator('[data-onboarding-awake="run"] input[value="timer"]').check({ force: true });
+        await p.locator("input[data-onboarding-awake-screen]").check({ force: true });
         await p.locator("#onboarding-next").click();
         await p.locator("#onboarding-permissions-step").waitFor({ state: "visible", timeout: 5000 });
         await p.locator('#onboarding [data-permission-row="microphone"]').waitFor({ state: "visible", timeout: 5000 });
@@ -372,6 +374,7 @@ async function run() {
         await p.reload({ waitUntil: "load" });
         await p.locator("#onboarding-permissions-step").waitFor({ state: "visible", timeout: 8000 });
         assert(await p.locator('[data-onboarding-awake="run"] input[value="timer"]').isChecked(), "a restart keeps the choices of the setup");
+        assert(await p.locator("input[data-onboarding-awake-screen]").isChecked(), "a restart keeps the screen choice of the setup");
         await p.locator("#onboarding-back").click();
         await p.locator("#onboarding-awake-step").waitFor({ state: "visible", timeout: 5000 });
         await p.locator("#onboarding-next").click();
@@ -379,6 +382,8 @@ async function run() {
         await p.locator("#onboarding-next").click();
         await p.locator("#onboarding").waitFor({ state: "hidden", timeout: 5000 });
         assert(await p.locator("#caffeinate-run-mode-timer").isChecked(), "the choice of the Keep awake step reaches Awake");
+        assert(await p.locator('#caffeinate-form [data-caffeinate-option="d"]').isChecked(), "Keep the screen on reaches Awake");
+        assert(await p.locator('#caffeinate-form input[value="charger"]').first().isChecked(), "the screen choice leaves Stay awake as it was");
         // Turn on when Lazy Worker opens was left on: Keep awake is on now and marked for every launch.
         await p.waitForSelector('[data-home-tool="caffeinate"] .power[aria-checked="true"]', { timeout: 8000 });
         assert(await p.locator('[data-home-tool="caffeinate"] button.bolt-toggle').getAttribute("aria-pressed") === "true", "Keep awake is marked to turn on at open");
@@ -849,6 +854,27 @@ async function run() {
     assert(await awakePage.locator("[id^='awake-tab-']").count() === 0, "Awake still has tabs");
     const lines = await awakePage.locator(".awake-line").allTextContents();
     assert(lines.length === 2 && lines.every(text => text.trim().length > 10), `each Awake card needs a visible line, got ${JSON.stringify(lines)}`);
+    // When to stay awake and the screen are two choices: one never moves the other, and both come back after a reload.
+    const energy = () => awakePage.evaluate(() => ({
+      power: document.querySelector('input[name="caffeinate-power"]:checked').value,
+      screen: document.querySelector('#caffeinate-form [data-caffeinate-option="d"]').checked,
+      command: document.querySelector("#caffeinate-preview").textContent,
+    }));
+    const expectEnergy = async (power, screen, command) => {
+      const now = await energy();
+      assert(now.power === power && now.screen === screen && now.command === `/usr/bin/caffeinate ${command}`, `Keep awake should be ${power}, screen ${screen}, ${command}; got ${JSON.stringify(now)}`);
+    };
+    await expectEnergy("charger", false, "-s");
+    await awakePage.locator('#caffeinate-form [data-caffeinate-option="d"]').click({ force: true });
+    await expectEnergy("charger", true, "-d -s");
+    await awakePage.locator('input[name="caffeinate-power"][value="always"]').click({ force: true });
+    await expectEnergy("always", true, "-i -d");
+    await awakePage.waitForFunction(() => JSON.parse(localStorage.getItem("lazy-worker-preview-preferences") ?? "{}").caffeinate?.flags.i, null, { timeout: 5000 });
+    await awakePage.reload();
+    await waitForBoot(awakePage);
+    await awakePage.locator('.sidebar [data-section="awake"]').click();
+    await awakePage.locator('[data-tool-card="caffeinate"]').waitFor({ state: "visible", timeout: 5000 });
+    await expectEnergy("always", true, "-i -d");
     await awakePage.locator('[data-tool-card="activity"] [data-tool-power="activity"]').scrollIntoViewIfNeeded();
     assert(await awakePage.locator('[data-tool-card="activity"] [data-tool-power="activity"]').isVisible(), "Appear active card is not on the page");
     await awakePage.locator("#caffeinate-run-mode-timer").click({ force: true });

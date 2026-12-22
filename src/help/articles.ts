@@ -354,7 +354,7 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpKeepAwakeStep3", text: "helpKeepAwakeStep3Text", shot: { alt: "helpKeepAwakeStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"caffeinate\"] .setting-row:has(input[value=\"charger\"]) .segments","frame":"[data-tool-card=\"caffeinate\"]"} } },
     ],
     tip: "helpKeepAwakeTip",
-    trouble: ["helpKeepAwakeTrouble1"],
+    trouble: ["helpKeepAwakeTrouble1", "helpKeepAwakeTrouble2"],
     related: ["appear-active","what-is"],
     go: {"label":"awake","place":{"view":"caffeinate","spot":"[data-tool-card=\"caffeinate\"]"}},
   },

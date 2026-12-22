@@ -762,6 +762,7 @@ fn main() {
                 };
                 tools.activity.tick();
                 tools.caffeinate.status();
+                tools.caffeinate.follow_charger(lid::Lid::on_charger);
                 tools.proxy.status();
                 tools.reconcile_lid();
                 let vault = tools.meetings.vault();

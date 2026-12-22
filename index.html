@@ -204,16 +204,17 @@
                 </div>
                 <div class="awake-group">
                   <h3 data-text="awakeEnergy">Energy</h3>
+                  <div data-ui="settingRow" data-ui-as="label" data-ui-icon="monitor" data-ui-words="caffeinateScreen" data-ui-note="caffeinateScreenNote">
+                    <span data-ui="switch" data-caffeinate-option="d"></span>
+                  </div>
                   <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="caffeinatePower" data-ui-label-id="caffeinate-power-label" data-ui-info="caffeinatePowerHelp">
                     <div data-ui="segments" data-ui-name="caffeinate-power" data-ui-radio="caffeinate-power" data-ui-icons class="caffeinate-power-modes" aria-labelledby="caffeinate-power-label" data-selection="charger">
                       <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
                       <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinatePowerAlways"></span>
-                      <span data-ui-choice data-ui-value="screen" data-ui-icon="monitor" data-ui-words="caffeinatePowerScreen"></span>
                     </div>
-                    <!-- The choice above sets these three flags. -->
+                    <!-- The choice above sets these two flags. -->
                     <input type="checkbox" data-caffeinate-option="s" checked hidden />
                     <input type="checkbox" data-caffeinate-option="i" hidden />
-                    <input type="checkbox" data-caffeinate-option="d" hidden />
                   </div>
 
                   <section class="caffeinate-lid" aria-labelledby="caffeinate-lid-label">
@@ -680,11 +681,13 @@
                   <span data-ui-choice data-ui-value="process" data-ui-icon="cpu" data-ui-words="runForProcess"></span>
                 </div>
               </div>
+              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="monitor" data-ui-words="caffeinateScreen" data-ui-note="caffeinateScreenNote" id="onboarding-screen-row">
+                <span data-ui="switch" data-onboarding-awake-screen></span>
+              </div>
               <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="caffeinatePower" data-ui-label-id="onboarding-power-label" data-ui-info="caffeinatePowerHelp">
                 <div data-ui="segments" data-ui-name="onboarding-power" data-ui-radio="onboarding-power" data-ui-icons data-onboarding-awake="power" data-ui-fit aria-labelledby="onboarding-power-label" data-selection="charger">
                   <span data-ui-choice data-ui-value="charger" data-ui-icon="plug-zap" data-ui-words="caffeinatePowerCharger" checked></span>
                   <span data-ui-choice data-ui-value="always" data-ui-icon="infinity" data-ui-words="caffeinatePowerAlways"></span>
-                  <span data-ui-choice data-ui-value="screen" data-ui-icon="monitor" data-ui-words="caffeinatePowerScreen"></span>
                 </div>
               </div>
               <div data-ui="settingRow" data-ui-icon="laptop-minimal" data-ui-words="caffeinateLid" data-ui-label-id="onboarding-lid-label" data-ui-note="onboardingLidNote" id="onboarding-lid-row">
