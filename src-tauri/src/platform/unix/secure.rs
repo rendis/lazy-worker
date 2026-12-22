@@ -71,11 +71,6 @@ pub fn lock_memory(pointer: *const u8, length: usize) -> bool {
     unsafe { libc::mlock(pointer.cast(), length) == 0 }
 }
 
-pub fn unlock_memory(pointer: *const u8, length: usize) {
-    // SAFETY: the same region that `lock_memory` locked.
-    unsafe { libc::munlock(pointer.cast(), length) };
-}
-
 /// Sets the core dump limit of this process to zero.
 pub fn disable_core_dumps() -> Result<(), Code> {
     let zero = libc::rlimit { rlim_cur: 0, rlim_max: 0 };

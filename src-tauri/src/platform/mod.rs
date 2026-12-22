@@ -148,7 +148,7 @@ pub use whiteboard_host::{
 // What the vault of Meetings needs to keep a secret off the disk and out of swap (see `unix/secure.rs`).
 #[cfg(test)]
 pub use channel_secure::{core_dump_limit, mode as file_mode};
-pub use channel_secure::{create_private_dir, disable_core_dumps, lock_memory, open_private, read_at, sync, unlock_memory, write_at};
+pub use channel_secure::{create_private_dir, disable_core_dumps, lock_memory, open_private, read_at, sync, write_at};
 
 use serde::Serialize;
 use std::sync::Arc;

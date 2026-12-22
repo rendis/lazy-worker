@@ -4,7 +4,7 @@
 //! A copied line holds a token too (`Copied`): no process holds it, so it ends when the person
 //! revokes it, when nothing used it for `COPY_IDLE`, when its route ends, or when the app quits.
 
-use rand_core::{OsRng, RngCore};
+pub use crate::sealed::random_hex;
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -55,12 +55,6 @@ impl Copied {
     fn idle(&self) -> bool {
         self.used.lock().map_or(true, |at| at.elapsed() > COPY_IDLE)
     }
-}
-
-pub fn random_hex(bytes: usize) -> String {
-    let mut data = vec![0u8; bytes];
-    OsRng.fill_bytes(&mut data);
-    data.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `lw_` and 32 random bytes as hexadecimal.

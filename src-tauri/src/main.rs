@@ -25,6 +25,7 @@ mod remote;
 mod resume;
 mod reveal;
 mod run_for;
+mod sealed;
 mod keychain_gate;
 mod spawn;
 mod update_note;

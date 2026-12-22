@@ -630,7 +630,6 @@ pub mod secure {
     pub fn lock_memory(_: *const u8, _: usize) -> bool {
         false
     }
-    pub fn unlock_memory(_: *const u8, _: usize) {}
     pub fn disable_core_dumps() -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
