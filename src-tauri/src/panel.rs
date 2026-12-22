@@ -10,11 +10,9 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{App, AppHandle, Emitter, Error, LogicalSize, Manager, WebviewWindow, WindowEvent};
+use tauri::{utils::config::WindowConfig, App, AppHandle, Emitter, Error, LogicalSize, Manager, WebviewWindow, WindowEvent};
 
 const PANEL_LABEL: &str = "main";
-/// The smallest panel, as `minWidth` and `minHeight` of `main` in `tauri.conf.json`.
-const MIN_SIZE: (f64, f64) = (1040.0, 640.0);
 /// How long the size must stay the same before it is saved, so a drag writes the file once.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -26,12 +24,12 @@ struct Size {
 }
 
 impl Size {
-    /// The saved size, at least the smallest panel and at most the screen (`area`), when it is known.
-    fn fit(self, area: Option<Size>) -> Self {
-        let (max_width, max_height) = area.map_or((10_000.0, 10_000.0), |area| (area.width, area.height));
+    /// The saved size, at least the smallest panel (`least`) and at most the room of the screen, when it is known.
+    fn fit(self, least: Size, room: Option<Size>) -> Self {
+        let (max_width, max_height) = room.map_or((10_000.0, 10_000.0), |room| (room.width, room.height));
         Self {
-            width: self.width.min(max_width).max(MIN_SIZE.0),
-            height: self.height.min(max_height).max(MIN_SIZE.1),
+            width: self.width.min(max_width).max(least.width),
+            height: self.height.min(max_height).max(least.height),
         }
     }
 }
@@ -62,17 +60,41 @@ pub fn size_path(app: &AppHandle, file: &str) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|directory| directory.join(file))
 }
 
+/// The smallest panel of this system, as its configuration says (`minWidth` and `minHeight` of `main`).
+fn least(app: &AppHandle) -> Size {
+    let panel = app.config().app.windows.iter().find(|window| window.label == PANEL_LABEL);
+    let side = |of: fn(&WindowConfig) -> Option<f64>| panel.and_then(of).unwrap_or_default();
+    Size { width: side(|panel| panel.min_width), height: side(|panel| panel.min_height) }
+}
+
+/// The room for the page of a window: its screen without the bars of the system nor the frame of the window.
+fn room(window: &WebviewWindow) -> Option<Size> {
+    let monitor = window.current_monitor().ok().flatten()?;
+    let area = monitor.work_area().size;
+    let (outer, inner) = (window.outer_size().ok()?, window.inner_size().ok()?);
+    let points = |area: u32, outer: u32, inner: u32| f64::from(area.saturating_sub(outer.saturating_sub(inner))) / monitor.scale_factor();
+    Some(Size { width: points(area.width, outer.width, inner.width), height: points(area.height, outer.height, inner.height) })
+}
+
+fn leaves_screen(window: &WebviewWindow) -> bool {
+    let (Ok(Some(monitor)), Ok(at), Ok(size)) = (window.current_monitor(), window.outer_position(), window.outer_size()) else {
+        return false;
+    };
+    let area = monitor.work_area();
+    let past = |start: i32, length: u32, from: i32, room: u32| start < from || i64::from(start) + i64::from(length) > i64::from(from) + i64::from(room);
+    past(at.x, size.width, area.position.x, area.size.width) || past(at.y, size.height, area.position.y, area.size.height)
+}
+
 /// Gives the panel the size it had when the person last resized it.
 fn restore(panel: &WebviewWindow, path: &Path) {
     let Some(saved) = fs::read(path).ok().and_then(|data| serde_json::from_slice::<Size>(&data).ok()) else {
         return;
     };
-    let area = panel.current_monitor().ok().flatten().map(|monitor| {
-        let area = monitor.size().to_logical::<f64>(monitor.scale_factor());
-        Size { width: area.width, height: area.height }
-    });
-    let size = saved.fit(area);
-    if let Err(error) = panel.set_size(LogicalSize::new(size.width, size.height)) {
+    let size = saved.fit(least(panel.app_handle()), room(panel));
+    let sized = panel.set_size(LogicalSize::new(size.width, size.height));
+    // It grows from its corner, which can take it out of the screen.
+    let placed = sized.and_then(|()| if leaves_screen(panel) { panel.center() } else { Ok(()) });
+    if let Err(error) = placed {
         eprintln!("Could not restore the size of the Lazy Worker panel: {error}");
     }
 }
@@ -192,13 +214,14 @@ mod tests {
 
     #[test]
     fn a_saved_size_stays_between_the_smallest_panel_and_the_screen() {
+        let least = Size { width: 1040.0, height: 640.0 };
         let screen = Some(Size { width: 1512.0, height: 945.0 });
-        let fit = |width, height| Size { width, height }.fit(screen);
+        let fit = |width, height| Size { width, height }.fit(least, screen);
         assert_eq!(fit(1200.0, 800.0), Size { width: 1200.0, height: 800.0 });
         assert_eq!(fit(400.0, 300.0), Size { width: 1040.0, height: 640.0 });
         assert_eq!(fit(3000.0, 2000.0), Size { width: 1512.0, height: 945.0 });
         // A screen smaller than the panel still gets the smallest panel.
-        let small = Size { width: 3000.0, height: 2000.0 }.fit(Some(Size { width: 900.0, height: 600.0 }));
+        let small = Size { width: 3000.0, height: 2000.0 }.fit(least, Some(Size { width: 900.0, height: 600.0 }));
         assert_eq!(small, Size { width: 1040.0, height: 640.0 });
     }
 
