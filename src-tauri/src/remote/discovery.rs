@@ -13,10 +13,49 @@ use super::{
 };
 use crate::platform::{self, Announced, ServiceKind};
 use serde::Serialize;
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    net::Ipv4Addr,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 /// How long one search runs. Devices answer within a fraction of a second on a quiet network.
 pub const TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the address of a host that announced itself is used. A network gives another one rarely, and a wrong one only
+/// costs a failed try.
+const ADDRESS_LIFE: Duration = Duration::from_secs(120);
+
+/// The IPv4 address that each host announced last, and when.
+static ADDRESSES: Mutex<Option<HashMap<String, (Ipv4Addr, Instant)>>> = Mutex::new(None);
+
+/// One search, whose addresses are kept for `address_of`.
+fn browse(kind: ServiceKind) -> Result<Vec<Announced>, &'static str> {
+    let found = platform::discovery().browse(kind, TIMEOUT)?;
+    keep_addresses(&found, Instant::now());
+    Ok(found)
+}
+
+fn keep_addresses(found: &[Announced], now: Instant) {
+    let mut kept = ADDRESSES.lock().unwrap_or_else(PoisonError::into_inner);
+    let kept = kept.get_or_insert_default();
+    // A search follows a limited number of services, so what stays is limited too.
+    kept.retain(|_, (_, seen)| now.saturating_duration_since(*seen) < ADDRESS_LIFE);
+    for raw in found {
+        if let (Some(address), Some(host)) = (raw.address, found_from(&raw.name, &raw.host, raw.port.max(1))) {
+            kept.insert(host.host, (address, now));
+        }
+    }
+}
+
+/// The IPv4 address that a host announced a moment ago. It is text from the network: whoever connects there still checks
+/// the key of the host.
+pub fn address_of(host: &str) -> Option<String> {
+    let kept = ADDRESSES.lock().unwrap_or_else(PoisonError::into_inner);
+    let (address, seen) = kept.as_ref()?.get(host)?;
+    (seen.elapsed() < ADDRESS_LIFE).then(|| address.to_string())
+}
 
 /// A device that announced an SSH server. `host` has passed the rules of `Destination`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -93,8 +132,8 @@ pub fn discover() -> Result<Vec<Found>, &'static str> {
     let own = crate::proxy::network().hostname;
     // Both searches run at the same time, so the wait stays one `TIMEOUT`. A failed search for
     // pairing windows only means that no account is filled in.
-    let pairing = std::thread::spawn(|| platform::discovery().browse(ServiceKind::Pairing, TIMEOUT));
-    let servers: Vec<Found> = platform::discovery().browse(ServiceKind::SshServers, TIMEOUT)?
+    let pairing = std::thread::spawn(|| browse(ServiceKind::Pairing));
+    let servers: Vec<Found> = browse(ServiceKind::SshServers)?
         .into_iter()
         .filter_map(|raw| found_from(&raw.name, &raw.host, raw.port))
         .collect();
@@ -107,7 +146,7 @@ pub fn discover() -> Result<Vec<Found>, &'static str> {
 /// device that moved is looked for among them. It blocks for `TIMEOUT`.
 pub fn ssh_servers() -> Result<Vec<(String, u16)>, &'static str> {
     let own = crate::proxy::network().hostname;
-    let servers: Vec<Found> = platform::discovery().browse(ServiceKind::SshServers, TIMEOUT)?
+    let servers: Vec<Found> = browse(ServiceKind::SshServers)?
         .into_iter()
         .filter_map(|raw| found_from(&raw.name, &raw.host, raw.port))
         .collect();
@@ -130,7 +169,20 @@ mod tests {
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
     fn raw(host: &str, txt: Vec<u8>) -> Announced {
-        Announced { name: "Studio".into(), host: host.into(), port: 22, txt }
+        Announced { name: "Studio".into(), host: host.into(), port: 22, address: None, txt }
+    }
+
+    #[test]
+    fn the_address_of_a_host_is_used_only_for_a_while() {
+        let now = Instant::now();
+        let at = |host: &str, last| Announced { address: Some(Ipv4Addr::new(192, 168, 1, last)), ..raw(host, Vec::new()) };
+        keep_addresses(&[at("Address-A.local.", 7), raw("address-b.local", Vec::new())], now);
+        assert_eq!(address_of("address-a.local").as_deref(), Some("192.168.1.7"));
+        assert_eq!(address_of("address-b.local"), None);
+        keep_addresses(&[at("address-a.local", 8)], now);
+        assert_eq!(address_of("address-a.local").as_deref(), Some("192.168.1.8"));
+        keep_addresses(&[], now + ADDRESS_LIFE);
+        assert_eq!(address_of("address-a.local"), None);
     }
 
     fn txt(account: &str) -> Vec<u8> {

@@ -11,6 +11,7 @@ use crate::platform::{Announced, Announcement, Code, Discovery, ServiceKind, DIS
 use std::{
     collections::HashMap,
     ffi::c_void,
+    net::Ipv4Addr,
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{channel, Receiver, Sender},
@@ -137,6 +138,8 @@ unsafe extern "system" fn on_resolve(status: u32, context: *const c_void, instan
             name: instance_name(&read(found.pszInstanceName)?).to_owned(),
             host: read(found.pszHostName)?,
             port: found.wPort,
+            // The address is in network order, as in every structure of the sockets.
+            address: found.ip4Address.as_ref().map(|address| Ipv4Addr::from(address.to_ne_bytes())),
             txt: record(found),
         })
     });

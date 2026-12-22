@@ -6,6 +6,8 @@ use windows_sys::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSyst
 pub const NO_FILE: &str = "NUL";
 /// The OpenSSH of Windows has no `ControlMaster`.
 pub const SHARES_CONNECTIONS: bool = false;
+/// Windows asks the DNS server for a `.local` name as well, and waits about 11 s for one that does not answer.
+pub const NAMES_ARE_SLOW: bool = true;
 
 /// The folder that a call of the system names. The environment could name another one.
 fn folder(ask: unsafe extern "system" fn(*mut u16, u32) -> u32) -> PathBuf {

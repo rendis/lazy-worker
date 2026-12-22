@@ -19,7 +19,7 @@ use super::{
     peers::{clean_name, MAX_PEERS},
     read_small, ssh, write_atomic, Layout,
 };
-use crate::devices::Kind;
+use crate::{devices::Kind, platform::ssh_tools};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -323,6 +323,8 @@ pub trait Probe: Send + Sync + 'static {
     fn browse(&self) -> Vec<(String, u16)>;
     /// The first IPv4 address of a name, as ssh would connect to it.
     fn resolve(&self, host: &str, port: u16) -> Option<String>;
+    /// Whether a name takes long to resolve, so the last address goes before it.
+    fn names_are_slow(&self) -> bool;
 }
 
 /// The probe of the app: our ssh config and the system resolver.
@@ -354,11 +356,17 @@ impl Probe for SshProbe {
     }
 
     fn resolve(&self, host: &str, port: u16) -> Option<String> {
-        (host, port)
-            .to_socket_addrs()
-            .ok()?
-            .find(|address| address.is_ipv4())
-            .map(|address| address.ip().to_string())
+        discovery::address_of(host).or_else(|| {
+            (host, port)
+                .to_socket_addrs()
+                .ok()?
+                .find(|address| address.is_ipv4())
+                .map(|address| address.ip().to_string())
+        })
+    }
+
+    fn names_are_slow(&self) -> bool {
+        ssh_tools::NAMES_ARE_SLOW
     }
 }
 
@@ -608,13 +616,18 @@ impl Store {
     }
 
     /// Finds an address that reaches the device, in order: its Bonjour name, the last address
-    /// that worked, then the SSH servers that Bonjour announces. Saves what worked. The caller
-    /// holds the route lock of the device.
+    /// that worked, then the SSH servers that Bonjour announces. Where names are slow, the last
+    /// address goes first: the pinned host key says who answers, whichever address it was. Saves
+    /// what worked. The caller holds the route lock of the device.
     fn route(&self, device: &Controlled) -> Result<Destination, &'static str> {
         let peer = DeviceId::parse(&device.id)?;
         let mut failed = "sshUnreachable";
         let mut tried = Vec::new();
-        for destination in device.destinations()? {
+        let mut destinations = device.destinations()?;
+        if self.probe.names_are_slow() {
+            destinations.sort_by_key(|destination| device.last_address.as_deref() != Some(destination.host()));
+        }
+        for destination in destinations {
             match self.probe.try_address(&destination, &peer) {
                 Ok(()) => {
                     self.worked(device, &destination, false);
@@ -841,6 +854,7 @@ pub(crate) mod testing {
         pub addresses: Mutex<HashMap<String, String>>,
         pub tried: Mutex<Vec<String>>,
         pub browsed: std::sync::atomic::AtomicUsize,
+        pub slow_names: AtomicBool,
     }
 
     impl Fake {
@@ -871,6 +885,10 @@ pub(crate) mod testing {
 
         fn resolve(&self, host: &str, _: u16) -> Option<String> {
             self.addresses.lock().unwrap().get(host).cloned()
+        }
+
+        fn names_are_slow(&self) -> bool {
+            self.slow_names.load(Ordering::Acquire)
         }
     }
 
@@ -1152,6 +1170,27 @@ mod tests {
         assert_eq!(fake.take_tried(), ["studio.local", "192.168.1.20"]);
         assert_eq!(fake.browsed.load(Ordering::Acquire), 0, "no search while an address works");
         assert_eq!(store.get(ID_A).unwrap(), here);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn where_names_are_slow_the_last_address_goes_first() {
+        let (base, _, fake, store) = with_fake("ctl-slow");
+        let mut here = device(ID_A, "Here");
+        here.last_address = Some("192.168.1.20".into());
+        store.insert(here.clone()).unwrap();
+        fake.slow_names.store(true, Ordering::Release);
+        fake.answers("192.168.1.20", Ok(()));
+        assert_eq!(store.address(&here).unwrap().host(), "192.168.1.20");
+        assert_eq!(fake.take_tried(), ["192.168.1.20"]);
+        assert_eq!(store.get(ID_A).unwrap(), here, "the name stays");
+        // Another device has that address now, so the name finds this one and its new address.
+        fake.answers("192.168.1.20", Err("sshHostKeyChanged"));
+        fake.answers("studio.local", Ok(()));
+        fake.addresses.lock().unwrap().insert("studio.local".into(), "192.168.1.21".into());
+        assert_eq!(store.address(&here).unwrap().host(), "studio.local");
+        assert_eq!(fake.take_tried(), ["192.168.1.20", "studio.local"]);
+        assert_eq!(store.get(ID_A).unwrap().last_address.as_deref(), Some("192.168.1.21"));
         fs::remove_dir_all(base).unwrap();
     }
 

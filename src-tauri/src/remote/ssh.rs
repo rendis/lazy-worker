@@ -32,8 +32,9 @@ use std::{
 const STDOUT_CAP: usize = 1024 * 1024;
 const STDERR_CAP: usize = 8 * 1024;
 pub const MAX_INPUT: usize = 1024 * 1024;
-/// How long a try of one address may take. `ConnectTimeout` ends a silent address before that.
-const TRY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a try of one address may take. `ConnectTimeout` ends a silent address before that, but it does not count the
+/// time that a name takes to resolve.
+pub(super) const TRY_TIMEOUT: Duration = Duration::from_secs(if ssh_tools::NAMES_ARE_SLOW { 20 } else { 10 });
 
 /// The algorithms we allow, strongest first. The config holds the ones that the local ssh knows,
 /// in this order, because an unknown name breaks the whole file on an older OpenSSH, such as 8.6

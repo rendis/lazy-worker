@@ -251,7 +251,7 @@ fn browse(regtype: &str, timeout: Duration) -> Result<Vec<Announced>, Code> {
             let alive = entry.service.as_ref().is_some_and(Service::process);
             let answer = entry.answer.borrow_mut().take();
             if let Some((host, port, txt)) = &answer {
-                done.push(Announced { name: entry.name.clone(), host: host.clone(), port: *port, txt: txt.clone() });
+                done.push(Announced { name: entry.name.clone(), host: host.clone(), port: *port, address: None, txt: txt.clone() });
             }
             // One answer is enough. Dropping the service deallocates its ref.
             if answer.is_some() || !alive {

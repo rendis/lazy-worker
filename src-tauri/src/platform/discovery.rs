@@ -1,7 +1,7 @@
 //! Finding devices on the local network, and announcing a pairing window.
 
 use super::Code;
-use std::time::Duration;
+use std::{net::Ipv4Addr, time::Duration};
 
 pub const DISCOVERY_FAILED: Code = "discoveryFailed";
 /// The most services that one search follows, so a hostile network cannot make it grow.
@@ -31,6 +31,8 @@ pub struct Announced {
     pub name: String,
     pub host: String,
     pub port: u16,
+    /// Its IPv4 address, when the system gives it with the answer.
+    pub address: Option<Ipv4Addr>,
     /// The raw TXT record.
     pub txt: Vec<u8>,
 }

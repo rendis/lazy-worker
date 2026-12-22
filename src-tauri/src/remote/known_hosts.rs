@@ -5,7 +5,7 @@
 //! patterns, hashes, and markers that could widen which key it accepts for a peer.
 
 use super::{destination::Destination, identity::{self, DeviceId}, ssh, write_atomic, Layout};
-use std::{fs, sync::Mutex, time::Duration};
+use std::{fs, sync::Mutex};
 
 const KEY_TYPES: [&str; 2] = ["ssh-ed25519", "ecdsa-sha2-nistp256"];
 
@@ -239,7 +239,7 @@ pub fn host_key(layout: &Layout, destination: &Destination) -> Result<HostKey, &
     }
     // The destination cannot start with a dash, and `--` ends the options before the host.
     command.args(["-T", "-p", &destination.port().to_string(), "-l", destination.user(), "--", destination.host(), "exit"]);
-    let done = ssh::execute(command, &[], Duration::from_secs(10))?;
+    let done = ssh::execute(command, &[], ssh::TRY_TIMEOUT)?;
     let known = fs::read_to_string(&heard.0).unwrap_or_default();
     parse_host_key(&known).ok_or_else(|| {
         if done.timed_out { "sshTimeout" } else { ssh::classify_stderr(&done.stderr) }
