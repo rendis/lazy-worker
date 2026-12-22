@@ -342,7 +342,8 @@ fn main() {
     let builder = builder
         .plugin(single_instance::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .on_web_content_process_terminate(whiteboard::host::page_crashed);
     let app = builder
         .manage(reveal::Reveal::default())
         .manage(Arc::new(meetings::floating::Floating::default()))

@@ -30,6 +30,7 @@ export function narrationAreas(
       b.className = "wb-area-" + kind;
       b.textContent = mark;
       b.title = labels[kind];
+      b.setAttribute("aria-label", `${labels[kind]} ${label}`);
       node.append(b);
       if (kind === "remove") {
         b.onclick = () => change(id, null);

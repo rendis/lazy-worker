@@ -604,7 +604,6 @@ async fn run(
             | Request::UpdateWhiteboardBoardMeta { .. }
             | Request::DeleteWhiteboardBoard { .. }
             | Request::StoreWhiteboardAsset { .. }
-            | Request::ExportWhiteboardFile { .. }
             | Request::ImportWhiteboardFile { .. }
             | Request::StoreWhiteboardScreenAsset { .. }
             | Request::RecognizeWhiteboardInk { .. }

@@ -4,7 +4,7 @@ import { confirmCard, iconButton, setTip } from "./ui";
 /**
  * A popover that opens under its trigger (the `.popover` of the app) and closes on a press outside, on Escape, and on
  * `close`. The panel is made by the caller, inside the element that holds the trigger, which is `position: relative`.
- * Escape closes only this popover.
+ * Escape closes only this popover. A close while the focus is inside gives it back to the trigger.
  */
 export type Popover = { open(): void; close(): void; toggle(): void; isOpen(): boolean };
 
@@ -23,8 +23,10 @@ export function mountPopover(trigger: HTMLElement, panel: HTMLElement, options: 
     },
     close() {
       if (!api.isOpen()) return;
+      const inside = panel.contains(document.activeElement);
       panel.removeAttribute("data-open");
       panel.inert = true;
+      if (inside) trigger.focus({ preventScroll: true });
       setAttribute(trigger, "aria-expanded", "false");
       document.removeEventListener("pointerdown", outside, true);
       options.onClose?.();
@@ -109,6 +111,8 @@ export type MenuChoice = {
   disabled?: boolean;
   /** A hairline above this choice, to part the choices that read or copy from the ones that remove. */
   rule?: boolean;
+  /** How deep the choice sits in a tree, such as a folder inside another: its row starts further in. */
+  depth?: number;
   /** Answers a finished run in the row itself (its icon and words change) and closes the menu a moment later, as "Copied" does. */
   done?: { glyph: string; label: string };
 };
@@ -138,12 +142,15 @@ export function moreMenu(options: {
   class?: string;
   /** The icon of the button. The three dots by default. */
   icon?: string;
+  /** The button sits at the start of its tile, so the menu grows to the end instead of over what comes before the tile. */
+  fromStart?: boolean;
   /** Draws the icons of the choices after the menu is built (they are made when it opens). */
   refreshIcons?: () => void;
 }): { root: HTMLElement; button: HTMLButtonElement; close(): void; setLabel(text: string): void; disable(reason: string | undefined): void } {
   const trigger = iconButton({ icon: options.icon ?? "ellipsis", label: options.label, class: options.class });
   const panel = h("div", { class: "menu more-menu-panel" });
   const root = h("span", { class: "more-menu" }, trigger.root, panel);
+  panel.addEventListener("keydown", event => { menuArrows(event, panel); });
   menuChoices.set(root, options.choices);
   let rows: { reset(): void }[] = [];
   const popover = mountPopover(trigger.button, panel, {
@@ -162,7 +169,7 @@ export function moreMenu(options: {
     panel.replaceChildren(...menuRows(options.choices(), { close: popover.close, fail: options.fail, refreshIcons: options.refreshIcons, rows }));
     options.refreshIcons?.();
   }
-  /** Below the button, its end on the button's end (it grows to the start), above it when the window has no room under it. */
+  /** Below the button, its end on the button's end (it grows to the start, or to the end with `fromStart`), above it when the window has no room under it. */
   function place(): void {
     const at = trigger.button.getBoundingClientRect();
     const height = panel.offsetHeight;
@@ -170,7 +177,7 @@ export function moreMenu(options: {
     panel.toggleAttribute("data-above", above);
     // Never past the window: a menu with no room above or below slides up until it fits.
     const top = Math.max(8, Math.min(above ? at.top - 6 - height : at.bottom + 6, window.innerHeight - height - 8));
-    const end = Math.max(8, window.innerWidth - at.right);
+    const end = Math.max(8, window.innerWidth - (options.fromStart ? at.left + panel.offsetWidth : at.right));
     panel.style.setProperty("top", `${top}px`);
     panel.style.setProperty("right", `${end}px`);
     // A parent with `container-type` is the box a fixed panel is placed in, not the window: the panel is moved by what it is off.
@@ -197,6 +204,16 @@ export function moreMenu(options: {
   };
 }
 
+/** Up and Down move through the rows of a menu, around its ends. */
+function menuArrows(event: KeyboardEvent, panel: HTMLElement): void {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  const items = [...panel.querySelectorAll<HTMLElement>(".menu-item:not([inert] *)")];
+  const now = items.indexOf(document.activeElement as HTMLElement);
+  const next = event.key === "ArrowDown" ? (now + 1) % items.length : (now - 1 + items.length) % items.length;
+  items[next]?.focus();
+}
+
 /** The rows of a menu, each closing it with `close`: a plain choice runs, one with a `question` asks in its row first. */
 function menuRows(choices: MenuChoice[], menu: { close(): void; fail: (error: unknown) => void; refreshIcons?: () => void; rows: { reset(): void }[] }): HTMLElement[] {
   return choices.flatMap(choice => [...(choice.rule ? [h("hr", { class: "menu-rule" })] : []), choiceRow(choice)]);
@@ -214,6 +231,7 @@ function menuRows(choices: MenuChoice[], menu: { close(): void; fail: (error: un
     }
     const words = h("span", {}, choice.label);
     const item = h("button", { type: "button", class: "menu-item" }, icon(choice.glyph), words);
+    if (choice.depth) item.style.setProperty("--depth", String(choice.depth));
     item.addEventListener("click", () => {
       const { done } = choice;
       if (!done) {
@@ -236,9 +254,9 @@ function menuRows(choices: MenuChoice[], menu: { close(): void; fail: (error: un
  * The menu of a secondary click (a right click, a two-finger click, the menu key or Shift+F10), as in the Finder: the
  * actions of what is under the pointer, at the pointer, over everything. One menu serves the whole page; it is built from
  * the choices each time it opens and closes on a choice, a press outside, Escape, a scroll, and the window losing focus.
- * Escape gives the focus back to what it opened for.
+ * Closing it gives the focus back to what it opened for. `openMenuAt` opens the same menu under a button with words.
  */
-let shown: { panel: HTMLElement; close(): void } | undefined;
+let shown: { panel: HTMLElement; from: HTMLElement; close(): void } | undefined;
 
 export function openContextMenu(options: {
   /** Where the menu opens: the pointer, or the start of the row for the keyboard. */
@@ -249,13 +267,19 @@ export function openContextMenu(options: {
   choices: MenuChoice[];
   fail: (error: unknown) => void;
   refreshIcons?: () => void;
+  /** `from` is a button that opens and closes the menu: a press on it is no press outside. */
+  toggle?: boolean;
 }): void {
+  const again = options.toggle && shown?.from === options.from;
   shown?.close();
-  if (options.choices.length === 0) return;
+  if (again || options.choices.length === 0) return;
+  const focused = document.activeElement;
+  const back = focused instanceof HTMLElement && options.from.contains(focused) ? focused : options.from;
   const rows: { reset(): void }[] = [];
   const panel = h("div", { class: "menu more-menu-panel context-menu popover", role: "menu", "aria-label": options.label });
   const outside = (event: Event) => {
     if (event.target instanceof Element && event.target.closest(".confirm-card")) return;
+    if (options.toggle && options.from.contains(event.target as Node)) return;
     if (!panel.contains(event.target as Node)) close();
   };
   const keys = (event: KeyboardEvent) => {
@@ -263,13 +287,8 @@ export function openContextMenu(options: {
       event.preventDefault();
       event.stopPropagation();
       close();
-      options.from.focus({ preventScroll: true });
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const items = [...panel.querySelectorAll<HTMLElement>(".menu-item:not([inert] *)")];
-      const now = items.indexOf(document.activeElement as HTMLElement);
-      const next = event.key === "ArrowDown" ? (now + 1) % items.length : (now - 1 + items.length) % items.length;
-      items[next]?.focus({ preventScroll: true });
+    } else {
+      menuArrows(event, panel);
     }
   };
   function close(): void {
@@ -279,14 +298,16 @@ export function openContextMenu(options: {
     document.removeEventListener("pointerdown", outside, true);
     window.removeEventListener("scroll", outside, true);
     window.removeEventListener("blur", close);
+    const inside = panel.contains(document.activeElement);
     panel.removeAttribute("data-open");
     panel.inert = true;
+    if (inside) back.focus({ preventScroll: true });
     window.setTimeout(() => panel.remove(), 200);
   }
   panel.replaceChildren(...menuRows(options.choices, { close, fail: options.fail, refreshIcons: options.refreshIcons, rows }));
   panel.addEventListener("keydown", keys);
   (options.from.closest(".workspace") ?? document.body).append(panel);
-  shown = { panel, close };
+  shown = { panel, from: options.from, close };
   drawIcons();
   options.refreshIcons?.();
   // At the pointer, moved in so it stays whole in the window. A closed popover has no height, so it is measured open.
@@ -305,6 +326,12 @@ export function openContextMenu(options: {
   document.addEventListener("pointerdown", outside, true);
   window.addEventListener("scroll", outside, true);
   window.addEventListener("blur", close);
+}
+
+/** Opens that menu under `button`, which closes it again: for a button whose words say the current choice, such as an order. */
+export function openMenuAt(button: HTMLElement, options: { label: string; choices: MenuChoice[]; fail: (error: unknown) => void; refreshIcons?: () => void }): void {
+  const at = button.getBoundingClientRect();
+  openContextMenu({ ...options, at: { x: at.left, y: at.bottom + 6 }, from: button, toggle: true });
 }
 
 /**

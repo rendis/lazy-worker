@@ -8,308 +8,87 @@
  * Elements gallery, Image import modal, interactive Canvas Ruler, and shortcuts panel.
  */
 import {
-  AlignLeft,
-  ArrowUpRight,
-  Blend,
   BoxSelect,
-  BringToFront,
   BrushCleaning,
-  Camera,
-  CaseSensitive,
   Check,
   Circle,
-  Clapperboard,
-  ClipboardPaste,
-  Copy,
-  CopyPlus,
-  CornerDownRight,
-  Diamond,
-  Download,
+  createIcons,
+  Slash as DiagonalLine,
   DraftingCompass,
   Ellipsis,
   Eraser,
   Eye,
   EyeOff,
-  Focus,
-  FolderOpen,
-  Gauge,
   Grid2X2,
   Grid3X3,
   GripVertical,
-  Group,
   Hand,
-  Highlighter,
-  History,
-  Image as Picture,
-  Keyboard,
   Lasso,
-  Layers2,
-  Lock,
   LockOpen,
-  Maximize2,
   Minus,
-  MousePointer2,
   MousePointerClick,
-  Move,
   PaintBucket,
-  PaintRoller,
   Palette,
-  PanelTopClose,
-  Pause,
-  PenTool,
   Pencil,
   PencilLine,
-  Pin,
-  Play,
   Plus,
-  RectangleHorizontal,
-  Redo2,
   RefreshCcw,
-  Repeat,
-  Ruler,
-  Scan,
   Scissors,
   Search,
-  SendToBack,
-  Shapes,
-  SkipBack,
-  SkipForward,
-  Slash as DiagonalLine,
-  SlidersHorizontal,
   Spline,
   Square,
-  Star,
-  Sticker,
-  StickyNote,
-  Sun,
   TextCursorInput,
   Timer,
   Trash2,
-  Triangle,
-  Type,
-  Undo2,
-  Ungroup,
+  TriangleAlert,
   WandSparkles,
   X,
-  createElement,
 } from "lucide";
+import { setIconRenderer } from "../../ui/dom";
 import { hideNow } from "../../ui/motion";
-import { iconField } from "../../ui/ui";
+import { confirmCard, type ConfirmCard, iconField } from "../../ui/ui";
+import { tr } from "../words";
 import { barMotion, glideFit, hidePanel, onToolHover, panelMotion, revealOptions, segment, selectionMotion, showPanel } from "./bar-motion";
 import { recognize } from "./brush";
-import { hasHandwritingInk, renderContextMenu } from "./context-menu";
-import { opposite, textPaper } from "./contrast";
-import { creationCursors } from "./cursors";
-import { client, rasterPngBytes, svg, world } from "./drawing";
-import { Editor, uid } from "./editor";
-import { emojis } from "./emoji";
+import { boardClipboard } from "./clipboard";
 import {
-  bindDrop,
-  cleanupExtras,
-  createGallery,
-  type GalleryStore,
-  decodeImage,
-  pastedFiles,
-  pastedImage,
-  readClipboard,
-  runExtra,
-  snapRuler,
-  type ExtrasApi,
-} from "./extras";
-import { recognizeHandwriting, type RecognizeInk } from "./handwriting";
+  ACTION_SET,
+  cmdLabel,
+  COMMANDS,
+  LASER_POINTER_ICON,
+  type LucideNode,
+  PAPER_COLORS,
+  presetsFor,
+  QUICK_COLORS,
+  SHAPE_SPECS,
+  strokeLabel,
+  WRITING_TOOLS,
+} from "./commands";
+import { hasHandwritingInk, renderContextMenu } from "./context-menu";
+import { textPaper } from "./contrast";
+import { creationCursors } from "./cursors";
+import { client, world } from "./drawing";
+import { Editor, uid } from "./editor";
+import { boardExport } from "./export-panel";
+import { bindDrop, cleanupExtras, createGallery, type ExtrasApi, type GalleryStore, runExtra, snapRuler } from "./extras";
+import { clamp } from "./geometry";
+import type { RecognizeInk } from "./handwriting";
 import { bindInput } from "./input";
-import { boardImportMessage, readBoardFile } from "./media";
-import { narrationAreas } from "./narration-areas";
+import { readBoardFile } from "./media";
 import { NarrationSession } from "./narration";
+import { narrationControls } from "./narration-bar";
+import { button, divider, el, makeIcon, openQuestionDialog } from "./panel-parts";
 import { addPanelGrip, obstacles, placeBar, position, resetPanel } from "./placement";
-import { sizeRange } from "./tool-size";
-import { mergeControlChanges, PREFS_STORAGE_KEY, readPreferences, restoreControls, savePreferences, type SavedControlPreferences } from "./preferences";
+import { mergeControlChanges, PREFS_STORAGE_KEY, readPreferences, restoreControls, type SavedControlPreferences, savePreferences } from "./preferences";
 import { bounds, groupCommand, transform } from "./selection";
-import type {
-  ArrowPathKind,
-  ArrowTipKind,
-  BoardDocument,
-  BoardObject,
-  Box,
-  EditorTool,
-  NoteObject,
-  PaperPattern,
-  Point2,
-  ShapeKind,
-  ShapeObject,
-  StrokeDash,
-  TextObject,
-} from "./types";
-import { editTextObject, fitText, formatBar } from "./writing";
+import { stylePickers } from "./style-pickers";
+import { sizeRange } from "./tool-size";
+import { transcribe } from "./transcribe";
+import type { BoardDocument, BoardObject, Box, EditorTool, NoteObject, PaperPattern, Point2, ShapeObject, TextObject } from "./types";
+import { editTextObject, fitText, growText } from "./writing";
 
-type LucideNode = Parameters<typeof createElement>[0];
-
-const t = (en: string, es: string): string => (document.documentElement.lang?.startsWith("es") ? es : en);
-
-const LASER_POINTER_ICON: LucideNode = [
-  ["path", { d: "M3 17 11 9l4 4-8 8a1.5 1.5 0 0 1-2 0l-2-2a1.5 1.5 0 0 1 0-2ZM9 11l4 4" }],
-  ["path", { d: "M13 11l6-6", stroke: "#ff4958", "stroke-width": "2.2" }],
-  ["circle", { cx: "20", cy: "4", r: "2.6", fill: "#ff4958", stroke: "none" }],
-  ["path", { d: "M13 3h2M21 9v2", stroke: "#ff4958" }],
-];
-
-const THICKNESS_ICON: LucideNode = [
-  ["path", { d: "M3 5H21", "stroke-width": "1" }],
-  ["path", { d: "M3 11H21", "stroke-width": "2.5" }],
-  ["path", { d: "M3 18H21", "stroke-width": "4.5" }],
-];
-
-const RADIUS_ICON: LucideNode = [
-  ["path", { d: "M3 5h7a9 9 0 0 1 9 9v7" }],
-  ["path", { d: "M13 5h6v6", "stroke-dasharray": "1 3" }],
-];
-
-function tipIcon(start: ArrowTipKind, end: ArrowTipKind): LucideNode {
-  const icon: [string, Record<string, string>][] = [["path", { d: "M2 12H22" }]];
-  const ends: [ArrowTipKind, string][] = [
-    [start, "translate(24 0) scale(-1 1)"],
-    [end, ""],
-  ];
-  for (const [kind, tf] of ends) {
-    if (kind === "open") icon.push(["path", { d: "M16 6l6 6-6 6", transform: tf }]);
-    if (kind === "filled") icon.push(["path", { d: "M15 7l7 5-7 5Z", fill: "currentColor", transform: tf }]);
-    if (kind === "dot") icon.push(["circle", { cx: "19", cy: "12", r: "3", fill: "currentColor", transform: tf }]);
-  }
-  return icon;
-}
-
-const strokeIcon = (dash: StrokeDash): LucideNode => [
-  ["path", { d: "M2 12H22", "stroke-dasharray": { solid: "none", dash: "5 3", dot: "0.1 4.9" }[dash] }],
-];
-
-function widthSample(w: number): SVGElement {
-  return svg(
-    "svg",
-    { viewBox: "0 0 22 18" },
-    svg("path", {
-      d: "M3 9H19",
-      stroke: "currentColor",
-      "stroke-linecap": "round",
-      "stroke-width": Math.min(12, w),
-    }),
-  );
-}
-
-type CommandSpec = { en: string; es: string; icon: LucideNode; key?: string };
-
-const COMMANDS: Record<string, CommandSpec> = {
-  select: { en: "Select · Lasso", es: "Seleccionar · Lazo", icon: MousePointer2, key: "V" },
-  pan: { en: "Hand", es: "Desplazar", icon: Hand, key: "M" },
-  pen: { en: "Pen", es: "Pluma", icon: PenTool, key: "P" },
-  pencil: { en: "Pencil", es: "Lápiz", icon: Pencil, key: "D" },
-  highlight: { en: "Highlighter", es: "Resaltador", icon: Highlighter, key: "H" },
-  tape: { en: "Tape", es: "Cinta", icon: PaintRoller, key: "K" },
-  shape: { en: "Shapes", es: "Figuras", icon: Shapes, key: "G" },
-  arrow: { en: "Arrow", es: "Flecha", icon: ArrowUpRight, key: "A" },
-  text: { en: "Text", es: "Texto", icon: Type, key: "T" },
-  note: { en: "Note", es: "Nota", icon: StickyNote, key: "N" },
-  image: { en: "Image", es: "Imagen", icon: Picture },
-  elements: { en: "Elements", es: "Elementos", icon: Sticker },
-  eraser: { en: "Eraser", es: "Borrador", icon: Eraser, key: "E" },
-  laser: { en: "Laser", es: "Láser", icon: LASER_POINTER_ICON, key: "L" },
-  focus: { en: "Focus", es: "Foco", icon: Sun, key: "F" },
-  ruler: { en: "Ruler", es: "Regla", icon: Ruler, key: "R" },
-  float: { en: "Floating window", es: "Pizarra flotante", icon: Maximize2, key: "⇧ ↵" },
-  import: { en: "Import .lwboard", es: "Importar .lwboard", icon: FolderOpen, key: "⌘ O" },
-  keyboardCanvas: { en: "Keyboard drawing", es: "Dibujar con teclado", icon: Keyboard, key: "F6" },
-  export: { en: "Export PNG", es: "Exportar PNG", icon: Download, key: "⌘ E" },
-  undo: { en: "Undo", es: "Deshacer", icon: Undo2, key: "⌘ Z" },
-  redo: { en: "Redo", es: "Rehacer", icon: Redo2, key: "⌘ ⇧ Z" },
-  paper: { en: "Paper", es: "Fondo", icon: Grid2X2 },
-  more: { en: "More tools", es: "Más herramientas", icon: Ellipsis },
-  style: { en: "Style", es: "Estilo", icon: SlidersHorizontal, key: "C" },
-  hide: { en: "Hide content", es: "Ocultar contenido", icon: EyeOff, key: "I" },
-  bar: { en: "Show or hide bar", es: "Mostrar u ocultar barra", icon: PanelTopClose, key: "⇧ B" },
-  keys: { en: "Actions & shortcuts", es: "Acciones y atajos", icon: Keyboard, key: "?" },
-  clear: { en: "Clear board", es: "Vaciar pizarra", icon: Trash2 },
-  fit: { en: "Fit to content", es: "Ajustar al contenido", icon: Scan, key: "0" },
-  origin: { en: "Back to origin", es: "Volver al origen", icon: Focus },
-  copy: { en: "Copy", es: "Copiar", icon: Copy, key: "⌘ C" },
-  paste: { en: "Paste", es: "Pegar", icon: ClipboardPaste, key: "⌘ V" },
-  cut: { en: "Cut", es: "Cortar", icon: Scissors, key: "⌘ X" },
-  group: { en: "Group", es: "Agrupar", icon: Group, key: "⌘ G" },
-  ungroup: { en: "Ungroup", es: "Desagrupar", icon: Ungroup, key: "⇧ ⌘ G" },
-  duplicate: { en: "Duplicate", es: "Duplicar", icon: CopyPlus, key: "⌘ D" },
-  delete: { en: "Delete", es: "Eliminar", icon: Trash2, key: "⌫" },
-  lock: { en: "Lock", es: "Bloquear", icon: Lock },
-  front: { en: "Bring to front", es: "Traer al frente", icon: BringToFront },
-  backward: { en: "Send backward", es: "Retroceder un nivel", icon: Layers2 },
-  back: { en: "Send to back", es: "Enviar al fondo", icon: SendToBack },
-  create: { en: "Save as element", es: "Crear elemento", icon: Sticker },
-  capture: { en: "Capture selection", es: "Capturar selección", icon: Camera },
-  transcribe: { en: "Convert to text", es: "Convertir en texto", icon: Type },
-  convert: { en: "Convert", es: "Convertir", icon: RefreshCcw },
-  label: { en: "Edit text", es: "Editar texto", icon: TextCursorInput },
-  position: { en: "Position, size & rotation", es: "Posición, tamaño y giro", icon: Move },
-  apply: { en: "Paste style", es: "Pegar estilo", icon: PaintBucket },
-  actions: { en: "Object actions", es: "Operaciones del objeto", icon: Ellipsis },
-  narrate: { en: "Narration", es: "Narración", icon: Clapperboard },
-  finish: { en: "Done", es: "Listo", icon: X, key: "⌘ W" },
-};
-
-const PALETTE = ["#222523", "#d52e36", "#ffdf35", "#11816c", "#1674ce", "#ffffff"] as const;
-const PAPER_COLORS = ["#ffffff", "#f9f8ed", "#3b3b3b"] as const;
-const NOTE_COLORS = ["#ffc2df", "#ffd09c", "#ffea83", "#b3ebc2", "#a7d9ff", "#dcc5ff"] as const;
-const LASER_PALETTE = ["#ff313c", "#0dbe80", "#1674ce", "#ffdf35"] as const;
-const WRITING_TOOLS: readonly EditorTool[] = ["pen", "pencil", "highlight", "tape"];
-const PIN_LIMIT = 4;
-
-const QUICK_COLORS: Record<string, readonly string[]> = {
-  pen: ["#d52e36", "#242928", "#1674ce", "#11816c"],
-  pencil: ["#41413e", "#889296", "#99664c", "#365797"],
-  highlight: ["#fff100", "#89efbb", "#ffa5c6", "#88cdff"],
-  tape: ["#fa5967", "#ffbb48", "#55b5bb", "#a88be9"],
-  shape: ["#222523", "#d52e36", "#1674ce", "#11816c"],
-  arrow: ["#222523", "#d52e36", "#1674ce", "#11816c"],
-  laser: LASER_PALETTE,
-  note: ["#ffea83", "#b3ebc2", "#ffc2df", "#a7d9ff"],
-  text: ["#272923", "#d52e36", "#1674ce", "#11816c"],
-};
-
-const SIZE_PRESETS: Record<string, readonly number[]> = {
-  pen: [1, 2.4, 5],
-  pencil: [1, 2, 4],
-  highlight: [9, 17, 30],
-  tape: [14, 26, 38],
-  shape: [1, 1.7, 4],
-  arrow: [1, 1.7, 4],
-  focus: [80, 130, 240],
-};
-
-const SHAPE_SPECS: { id: ShapeKind; en: string; es: string; icon: LucideNode }[] = [
-  { id: "rect", en: "Rectangle", es: "Rectángulo", icon: Square },
-  { id: "round", en: "Rounded", es: "Redondeado", icon: RectangleHorizontal },
-  { id: "ellipse", en: "Ellipse", es: "Elipse", icon: Circle },
-  { id: "diamond", en: "Diamond", es: "Rombo", icon: Diamond },
-  { id: "triangle", en: "Triangle", es: "Triángulo", icon: Triangle },
-  { id: "star", en: "Star", es: "Estrella", icon: Star },
-];
-
-const ACTION_SET = [
-  "copy",
-  "cut",
-  "duplicate",
-  "group",
-  "ungroup",
-  "paste",
-  "delete",
-  "front",
-  "back",
-  "backward",
-  "position",
-  "lock",
-  "capture",
-  "create",
-  "apply",
-  "convert",
-  "transcribe",
-  "label",
-] as const;
+/** The glyphs that the shared question names (`confirmCard`). */
+setIconRenderer(() => createIcons({ icons: { Trash2, TriangleAlert, X } }));
 
 export type WhiteboardWorkspaceHooks = {
   transparent: boolean;
@@ -362,26 +141,6 @@ export type WhiteboardWorkspaceHandle = {
   destroy(): void;
 };
 
-function presetsFor(type: string): readonly string[] {
-  if (type === "laser") return LASER_PALETTE;
-  if (type === "note") return NOTE_COLORS;
-  if (type === "pencil" || type === "highlight" || type === "tape") return QUICK_COLORS[type];
-  return PALETTE;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  body?: Node | string | null,
-  cls?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (body != null) node.append(body);
-  return node;
-}
-
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
-
 export function mountWhiteboardWorkspace(
   container: HTMLElement,
   hooks: WhiteboardWorkspaceHooks,
@@ -394,7 +153,7 @@ export function mountWhiteboardWorkspace(
   surface.setAttribute("role", "application");
   surface.setAttribute(
     "aria-label",
-    transparent ? t("Screen annotation", "Anotación sobre pantalla") : t("Infinite board", "Pizarra infinita"),
+    transparent ? tr("wbScreenAnnotation") : tr("wbInfiniteBoard"),
   );
 
   const spotlight = el("div");
@@ -414,7 +173,7 @@ export function mountWhiteboardWorkspace(
   const tools = el("div", null, "wb-glass");
   tools.id = "tools";
   tools.setAttribute("role", "toolbar");
-  tools.setAttribute("aria-label", t("Tools", "Herramientas"));
+  tools.setAttribute("aria-label", tr("tools"));
 
   const quick = el("div", null, "wb-glass");
   quick.id = "quick";
@@ -432,7 +191,7 @@ export function mountWhiteboardWorkspace(
   const narrationBar = el("div", null, "wb-glass wb-narration-bar");
   narrationBar.id = "wb-narration";
   narrationBar.setAttribute("role", "toolbar");
-  narrationBar.setAttribute("aria-label", t("Narration", "Narración"));
+  narrationBar.setAttribute("aria-label", tr("wbNarration"));
   hideNow(narrationBar, true);
 
   const feedback = el("div");
@@ -467,17 +226,14 @@ export function mountWhiteboardWorkspace(
   const pins = pinnedColors(config);
   let lastInk: EditorTool =
     config.lastInk && WRITING_TOOLS.includes(config.lastInk) ? config.lastInk : "pen";
-  let clip: BoardObject[] = [];
-  let clipLabel = "";
   let popup = "";
+  let clearAsk: ConfirmCard | undefined;
   let anchorButton: DOMRect | null = null;
   let menuPoint: Point2 | null = null;
   let barHidden = hooks.showToolbar === false;
   let collapsedTool: EditorTool | null = null;
   let panelSelection = "";
   let toastTimer = 0;
-  let narrationTimer = 0;
-  let cancelPicker: (() => void) | null = null;
   let endWrite: (() => void) | null = null;
   let activeDraft: ShapeObject | TextObject | NoteObject | null = null;
 
@@ -493,7 +249,6 @@ export function mountWhiteboardWorkspace(
     hooks.onDocumentChanged(doc);
   }
   const narration = new NarrationSession();
-  let narratedSelection: string[] = [];
 
   const basicTools: string[] = [
     "select",
@@ -514,36 +269,12 @@ export function mountWhiteboardWorkspace(
   ];
   const availableTools = [...basicTools, "ruler", "hide", ...(transparent ? [] : ["paper"]), "undo", "redo"];
 
-  const cmdLabel = (k: string): string => {
-    const spec = COMMANDS[k];
-    return spec ? t(spec.en, spec.es) : k;
-  };
-
-  const tipLabel = (kind: ArrowTipKind): string =>
-    ({
-      none: t("None", "Ninguna"),
-      open: t("Open", "Abierta"),
-      filled: t("Filled", "Rellena"),
-      dot: t("Dot", "Punto"),
-    })[kind];
-
-  const strokeLabel = (dash: StrokeDash): string =>
-    ({
-      solid: t("Solid", "Continuo"),
-      dash: t("Dashed", "Discontinuo"),
-      dot: t("Dotted", "Punteado"),
-    })[dash];
-
   const e = new Editor(surface, {
     transparent,
     changed,
     onViewportChanged: publishDocument,
     onMutated: () => {
-      if (narration.snapshot().active) {
-        narration.setVisibleText(e.visibleText());
-        narration.reconcile(e.objects, narratedSelection);
-        refreshPlayback();
-      }
+      playback.reconcile();
       publishDocument();
     },
     projectScene: objects => narration.project(objects),
@@ -605,7 +336,7 @@ export function mountWhiteboardWorkspace(
       savePreferences({ ...mergeControlChanges(readPreferences(), previousControls, next), ...extra });
       previousControls = next;
     } catch {
-      toast(t("Could not save preferences", "No se pudieron guardar las preferencias"));
+      toast(tr("wbPreferencesFailed"));
     }
   }
 
@@ -668,44 +399,20 @@ export function mountWhiteboardWorkspace(
     b.addEventListener("blur", dismissHint);
   }
 
-  function makeIcon(iconDef: LucideNode): SVGElement {
-    const node = createElement(iconDef);
-    node.setAttribute("aria-hidden", "true");
-    return node;
-  }
-
-  function button(
-    label: string,
-    iconDef: LucideNode | null,
-    fn: (b: HTMLButtonElement) => void,
-    showLabel = false,
-    key?: string,
-  ): HTMLButtonElement {
-    const b = el("button");
-    b.type = "button";
-    b.title = label + (key ? ` · ${key}` : "");
-    b.setAttribute("aria-label", label);
-    if (iconDef) b.append(makeIcon(iconDef));
-    if (!iconDef || showLabel) b.append(label);
-    if (key && showLabel) b.append(el("kbd", key));
-    b.onclick = () => fn(b);
-    return b;
-  }
-
   function btn(k: string, showLabel = false): HTMLButtonElement {
     const spec = COMMANDS[k];
-    let title = spec ? t(spec.en, spec.es) : k;
+    let title = spec ? tr(spec.label) : k;
     let iconDef = spec?.icon ?? Ellipsis;
     const key = spec?.key;
     if (k === "lock" && e.selected.some(o => o.locked)) {
-      title = t("Unlock", "Desbloquear");
+      title = tr("wbUnlock");
       iconDef = LockOpen;
     }
     if (k === "float" && hooks.isExpanded && !hooks.isExpanded()) {
-      title = t("Expand board", "Ampliar pizarra");
+      title = tr("wbExpandBoard");
     }
     if (k === "hide" && e.contentHidden) {
-      title = t("Show content", "Mostrar contenido");
+      title = tr("wbShowContent");
       iconDef = Eye;
     }
     const b = button(title, iconDef, target => run(k, target), showLabel, key);
@@ -726,51 +433,33 @@ export function mountWhiteboardWorkspace(
     b.disabled =
       (k === "undo" && !e.log.undoable) ||
       (k === "redo" && !e.log.redoable) ||
-      (k === "apply" && !clip.length);
+      (k === "apply" && !clipboard.copied().length);
     return b;
   }
 
-  const divider = (): HTMLElement => el("i", null, "wb-divider");
-
-  function openQuestionDialog(title: string, iconDef: LucideNode): HTMLDialogElement {
-    const headingEl = el("h2", title);
-    headingEl.prepend(makeIcon(iconDef));
-    const d = el("dialog", headingEl, "question");
-    d.setAttribute("aria-label", title);
-    d.addEventListener("close", () => d.remove());
-    d.addEventListener("keydown", ev => ev.stopPropagation());
-    document.body.append(d);
-    return d;
-  }
-
-  function ask(title: string, value: string | null, accept: (val?: string) => void, confirm = t("Done", "Listo")): void {
-    const d = openQuestionDialog(title, value === null ? Trash2 : Pencil);
+  function ask(title: string, value: string, accept: (val: string) => void): void {
+    const d = openQuestionDialog(title, Pencil);
     const f = el("footer");
-    if (value === null) d.id = "clear-board";
-    const input = value === null ? null : el("input");
-    if (input) {
-      input.value = value ?? "";
-      input.setAttribute("aria-label", title);
-      d.append(input);
-    }
-    const yes = button(confirm, null, () => {
+    const input = el("input");
+    input.value = value;
+    input.setAttribute("aria-label", title);
+    d.append(input);
+    const yes = button(tr("wbDone"), null, () => {
       d.close();
-      accept(input?.value);
+      accept(input.value);
     });
-    yes.prepend(makeIcon(value === null ? Trash2 : Check));
+    yes.prepend(makeIcon(Check));
     yes.className = "active";
     f.append(
-      button(t("Cancel", "Cancelar"), X, () => d.close(), true),
+      button(tr("cancel"), X, () => d.close(), true),
       yes,
     );
     d.append(f);
     d.showModal();
-    if (input) {
-      input.select();
-      input.onkeydown = ev => {
-        if (ev.key === "Enter") yes.click();
-      };
-    }
+    input.select();
+    input.onkeydown = ev => {
+      if (ev.key === "Enter") yes.click();
+    };
   }
 
   function close(): void {
@@ -808,7 +497,7 @@ export function mountWhiteboardWorkspace(
     menu.dataset.panel = k;
     render();
     if (e.ids.length && ((b && context.contains(b)) || ["actions", "position", "style", "color"].includes(k))) {
-      addPanelGrip(menu, t("Move panel", "Mover panel"));
+      addPanelGrip(menu, tr("wbMovePanel"));
     }
     if (entering) revealOptions(menu);
     const strip =
@@ -892,618 +581,9 @@ export function mountWhiteboardWorkspace(
     return patch;
   }
 
-  function picker(
-    bar: HTMLElement,
-    label: string,
-    iconDef: LucideNode,
-    panel: string,
-    render: () => void,
-  ): HTMLButtonElement {
-    const b = button(label, iconDef, () => {
-      dismissHint();
-      if (popup === panel) close();
-      else show(panel, b, render);
-    });
-    b.className = "sample-picker";
-    b.dataset.picker = panel;
-    if (popup === panel) b.classList.add("active");
-    b.title = `${label} · ${t("Options", "Ver opciones")}`;
-    bar.append(b);
-    return b;
-  }
-
-  function heading(text: string): void {
-    menu.append(el("h3", text));
-  }
-
-  function row(label: string, control: HTMLElement): HTMLLabelElement {
-    const r = el("label", label);
-    r.append(control);
-    menu.append(r);
-    return r;
-  }
-
-  function choose(label: string, value: string, choices: Record<string, string>, fn: (v: string) => void): void {
-    const sel = el("select");
-    for (const [k, v] of Object.entries(choices)) sel.add(new Option(v, k));
-    sel.value = value;
-    sel.onchange = () => fn(sel.value);
-    row(label, sel);
-  }
-
-  function number(
-    label: string,
-    value: number,
-    min: number,
-    max: number,
-    step: number,
-    fn: (v: number) => void,
-    range = false,
-    unit = "",
-    live?: (v: number) => void,
-  ): void {
-    const input = el("input");
-    input.type = range ? "range" : "number";
-    input.min = String(min);
-    input.max = String(max);
-    input.step = String(step);
-    input.value = String(value);
-    const r = row(label, input);
-    if (range) {
-      const out = el("small");
-      out.style.inlineSize = unit ? "6ch" : "4ch";
-      r.append(out);
-      input.setAttribute("aria-label", label);
-      if (unit) r.className = "duration-row";
-      const updateOut = (isLive: boolean) => {
-        if (isLive) live?.(input.valueAsNumber);
-        out.textContent = unit
-          ? `${input.valueAsNumber.toFixed(2).replace(".", ",")} ${unit}`
-          : input.value;
-        input.setAttribute("aria-valuetext", out.textContent);
-      };
-      input.oninput = () => updateOut(true);
-      updateOut(false);
-    }
-    input.onchange = () => {
-      const next = clamp(Number(input.value), min, max);
-      input.value = String(next);
-      fn(next);
-    };
-  }
-
-  function toggle(label: string, value: boolean, fn: (v: boolean) => void): HTMLLabelElement {
-    const input = el("input");
-    input.type = "checkbox";
-    input.checked = value;
-    input.onchange = () => fn(input.checked);
-    return row(label, input);
-  }
-
-  function colors(
-    label: string,
-    value: string | null,
-    fn: (hex: string) => void,
-    presets: readonly string[] = PALETTE,
-    baseRow?: HTMLElement,
-  ): HTMLDivElement {
-    const input = el("input");
-    input.type = "color";
-    input.value = value || "#222523";
-    const r = row(label, input);
-    const hex = el("input");
-    hex.value = value || "";
-    if (!value) hex.placeholder = t("Mixed", "Mixto");
-    hex.setAttribute("aria-label", `${label} HEX`);
-    r.className = "color-row";
-    input.setAttribute("aria-label", label);
-    r.append(hex);
-
-    const chips = el("div", null, "chips swatches");
-    const apply = (raw: string) => {
-      if (!/^#[a-f0-9]{6}$/i.test(raw)) {
-        toast(t("Use a 6-digit HEX color", "Usa un color HEX de seis dígitos"));
-        return;
-      }
-      const c = raw.toLowerCase();
-      trackColor(c);
-      input.value = hex.value = c;
-      fn(c);
-      persist();
-      for (const b of Array.from(chips.children)) {
-        b.classList.toggle("chosen", (b as HTMLElement).title === c);
-      }
-    };
-    input.onchange = () => apply(input.value);
-    hex.onchange = () => apply(hex.value.startsWith("#") ? hex.value : `#${hex.value}`);
-
-    const base: readonly string[] = presets.length ? presets : PAPER_COLORS;
-    const historyColors = [...new Set(recent.map(c => c.toLowerCase()))].filter(c => !base.includes(c));
-    const swatch = (c: string) => {
-      const b = button(c, null, () => apply(c));
-      b.replaceChildren();
-      b.className = `swatch${value === c ? " chosen" : ""}`;
-      b.style.background = c;
-      return segment(b, "swatch");
-    };
-    chips.append(...presets.map(swatch));
-
-    if (presets === LASER_PALETTE) {
-      const strip = el("div", null, "laser-colors");
-      r.firstChild?.remove();
-      strip.append(chips, r);
-      menu.append(strip);
-    } else {
-      if (presets.length) {
-        chips.classList.add("drawing-colors");
-        menu.append(chips);
-      }
-      const header = menu.querySelector("h3");
-      if ((popup === "paper" || popup === "color") && historyColors.length && header) {
-        const deck = el("div", null, "color-deck");
-        const basic = baseRow || chips;
-        const recentChips = el("div", null, "chips swatches");
-        recentChips.append(...historyColors.map(swatch));
-        basic.replaceWith(deck);
-        deck.append(basic, recentChips);
-        recentChips.inert = true;
-        const toggleRecent = button(
-          t("Recent", "Recientes"),
-          History,
-          b => {
-            const showRecent = recentChips.inert;
-            recentChips.inert = !showRecent;
-            basic.inert = showRecent;
-            b.setAttribute("aria-pressed", String(showRecent));
-            revealOptions(showRecent ? recentChips : basic);
-          },
-          true,
-        );
-        toggleRecent.setAttribute("aria-pressed", "false");
-        header.append(toggleRecent);
-      }
-    }
-    return chips;
-  }
-
-  function fillColors(s: Record<string, unknown>, update: (patch: Record<string, unknown>) => void): void {
-    const isText = s.type === "text";
-    const fillVal = typeof s.fill === "string" ? s.fill : "none";
-    const chips = colors(
-      isText ? t("Background color", "Color de fondo") : t("Fill color", "Color de relleno"),
-      fillVal === "none" ? "#ffffff" : fillVal,
-      fill => update(isText ? { fill } : { fill, filled: true }),
-    );
-    const clear = button(t("No fill", "Sin relleno"), null, () => {
-      for (const b of Array.from(chips.children)) b.classList.toggle("chosen", b === clear);
-      update(isText ? { fill: "none" } : { filled: false });
-    });
-    clear.replaceChildren();
-    clear.className = "swatch transparent";
-    chips.prepend(segment(clear, "swatch"));
-    if (isText ? !fillVal || fillVal === "none" : !s.filled) {
-      chips.querySelector(".chosen")?.classList.remove("chosen");
-      clear.classList.add("chosen");
-    }
-  }
-
-  function showColorPicker(
-    b: HTMLElement,
-    type: string,
-    s: Record<string, unknown>,
-    key: string,
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    if (popup === "color") {
-      close();
-      return;
-    }
-    show("color", b, () => {
-      const title = cmdLabel(type);
-      heading(`${t("Color", "Color")} · ${title}`);
-      const fixed = pins[type] ?? (pins[type] = [...PALETTE.slice(0, PIN_LIMIT)]);
-      const currentColor = () => String(s[key] || "#222523").toLowerCase();
-      const pinBtn = button(
-        `${t("Pin to", "Fijar en")} ${title}`,
-        Pin,
-        () => {
-          if (fixed.length >= PIN_LIMIT || fixed.includes(currentColor())) return;
-          fixed.unshift(currentColor());
-          persist();
-          close();
-          toolbar();
-        },
-        true,
-      );
-      const group = el("div", null, "pin-row");
-      const limitHint = el("small", t("Remove a color to pin another.", "Quita un color para fijar otro."));
-
-      const refreshPins = () => {
-        pinBtn.disabled = fixed.length >= PIN_LIMIT || fixed.includes(currentColor());
-        group.replaceChildren(el("span", `${t("Pinned", "Fijados")} ${fixed.length}/${PIN_LIMIT}`));
-        for (const c of fixed) {
-          const remove = button(`${t("Remove", "Quitar")} ${c}`, Minus, () => {
-            fixed.splice(fixed.indexOf(c), 1);
-            persist();
-            toolbar();
-            refreshPins();
-          });
-          remove.style.setProperty("--pigment", c);
-          group.append(remove);
-        }
-        hideNow(limitHint, fixed.length < PIN_LIMIT);
-      };
-
-      colors(
-        t("Color", "Color"),
-        currentColor(),
-        color => {
-          const patch = chosenColors(s, { [key]: color });
-          Object.assign(s, patch);
-          apply(patch);
-          refreshPins();
-        },
-        presetsFor(type),
-      );
-      refreshPins();
-      pinBtn.className = "item";
-      menu.append(el("hr"), group, limitHint, pinBtn);
-    });
-  }
-
-  function lineControls(
-    bar: HTMLElement,
-    s: Record<string, unknown>,
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    const pathOptions: [ArrowPathKind, string, LucideNode][] = [
-      ["straight", t("Straight", "Recta"), DiagonalLine],
-      ["curve", t("Curved", "Curva"), Spline],
-      ["elbow", t("Elbow", "Ortogonal"), CornerDownRight],
-      ["free", t("Freehand", "Libre"), PenTool],
-    ];
-    function option(label: string, iconDef: LucideNode, key: string, value: string, keepOpen = false): HTMLButtonElement {
-      const b = button(label, iconDef, () => {
-        if (!keepOpen) close();
-        if (s[key] === value) return;
-        s[key] = value;
-        apply({ [key]: value });
-        if (keepOpen) {
-          for (const item of Array.from(b.parentElement?.querySelectorAll("button") ?? [])) {
-            item.setAttribute("aria-pressed", String(item === b));
-          }
-        }
-      });
-      b.setAttribute("aria-pressed", String(s[key] === value));
-      return segment(b, key);
-    }
-    for (const [pathKind, label, iconDef] of pathOptions) {
-      const b = option(label, iconDef, "path", pathKind);
-      if (pathKind === "free") b.title = t("Freehand · Follows the pointer", "Libre · Sigue el ratón al dibujar");
-      bar.append(b);
-    }
-    bar.append(divider());
-    const headStart = (s.headStart as ArrowTipKind) ?? "none";
-    const headEnd = (s.headEnd as ArrowTipKind) ?? "open";
-    const ends = picker(bar, t("Tips", "Puntas"), tipIcon(headStart, headEnd), "tips", () => {
-      const rows: ["headStart" | "headEnd", string][] = [
-        ["headStart", t("Start", "Inicio")],
-        ["headEnd", t("End", "Final")],
-      ];
-      const tipKinds: ArrowTipKind[] = ["none", "open", "filled", "dot"];
-      for (const [key, label] of rows) {
-        const tipRow = el("div", null, "tip-row");
-        tipRow.append(el("span", label));
-        for (const kind of tipKinds) {
-          const iconDef = key === "headStart" ? tipIcon(kind, "none") : tipIcon("none", kind);
-          tipRow.append(option(`${label} · ${tipLabel(kind)}`, iconDef, key, kind, true));
-        }
-        menu.append(tipRow);
-      }
-    });
-    ends.title += ` · ${t("Start", "Inicio")}: ${tipLabel(headStart)} · ${t("End", "Final")}: ${tipLabel(headEnd)}`;
-  }
-
-  function sizeControl(
-    bar: HTMLElement,
-    type: string,
-    s: Record<string, unknown>,
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    const mm = type === "arrow" || type === "shape";
-    const key = type === "focus" ? "radius" : "width";
-    const label = mm ? t("Width", "Ancho") : type === "focus" ? t("Radius", "Radio") : t("Thickness", "Grosor");
-    const value = Number(s[key] ?? 20);
-    const display = mm ? Number(((value * 25.4) / 96).toFixed(2)) : value;
-    const [min, max, step] = sizeRange(type);
-    const sample = (n: number) =>
-      widthSample(Math.min(12, type === "focus" ? n / 20 : type === "highlight" || type === "tape" ? n / 4 : n));
-    const b = picker(bar, label, THICKNESS_ICON, "measure", () => {
-      const widths = el("div", null, "chips widths");
-      const extra = key !== "width" ? [] : type === "highlight" || type === "tape" ? [5, 48] : [0.5, 9];
-      const values = [...new Set([...(SIZE_PRESETS[type] ?? [1, 2, 4]), ...extra])].sort((a, c) => a - c);
-      for (const n of values) {
-        const item = button(`${label} ${n} px`, null, () => {
-          close();
-          if (value !== n) apply({ [key]: n });
-        });
-        item.replaceChildren(sample(n));
-        item.setAttribute("aria-pressed", String(n === value));
-        widths.append(item);
-      }
-      menu.append(widths);
-      number(label + (mm ? " (mm)" : " (px)"), display, min, max, step, v => {
-        apply({ [key]: mm ? (v * 96) / 25.4 : v });
-        for (const item of Array.from(widths.children)) item.setAttribute("aria-pressed", "false");
-      });
-    });
-    b.title = `${label} · ${display}${mm ? " mm" : " px"}`;
-  }
-
-  function colorControl(
-    bar: HTMLElement,
-    type: string,
-    s: Record<string, unknown>,
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    const key = "color";
-    const label =
-      type === "arrow"
-        ? t("Arrow color", "Color de flecha")
-        : type === "shape"
-          ? t("Outline", "Contorno")
-          : t("Color", "Color");
-    const current = String(s[key] || "#272923");
-    const swatch = picker(bar, label, Palette, "swatches", () => {
-      const presets = type === "pencil" ? PALETTE : presetsFor(type);
-      for (const c of new Set([...(pins[type] ?? []), ...presets])) {
-        const b = button(c, null, () => {
-          close();
-          trackColor(c);
-          if (s[key] !== c) apply(chosenColors(s, { [key]: c }));
-          persist();
-        });
-        b.replaceChildren();
-        b.className = `swatch${s[key] === c ? " chosen" : ""}`;
-        b.style.background = c;
-        menu.append(b);
-      }
-      menu.append(button(t("Pick color", "Elegir color"), Plus, anchor => showColorPicker(anchor, type, s, key, apply)));
-    });
-    swatch.replaceChildren(el("i"));
-    swatch.style.setProperty("--pigment", current);
-    swatch.title = `${label} · ${current}`;
-  }
-
-  function textColorControl(
-    bar: HTMLElement,
-    type: string,
-    s: Record<string, unknown>,
-    key: "textColor" | "fill",
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    const ink = key === "textColor";
-    const label = ink ? t("Text color", "Color de texto") : t("Background color", "Color de fondo");
-    const value = String(s[key] || (ink ? "#272923" : "none"));
-    const pinned = (ink && type === "text") || (!ink && type === "note");
-    const b = picker(bar, label, Type, ink ? "ink" : "text-fill", () => {
-      if (!ink && type === "text") {
-        fillColors({ ...s, type }, apply);
-        return;
-      }
-      const presets = pinned ? [...new Set([...(pins[type] ?? []), ...presetsFor(type)])].slice(0, 6) : PALETTE;
-      const chips = colors(
-        label,
-        value,
-        c => {
-          const patch = chosenColors(s, { [key]: c });
-          Object.assign(s, patch);
-          apply(patch);
-        },
-        presets,
-      );
-      if (pinned) {
-        chips.append(
-          button(t("Manage pinned colors", "Gestionar colores fijados"), Pin, () => {
-            const anchor = bar.querySelector<HTMLElement>(`[data-picker="${b.dataset.picker}"]`);
-            showColorPicker(anchor || b, type, s, key, apply);
-          }),
-        );
-      }
-    });
-    b.classList.add(ink ? "text-ink" : "text-paper");
-    b.style.setProperty("--pigment", value === "none" ? "var(--clear-paper)" : value);
-    b.style.setProperty("--letter", ink ? "currentColor" : value === "none" ? "#182128" : opposite(value));
-    b.title = `${label} · ${value === "none" ? t("No fill", "Sin relleno") : value}`;
-    b.oncontextmenu = event => {
-      event.preventDefault();
-      if (pinned) showColorPicker(b, type, s, key, apply);
-      else b.click();
-    };
-  }
-
-  function fontSizeControl(bar: HTMLElement, size: number, apply: (patch: Record<string, unknown>) => void): void {
-    const display = (n: number) => String(n).replace(".", ",");
-    const b = picker(bar, t("Font size", "Tamaño de letra"), Type, "font-size", () => {
-      const list = el("div", null, "font-sizes");
-      const sizes = [
-        ...new Set([
-          6, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96, 120, 144, 192, 240, size,
-        ]),
-      ].sort((a, c) => a - c);
-      const chooseSize = (n: number) => {
-        close();
-        if (size !== n) apply({ size: n });
-      };
-      for (const n of sizes) {
-        const item = button(display(n), null, () => chooseSize(n));
-        item.setAttribute("aria-pressed", String(n === size));
-        list.append(item);
-      }
-      const custom = el("input");
-      custom.type = "text";
-      custom.inputMode = "decimal";
-      custom.placeholder = t("Other…", "Otro…");
-      custom.title = t("Type a size and press Enter", "Escribe un tamaño y pulsa Intro");
-      custom.setAttribute("aria-label", t("Custom size", "Tamaño personalizado"));
-      custom.onkeydown = event => {
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        const n = Number(custom.value.trim().replace(",", "."));
-        if (n >= 6 && n <= 240 && Number.isInteger(n * 2)) chooseSize(n);
-        else toast(t("Choose 6 to 240 in 0.5 steps", "Elige de 6 a 240 en pasos de 0,5"));
-      };
-      menu.append(list, custom);
-      const selected = list.querySelector<HTMLElement>("[aria-pressed=true]");
-      if (selected) list.scrollTop = selected.offsetTop - (list.clientHeight - selected.offsetHeight) / 2;
-    });
-    b.replaceChildren(display(size));
-    b.title = `${t("Font size", "Tamaño de letra")} · ${display(size)}`;
-  }
-
-  function textBorderControl(
-    bar: HTMLElement,
-    s: Record<string, unknown>,
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    const width = Number(s.borderWidth ?? 0);
-    const color = String(s.borderColor ?? "#222523");
-    const dash = ((s.borderDash as StrokeDash) ?? "solid") as StrokeDash;
-    const b = picker(bar, t("Text border", "Borde de texto"), Square, "text-border", () => {
-      const choices = el("div", null, "chips widths");
-      for (const key of ["solid", "dash", "dot"] as const) {
-        const choice = button(strokeLabel(key), strokeIcon(key), () => {
-          if (choice.getAttribute("aria-pressed") === "true") return;
-          for (const item of Array.from(choices.children)) item.setAttribute("aria-pressed", String(item === choice));
-          apply({ borderDash: key });
-        });
-        choice.setAttribute("aria-pressed", String(dash === key));
-        choices.append(segment(choice, "border-dash"));
-      }
-      menu.append(choices);
-      number(t("Thickness (px)", "Grosor (px)"), width, 0, 4, 0.5, borderWidth => apply({ borderWidth }), true);
-      colors(t("Border color", "Color de borde"), color, borderColor => apply({ borderColor }));
-    });
-    const iconEl = b.querySelector("svg");
-    if (iconEl) {
-      iconEl.style.strokeWidth = width && dash === "dot" ? "3.5" : "2.5";
-      if (!width) iconEl.append(svg("path", { d: "M3 21L21 3" }));
-      else iconEl.setAttribute("stroke-dasharray", { solid: "none", dash: "5 4", dot: "0.1 5.6" }[dash]);
-    }
-    b.title = `${t("Text border", "Borde de texto")} · ${width ? `${strokeLabel(dash)} · ${width} px · ${color}` : t("No border", "Sin borde")}`;
-  }
-
-  function textControls(
-    bar: HTMLElement,
-    type: string,
-    s: Record<string, unknown>,
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    const start = bar.childElementCount;
-    if (!s.language) {
-      textColorControl(bar, type, s, "textColor", apply);
-      textColorControl(bar, type, s, "fill", apply);
-    }
-    fontSizeControl(bar, Number(s.size ?? 20), apply);
-    if (type === "text") textBorderControl(bar, s, apply);
-    const textPicker = (section: "font" | "paragraph", label: string, iconDef: LucideNode) => {
-      picker(bar, label, iconDef, section, () => {
-        const update = (patch: Partial<ShapeObject | TextObject | NoteObject>) => {
-          apply(patch as Record<string, unknown>);
-          if ("font" in patch) close();
-        };
-        menu.append(formatBar({ ...s, type } as unknown as ShapeObject | TextObject | NoteObject, update, undefined, section));
-      });
-    };
-    textPicker("font", t("Typography", "Tipografía"), CaseSensitive);
-    if (!s.language) textPicker("paragraph", t("Paragraph", "Párrafo"), AlignLeft);
-    for (const child of Array.from(bar.children).slice(start)) hint(child as HTMLElement);
-  }
-
-  function styleControls(
-    bar: HTMLElement,
-    type: string,
-    style: Record<string, unknown>,
-    apply: (patch: Record<string, unknown>) => void,
-  ): void {
-    const s = { ...style };
-    if (type === "note" || type === "text") {
-      textControls(bar, type, s, apply);
-      return;
-    }
-    if (type === "arrow") lineControls(bar, s, apply);
-    if (pins[type]) colorControl(bar, type, s, apply);
-    if (SIZE_PRESETS[type]) sizeControl(bar, type, s, apply);
-    if (type === "shape" || type === "arrow") {
-      const currentDash = ((s.dash as StrokeDash) ?? "solid") as StrokeDash;
-      const dashBtn = picker(bar, t("Stroke", "Trazo"), strokeIcon(currentDash), "stroke", () => {
-        for (const key of ["solid", "dash", "dot"] as const) {
-          const b = button(strokeLabel(key), strokeIcon(key), () => {
-            close();
-            if (s.dash !== key) apply({ dash: key });
-          });
-          b.setAttribute("aria-pressed", String(currentDash === key));
-          menu.append(b);
-        }
-      });
-      dashBtn.title = `${t("Stroke", "Trazo")} · ${strokeLabel(currentDash)}`;
-      if (type === "arrow" ? s.path === "elbow" : s.shape === "round") {
-        const label = type === "arrow" ? t("Elbow radius", "Redondeo de codos") : t("Radius", "Radio");
-        picker(bar, label, RADIUS_ICON, "radius", () =>
-          number(label, Number(s.radius ?? 9), 0, 90, 1, radius => apply({ radius }), true),
-        );
-      }
-    }
-    if (type === "highlight") {
-      picker(bar, t("Opacity", "Opacidad"), Blend, "opacity", () =>
-        number(
-          t("Opacity (%)", "Opacidad (%)"),
-          Math.round(Number(s.opacity ?? 0.38) * 100),
-          5,
-          95,
-          1,
-          n => apply({ opacity: n / 100 }),
-          true,
-        ),
-      );
-    }
-    if (bar === context && (type === "highlight" || type === "tape")) {
-      const straight = button(t("Straight stroke", "Trazo recto"), DiagonalLine, () => {
-        close();
-        apply({ straight: !s.straight });
-      });
-      straight.setAttribute("aria-pressed", String(Boolean(s.straight)));
-      bar.append(straight);
-    }
-    if (type === "shape") {
-      if (bar === context) {
-        const currentShape = (s.shape as ShapeKind) ?? "rect";
-        const currentIcon = SHAPE_SPECS.find(sp => sp.id === currentShape)?.icon ?? Shapes;
-        picker(bar, t("Shape", "Forma"), currentIcon, "shape", () => {
-          for (const spec of SHAPE_SPECS) {
-            const b = button(t(spec.en, spec.es), spec.icon, () => {
-              close();
-              apply({ shape: spec.id });
-            });
-            b.setAttribute("aria-pressed", String(spec.id === currentShape));
-            menu.append(b);
-          }
-        });
-      }
-      picker(bar, t("Fill", "Relleno"), PaintBucket, "fill", () => {
-        fillColors(s, apply);
-        number(
-          t("Opacity (%)", "Opacidad (%)"),
-          Math.round(Number(s.fillOpacity ?? 0.1) * 100),
-          0,
-          100,
-          1,
-          v => apply({ fillOpacity: v / 100 }),
-          true,
-        );
-      });
-    }
-  }
+  const { choose, colors, fillColors, heading, number, picker, styleControls, toggle } = stylePickers({
+    menu, context, pins, recent: () => recent, popup: () => popup, show, close, hint, dismissHint, toast, persist, trackColor, chosenColors, toolbar,
+  });
 
   function removeTapes(): void {
     close();
@@ -1514,14 +594,14 @@ export function mountWhiteboardWorkspace(
   function eraserControls(s: typeof e.styles.eraser): void {
     const drawSize = (b: HTMLButtonElement, i: number) => {
       const diameter = s.sizes[i];
-      b.title = `${t("Size", "Tamaño")} ${i + 1} · ${Number(diameter.toFixed(1))} px · ${
-        i === s.slot ? t("Click to adjust", "Clic para ajustar") : t("Click to use", "Clic para usar")
+      b.title = `${tr("wbSize")} ${i + 1} · ${Number(diameter.toFixed(1))} px · ${
+        i === s.slot ? tr("wbClickToAdjust") : tr("wbClickToUse")
       }`;
       b.style.setProperty("--diameter", `${Math.min(23, Math.max(5, Math.sqrt(diameter) * 3))}px`);
       b.setAttribute("aria-pressed", String(i === s.slot));
     };
     s.sizes.forEach((diameter, i) => {
-      const b = button(`${t("Size", "Tamaño")} ${i + 1}`, Circle, () => {
+      const b = button(`${tr("wbSize")} ${i + 1}`, Circle, () => {
         if (i !== s.slot) {
           close();
           s.slot = i as 0 | 1 | 2;
@@ -1541,7 +621,7 @@ export function mountWhiteboardWorkspace(
             e.updateEraser();
           };
           number(
-            t("Diameter", "Diámetro"),
+            tr("wbDiameter"),
             s.size,
             ...sizeRange("eraser"),
             v => {
@@ -1604,7 +684,7 @@ export function mountWhiteboardWorkspace(
         }
       }
     }
-    quick.setAttribute("aria-label", `${t("Options for", "Opciones de")} ${cmdLabel(type)}`);
+    quick.setAttribute("aria-label", `${tr("wbOptionsFor")} ${cmdLabel(type)}`);
 
     function choice(
       label: string,
@@ -1634,10 +714,10 @@ export function mountWhiteboardWorkspace(
       const updateHold = (b: HTMLButtonElement) => {
         b.setAttribute("aria-pressed", String(e.prefs.hold));
         b.title = `${b.getAttribute("aria-label") ?? ""} · ${
-          e.prefs.hold ? t("On · Click to turn off", "Encendido · Clic para apagar") : t("Off · Click to turn on", "Apagado · Clic para encender")
+          e.prefs.hold ? tr("wbOnHint") : tr("wbOffHint")
         }`;
       };
-      const hold = button(t("Recognize shapes on hold", "Reconocer formas al mantener pulsado"), DraftingCompass, b => {
+      const hold = button(tr("wbHoldShapes"), DraftingCompass, b => {
         close();
         e.prefs.hold = !e.prefs.hold;
         persist();
@@ -1649,12 +729,12 @@ export function mountWhiteboardWorkspace(
     }
 
     if (type === "eraser") {
-      const wholeBtn = choice(t("Whole stroke", "Trazo completo"), Eraser, !s.partial, { partial: false });
+      const wholeBtn = choice(tr("wbEraseStroke"), Eraser, !s.partial, { partial: false });
       wholeBtn.classList.add("wb-labeled-mode");
-      wholeBtn.append(t("Whole stroke", "Trazo completo"));
-      const partialBtn = choice(t("Partial", "Parcial"), Scissors, Boolean(s.partial), { partial: true });
+      wholeBtn.append(tr("wbEraseStroke"));
+      const partialBtn = choice(tr("wbErasePartial"), Scissors, Boolean(s.partial), { partial: true });
       partialBtn.classList.add("wb-labeled-mode");
-      partialBtn.append(t("Partial", "Parcial"));
+      partialBtn.append(tr("wbErasePartial"));
       quick.append(divider());
       eraserControls(e.styles.eraser);
     }
@@ -1667,8 +747,8 @@ export function mountWhiteboardWorkspace(
         });
       };
       const modeSpecs: [string, LucideNode, boolean][] = [
-        [t("Pan only", "Solo desplazar"), Hand, false],
-        [t("Pan & select", "Desplazar y seleccionar"), MousePointerClick, true],
+        [tr("wbPanOnly"), Hand, false],
+        [tr("wbPanSelect"), MousePointerClick, true],
       ];
       for (const [label, iconDef, clickSelect] of modeSpecs) {
         modes.append(
@@ -1686,42 +766,42 @@ export function mountWhiteboardWorkspace(
     }
 
     if (type === "select") {
-      const rectBtn = choice(t("Rectangular lasso", "Lazo rectangular"), BoxSelect, !s.free, { free: false });
+      const rectBtn = choice(tr("wbLassoRectangular"), BoxSelect, !s.free, { free: false });
       rectBtn.classList.add("wb-labeled-mode");
-      rectBtn.append(t("Rectangular", "Rectangular"));
-      const freeBtn = choice(t("Freeform lasso", "Lazo libre"), Lasso, Boolean(s.free), { free: true });
+      rectBtn.append(tr("wbRectangular"));
+      const freeBtn = choice(tr("wbLassoFreeform"), Lasso, Boolean(s.free), { free: true });
       freeBtn.classList.add("wb-labeled-mode");
-      freeBtn.append(t("Freeform", "Libre"));
+      freeBtn.append(tr("wbFreeform"));
     }
 
     if (type === "shape") {
       for (const spec of SHAPE_SPECS) {
-        choice(t(spec.en, spec.es), spec.icon, spec.id === s.shape, { shape: spec.id });
+        choice(tr(spec.label), spec.icon, spec.id === s.shape, { shape: spec.id });
       }
     }
 
     if (type === "laser") {
-      choice(t("Dot", "Punto"), Circle, !s.line && !s.fixed, { line: false, fixed: false });
-      choice(t("Temporary trail", "Línea temporal"), Spline, Boolean(s.line && !s.fixed), { line: true, fixed: false });
-      const fixed = choice(t("Fixed trail", "Estela fija"), PencilLine, Boolean(s.fixed && !e.laserEraser), {
+      choice(tr("wbDot"), Circle, !s.line && !s.fixed, { line: false, fixed: false });
+      choice(tr("wbTrailTemporary"), Spline, Boolean(s.line && !s.fixed), { line: true, fixed: false });
+      const fixed = choice(tr("wbTrailFixed"), PencilLine, Boolean(s.fixed && !e.laserEraser), {
         line: false,
         fixed: true,
       });
-      fixed.title = t("Fixed trail · Drag to mark until leaving this mode", "Estela fija · Arrastra para marcar hasta salir de este modo");
+      fixed.title = tr("wbTrailFixedHint");
       if (s.fixed) {
-        const rubber = button(t("Laser eraser", "Goma del láser"), Eraser, () => {
+        const rubber = button(tr("wbLaserEraser"), Eraser, () => {
           close();
           e.laserEraser = !e.laserEraser;
           toolbar();
         });
         rubber.setAttribute("aria-pressed", String(e.laserEraser));
         rubber.title = e.laserEraser
-          ? t("Resume drawing trail", "Volver a dibujar la estela")
-          : t("Laser eraser · Removes only the fixed trail", "Goma del láser · Elimina solo la estela fija");
+          ? tr("wbLaserEraserOff")
+          : tr("wbLaserEraserHint");
         quick.append(
           divider(),
           rubber,
-          button(t("Clear trail", "Limpiar estela"), BrushCleaning, () => {
+          button(tr("wbClearTrail"), BrushCleaning, () => {
             close();
             e.clearLaser();
             toolbar();
@@ -1729,22 +809,22 @@ export function mountWhiteboardWorkspace(
         );
       } else if (s.line) {
         quick.append(divider());
-        const press = choice(t("Trail while holding", "Estela al mantener pulsado"), MousePointerClick, Boolean(s.onPress), {
+        const press = choice(tr("wbTrailOnPress"), MousePointerClick, Boolean(s.onPress), {
           onPress: !s.onPress,
         });
         press.title = `${press.getAttribute("aria-label") ?? ""} · ${
           s.onPress
-            ? t("On · Click for continuous trail", "Encendido · Clic para usar estela continua")
-            : t("Off · Click to turn on", "Apagado · Clic para encender")
+            ? tr("wbTrailOnPressHint")
+            : tr("wbOffHint")
         }`;
       }
     }
 
     if (type === "focus") {
-      choice(t("Laser pointer", "Puntero láser"), LASER_POINTER_ICON, Boolean(s.laser), { laser: !s.laser });
+      choice(tr("wbLaserPointer"), LASER_POINTER_ICON, Boolean(s.laser), { laser: !s.laser });
     }
     if (type === "highlight" || type === "tape") {
-      choice(t("Straight stroke", "Trazo recto"), DiagonalLine, Boolean(s.straight), { straight: !s.straight });
+      choice(tr("wbStraightStroke"), DiagonalLine, Boolean(s.straight), { straight: !s.straight });
     }
     if (type === "shape" || type === "laser") quick.append(divider());
 
@@ -1755,15 +835,15 @@ export function mountWhiteboardWorkspace(
     });
 
     if (type === "tape") {
-      const rem = button(t("Remove all tapes", "Quitar todas las cintas"), Trash2, removeTapes);
+      const rem = button(tr("wbRemoveTapes"), Trash2, removeTapes);
       rem.classList.add("wb-remove-tapes");
       controls.append(rem);
     }
 
     if (type === "laser" && s.line && !s.fixed) {
-      picker(quick, t("Duration", "Duración"), Timer, "duration", () =>
+      picker(quick, tr("wbDuration"), Timer, "duration", () =>
         number(
-          t("Duration", "Duración"),
+          tr("wbDuration"),
           Number(s.duration ?? 1.5),
           0.3,
           5,
@@ -1822,8 +902,7 @@ export function mountWhiteboardWorkspace(
     const owner = focused?.closest<HTMLElement>("#tools,#quick") ?? null;
     const index = owner ? Array.from(owner.querySelectorAll("button")).indexOf(focused as HTMLButtonElement) : -1;
 
-    const grip = button(t("Move toolbar", "Mover barra"), GripVertical, () => {});
-    grip.title += ` · ${t("Shift + arrows", "Mayús + flechas")}`;
+    const grip = button(tr("wbMoveBar"), GripVertical, () => {});
     grip.className = "wb-grip";
     grip.addEventListener("pointerdown", ev => {
       if (ev.button !== 0) return;
@@ -1883,10 +962,10 @@ export function mountWhiteboardWorkspace(
         const open = key === e.tool && collapsedTool !== key && !e.ids.length && !e.contentHidden && !e.editing;
         b.setAttribute("aria-expanded", String(open));
         b.title += open
-          ? ` · ${t("Hide quick bar", "Ocultar barra rápida")}`
-          : ` · ${t("Show quick bar", "Mostrar barra rápida")}`;
+          ? ` · ${tr("wbHideQuickBar")}`
+          : ` · ${tr("wbShowQuickBar")}`;
       }
-      if (key === lastInk) b.title += ` · ${t("Writing tools", "Herramientas de escritura")}`;
+      if (key === lastInk) b.title += ` · ${tr("wbWritingTools")}`;
       controls.push(b);
     });
 
@@ -1921,8 +1000,8 @@ export function mountWhiteboardWorkspace(
     ];
     if (!tones.length) return;
     const mixed = tones.length > 1;
-    const chip = picker(context, t("Recolor", "Recolorear"), Palette, "recolor", () => {
-      colors(t("Color", "Color"), mixed ? null : tones[0], color => {
+    const chip = picker(context, tr("wbRecolor"), Palette, "recolor", () => {
+      colors(tr("wbColor"), mixed ? null : tones[0], color => {
         const paperColor = transparent ? "#ffffff" : e.log.state.paper.color;
         e.commit(
           e.objects.map(o => {
@@ -1940,7 +1019,7 @@ export function mountWhiteboardWorkspace(
         );
       });
     });
-    chip.title = mixed ? `${t("Recolor", "Recolorear")} · ${t("Multiple colors", "Varios colores")}` : `${t("Recolor", "Recolorear")} · ${tones[0]}`;
+    chip.title = mixed ? `${tr("wbRecolor")} · ${tr("wbMultipleColors")}` : `${tr("wbRecolor")} · ${tones[0]}`;
     chip.replaceChildren(el("i"));
     const sample = tones.slice(0, 4);
     chip.style.setProperty(
@@ -1975,7 +1054,7 @@ export function mountWhiteboardWorkspace(
         styleControls(context, o.type, o as unknown as Record<string, unknown>, patch => e.patch(patch));
         if (o.type === "text" || o.type === "note" || o.type === "shape") {
           context.append(
-            button(o.text ? t("Edit text", "Editar texto") : t("Add text", "Añadir texto"), TextCursorInput, () =>
+            button(o.text ? tr("wbEditText") : tr("wbAddText"), TextCursorInput, () =>
               write(o),
             ),
           );
@@ -1983,7 +1062,7 @@ export function mountWhiteboardWorkspace(
         if (o.type === "tape") {
           context.append(
             button(
-              o.revealed ? t("Cover with tape", "Cubrir con cinta") : t("Reveal content", "Revelar contenido"),
+              o.revealed ? tr("wbTapeCover") : tr("wbTapeReveal"),
               o.revealed ? EyeOff : Eye,
               () => {
                 close();
@@ -2007,8 +1086,8 @@ export function mountWhiteboardWorkspace(
       context.append(
         button(
           o.type === "text" && o.language
-            ? t("Fit code to content", "Ajustar código al contenido")
-            : t("Fit to content", "Ajustar al contenido"),
+            ? tr("wbFitCode")
+            : tr("wbFitContent"),
           WandSparkles,
           () => {
             const size = fitText(o);
@@ -2030,7 +1109,7 @@ export function mountWhiteboardWorkspace(
     if (locked) context.append(btn("lock"));
     else context.append(btn("duplicate"), btn("delete"));
     context.append(btn("actions"));
-    addPanelGrip(context, t("Move panel", "Mover panel"), close);
+    addPanelGrip(context, tr("wbMovePanel"), close);
     for (const child of Array.from(context.querySelectorAll<HTMLElement>("button:not(.wb-panel-grip)"))) hint(child);
 
     const line = single && o?.type === "arrow";
@@ -2058,12 +1137,13 @@ export function mountWhiteboardWorkspace(
 
     if (!transparent && !hooks.externalDocChrome) {
       const title = button(e.name, null, () => {
-        ask(t("Board name", "Nombre de la pizarra"), e.name, value => {
-          const clean = value?.trim().slice(0, 120);
+        ask(tr("wbBoardName"), e.name, value => {
+          const clean = value.trim().slice(0, 120);
           if (clean) {
             e.name = clean;
             hooks.onRename?.(clean);
-            e.commit(e.objects);
+            publishDocument();
+            changed();
           }
         });
       });
@@ -2105,9 +1185,9 @@ export function mountWhiteboardWorkspace(
 
     if (!transparent) {
       zoomBar.replaceChildren(
-        button(t("Zoom out", "Alejar"), Minus, () => e.zoom(e.v.zoom / 1.2)),
+        button(tr("wbZoomOut"), Minus, () => e.zoom(e.v.zoom / 1.2)),
         button(`${Number((e.v.zoom * 100).toPrecision(4))}%`, null, () => e.zoom(1)),
-        button(t("Zoom in", "Acercar"), Plus, () => e.zoom(e.v.zoom * 1.2)),
+        button(tr("wbZoomIn"), Plus, () => e.zoom(e.v.zoom * 1.2)),
         divider(),
         btn("fit"),
         btn("origin"),
@@ -2115,7 +1195,7 @@ export function mountWhiteboardWorkspace(
     }
 
     toolbar();
-    renderNarrationBar();
+    playback.render();
     selectionBar();
   }
 
@@ -2135,7 +1215,7 @@ export function mountWhiteboardWorkspace(
 
   function write(o: ShapeObject | TextObject | NoteObject): void {
     if (o.locked) {
-      toast(t("Object is locked", "Objeto bloqueado"));
+      toast(tr("wbObjectLocked"));
       return;
     }
     close();
@@ -2148,7 +1228,7 @@ export function mountWhiteboardWorkspace(
     const paperColor = transparent ? "#ffffff" : e.log.state.paper.color;
     endWrite = editTextObject(
       o,
-      e.v,
+      () => e.v,
       item => {
         e.editing = null;
         endWrite = null;
@@ -2178,7 +1258,8 @@ export function mountWhiteboardWorkspace(
         e.paint();
         if (checkpointed) hooks.onDocumentChanged?.(e.doc);
       },
-      draft => e.paint([...e.objects.filter(item => item.id !== draft.id), draft], true),
+      // The draft keeps changing in place, so paint a copy.
+      draft => e.paint([...e.objects.filter(item => item.id !== draft.id), { ...draft }], true),
       paperColor,
       transparent ? undefined : draft => {
         if (draft.textColor !== o.textColor) draft.textPaper = textPaper(draft, paperColor);
@@ -2237,16 +1318,16 @@ export function mountWhiteboardWorkspace(
       return;
     }
     if (type === "focus") {
-      number(t("Radius", "Radio"), Number(s.radius ?? 130), ...sizeRange(type), set("radius"), true);
-      number(t("Dimming", "Intensidad"), Number(s.dim ?? 0.58), 0.1, 0.9, 0.05, set("dim"), true);
-      toggle(t("Laser pointer", "Puntero láser"), Boolean(s.laser), set("laser"));
+      number(tr("wbRadius"), Number(s.radius ?? 130), ...sizeRange(type), set("radius"), true);
+      number(tr("wbDimming"), Number(s.dim ?? 0.58), 0.1, 0.9, 0.05, set("dim"), true);
+      toggle(tr("wbLaserPointer"), Boolean(s.laser), set("laser"));
       return;
     }
     const hasQuickControls = !one && !quick.hidden;
     if (type === "shape" && !hasQuickControls) {
       const chips = el("div", null, "chips");
       for (const spec of SHAPE_SPECS) {
-        const b = button(t(spec.en, spec.es), spec.icon, () => {
+        const b = button(tr(spec.label), spec.icon, () => {
           update({ shape: spec.id });
           for (const other of Array.from(chips.children)) other.classList.toggle("active", b === other);
         });
@@ -2257,27 +1338,27 @@ export function mountWhiteboardWorkspace(
     }
     const tabs = el("div", null, "shape-tabs");
     if (type === "shape") menu.append(tabs);
-    colors(type === "shape" ? t("Outline", "Contorno") : t("Color", "Color"), String(s.color || "#222523"), set("color"), presetsFor(type));
+    colors(type === "shape" ? tr("wbOutline") : tr("wbColor"), String(s.color || "#222523"), set("color"), presetsFor(type));
     const mm = type === "shape";
     number(
-      mm ? t("Width (mm)", "Ancho (mm)") : t("Thickness", "Grosor"),
+      mm ? tr("wbWidthMm") : tr("wbThickness"),
       mm ? Number(((Number(s.width ?? 1.7) * 25.4) / 96).toFixed(2)) : Number(s.width ?? 2),
       ...sizeRange(type),
       v => update({ width: mm ? (v * 96) / 25.4 : v }),
     );
     if (mm) {
       choose(
-        t("Stroke", "Trazo"),
+        tr("wbStroke"),
         String(s.dash ?? "solid"),
         { solid: strokeLabel("solid"), dash: strokeLabel("dash"), dot: strokeLabel("dot") },
         set("dash"),
       );
-      number(t("Radius", "Radio"), Number(s.radius ?? 9), 0, 90, 1, set("radius"), true);
+      number(tr("wbRadius"), Number(s.radius ?? 9), 0, 90, 1, set("radius"), true);
       const outlinePanel = el("div");
       while (tabs.nextSibling) outlinePanel.append(tabs.nextSibling);
       fillColors(s, update);
       number(
-        t("Opacity (%)", "Opacidad (%)"),
+        tr("wbOpacityPercent"),
         Math.round(Number(s.fillOpacity ?? 0.1) * 100),
         0,
         100,
@@ -2297,127 +1378,28 @@ export function mountWhiteboardWorkspace(
         });
       };
       tabs.append(
-        button(t("Outline", "Contorno"), Square, () => switchTo(outlinePanel), true),
-        button(t("Fill", "Relleno"), PaintBucket, () => switchTo(fillPanel), true),
+        button(tr("wbOutline"), Square, () => switchTo(outlinePanel), true),
+        button(tr("wbShapeFill"), PaintBucket, () => switchTo(fillPanel), true),
       );
       for (const b of Array.from(tabs.children)) segment(b as HTMLButtonElement, "shape-style");
       switchTo(outlinePanel);
     }
-    if (type === "highlight" || type === "tape") toggle(t("Straight stroke", "Trazo recto"), Boolean(s.straight), set("straight"));
-    if (type === "highlight") number(t("Opacity", "Opacidad"), Number(s.opacity ?? 0.38), 0.05, 0.95, 0.05, set("opacity"), true);
-    if (type === "tape") menu.append(button(t("Remove all tapes", "Quitar todas las cintas"), Trash2, removeTapes, true));
+    if (type === "highlight" || type === "tape") toggle(tr("wbStraightStroke"), Boolean(s.straight), set("straight"));
+    if (type === "highlight") number(tr("wbOpacity"), Number(s.opacity ?? 0.38), 0.05, 0.95, 0.05, set("opacity"), true);
+    if (type === "tape") menu.append(button(tr("wbRemoveTapes"), Trash2, removeTapes, true));
   }
 
-  async function captureSelectionOrBoard(mode: "view" | "all" | "selection", scale = 2): Promise<void> {
-    close();
-    const objects = narration.project(e.objects);
-    let box: Box | null =
-      mode === "view" ? e.viewport : mode === "selection" ? e.selectionFrame : bounds(objects);
-    if (!box) {
-      toast(t("Nothing to capture", "No hay contenido que capturar"));
-      return;
-    }
-    if (mode === "all") {
-      box = { x: box.x - 18, y: box.y - 18, w: box.w + 36, h: box.h + 36 };
-    }
-    const effectiveScale = mode === "view" ? scale * e.v.zoom : scale;
-    try {
-      const png = await rasterPngBytes({ ...e.log.state, objects }, box, effectiveScale, { includePaper: !transparent, anchorScene: e.objects });
-      if (mode === "selection" && hooks.onCaptureSelection) {
-        hooks.onCaptureSelection(png, box);
-      } else if (hooks.onExportPng) {
-        hooks.onExportPng(png);
-      } else if (hooks.onCaptureSelection) {
-        hooks.onCaptureSelection(png, box);
-      }
-    } catch {
-      toast(t("Could not render PNG", "No se pudo generar el PNG"));
-    }
-  }
+  const exporter = boardExport({
+    e, narration, transparent, onExportPng: hooks.onExportPng, onCaptureSelection: hooks.onCaptureSelection, menu, heading, choose, close, toast,
+  });
 
-  function exportPanel(): void {
-    heading(t("Export PNG", "Exportar PNG"));
-    const choices: Record<string, string> = {
-      view: t("Current view", "Vista actual"),
-      ...(e.objects.length ? { all: t("Entire drawing", "Todo el dibujo") } : {}),
-      ...(e.ids.length ? { selection: t("Selection", "Selección") } : {}),
-    };
-    let mode: "view" | "all" | "selection" = e.ids.length ? "selection" : "view";
-    let scale = 2;
-    choose(t("Region", "Región"), mode, choices, v => {
-      mode = v as "view" | "all" | "selection";
-    });
-    choose(
-      t("Scale", "Escala"),
-      String(scale),
-      { "0.25": "25 %", "0.5": "50 %", "1": "100 %", "2": "200 %", "4": "400 %" },
-      v => {
-        scale = Number(v);
-      },
-    );
-    menu.append(button(t("Preview", "Vista previa"), Camera, () => void captureSelectionOrBoard(mode, scale), true));
-  }
-
-  function transformSelection(to: Partial<Box>, angle = 0): void {
+  function transformSelection(to: Partial<Box>, angle = 0, merge?: string): void {
     const b = bounds(e.selected, e.objects);
     if (!b || e.selected.every(o => o.locked)) return;
-    const updates = transform(e.selected, b, { ...b, ...to }, angle);
+    const resized = (to.w ?? b.w) !== b.w || (to.h ?? b.h) !== b.h;
+    const updates = transform(e.selected, b, { ...b, ...to }, angle).map(o => (resized && !o.locked ? growText(o) : o));
     const map = new Map(updates.map(o => [o.id, o]));
-    e.commit(e.objects.map(o => map.get(o.id) || o));
-  }
-
-  async function transcribe(items: BoardObject[]): Promise<void> {
-    if (!hooks.onRecognizeInk || !hasHandwritingInk(items)) return;
-    const original = e.objects;
-    const box = bounds(items);
-    if (!box) return;
-    const dialog = openQuestionDialog(cmdLabel("transcribe"), Type);
-    const status = el("p", t("Reading handwriting on this Mac…", "Reconociendo los trazos en este Mac…"));
-    status.setAttribute("role", "status");
-    const field = el("textarea");
-    field.setAttribute("aria-label", t("Recognized text", "Texto reconocido"));
-    field.setAttribute("autocorrect", "off");
-    field.spellcheck = false;
-    field.maxLength = 65536;
-    hideNow(field, true);
-    const accept = button(cmdLabel("convert"), Check, () => {
-      const text = field.value.trim();
-      if (!text) return;
-      if (original !== e.objects) {
-        status.textContent = t("The drawing changed. Select the strokes again.", "El dibujo cambió. Vuelve a seleccionar los trazos.");
-        return;
-      }
-      const { id, createdSeq } = items[0];
-      const label: TextObject = { ...e.styles.text, ...box, type: "text", id, createdSeq, angle: 0, text };
-      const fit = fitText(label);
-      label.w = Math.max(box.w, fit.w ?? 0);
-      label.h = Math.max(box.h, fit.h ?? 0);
-      const ids = new Set(items.map(o => o.id));
-      e.select([label]);
-      e.commit(original.filter(o => o.id === id || !ids.has(o.id)).map(o => o.id === id ? label : o));
-      dialog.close();
-    }, true);
-    accept.className = "active";
-    accept.disabled = true;
-    field.oninput = () => { accept.disabled = !field.value.trim(); };
-    const footer = el("footer");
-    footer.append(button(t("Cancel", "Cancelar"), X, () => dialog.close(), true), accept);
-    dialog.append(status, field, footer);
-    dialog.showModal();
-    try {
-      const text = (await recognizeHandwriting(items, hooks.onRecognizeInk)).trim();
-      if (!dialog.open) return;
-      status.textContent = text
-        ? t("Review the text before replacing your strokes.", "Revisa el texto antes de sustituir los trazos.")
-        : t("No text recognized. Type it or cancel.", "No se reconoció texto. Puedes escribirlo o cancelar.");
-      field.value = text;
-      accept.disabled = !text;
-    } catch {
-      if (!dialog.open) return;
-      status.textContent = t("Local recognition is unavailable. Type the text or cancel.", "El reconocimiento local no está disponible. Escribe el texto o cancela.");
-    }
-    hideNow(field, false);
-    field.focus();
+    e.commit(e.objects.map(o => map.get(o.id) || o), undefined, merge);
   }
 
   function actionMenu(): void {
@@ -2446,7 +1428,7 @@ export function mountWhiteboardWorkspace(
     popup = "actions";
     menu.dataset.panel = popup;
     actionMenu();
-    if (e.ids.length) addPanelGrip(menu, t("Move panel", "Mover panel"));
+    if (e.ids.length) addPanelGrip(menu, tr("wbMovePanel"));
     revealOptions(menu);
     place(menu, x + menu.offsetWidth + 12 < window.innerWidth ? x + 5 : x - menu.offsetWidth - 5, y + 4);
   }
@@ -2455,20 +1437,20 @@ export function mountWhiteboardWorkspace(
     const searchIcon = makeIcon(Search);
     const { field: search, input } = iconField({
       type: "search",
-      label: t("Search action or shortcut", "Buscar acción o atajo"),
+      label: tr("wbSearchActions"),
       icon: searchIcon,
     });
     const results = el("div", null, "action-results");
     const groups: [string, readonly string[]][] = [
-      [t("Editing", "Edición"), [...ACTION_SET, "actions"]],
-      [t("Tools", "Herramientas"), [...basicTools, "ruler", "keyboardCanvas", "style", "more"]],
+      [tr("wbGroupEditing"), [...ACTION_SET, "actions"]],
+      [tr("tools"), [...basicTools, "ruler", "keyboardCanvas", "style", "more"]],
       [
-        t("View", "Vista"),
+        tr("wbGroupView"),
         transparent
           ? ["bar", "hide", "narrate", "keys"]
           : ["fit", "origin", "paper", "float", "bar", "hide", "narrate", "keys"],
       ],
-      [t("Board", "Pizarra"), transparent ? ["undo", "redo", "clear", "finish"] : ["undo", "redo", ...(hooks.onImportLwboardBytes ? ["import"] : []), "export", "clear", "finish"]],
+      [tr("wbSurfaceBoard"), transparent ? ["undo", "redo", "clear", "finish"] : ["undo", "redo", ...(hooks.onImportLwboardBytes ? ["import"] : []), "export", "clear", "finish"]],
     ];
     const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
     const filter = () => {
@@ -2485,7 +1467,7 @@ export function mountWhiteboardWorkspace(
         }
         if (matches.length) results.append(el("h3", title), ...matches);
       }
-      if (!results.childElementCount) results.append(el("h3", t("No results", "Sin resultados")));
+      if (!results.childElementCount) results.append(el("h3", tr("wbNoResults")));
       results.scrollTop = 0;
     };
     input.oninput = filter;
@@ -2493,7 +1475,11 @@ export function mountWhiteboardWorkspace(
     const navigate = (event: KeyboardEvent) => {
       const buttons = Array.from(results.querySelectorAll<HTMLButtonElement>("button:enabled"));
       if (!buttons.length) return;
-      if (event.key === "Enter" && event.target === input) buttons[0]?.click();
+      if (event.key === "Enter" && event.target === input) {
+        // The row may open a question: this press must not answer it.
+        event.preventDefault();
+        buttons[0]?.click();
+      }
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
       const idx = buttons.indexOf(event.target as HTMLButtonElement) + (event.key === "ArrowDown" ? 1 : -1);
@@ -2505,216 +1491,15 @@ export function mountWhiteboardWorkspace(
     input.focus();
   }
 
-  // The picker owns a single gesture. Once released, keep the canvas interactive.
-  const frames = narrationAreas(surface, (id, box) => {
-    narration.setVisibleText(e.visibleText());
-    if (box) narration.updateArea(id, box, e.objects);
-    else narration.removeArea(id, e.objects);
-    refreshPlayback();
-  }, {
-    move: t("Move area", "Mover área"),
-    resize: t("Resize area", "Ajustar área"),
-    remove: t("Remove area", "Quitar área"),
+  const playback = narrationControls({
+    e, narration, bar: narrationBar, surface, container, hidden: () => barHidden, hint, place, persist, selectionBar, exit: () => run("narrate"),
   });
-
-  function startPickingNarrationArea(): void {
-    if (cancelPicker) return;
-    const shade = el("div", null, "wb-narration-area-picker");
-    const rect = el("div", null, "wb-region-box");
-    const { left, top, width, height } = surface.getBoundingClientRect();
-    let start: Point2 | null = null;
-    let end: Point2 = [width / 2, height / 2];
-    const cleanup = () => {
-      cancelPicker = null;
-      shade.remove();
-    };
-    cancelPicker = cleanup;
-    function preview(point: Point2) {
-      end = [clamp(point[0], 0, width), clamp(point[1], 0, height)];
-      const [x, y] = start ?? end;
-      Object.assign(rect.style, {
-        left: left + Math.min(x, end[0]) + "px", top: top + Math.min(y, end[1]) + "px",
-        width: Math.max(3, Math.abs(end[0] - x)) + "px", height: Math.max(3, Math.abs(end[1] - y)) + "px",
-      });
-      if (!rect.isConnected) shade.append(rect);
-    }
-    function finish() {
-      cleanup();
-      if (!start || Math.abs(end[0] - start[0]) < 24 || Math.abs(end[1] - start[1]) < 24) return;
-      const [x, y] = world([Math.min(start[0], end[0]), Math.min(start[1], end[1])], e.v);
-      narration.setVisibleText(e.visibleText());
-      narration.addArea({ x, y, w: Math.abs(start[0] - end[0]) / e.v.zoom, h: Math.abs(start[1] - end[1]) / e.v.zoom }, e.objects);
-      refreshPlayback();
-    }
-    shade.onpointerdown = ev => {
-      if (ev.button !== 0) return;
-      ev.preventDefault();
-      start = [clamp(ev.clientX - left, 0, width), clamp(ev.clientY - top, 0, height)];
-      preview(start);
-      shade.setPointerCapture(ev.pointerId);
-    };
-    shade.onpointermove = ev => {
-      if (start && shade.hasPointerCapture(ev.pointerId)) preview([ev.clientX - left, ev.clientY - top]);
-    };
-    shade.onpointercancel = cleanup;
-    shade.onpointerup = ev => {
-      if (!start || ev.button) return;
-      preview([ev.clientX - left, ev.clientY - top]);
-      finish();
-    };
-    shade.tabIndex = -1;
-    shade.onkeydown = ev => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (ev.key === "Escape") cleanup();
-      if (ev.key === "Enter" || ev.key === " ") {
-        if (start) finish();
-        else { start = end; preview(end); }
-      }
-      const step = ev.shiftKey ? 10 : 1;
-      if (ev.key.startsWith("Arrow")) preview([
-        end[0] + step * (+(ev.key === "ArrowRight") - +(ev.key === "ArrowLeft")),
-        end[1] + step * (+(ev.key === "ArrowDown") - +(ev.key === "ArrowUp")),
-      ]);
-    };
-    container.append(shade);
-    shade.focus();
-  }
-
-  function stopNarrationTimer(): void {
-    cancelAnimationFrame(narrationTimer);
-    narrationTimer = 0;
-  }
-
-  function applyNarrationProjection(): void {
-    if (e.ids.length) {
-      const visible = new Set(e.visibleObjects.map(o => o.id));
-      const ids = e.ids.filter(id => visible.has(id));
-      if (ids.length !== e.ids.length) {
-        e.ids = ids;
-        selectionBar();
-      }
-    }
-    e.paint(e.objects, true);
-  }
-
-  function syncNarrationTimer(): void {
-    stopNarrationTimer();
-    if (!narration.snapshot().playing || e.contentHidden) return;
-    let previous = performance.now();
-    const tick = (now: number) => {
-      const elapsed = Math.min(100, now - previous);
-      previous = now;
-      if (!e.drag && !e.editing && !cancelPicker && !container.inert && !document.hidden && !document.querySelector("dialog[open]")) {
-        const next = narration.tick(elapsed);
-        applyNarrationProjection();
-        const count = narrationBar.querySelector(".wb-narration-count");
-        const label = next.step + " / " + next.steps.length;
-        if (count && count.textContent !== label) count.textContent = label;
-        if (!next.playing) {
-          narrationTimer = 0;
-          renderNarrationBar();
-          return;
-        }
-      }
-      narrationTimer = requestAnimationFrame(tick);
-    };
-    narrationTimer = requestAnimationFrame(tick);
-  }
-
-  function refreshPlayback(): void {
-    applyNarrationProjection();
-    renderNarrationBar();
-  }
-
-  function renderNarrationBar(): void {
-    const st = narration.snapshot();
-    const shown = st.active && !barHidden && !e.contentHidden;
-    frames.render(shown && st.scope === "areas" ? st.areas : [], e.v);
-    if (st.playing && !e.contentHidden) {
-      if (!narrationTimer) syncNarrationTimer();
-    } else stopNarrationTimer();
-    if (!shown) {
-      cancelPicker?.();
-      hidePanel(narrationBar);
-      return;
-    }
-    const entering = narrationBar.hidden;
-    const resize = barMotion(narrationBar);
-    const focusIndex = Array.from(narrationBar.children).indexOf(document.activeElement!);
-    const step = (delta: number) => {
-      narration.setPlaying(false);
-      narration.advance(delta);
-      refreshPlayback();
-    };
-    const back = button(t("Previous step", "Paso anterior"), SkipBack, () => step(-1));
-    const next = button(t("Next step", "Siguiente paso"), SkipForward, () => step(1));
-    const play = button(st.playing ? t("Pause", "Pausar") : t("Play", "Reproducir"), st.playing ? Pause : Play, () => {
-      narration.setPlaying(!st.playing);
-      refreshPlayback();
-    });
-    const restart = button(t("Restart", "Reiniciar"), RefreshCcw, () => {
-      narration.restart();
-      refreshPlayback();
-    });
-    const loop = button(t("Loop", "Bucle"), Repeat, () => {
-      narration.setLoop(!st.loop);
-      persist({ playback: { loop: !st.loop, speed: st.speed } });
-      renderNarrationBar();
-    });
-    loop.classList.toggle("active", st.loop);
-    loop.setAttribute("aria-pressed", String(st.loop));
-    const speed = button(String(st.speed).replace(".", t(".", ",")) + "×", Gauge, () => {
-      const speeds = [0.5, 0.75, 1, 1.5, 2];
-      const value = speeds[(speeds.indexOf(st.speed) + 1) % speeds.length];
-      narration.setSpeed(value);
-      persist({ playback: { loop: st.loop, speed: value } });
-      renderNarrationBar();
-    }, true);
-    speed.title = t("Playback speed", "Velocidad");
-    const choices = (["all", "selection", "areas"] as const).map(scope => {
-      const label = { all: t("All", "Todo"), selection: t("Selection", "Selección"), areas: t("Areas", "Áreas") }[scope];
-      const icon = { all: Layers2, selection: Lasso, areas: Scan }[scope];
-      const b = button(label, icon, () => {
-        if (scope === "selection" && e.ids.length) narratedSelection = e.ids.slice();
-        narration.setScope(scope, e.objects, narratedSelection);
-        refreshPlayback();
-        if (scope === "areas" && !st.areas.length) startPickingNarrationArea();
-      });
-      b.disabled = scope === "selection" && !e.ids.length && !narratedSelection.length;
-      b.setAttribute("aria-pressed", String(st.scope === scope));
-      b.classList.toggle("active", st.scope === scope);
-      return segment(b, "scope");
-    });
-    const areaButtons: HTMLElement[] = [];
-    if (st.scope === "areas") {
-      areaButtons.push(button(t("Add area", "Añadir área"), Plus, startPickingNarrationArea));
-      if (st.areas.length) areaButtons.push(button(t("Clear areas", "Vaciar áreas"), Trash2, () => {
-        narration.clearAreas(e.objects, []);
-        refreshPlayback();
-      }));
-    }
-    narrationBar.replaceChildren(
-      ...choices, ...areaButtons, divider(),
-      ...(st.steps.length ? [restart, back, play, next,
-        el("span", st.step + " / " + st.steps.length, "wb-narration-count"), divider()] : []),
-      loop, speed,
-      button(t("Exit narration", "Salir de narración"), X, () => run("narrate")),
-    );
-    addPanelGrip(narrationBar, t("Move panel", "Mover panel"));
-    showPanel(narrationBar);
-    if (narrationBar.style.top) place(narrationBar, narrationBar.offsetLeft, narrationBar.offsetTop);
-    for (const b of narrationBar.querySelectorAll("button:not(.wb-panel-grip)")) hint(b as HTMLElement);
-    if (entering) revealOptions(narrationBar);
-    if (focusIndex >= 0) (narrationBar.children[focusIndex] as HTMLElement)?.focus({ preventScroll: true });
-    resize?.();
-  }
 
   const extrasApi: ExtrasApi = {
     gallery: createGallery(transparent ? undefined : hooks.galleryStore),
     toast,
     zoom: () => e.v.zoom,
-    selection: () => e.selected,
+    selection: () => e.copied(),
     insertGroup: objects => e.paste(objects),
     insertEmoji(glyphs, location) {
       const size = 72 / e.v.zoom;
@@ -2763,79 +1548,13 @@ export function mountWhiteboardWorkspace(
 
   const unbindDrop = bindDrop(e, extrasApi);
 
-  function onBoard(event: Event): boolean {
-    const target = event.target as HTMLElement | null;
-    return (
-      !event.defaultPrevented &&
-      !e.drag &&
-      !e.editing &&
-      !document.querySelector("dialog[open]") &&
-      !target?.closest?.("input,textarea,select,[contenteditable=true]")
-    );
-  }
-
-  function copySelection(cut: boolean, data?: DataTransfer | null): void {
-    clip = e.selected;
-    const label = `${t("Board", "Pizarra")} · ${clip.length === 1 ? cmdLabel(clip[0].type) : `${clip.length} ${t("objects", "objetos")}`}`;
-    clipLabel = label;
-    if (data) data.setData("text/plain", label);
-    else navigator.clipboard?.writeText?.(label).catch(() => toast(t("Copied locally", "Selección copiada en esta ventana")));
-    if (cut) e.remove();
-    toast(t("Selection copied", "Selección copiada"));
-  }
-
-  async function pasteBoard(data: DataTransfer | null, location?: Point2 | null): Promise<void> {
-    const doc = e.log;
-    close();
-    try {
-      const incoming = data ? pastedFiles(data) : [];
-      const boards = incoming.filter(file => /\.lwboard$/i.test(file.name));
-      if (boards.length > 1) {
-        toast(t("Paste one board at a time.", "Pega una sola pizarra a la vez."));
-        return;
-      }
-      if (boards.length && hooks.onImportLwboardBytes) {
-        try {
-          await hooks.onImportLwboardBytes(await readBoardFile(boards[0]));
-        } catch {
-          toast(boardImportMessage(t));
-        }
-        return;
-      }
-      const { image, text } = data
-        ? { image: pastedImage(data, incoming), text: data.getData("text/plain") }
-        : await readClipboard();
-      if (doc !== e.log) return;
-      if (image) {
-        const entry = await decodeImage(image, extrasApi);
-        if (entry && doc === e.log && !e.drag && !e.editing && !document.querySelector("dialog[open]")) {
-          extrasApi.insertImage(entry.src, entry.w, entry.h, location ?? undefined, entry.animated);
-        }
-      } else if (doc === e.log) {
-        const glyphs = emojis(text ?? "");
-        if (glyphs.length) {
-          extrasApi.insertEmoji(glyphs, location ?? undefined);
-          return;
-        }
-        if (clip.length && !incoming.length && (!text || text === clipLabel)) {
-          e.paste(clip, undefined, location ?? undefined);
-        } else {
-          toast(t("No compatible content in clipboard.", "No hay contenido compatible en el portapapeles."));
-        }
-      }
-    } catch (error) {
-      toast(
-        error instanceof Error && error.message
-          ? error.message
-          : t("Press ⌘V on the canvas to paste", "Usa ⌘V sobre el lienzo para pegar"),
-      );
-    }
-  }
+  const clipboard = boardClipboard({ e, extrasApi, close });
 
   function run(k: string, b?: HTMLElement | DOMRect | null): void {
     const old = popup;
     const location = menuPoint;
-    close();
+    // The question of Clear points at its row, so the menu waits for the answer.
+    if (k !== "clear" || !(b instanceof HTMLElement && menu.contains(b))) close();
     if (old === k && ["style", "more", "paper", "actions", "keys"].includes(k)) return;
     const selected = e.selected;
     const o = selected[0];
@@ -2861,7 +1580,7 @@ export function mountWhiteboardWorkspace(
     }
 
     if (!o && ([...ACTION_SET, "actions"] as string[]).includes(k) && k !== "paste") {
-      toast(t("Select an object", "Selecciona un objeto"));
+      toast(tr("wbSelectObject"));
       return;
     }
 
@@ -2872,7 +1591,7 @@ export function mountWhiteboardWorkspace(
             ? (hooks.screenTopAnchor?.("more") ?? new DOMRect(Math.round(window.innerWidth / 2), 52, 34, 46))
             : b;
         show(k, moreAnchor, () => {
-          heading(t("Tools", "Herramientas"));
+          heading(tr("tools"));
           const strip = el("div", null, "chips");
           for (const key of availableTools) {
             if (
@@ -2937,7 +1656,7 @@ export function mountWhiteboardWorkspace(
       case "paper":
         if (transparent) return;
         show(k, b, function paperPanel() {
-          heading(t("Paper", "Fondo"));
+          heading(tr("wbPaper"));
           const paperState = e.log.state.paper;
           const patterns = el("div", null, "paper-choices");
           const shades = el("div", null, "paper-choices");
@@ -2971,24 +1690,24 @@ export function mountWhiteboardWorkspace(
             rowEl.append(segment(btnEl, patch.color ? "paper-color" : "paper-pattern"));
           };
           const patternSpecs: [PaperPattern, string, LucideNode][] = [
-            ["plain", t("Plain", "Liso"), Square],
-            ["dots", t("Dots", "Puntos"), Grid2X2],
-            ["grid", t("Grid", "Cuadrícula"), Grid3X3],
+            ["plain", tr("wbPaperPlain"), Square],
+            ["dots", tr("wbPaperDots"), Grid2X2],
+            ["grid", tr("wbPaperGrid"), Grid3X3],
           ];
           for (const [id, label, iconDef] of patternSpecs) {
             addChoice(patterns, label, iconDef, { pattern: id }, paperState.pattern === id);
           }
           const shadeSpecs: [string, string][] = [
-            [PAPER_COLORS[0], t("White", "Blanco")],
-            [PAPER_COLORS[1], t("Cream", "Amarillo")],
-            [PAPER_COLORS[2], t("Dark", "Negro")],
+            [PAPER_COLORS[0], tr("wbPaperWhite")],
+            [PAPER_COLORS[1], tr("wbPaperCream")],
+            [PAPER_COLORS[2], tr("wbPaperDark")],
           ];
           for (const [color, label] of shadeSpecs) {
             addChoice(shades, label, null, { color }, paperState.color === color);
           }
           menu.append(patterns, shades);
           colors(
-            t("Custom", "Personalizado"),
+            tr("wbCustom"),
             paperState.color,
             color => {
               setPaper({ color });
@@ -3001,7 +1720,7 @@ export function mountWhiteboardWorkspace(
           );
           menu.append(
             button(
-              t("Reset", "Restablecer"),
+              tr("wbReset"),
               RefreshCcw,
               () => {
                 setPaper({ pattern: "dots", color: "#f9f8ed" });
@@ -3032,42 +1751,34 @@ export function mountWhiteboardWorkspace(
       case "narrate": {
         const st = narration.snapshot();
         if (st.active) {
-          stopNarrationTimer();
+          playback.stop();
           narration.exit();
           e.paint();
         } else {
           if (!e.objects.length) {
-            toast(t("Draw something before starting Narration", "Dibuja algo antes de iniciar la Narración"));
+            toast(tr("wbNarrationEmpty"));
             return;
           }
           collapseQuick();
-          resetPanel(narrationBar);
-          narrationBar.removeAttribute("style");
-          narratedSelection = e.ids.slice();
-          const playback = readPreferences().playback;
-          if (typeof playback?.loop === "boolean") narration.setLoop(playback.loop);
-          if (playback?.speed) narration.setSpeed(playback.speed);
-          narration.setVisibleText(e.visibleText());
-          narration.enter(e.objects, narratedSelection);
-          applyNarrationProjection();
-          syncNarrationTimer();
+          playback.start();
         }
         changed();
         break;
       }
       case "clear":
         if (e.objects.length) {
-          ask(
-            transparent
-              ? t("Clear all annotations on this screen?", "¿Vaciar todas las anotaciones de esta pantalla?")
-              : t("Clear the entire board, including outside the view?", "¿Vaciar toda la pizarra, incluso fuera de la vista?"),
-            null,
-            () => {
+          clearAsk = confirmCard({
+            question: tr(transparent ? "wbClearScreenAsk" : "wbClearBoardAsk"),
+            yes: tr("wbClear"),
+            noAttributes: { "aria-label": tr("cancel"), title: tr("cancel") },
+            onYes: () => {
+              close();
               e.select();
               e.commit([]);
             },
-            t("Clear", "Vaciar"),
-          );
+          });
+          clearAsk.root.addEventListener("keydown", ev => ev.stopPropagation());
+          clearAsk.open(b instanceof HTMLElement ? b : tools);
         }
         break;
       case "finish":
@@ -3100,7 +1811,7 @@ export function mountWhiteboardWorkspace(
           try {
             await load(await readBoardFile(file));
           } catch {
-            toast(boardImportMessage(t));
+            toast(tr("wbImportInvalid"));
           }
         };
         picker.click();
@@ -3108,27 +1819,27 @@ export function mountWhiteboardWorkspace(
       }
       case "export":
         if (transparent) hooks.onScreenCapture?.();
-        else show(k, b, exportPanel);
+        else show(k, b, exporter.panel);
         break;
       case "capture":
-        void captureSelectionOrBoard("selection");
+        void exporter.capture("selection");
         break;
       case "actions":
         show(k, b, actionMenu);
         break;
       case "copy":
       case "cut":
-        copySelection(k === "cut");
+        clipboard.copy(k === "cut");
         break;
       case "paste":
-        void pasteBoard(null, location);
+        void clipboard.paste(null, location);
         break;
       case "group":
       case "ungroup":
         e.group(k);
         break;
       case "duplicate":
-        e.paste(selected, 22 / e.v.zoom);
+        e.paste(e.copied(), 22 / e.v.zoom);
         break;
       case "lock":
         e.patch({ locked: !selected.some(item => item.locked) }, true);
@@ -3138,7 +1849,7 @@ export function mountWhiteboardWorkspace(
         break;
       case "label":
         if (o && (o.type === "shape" || o.type === "text" || o.type === "note")) write(o);
-        else toast(t("Select text or a shape", "Selecciona texto o una figura"));
+        else toast(tr("wbSelectTextOrShape"));
         break;
       case "apply": {
         const keys = [
@@ -3161,13 +1872,20 @@ export function mountWhiteboardWorkspace(
           "lineHeight",
           "list",
         ];
-        if (clip[0]?.type === "text" && selected.every(item => item.type === "text")) {
+        const source = clipboard.copied()[0];
+        if (source?.type === "text" && selected.every(item => item.type === "text")) {
           keys.push("borderWidth", "borderColor", "borderDash");
         }
-        const patch = Object.fromEntries(
-          Object.entries((clip[0] ?? {}) as Record<string, unknown>).filter(([key]) => keys.includes(key)),
-        );
-        e.patch(patch);
+        if (!source) break;
+        const patch: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => keys.includes(key)));
+        // Only shapes say "no fill" with a separate switch.
+        if (source.type === "shape" && !source.filled) patch.fill = "none";
+        const { fill, filled: _, ...rest } = patch;
+        e.patch(o => {
+          if (fill === undefined) return rest;
+          if (o.type === "shape") return fill === "none" ? { ...rest, filled: false } : { ...rest, fill, filled: true };
+          return o.type === "note" && fill === "none" ? rest : { ...rest, fill };
+        });
         break;
       }
       case "backward": {
@@ -3190,7 +1908,7 @@ export function mountWhiteboardWorkspace(
       }
       case "position":
         show(k, b, () => {
-          heading(t("Transform", "Transformar"));
+          heading(tr("wbTransform"));
           const start = bounds(selected, e.objects);
           if (!start) return;
           const to: Box = { ...start };
@@ -3198,8 +1916,8 @@ export function mountWhiteboardWorkspace(
           const fields: [keyof Box, string][] = [
             ["x", "X"],
             ["y", "Y"],
-            ["w", t("Width", "Ancho")],
-            ["h", t("Height", "Alto")],
+            ["w", tr("wbWidth")],
+            ["h", tr("wbHeight")],
           ];
           for (const [key, label] of fields) {
             number(
@@ -3213,12 +1931,12 @@ export function mountWhiteboardWorkspace(
               },
             );
           }
-          number(t("Rotate (°)", "Girar (°)"), 0, -360, 360, 1, v => {
+          number(tr("wbRotateDegrees"), 0, -360, 360, 1, v => {
             angle = v;
           });
           menu.append(
             button(
-              t("Apply", "Aplicar"),
+              tr("wbApply"),
               Check,
               () => {
                 close();
@@ -3230,7 +1948,7 @@ export function mountWhiteboardWorkspace(
         });
         break;
       case "transcribe":
-        void transcribe(selected);
+        if (hooks.onRecognizeInk) void transcribe(e, selected, hooks.onRecognizeInk);
         break;
       case "convert": {
         let count = 0;
@@ -3258,7 +1976,7 @@ export function mountWhiteboardWorkspace(
           return e.freeShape(item, recognized);
         });
         if (count) e.commit(objects);
-        else toast(t("No closed shape recognized", "No se reconoció una figura cerrada"));
+        else toast(tr("wbNoShape"));
         break;
       }
     }
@@ -3286,24 +2004,9 @@ export function mountWhiteboardWorkspace(
   quick.addEventListener("keydown", onStripKeydown);
   narrationBar.addEventListener("keydown", onStripKeydown);
 
-  const onCopy = (event: ClipboardEvent) => {
-    if (!onBoard(event) || !e.selected.length) return;
-    event.preventDefault();
-    copySelection(false, event.clipboardData);
-  };
-  const onCut = (event: ClipboardEvent) => {
-    if (!onBoard(event) || !e.selected.length) return;
-    event.preventDefault();
-    copySelection(true, event.clipboardData);
-  };
-  const onPaste = (event: ClipboardEvent) => {
-    if (!onBoard(event) || !event.clipboardData) return;
-    event.preventDefault();
-    void pasteBoard(event.clipboardData);
-  };
   const onOutsidePointer = (ev: PointerEvent) => {
     const target = ev.target as HTMLElement | null;
-    if (!target || menu.contains(target) || target.closest(".wb-glass")) return;
+    if (!target || menu.contains(target) || target.closest(".wb-glass, .confirm-card")) return;
     if (!menu.hidden) close();
   };
   const onResize = () => {
@@ -3356,9 +2059,6 @@ export function mountWhiteboardWorkspace(
   document.addEventListener("keyup", onCtrlKeyUp, true);
   window.addEventListener("blur", onCtrlBlur);
 
-  document.addEventListener("copy", onCopy);
-  document.addEventListener("cut", onCut);
-  document.addEventListener("paste", onPaste);
   document.addEventListener("pointerdown", onOutsidePointer);
   window.addEventListener("resize", onResize);
   window.addEventListener("storage", onControlStorage);
@@ -3426,36 +2126,14 @@ export function mountWhiteboardWorkspace(
     },
     finishWriting() { endWrite?.(); },
     loadDocument(doc: Partial<BoardDocument>) {
-      stopNarrationTimer();
+      clearAsk?.close();
+      playback.stop();
       narration.exit();
       e.reset(doc);
       e.paint();
     },
-    async renderMarksPng(box: Box, scale = 2): Promise<Uint8Array> {
-      return rasterPngBytes({ ...e.log.state, objects: narration.project(e.objects) }, box, scale, { includePaper: false, anchorScene: e.objects });
-    },
-    async renderPreviewPng(): Promise<Uint8Array | null> {
-      const content = bounds(e.objects);
-      const target: Box = content
-        ? (() => {
-            const pad = Math.max(36, Math.min(90, Math.max(content.w, content.h) * 0.14));
-            let w = Math.max(320, content.w + pad * 2);
-            let h = Math.max(200, content.h + pad * 2);
-            const ratio = 16 / 10;
-            if (w / h > ratio) h = w / ratio;
-            else w = h * ratio;
-            const cx = content.x + content.w / 2;
-            const cy = content.y + content.h / 2;
-            return { x: cx - w / 2, y: cy - h / 2, w, h };
-          })()
-        : { x: 0, y: 0, w: 640, h: 400 };
-      try {
-        const scale = Math.max(0.25, Math.min(1.2, 480 / Math.max(target.w, 1)));
-        return await rasterPngBytes(e.log.state, target, scale, { includePaper: true });
-      } catch {
-        return null;
-      }
-    },
+    renderMarksPng: exporter.marksPng,
+    renderPreviewPng: exporter.previewPng,
     triggerExportPng(anchor) {
       run("export", anchor);
     },
@@ -3464,10 +2142,9 @@ export function mountWhiteboardWorkspace(
       changed();
     },
     destroy() {
+      clearAsk?.close();
       dismissHint();
-      stopNarrationTimer();
-      cancelPicker?.();
-      frames.destroy();
+      playback.destroy();
       endWrite?.();
       cleanupExtras();
       unbindDrop();
@@ -3479,9 +2156,7 @@ export function mountWhiteboardWorkspace(
       document.removeEventListener("keydown", onCtrlKeyDown, true);
       document.removeEventListener("keyup", onCtrlKeyUp, true);
       window.removeEventListener("blur", onCtrlBlur);
-      document.removeEventListener("copy", onCopy);
-      document.removeEventListener("cut", onCut);
-      document.removeEventListener("paste", onPaste);
+      clipboard.destroy();
       document.removeEventListener("pointerdown", onOutsidePointer);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("storage", onControlStorage);

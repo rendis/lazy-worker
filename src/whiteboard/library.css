@@ -211,11 +211,6 @@ body.wb-is-dragging * {
   border-radius: 8px;
 }
 
-.wb-menu-indent {
-  display: inline-block;
-  flex: none;
-}
-
 #whiteboard-body .wb-tabs {
   margin-bottom: 16px;
 }
@@ -262,7 +257,7 @@ body.wb-is-dragging * {
   opacity: 0.55;
 }
 
-.wb-view-btn.wb-view-active {
+.wb-view-btn[aria-pressed="true"] {
   opacity: 1;
   background: var(--glass-strong);
 }
@@ -388,22 +383,23 @@ body.wb-is-dragging * {
   max-width: 100%;
 }
 
-/* Subtle corner action buttons on tiles */
-.wb-tile-corner-btn {
+/* Subtle corner action buttons on tiles: the wrappers of the library's own buttons take the corner. */
+.wb-tile > :is(.tip, .more-menu) {
   position: absolute;
   top: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+}
+.wb-tile > .tip { right: 8px; }
+.wb-tile-board > .more-menu { left: 8px; }
+.wb-tile-folder > .more-menu { top: 28px; right: 12px; }
+
+.wb-tile .wb-tile-corner-btn {
   width: 28px;
   height: 28px;
-  border: 0;
   border-radius: 999px;
   background: rgba(25, 29, 34, 0.42);
   color: #ffffff;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  cursor: pointer;
   opacity: 0;
   transition: opacity 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
@@ -413,38 +409,24 @@ body.wb-is-dragging * {
   opacity: 1;
 }
 
-.wb-tile-corner-btn:hover {
+.wb-tile .wb-tile-corner-btn:hover {
   background: rgba(25, 29, 34, 0.72);
   transform: scale(1.06);
 }
 
-.wb-tile-corner-btn svg {
+.wb-tile .wb-tile-corner-btn svg {
   width: 15px;
   height: 15px;
 }
 
-.wb-tile-fav-btn {
-  right: 8px;
-}
-
-.wb-tile-fav-btn.wb-tile-fav-on {
+.wb-tile .wb-fav-btn[aria-pressed="true"] {
   opacity: 1;
   background: rgba(255, 255, 255, 0.9);
-  color: #d99714;
 }
 
-.wb-tile-fav-btn.wb-tile-fav-on svg {
+.wb-fav-btn[aria-pressed="true"] svg {
+  color: #c68608;
   fill: #e6a81c;
-  stroke: #c68608;
-}
-
-.wb-tile-more-btn {
-  right: 12px;
-  top: 28px;
-}
-
-.wb-tile-more-left {
-  left: 8px;
 }
 
 /* List mode */
@@ -538,127 +520,26 @@ body.wb-is-dragging * {
   flex: none;
 }
 
-.wb-list-fav-on svg {
-  color: #d99714;
-  fill: #e6a81c;
+/* The window that names a folder or a board */
+.log-window.wb-name-window {
+  width: min(400px, calc(100vw - 48px));
+  height: auto;
 }
 
-/* Floating card / folder / overflow menu */
-.wb-float-menu {
-  position: fixed;
-  z-index: 400;
-  min-width: 196px;
-  padding: 6px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--float-page-tint, var(--panel));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.wb-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font: 500 13px/1.25 inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-menu-item:hover {
-  background: var(--glass-strong);
-}
-
-.wb-menu-item svg {
-  width: 15px;
-  height: 15px;
-  opacity: 0.82;
-  flex: none;
-}
-
-.wb-menu-danger {
-  color: var(--warning);
-}
-
-.wb-menu-sep {
-  border: 0;
-  border-top: 1px solid var(--hairline);
-  margin: 4px 6px;
-}
-
-/* Spacious modal dialog for New Folder / Edit Folder / Rename Board */
-.wb-modal-dialog {
-  width: min(400px, calc(100vw - 32px));
-  padding: 20px 22px;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  background: var(--float-page-tint, var(--panel));
-  color: var(--text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.36);
-}
-
-.wb-modal-dialog::backdrop {
-  background: rgba(10, 14, 20, 0.45);
-  backdrop-filter: blur(4px);
-}
-
-.wb-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 16px;
-}
-
-.wb-modal-head h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.wb-modal-form {
-  display: flex;
-  flex-direction: column;
+.wb-name-form {
+  display: grid;
   gap: 16px;
+  padding-block: 6px;
 }
 
-.wb-modal-folder-preview {
+.wb-name-preview {
   width: 112px;
   height: 84px;
-  margin: 0 auto 4px;
+  margin: 0 auto;
 }
 
-.wb-modal-input {
-  width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--glass);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  outline: none;
-}
-
-.wb-modal-input:focus {
-  border-color: var(--focus);
-  background: var(--glass-strong);
-}
-
-.wb-modal-swatches {
+.wb-name-swatches {
   display: flex;
-  align-items: center;
   justify-content: center;
   gap: 12px;
 }
@@ -676,15 +557,7 @@ body.wb-is-dragging * {
   transform: scale(1.1);
 }
 
-.wb-color-dot-on {
+.wb-color-dot[aria-pressed="true"] {
   transform: scale(1.12);
   box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text);
-}
-
-.wb-modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 20px;
 }

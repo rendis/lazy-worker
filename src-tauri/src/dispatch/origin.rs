@@ -323,7 +323,6 @@ pub(super) fn whiteboard_board_may(request: &Request) -> bool {
             | Request::UpdateWhiteboardBoardMeta { .. }
             | Request::DeleteWhiteboardBoard { .. }
             | Request::StoreWhiteboardAsset { .. }
-            | Request::ExportWhiteboardFile { .. }
             | Request::ImportWhiteboardFile { .. }
             | Request::RecognizeWhiteboardInk { .. }
             | Request::ShareWhiteboardImage { .. }
@@ -372,6 +371,9 @@ pub(super) fn whiteboard_screen_may(request: &Request) -> bool {
             | Request::SaveWhiteboardPng { .. }
             | Request::RequestWhiteboardScreenCapture { .. }
             | Request::RequestWhiteboardScreenAction { .. }
+            // The camera explains Screen Recording and then asks for it, as Settings does.
+            | Request::RequestAppMirrorAccess { permission: crate::platform::MirrorPermission::ScreenRecording }
+            | Request::OpenMeetingPrivacySettings { permission: super::MeetingPermission::ScreenRecording }
             | Request::SetWhiteboardOverlayUi { .. }
             | Request::ResizeWhiteboardControls { .. }
             | Request::SetWhiteboardCtrlHints { .. }

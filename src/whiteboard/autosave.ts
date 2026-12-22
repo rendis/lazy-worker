@@ -14,6 +14,11 @@ export class Autosave<T> {
     this.pending = value;
   }
 
+  /** Drops what was not written, for a board that no longer exists. */
+  discard(): void {
+    this.pending = undefined;
+  }
+
   // A write to the title can still be pending when a fresh canvas edit arrives,
   // or vice versa. Do not change the active board until both queues are idle.
   static async drain<T, U>(a: Autosave<T>, b: Autosave<U>): Promise<void> {

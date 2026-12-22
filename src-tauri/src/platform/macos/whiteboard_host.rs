@@ -7,15 +7,16 @@
 
 mod share;
 
+use super::launcher_window::{activate, frontmost_other_app, guarded, into_panel, material, out_of_panel};
 use crate::platform::{
-    meeting_window::{Frame, Look, Native, RADIUS},
+    meeting_window::{Frame, Look, Native},
     whiteboard_host::{DisplayGeometry, HostEvent, HostWatch, OverlayInputMode, PointerPosition, WhiteboardHost},
     Code,
 };
 use block2::RcBlock;
 use objc2::{
     define_class, msg_send,
-    rc::{Allocated, Retained},
+    rc::Retained,
     runtime::{AnyClass, AnyObject},
     ClassType, MainThreadOnly,
 };
@@ -36,10 +37,6 @@ const FAILED: Code = "whiteboardHostFailed";
 const SURFACE_LEVEL: isize = 24;
 /// Controls strip sits at `NSStatusWindowLevel` (25), floating over overlays, boards, and full-screen spaces.
 const CONTROLS_LEVEL: isize = 25;
-/// `NSVisualEffectMaterialPopover`, `NSVisualEffectBlendingModeBehindWindow`, `NSVisualEffectStateActive`.
-const POPOVER: isize = 6;
-const BEHIND_WINDOW: isize = 0;
-const ACTIVE: isize = 1;
 
 define_class!(
     // SAFETY: borderless transparent panel that can accept keyboard shortcuts while drawing and never becomes main.
@@ -130,61 +127,10 @@ fn appkit_point_to_top_left(point: NSPoint, primary_height: f64) -> PointerPosit
     }
 }
 
-/// SAFETY: runs on the main thread with a live window.
-unsafe fn swap_class(window: &NSWindow, target: &'static AnyClass) -> Option<&'static AnyClass> {
-    let object: &AnyObject = window.as_ref();
-    if object.class().instance_size() != target.instance_size() {
-        return None;
-    }
-    Some(AnyObject::set_class(object, target))
-}
-
-/// SAFETY: `original` was returned by `swap_class` for this window.
-unsafe fn restore_class(window: &NSWindow, original: &AnyClass) {
-    let object: &AnyObject = window.as_ref();
-    if object.class().instance_size() == original.instance_size() {
-        AnyObject::set_class(object, original);
-    }
-    window.setReleasedWhenClosed(false);
-}
-
-fn guarded<T>(run: impl FnOnce() -> Result<T, Code> + std::panic::UnwindSafe) -> Result<T, Code> {
-    match objc2::exception::catch(run) {
-        Ok(result) => result,
-        Err(exception) => {
-            eprintln!("An AppKit call of WhiteboardHost raised: {exception:?}");
-            Err(FAILED)
-        }
-    }
-}
-
 fn primary_screen_height(marker: objc2::MainThreadMarker) -> Option<f64> {
     NSScreen::screens(marker)
         .firstObject()
         .map(|screen| screen.frame().size.height)
-}
-
-/// SAFETY: runs on the main thread; classes are looked up by name for macOS 12–26 compatibility.
-unsafe fn material(frame: NSRect) -> Option<(Retained<NSView>, Look)> {
-    if let Some(class) = AnyClass::get(c"NSGlassEffectView") {
-        let alloc: Allocated<NSView> = msg_send![class, alloc];
-        let view: Retained<NSView> = msg_send![alloc, initWithFrame: frame];
-        let _: () = msg_send![&*view, setCornerRadius: RADIUS];
-        return Some((view, Look::Glass));
-    }
-    let class = AnyClass::get(c"NSVisualEffectView")?;
-    let alloc: Allocated<NSView> = msg_send![class, alloc];
-    let view: Retained<NSView> = msg_send![alloc, initWithFrame: frame];
-    let _: () = msg_send![&*view, setMaterial: POPOVER];
-    let _: () = msg_send![&*view, setBlendingMode: BEHIND_WINDOW];
-    let _: () = msg_send![&*view, setState: ACTIVE];
-    view.setWantsLayer(true);
-    let layer: *mut AnyObject = msg_send![&*view, layer];
-    if let Some(layer) = layer.as_ref() {
-        let _: () = msg_send![layer, setCornerRadius: RADIUS];
-        let _: () = msg_send![layer, setMasksToBounds: true];
-    }
-    Some((view, Look::Blur))
 }
 
 struct ObserverEntry {
@@ -345,33 +291,30 @@ impl WhiteboardHost for Appkit {
     }
 
     fn remember_previous_app(&self) {
-        let own_pid = NSRunningApplication::currentApplication().processIdentifier();
-        let previous = NSWorkspace::sharedWorkspace()
-            .frontmostApplication()
-            .map(|app| app.processIdentifier())
-            .filter(|&pid| pid != own_pid);
-        if let Ok(mut slot) = self.previous_pid.lock() {
-            *slot = previous;
+        // The panel or a dialog of this app in front says nothing about the app the person came from.
+        if let (Some(pid), Ok(mut slot)) = (frontmost_other_app(), self.previous_pid.lock()) {
+            *slot = Some(pid);
         }
     }
 
     fn restore_previous_app(&self) {
-        let previous = self.previous_pid.lock().ok().and_then(|mut slot| slot.take());
+        let previous = self.previous_pid.lock().ok().and_then(|slot| *slot);
         if let Some(pid) = previous {
-            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
-                #[allow(deprecated)]
-                let options = NSApplicationActivationOptions::ActivateIgnoringOtherApps;
-                #[allow(deprecated)]
-                let _ = app.activateWithOptions(options);
-            }
+            activate(pid);
+        }
+    }
+
+    fn forget_previous_app(&self) {
+        if let Ok(mut slot) = self.previous_pid.lock() {
+            *slot = None;
         }
     }
 
     fn dress_overlay(&self, native: Native) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let _: () = msg_send![window, setRestorable: false];
-            let original = swap_class(window, OverlayPanel::class());
+            let original = into_panel(window, OverlayPanel::class());
             self.remember_original(native, original);
             window.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
             if original.is_some() {
@@ -395,7 +338,7 @@ impl WhiteboardHost for Appkit {
     }
 
     fn configure_overlay(&self, native: Native, frame: Frame, mode: OverlayInputMode) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             let marker = objc2::MainThreadMarker::new().ok_or(FAILED)?;
@@ -438,11 +381,11 @@ impl WhiteboardHost for Appkit {
     }
 
     fn dress_controls(&self, native: Native) -> Result<Look, Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             let _: () = msg_send![window, setRestorable: false];
-            let original = swap_class(window, ControlsPanel::class());
+            let original = into_panel(window, ControlsPanel::class());
             self.remember_original(native, original);
             window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
             if original.is_some() {
@@ -482,7 +425,7 @@ impl WhiteboardHost for Appkit {
     }
 
     fn configure_controls(&self, native: Native, frame: Frame, visible: bool) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             if !visible {
                 window.orderOut(None);
@@ -499,11 +442,11 @@ impl WhiteboardHost for Appkit {
     }
 
     fn dress_board(&self, native: Native) -> Result<Look, Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             let _: () = msg_send![window, setRestorable: false];
-            let original = swap_class(window, BoardPanel::class());
+            let original = into_panel(window, BoardPanel::class());
             self.remember_original(native, original);
             window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
             if original.is_some() {
@@ -533,7 +476,7 @@ impl WhiteboardHost for Appkit {
     }
 
     fn configure_board(&self, native: Native, frame: Frame, visible: bool, focus: bool) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             if !visible {
@@ -562,7 +505,7 @@ impl WhiteboardHost for Appkit {
     }
 
     fn restore(&self, native: Native) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let original = self
                 .original
@@ -570,7 +513,7 @@ impl WhiteboardHost for Appkit {
                 .ok()
                 .and_then(|mut map| map.remove(&(native.window as usize)));
             if let Some(class) = original {
-                restore_class(window, &*(class as *const AnyClass));
+                out_of_panel(window, &*(class as *const AnyClass));
             }
             Ok(())
         }))
@@ -684,6 +627,15 @@ mod tests {
         assert_eq!(OverlayPanel::class().superclass(), Some(NSPanel::class()));
         assert_eq!(ControlsPanel::class().superclass(), Some(NSPanel::class()));
         assert_eq!(BoardPanel::class().superclass(), Some(NSPanel::class()));
+    }
+
+    #[test]
+    fn the_previous_app_is_kept_after_a_restore_until_the_session_ends() {
+        let host = Appkit { original: Mutex::default(), previous_pid: Mutex::new(Some(i32::MAX)) };
+        host.restore_previous_app();
+        assert_eq!(*host.previous_pid.lock().unwrap(), Some(i32::MAX));
+        host.forget_previous_app();
+        assert_eq!(*host.previous_pid.lock().unwrap(), None);
     }
 
     #[test]

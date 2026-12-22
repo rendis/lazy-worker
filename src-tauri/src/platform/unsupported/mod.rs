@@ -663,6 +663,7 @@ impl WhiteboardHost for Unsupported {
     }
     fn remember_previous_app(&self) {}
     fn restore_previous_app(&self) {}
+    fn forget_previous_app(&self) {}
     fn dress_overlay(&self, _: Native) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }

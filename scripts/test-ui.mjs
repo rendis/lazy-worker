@@ -11,6 +11,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { checkBoards } from "./test-ui-boards.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const dist = join(root, "dist");
@@ -1131,15 +1132,114 @@ async function run() {
       await add.click();
       await drag(240, 140, 530, 235);
       assert(await areas.count() === 1, `${surface}: overlapping playback areas should merge`);
+      const move = editor.getByRole("button", { name: /^Move area \d+$/ });
+      assert(await move.count() === 1, `${surface}: a playback area handle should say what it does`);
       await playback.locator('button[aria-label="Pause"]').click();
       await editor.keyboard.press("Escape");
       await playback.waitFor({ state: "hidden" });
       assert(await marks.count() === 2, `${surface}: exiting narration should restore the scene`);
       await editor.keyboard.press("Meta+z");
       assert(await marks.count() === 1, `${surface}: narration should not write to undo history`);
+
+      // A held arrow key moves the selection as a single undo step.
+      const left = node => node.evaluate(el => el.getBoundingClientRect().left);
+      const start = await left(marks.first());
+      await editor.keyboard.press("s");
+      await editor.mouse.click(175, 190);
+      for (let i = 0; i < 25; i++) await editor.keyboard.press("ArrowRight");
+      assert(Math.abs(await left(marks.first()) - start - 25) < 1, `${surface}: arrow keys should move the selection`);
+      await editor.keyboard.press("Meta+z");
+      assert(await marks.count() === 1 && Math.abs(await left(marks.first()) - start) < 1, `${surface}: one undo should take back the whole move`);
+
+      // Text always fits its box, both on the canvas and while it is being written.
+      await editor.keyboard.press("t");
+      await drag(300, 300, 700, 340);
+      const field = editor.locator(".wb-write-field");
+      await field.waitFor({ state: "visible" });
+      await editor.keyboard.type("one two three four five six seven eight nine ten");
+      if (surface === "board") {
+        const anchor = () => editor.evaluate(() => {
+          const box = document.querySelector(".wb-write-field").getBoundingClientRect();
+          return box.left - document.querySelector("#surface").getBoundingClientRect().width / 2;
+        });
+        const before = await anchor();
+        await editor.setViewportSize({ width: 900, height: 600 });
+        await editor.waitForTimeout(200);
+        assert(Math.abs(await anchor() - before) < 1, "board: the text field should follow its text when the window changes size");
+        await editor.setViewportSize({ width: 1040, height: 640 });
+        await editor.waitForTimeout(200);
+      }
+      await editor.mouse.click(60, 420);
+      await field.waitFor({ state: "detached" });
+      const label = editor.locator("#surface [data-lettering]");
+      await editor.keyboard.press("s");
+      await editor.mouse.click(320, 318);
+      const grip = await editor.locator('#surface [data-handle="right"]').boundingBox();
+      await drag(grip.x + grip.width / 2, grip.y + grip.height / 2, 440, grip.y + grip.height / 2);
+      const fit = await label.evaluate(node => {
+        const lines = [...node.querySelectorAll("tspan")];
+        return { lines: lines.length, room: node.querySelector("svg").height.baseVal.value, last: Number(lines.at(-1).getAttribute("y")) };
+      });
+      assert(fit.lines > 2 && fit.last < fit.room, `${surface}: a narrower text box should grow to show every line (${JSON.stringify(fit)})`);
+
+      // A text without background has no fill to give, so a note keeps its own paper.
+      await editor.keyboard.press("Meta+c");
+      await editor.keyboard.press("n");
+      await drag(720, 280, 880, 420);
+      await field.waitFor({ state: "visible" });
+      await editor.keyboard.type("note");
+      await editor.mouse.click(60, 420);
+      await field.waitFor({ state: "detached" });
+      const notePaper = () => marks.last().locator("path").first().getAttribute("fill");
+      const notePaperBefore = await notePaper();
+      await editor.mouse.click(800, 350, { button: "right" });
+      await editor.getByRole("menuitem", { name: "Paste style" }).or(editor.getByRole("button", { name: "Paste style" })).first().click();
+      assert(/^#/.test(notePaperBefore) && await notePaper() === notePaperBefore, `${surface}: pasting a text style should keep the note paper`);
+      await editor.keyboard.press("s");
+
+      if (surface === "board") {
+        const pinch = await editor.evaluate(async () => {
+          const canvas = document.querySelector("#surface");
+          const zoom = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector(".wb-objects").getAttribute("transform"))[1]);
+          const before = zoom();
+          const fire = (type, scale) => canvas.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, clientX: 400, clientY: 320 }));
+          fire("gesturestart", 1);
+          fire("gesturechange", 1.4);
+          // The same pinch can also arrive as a wheel turn, which must not zoom twice.
+          canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: -40, ctrlKey: true, bubbles: true, cancelable: true }));
+          fire("gestureend", 1.4);
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          return zoom() / before;
+        });
+        assert(Math.abs(pinch - 1.4) < 0.001, `board: a trackpad pinch should zoom once (${pinch})`);
+      }
+
+      // Clear asks at its row, with the shared question: the menu waits, Escape keeps the marks, and one undo brings them back.
+      const total = await marks.count();
+      const question = editor.locator(".confirm-card");
+      const askClear = async () => {
+        await editor.locator('#options [data-command="clear"]').click();
+        await question.waitFor({ state: "visible" });
+      };
+      await editor.keyboard.press("?");
+      await editor.getByRole("searchbox", { name: "Search action or shortcut" }).fill("clear");
+      await askClear();
+      assert(await question.locator("svg").count() === 3, `${surface}: the question should draw its icons`);
+      await editor.keyboard.press("Escape");
+      await question.waitFor({ state: "hidden" });
+      assert(await marks.count() === total, `${surface}: Escape should keep the marks`);
+      await askClear();
+      await question.getByRole("button", { name: "Clear", exact: true }).click();
+      await editor.locator("#options").waitFor({ state: "hidden" });
+      assert(await marks.count() === 0, `${surface}: Clear should take every mark away`);
+      await editor.keyboard.press("Meta+z");
+      assert(await marks.count() === total, `${surface}: undo should bring the marks back`);
       await boards.close();
     }
-    console.log("  ok  Boards and Screen draw, narrate, merge areas, exit and undo");
+    console.log("  ok  Boards and Screen draw, narrate, merge areas, exit, undo, move with the keyboard, fit text, pinch and clear");
+
+    await checkBoards({ browser, base, assert, waitForBoot, attachErrorGuards });
+    console.log("  ok  Boards library and board window: focus, single sends, deleted, renamed and failed boards (EN, ES)");
 
     assert(errors.length === 0, `WebKit console/page errors:\n${errors.join("\n")}`);
     console.log("test-ui: ok");

@@ -77,8 +77,7 @@ export function createRouter(host: RouterHost) {
       if (id === "whiteboard") {
         document.querySelector<HTMLButtonElement>('.sidebar [data-view="whiteboard"]')?.click();
         revealAndSpotlight(() =>
-          document.querySelector<HTMLElement>('[data-module-view="whiteboard"] .wb-lib-actions')
-          ?? document.querySelector<HTMLElement>('[data-module-view="whiteboard"] .view-header'));
+          document.querySelector<HTMLElement>('[data-module-view="whiteboard"] .wb-toolbar-extra'));
         return;
       }
     }

@@ -72,6 +72,9 @@ const retired = new RegExp(String.raw`(?<![\w-])(${RETIRED.join("|")})(?![\w-])`
 /** A direct write of `hidden`: an assignment, or an attribute call that sets or removes it. */
 const HIDDEN_WRITE = /\.hidden\s*=(?!=)|\b(?:toggleAttribute|setAttribute|removeAttribute)\(\s*["']hidden["']/g;
 
+/** Words written beside the code of Boards, once per language: `t("Copy", "Copiar")`, `{ en: "…", es: "…" }`, `lang… ? "…" : "…"`. */
+const INLINE_WORDS = /\(en: string, es: string\)|\ben:\s*["'`]|startsWith\("es"\)\s*\?\s*["'`](?!es")/g;
+
 const problems = [];
 const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 
@@ -90,6 +93,11 @@ for (const name of sources().sort()) {
   if (isTs && name !== "ui/motion.ts") {
     for (const match of text.matchAll(HIDDEN_WRITE)) {
       problems.push(`src/${name}:${lineOf(text, match.index)}: a direct hidden toggle. Fade it with setHidden, swap or only (src/ui/motion.ts); hideNow only where the content already faded`);
+    }
+  }
+  if (isTs && name.startsWith("whiteboard/")) {
+    for (const match of text.matchAll(INLINE_WORDS)) {
+      problems.push(`src/${name}:${lineOf(text, match.index)}: words belong in src/i18n/messages.ts. Read them with tr("wb…") (src/whiteboard/words.ts)`);
     }
   }
   for (const match of text.matchAll(new RegExp(retired.source, "g"))) {

@@ -1,5 +1,5 @@
 use super::{
-    crypto::{is_valid_opaque_id, random_opaque_id},
+    crypto::{self, is_valid_opaque_id, random_opaque_id, SecretKey},
     library::{BoardStore, StorageError, KEY_NAME},
     protocol,
 };
@@ -46,6 +46,12 @@ impl FakeSecretStore {
             .lock()
             .unwrap()
             .insert((KEY_NAME.service.into(), KEY_NAME.account.into()), bytes);
+    }
+
+    /// Seals `plain` as the library does, to put a file of another version in place.
+    fn seal(&self, aad: &str, plain: &[u8]) -> Vec<u8> {
+        let raw = self.get(KEY_NAME).unwrap().unwrap();
+        crypto::seal(&SecretKey::from_slice(&raw).unwrap(), aad.as_bytes(), plain)
     }
 
     fn services_read(&self) -> Vec<String> {
@@ -124,6 +130,15 @@ fn collect_all_bytes(dir: &Path, out: &mut Vec<u8>) {
                 out.extend_from_slice(&bytes);
             }
         }
+    }
+}
+
+/// The sweep runs on a thread of its own.
+fn wait_gone(path: &Path) {
+    let until = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+    while path.exists() {
+        assert!(std::time::Instant::now() < until, "{} stays", path.display());
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
 
@@ -245,7 +260,7 @@ fn denied_missing_wrong_key_and_tampered_ciphertext_never_overwrite_or_fallback_
     assert_eq!(fs::read(dir.join("index.enc")).unwrap(), original_index);
     drop(wrong);
 
-    // 4. Tampered ciphertext -> returns DecryptFailed.
+    // 4. Tampered ciphertext, with no intact previous copy -> returns DecryptFailed.
     let dir2 = temp_dir("tampered");
     let secrets2 = FakeSecretStore::new();
     let store2 = BoardStore::new_ungated(dir2.clone(), secrets2.clone());
@@ -254,8 +269,10 @@ fn denied_missing_wrong_key_and_tampered_ciphertext_never_overwrite_or_fallback_
     let mut corrupted = fs::read(dir2.join("index.enc")).unwrap();
     *corrupted.last_mut().unwrap() ^= 0xff;
     fs::write(dir2.join("index.enc"), &corrupted).unwrap();
+    fs::write(dir2.join("index.prev.enc"), &corrupted).unwrap();
     let check2 = BoardStore::new_ungated(dir2.clone(), secrets2.clone());
     assert_eq!(check2.snapshot(false).unwrap_err(), StorageError::DecryptFailed);
+    assert_eq!(fs::read(dir2.join("index.enc")).unwrap(), corrupted);
 
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&dir2);
@@ -329,9 +346,11 @@ fn assets_protocol_and_lwboard_import_export_validate_and_round_trip() {
     assert_ne!(imported_asset_id, asset.id);
     assert_eq!(store.read_asset(imported_asset_id, false).unwrap().1, png);
 
-    // Deleting a board garbage-collects unreferenced asset blobs on disk.
+    // The media of a deleted board goes with the next launch, and what another board uses stays.
     store.delete_board(&board.summary.id).unwrap();
-    assert!(!dir.join("assets").join(format!("{}.enc", asset.id)).exists());
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    store.snapshot(false).unwrap();
+    wait_gone(&dir.join("assets").join(format!("{}.enc", asset.id)));
     assert!(dir.join("assets").join(format!("{imported_asset_id}.enc")).exists());
 
     // Encrypted preview round-trip via real `board-asset://preview/<id>` URI.
@@ -528,7 +547,8 @@ fn whiteboard_gallery_is_encrypted_bounded_and_preserved_on_invalid_writes() {
 #[test]
 fn whiteboard_gallery_retains_saved_and_recent_images_after_board_deletion() {
     let dir = temp_dir("gallery-media");
-    let store = BoardStore::new_ungated(dir.clone(), FakeSecretStore::new());
+    let secrets = FakeSecretStore::new();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
     let board = store.create_board("Pictures", None, None).unwrap();
     let png = minimal_png();
     let saved = store.put_asset(&png).unwrap();
@@ -541,9 +561,267 @@ fn whiteboard_gallery_retains_saved_and_recent_images_after_board_deletion() {
     });
     store.write_gallery(&gallery.to_string()).unwrap();
     store.delete_board(&board.summary.id).unwrap();
+    let store = BoardStore::new_ungated(dir.clone(), secrets);
+    store.snapshot(false).unwrap();
+    wait_gone(&dir.join("assets").join(format!("{}.enc", unused.id)));
     assert_eq!(store.read_asset(&saved.id, false).unwrap().1, png);
     assert_eq!(store.read_asset(&recent.id, false).unwrap().1, png);
     assert_eq!(store.read_asset(&unused.id, false), Err(StorageError::NotFound));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn undo_and_a_fresh_paste_keep_their_images_when_another_board_is_deleted() {
+    let dir = temp_dir("undo");
+    let secrets = FakeSecretStore::new();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    let image = |id: &str, src: &str| json!({"id": id, "type": "image", "x": 0, "y": 0, "w": 10, "h": 10, "src": src});
+    let a = store.create_board("A", None, None).unwrap();
+    let png = minimal_png();
+    let first = store.put_asset(&png).unwrap();
+    store.save_board(&a.summary.id, Some(1), json!({"objects": [image("one", &first.uri)]})).unwrap();
+    drop(store);
+
+    // The next launch sweeps once, at its first unlock.
+    let path = |id: &str| dir.join("assets").join(format!("{id}.enc"));
+    let orphan = random_opaque_id();
+    fs::write(path(&orphan), b"left by an earlier run").unwrap();
+    let temporary = dir.join("docs").join(format!(".{}.tmp", random_opaque_id()));
+    fs::write(&temporary, b"left by a crash").unwrap();
+    let foreign = dir.join(".DS_Store.tmp");
+    fs::write(&foreign, b"not ours").unwrap();
+    let store = BoardStore::new_ungated(dir.clone(), secrets);
+    store.snapshot(false).unwrap();
+    wait_gone(&path(&orphan));
+    assert!(!temporary.exists());
+    assert!(foreign.exists());
+
+    // Sleep or lock drops the key. Unlocking again never sweeps: a paste may still wait for its first save.
+    let waiting = store.put_asset(&png).unwrap();
+    store.lock_in_memory();
+    store.snapshot(false).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert!(path(&waiting.id).exists());
+
+    // The person deletes the image and pastes another. Autosave wrote only the first of the two.
+    store.save_board(&a.summary.id, Some(2), json!({"objects": []})).unwrap();
+    let pasted = store.put_asset(&png).unwrap();
+    let b = store.create_board("B", None, None).unwrap();
+    store.delete_board(&b.summary.id).unwrap();
+    // A sweep under way gives up after an edit, whatever it was about to remove.
+    assert_eq!(store.sweep(&[first.id.clone(), pasted.id.clone()]), None);
+
+    let undone = json!({"objects": [image("one", &first.uri), image("two", &pasted.uri)]});
+    store.save_board(&a.summary.id, Some(3), undone).unwrap();
+    assert_eq!(store.read_asset(&first.id, false).unwrap().1, png);
+    assert_eq!(store.read_asset(&pasted.id, false).unwrap().1, png);
+    store.export_lwboard(&a.summary.id).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unreadable_board_stops_the_sweep() {
+    let dir = temp_dir("sweep-unreadable");
+    let secrets = FakeSecretStore::new();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    let board = store.create_board("A", None, None).unwrap();
+    let asset = store.put_asset(&minimal_png()).unwrap();
+    fs::write(dir.join("docs").join(format!("{}.enc", board.summary.id)), b"damaged").unwrap();
+    assert_eq!(store.sweep(std::slice::from_ref(&asset.id)), None);
+    assert!(store.read_asset(&asset.id, false).is_ok());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn assets_are_raw_bytes_and_the_json_of_development_builds_still_opens() {
+    let dir = temp_dir("asset-format");
+    let secrets = FakeSecretStore::new();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    let mut png = minimal_png();
+    png.resize(100_000, 0xfe);
+    let asset = store.put_asset(&png).unwrap();
+    let path = |id: &str| dir.join("assets").join(format!("{id}.enc"));
+    assert!(fs::metadata(path(&asset.id)).unwrap().len() < 100_100);
+    assert_eq!(store.read_asset(&asset.id, false).unwrap(), ("image/png".into(), png));
+
+    let id = random_opaque_id();
+    let write = |plain: &[u8]| fs::write(path(&id), secrets.seal(&format!("lw-wb-asset:v1:{id}"), plain)).unwrap();
+    write(br#"{"mime":"image/gif","bytes":[71,73,70,56,57,97]}"#);
+    assert_eq!(store.read_asset(&id, false).unwrap(), ("image/gif".into(), b"GIF89a".to_vec()));
+    write(b"LWBA\x02whatever comes next");
+    assert_eq!(store.read_asset(&id, false), Err(StorageError::NewerVersion));
+    for damaged in [&b"LWBA"[..], b"LWBA\x01", b"LWBA\x01\x09image", b"neither"] {
+        write(damaged);
+        assert_eq!(store.read_asset(&id, false), Err(StorageError::DecryptFailed));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn files_of_a_newer_version_are_refused_and_left_as_they_are() {
+    let dir = temp_dir("newer");
+    let secrets = FakeSecretStore::new();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    store.create_board("A", None, None).unwrap();
+    let gallery = secrets.seal("lw-wb-gallery:v1", br#"{"version":2,"shelves":[]}"#);
+    fs::write(dir.join("gallery.enc"), &gallery).unwrap();
+    assert_eq!(store.read_gallery(), Err(StorageError::NewerVersion));
+    assert_eq!(fs::read(dir.join("gallery.enc")).unwrap(), gallery);
+    drop(store);
+
+    let previous = fs::read(dir.join("index.prev.enc")).unwrap();
+    let index = secrets.seal("lw-wb-index:v1", br#"{"version":2,"shelves":[],"boards":"another shape"}"#);
+    fs::write(dir.join("index.enc"), &index).unwrap();
+    let newer = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    assert_eq!(newer.snapshot(false).unwrap_err(), StorageError::NewerVersion);
+    assert_eq!(newer.create_board("B", None, None).unwrap_err(), StorageError::NewerVersion);
+    assert_eq!(fs::read(dir.join("index.enc")).unwrap(), index);
+    assert_eq!(fs::read(dir.join("index.prev.enc")).unwrap(), previous);
+
+    // The marker alone is enough, before the Keychain is asked for anything.
+    let meta = br#"{"version":2,"state":"ready"}"#;
+    fs::write(dir.join("library.meta"), meta).unwrap();
+    let reads = secrets.services_read().len();
+    assert_eq!(newer.snapshot(false).unwrap_err(), StorageError::NewerVersion);
+    assert_eq!(secrets.services_read().len(), reads);
+    assert_eq!(fs::read(dir.join("library.meta")).unwrap(), meta);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_damaged_index_is_set_aside_and_the_library_comes_back() {
+    let dir = temp_dir("recovery");
+    let secrets = FakeSecretStore::new();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    let folder = store.create_folder("Work", None, None).unwrap();
+    let kept = store.create_board("Kept", Some(folder.id.clone()), None).unwrap();
+    let gone = store.create_board("Gone", None, None).unwrap();
+    store.delete_board(&gone.summary.id).unwrap();
+    drop(store);
+    let damage = || {
+        let mut bytes = fs::read(dir.join("index.enc")).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(dir.join("index.enc"), &bytes).unwrap();
+        bytes
+    };
+    let set_aside = || -> Vec<Vec<u8>> {
+        fs::read_dir(&dir).unwrap().flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("index.damaged-"))
+            .map(|entry| fs::read(entry.path()).unwrap())
+            .collect()
+    };
+
+    // The previous index still names the deleted board, whose document is gone.
+    let damaged = damage();
+    let previous = fs::read(dir.join("index.prev.enc")).unwrap();
+    let key = secrets.get(KEY_NAME).unwrap().unwrap().to_vec();
+    secrets.replace_key(vec![0x42; 32]);
+    let wrong = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    assert_eq!(wrong.snapshot(false).unwrap_err(), StorageError::DecryptFailed);
+    assert_eq!(fs::read(dir.join("index.enc")).unwrap(), damaged, "a wrong key changes nothing");
+    assert_eq!(fs::read(dir.join("index.prev.enc")).unwrap(), previous);
+    assert!(set_aside().is_empty());
+    secrets.replace_key(key);
+
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    let library = store.snapshot(false).unwrap();
+    assert_eq!(library.boards, std::slice::from_ref(&kept.summary));
+    assert_eq!(library.folders, [folder]);
+    assert_eq!(set_aside(), [damaged]);
+    store.open_board(&kept.summary.id).unwrap();
+
+    // The board of the last commit is only in the damaged index. It returns from its document.
+    let newest = store.create_board("Newest", None, None).unwrap();
+    drop(store);
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    damage();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    assert_eq!(store.snapshot(false).unwrap().boards.len(), 2);
+    let opened = store.open_board(&newest.summary.id).unwrap();
+    assert_eq!((opened.summary.title.as_str(), &opened.document), ("Newest", &newest.document));
+    store.save_board(&newest.summary.id, Some(opened.summary.revision), opened.document).unwrap();
+    assert_eq!(set_aside().len(), 2);
+    drop(store);
+    assert_eq!(BoardStore::new_ungated(dir.clone(), secrets).snapshot(false).unwrap().boards.len(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_board_opens_when_its_last_opened_time_cannot_be_written() {
+    let dir = temp_dir("read-only");
+    let store = BoardStore::new_ungated(dir.clone(), FakeSecretStore::new());
+    let board = store.create_board("A", None, None).unwrap();
+    // A folder that is not empty takes the place of the index, so no write of it can succeed.
+    fs::remove_file(dir.join("index.enc")).unwrap();
+    fs::create_dir_all(dir.join("index.enc").join("in the way")).unwrap();
+    assert_eq!(store.open_board(&board.summary.id).unwrap().document, board.document);
+    assert_eq!(store.save_board(&board.summary.id, Some(1), board.document), Err(StorageError::IoFailed));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_edits_and_renames_count_as_modified() {
+    let dir = temp_dir("modified");
+    let secrets = FakeSecretStore::new();
+    let store = BoardStore::new_ungated(dir.clone(), secrets.clone());
+    let folder = store.create_folder("Work", None, None).unwrap();
+    let board = store.create_board("A", None, None).unwrap();
+    let id = &board.summary.id;
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(3));
+    let mut document = board.document;
+
+    pause();
+    document["objects"] = json!([{"id": "s", "type": "pen", "points": [[0.123_456_789_101_112, 7.123_456_789_123_457, 0.3]]}]);
+    let edited = store.save_board(id, Some(1), document.clone()).unwrap();
+    assert!(edited.updated_at > board.summary.updated_at);
+
+    pause();
+    document["viewport"] = json!({"x": 40, "y": -3, "zoom": 2});
+    document["viewportSize"] = json!([800, 600]);
+    let moved = store.save_board(id, Some(2), document.clone()).unwrap();
+    assert_eq!((moved.revision, moved.updated_at), (3, edited.updated_at));
+    // After a lock or a new launch the comparison is with the document on disk.
+    drop(store);
+    let store = BoardStore::new_ungated(dir.clone(), secrets);
+    document["viewport"] = json!({"x": 41, "y": -3, "zoom": 2});
+    assert_eq!(store.save_board(id, Some(3), document.clone()).unwrap().updated_at, edited.updated_at);
+    assert_eq!(store.open_board(id).unwrap().document["viewport"]["x"], 41);
+    assert_eq!(store.update_board_meta(id, None, None, Some(true)).unwrap().updated_at, edited.updated_at);
+    assert_eq!(store.update_board_meta(id, Some("A".into()), Some(Some(folder.id)), None).unwrap().updated_at, edited.updated_at);
+
+    let renamed = store.update_board_meta(id, Some("B".into()), None, None).unwrap();
+    assert!(renamed.updated_at > edited.updated_at);
+    pause();
+    assert_eq!(store.save_board(id, Some(4), document.clone()).unwrap().updated_at, renamed.updated_at);
+    document["objects"] = json!([]);
+    assert!(store.save_board(id, Some(5), document).unwrap().updated_at > renamed.updated_at);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_board_that_exports_imports_again_and_one_past_the_limits_says_so() {
+    let dir = temp_dir("limits");
+    let store = BoardStore::new_ungated(dir.clone(), FakeSecretStore::new());
+    let board = store.create_board("Big", None, None).unwrap();
+    let id = &board.summary.id;
+    let objects: Vec<_> = (0..2)
+        .map(|at| json!({"id": format!("i{at}"), "type": "image", "x": 0, "y": 0, "w": 9, "h": 9, "src": store.put_asset(&minimal_png()).unwrap().uri}))
+        .collect();
+    store.save_board(id, None, json!({"objects": objects})).unwrap();
+    let mut file = store.export_lwboard(id).unwrap();
+    assert!(!file.contains(&b'\n'), "points on a line each made files twice as large");
+    // Past the 32 MiB that import took before.
+    file.resize(33 * 1024 * 1024, b' ');
+    let copy = store.import_lwboard(&file, None).unwrap();
+    assert_eq!(copy.document["objects"].as_array().unwrap().len(), 2);
+
+    let many: Vec<_> = (0..100_001).map(|at| json!({"id": at.to_string()})).collect();
+    store.save_board(id, None, json!({"objects": many})).unwrap();
+    assert_eq!(store.export_lwboard(id), Err(StorageError::BoardTooLarge));
+    let text = "a".repeat(33 * 1024 * 1024);
+    let huge = json!({"objects": [{"id": "t", "type": "text", "x": 0, "y": 0, "w": 9, "h": 9, "text": text}]});
+    assert_eq!(store.save_board(id, None, huge), Err(StorageError::BoardTooLarge));
+    assert_eq!(store.open_board(id).unwrap().document["objects"].as_array().unwrap().len(), 100_001);
     fs::remove_dir_all(dir).unwrap();
 }
 

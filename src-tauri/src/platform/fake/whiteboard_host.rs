@@ -12,6 +12,7 @@ use std::sync::Mutex;
 pub enum WhiteboardHostCall {
     RememberPreviousApp,
     RestorePreviousApp,
+    ForgetPreviousApp,
     DressOverlay,
     ConfigureOverlay { frame: Frame, mode: OverlayInputMode },
     DressControls,
@@ -86,6 +87,10 @@ impl WhiteboardHost for WhiteboardHostFake {
 
     fn restore_previous_app(&self) {
         self.calls.push(WhiteboardHostCall::RestorePreviousApp);
+    }
+
+    fn forget_previous_app(&self) {
+        self.calls.push(WhiteboardHostCall::ForgetPreviousApp);
     }
 
     fn dress_overlay(&self, _: Native) -> Result<(), Code> {

@@ -2,7 +2,7 @@
  * Hit testing, rectangular & freeform lasso containment, analytic swept-capsule
  * partial erasing, whole-stroke erasing, transforms, and flat grouping.
  */
-import { arrowHeads, outline, route } from "./geometry";
+import { arrowHeads, distance, outline, rotate, route } from "./geometry";
 import { INK_TYPES, isBoxObject, type ArrowObject, type BoardObject, type Box, type InkObject, type Point2, type RotatedBox, type ShapeObject, type StrokePoint } from "./types";
 
 const EPS = 1e-9;
@@ -20,24 +20,13 @@ function interpolate(a: StrokePoint, b: StrokePoint, t: number): StrokePoint {
   return out as StrokePoint;
 }
 
-export function rotate<T extends readonly number[]>(p: T, center: Point2, degrees = 0): T {
-  if (!degrees) return p;
-  const a = (degrees * Math.PI) / 180;
-  const [x, y] = sub(p, center);
-  return [
-    center[0] + x * Math.cos(a) - y * Math.sin(a),
-    center[1] + x * Math.sin(a) + y * Math.cos(a),
-    ...p.slice(2),
-  ] as unknown as T;
-}
-
 function distanceToSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number {
   const axis = sub(b, a);
   const t = clamp(dot(sub(p, a), axis) / (dot(axis, axis) || 1));
   return Math.hypot(p[0] - a[0] - axis[0] * t, p[1] - a[1] - axis[1] * t);
 }
 
-function inside(p: readonly number[], polygon: readonly (readonly number[])[]): boolean {
+export function insidePolygon(p: readonly number[], polygon: readonly (readonly number[])[]): boolean {
   let result = false;
   for (let i = 0, prev = polygon.length - 1; i < polygon.length; prev = i++) {
     const a = polygon[prev];
@@ -127,16 +116,21 @@ export function boxCorners(o: { x: number; y: number; w: number; h: number; angl
   ).map(p => rotate(p, c, o.angle));
 }
 
+/** Float noise from moving a stroke would triple its stored size. */
+const round = (n: number): number => Math.round(n * 1e4) / 1e4;
+
 export function transform<T extends BoardObject>(objects: T[], from: Box, to: Box, degrees = 0): T[] {
   const sx = from.w ? to.w / from.w : 1;
   const sy = from.h ? to.h / from.h : 1;
   const center: Point2 = [to.x + to.w / 2, to.y + to.h / 2];
-  const map = <P extends readonly number[]>(p: P): P =>
-    rotate(
-      [to.x + (p[0] - from.x) * sx, to.y + (p[1] - from.y) * sy, ...p.slice(2)] as unknown as P,
+  const map = <P extends readonly number[]>(p: P): P => {
+    const [x, y, ...rest] = rotate(
+      [to.x + (p[0] - from.x) * sx, to.y + (p[1] - from.y) * sy, ...p.slice(2)] as readonly number[],
       center,
       degrees,
     );
+    return [round(x), round(y), ...rest] as unknown as P;
+  };
   return objects.map(o => {
     if (o.locked) return o;
     if (!isBoxObject(o)) {
@@ -219,7 +213,7 @@ function tapeParts(points: StrokePoint[], radius: number): HitPart[] {
     let neighbor: StrokePoint | undefined;
     for (let offset = 1; offset < points.length; offset++) {
       const p = points[reverse ? points.length - 1 - offset : offset];
-      if (Math.hypot(tip[0] - p[0], tip[1] - p[1]) > EPS) {
+      if (distance(tip, p) > EPS) {
         neighbor = p;
         break;
       }
@@ -283,7 +277,42 @@ export function selectionFrame(objects: BoardObject[], all: BoardObject[], group
   return b ? { ...b, angle } : null;
 }
 
+// Objects are immutable, so a box holds for as long as the object does. Connectors depend on their targets.
+const boxes = new WeakMap<BoardObject, Box | null>();
+
+function ownBounds(o: BoardObject, all: BoardObject[]): Box | null {
+  if (o.type === "arrow") return measure([o], all);
+  let box = boxes.get(o);
+  if (box === undefined) boxes.set(o, (box = measure([o], all)));
+  return box;
+}
+
+/** True when a segment stays further than `gap` from the box. */
+const misses = (b: Box | null, p: readonly number[], q: readonly number[], gap: number): boolean =>
+  !b ||
+  Math.max(p[0], q[0]) < b.x - gap ||
+  Math.min(p[0], q[0]) > b.x + b.w + gap ||
+  Math.max(p[1], q[1]) < b.y - gap ||
+  Math.min(p[1], q[1]) > b.y + b.h + gap;
+
 export function bounds(objects: BoardObject[], all: BoardObject[] = objects, angle = 0): Box | null {
+  if (angle) return measure(objects, all, angle);
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const o of objects) {
+    const b = ownBounds(o, all);
+    if (!b) continue;
+    left = Math.min(left, b.x);
+    right = Math.max(right, b.x + b.w);
+    top = Math.min(top, b.y);
+    bottom = Math.max(bottom, b.y + b.h);
+  }
+  return left === Infinity ? null : { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+function measure(objects: BoardObject[], all: BoardObject[], angle = 0): Box | null {
   let left = Infinity;
   let right = -Infinity;
   let top = Infinity;
@@ -309,8 +338,9 @@ export function bounds(objects: BoardObject[], all: BoardObject[] = objects, ang
 
 export function hit(objects: BoardObject[], p: Point2, tolerance = 0, scene = objects): BoardObject | null {
   for (let i = objects.length - 1; i >= 0; i--) {
+    if (objects[i].type !== "arrow" && misses(ownBounds(objects[i], scene), p, p, tolerance)) continue;
     for (const part of parts(objects[i], scene)) {
-      if (part.closed && inside(p, part.points)) return objects[i];
+      if (part.closed && insidePolygon(p, part.points)) return objects[i];
       if (segments(part.points, part.closed).some(([a, b]) => distanceToSegment(p, a, b) <= part.radius + tolerance)) {
         return objects[i];
       }
@@ -326,7 +356,7 @@ function enclosed(
   polygon: readonly Point2[],
   edges: [Point2, Point2][],
 ): boolean {
-  if (!inside(a, polygon) || !inside(b, polygon)) return false;
+  if (!insidePolygon(a, polygon) || !insidePolygon(b, polygon)) return false;
   const axis = sub(b, a);
   const cuts = [0, 1];
   for (const [c, d] of edges) {
@@ -339,9 +369,9 @@ function enclosed(
     const u = cross(offset, axis) / determinant;
     if (t > 0 && t < 1 && u >= 0 && u <= 1) cuts.push(t);
   }
-  if (cuts.length === 2) return inside(interpolate(a as StrokePoint, b as StrokePoint, 0.5), polygon);
+  if (cuts.length === 2) return insidePolygon(interpolate(a as StrokePoint, b as StrokePoint, 0.5), polygon);
   cuts.sort((x, y) => x - y);
-  return cuts.slice(1).every((t, i) => inside(interpolate(a as StrokePoint, b as StrokePoint, (cuts[i] + t) / 2), polygon));
+  return cuts.slice(1).every((t, i) => insidePolygon(interpolate(a as StrokePoint, b as StrokePoint, (cuts[i] + t) / 2), polygon));
 }
 
 export type TextLineBox = { x: number; y: number; width: number; height: number };
@@ -374,7 +404,7 @@ export function lasso(
 }
 
 function touched(part: HitPart, sweep: [readonly number[], readonly number[]][], radius: number, filled: boolean): boolean {
-  if (filled && part.closed && sweep.some(([p]) => inside(p, part.points))) return true;
+  if (filled && part.closed && sweep.some(([p]) => insidePolygon(p, part.points))) return true;
   return segments(part.points, part.closed).some(([a, b]) =>
     sweep.some(([c, d]) => capsuleInterval(a, b, c, d, radius + part.radius) !== null),
   );
@@ -391,6 +421,7 @@ function cutStroke(
 ): BoardObject[] {
   if (!canErase(o)) return [o];
   const inkObj = o as InkObject;
+  if (misses(ownBounds(o, []), c, d, radius)) return [o];
   const points = inkPoints(inkObj);
   const reach = radius + (inkObj.width || 0) / 2;
   const pieces: BoardObject[] = [];

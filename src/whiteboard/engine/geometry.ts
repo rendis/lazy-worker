@@ -28,27 +28,30 @@ export const anchorTarget = (ref: AnchorRef | null | undefined, objects: BoardOb
 
 const TAU = 2 * Math.PI;
 const lerp = (a: Point2, b: Point2, t: number): Point2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-const distance = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const clamp = (t: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, t));
+export const distance = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+export const clamp = (t: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, t));
 const center = (s: { x: number; y: number; w: number; h: number }): Point2 => [s.x + s.w / 2, s.y + s.h / 2];
 
-const svg = (name: string, attrs: Record<string, string | number> = {}): SVGElement => {
-  const el = document.createElementNS("http://www.w3.org/2000/svg", name);
+export function svg(tag: string, attrs: Record<string, string | number> = {}, ...children: (Node | string)[]): SVGElement {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
+  el.append(...children);
   return el;
-};
+}
 
 const safeColor = (value: string | undefined, fallback: string): string =>
   value && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) ? value : fallback;
 
-function rotate(p: Point2, origin: Point2, degrees = 0): Point2 {
-  const angle = (degrees * Math.PI) / 180;
-  const dx = p[0] - origin[0];
-  const dy = p[1] - origin[1];
+export function rotate<T extends readonly number[]>(p: T, center: Point2, degrees = 0): T {
+  if (!degrees) return p;
+  const a = (degrees * Math.PI) / 180;
+  const x = p[0] - center[0];
+  const y = p[1] - center[1];
   return [
-    origin[0] + dx * Math.cos(angle) - dy * Math.sin(angle),
-    origin[1] + dx * Math.sin(angle) + dy * Math.cos(angle),
-  ];
+    center[0] + x * Math.cos(a) - y * Math.sin(a),
+    center[1] + x * Math.sin(a) + y * Math.cos(a),
+    ...p.slice(2),
+  ] as unknown as T;
 }
 
 function vertices(s: { x: number; y: number; w: number; h: number; shape?: ShapeKind }): Point2[] {
@@ -202,6 +205,32 @@ export function anchor(point: Point2, objects: BoardObject[], tolerance = 10): A
 export function anchorPoint(ref: AnchorRef, shape: Anchorable | undefined): Point2 | null {
   const edge = shape && perimeter(shape)[ref.edge];
   return edge ? rotate(edge.at(clamp(ref.t, 0, 1)), center(shape), shape.angle) : null;
+}
+
+/** Keep connectors attached when a commit changes the outline of their target, and freeze an end whose target is gone. */
+export function reanchor(before: BoardObject[], after: BoardObject[]): BoardObject[] {
+  if (!after.some(o => o.type === "arrow" && (o.start || o.end))) return after;
+  const old = new Map(before.map(o => [o.id, o]));
+  const next = new Map(after.map(o => [o.id, o]));
+  const kind = (o: BoardObject) => (o.type === "shape" ? o.shape : o.type);
+  let changed = false;
+  const result = after.map(o => {
+    if (o.type !== "arrow") return o;
+    let copy: ArrowObject = o;
+    for (const end of ["start", "end"] as const) {
+      const ref = o[end];
+      const from = ref && old.get(ref.id);
+      const to = ref && next.get(ref.id);
+      if (!ref || !from || !canAnchor(from) || (to && kind(from) === kind(to))) continue;
+      const point = to && canAnchor(to) ? anchorPoint(ref, from) : null;
+      copy = point
+        ? { ...copy, [end]: anchor(point, [to!], Infinity) }
+        : { ...copy, [end]: null, points: route(o, before) };
+    }
+    if (copy !== o) changed = true;
+    return copy;
+  });
+  return changed ? result : after;
 }
 
 type Port = {

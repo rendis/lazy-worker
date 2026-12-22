@@ -1,5 +1,6 @@
 /* Faithful port of `docs/design/whiteboard/demo/board.css` adapted to Lazy Worker's transparent host windows, CSP, and `wb-*` shared markers. */
 @import "../../ui/icon-field.css";
+@import "../../ui/confirm-card.css";
 @import "./writing.css";
 @import "./extras.css";
 
@@ -196,8 +197,7 @@ body {
   letter-spacing: -0.25px;
 }
 
-#options label,
-.barrow {
+#options label {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1000,56 +1000,18 @@ dialog:is(.question, .wx-dialog) h2 svg {
   width: 108px;
 }
 
-dialog#clear-board {
-  box-sizing: border-box;
-  width: min(320px, 92vw);
-  max-width: none;
-  padding: 20px;
-  border-radius: 19px;
-}
-
-dialog#clear-board h2 {
-  flex-direction: column;
-  gap: 10px;
-  text-wrap: balance;
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.35;
-}
-
-dialog#clear-board h2 svg {
-  box-sizing: content-box;
-  color: #ffc8bf;
-  padding: 9px;
-  background: #ff99871c;
-  border-radius: 14px;
-  width: 22px;
-  height: 22px;
-}
-
-#clear-board footer {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 18px;
-}
-
-dialog#clear-board footer button {
-  background: #ffffff16;
-  height: 34px;
-  font-size: 13px;
-  gap: 6px;
-  border-radius: 10px;
-}
-
-#clear-board footer button.active {
-  background: #ffb8ac;
-  color: #521a12;
-  font-weight: 600;
-}
-
-dialog#clear-board footer button:hover {
-  filter: brightness(1.1);
+/* The shared question in the look of the board: over every bar and menu of it. */
+.confirm-card {
+  --panel: var(--panel-surface);
+  --text: #f8fafb;
+  --secondary: #d5dade;
+  --line: #ffffff24;
+  --glass: #ffffff16;
+  --warning: #ffb8ac;
+  --accent-ink: #521a12;
+  --choice: #fff;
+  --radius-l: 14px;
+  z-index: 40;
 }
 
 #options .color-deck {
@@ -1595,12 +1557,6 @@ dialog:is(.wb-capture-dialog, .wb-error-dialog) {
   padding: 14px;
 }
 
-.wb-capture-dialog.wb-finish-dialog {
-  width: min(380px, calc(100vw - 24px));
-  padding: 20px;
-  text-align: center;
-}
-
 dialog:is(.wb-capture-dialog, .wb-error-dialog)::backdrop {
   background: #27251e45;
   backdrop-filter: none;
@@ -1620,57 +1576,6 @@ dialog:is(.wb-capture-dialog, .wb-error-dialog)::backdrop {
 .wb-capture-dialog button:focus-visible {
   outline: 2px solid #9ef4e3;
   outline-offset: 2px;
-}
-
-.wb-finish-icon-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 42px;
-  height: 42px;
-  margin: 0 auto 12px;
-  border-radius: 14px;
-  background: rgba(255, 166, 152, 0.14);
-  border: 1px solid rgba(255, 166, 152, 0.22);
-  color: #ffc8bf;
-}
-
-.wb-finish-icon-badge svg {
-  width: 21px;
-  height: 21px;
-}
-
-.wb-finish-dialog h2 {
-  margin: 0 0 8px;
-  font-size: 16.5px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: #ffffff;
-}
-
-.wb-finish-dialog .wb-capture-notice {
-  margin: 0 0 18px;
-  font-size: 13px;
-  line-height: 1.48;
-  color: rgba(226, 236, 240, 0.78);
-  text-wrap: balance;
-}
-
-.wb-finish-dialog .wb-capture-footer {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  gap: 6px;
-}
-
-.wb-finish-dialog .wb-capture-btn {
-  justify-content: center;
-  padding: 0 7px;
-}
-
-@media (max-width: 385px) {
-  .wb-finish-dialog .wb-capture-footer {
-    grid-template-columns: 1fr;
-  }
 }
 
 .wb-capture-header {

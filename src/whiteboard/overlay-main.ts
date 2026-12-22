@@ -1,24 +1,27 @@
 import "./host.css";
 import { mediaHooks } from "./media-hooks";
 import "./engine/editor.css";
-import { openFinishConfirmDialog } from "./finish-dialog";
+import { discardQuestion } from "./finish-dialog";
 import { Check, Crop, X, createElement } from "lucide";
 import { desktop, type WhiteboardSnapshot } from "../bridge/desktop";
 import { hideNow, setHidden } from "../ui/motion";
 import {
+  askScreenRecording,
   base64ToUint8,
-  compositeDesktopAndMarks,
+  dismissCaptureDialog,
   openCapturePreview,
   uint8ToBase64,
 } from "./engine/capture-preview";
+import { compositeDesktopAndMarks } from "./engine/capture-composite";
 import type { BoardObject, Box } from "./engine/types";
+import { fitScale } from "./engine/drawing";
 import { boxCorners, fitDisplayMarks } from "./engine/selection";
 import { mountWhiteboardWorkspace } from "./engine/workspace-ui";
 import { applyWhiteboardLook, installWhiteboardWindowEnv, nudgeScreenControls } from "./window-env";
+import { tr } from "./words";
 
 type LucideNode = Parameters<typeof createElement>[0];
 const OVERLAY_PREFIX = "whiteboard-overlay-";
-const t = (en: string, es: string): string => (document.documentElement.lang?.startsWith("es") ? es : en);
 
 function svgIcon(def: LucideNode): SVGElement {
   const el = createElement(def);
@@ -51,6 +54,44 @@ function showNoticeBadge(text: string, durationMs = 2600): void {
   setHidden(focusBadge, false);
   window.clearTimeout(badgeTimer);
   badgeTimer = window.setTimeout(() => setHidden(focusBadge, true), durationMs);
+}
+
+/** The strip cannot take the keyboard, so what the keyboard asks from the marks is asked and answered over them. */
+function finishScreen(): void {
+  if (currentSnapshot?.hasScreenMarks || workspace.editor.objects.length > 0) askDiscard();
+  else void desktop.finishWhiteboardScreen();
+}
+
+function askDiscard(): void {
+  if (document.querySelector("dialog[open]")) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "wb-discard-popover wb-liquid-dark";
+  const close = (after?: () => void) => dismissCaptureDialog(dialog, () => {
+    dialog.remove();
+    after?.();
+  });
+  const question = discardQuestion({
+    onDiscard: () => close(() => void desktop.finishWhiteboardScreen()),
+    onCancel: () => close(),
+  });
+  dialog.setAttribute("aria-labelledby", question.heading.id);
+  dialog.append(question.heading, question.actions);
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    close();
+  });
+  dialog.addEventListener("keydown", event => event.stopPropagation());
+  document.body.append(dialog);
+  dialog.showModal();
+  // As on the strip, the safe answer has the focus.
+  question.actions.querySelector<HTMLButtonElement>("button:last-child")?.focus();
+}
+
+/** Starts the question of macOS, or System Settings when it was answered before. Both need the clicks of the person. */
+async function requestScreenRecording(): Promise<void> {
+  await desktop.setWhiteboardScreenMode("interact");
+  const { supported } = await desktop.requestAppMirrorAccess("screenRecording");
+  if (!supported) await desktop.openMeetingPrivacySettings("screenRecording");
 }
 
 let camera: AbortController | null = null;
@@ -89,10 +130,12 @@ async function captureAndPreview(scope: "whole" | "current" | "select" | Capture
   const { signal } = controller;
   const selection = typeof scope !== "string";
   let started = false;
+  let requestAccess = false;
   root.inert = true;
   try {
     await desktop.requestWhiteboardScreenAction(`captureStart:${displayId}`);
     started = true;
+    await desktop.requestWhiteboardScreenAction("captureAccess");
     if (signal.aborted) return;
     let box: CaptureBox | null;
     if (selection) {
@@ -112,19 +155,16 @@ async function captureAndPreview(scope: "whole" | "current" | "select" | Capture
     const captured = await desktop.captureWhiteboardScreen(captureBounds(box));
     if (signal.aborted) return;
     const { x, y, width, height } = captured.rect;
-    let pngBytes = base64ToUint8(captured.pngBase64);
-    if (overlay.mode !== "hidden" || box.angle) {
-      const source = { x, y, w: width, h: height };
-      const marks = overlay.mode === "hidden" ? null :
-        await workspace.renderMarksPng(source, Math.min(2, window.devicePixelRatio || 2));
-      pngBytes = await compositeDesktopAndMarks(pngBytes, marks, source, box, area);
-    }
+    const source = { x, y, w: width, h: height };
+    const marks = overlay.mode === "hidden" ? null :
+      await workspace.renderMarksPng(source, fitScale(source, Math.min(2, window.devicePixelRatio || 2)));
+    const pngBytes = await compositeDesktopAndMarks(base64ToUint8(captured.pngBase64), marks, source, box, area);
     if (signal.aborted) return;
     await openCapturePreview({
       signal,
       pngBytes,
-      title: selection ? t("Selection capture", "Captura de selección") : scope === "whole"
-        ? t("Screen capture", "Captura de pantalla") : t("Area capture", "Captura del área"),
+      title: selection ? tr("wbSelectionCapture") : scope === "whole"
+        ? tr("wbScreenCapture") : tr("wbAreaCapture"),
       suggestedName: selection ? "screen-selection.png" : scope === "whole" ? "screen-capture.png" : "screen-area.png",
       async onCopy(bytes) {
         await desktop.copyWhiteboardImage(uint8ToBase64(bytes));
@@ -137,9 +177,8 @@ async function captureAndPreview(scope: "whole" | "current" | "select" | Capture
   } catch (err) {
     if (!signal.aborted) {
       const code = err instanceof Error ? err.message : err;
-      showNoticeBadge(code === "screenRecordingDenied"
-        ? t("Screen Recording permission is needed to capture the desktop.", "Se necesita permiso de Grabación de pantalla para capturar el escritorio.")
-        : t("Could not capture the desktop.", "No se pudo capturar el escritorio."), 3800);
+      if (code === "screenRecordingDenied") requestAccess = await askScreenRecording(signal);
+      else showNoticeBadge(tr("wbCaptureFailed"), 3800);
     }
   } finally {
     try {
@@ -149,6 +188,7 @@ async function captureAndPreview(scope: "whole" | "current" | "select" | Capture
       camera = null;
     }
   }
+  if (requestAccess) await requestScreenRecording().catch(() => showNoticeBadge(tr("wbCaptureFailed"), 3800));
 }
 
 function positionRegion(box: HTMLElement, bar: HTMLElement, r: RegionRect): void {
@@ -227,7 +267,7 @@ function renderRegionEditor(): void {
 
   const lbl = document.createElement("span");
   lbl.className = "wb-region-label";
-  lbl.append(svgIcon(Crop), document.createTextNode(t("Adjust area", "Ajustar área")));
+  lbl.append(svgIcon(Crop), document.createTextNode(tr("wbAdjustArea")));
 
   const sep = document.createElement("span");
   sep.className = "wb-controls-sep";
@@ -235,7 +275,7 @@ function renderRegionEditor(): void {
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "wb-control";
-  cancelBtn.append(svgIcon(X), document.createTextNode(t("Cancel", "Cancelar")));
+  cancelBtn.append(svgIcon(X), document.createTextNode(tr("cancel")));
   cancelBtn.onclick = ev => {
     ev.stopPropagation();
     draftRegion = null;
@@ -245,7 +285,7 @@ function renderRegionEditor(): void {
   const doneBtn = document.createElement("button");
   doneBtn.type = "button";
   doneBtn.className = "wb-control wb-control-mint";
-  doneBtn.append(svgIcon(Check), document.createTextNode(t("Done", "Listo")));
+  doneBtn.append(svgIcon(Check), document.createTextNode(tr("wbDone")));
   doneBtn.onclick = ev => {
     ev.stopPropagation();
     if (draftRegion && draftRegion.width >= 48 && draftRegion.height >= 48) {
@@ -274,13 +314,7 @@ const workspace = mountWhiteboardWorkspace(root, {
   onToggleToolbarHidden() {
     void desktop.toggleWhiteboardToolbarHidden();
   },
-  onFinish() {
-    if (currentSnapshot?.hasScreenMarks || workspace.editor.objects.length > 0) {
-      openFinishConfirmDialog();
-    } else {
-      void desktop.finishWhiteboardScreen();
-    }
-  },
+  onFinish: finishScreen,
   onScreenCapture() {
     void desktop.requestWhiteboardScreenAction("toggleCaptureMenu");
   },
@@ -565,13 +599,7 @@ document.addEventListener("keydown", event => {
       k: () => workspace.runCommand("keys"),
       i: () => void desktop.toggleWhiteboardContentHidden(),
       c: () => void desktop.requestWhiteboardScreenAction("toggleCaptureMenu"),
-      x: () => {
-        if (currentSnapshot?.hasScreenMarks || workspace.editor.objects.length > 0) {
-          openFinishConfirmDialog();
-        } else {
-          void desktop.finishWhiteboardScreen();
-        }
-      },
+      x: finishScreen,
     };
     if (topActions[k]) {
       event.preventDefault();
@@ -624,7 +652,7 @@ void desktop.onWhiteboardScreenAction(({ action }) => {
   } else if (action === "undo" || action === "redo" || action === "narrate" || action === "keys" || action === "more") {
     workspace.runCommand(action);
   } else if (action === "confirmFinish") {
-    openFinishConfirmDialog();
+    askDiscard();
   }
 });
 void desktop.onWhiteboardCtrlHints(({ active }) => {

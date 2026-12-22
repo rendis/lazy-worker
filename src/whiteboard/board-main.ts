@@ -2,7 +2,7 @@ import "./host.css";
 import { hidePanel, revealOptions } from "./engine/bar-motion";
 import { defaultBoardPaper } from "./engine/preferences";
 import { mediaHooks } from "./media-hooks";
-import { openFinishConfirmDialog } from "./finish-dialog";
+import { discardQuestion } from "./finish-dialog";
 import { Autosave } from "./autosave";
 import "./engine/editor.css";
 import {
@@ -26,10 +26,11 @@ import { hideNow } from "../ui/motion";
 import { openCapturePreview, uint8ToBase64 } from "./engine/capture-preview";
 import type { BoardDocument } from "./engine/types";
 import { mountWhiteboardWorkspace } from "./engine/workspace-ui";
+import type { Message } from "../i18n/messages";
 import { applyWhiteboardLook, installWhiteboardWindowEnv } from "./window-env";
+import { tr } from "./words";
 
 type LucideNode = Parameters<typeof createElement>[0];
-const t = (en: string, es: string): string => (document.documentElement.lang?.startsWith("es") ? es : en);
 
 function svgIcon(def: LucideNode): SVGElement {
   const el = createElement(def);
@@ -51,45 +52,35 @@ let expanded = true;
 let toolbarHidden = false;
 let contentHidden = false;
 let activeBoardId: string | null = null;
-let activeTitle = t("Untitled", "Sin título");
+let activeTitle = tr("wbUntitled");
 let loadingBoardId: string | null = null;
 let committedRevision: number | null = null;
 let saveTimer = 0;
 let previewTimer = 0;
 let storageBlocked = false;
 let editingTitle = false;
-let exportPopover: HTMLElement | null = null;
-let closeExportPopover: (() => void) | null = null;
+let popover: HTMLElement | null = null;
+let closePopover: (() => void) | null = null;
 let errorDialog: HTMLDialogElement | null = null;
 
-function describeStorageError(err: unknown): string {
-  const code = typeof err === "string" ? err : err instanceof Error ? err.message : "";
-  if (code === "whiteboardKeyMissing") {
-    return t(
-      "Could not find the Boards key in Keychain. Keep this board open to preserve your pending edits; existing encrypted files were left untouched.",
-      "No se encontró la clave de Pizarras en el Llavero. Mantén abierta la pizarra para conservar los cambios pendientes; los archivos cifrados siguen intactos.",
-    );
-  }
-  if (code === "whiteboardKeyDenied") {
-    return t(
-      "Keychain access was denied. Allow access and try again. Keep this board open to preserve pending changes.",
-      "Se denegó el acceso al Llavero. Permite el acceso y vuelve a intentarlo. Mantén abierta la pizarra para conservar los cambios pendientes.",
-    );
-  }
-  if (code === "whiteboardDecryptFailed") {
-    return t(
-      "Could not decrypt this board with the current key. Existing files were preserved untouched.",
-      "No se pudo descifrar esta pizarra con la clave actual. Los archivos existentes se conservaron intactos.",
-    );
-  }
-  return t(
-    "Could not save changes to local encrypted storage. Free up space or check permissions and try again. Keep this board open to preserve pending changes.",
-    "No se pudieron guardar los cambios en el almacenamiento cifrado local. Comprueba espacio o permisos y vuelve a intentarlo. Mantén abierta la pizarra para conservar los cambios pendientes.",
-  );
-}
+type Failure = "save" | "open" | "export" | "leave";
+const FAILURES: Record<Failure, { title: Message; text: Message }> = {
+  save: { title: "wbErrorSave", text: "wbErrorSaveText" },
+  open: { title: "wbErrorOpen", text: "wbStorageError" },
+  export: { title: "wbErrorExport", text: "wbErrorExportText" },
+  leave: { title: "wbErrorLeave", text: "wbErrorLeaveText" },
+};
+const KNOWN_ERRORS: Record<string, Message> = {
+  whiteboardKeyMissing: "wbErrorKeyMissing",
+  whiteboardKeyDenied: "wbErrorKeyDenied",
+  whiteboardDecryptFailed: "wbErrorDecrypt",
+  whiteboardNewerVersion: "wbNewerVersion",
+  whiteboardBoardTooLarge: "wbBoardTooLarge",
+};
 
-/** Centered save-error dialog matching `docs/design/whiteboard/design/error.png`. */
-function showStorageErrorModal(err: unknown, retry: () => Promise<void>): void {
+/** Centered dialog of what a board could not do, matching `docs/design/whiteboard/design/error.png`. */
+function showError(failure: Failure, err: unknown, retry: () => Promise<unknown>): void {
+  const code = typeof err === "string" ? err : err instanceof Error ? err.message : "";
   storageBlocked = true;
   errorDialog?.close();
   errorDialog?.remove();
@@ -101,46 +92,48 @@ function showStorageErrorModal(err: unknown, retry: () => Promise<void>): void {
   const head = document.createElement("div");
   head.className = "wb-error-head";
   const heading = document.createElement("h2");
-  heading.append(svgIcon(AlertTriangle), document.createTextNode(t("Could not save changes", "No se pudieron guardar los cambios")));
+  heading.append(svgIcon(AlertTriangle), document.createTextNode(tr(FAILURES[failure].title)));
   const closeX = document.createElement("button");
   closeX.type = "button";
   closeX.className = "wb-capture-icon-btn";
-  closeX.setAttribute("aria-label", t("Close", "Cerrar"));
+  closeX.setAttribute("aria-label", tr("close"));
   closeX.append(svgIcon(X));
   closeX.onclick = () => dialog.close();
   head.append(heading, closeX);
 
   const body = document.createElement("p");
   body.className = "wb-error-body";
-  body.textContent = describeStorageError(err);
+  body.textContent = tr(KNOWN_ERRORS[code] ?? FAILURES[failure].text);
 
   const footer = document.createElement("div");
   footer.className = "wb-error-footer";
   const backBtn = document.createElement("button");
   backBtn.type = "button";
   backBtn.className = "wb-capture-btn";
-  backBtn.append(svgIcon(ChevronLeft), document.createTextNode(t("Back", "Volver")));
+  backBtn.append(svgIcon(ChevronLeft), document.createTextNode(tr("back")));
   backBtn.onclick = () => dialog.close();
 
-  const retryBtn = document.createElement("button");
-  retryBtn.type = "button";
-  retryBtn.className = "wb-capture-btn wb-capture-primary";
-  retryBtn.append(svgIcon(RefreshCw), document.createTextNode(t("Try again", "Reintentar")));
-  retryBtn.onclick = async () => {
-    retryBtn.disabled = true;
-    await retry();
-    retryBtn.disabled = false;
-    if (!storageBlocked) dialog.close();
-  };
-
-  footer.append(backBtn, retryBtn);
+  footer.append(backBtn);
+  // Nothing may write to a library that a newer version of the app saved.
+  if (code !== "whiteboardNewerVersion") {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "wb-capture-btn wb-capture-primary";
+    retryBtn.append(svgIcon(RefreshCw), document.createTextNode(tr("deviceTryAgain")));
+    retryBtn.onclick = () => {
+      clearStorageError();
+      void retry();
+    };
+    footer.append(retryBtn);
+  }
   dialog.append(head, body, footer);
   dialog.addEventListener("close", () => {
     dialog.remove();
     if (errorDialog === dialog) {
       errorDialog = null;
       storageBlocked = false;
-      if (!activeBoardId && !loadingBoardId) void leaveBoard();
+      // The window has nothing to show in place of the board that did not open.
+      if (failedBoardId || (!activeBoardId && !loadingBoardId)) void leaveBoard();
     }
   });
   dialog.addEventListener("keydown", ev => ev.stopPropagation());
@@ -157,11 +150,11 @@ function clearStorageError(): void {
   errorDialog = null;
 }
 
-function dismissExportPopover(): void {
-  closeExportPopover?.();
-  closeExportPopover = null;
-  const pop = exportPopover;
-  exportPopover = null;
+function dismissPopover(): void {
+  closePopover?.();
+  closePopover = null;
+  const pop = popover;
+  popover = null;
   if (!pop) return;
   hidePanel(pop);
   const exit = pop.getAnimations().find(animation => animation.id === "panel-out");
@@ -169,42 +162,69 @@ function dismissExportPopover(): void {
   else pop.remove();
 }
 
+/** Opens a small panel under the button that asked for it. A press outside and Escape close it, and the focus goes back. */
+function openPopover(anchor: HTMLElement, pop: HTMLElement): void {
+  dismissPopover();
+  document.body.append(pop);
+  popover = pop;
+
+  const rect = anchor.getBoundingClientRect();
+  pop.style.left = `${Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, rect.left - 80))}px`;
+  pop.style.top = `${Math.round(rect.bottom + 8)}px`;
+  revealOptions(pop);
+  pop.querySelector("button")?.focus({ preventScroll: true });
+
+  const onDown = (ev: PointerEvent) => {
+    const target = ev.target as Node | null;
+    if (!target || pop.contains(target) || anchor.contains(target)) return;
+    dismissPopover();
+  };
+  const onKey = (ev: KeyboardEvent) => {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key];
+    if (ev.key !== "Escape" && !step) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!step) return dismissPopover();
+    const buttons = [...pop.querySelectorAll("button")];
+    buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + step + buttons.length) % buttons.length]?.focus();
+  };
+  document.addEventListener("pointerdown", onDown, true);
+  window.addEventListener("keydown", onKey, true);
+  closePopover = () => {
+    document.removeEventListener("pointerdown", onDown, true);
+    window.removeEventListener("keydown", onKey, true);
+    if (pop.contains(document.activeElement)) anchor.focus({ preventScroll: true });
+  };
+}
+
+async function exportBoard(): Promise<void> {
+  if (!(await flushAutosave()) || !activeBoardId) return;
+  await desktop.saveWhiteboardExportFile(activeBoardId, `${activeTitle || "board"}.lwboard`)
+    .catch(err => showError("export", err, exportBoard));
+}
+
 /** Export popover matching `docs/design/whiteboard/design/export.png`. */
 function openExportPopover(anchor: HTMLElement): void {
-  if (exportPopover) {
-    dismissExportPopover();
+  if (popover) {
+    dismissPopover();
     return;
   }
   const pop = document.createElement("div");
   pop.className = "wb-glass wb-export-popover";
   pop.setAttribute("role", "menu");
+  pop.setAttribute("aria-label", tr("wbExportConfirm"));
 
-  const lwBtn = document.createElement("button");
-  lwBtn.type = "button";
-  lwBtn.className = "wb-export-item";
-  lwBtn.append(svgIcon(FileDown), document.createTextNode(t("Editable board (.lwboard)", "Pizarra editable (.lwboard)")));
-  lwBtn.onclick = async () => {
-    dismissExportPopover();
-    if (!(await flushAutosave())) return;
-    if (activeBoardId) {
-      await desktop.saveWhiteboardExportFile(activeBoardId, `${activeTitle || "board"}.lwboard`).catch(err => {
-        showStorageErrorModal(err, async () => {
-          if (activeBoardId) {
-            await desktop.saveWhiteboardExportFile(activeBoardId, `${activeTitle || "board"}.lwboard`);
-            clearStorageError();
-          }
-        });
-      });
-    }
-  };
-
-  const pngBtn = document.createElement("button");
-  pngBtn.type = "button";
-  pngBtn.className = "wb-export-item";
-  pngBtn.append(svgIcon(Camera), document.createTextNode(t("Image (.png)", "Imagen (.png)")));
-  pngBtn.onclick = () => {
-    dismissExportPopover();
-    workspace.triggerExportPng(anchor);
+  const item = (glyph: LucideNode, words: string, onClick: () => void): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "wb-export-item";
+    button.setAttribute("role", "menuitem");
+    button.append(svgIcon(glyph), document.createTextNode(words));
+    button.onclick = () => {
+      dismissPopover();
+      onClick();
+    };
+    return button;
   };
 
   const hr = document.createElement("hr");
@@ -212,48 +232,60 @@ function openExportPopover(anchor: HTMLElement): void {
 
   const note = document.createElement("p");
   note.className = "wb-export-note";
-  note.textContent = t(
-    "The copy is exported unencrypted. The original stays encrypted.",
-    "La copia se exporta sin cifrar. El original sigue cifrado.",
+  note.textContent = tr("wbExportNote");
+
+  pop.append(
+    item(FileDown, tr("wbExportEditable"), () => void exportBoard()),
+    item(Camera, tr("wbExportImage"), () => workspace.triggerExportPng(anchor)),
+    hr,
+    note,
   );
-
-  pop.append(lwBtn, pngBtn, hr, note);
-  document.body.append(pop);
-  exportPopover = pop;
-
-  const rect = anchor.getBoundingClientRect();
-  pop.style.left = `${Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, rect.left - 80))}px`;
-  pop.style.top = `${Math.round(rect.bottom + 8)}px`;
-  revealOptions(pop);
-
-  const onDown = (ev: PointerEvent) => {
-    const target = ev.target as Node | null;
-    if (!target || pop.contains(target) || anchor.contains(target)) return;
-    dismissExportPopover();
-  };
-  const onKey = (ev: KeyboardEvent) => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      dismissExportPopover();
-    }
-  };
-  document.addEventListener("pointerdown", onDown, true);
-  window.addEventListener("keydown", onKey, true);
-  closeExportPopover = () => {
-    document.removeEventListener("pointerdown", onDown, true);
-    window.removeEventListener("keydown", onKey, true);
-  };
+  openPopover(anchor, pop);
 }
 
+/** The board closes over marks that are still on the screen: its Back asks before they go. */
+function askDiscard(): void {
+  const { heading, actions } = discardQuestion({
+    onDiscard() {
+      dismissPopover();
+      void desktop.finishWhiteboardAll().catch(err => showError("leave", err, leaveBoard));
+    },
+    onCancel: dismissPopover,
+    onScreen() {
+      dismissPopover();
+      void leaveBoard(true);
+    },
+  });
+  const card = document.createElement("div");
+  card.className = "wb-discard-popover wb-liquid-dark";
+  card.setAttribute("role", "alertdialog");
+  card.setAttribute("aria-labelledby", heading.id);
+  card.append(heading, actions);
+  openPopover((expanded ? topDocPill : floatingHeader).querySelector<HTMLElement>('[data-ctrl-key="W"]') ?? shell, card);
+}
+
+/** The board whose picture in the library is older than its drawing. */
+let previewDue: string | null = null;
+let previewSaving: Promise<void> = Promise.resolve();
+
 function schedulePreviewSave(boardId: string): void {
+  previewDue = boardId;
   window.clearTimeout(previewTimer);
-  previewTimer = window.setTimeout(() => {
-    if (activeBoardId !== boardId) return;
-    void workspace.renderPreviewPng().catch(() => null).then(png => {
-      if (!png || activeBoardId !== boardId) return;
-      return desktop.saveWhiteboardPreview(boardId, uint8ToBase64(png)).catch(() => {});
-    });
-  }, 550);
+  previewTimer = window.setTimeout(() => void flushPreview(), 550);
+}
+
+/** Saves the picture that is due, while its board is still the one on the canvas. */
+function flushPreview(): Promise<void> {
+  window.clearTimeout(previewTimer);
+  const id = previewDue;
+  previewDue = null;
+  if (id && id === activeBoardId) {
+    previewSaving = workspace.renderPreviewPng()
+      .then(png => (png ? desktop.saveWhiteboardPreview(id, uint8ToBase64(png)) : undefined))
+      .then(() => {}, () => {});
+  }
+  // A picture never keeps the person at the door.
+  return Promise.race([previewSaving, new Promise<void>(resolve => window.setTimeout(resolve, 1000))]);
 }
 
 const documents = new Autosave<BoardDocument>(async doc => {
@@ -277,10 +309,13 @@ async function flushAutosave(): Promise<boolean> {
     await Autosave.drain(documents, titles);
     return true;
   } catch (err) {
-    if (!errorDialog) showStorageErrorModal(err, async () => {
-      clearStorageError();
-      await flushAutosave();
-    });
+    // A write of a board that was deleted meanwhile failed: there is nothing left to save.
+    if (!activeBoardId) {
+      documents.discard();
+      titles.discard();
+      return true;
+    }
+    if (!errorDialog) showError("save", err, flushAutosave);
     return false;
   }
 }
@@ -303,9 +338,16 @@ async function leaveBoard(screen = false): Promise<void> {
   try {
     finishEdits();
     if (!(await flushAutosave())) return;
-    if (screen) await desktop.switchWhiteboardSurface("screen");
-    else if ((await desktop.getWhiteboardState()).hasScreenMarks) openFinishConfirmDialog(true);
+    if (screen) {
+      await desktop.switchWhiteboardSurface("screen");
+      return;
+    }
+    // The library reads the pictures again as soon as the board closes.
+    await flushPreview();
+    if ((await desktop.getWhiteboardState()).hasScreenMarks) askDiscard();
     else await desktop.finishWhiteboardAll();
+  } catch (err) {
+    showError("leave", err, () => leaveBoard(screen));
   } finally {
     leaving = false;
   }
@@ -327,23 +369,29 @@ function makeInlineTitleInput(): HTMLInputElement {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "wb-name-input";
-  input.value = activeTitle;
+  const opened = activeTitle;
+  input.value = opened;
   input.maxLength = 160;
-  input.setAttribute("aria-label", t("Board name", "Nombre de la pizarra"));
+  input.setAttribute("aria-label", tr("wbBoardName"));
   let done = false;
   const finish = (save: boolean) => {
     if (done) return;
     done = true;
-    commitTitleRename(save ? input.value : activeTitle);
+    // A name nobody touched never undoes a rename that arrived from the library meanwhile.
+    commitTitleRename(save && input.value !== opened ? input.value : activeTitle);
+  };
+  const finishWithKey = (save: boolean) => {
+    finish(save);
+    shell.querySelector<HTMLElement>(".wb-pill-title-btn, .wb-float-title")?.focus();
   };
   input.addEventListener("keydown", ev => {
     ev.stopPropagation();
     if (ev.key === "Enter") {
       ev.preventDefault();
-      finish(true);
+      finishWithKey(true);
     } else if (ev.key === "Escape") {
       ev.preventDefault();
-      finish(false);
+      finishWithKey(false);
     }
   });
   input.addEventListener("blur", () => finish(true));
@@ -361,8 +409,8 @@ function renderChrome(): void {
   exportBtn.type = "button";
   exportBtn.className = "wb-pill-icon-btn";
   exportBtn.dataset.ctrlKey = "E";
-  exportBtn.setAttribute("aria-label", t("Export", "Exportar"));
-  exportBtn.title = t("Export", "Exportar");
+  exportBtn.setAttribute("aria-label", tr("wbExportConfirm"));
+  exportBtn.title = tr("wbExportConfirm");
   exportBtn.append(svgIcon(Download));
   exportBtn.onclick = () => openExportPopover(exportBtn);
   if (expanded) {
@@ -375,8 +423,8 @@ function renderChrome(): void {
     backBtn.type = "button";
     backBtn.className = "wb-pill-icon-btn";
     backBtn.dataset.ctrlKey = "W";
-    backBtn.setAttribute("aria-label", t("Back to Boards", "Volver a Pizarras"));
-    backBtn.title = t("Back to Boards", "Volver a Pizarras");
+    backBtn.setAttribute("aria-label", tr("wbBackToBoards"));
+    backBtn.title = tr("wbBackToBoards");
     backBtn.append(svgIcon(ChevronLeft));
     backBtn.onclick = () => void leaveBoard();
 
@@ -386,7 +434,7 @@ function renderChrome(): void {
           const b = document.createElement("button");
           b.type = "button";
           b.className = "wb-pill-title-btn";
-          b.title = t("Rename board", "Renombrar pizarra");
+          b.title = tr("wbRenameBoard");
           const label = document.createElement("span");
           label.textContent = activeTitle;
           b.append(svgIcon(Folder), label);
@@ -407,13 +455,13 @@ function renderChrome(): void {
     boardActiveBtn.type = "button";
     boardActiveBtn.className = "wb-surface-btn wb-surface-active";
     boardActiveBtn.setAttribute("aria-pressed", "true");
-    boardActiveBtn.append(svgIcon(PenTool), document.createTextNode(t("Board", "Pizarra")));
+    boardActiveBtn.append(svgIcon(PenTool), document.createTextNode(tr("wbSurfaceBoard")));
 
     const screenSwitchBtn = document.createElement("button");
     screenSwitchBtn.type = "button";
     screenSwitchBtn.className = "wb-surface-btn";
     screenSwitchBtn.dataset.ctrlKey = "S";
-    screenSwitchBtn.append(svgIcon(Monitor), document.createTextNode(t("Screen", "Pantalla")));
+    screenSwitchBtn.append(svgIcon(Monitor), document.createTextNode(tr("wbSurfaceScreen")));
     screenSwitchBtn.onclick = () =>
       void leaveBoard(true);
 
@@ -424,8 +472,8 @@ function renderChrome(): void {
     floatBtn.type = "button";
     floatBtn.className = "wb-pill-icon-btn";
     floatBtn.dataset.ctrlKey = "F";
-    floatBtn.setAttribute("aria-label", t("Floating window", "Ventana flotante"));
-    floatBtn.title = t("Floating window", "Ventana flotante");
+    floatBtn.setAttribute("aria-label", tr("wbFloatingWindow"));
+    floatBtn.title = tr("wbFloatingWindow");
     floatBtn.append(svgIcon(PictureInPicture2));
     floatBtn.onclick = () => void desktop.toggleWhiteboardBoardExpanded();
 
@@ -438,7 +486,7 @@ function renderChrome(): void {
     topSurfacePill.replaceChildren(surfaces, sep3, topHistorySlot);
   } else {
     // Keep the same history controls and export anchor when floating.
-    dismissExportPopover();
+    dismissPopover();
     hideNow(topDocPill, true);
     hideNow(topSurfacePill, true);
     hideNow(floatingHeader, false);
@@ -457,7 +505,7 @@ function renderChrome(): void {
           b.type = "button";
           b.className = "wb-float-title";
           b.textContent = activeTitle;
-          b.title = t("Rename board", "Renombrar pizarra");
+          b.title = tr("wbRenameBoard");
           b.onclick = () => {
             editingTitle = true;
             renderChrome();
@@ -473,7 +521,7 @@ function renderChrome(): void {
     screenBtn.type = "button";
     screenBtn.className = "wb-float-text-btn";
     screenBtn.dataset.ctrlKey = "S";
-    screenBtn.append(svgIcon(Monitor), document.createTextNode(t("Screen", "Pantalla")));
+    screenBtn.append(svgIcon(Monitor), document.createTextNode(tr("wbSurfaceScreen")));
     screenBtn.onclick = () =>
       void leaveBoard(true);
 
@@ -484,8 +532,8 @@ function renderChrome(): void {
     expandBtn.type = "button";
     expandBtn.className = "wb-float-icon-btn";
     expandBtn.dataset.ctrlKey = "F";
-    expandBtn.setAttribute("aria-label", t("Expand", "Expandir"));
-    expandBtn.title = t("Expand", "Expandir");
+    expandBtn.setAttribute("aria-label", tr("wbExpand"));
+    expandBtn.title = tr("wbExpand");
     expandBtn.append(svgIcon(Maximize2));
     expandBtn.onclick = () => void desktop.toggleWhiteboardBoardExpanded();
 
@@ -493,8 +541,8 @@ function renderChrome(): void {
     closeBtn.type = "button";
     closeBtn.className = "wb-float-icon-btn";
     closeBtn.dataset.ctrlKey = "W";
-    closeBtn.setAttribute("aria-label", t("Back to Boards", "Volver a Pizarras"));
-    closeBtn.title = t("Back to Boards", "Volver a Pizarras");
+    closeBtn.setAttribute("aria-label", tr("wbBackToBoards"));
+    closeBtn.title = tr("wbBackToBoards");
     closeBtn.append(svgIcon(X));
     closeBtn.onclick = () => void leaveBoard();
 
@@ -546,7 +594,7 @@ const workspace = mountWhiteboardWorkspace(root, {
   onCaptureSelection(png) {
     void openCapturePreview({
       pngBytes: png,
-      title: t("Selection capture", "Captura de selección"),
+      title: tr("wbSelectionCapture"),
       suggestedName: `${activeTitle || "board"}-selection.png`,
       async onCopy(bytes) {
         await desktop.copyWhiteboardImage(uint8ToBase64(bytes));
@@ -560,7 +608,7 @@ const workspace = mountWhiteboardWorkspace(root, {
   onExportPng(png) {
     void openCapturePreview({
       pngBytes: png,
-      title: t("Board export", "Exportar pizarra"),
+      title: tr("wbBoardExport"),
       suggestedName: `${activeTitle || "board"}.png`,
       async onCopy(bytes) {
         await desktop.copyWhiteboardImage(uint8ToBase64(bytes));
@@ -574,15 +622,23 @@ const workspace = mountWhiteboardWorkspace(root, {
 });
 
 let loadVersion = 0;
+/** The board that did not open: a later state of the host must not ask for it again by itself. */
+let failedBoardId: string | null = null;
+/** The board on this window was deleted, and the host closes the window next: no other board takes its place. */
+let closing = false;
+let boardVisible = false;
 async function loadBoardRecord(requestedId: string | null): Promise<void> {
   const target = requestedId ?? "__initial__";
   if (target === loadingBoardId) return;
   const request = ++loadVersion;
   loadingBoardId = target;
+  failedBoardId = null;
   try {
     if (target === activeBoardId) return;
     finishEdits();
     if (!(await flushAutosave()) || request !== loadVersion) return;
+    await flushPreview();
+    if (request !== loadVersion) return;
     let record;
     if (requestedId) {
       record = await desktop.openWhiteboardBoardRecord(requestedId);
@@ -591,7 +647,7 @@ async function loadBoardRecord(requestedId: string | null): Promise<void> {
       const recent = lib.recents[0];
       record = recent
         ? await desktop.openWhiteboardBoardRecord(recent.id)
-        : await desktop.createWhiteboardBoard(t("Untitled", "Sin título"), null, defaultBoardPaper());
+        : await desktop.createWhiteboardBoard(tr("wbUntitled"), null, defaultBoardPaper());
     }
     if (request !== loadVersion) return;
     finishEdits();
@@ -606,7 +662,9 @@ async function loadBoardRecord(requestedId: string | null): Promise<void> {
     renderChrome();
     schedulePreviewSave(record.summary.id);
   } catch (err) {
-    if (request === loadVersion) showStorageErrorModal(err, () => loadBoardRecord(requestedId));
+    if (request !== loadVersion) return;
+    failedBoardId = target;
+    showError("open", err, () => loadBoardRecord(requestedId));
   } finally {
     if (request === loadVersion) loadingBoardId = null;
   }
@@ -615,6 +673,9 @@ async function loadBoardRecord(requestedId: string | null): Promise<void> {
 function applySnapshot(snapshot: WhiteboardSnapshot): void {
   applyWhiteboardLook(snapshot.look);
   const board = snapshot.plan.board;
+  boardVisible = board.kind === "visible";
+  if (!boardVisible) failedBoardId = null;
+  if (!boardVisible || snapshot.activeBoardId) closing = false;
   if (board.kind === "visible") {
     const resized = expanded !== board.expanded || toolbarHidden !== snapshot.plan.controls.toolbarHidden;
     expanded = board.expanded;
@@ -627,6 +688,7 @@ function applySnapshot(snapshot: WhiteboardSnapshot): void {
       workspace.syncControls();
     }
   }
+  if (closing || (failedBoardId && failedBoardId === (snapshot.activeBoardId ?? "__initial__"))) return;
   if (snapshot.activeBoardId && (snapshot.activeBoardId !== activeBoardId || loadingBoardId)) {
     void loadBoardRecord(snapshot.activeBoardId);
   } else if (!activeBoardId && !loadingBoardId && (board.kind === "visible" || desktop.currentWindowLabel() === "preview")) {
@@ -671,15 +733,34 @@ installWhiteboardWindowEnv(() => {
   workspace.syncControls();
 });
 renderChrome();
-// Also invalidate a parked board opened from Screen without an explicit host ID.
+// Also a parked board, opened from Screen without an explicit host ID. The event and the state of the closed window
+// arrive in any order.
 void desktop.onWhiteboardDeleted(id => {
-  if (activeBoardId !== id && loadingBoardId !== id) return;
-  if (loadingBoardId && loadingBoardId !== id) return;
-  root.inert = true;
-  activeBoardId = null;
-  window.clearTimeout(saveTimer);
-  window.clearTimeout(previewTimer);
-  window.location.reload();
+  if (loadingBoardId === id) {
+    ++loadVersion;
+    loadingBoardId = null;
+  } else if (activeBoardId !== id) return;
+  if (activeBoardId === id) {
+    activeBoardId = null;
+    finishEdits();
+    documents.discard();
+    titles.discard();
+    window.clearTimeout(saveTimer);
+    saveTimer = 0;
+    window.clearTimeout(previewTimer);
+    previewDue = null;
+    clearStorageError();
+    dismissPopover();
+    root.inert = true;
+    workspace.loadDocument({});
+  }
+  closing = boardVisible && !loadingBoardId;
+});
+void desktop.onWhiteboardRenamed(({ id, title }) => {
+  if (id !== activeBoardId || title === activeTitle) return;
+  activeTitle = title;
+  workspace.editor.name = title;
+  if (!editingTitle) renderChrome();
 });
 void desktop.onWhiteboardBoardCloseRequest(() => void leaveBoard());
 void desktop.onWhiteboardBeforeQuit(async () => {
@@ -687,7 +768,9 @@ void desktop.onWhiteboardBeforeQuit(async () => {
   finishEdits();
   shell.inert = true;
   try {
-    return await flushAutosave();
+    if (!(await flushAutosave())) return false;
+    await flushPreview();
+    return true;
   } finally {
     shell.inert = false;
   }

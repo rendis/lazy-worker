@@ -43,10 +43,24 @@ struct Updates {
     /// Whether `available` is older than the running version: the stable release that a beta goes back to.
     back: bool,
     installing: bool,
+    /// The version already in place of the running one, waiting for a restart that an unsaved board held.
+    installed: Option<String>,
     /// Seconds since the Unix epoch of the last check that got an answer.
     checked: Option<u64>,
     /// When the automatic update restarts the app: set at the start of its one-minute notice.
     restart_at: Option<Instant>,
+}
+
+impl Updates {
+    /// Takes `version` for this restart. True when it must be downloaded, false when only the restart is left.
+    fn claim(&mut self, version: &str) -> Result<bool, &'static str> {
+        // The update is already on its way here (the automatic update, or an earlier request), so this one waits for it.
+        if self.installing {
+            return Err("updateAlreadyInstalling");
+        }
+        self.installing = self.installed.as_deref() != Some(version);
+        Ok(self.installing)
+    }
 }
 
 /// How far an update is, sent to the panel as `update-progress` while it installs: the bytes so far and in all while it
@@ -240,8 +254,9 @@ fn auto_turn(app: &AppHandle, auto: &mut Auto, now: Instant) {
                 set_notice(app, None);
                 if async_runtime::block_on(restart_to_update(app.clone())).is_err() {
                     eprintln!("Could not install the update by itself");
-                    auto.retry_at = Some(now + CHECK_INTERVAL);
                 }
+                // Still here an hour from now means that it failed, or that a board held the restart.
+                auto.retry_at = Some(now + CHECK_INTERVAL);
             }
             Some(_) => {}
         },
@@ -367,15 +382,11 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     // Without an answer, for example with no network, the update the app already found is installed.
     let _ = check(&app).await;
     let state = app.state::<Mutex<Updates>>();
-    let mut update = {
+    let (mut update, download) = {
         let mut state = state.lock().map_err(|_| "updateFailed")?;
-        // The update is already on its way here (the automatic update, or an earlier request), so this one waits for it.
-        if state.installing {
-            return Err("updateAlreadyInstalling");
-        }
         let update = state.available.as_ref().ok_or("updateChanged")?.clone();
-        state.installing = true;
-        update
+        let download = state.claim(&update.version)?;
+        (update, download)
     };
 
     update.timeout = Some(Duration::from_secs(5 * 60));
@@ -394,9 +405,15 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     let on_finish = move || {
         let _ = finished.emit_to("main", "update-progress", UpdateProgress { downloaded: 0, total: None, installing: true });
     };
-    if update.download_and_install(on_chunk, on_finish).await.is_err() {
-        state.lock().map_err(|_| "updateFailed")?.installing = false;
-        return Err("updateFailed");
+    if download {
+        let installed = update.download_and_install(on_chunk, on_finish).await.is_ok();
+        let mut state = state.lock().map_err(|_| "updateFailed")?;
+        // Done either way: a board that cannot be saved holds the restart below, and the next request tries it again.
+        state.installing = false;
+        if !installed {
+            return Err("updateFailed");
+        }
+        state.installed = Some(update.version.clone());
     }
 
     crate::remember_running(&app);
@@ -418,6 +435,18 @@ mod tests {
     fn an_idle_device_with_nothing_running_restarts_after_its_notice() {
         assert_eq!(decide(Blockers::default(), 5 * MINUTE, Duration::ZERO), Step::Restart { forced: false });
         assert_eq!(decide(Blockers::default(), Duration::MAX, Duration::ZERO), Step::Restart { forced: false });
+    }
+
+    #[test]
+    fn a_restart_that_a_board_held_can_be_asked_again_without_a_second_download() {
+        let mut updates = Updates::default();
+        assert_eq!(updates.claim("1.0.0"), Ok(true));
+        assert_eq!(updates.claim("1.0.0"), Err("updateAlreadyInstalling"));
+        updates.installing = false;
+        updates.installed = Some("1.0.0".into());
+        assert_eq!(updates.claim("1.0.0"), Ok(false));
+        assert_eq!(updates.claim("1.0.0"), Ok(false), "a held restart leaves nothing in progress");
+        assert_eq!(updates.claim("1.0.1"), Ok(true), "a newer release is downloaded");
     }
 
     #[test]

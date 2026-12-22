@@ -69,11 +69,14 @@ pub trait WhiteboardHost: Send + Sync {
     /// Reads the current pointer position in top-left logical coordinates, if available.
     fn pointer_location(&self) -> Option<PointerPosition>;
 
-    /// Remembers the currently frontmost external app so focus can be restored on suspend/finish.
+    /// Remembers the frontmost external app, so focus can return to it. With Lazy Worker in front it keeps the last one.
     fn remember_previous_app(&self);
 
-    /// Restores focus to the previously remembered external app, if still running.
+    /// Restores focus to the remembered external app, if still running, and keeps it for the next change of mode.
     fn restore_previous_app(&self);
+
+    /// Drops the remembered app when the session ends.
+    fn forget_previous_app(&self);
 
     /// Dresses a Tauri window as a borderless transparent per-display annotation overlay. Main thread only.
     fn dress_overlay(&self, window: Native) -> Result<(), Code>;

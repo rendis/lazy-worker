@@ -21,6 +21,7 @@ pub struct Presentation {
     restore_panel: Option<bool>,
     /// What the settings ask for now.
     want: Want,
+    own: OwnCapture,
     tray_hidden: bool,
     floating_hidden: bool,
     launcher_hidden: bool,
@@ -46,6 +47,13 @@ struct Watch {
     own: bool,
 }
 
+/// What of this app captures the screen now.
+#[derive(Clone, Copy, Default)]
+struct OwnCapture {
+    meeting: bool,
+    board: bool,
+}
+
 pub fn refresh(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || update(&handle));
@@ -59,7 +67,7 @@ fn update(app: &AppHandle) {
     let preferences = tools.activity.preferences();
     let recorder = tools.meetings.recorder();
     let recording = recorder.recording().is_some();
-    let own = captures_itself(recorder.watching().is_some(), &preferences.meetings);
+    let meeting = captures_itself(recorder.watching().is_some(), &preferences.meetings);
     drop(tools);
     let want = Want { everything: preferences.hide_while_sharing, meetings: preferences.meetings.hide_on_capture && recording };
 
@@ -78,12 +86,8 @@ fn update(app: &AppHandle) {
         }
     }
     // The item of the system cannot say who captures: while this app reads shared screens, it is ignored.
-    if let Some(watch) = presentation.watch.as_mut() {
-        if watch.own != own {
-            watch._guard.own_capture(own);
-            watch.own = own;
-        }
-    }
+    presentation.own.meeting = meeting;
+    presentation.tell_own_capture();
     // A meeting window that is not covered by the system either: its pictures never reach a capture of the screen.
     floating::protect(app, preferences.meetings.hide_on_capture);
     if presentation.main_protected != want.meetings {
@@ -91,6 +95,14 @@ fn update(app: &AppHandle) {
         set_main_protected(app, want.meetings);
     }
     presentation.update_visibility(app);
+}
+
+/// A capture of Boards begins or ends. The watch hears it at once, because the next update could come after the picture.
+pub fn board_capture(app: &AppHandle, on: bool) {
+    if let Ok(mut presentation) = app.state::<Mutex<Presentation>>().lock() {
+        presentation.own.board = on;
+        presentation.tell_own_capture();
+    }
 }
 
 /// Ignoring the system's capture indicator only makes sense while this meeting
@@ -158,6 +170,14 @@ impl Presentation {
         self.hidden && (self.want.everything || self.want.meetings)
     }
 
+    fn tell_own_capture(&mut self) {
+        let own = self.own.meeting || self.own.board;
+        if let Some(watch) = self.watch.as_mut().filter(|watch| watch.own != own) {
+            watch._guard.own_capture(own);
+            watch.own = own;
+        }
+    }
+
     fn update_visibility(&mut self, app: &AppHandle) {
         if let Err(error) = self.apply_visibility(app) {
             eprintln!("Could not change presentation visibility: {error}");
@@ -222,6 +242,26 @@ mod tests {
         assert!(state.covering());
         state.hidden = false;
         assert!(!state.covering());
+    }
+
+    #[test]
+    fn a_board_capture_and_a_meeting_capture_hold_the_watch_together() {
+        struct Told(Arc<Mutex<Vec<bool>>>);
+        impl platform::Watching for Told {
+            fn own_capture(&self, on: bool) {
+                self.0.lock().unwrap().push(on);
+            }
+        }
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let mut state = Presentation {
+            watch: Some(Watch { _guard: Box::new(Told(told.clone())), session: Arc::new(()), own: false }),
+            ..Presentation::default()
+        };
+        for (meeting, board) in [(false, true), (true, true), (true, false), (false, false)] {
+            state.own = OwnCapture { meeting, board };
+            state.tell_own_capture();
+        }
+        assert_eq!(*told.lock().unwrap(), [true, false], "told once when it begins and once when both ended");
     }
 
     #[test]

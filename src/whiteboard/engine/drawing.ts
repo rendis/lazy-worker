@@ -2,10 +2,10 @@
  * Rendering in document coordinates, viewport projection, undo/redo history,
  * and CSP-safe Canvas2D PNG rasterization (omitting paper on Screen).
  */
-import { bandPath, inkOutline, stroke } from "./brush";
+import { bandPath, graphitePattern, inkOutline, stroke } from "./brush";
 import { codeBackground, lineHighlight } from "./code";
 import { contrast, displayStyle, opposite } from "./contrast";
-import { arrowHeads, arrowPath, foldSize, geometry, outline, strokePattern } from "./geometry";
+import { arrowHeads, arrowPath, foldSize, geometry, outline, strokePattern, svg } from "./geometry";
 import { showMedia } from "./media";
 import { narratedInk, narrationPhases, partialPath, revealedLines, revealVisual } from "./narration-visual";
 import { bounds } from "./selection";
@@ -21,16 +21,7 @@ import {
   type RotatedBox,
   type Viewport,
 } from "./types";
-import { codeRows, layoutTextLines, lettering, typography } from "./writing";
-
-export const ns = "http://www.w3.org/2000/svg";
-
-export function svg(tag: string, attrs: Record<string, string | number> = {}, ...children: (Node | string)[]): SVGElement {
-  const el = document.createElementNS(ns, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-  el.append(...children);
-  return el;
-}
+import { canvasFont, codeRows, fontStack, layoutTextLines, lettering, textBorder, typography } from "./writing";
 
 function stickyNote({ x, y, w, h, fill }: NoteObject): SVGElement {
   const fold = foldSize({ w, h });
@@ -149,9 +140,11 @@ export function client([x, y]: readonly [number, number], v: Viewport): Point2 {
 }
 
 export function visible(o: BoardObject, all: BoardObject[], box: Box): boolean {
-  const b = bounds([o], all);
-  return Boolean(b && b.x + b.w >= box.x && b.y + b.h >= box.y && b.x <= box.x + box.w && b.y <= box.y + box.h);
+  return overlaps(bounds([o], all), box);
 }
+
+export const overlaps = (b: Box | null, box: Box): boolean =>
+  Boolean(b && b.x + b.w >= box.x && b.y + b.h >= box.y && b.x <= box.x + box.w && b.y <= box.y + box.h);
 
 export function zoomAt(v: Viewport, p: Point2, level: number): Viewport {
   const [x, y] = world(p, v);
@@ -165,6 +158,8 @@ export type HistoryStack<T> = {
   readonly undoable: boolean;
   readonly redoable: boolean;
   push(next: T): void;
+  /** Replace the current state without adding a step. */
+  amend(next: T): void;
   undo(): boolean;
   redo(): boolean;
   markSaved(snapshot?: T): void;
@@ -201,6 +196,9 @@ export function history<T>(initial: T): HistoryStack<T> {
       future.length = 0;
       now = next;
     },
+    amend(next: T) {
+      now = next;
+    },
     undo: () => swap(past, future),
     redo: () => swap(future, past),
     markSaved(snapshot: T = now) {
@@ -215,6 +213,16 @@ type CaptureOptions = {
   anchorScene?: BoardObject[];
 };
 
+const MAX_PIXELS = 16_000_000;
+const MAX_SIDE = 8192;
+
+/** The requested scale, or the largest one that still produces an image. */
+export function fitScale({ w, h }: Box, scale: number): number {
+  // The margin covers rounding each side up to a whole pixel.
+  const limit = 0.998 * Math.min(MAX_SIDE / Math.max(w, h), Math.sqrt(MAX_PIXELS / (w * h)));
+  return Math.min(scale, limit);
+}
+
 /**
  * Renders the document region directly onto a 2D canvas without creating any
  * `blob:` or `data:` image URLs (100% compliant with Lazy Worker's strict CSP).
@@ -228,7 +236,7 @@ export async function renderToCanvas(
 ): Promise<HTMLCanvasElement> {
   const w = Math.ceil(box.w * scale);
   const h = Math.ceil(box.h * scale);
-  if (!(w > 0 && h > 0) || w * h > 16_000_000 || Math.max(w, h) > 8192) {
+  if (!(w > 0 && h > 0) || w * h > MAX_PIXELS || Math.max(w, h) > MAX_SIDE) {
     throw new Error("exportRegionTooLarge");
   }
   const canvas = document.createElement("canvas");
@@ -295,13 +303,18 @@ function drawPaperPattern(
     ctx.rotate((-box.angle * Math.PI) / 180);
     ctx.translate(-w / 2, -h / 2);
   }
-  const ox = ((-box.x * scale) % step + step) % step;
-  const oy = ((-box.y * scale) % step + step) % step;
+  // A turned page needs its pattern to reach past the corners.
+  const reach = box.angle ? Math.hypot(w, h) / 2 : 0;
+  const first = -step * (1 + Math.ceil(reach / step));
+  const right = w + step + reach;
+  const bottom = h + step + reach;
+  const ox = ((-box.x * scale) % step + step) % step + first;
+  const oy = ((-box.y * scale) % step + step) % step + first;
   if (p.pattern === "dots") {
     ctx.fillStyle = line;
     const r = Math.min(2, Math.max(0.75, scale));
-    for (let x = ox - step; x < w + step; x += step) {
-      for (let y = oy - step; y < h + step; y += step) {
+    for (let x = ox; x < right; x += step) {
+      for (let y = oy; y < bottom; y += step) {
         ctx.beginPath();
         ctx.arc(x + step / 2, y + step / 2, r, 0, Math.PI * 2);
         ctx.fill();
@@ -311,13 +324,13 @@ function drawPaperPattern(
     ctx.strokeStyle = line;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    for (let x = ox - step; x < w + step; x += step) {
-      ctx.moveTo(x, -step);
-      ctx.lineTo(x, h + step);
+    for (let x = ox; x < right; x += step) {
+      ctx.moveTo(x, first);
+      ctx.lineTo(x, bottom);
     }
-    for (let y = oy - step; y < h + step; y += step) {
-      ctx.moveTo(-step, y);
-      ctx.lineTo(w + step, y);
+    for (let y = oy; y < bottom; y += step) {
+      ctx.moveTo(first, y);
+      ctx.lineTo(right, y);
     }
     ctx.stroke();
   }
@@ -430,8 +443,7 @@ async function drawObjectToCanvas(
     const size = Math.min(o.w, o.h) * 0.78;
     ctx.font = `${size}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
     ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(o.glyph, o.x + o.w / 2, o.y + o.h / 2 + size * 0.04);
+    ctx.fillText(o.glyph, o.x + o.w / 2, o.y + o.h / 2 + size * 0.33);
   } else if (o.type === "image") {
     const sticker = lookupSticker(o.src);
     if (sticker) {
@@ -460,9 +472,10 @@ async function drawObjectToCanvas(
     const tape = o.type === "tape";
     const highlight = o.type === "highlight";
     const pencil = o.type === "pencil";
-    const opacity = tape ? (o.revealed ? 0.15 : 1) : (o.opacity ?? (highlight ? 0.38 : pencil ? 0.86 : 1));
+    const opacity = tape ? (o.revealed ? 0.15 : 1) : (o.opacity ?? (highlight ? 0.38 : pencil ? 0.9 : 1));
     ctx.globalAlpha = opacity;
     let color = o.color;
+    const ink = pencil ? graphitePattern(ctx, color, o.points[0]) : color;
     if (highlight && background && contrast(color, background) < 1.15) {
       const target = opposite(background) === "#000000" ? 0 : 255;
       const tint = (color.slice(1).match(/../g) ?? ["ff", "f1", "00"]).map(pair =>
@@ -471,7 +484,7 @@ async function drawObjectToCanvas(
       color = `rgb(${tint.join(",")})`;
     }
     if (o.points.length === 1) {
-      ctx.fillStyle = color;
+      ctx.fillStyle = highlight ? color : ink;
       if (tape) ctx.fillRect(o.points[0][0] - o.width / 2, o.points[0][1] - o.width / 2, o.width, o.width);
       else {
         ctx.beginPath();
@@ -485,7 +498,7 @@ async function drawObjectToCanvas(
       ctx.lineJoin = "round";
       ctx.stroke(new Path2D(bandPath(o.points, o.width, Boolean(o.straight), o.stability ?? 0.38)));
     } else {
-      ctx.fillStyle = color;
+      ctx.fillStyle = ink;
       ctx.fill(new Path2D(inkOutline(o.points, o.width, o)));
     }
   }
@@ -502,8 +515,7 @@ async function drawObjectToCanvas(
       ctx.roundRect(o.x, o.y, o.w, o.h, 8);
       ctx.fill();
       const step = style.size * style.lineHeight;
-      ctx.font = `${style.size}px monospace`;
-      ctx.textBaseline = "middle";
+      ctx.font = `${style.size}px ${fontStack("monospace")}`;
       const rows = codeRows(o, style);
       const words = phases.words < 1 ? revealedLines(rows.flatMap(row => row.runs.map(run => run.text)), phases.words) : null;
       let index = 0;
@@ -518,7 +530,7 @@ async function drawObjectToCanvas(
         let cursorX = o.x + style.padding;
         for (const run of row.runs) {
           ctx.fillStyle = run.color;
-          ctx.fillText(words ? words[index++] : run.text, cursorX, top + step / 2);
+          ctx.fillText(words ? words[index++] : run.text, cursorX, top + step / 2 + style.size * 0.33);
           cursorX += ctx.measureText(run.text).width;
         }
       });
@@ -531,16 +543,34 @@ async function drawObjectToCanvas(
       const step = style.size * style.lineHeight;
       const top = o.type === "shape" ? Math.max(0, (o.h - lines.length * step) / 2) : style.padding;
       const x = style.align === "center" ? o.x + o.w / 2 : style.align === "right" ? o.x + o.w - style.padding : o.x + style.padding;
-      ctx.font = `${o.italic ? "italic " : ""}${o.bold ? "bold " : ""}${style.size}px ${style.font}`;
+      ctx.font = canvasFont(o, style);
       ctx.fillStyle = style.textColor;
       ctx.textAlign = style.align;
-      ctx.textBaseline = "middle";
+      const ascent = ctx.measureText("x").fontBoundingBoxAscent;
+      const thickness = Math.max(1, style.size / 16);
       const align = style.align === "center" ? 0.5 : style.align === "right" ? 1 : 0;
       revealedLines(lines, phases.words).forEach((line, i) => {
         if (!line) return;
-        const shift = line === lines[i] ? 0 : align * (ctx.measureText(lines[i]).width - ctx.measureText(line).width);
-        ctx.fillText(line, x - shift, o.y + top + (i + 0.5) * step);
+        const { width } = ctx.measureText(line);
+        const shift = line === lines[i] ? 0 : align * (ctx.measureText(lines[i]).width - width);
+        const baseline = o.y + top + (i + 0.5) * step + style.size * 0.33;
+        ctx.fillText(line, x - shift, baseline);
+        const left = x - shift - align * width;
+        if (o.underline) ctx.fillRect(left, baseline + thickness, width, thickness);
+        if (o.strike) ctx.fillRect(left, baseline - ascent / 3, width, thickness);
       });
+    }
+    const border = textBorder(o);
+    if (border.width > 0) {
+      const inset = border.width / 2;
+      const dash = strokePattern(border.dash, border.width);
+      ctx.lineWidth = border.width;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = border.stroke;
+      if (dash !== "none") ctx.setLineDash(dash.split(" ").map(Number));
+      ctx.beginPath();
+      ctx.roundRect(o.x + inset, o.y + inset, o.w - border.width, o.h - border.width, o.language ? Math.max(0, 8 - inset) : 0);
+      ctx.stroke();
     }
     ctx.restore();
   }

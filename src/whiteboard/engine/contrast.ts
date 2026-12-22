@@ -2,6 +2,7 @@
  * Board color readability adaptation at render time.
  * Keeps stored user colors intact while ensuring legibility on any paper color.
  */
+import type { Message } from "../../i18n/messages";
 import type { BoardObject } from "./types";
 
 function luminance(hex: string): number {
@@ -18,6 +19,39 @@ export function contrast(a: string, b: string): number {
   const x = luminance(a);
   const y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** The words that name a color. A HEX code alone says nothing to a screen reader. */
+export function colorName(hex: string): Message {
+  const [r, g, b] = (hex.slice(1).match(/../g) ?? []).map(pair => parseInt(pair, 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const light = (max + min) / 2;
+  const range = max - min;
+  const saturation = range / (1 - Math.abs(2 * light - 1) || 1);
+  if (light > 0.97) return "wbColorWhite";
+  if (light < 0.06) return "wbColorBlack";
+  if (light < 0.93 && (range < 0.05 || saturation < 0.12)) {
+    if (light < 0.2) return "wbColorBlack";
+    if (light < 0.35) return "wbColorDarkGray";
+    return light > 0.75 ? "wbColorLightGray" : "wbColorGray";
+  }
+  const hue =
+    60 * (max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4);
+  if (light > 0.93) return range > 0.03 && hue < 75 ? "wbColorCream" : "wbColorWhite";
+  if (hue >= 12 && hue < 48 && light < 0.5 && saturation < 0.6) return "wbColorBrown";
+  const names: [number, Message][] = [
+    [12, "wbColorRed"],
+    [42, "wbColorOrange"],
+    [70, "wbColorYellow"],
+    [160, "wbColorGreen"],
+    [190, "wbColorTeal"],
+    [255, "wbColorBlue"],
+    [295, "wbColorPurple"],
+    [345, "wbColorPink"],
+    [361, "wbColorRed"],
+  ];
+  return names.find(([limit]) => hue < limit)![1];
 }
 
 export function opposite(color: string): "#000000" | "#ffffff" {

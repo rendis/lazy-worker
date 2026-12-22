@@ -651,7 +651,6 @@ pub enum Request {
     },
     DeleteWhiteboardBoard { id: String },
     StoreWhiteboardAsset { data_base64: String },
-    ExportWhiteboardFile { id: String },
     ImportWhiteboardFile {
         data_base64: String,
         #[serde(default)]

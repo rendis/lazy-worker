@@ -13,14 +13,12 @@ export function isAllowedMediaSrc(src: string): boolean {
   return (typeof location !== "undefined" && location.protocol === "http:" && src.startsWith(`blob:${location.origin}/`)) || src.startsWith("sticker:") || ALLOWED_MEDIA_URI.test(src);
 }
 
-// Match BoardStore::import_lwboard before allocating either bytes or a base64 copy.
-export async function readBoardFile(file: Blob): Promise<Uint8Array> {
-  if (!file.size || file.size > 32 * 1024 * 1024) throw new Error("whiteboardInvalidImport");
-  return new Uint8Array(await file.arrayBuffer());
-}
+/** `MAX_IMPORT_BYTES` in `whiteboard/storage/library.rs`, checked before allocating either bytes or a base64 copy. */
+export const MAX_BOARD_FILE_BYTES = 128 * 1024 * 1024;
 
-export function boardImportMessage(t: (en: string, es: string) => string): string {
-  return t("Choose a valid .lwboard file up to 32 MB.", "Elige un archivo .lwboard válido de hasta 32 MB.");
+export async function readBoardFile(file: Blob): Promise<Uint8Array> {
+  if (!file.size || file.size > MAX_BOARD_FILE_BYTES) throw new Error("whiteboardInvalidImport");
+  return new Uint8Array(await file.arrayBuffer());
 }
 
 /** Scale both axes together, including very narrow selection captures. */

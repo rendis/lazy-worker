@@ -5,20 +5,25 @@
  * `createdSeq` for Stage 6 Narration, and stroke-active callbacks for native
  * multi-display focus locking.
  */
+import { tr } from "../words";
 import { inkOutline, recognize } from "./brush";
 import { handleCursor } from "./cursors";
-import { client, history, paper, svg, visible, visual, world, zoomAt, type HistoryStack } from "./drawing";
+import { client, history, overlaps, paper, visual, world, zoomAt, type HistoryStack } from "./drawing";
 import {
   anchor,
   anchorPoint,
   anchorTarget,
   bendPoint,
+  distance,
   editElbow,
   elbowVertices,
   needsAnchorFrame,
+  reanchor,
   resizeViewport,
+  rotate,
   route,
   routeTween,
+  svg,
 } from "./geometry";
 import { animateStyle } from "./geometry-motion";
 import { showDegrees } from "./rotation";
@@ -29,13 +34,14 @@ import {
   erase,
   groupCommand,
   hit,
+  insidePolygon,
   lasso,
-  rotate,
   selectionFrame,
   selectionIds,
   transform,
   type TextLineBox,
 } from "./selection";
+import { growText } from "./writing";
 import {
   INK_TYPES,
   type AnchorRef,
@@ -58,6 +64,13 @@ import {
   type ToolStyles,
   type Viewport,
 } from "./types";
+
+// Changing one of these can leave a text box too short for its lines.
+const TEXT_LAYOUT = ["text", "size", "font", "bold", "italic", "lineHeight", "list", "language"];
+/** Presses closer together than this extend the previous undo step. */
+const MERGE_MS = 1000;
+
+const samePaper = (a: PaperStyle, b: PaperStyle): boolean => a.color === b.color && a.pattern === b.pattern;
 
 export const uid = (): string => crypto.randomUUID();
 
@@ -115,18 +128,6 @@ export const outlineBox = (b: Box): Point2[] => [
   [b.x, b.y + b.h],
 ];
 
-export function insidePolygon(p: Point2, poly: readonly Point2[]): boolean {
-  let result = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [x, y] = poly[i];
-    const [u, v] = poly[j];
-    if (y > p[1] !== v > p[1] && p[0] < ((u - x) * (p[1] - y)) / (v - y) + x) result = !result;
-  }
-  return result;
-}
-
-const distance = (p: readonly number[], q: readonly number[]): number => Math.hypot(p[0] - q[0], p[1] - q[1]);
-
 export function extent(points: readonly StrokePoint[]): Box {
   let x = Infinity;
   let y = Infinity;
@@ -154,12 +155,26 @@ export type EditorHooks = {
   onStrokeActive?: (active: boolean) => void;
 };
 
+/** What an object last painted as. A connector also depends on the shapes it joins. */
+type Painted = {
+  start?: BoardObject;
+  end?: BoardObject;
+  box: Box | null;
+  background?: string | null;
+  /** Only while it is on the canvas, so memory follows the visible detail. */
+  node?: SVGElement;
+};
+
 type DragState = {
   tool: EditorTool | "move" | "modify";
   origin: Point2;
   p: Point2;
   q?: Point2;
   points: StrokePoint[];
+  /** Furthest distance from the origin in screen pixels. A closed loop still travels. */
+  travel: number;
+  /** Time of the first sample. Stored samples are relative to it. */
+  began?: number;
   v: Viewport;
   handle?: string | null;
   id: string;
@@ -221,11 +236,12 @@ export class Editor {
 
   private timer: number | undefined;
   private strokeActive = false;
-  private playback?: {
-    scene: BoardObject[];
-    view: Box;
-    nodes: WeakMap<BoardObject, SVGElement | null>;
-  };
+  private readonly painted = new WeakMap<BoardObject, Painted>();
+  private shown = new Set<Painted>();
+  private frameRequest = 0;
+  private viewDirty = false;
+  private drawDrag: (() => void) | null = null;
+  private merge: { key: string; time: number; state: BoardState } | null = null;
 
   constructor(root: SVGSVGElement, hooks: EditorHooks) {
     this.root = root;
@@ -292,7 +308,7 @@ export class Editor {
 
   reset(doc?: Partial<BoardDocument>): void {
     this.cancel();
-    this.name = doc?.name || (document.documentElement.lang?.startsWith("es") ? "Sin título" : "Untitled");
+    this.name = doc?.name || tr("wbUntitled");
     this.nextCreatedSeq = Math.max(1, doc?.nextCreatedSeq ?? 1);
     const normalized = this.normalizeObjects(doc?.objects ?? []);
     this.log = history<BoardState>({
@@ -414,6 +430,22 @@ export class Editor {
     this.savedViewport = this.v;
   }
 
+  /** Samples can arrive faster than the screen refreshes. Paint their latest result once per frame. */
+  private schedule(drawDrag?: () => void): void {
+    if (drawDrag) this.drawDrag = drawDrag;
+    else this.viewDirty = true;
+    this.frameRequest ||= requestAnimationFrame(() => this.flushPaint());
+  }
+
+  flushPaint(): void {
+    cancelAnimationFrame(this.frameRequest);
+    this.frameRequest = 0;
+    const draw = this.drawDrag;
+    this.drawDrag = null;
+    if (this.viewDirty) this.paint();
+    draw?.();
+  }
+
   flushViewport(): void {
     const { x, y, zoom } = this.savedViewport;
     this.rememberViewport();
@@ -427,7 +459,7 @@ export class Editor {
     this.v = view;
     window.clearTimeout(this.viewportTimer);
     if (!continuous) this.viewportTimer = window.setTimeout(() => this.flushViewport(), 150);
-    this.paint();
+    this.schedule();
   }
 
   panBy(dx: number, dy: number): boolean {
@@ -457,26 +489,29 @@ export class Editor {
     return true;
   }
 
-  setPaper(next: PaperStyle): boolean {
-    if (this.transparent) return false;
-    this.commit(this.objects, next);
-    return true;
-  }
-
-  push(objects: BoardObject[], p: PaperStyle = this.log.state.paper): void {
-    const safePaper = this.transparent ? this.log.state.paper : p;
-    this.log.push({ objects, paper: safePaper });
-  }
-
-  commit(objects: BoardObject[], p?: PaperStyle): void {
-    this.push(objects, p);
+  /** Commits sharing a `merge` key in quick succession form a single undo step. */
+  commit(objects: BoardObject[], p?: PaperStyle, merge?: string): void {
+    const before = this.log.state;
+    const next = reanchor(before.objects, objects);
+    const page = p && !this.transparent ? p : before.paper;
+    if (samePaper(page, before.paper) && next.length === before.objects.length && next.every((o, i) => o === before.objects[i])) {
+      this.paint();
+      return;
+    }
+    const last = this.merge;
+    const time = performance.now();
+    const extend = Boolean(merge) && last?.key === merge && last?.state === before && time - last.time < MERGE_MS;
+    this.log[extend ? "amend" : "push"]({ objects: next, paper: page });
+    this.merge = merge ? { key: merge, time, state: this.log.state } : null;
     this.paint();
     this.rememberViewport();
     this.hooks.onMutated?.();
   }
 
-  patch(patch: Record<string, unknown>, force = false): void {
+  patch(change: Record<string, unknown> | ((o: BoardObject) => Record<string, unknown>), force = false): void {
     const old = this.ids.length === 1 ? this.selected[0] : null;
+    const patchFor = (o: BoardObject) => (typeof change === "function" ? change(o) : change);
+    const patch = old ? patchFor(old) : {};
     const style =
       old &&
       ["headStart", "headEnd", "shape", "filled", "fill"].some(k => k in patch && (old as Record<string, unknown>)[k] !== patch[k]) &&
@@ -491,9 +526,13 @@ export class Editor {
       !old.locked &&
       (this.displayRoute || route(old, this.objects));
     this.commit(
-      this.objects.map(o =>
-        this.ids.includes(o.id) && (!o.locked || force) ? ({ ...o, ...patch, createdSeq: o.createdSeq } as BoardObject) : o,
-      ),
+      this.objects.map(o => {
+        if (!this.ids.includes(o.id) || (o.locked && !force)) return o;
+        const values = patchFor(o);
+        if (Object.entries(values).every(([key, value]) => (o as Record<string, unknown>)[key] === value)) return o;
+        const next = { ...o, ...values, createdSeq: o.createdSeq } as BoardObject;
+        return TEXT_LAYOUT.some(key => key in values) ? growText(next) : next;
+      }),
     );
     if (Array.isArray(from)) this.animateRoute(from);
     else if (before && old && this.selected[0]) animateStyle(before, view(), old, this.selected[0]);
@@ -501,17 +540,13 @@ export class Editor {
 
   remove(ids: string[] = this.ids): void {
     const keep = this.objects.filter(o => !ids.includes(o.id) || o.locked);
-    const left = new Set(keep.map(o => o.id));
-    const clean = keep.map(o => {
-      if (o.type !== "arrow") return o;
-      let next: ArrowObject = o;
-      for (const k of ["start", "end"] as const) {
-        if (o[k] && !left.has(o[k]!.id)) next = { ...next, [k]: null, points: route(o, this.objects) };
-      }
-      return next;
-    });
     this.select();
-    this.commit(clean);
+    this.commit(keep);
+  }
+
+  /** The selection on its own. Connectors keep their current course when a shape they join stays behind. */
+  copied(): BoardObject[] {
+    return reanchor(this.objects, this.selected);
   }
 
   insert(items: BoardObject[]): void {
@@ -596,7 +631,11 @@ export class Editor {
       this.laserMarks.push(mark);
       this.laserLayer.append(draw(mark));
     } else {
-      this.laserMarks[this.laserMarks.length - 1].points.push(p);
+      const last = this.laserMarks.length - 1;
+      const mark = this.laserMarks[last];
+      mark.points.push(p);
+      // A grown mark is a new object, because boxes are remembered per object.
+      this.laserMarks[last] = { ...mark };
       const node = this.laserLayer.lastElementChild as SVGPolylineElement | null;
       if (node) {
         const next = this.root.createSVGPoint();
@@ -666,6 +705,7 @@ export class Editor {
   }
 
   paint(scene: BoardObject[] = this.objects, preview = false): void {
+    if (!preview) this.viewDirty = false;
     this.displayRoute = null;
     this.cancelFit?.();
     this.cancelFit = null;
@@ -683,44 +723,53 @@ export class Editor {
     this.handles.replaceChildren();
     this.layer.classList.toggle("erasing", this.tool === "eraser");
     const rendered = this.hooks.projectScene?.(scene) ?? scene;
-    // Playback projects immutable scene objects. Only the item being revealed
-    // changes identity. Reuse both the SVG and the visibility check for the rest.
-    const playback = preview && scene === this.objects && !this.editing && !this.drag;
-    const last = this.playback;
-    if (!playback) this.playback = undefined;
-    else if (!last || last.scene !== scene || last.view.x !== view.x || last.view.y !== view.y ||
-      last.view.w !== view.w || last.view.h !== view.h) {
-      this.playback = { scene, view, nodes: new WeakMap() };
-    }
-    const cache = this.playback?.nodes;
-    const fragment = cache ? null : document.createDocumentFragment();
-    const nodes = new Set<SVGElement>();
-    for (const o of rendered) {
-      let node = cache?.get(o);
-      if (node === undefined) {
-        // Hidden anchor targets still define the connector's original path.
-        node = visible(o, scene, view) ? this.render(o, scene, o.id === this.editing) : null;
-        if (node && !canErase(o)) node.classList.add("wb-eraser-protected");
-        cache?.set(o, node);
-      }
-      if (!node) continue;
-      if (fragment) fragment.append(node);
-      else nodes.add(node);
-    }
-    if (fragment) this.layer.replaceChildren(fragment);
-    else {
-      // Preserve unchanged nodes in place, including animated images.
-      for (const child of [...this.layer.children]) {
-        if (!nodes.has(child as SVGElement)) child.remove();
-      }
-      let cursor = this.layer.firstChild;
-      for (const node of nodes) {
-        if (node === cursor) cursor = cursor.nextSibling;
-        else this.layer.insertBefore(node, cursor);
-      }
-    }
+    this.syncLayer(rendered, scene, view);
     if (!this.contentHidden && !this.editing) this.drawSelection(scene, rendered);
     if (!preview) this.hooks.changed();
+  }
+
+  private syncLayer(rendered: BoardObject[], scene: BoardObject[], view: Box): void {
+    const background = this.transparent ? null : this.log.state.paper.color;
+    let byId: Map<string, BoardObject> | undefined;
+    // Hidden anchor targets still define the connector's original path.
+    const target = (ref?: AnchorRef | null) =>
+      ref ? (byId ??= new Map(scene.map(o => [o.id, o]))).get(ref.id) : undefined;
+    const shown = new Set<Painted>();
+    const nodes = new Set<Node>();
+    for (const o of rendered) {
+      const start = o.type === "arrow" ? target(o.start) : undefined;
+      const end = o.type === "arrow" ? target(o.end) : undefined;
+      let item = this.painted.get(o);
+      if (!item || item.start !== start || item.end !== end) {
+        item = { start, end, box: bounds([o], scene) };
+        this.painted.set(o, item);
+      }
+      if (!overlaps(item.box, view)) continue;
+      const editing = o.id === this.editing;
+      if (editing || !item.node || item.background !== background) {
+        const node = this.render(o, scene, editing);
+        if (!canErase(o)) node.classList.add("wb-eraser-protected");
+        item.node = node;
+        // The label is missing while its text is being edited.
+        item.background = editing ? undefined : background;
+      }
+      shown.add(item);
+      nodes.add(item.node);
+    }
+    for (const item of this.shown) if (!shown.has(item)) item.node = undefined;
+    this.shown = shown;
+    // Preserve unchanged nodes in place, including animated images.
+    for (const child of [...this.layer.childNodes]) if (!nodes.has(child)) child.remove();
+    let cursor = this.layer.firstChild;
+    for (const node of nodes) {
+      // A single object that moved back or forth must not shift all of the others.
+      if (cursor && cursor !== node && cursor.nextSibling === node) {
+        cursor.remove();
+        cursor = node as ChildNode;
+      }
+      if (node === cursor) cursor = cursor.nextSibling;
+      else this.layer.insertBefore(node, cursor);
+    }
   }
 
   drawSelection(scene: BoardObject[], rendered = scene): void {
@@ -826,6 +875,7 @@ export class Editor {
 
   undo(redo = false): void {
     const before = this.log.state;
+    this.merge = null;
     this.cancel();
     this.select();
     this.log[redo ? "redo" : "undo"]();
@@ -887,6 +937,7 @@ export class Editor {
       origin: pt,
       p,
       points: [],
+      travel: 0,
       v: this.v,
       handle,
       id: uid(),
@@ -947,16 +998,25 @@ export class Editor {
       if (tool === "arrow") {
         d.start = this.arrowAnchor(p);
         this.markAnchor("start", d.start);
-        d.points.push(p);
+        this.sample(d, p);
       }
       return;
     }
     this.move(pt);
   }
 
+  /** Keep strokes compact: hundredths of a unit, or finer when zoomed in, and tenths of a millisecond. */
+  private sample(d: DragState, [x, y]: Point2, pressure = 0, time = performance.now()): void {
+    d.began ??= time;
+    const scale = 10 ** Math.max(2, Math.ceil(Math.log10(d.v.zoom)) + 1);
+    const round = (n: number, unit: number) => Math.round(n * unit) / unit;
+    d.points.push([round(x, scale), round(y, scale), round(pressure, 100), round(time - d.began, 10)]);
+  }
+
   move(pt: Point2, shift = false, pressure = 0, time = performance.now()): void {
     const d = this.drag;
     if (!d) return;
+    d.travel = Math.max(d.travel, distance(d.origin, pt));
     let q = world(pt, d.v);
     const { tool, p, b, handle } = d;
     const dx = q[0] - p[0];
@@ -985,7 +1045,7 @@ export class Editor {
       q = [p[0] + Math.cos(a) * distance(p, q), p[1] + Math.sin(a) * distance(p, q)];
     }
     if (!d.points.length || distance(d.points[d.points.length - 1], q) * z > 0.35) {
-      d.points.push([q[0], q[1], pressure, time]);
+      this.sample(d, q, pressure, time);
     }
     d.q = q;
     const points = d.points;
@@ -997,7 +1057,7 @@ export class Editor {
       let changed: BoardObject[];
       const angle = "angle" in b ? b.angle : 0;
       if (tool === "move") {
-        changed = transform(this.selected, b, { ...b, x: b.x + dx, y: b.y + dy });
+        changed = dx || dy ? transform(this.selected, b, { ...b, x: b.x + dx, y: b.y + dy }) : this.selected;
       } else if (handle === "rotate") {
         const center: Point2 = [b.x + b.w / 2, b.y + b.h / 2];
         const ang = (v: Point2) => Math.atan2(v[1] - center[1], v[0] - center[0]);
@@ -1019,7 +1079,8 @@ export class Editor {
           to = { ...b, w, x: handle === "left" ? b.x + b.w - w : b.x };
         }
         const aligned = angle ? transform(this.selected, b, b, -angle) : this.selected;
-        changed = transform(aligned, b, to);
+        const upward = handle === "corner0" || handle === "corner1";
+        changed = transform(aligned, b, to).map(o => (o.locked ? o : growText(o, upward)));
         if (angle) changed = transform(changed, b, b, angle);
       } else {
         const o = this.selected[0];
@@ -1042,7 +1103,7 @@ export class Editor {
       }
       const byId = new Map(changed.map(o => [o.id, o]));
       d.scene = this.objects.map(o => byId.get(o.id) || o);
-      this.paint(d.scene, true);
+      this.schedule(() => this.drag === d && this.paint(d.scene, true));
       return;
     }
 
@@ -1057,21 +1118,24 @@ export class Editor {
         const targets = new Set(visible.map(o => o.id));
         d.scene = scene.flatMap(o => targets.has(o.id) ? sweep([o]) : [o]);
       }
-      this.paint(d.scene, true);
-      this.updateEraser(pt);
+      this.pointer = pt;
+      this.schedule(() => this.drag === d && this.paint(d.scene, true));
       return;
     }
 
     if (tool === "select") {
       d.poly = this.styles.select.free ? points.map(v => [v[0], v[1]] as Point2) : outlineBox(boxFromPoints(p, q));
-      this.handles.replaceChildren(
-        svg("polygon", {
-          points: d.poly.map(v => client(v, this.v)).join(" "),
-          fill: "#1e78dc0b",
-          stroke: "#2277e3",
-          "stroke-dasharray": "3 4",
-        }),
-      );
+      this.schedule(() => {
+        if (this.drag !== d || !d.poly) return;
+        this.handles.replaceChildren(
+          svg("polygon", {
+            points: d.poly.map(v => client(v, this.v)).join(" "),
+            fill: "#1e78dc0b",
+            stroke: "#2277e3",
+            "stroke-dasharray": "3 4",
+          }),
+        );
+      });
       return;
     }
 
@@ -1141,7 +1205,9 @@ export class Editor {
     }
 
     d.item = o;
-    this.showPreview(d.converted || o);
+    this.schedule(() => {
+      if (this.drag === d && d.item) this.showPreview(d.converted || d.item);
+    });
     if (tool === "arrow" && o.type === "arrow") {
       if (d.start && distance(p, q) * z < 3) this.markAnchor("end", null);
       else this.showAnchorHint(o, "end");
@@ -1301,7 +1367,7 @@ export class Editor {
       if (d.selectOnTap || this.ids.length) this.paint();
       return;
     }
-    if (d.tape && distance(d.p, d.q || d.p) * this.v.zoom < 4) {
+    if (d.tape && d.travel < 4) {
       this.commit(this.objects.map(o => (o === d.tape ? { ...o, revealed: !o.revealed } : o)));
       return;
     }

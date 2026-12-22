@@ -6,6 +6,10 @@
 //! - Encrypts library index, board documents, media blobs, and previews at rest with XChaCha20-Poly1305.
 //! - Opaque hex filenames, `0700` directories, `0600` files, atomic temp+fsync+rename commits.
 //! - Never regenerates a key over existing encrypted data and never falls back to plaintext on failure.
+//! - A file that a newer version wrote is refused and left as it is.
+//! - The index before the last commit stays in `index.prev.enc`. When `index.enc` is damaged it is set aside, never
+//!   overwritten, and the library comes back from that copy and the documents on disk.
+//! - Unused media goes once per process, never on delete: an open board can still undo back to it.
 //! - Title-only search: never inspects document bodies, notes, or code blocks.
 //! - Media blobs are stored once under `assets/<opaque>.enc`, separate from frequent document edits.
 
@@ -20,9 +24,13 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
@@ -35,13 +43,18 @@ pub const KEY_NAME: SecretName<'static> = SecretName {
 const MAX_GALLERY_BYTES: usize = 16 * 1024 * 1024;
 const GALLERY_AAD: &[u8] = b"lw-wb-gallery:v1";
 const MAX_ASSET_BYTES: usize = 16 * 1024 * 1024;
-const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
-const MAX_IMPORT_OBJECTS: usize = 20_000;
-const MAX_IMPORT_ASSETS: usize = 256;
-const MAX_IMPORT_STROKE_POINTS: usize = 500_000;
-const MAX_OBJECT_TEXT_CHARS: usize = 200_000;
+/// A `.lwboard` file, on import and on export (`readBoardFile` in `src/whiteboard/engine/media.ts` has the same limit).
+pub const MAX_IMPORT_BYTES: usize = 128 * 1024 * 1024;
+/// The document of one board, without its media.
+const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_IMPORT_OBJECTS: usize = 100_000;
+const MAX_IMPORT_ASSETS: usize = 1024;
+const MAX_IMPORT_STROKE_POINTS: usize = 2_000_000;
+const MAX_OBJECT_TEXT_CHARS: usize = 1_000_000;
 const MAX_FOLDER_DEPTH: usize = 5;
 const INDEX_AAD: &[u8] = b"lw-wb-index:v1";
+/// The version of `library.meta`, the index and the gallery that this build reads and writes.
+const VERSION: u32 = 1;
 const LWBOARD_SCHEMA: &str = "lazy-worker.board.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +64,8 @@ pub enum StorageError {
     KeyAccessDenied,
     KeyMissing,
     DecryptFailed,
+    NewerVersion,
+    BoardTooLarge,
     IoFailed,
     NotFound,
     InvalidId,
@@ -69,6 +84,8 @@ impl StorageError {
             Self::KeyAccessDenied => "whiteboardKeyDenied",
             Self::KeyMissing => "whiteboardKeyMissing",
             Self::DecryptFailed => "whiteboardDecryptFailed",
+            Self::NewerVersion => "whiteboardNewerVersion",
+            Self::BoardTooLarge => "whiteboardBoardTooLarge",
             Self::IoFailed => "whiteboardStorageFailed",
             Self::NotFound => "whiteboardNotFound",
             Self::InvalidId => "whiteboardInvalidId",
@@ -156,11 +173,44 @@ pub struct StoredAsset {
     pub bytes_len: usize,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AssetEnvelope {
-    mime: String,
-    bytes: Vec<u8>,
+/// The only part read before the rest, so a newer layout is told apart from a damaged file.
+#[derive(Deserialize)]
+struct Versioned {
+    version: u32,
+}
+
+/// An asset inside its seal: `ASSET_MAGIC`, the format version, the length of the MIME type, the MIME type, the bytes.
+const ASSET_MAGIC: &[u8] = b"LWBA";
+const ASSET_VERSION: u8 = 1;
+
+fn encode_asset(mime: &str, bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(ASSET_MAGIC.len() + 2 + mime.len() + bytes.len()));
+    out.extend_from_slice(ASSET_MAGIC);
+    out.extend_from_slice(&[ASSET_VERSION, mime.len() as u8]);
+    out.extend_from_slice(mime.as_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
+fn decode_asset(plain: &[u8]) -> Result<(String, Vec<u8>), StorageError> {
+    let Some(rest) = plain.strip_prefix(ASSET_MAGIC) else {
+        // Development builds before the first release stored a JSON object with the bytes as numbers.
+        #[derive(Deserialize)]
+        struct Legacy {
+            mime: String,
+            bytes: Vec<u8>,
+        }
+        let old: Legacy = serde_json::from_slice(plain).map_err(|_| StorageError::DecryptFailed)?;
+        return Ok((old.mime, old.bytes));
+    };
+    let (&version, rest) = rest.split_first().ok_or(StorageError::DecryptFailed)?;
+    if version > ASSET_VERSION {
+        return Err(StorageError::NewerVersion);
+    }
+    let (&length, rest) = rest.split_first().ok_or(StorageError::DecryptFailed)?;
+    let (mime, bytes) = rest.split_at_checked(length as usize).ok_or(StorageError::DecryptFailed)?;
+    let mime = std::str::from_utf8(mime).map_err(|_| StorageError::DecryptFailed)?;
+    Ok((mime.to_owned(), bytes.to_vec()))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -243,12 +293,20 @@ impl DemoBoard {
 struct UnlockedState {
     key: SecretKey,
     index: LibraryIndex,
+    /// The board saved last and the fingerprint of what it holds, so a change of view alone is not an edit.
+    content: Option<(String, u64)>,
 }
 
+/// Clones share one library: the sweep runs on a clone in its own thread.
+#[derive(Clone)]
 pub struct BoardStore {
     root: PathBuf,
     secrets: Arc<dyn SecretStore>,
-    state: Mutex<Option<UnlockedState>>,
+    state: Arc<Mutex<Option<UnlockedState>>>,
+    /// Set by the first unlock of this process. A later one, after sleep or lock, finds boards that can still undo.
+    swept: Arc<AtomicBool>,
+    /// Set by any write that can drop a reference to an asset, which ends a sweep under way.
+    edited: Arc<AtomicBool>,
     respect_keychain_gate: bool,
 }
 
@@ -257,7 +315,9 @@ impl BoardStore {
         Self {
             root,
             secrets,
-            state: Mutex::new(None),
+            state: Arc::default(),
+            swept: Arc::default(),
+            edited: Arc::default(),
             respect_keychain_gate: true,
         }
     }
@@ -267,7 +327,9 @@ impl BoardStore {
         Self {
             root,
             secrets,
-            state: Mutex::new(None),
+            state: Arc::default(),
+            swept: Arc::default(),
+            edited: Arc::default(),
             respect_keychain_gate: false,
         }
     }
@@ -278,6 +340,10 @@ impl BoardStore {
 
     fn index_path(&self) -> PathBuf {
         self.root.join("index.enc")
+    }
+
+    fn previous_index_path(&self) -> PathBuf {
+        self.root.join("index.prev.enc")
     }
 
     fn docs_dir(&self) -> PathBuf {
@@ -308,12 +374,15 @@ impl BoardStore {
             result => result,
         }
         .map_err(|_| StorageError::DecryptFailed)?;
-        let plain = crypto::open(key, &Self::doc_aad(&board.id), &sealed)
-            .map_err(|_| StorageError::DecryptFailed)?;
-        let mut document: Value = serde_json::from_slice(&plain).map_err(|_| StorageError::DecryptFailed)?;
+        let mut document = Self::open_document(key, &board.id, &sealed)?;
         let fields = document.as_object_mut().ok_or(StorageError::DecryptFailed)?;
         fields.insert("name".into(), Value::String(board.title.clone()));
         Ok(document)
+    }
+
+    fn open_document(key: &SecretKey, id: &str, sealed: &[u8]) -> Result<Value, StorageError> {
+        let plain = crypto::open(key, &Self::doc_aad(id), sealed).map_err(|_| StorageError::DecryptFailed)?;
+        serde_json::from_slice(&plain).map_err(|_| StorageError::DecryptFailed)
     }
 
     fn asset_path(&self, id: &str) -> PathBuf {
@@ -344,7 +413,7 @@ impl BoardStore {
     }
 
     fn has_any_encrypted_data(&self) -> bool {
-        if self.index_path().exists() || self.gallery_path().exists() {
+        if [self.index_path(), self.previous_index_path(), self.gallery_path()].iter().any(|path| path.exists()) {
             return true;
         }
         for dir in [self.docs_dir(), self.assets_dir(), self.previews_dir()] {
@@ -365,7 +434,7 @@ impl BoardStore {
     }
 
     fn write_meta(&self, state: MetaState) -> Result<(), StorageError> {
-        let bytes = serde_json::to_vec(&LibraryMeta { version: 1, state }).map_err(|_| StorageError::IoFailed)?;
+        let bytes = serde_json::to_vec(&LibraryMeta { version: VERSION, state }).map_err(|_| StorageError::IoFailed)?;
         atomic_write_private(&self.meta_path(), &bytes)
     }
 
@@ -384,6 +453,9 @@ impl BoardStore {
         }
 
         let meta = self.read_meta();
+        if meta.as_ref().is_some_and(|meta| meta.version > VERSION) {
+            return Err(StorageError::NewerVersion);
+        }
         let has_data = self.has_any_encrypted_data();
         let existing_library = matches!(meta.as_ref().map(|m| m.state), Some(MetaState::Ready)) || has_data;
 
@@ -395,11 +467,22 @@ impl BoardStore {
                 .map_err(|_| StorageError::KeyAccessDenied)?;
             let raw = secret.ok_or(StorageError::KeyMissing)?;
             let key = SecretKey::from_slice(&raw).ok_or(StorageError::DecryptFailed)?;
-            let sealed = fs::read(self.index_path()).map_err(|_| StorageError::DecryptFailed)?;
-            let plain = crypto::open(&key, INDEX_AAD, &sealed).map_err(|_| StorageError::DecryptFailed)?;
-            let index: LibraryIndex =
-                serde_json::from_slice(&plain).map_err(|_| StorageError::DecryptFailed)?;
-            *guard = Some(UnlockedState { key, index });
+            let index = match self.read_index(&key, &self.index_path()) {
+                Ok(index) => {
+                    if !self.swept.swap(true, Ordering::SeqCst) {
+                        self.start_sweep();
+                    }
+                    index
+                }
+                Err(StorageError::DecryptFailed) => {
+                    let index = self.recover_index(&key)?;
+                    // No sweep in this process: a board whose document did not open is not in the index any more.
+                    self.swept.store(true, Ordering::SeqCst);
+                    index
+                }
+                Err(err) => return Err(err),
+            };
+            *guard = Some(UnlockedState { key, index, content: None });
             return Ok(guard.as_mut().expect("just inserted"));
         }
 
@@ -423,66 +506,129 @@ impl BoardStore {
         };
 
         let index = LibraryIndex {
-            version: 1,
+            version: VERSION,
             folders: Vec::new(),
             boards: Vec::new(),
         };
-        let index_bytes = Zeroizing::new(serde_json::to_vec(&index).map_err(|_| StorageError::IoFailed)?);
-        let sealed = crypto::seal(&key, INDEX_AAD, &index_bytes);
-        atomic_write_private(&self.index_path(), &sealed)?;
+        self.persist_index_value(&key, &index)?;
         self.write_meta(MetaState::Ready)?;
+        self.swept.store(true, Ordering::SeqCst);
 
-        *guard = Some(UnlockedState { key, index });
+        *guard = Some(UnlockedState { key, index, content: None });
         Ok(guard.as_mut().expect("just inserted"))
     }
 
     fn persist_index_value(&self, key: &SecretKey, index: &LibraryIndex) -> Result<(), StorageError> {
         let plain = Zeroizing::new(serde_json::to_vec(index).map_err(|_| StorageError::IoFailed)?);
         let sealed = crypto::seal(key, INDEX_AAD, &plain);
+        // The index in place becomes the previous copy. A link, because the rename below gives the new one another file.
+        let link = self.root.join(format!(".{}.tmp", random_opaque_id()));
+        if fs::hard_link(self.index_path(), &link).is_ok() && fs::rename(&link, self.previous_index_path()).is_err() {
+            let _ = fs::remove_file(&link);
+        }
         atomic_write_private(&self.index_path(), &sealed)
     }
 
-    /// Delete only blobs unused by both the board library and the personal gallery.
-    fn gc_unreferenced_assets(&self, unlocked: &UnlockedState) {
-        let mut live = HashSet::new();
-        for board in &unlocked.index.boards {
-            let Ok(doc) = self.read_document(&unlocked.key, board) else {
-                // Never delete assets when a remaining board is unreadable.
-                return;
-            };
-            collect_asset_ids(&doc, &mut live);
+    /// `DecryptFailed` means damaged or missing. A file that the system would not read is not damaged.
+    fn read_index(&self, key: &SecretKey, path: &Path) -> Result<LibraryIndex, StorageError> {
+        let sealed = fs::read(path).map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => StorageError::DecryptFailed,
+            _ => StorageError::IoFailed,
+        })?;
+        let plain = crypto::open(key, INDEX_AAD, &sealed).map_err(|_| StorageError::DecryptFailed)?;
+        let found: Versioned = serde_json::from_slice(&plain).map_err(|_| StorageError::DecryptFailed)?;
+        if found.version > VERSION {
+            return Err(StorageError::NewerVersion);
         }
-        let Ok(gallery) = self.read_gallery_with_key(&unlocked.key) else {
-            return;
-        };
-        if let Some(json) = gallery {
-            let Ok(data) = serde_json::from_str::<Value>(&json) else {
-                return;
+        serde_json::from_slice(&plain).map_err(|_| StorageError::DecryptFailed)
+    }
+
+    /// Brings the library back from the previous index, which one commit can separate from the documents: a board
+    /// created in that commit returns from its document, and one deleted in it has no document and stays deleted.
+    /// A wrong key opens neither index, so it changes nothing on disk.
+    fn recover_index(&self, key: &SecretKey) -> Result<LibraryIndex, StorageError> {
+        let mut index = self.read_index(key, &self.previous_index_path())?;
+        index.boards.retain(|board| {
+            self.doc_path(&board.id).exists() || self.staged_path(&board.id, board.revision).exists()
+        });
+        for entry in fs::read_dir(self.docs_dir()).map_err(|_| StorageError::IoFailed)?.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".enc")) else { continue };
+            if !is_valid_opaque_id(id) || index.boards.iter().any(|board| board.id == id) {
+                continue;
+            }
+            let Some(document) = fs::read(entry.path()).ok().and_then(|sealed| Self::open_document(key, id, &sealed).ok()) else {
+                continue;
             };
+            let now = now_ms();
+            index.boards.push(BoardSummary {
+                id: id.to_owned(),
+                title: document["name"].as_str().unwrap_or("Untitled").to_owned(),
+                folder_id: None,
+                favorite: false,
+                created_at: now,
+                updated_at: now,
+                last_opened_at: now,
+                revision: 1,
+            });
+        }
+        if self.index_path().exists() {
+            fs::rename(self.index_path(), self.root.join(format!("index.damaged-{}.enc", now_ms())))
+                .map_err(|_| StorageError::IoFailed)?;
+        }
+        self.persist_index_value(key, &index)?;
+        eprintln!("Lazy Worker: the Boards index was damaged. It was set aside and the library came back from the previous copy.");
+        Ok(index)
+    }
+
+    /// Lists what the sweep may remove, while the caller holds the library: assets stored later are not on the list. The
+    /// rest runs on a thread of its own. Temporary files are of a process that ended, so they go at once.
+    fn start_sweep(&self) {
+        let mut assets = Vec::new();
+        for dir in [self.root.clone(), self.docs_dir(), self.assets_dir(), self.previews_dir()] {
+            for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let temporary = name.strip_prefix('.').and_then(|name| name.strip_suffix(".tmp"));
+                if temporary.is_some_and(is_valid_opaque_id) {
+                    let _ = fs::remove_file(entry.path());
+                } else if let Some(id) = name.strip_suffix(".enc").filter(|id| dir == self.assets_dir() && is_valid_opaque_id(id)) {
+                    assets.push(id.to_owned());
+                }
+            }
+        }
+        if !assets.is_empty() {
+            let store = self.clone();
+            let _ = std::thread::Builder::new().name("whiteboard-sweep".into()).spawn(move || store.sweep(&assets));
+        }
+    }
+
+    /// Removes the assets that no board and no gallery entry uses. It takes the library for one document at a time, and
+    /// gives up, until the next launch, when an edit, a lock or an unreadable file leaves any doubt.
+    pub(super) fn sweep(&self, assets: &[String]) -> Option<()> {
+        let mut live = HashSet::new();
+        let boards = self.state.lock().ok()?.as_ref()?.index.boards.clone();
+        for board in &boards {
+            let guard = self.state.lock().ok()?;
+            let unlocked = guard.as_ref().filter(|_| !self.edited.load(Ordering::SeqCst))?;
+            collect_asset_ids(&self.read_document(&unlocked.key, board).ok()?, &mut live);
+        }
+        let guard = self.state.lock().ok()?;
+        let unlocked = guard.as_ref().filter(|_| !self.edited.load(Ordering::SeqCst))?;
+        if let Some(json) = self.read_gallery_with_key(&unlocked.key).ok()? {
+            let data: Value = serde_json::from_str(&json).ok()?;
             for section in ["saved", "recent"] {
-                let Some(entries) = data[section].as_array() else {
-                    return;
-                };
+                let entries = data[section].as_array()?;
                 collect_image_sources(entries, &mut live);
                 for entry in entries {
                     collect_asset_ids(entry, &mut live);
                 }
             }
         }
-        let Ok(entries) = fs::read_dir(self.assets_dir()) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("enc") {
-                continue;
-            }
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                if is_valid_opaque_id(stem) && !live.contains(stem) {
-                    let _ = fs::remove_file(path);
-                }
-            }
+        for id in assets.iter().filter(|id| !live.contains(*id)) {
+            let _ = fs::remove_file(self.asset_path(id));
         }
+        Some(())
     }
 
     /// Drops the in-memory key (for example on system lock or clean shutdown) without deleting any files.
@@ -730,7 +876,8 @@ impl BoardStore {
         let document = self.read_document(&unlocked.key, board)?;
         board.last_opened_at = now_ms();
         let summary = board.clone();
-        self.persist_index_value(&unlocked.key, &next)?;
+        // When the board was opened is not worth refusing to show it, for example on a full disk.
+        let _ = self.persist_index_value(&unlocked.key, &next);
         unlocked.index = next;
         Ok(BoardRecord { summary, document })
     }
@@ -760,12 +907,24 @@ impl BoardStore {
         }
         let mut next = unlocked.index.clone();
         let board = &mut next.boards[pos];
-        board.revision = board.revision.checked_add(1).ok_or(StorageError::RevisionConflict)?;
-        board.updated_at = now_ms();
         // Renames are metadata operations. An older editor snapshot must not undo one.
         let fields = document.as_object_mut().ok_or(StorageError::InvalidImport)?;
         fields.insert("name".into(), Value::String(board.title.clone()));
         let plain = Zeroizing::new(serde_json::to_vec(&document).map_err(|_| StorageError::IoFailed)?);
+        if plain.len() > MAX_DOCUMENT_BYTES {
+            return Err(StorageError::BoardTooLarge);
+        }
+        // Looking around a board saves its view, which is not an edit of it.
+        let content = content_fingerprint(&document);
+        let before = match &unlocked.content {
+            Some((saved, before)) if saved == id => Some(*before),
+            _ => self.read_document(&unlocked.key, board).ok().map(|before| content_fingerprint(&before)),
+        };
+        if before != Some(content) {
+            board.updated_at = now_ms();
+        }
+        board.revision = board.revision.checked_add(1).ok_or(StorageError::RevisionConflict)?;
+        self.edited.store(true, Ordering::SeqCst);
         let sealed = crypto::seal(&unlocked.key, &Self::doc_aad(id), &plain);
         let staged = self.staged_path(&board.id, board.revision);
         atomic_write_private(&staged, &sealed)?;
@@ -776,6 +935,7 @@ impl BoardStore {
         }
         let previous = self.staged_path(id, unlocked.index.boards[pos].revision);
         unlocked.index = next;
+        unlocked.content = Some((id.to_owned(), content));
         let _ = fs::rename(staged, self.doc_path(id));
         let _ = fs::remove_file(previous);
         Ok(summary)
@@ -806,8 +966,10 @@ impl BoardStore {
             .ok_or(StorageError::NotFound)?;
         if let Some(t) = title {
             let clean = t.trim();
-            if !clean.is_empty() {
-                board.title = clean.chars().take(160).collect();
+            let clean: String = clean.chars().take(160).collect();
+            if !clean.is_empty() && clean != board.title {
+                board.title = clean;
+                board.updated_at = now_ms();
             }
         }
         if let Some(fid) = folder_id {
@@ -816,7 +978,6 @@ impl BoardStore {
         if let Some(fav) = favorite {
             board.favorite = fav;
         }
-        board.updated_at = now_ms();
         let summary = board.clone();
         self.persist_index_value(&unlocked.key, &next)?;
         unlocked.index = next;
@@ -832,13 +993,13 @@ impl BoardStore {
         let mut next = unlocked.index.clone();
         let pos = next.boards.iter().position(|b| b.id == id).ok_or(StorageError::NotFound)?;
         let revision = next.boards.remove(pos).revision;
+        self.edited.store(true, Ordering::SeqCst);
         self.persist_index_value(&unlocked.key, &next)?;
         unlocked.index = next;
         let _ = fs::remove_file(self.staged_path(id, revision));
         let _ = fs::remove_file(self.staged_path(id, revision.saturating_add(1)));
         let _ = fs::remove_file(self.doc_path(id));
         let _ = fs::remove_file(self.preview_path(id));
-        self.gc_unreferenced_assets(unlocked);
         Ok(build_snapshot(&unlocked.index))
     }
 
@@ -851,12 +1012,7 @@ impl BoardStore {
         let mut guard = self.state.lock().map_err(|_| StorageError::IoFailed)?;
         let unlocked = self.ensure_unlocked(&mut guard, false)?;
         let id = random_opaque_id();
-        let env = AssetEnvelope {
-            mime: mime.clone(),
-            bytes: bytes.to_vec(),
-        };
-        let plain = Zeroizing::new(serde_json::to_vec(&env).map_err(|_| StorageError::IoFailed)?);
-        let sealed = crypto::seal(&unlocked.key, &Self::asset_aad(&id), &plain);
+        let sealed = crypto::seal(&unlocked.key, &Self::asset_aad(&id), &encode_asset(&mime, bytes));
         atomic_write_private(&self.asset_path(&id), &sealed)?;
         Ok(StoredAsset {
             uri: format!("board-asset://{id}"),
@@ -872,11 +1028,13 @@ impl BoardStore {
         }
         let mut guard = self.state.lock().map_err(|_| StorageError::IoFailed)?;
         let unlocked = self.ensure_unlocked(&mut guard, automatic)?;
+        self.read_asset_with_key(&unlocked.key, id)
+    }
+
+    fn read_asset_with_key(&self, key: &SecretKey, id: &str) -> Result<(String, Vec<u8>), StorageError> {
         let sealed = fs::read(self.asset_path(id)).map_err(|_| StorageError::NotFound)?;
-        let plain = crypto::open(&unlocked.key, &Self::asset_aad(id), &sealed)
-            .map_err(|_| StorageError::DecryptFailed)?;
-        let env: AssetEnvelope = serde_json::from_slice(&plain).map_err(|_| StorageError::DecryptFailed)?;
-        Ok((env.mime, env.bytes))
+        let plain = crypto::open(key, &Self::asset_aad(id), &sealed).map_err(|_| StorageError::DecryptFailed)?;
+        decode_asset(&plain)
     }
 
     fn gallery_path(&self) -> PathBuf {
@@ -903,6 +1061,10 @@ impl BoardStore {
         }
         let plain = crypto::open(key, GALLERY_AAD, &sealed).map_err(|_| StorageError::DecryptFailed)?;
         let json = std::str::from_utf8(&plain).map_err(|_| StorageError::DecryptFailed)?;
+        let found: Versioned = serde_json::from_str(json).map_err(|_| StorageError::DecryptFailed)?;
+        if found.version > VERSION {
+            return Err(StorageError::NewerVersion);
+        }
         Ok(Some(json.to_owned()))
     }
 
@@ -921,11 +1083,12 @@ impl BoardStore {
             _recent: Vec<serde::de::IgnoredAny>,
         }
         let gallery: Gallery = serde_json::from_str(json).map_err(|_| StorageError::InvalidImport)?;
-        if gallery.version != 1 || !json.trim_start().starts_with('{') {
+        if gallery.version != VERSION || !json.trim_start().starts_with('{') {
             return Err(StorageError::InvalidImport);
         }
         let mut guard = self.state.lock().map_err(|_| StorageError::IoFailed)?;
         let unlocked = self.ensure_unlocked(&mut guard, false)?;
+        self.edited.store(true, Ordering::SeqCst);
         let sealed = crypto::seal(&unlocked.key, GALLERY_AAD, json.as_bytes());
         atomic_write_private(&self.gallery_path(), &sealed)
     }
@@ -975,18 +1138,22 @@ impl BoardStore {
         let document = self.read_document(&unlocked.key, &summary)?;
         let mut referenced = HashSet::new();
         collect_asset_ids(&document, &mut referenced);
+        if !within_import_limits(&document, referenced.len()) {
+            return Err(StorageError::BoardTooLarge);
+        }
         let mut assets = Vec::new();
+        let mut media_bytes = 0;
         for asset_id in referenced {
-            let asset_sealed = fs::read(self.asset_path(&asset_id)).map_err(|_| StorageError::DecryptFailed)?;
-            let asset_plain = crypto::open(&unlocked.key, &Self::asset_aad(&asset_id), &asset_sealed)
-                .map_err(|_| StorageError::DecryptFailed)?;
-            let env: AssetEnvelope =
-                serde_json::from_slice(&asset_plain).map_err(|_| StorageError::DecryptFailed)?;
-            assets.push(LwBoardAsset {
-                id: asset_id,
-                mime: env.mime,
-                data_base64: BASE64.encode(&env.bytes),
-            });
+            let (mime, bytes) = self.read_asset_with_key(&unlocked.key, &asset_id).map_err(|err| match err {
+                StorageError::NotFound => StorageError::DecryptFailed,
+                err => err,
+            })?;
+            let data_base64 = BASE64.encode(&bytes);
+            media_bytes += data_base64.len();
+            if media_bytes > MAX_IMPORT_BYTES {
+                return Err(StorageError::BoardTooLarge);
+            }
+            assets.push(LwBoardAsset { id: asset_id, mime, data_base64 });
         }
 
         let bundle = LwBoardBundle {
@@ -995,7 +1162,11 @@ impl BoardStore {
             document,
             assets,
         };
-        serde_json::to_vec_pretty(&bundle).map_err(|_| StorageError::IoFailed)
+        let bytes = serde_json::to_vec(&bundle).map_err(|_| StorageError::IoFailed)?;
+        if bytes.len() > MAX_IMPORT_BYTES {
+            return Err(StorageError::BoardTooLarge);
+        }
+        Ok(bytes)
     }
 
     /// Validates and imports an explicit `.lwboard` file into encrypted local storage.
@@ -1017,7 +1188,7 @@ impl BoardStore {
             .get("objects")
             .and_then(Value::as_array)
             .ok_or(StorageError::InvalidImport)?;
-        if objects.len() > MAX_IMPORT_OBJECTS || bundle.assets.len() > MAX_IMPORT_ASSETS {
+        if !within_import_limits(&bundle.document, bundle.assets.len()) {
             return Err(StorageError::InvalidImport);
         }
         validate_import_objects(objects)?;
@@ -1027,7 +1198,6 @@ impl BoardStore {
 
         // Validate and decode only referenced embedded assets before writing anything.
         let mut seen_asset_ids = HashSet::new();
-        let mut total_decoded_bytes: usize = 0;
         let mut decoded_assets = Vec::new();
         for asset in &bundle.assets {
             if !referenced_ids.contains(&asset.id) || !seen_asset_ids.insert(asset.id.clone()) {
@@ -1035,10 +1205,6 @@ impl BoardStore {
             }
             let raw = BASE64.decode(&asset.data_base64).map_err(|_| StorageError::InvalidImport)?;
             if raw.is_empty() || raw.len() > MAX_ASSET_BYTES {
-                return Err(StorageError::InvalidImport);
-            }
-            total_decoded_bytes = total_decoded_bytes.saturating_add(raw.len());
-            if total_decoded_bytes > MAX_IMPORT_BYTES {
                 return Err(StorageError::InvalidImport);
             }
             let mime = sniff_safe_image_mime(&raw).ok_or(StorageError::UnsupportedMedia)?.to_owned();
@@ -1060,9 +1226,7 @@ impl BoardStore {
         let mut remapped = HashMap::new();
         for (old_id, mime, raw) in decoded_assets {
             let new_id = random_opaque_id();
-            let env = AssetEnvelope { mime, bytes: raw };
-            let plain = Zeroizing::new(serde_json::to_vec(&env).map_err(|_| StorageError::IoFailed)?);
-            let sealed = crypto::seal(&unlocked.key, &Self::asset_aad(&new_id), &plain);
+            let sealed = crypto::seal(&unlocked.key, &Self::asset_aad(&new_id), &encode_asset(&mime, &raw));
             if let Err(err) = atomic_write_private(&self.asset_path(&new_id), &sealed) {
                 for id in &written_assets {
                     let _ = fs::remove_file(self.asset_path(id));
@@ -1089,8 +1253,13 @@ impl BoardStore {
         };
         doc["name"] = Value::String(clean_title.clone());
         let plain_doc = Zeroizing::new(serde_json::to_vec(&doc).map_err(|_| StorageError::IoFailed)?);
-        let sealed_doc = crypto::seal(&unlocked.key, &Self::doc_aad(&id), &plain_doc);
-        if let Err(err) = atomic_write_private(&self.doc_path(&id), &sealed_doc) {
+        let written = if plain_doc.len() > MAX_DOCUMENT_BYTES {
+            // It would open and then refuse every save.
+            Err(StorageError::InvalidImport)
+        } else {
+            atomic_write_private(&self.doc_path(&id), &crypto::seal(&unlocked.key, &Self::doc_aad(&id), &plain_doc))
+        };
+        if let Err(err) = written {
             for aid in &written_assets {
                 let _ = fs::remove_file(self.asset_path(aid));
             }
@@ -1174,9 +1343,54 @@ fn check_finite_number(val: &Value) -> bool {
     val.as_f64().is_some_and(f64::is_finite)
 }
 
+const POINT_FIELDS: [&str; 3] = ["points", "rawPoints", "elbowPoints"];
+
+/// Import refuses a board past these counts, so export says so instead of writing a file that cannot come back.
+fn within_import_limits(document: &Value, assets: usize) -> bool {
+    let objects = document["objects"].as_array().map_or(&[][..], Vec::as_slice);
+    let points: usize = objects
+        .iter()
+        .flat_map(|object| POINT_FIELDS.map(|key| object[key].as_array().map_or(0, Vec::len)))
+        .sum();
+    assets <= MAX_IMPORT_ASSETS
+        && objects.len() <= MAX_IMPORT_OBJECTS
+        && points <= MAX_IMPORT_STROKE_POINTS
+        && objects.iter().filter_map(|object| object["text"].as_str()).all(|text| text.chars().count() <= MAX_OBJECT_TEXT_CHARS)
+}
+
+/// What a board holds, apart from where the person looks at it and its name, which the index owns. Numbers count as
+/// `f32`: reading one back from disk can move its last digit.
+fn content_fingerprint(document: &Value) -> u64 {
+    fn add(value: &Value, top: bool, hasher: &mut DefaultHasher) {
+        match value {
+            Value::Object(fields) => {
+                if !top {
+                    fields.len().hash(hasher);
+                }
+                for (key, value) in fields {
+                    if !(top && matches!(key.as_str(), "name" | "viewport" | "viewportSize")) {
+                        key.hash(hasher);
+                        add(value, false, hasher);
+                    }
+                }
+            }
+            Value::Array(items) => {
+                items.len().hash(hasher);
+                items.iter().for_each(|item| add(item, false, hasher));
+            }
+            Value::Number(number) => (number.as_f64().unwrap_or_default() as f32).to_bits().hash(hasher),
+            Value::String(text) => text.hash(hasher),
+            Value::Bool(on) => on.hash(hasher),
+            Value::Null => 0u8.hash(hasher),
+        }
+    }
+    let mut hasher = DefaultHasher::new();
+    add(document, true, &mut hasher);
+    hasher.finish()
+}
+
 fn validate_import_objects(objects: &[Value]) -> Result<(), StorageError> {
     let mut ids = HashSet::new();
-    let mut total_points: usize = 0;
     for obj in objects {
         let map = obj.as_object().ok_or(StorageError::InvalidImport)?;
         let id = map.get("id").and_then(Value::as_str).ok_or(StorageError::InvalidImport)?;
@@ -1198,10 +1412,7 @@ fn validate_import_objects(objects: &[Value]) -> Result<(), StorageError> {
             }
         }
         if let Some(value) = map.get("text") {
-            let text = value.as_str().ok_or(StorageError::InvalidImport)?;
-            if text.chars().count() > MAX_OBJECT_TEXT_CHARS {
-                return Err(StorageError::InvalidImport);
-            }
+            value.as_str().ok_or(StorageError::InvalidImport)?;
         }
         if matches!(kind, "pen" | "pencil" | "highlight" | "tape" | "arrow") {
             if map.get("points").and_then(Value::as_array).is_none_or(Vec::is_empty) {
@@ -1210,13 +1421,9 @@ fn validate_import_objects(objects: &[Value]) -> Result<(), StorageError> {
         } else if !["x", "y", "w", "h"].iter().all(|key| map.get(*key).is_some_and(check_finite_number)) {
             return Err(StorageError::InvalidImport);
         }
-        for key in ["points", "rawPoints", "elbowPoints"] {
+        for key in POINT_FIELDS {
             let Some(value) = map.get(key) else { continue };
             let points = value.as_array().ok_or(StorageError::InvalidImport)?;
-            total_points = total_points.saturating_add(points.len());
-            if total_points > MAX_IMPORT_STROKE_POINTS {
-                return Err(StorageError::InvalidImport);
-            }
             for pt in points {
                 let coords = pt.as_array().ok_or(StorageError::InvalidImport)?;
                 if coords.len() < 2 || coords.len() > 4 || !coords.iter().all(check_finite_number) {

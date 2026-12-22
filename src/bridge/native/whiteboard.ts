@@ -60,6 +60,7 @@ export type WhiteboardOverlayUiState = {
 export type WhiteboardScreenAction =
   | `captureStart:${string}`
   | `captureEnd:${string}`
+  | "captureAccess"
   | "undo"
   | "redo"
   | "narrate"
@@ -232,6 +233,10 @@ export const whiteboardBridge = {
   async onWhiteboardDeleted(handler: (id: string) => void): Promise<UnlistenFn> {
     if (!native) return () => {};
     return listen<string>("whiteboard-board-deleted", event => handler(event.payload));
+  },
+  async onWhiteboardRenamed(handler: (board: { id: string; title: string }) => void): Promise<UnlistenFn> {
+    if (!native) return () => {};
+    return listen<{ id: string; title: string }>("whiteboard-board-renamed", event => handler(event.payload));
   },
   async onWhiteboardLibraryChanged(handler: () => void): Promise<UnlistenFn> {
     if (!native) return () => {};
@@ -482,10 +487,6 @@ export const whiteboardBridge = {
   async storeWhiteboardAsset(dataBase64: string): Promise<WhiteboardStoredAsset> {
     if (native) return call("storeWhiteboardAsset", { dataBase64 });
     return { id: "preview-asset", uri: "board-asset://preview-asset", mime: "image/png", bytesLen: 0 };
-  },
-  async exportWhiteboardFile(id: string): Promise<{ dataBase64: string }> {
-    if (native) return call("exportWhiteboardFile", { id });
-    return { dataBase64: "" };
   },
   async importWhiteboardFile(dataBase64: string, folderId: string | null = null): Promise<WhiteboardBoardRecord> {
     if (native) return call("importWhiteboardFile", { dataBase64, folderId });

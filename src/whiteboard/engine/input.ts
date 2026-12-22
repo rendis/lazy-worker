@@ -6,14 +6,17 @@
  * - On Screen (`e.transparent`), pan, zoom, pinch, wheel-pan, Space-pan, fit (`0`),
  *   and viewport-shift on resize are strictly blocked at the input boundary.
  */
+import { tr } from "../words";
 import { toolSize } from "./tool-size";
 import { creationCursors } from "./cursors";
-import { svg, world, zoomAt } from "./drawing";
-import { resizeViewport } from "./geometry";
+import { world, zoomAt } from "./drawing";
+import { distance, resizeViewport, svg } from "./geometry";
 import type { Editor } from "./editor";
 import type { RulerGuide } from "./extras";
 import { bounds } from "./selection";
 import type { Box, NoteObject, Point2, ShapeObject, TextObject } from "./types";
+
+const gestures = ["gesturestart", "gesturechange", "gestureend"];
 
 export type InputBindings = {
   spotlight: HTMLElement;
@@ -26,7 +29,7 @@ export type InputBindings = {
   close: () => void;
   write: (item: ShapeObject | TextObject | NoteObject) => void;
   snapRuler: (pt: Point2) => RulerGuide | null;
-  transformSelection: (target: Partial<Box>) => void;
+  transformSelection: (target: Partial<Box>, angle?: number, merge?: string) => void;
   openContext: (viewportPt: Point2, surfacePt?: Point2) => void;
   /** Optional Escape interceptor (e.g. cancel Screen region selection or release Draw -> Interact). Return true if handled. */
   onEscape?: () => boolean;
@@ -52,6 +55,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
   const root = e.root;
   const pointers = new Map<number, Point2>();
   let space = false;
+  let pinched: { scale: number } | null = null;
   let pinch: { center: Point2; dist: number; v: typeof e.v } | null = null;
   let cross: Point2 | null = null;
   let previous: Point2 | null = null;
@@ -67,7 +71,6 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
     ["pen", "pencil", "highlight", "tape", "arrow"].includes(e.tool) ? snapRuler(pt) : null;
   const guided = (pt: Point2): Point2 => (guide ? guide(pt) : pt);
   const point = (ev: { clientX: number; clientY: number }): Point2 => guided(at(ev));
-  const dist = (a: Point2, b: Point2): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
   let focusPoint: Point2 | null = null;
   function clearSpotlight(): void {
@@ -132,7 +135,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
 
   function gesture(): { center: Point2; dist: number } {
     const [a, b] = [...pointers.values()];
-    return { center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], dist: Math.max(1, dist(a, b)) };
+    return { center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], dist: Math.max(1, distance(a, b)) };
   }
 
   function abort(): void {
@@ -216,7 +219,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
       !ev.shiftKey &&
       lastTap?.id === target.id &&
       performance.now() - lastTap.time < 370 &&
-      dist(at(ev), lastTap.pt) < 5 &&
+      distance(at(ev), lastTap.pt) < 5 &&
       (target.type === "shape" || target.type === "text" || target.type === "note") &&
       !wantPan &&
       (e.tool === "select" || e.tool === "shape" || e.tool === "text" || e.tool === "note")
@@ -243,7 +246,9 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
     }
     light(at(ev), ev);
     if (!e.drag || active !== ev.pointerId) return;
-    const samples = ev.getCoalescedEvents?.() ?? [];
+    // Only drawing follows every sample. The rest need the latest position.
+    const every = ["pen", "pencil", "highlight", "tape", "arrow", "eraser", "select"].includes(e.drag.tool);
+    const samples = (every && ev.getCoalescedEvents?.()) || [];
     for (const s of samples.length ? samples : [ev]) {
       e.move(point(s), ev.shiftKey, s.pointerType === "pen" ? s.pressure : 0, s.timeStamp);
     }
@@ -258,7 +263,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
       !e.contentHidden &&
       !e.drag &&
       !pinch &&
-      dist(previous, at(ev)) > 0
+      distance(previous, at(ev)) > 0
     ) {
       e.traceLaser(at(ev), previous);
     }
@@ -276,7 +281,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
     active = null;
     const tap =
       Boolean(e.drag) &&
-      dist(e.drag!.origin, at(ev)) < 4 &&
+      Math.max(e.drag!.travel, distance(e.drag!.origin, at(ev))) < 4 &&
       !(e.drag!.tool === "pencil" && e.drag!.points.length > 1);
     if (tap) {
       const obj = e.hitAt(world(at(ev), e.v));
@@ -310,9 +315,26 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
     openContext([ev.clientX, ev.clientY], at(ev));
   };
 
+  // WebKit reports a trackpad pinch through its own gesture events.
+  type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number };
+  const onGesture = (event: Event) => {
+    event.preventDefault();
+    const ev = event as GestureEvent;
+    if (ev.type === "gesturestart") pinched = { scale: 1 };
+    if (!pinched || !(ev.scale > 0)) return;
+    if (!e.transparent && !e.drag && !e.editing && ev.scale !== pinched.scale) {
+      close();
+      collapseQuick();
+      e.zoom((e.v.zoom * ev.scale) / pinched.scale, at(ev));
+    }
+    pinched.scale = ev.scale;
+    if (ev.type === "gestureend") pinched = null;
+  };
+
   const onWheel = (ev: WheelEvent) => {
     ev.preventDefault();
-    if (e.transparent || e.drag || e.editing) return;
+    // Some versions report the same pinch as a wheel turn too.
+    if (e.transparent || e.drag || e.editing || (pinched && ev.ctrlKey)) return;
     if (ev.deltaX || ev.deltaY) {
       close();
       collapseQuick();
@@ -329,6 +351,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
 
   const onBlur = () => {
     space = false;
+    pinched = null;
     e.updateEraser(null);
     e.hoverArrow(null);
     if (e.drag || active !== null) abort();
@@ -382,11 +405,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
     e.paint();
     if (cross) {
       drawCross();
-      toast(
-        document.documentElement.lang?.startsWith("es")
-          ? "Flechas para mover · Espacio para dibujar · Esc para salir"
-          : "Arrows to move · Space to draw · Esc to exit",
-      );
+      toast(tr("wbKeyboardHint"));
     }
   }
   bindings.registerKeyboardMode?.(toggleKeyboardMode);
@@ -434,14 +453,17 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
       const dy = step * (Number(k === "arrowdown") - Number(k === "arrowup"));
       if (cross) {
         cross = [cross[0] + dx, cross[1] + dy];
-        if (e.drag) e.move(guided(cross));
-        else e.handles.replaceChildren();
+        if (e.drag) {
+          e.move(guided(cross));
+          e.flushPaint();
+        } else e.handles.replaceChildren();
         drawCross();
         return;
       }
       if (e.ids.length && !ev.altKey) {
         const b = bounds(e.selected, e.objects);
-        if (b) transformSelection({ x: b.x + dx, y: b.y + dy });
+        // A held key reads as one movement, so it is one undo step.
+        if (b) transformSelection({ x: b.x + dx, y: b.y + dy }, 0, `nudge ${e.ids.join(" ")}`);
       } else if (!e.transparent) {
         collapseQuick();
         e.panBy(-dx * 30, -dy * 30);
@@ -549,6 +571,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
   root.addEventListener("pointerleave", onPointerLeave);
   root.addEventListener("contextmenu", onContextMenu);
   root.addEventListener("wheel", onWheel, { passive: false });
+  for (const type of gestures) root.addEventListener(type, onGesture);
   window.addEventListener("blur", onBlur);
   const surfaceSize = new ResizeObserver(onResize);
   surfaceSize.observe(root);
@@ -564,6 +587,7 @@ export function bindInput(e: Editor, bindings: InputBindings): () => void {
     root.removeEventListener("pointerleave", onPointerLeave);
     root.removeEventListener("contextmenu", onContextMenu);
     root.removeEventListener("wheel", onWheel);
+    for (const type of gestures) root.removeEventListener(type, onGesture);
     window.removeEventListener("blur", onBlur);
     surfaceSize.disconnect();
     document.removeEventListener("keyup", onKeyUp);

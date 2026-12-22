@@ -1779,6 +1779,7 @@ fn whiteboard_windows_are_local_only_and_confined_to_their_allowlist() {
         json!({"command": "listWhiteboardLibrary", "args": {"automatic": true}}),
         json!({"command": "searchWhiteboardTitles", "args": {"query": "demo"}}),
         json!({"command": "createWhiteboardFolder", "args": {"name": "Work"}}),
+        json!({"command": "moveWhiteboardFolder", "args": {"id": "0123456789abcdef0123456789abcdef", "parentId": null}}),
         json!({"command": "renameWhiteboardFolder", "args": {"id": "0123456789abcdef0123456789abcdef", "name": "Renamed"}}),
         json!({"command": "deleteWhiteboardFolder", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
         json!({"command": "createWhiteboardBoard", "args": {"title": "Untitled"}}),
@@ -1787,7 +1788,6 @@ fn whiteboard_windows_are_local_only_and_confined_to_their_allowlist() {
         json!({"command": "updateWhiteboardBoardMeta", "args": {"id": "0123456789abcdef0123456789abcdef", "favorite": true}}),
         json!({"command": "deleteWhiteboardBoard", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
         json!({"command": "storeWhiteboardAsset", "args": {"dataBase64": ""}}),
-        json!({"command": "exportWhiteboardFile", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
         json!({"command": "importWhiteboardFile", "args": {"dataBase64": ""}}),
         json!({"command": "storeWhiteboardScreenAsset", "args": {"dataBase64": ""}}),
         json!({"command": "recognizeWhiteboardInk", "args": {"width":1, "height":1, "pixelsBase64":"AA=="}}),
@@ -1797,8 +1797,25 @@ fn whiteboard_windows_are_local_only_and_confined_to_their_allowlist() {
         json!({"command": "saveWhiteboardPng", "args": {"pngBase64": "", "suggestedName": "capture"}}),
         json!({"command": "saveWhiteboardExportFile", "args": {"id": "0123456789abcdef0123456789abcdef", "suggestedName": "board"}}),
         json!({"command": "requestWhiteboardScreenCapture", "args": {"scope": "whole"}}),
+        json!({"command": "requestWhiteboardScreenAction", "args": {"action": "undo"}}),
+        json!({"command": "setWhiteboardOverlayUi", "args": {"canUndo": true, "canRedo": false, "narrationActive": false}}),
+        json!({"command": "resizeWhiteboardControls", "args": {"width": 820, "height": 46}}),
+        json!({"command": "setWhiteboardCtrlHints", "args": {"active": true}}),
+        json!({"command": "getWhiteboardStatus"}),
+        json!({"command": "setWhiteboardShortcut", "args": {"shortcut": {"enabled": true, "alt": true, "cmd": false, "ctrl": false, "shift": true, "key": "d"}}}),
         json!({"command": "saveWhiteboardPreview", "args": {"id": "0123456789abcdef0123456789abcdef", "pngBase64": ""}}),
     ];
+
+    // A request added later has to join this list, or the tests of the two windows below.
+    let tested: std::collections::BTreeSet<String> = wb_commands.iter().map(|value| value["command"].as_str().unwrap().to_owned())
+        .chain(["replyWhiteboardQuit", "readWhiteboardGallery", "writeWhiteboardGallery", "fetchWhiteboardImage"].map(str::to_owned))
+        .collect();
+    let declared: std::collections::BTreeSet<String> = include_str!("request.rs").lines()
+        .map(|line| line.trim_start().split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default())
+        .filter(|name| name.contains("Whiteboard") && name.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|name| name[..1].to_ascii_lowercase() + &name[1..])
+        .collect();
+    assert_eq!(tested, declared);
 
     assert_eq!(Route::of_window("whiteboard-board", |_| false), Ok(Route::WhiteboardBoard));
     for label in ["whiteboard-controls", "whiteboard-overlay-display-1"] {
@@ -1821,11 +1838,21 @@ fn whiteboard_windows_are_local_only_and_confined_to_their_allowlist() {
     for library_cmd in [
         json!({"command": "listWhiteboardLibrary", "args": {"automatic": false}}),
         json!({"command": "deleteWhiteboardBoard", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
-        json!({"command": "exportWhiteboardFile", "args": {"id": "0123456789abcdef0123456789abcdef"}}),
         json!({"command": "saveWhiteboardExportFile", "args": {"id": "0123456789abcdef0123456789abcdef", "suggestedName": "x"}}),
     ] {
         assert_eq!(plan(&Route::WhiteboardBoard, &request(library_cmd.clone())), Plan::Here, "{library_cmd}");
         assert_eq!(plan(&Route::WhiteboardScreen, &request(library_cmd.clone())), Plan::Refuse, "{library_cmd}");
+    }
+
+    // The camera may ask for Screen Recording. No other permission, and nothing from the Board window.
+    for (command, name, allowed, refused) in [
+        ("requestAppMirrorAccess", "permission", "screenRecording", "accessibility"),
+        ("openMeetingPrivacySettings", "permission", "screenRecording", "microphone"),
+    ] {
+        let ask = |value: &str| request(json!({"command": command, "args": {name: value}}));
+        assert_eq!(plan(&Route::WhiteboardScreen, &ask(allowed)), Plan::Here, "{command}");
+        assert_eq!(plan(&Route::WhiteboardScreen, &ask(refused)), Plan::Refuse, "{command}");
+        assert_eq!(plan(&Route::WhiteboardBoard, &ask(allowed)), Plan::Refuse, "{command}");
     }
 
     // Whiteboard windows must never reach Meetings, Shell, Files, or other feature commands.

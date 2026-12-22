@@ -12,11 +12,8 @@ use super::{
     },
     storage::BoardStore,
 };
-use crate::{
-    platform::{
-        self, DisplayGeometry, Frame, HostEvent, HostWatch, Look, OverlayInputMode, Shortcut,
-    },
-    reveal,
+use crate::platform::{
+    self, DisplayGeometry, Frame, HostEvent, HostWatch, Look, OverlayInputMode, Shortcut,
 };
 use serde::Serialize;
 use std::{
@@ -185,11 +182,33 @@ struct Inner {
     active_board_id: Option<String>,
     overlay_ui: OverlayUiState,
     controls_size: Option<(f64, f64)>,
-    /// Tracks programmatic moves/resizes so `WindowEvent::Moved`/`Resized` does not overwrite expanded state.
-    applying_board_frame: bool,
-    applying_controls_frame: bool,
+    /// Where the app last put the strip. `WindowEvent::Moved` comes later, for that move and for a drag alike.
+    controls_applied: Option<Point>,
     pointer_watch_running: bool,
     controls_positions: HashMap<DisplayId, Point>,
+}
+
+impl Inner {
+    /// Saves where a drag left the strip. The place the app itself chose is not saved, so the strip stays centered
+    /// when its width changes.
+    fn record_controls_drag(&mut self, window: Point) -> Option<DisplayId> {
+        if self.controls_applied.is_some_and(|at| (at.x - window.x).abs() < 1.0 && (at.y - window.y).abs() < 1.0) {
+            return None;
+        }
+        self.controls_applied = None;
+        let id = self.workspace.active_display().cloned()?;
+        let plan = self.workspace.plan(false, None);
+        let offset = controls_layout(self, &plan).map_or(0., |c| c.strip.y - c.window.y);
+        self.controls_positions.insert(id.clone(), Point::new(window.x, window.y + offset));
+        Some(id)
+    }
+
+    /// Only a session on Screen with another display to cross to follows the pointer.
+    fn follows_pointer(&self) -> bool {
+        self.workspace.state() == WorkspaceState::Active
+            && self.workspace.active_surface() == Surface::Screen
+            && self.workspace.displays().len() > 1
+    }
 }
 
 pub struct Host {
@@ -413,41 +432,49 @@ pub fn snapshot(app: &AppHandle) -> Result<Snapshot, &'static str> {
     })
 }
 
-/// Clears the remembered active board id when that board is deleted from the library.
+/// Closes the Board window when the board it shows is deleted from the library.
 pub fn clear_active_board_if(app: &AppHandle, deleted_id: &str) {
     let Some(host) = state(app) else {
         return;
     };
     let _ = app.emit_to(LABEL_BOARD, "whiteboard-board-deleted", deleted_id);
-    let mut changed = false;
-    if let Ok(mut inner) = host.inner.lock() {
-        if inner.active_board_id.as_deref() == Some(deleted_id) {
+    let plan = host.inner.lock().ok().and_then(|mut inner| {
+        (inner.active_board_id.as_deref() == Some(deleted_id)).then(|| {
             inner.active_board_id = None;
-            changed = true;
-        }
+            inner.workspace.close_board()
+        })
+    });
+    // The plan also reaches the page as a state event with its board hidden.
+    if let Some(plan) = plan {
+        apply_plan(app, plan);
     }
-    if changed {
-        if let Ok(snap) = snapshot(app) {
-            let _ = app.emit_to(LABEL_BOARD, STATE_EVENT, &snap);
-        }
+}
+
+/// The process behind a page ended. Without this the window stays blank, and an overlay keeps taking every click.
+/// The marks lived only in that page, so they are gone. Runs on the main thread.
+pub fn page_crashed(webview: &tauri::Webview) {
+    let (app, label) = (webview.app_handle(), webview.label());
+    if !is_whiteboard_label(label) {
+        return;
     }
+    if let Some(id) = overlay_display_id(label) {
+        let _ = mutate_and_apply(app, |ws| ws.on_overlay_lost(&DisplayId::new(id)));
+    } else if label == LABEL_BOARD {
+        let _ = set_stroke_active(app, None);
+    }
+    let _ = webview.reload();
 }
 
 /// Starts or raises Screen annotation on the monitor under the pointer.
 pub fn start_screen(app: &AppHandle) -> Result<Snapshot, &'static str> {
     let (displays, pointer) = query_displays_and_pointer_sync(app);
     let host = state(app).ok_or("workerUnavailable")?;
-    let adapter = app.state::<platform::System>().whiteboard_host.clone();
     let plan = {
         let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
-        if inner.workspace.state() == WorkspaceState::Idle {
-            adapter.remember_previous_app();
-        }
         let _ = inner.workspace.on_displays_changed(displays);
         inner.workspace.start_screen(pointer)
     };
     apply_plan(app, plan);
-    ensure_pointer_watch(app);
     snapshot(app)
 }
 
@@ -460,12 +487,8 @@ pub fn open_board(app: &AppHandle, floating: bool, board_id: Option<String>) -> 
     }
     let (displays, pointer) = query_displays_and_pointer_sync(app);
     let host = state(app).ok_or("workerUnavailable")?;
-    let adapter = app.state::<platform::System>().whiteboard_host.clone();
     let plan = {
         let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
-        if inner.workspace.state() == WorkspaceState::Idle {
-            adapter.remember_previous_app();
-        }
         if let Some(id) = board_id {
             inner.active_board_id = Some(id);
         }
@@ -511,6 +534,10 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
         apply_plan_sync(app, plan);
         return Ok(());
     }
+    // Asked with the camera open, before the person chooses an area. The page explains the permission.
+    if action == "captureAccess" {
+        return screen_allowed(app);
+    }
     let valid_tool = action.strip_prefix("tool:").is_some_and(|tool| {
         matches!(
             tool,
@@ -538,7 +565,6 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
                 | "narrate"
                 | "keys"
                 | "more"
-                | "confirmFinish"
                 | "revealActiveTool"
                 | "toggleScopeMenu"
                 | "toggleCaptureMenu"
@@ -682,9 +708,6 @@ pub fn switch_surface(app: &AppHandle, surface: Surface) -> Result<Snapshot, &'s
         inner.workspace.switch_surface(surface, pointer)
     };
     apply_plan(app, plan);
-    if surface == Surface::Screen {
-        ensure_pointer_watch(app);
-    }
     snapshot(app)
 }
 
@@ -754,13 +777,33 @@ pub fn set_display_marks(app: &AppHandle, display_id: String, has_marks: bool) -
     Ok(snap)
 }
 
+/// macOS gives a capture without the permission a picture of the wallpaper alone, so nothing is captured then.
+fn screen_allowed(app: &AppHandle) -> Result<(), &'static str> {
+    app.state::<platform::System>().meeting_screen.screen_allowed().then_some(()).ok_or("screenRecordingDenied")
+}
+
 // Window close must take the same confirmation path as Done on the strip.
 fn request_screen_close(app: &AppHandle) {
-    if snapshot(app).is_ok_and(|snap| !snap.has_screen_marks) {
+    let Ok(snap) = snapshot(app) else {
+        return;
+    };
+    if !snap.has_screen_marks {
         let _ = finish_screen(app);
-    } else {
-        let _ = app.emit_to(LABEL_CONTROLS, SCREEN_ACTION_EVENT, serde_json::json!({ "action": "confirmFinish" }));
+        return;
     }
+    let label = close_question_label(&snap.plan);
+    if label == LABEL_CONTROLS && snap.plan.controls.toolbar_hidden {
+        let _ = toggle_toolbar_hidden(app);
+    }
+    let _ = app.emit_to(label, SCREEN_ACTION_EVENT, serde_json::json!({ "action": "confirmFinish" }));
+}
+
+/// The window that asks before the marks go: the overlay while it takes the keyboard, or the strip in cursor mode.
+fn close_question_label(plan: &HostPlan) -> String {
+    plan.active_display
+        .as_ref()
+        .filter(|id| matches!(plan.overlays.get(*id), Some(OverlayPlan::Interactive { .. })))
+        .map_or_else(|| LABEL_CONTROLS.to_owned(), overlay_label)
 }
 
 pub fn finish_screen(app: &AppHandle) -> Result<Snapshot, &'static str> {
@@ -875,17 +918,12 @@ pub fn reassign_disconnected_display(
 pub fn trigger_global_shortcut(app: &AppHandle) -> Result<Snapshot, &'static str> {
     let (displays, pointer) = query_displays_and_pointer_sync(app);
     let host = state(app).ok_or("workerUnavailable")?;
-    let adapter = app.state::<platform::System>().whiteboard_host.clone();
     let plan = {
         let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
-        if inner.workspace.state() != WorkspaceState::Active || inner.workspace.shortcut_resumes_drawing() {
-            adapter.remember_previous_app();
-        }
         let _ = inner.workspace.on_displays_changed(displays);
         inner.workspace.on_global_shortcut(pointer)
     };
     apply_plan(app, plan);
-    ensure_pointer_watch(app);
     snapshot(app)
 }
 
@@ -893,6 +931,7 @@ pub fn trigger_global_shortcut(app: &AppHandle) -> Result<Snapshot, &'static str
 /// and controls strip so zero UI chrome, borders, handles, or duplicated ink appear in the desktop shot.
 /// Clips strictly to the active display's frame so neighboring monitor pixels never enter the PNG.
 pub fn capture_screen_rect(app: &AppHandle, local_rect: Option<Rect>) -> Result<(Vec<u8>, Rect), &'static str> {
+    screen_allowed(app)?;
     let host = state(app).ok_or("workerUnavailable")?;
     let (active_display, target_local, target_global, saved_plan) = {
         let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
@@ -926,6 +965,8 @@ pub fn capture_screen_rect(app: &AppHandle, local_rect: Option<Rect>) -> Result<
     if let Some(entry) = hidden_plan.overlays.get_mut(&active_display) {
         *entry = OverlayPlan::Hidden;
     }
+    // "Hide while sharing" sees every capture, and this one is ours. The guard ends it on every way out.
+    let _own = OwnCapture::begin(app);
     // Wait synchronously for AppKit `orderOut` on the main thread before grabbing desktop pixels.
     apply_plan_sync(app, hidden_plan);
     thread::sleep(Duration::from_millis(35));
@@ -949,6 +990,21 @@ pub fn capture_screen_rect(app: &AppHandle, local_rect: Option<Rect>) -> Result<
     }
     let png = result?;
     Ok((png, target_local))
+}
+
+struct OwnCapture<'a>(&'a AppHandle);
+
+impl<'a> OwnCapture<'a> {
+    fn begin(app: &'a AppHandle) -> Self {
+        crate::presentation::board_capture(app, true);
+        Self(app)
+    }
+}
+
+impl Drop for OwnCapture<'_> {
+    fn drop(&mut self) {
+        crate::presentation::board_capture(self.0, false);
+    }
 }
 
 fn clip_rect_to_bounds(r: Rect, max_w: f64, max_h: f64) -> Option<Rect> {
@@ -1006,6 +1062,16 @@ pub fn save_bytes_with_dialog(
 
 fn write_export_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), &'static str> {
     use std::io::Write;
+    replace_export(path, |file| file.write_all(bytes))
+}
+
+/// Writes beside `path` and renames. Only where no file can be created there does it write in place, since that empties
+/// an earlier export before the new one is safe.
+fn replace_export(
+    path: &std::path::Path,
+    write: impl Fn(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), &'static str> {
+    const FAILED: &str = "whiteboardStorageFailed";
     if let Some(parent) = path.parent() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1013,13 +1079,14 @@ fn write_export_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), &'sta
             .unwrap_or(0);
         let tmp = parent.join(format!(".lw-export-{}-{stamp}.tmp", std::process::id()));
         if let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            if file.write_all(bytes).is_ok() && file.sync_all().is_ok() && std::fs::rename(&tmp, path).is_ok() {
-                return Ok(());
-            }
-            let _ = std::fs::remove_file(&tmp);
+            let written = write(&mut file).and_then(|()| file.sync_all()).and_then(|()| std::fs::rename(&tmp, path));
+            return written.map_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+                FAILED
+            });
         }
     }
-    std::fs::write(path, bytes).map_err(|_| "whiteboardStorageFailed")
+    std::fs::File::create(path).and_then(|mut file| write(&mut file)).map_err(|_| FAILED)
 }
 
 fn mutate_and_apply(
@@ -1081,7 +1148,7 @@ fn ensure_pointer_watch(app: &AppHandle) {
         let Ok(mut inner) = host.inner.lock() else {
             return;
         };
-        if inner.pointer_watch_running {
+        if inner.pointer_watch_running || !inner.follows_pointer() {
             return;
         }
         inner.pointer_watch_running = true;
@@ -1098,9 +1165,7 @@ fn ensure_pointer_watch(app: &AppHandle) {
                 let Ok(mut inner) = host.inner.lock() else {
                     break;
                 };
-                let active = !stopping
-                    && inner.workspace.state() == WorkspaceState::Active
-                    && inner.workspace.active_surface() == Surface::Screen;
+                let active = !stopping && inner.follows_pointer();
                 if !active {
                     inner.pointer_watch_running = false;
                 }
@@ -1189,6 +1254,13 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
     };
     let covered = host.covered.load(Ordering::SeqCst);
     let adapter = app.state::<platform::System>().whiteboard_host.clone();
+
+    // Before a surface takes the keyboard, note the app to give it back to.
+    if plan.overlays.values().any(|overlay| matches!(overlay, OverlayPlan::Interactive { .. }))
+        || matches!(plan.board, BoardWindowPlan::Visible { focused: true, .. })
+    {
+        adapter.remember_previous_app();
+    }
 
     // Only the native input frame expands. The webview snapshot keeps the original
     // visibility and region so the camera can composite exactly the visible marks.
@@ -1295,20 +1367,11 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
     match &plan.board {
         BoardWindowPlan::Visible { frame, focused, .. } if !covered => {
             if let Some(win) = ensure_board_window(app, *frame) {
-                if let Ok(mut inner) = host.inner.lock() {
-                    inner.applying_board_frame = true;
-                }
                 let adapter = adapter.clone();
                 let target = to_frame(*frame);
                 let focus = *focused;
-                let reset_app = app.clone();
                 let _ = platform::with_native(&win, move |native| {
                     let _ = adapter.configure_board(native, target, true, focus);
-                    if let Some(host) = state(&reset_app) {
-                        if let Ok(mut inner) = host.inner.lock() {
-                            inner.applying_board_frame = false;
-                        }
-                    }
                 });
             }
         }
@@ -1333,18 +1396,12 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
         if let Some(frame) = controls_frame(host, &plan) {
             if let Some(win) = ensure_controls_window(app, frame) {
                 if let Ok(mut inner) = host.inner.lock() {
-                    inner.applying_controls_frame = true;
+                    inner.controls_applied = Some(Point::new(frame.x, frame.y));
                 }
                 let adapter = adapter.clone();
                 let target = to_frame(frame);
-                let reset_app = app.clone();
                 let _ = platform::with_native(&win, move |native| {
                     let _ = adapter.configure_controls(native, target, true);
-                    if let Some(host) = state(&reset_app) {
-                        if let Ok(mut inner) = host.inner.lock() {
-                            inner.applying_controls_frame = false;
-                        }
-                    }
                 });
             }
         }
@@ -1363,6 +1420,10 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
     if plan.restore_previous_app {
         adapter.restore_previous_app();
     }
+    if plan.workspace_state == WorkspaceState::Idle {
+        adapter.forget_previous_app();
+    }
+    ensure_pointer_watch(app);
 
     // The transfer is a one-shot event. Never attach a stale badge to a newer focus.
     if let Ok(mut snap) = snapshot(app) {
@@ -1424,7 +1485,6 @@ fn ensure_overlay_window(app: &AppHandle, label: &str, frame: Rect) -> Option<We
     if let Some(existing) = app.get_webview_window(label) {
         return Some(existing);
     }
-    reveal::created(app, label);
     let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(PAGE_OVERLAY.into()))
         // Let WebKit deliver File objects to the shared canvas drop handler.
         .disable_drag_drop_handler()
@@ -1463,7 +1523,6 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
     if let Some(existing) = app.get_webview_window(LABEL_CONTROLS) {
         return Some(existing);
     }
-    reveal::created(app, LABEL_CONTROLS);
     let win = WebviewWindowBuilder::new(app, LABEL_CONTROLS, WebviewUrl::App(PAGE_CONTROLS.into()))
         .title("Lazy Worker")
         .inner_size(frame.width.max(1.0), frame.height.max(1.0))
@@ -1503,29 +1562,14 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
             let Some(host) = state(&event_app) else {
                 return;
             };
-            let should_record = host.inner.lock().ok().is_some_and(|inner| !inner.applying_controls_frame);
-            if !should_record {
-                return;
-            }
             let (Ok(pos), Ok(scale)) = (tracked.outer_position(), tracked.scale_factor()) else {
                 return;
             };
             let lp = pos.to_logical::<f64>(scale);
-            let active_label = if let Ok(mut inner) = host.inner.lock() {
-                if let Some(active_id) = inner.workspace.active_display().cloned() {
-                    let plan = inner.workspace.plan(false, None);
-                    let offset = controls_layout(&inner, &plan).map_or(0., |c| c.strip.y - c.window.y);
-                    inner.controls_positions.insert(active_id.clone(), Point::new(lp.x, lp.y + offset));
-                    Some(overlay_label(&active_id))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let (Some(label), Ok(snap)) = (active_label, snapshot(&event_app)) {
+            let dragged = host.inner.lock().ok().and_then(|mut inner| inner.record_controls_drag(Point::new(lp.x, lp.y)));
+            if let (Some(display), Ok(snap)) = (dragged, snapshot(&event_app)) {
                 let _ = event_app.emit_to(LABEL_CONTROLS, STATE_EVENT, &snap);
-                let _ = event_app.emit_to(&label, STATE_EVENT, &snap);
+                let _ = event_app.emit_to(overlay_label(&display), STATE_EVENT, &snap);
             }
         }
         _ => {}
@@ -1537,7 +1581,6 @@ fn ensure_board_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow> {
     if let Some(existing) = app.get_webview_window(LABEL_BOARD) {
         return Some(existing);
     }
-    reveal::created(app, LABEL_BOARD);
     let win = WebviewWindowBuilder::new(app, LABEL_BOARD, WebviewUrl::App(PAGE_BOARD.into()))
         // Let WebKit deliver File objects to the shared canvas drop handler.
         .disable_drag_drop_handler()
@@ -1580,12 +1623,9 @@ fn ensure_board_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow> {
             let Some(host) = state(&event_app) else {
                 return;
             };
+            // The frame is read live, so an event of an earlier size cannot overwrite what the person left.
             let should_record = host.inner.lock().ok().is_some_and(|inner| {
-                !inner.applying_board_frame
-                    && matches!(
-                        inner.workspace.board_presentation(),
-                        super::session::BoardPresentation::Floating { .. }
-                    )
+                matches!(inner.workspace.board_presentation(), super::session::BoardPresentation::Floating { .. })
             });
             if !should_record {
                 return;
@@ -1654,6 +1694,80 @@ mod tests {
                 assert!(layout.window.bottom() <= display.visible_frame.bottom());
             }
         }
+    }
+
+    fn two_displays() -> Vec<DisplayInfo> {
+        ["left", "right"].into_iter().zip([0., 1200.]).map(|(id, x)| DisplayInfo {
+            id: DisplayId::new(id),
+            name: id.into(),
+            frame: Rect::new(x, 0., 1200., 900.),
+            visible_frame: Rect::new(x, 30., 1200., 850.),
+            scale: 2.,
+            primary: x == 0.,
+        }).collect()
+    }
+
+    #[test]
+    fn the_strip_stays_centered_until_the_person_drags_it() {
+        let mut inner = Inner { workspace: Workspace::new(two_displays()), ..Inner::default() };
+        let plan = inner.workspace.start_screen(None);
+        let apply = |inner: &mut Inner| {
+            let window = controls_layout(inner, &plan).unwrap().window;
+            inner.controls_applied = Some(Point::new(window.x, window.y));
+            window
+        };
+        let first = apply(&mut inner);
+        // The event of the app's own move arrives after the move, and says nothing about the person.
+        assert_eq!(inner.record_controls_drag(Point::new(first.x, first.y)), None);
+        inner.controls_size = Some((900., 46.));
+        assert_eq!(apply(&mut inner).x, 150.);
+
+        assert_eq!(inner.record_controls_drag(Point::new(40., 200.)), Some(DisplayId::new("left")));
+        // A drag that ends where the app had put the strip is a drag too.
+        assert!(inner.record_controls_drag(Point::new(150., 44.)).is_some());
+        inner.record_controls_drag(Point::new(40., 200.));
+        inner.controls_size = Some((700., 46.));
+        assert_eq!(apply(&mut inner), Rect::new(40., 200., 700., 46.));
+    }
+
+    #[test]
+    fn the_pointer_is_followed_only_on_screen_with_another_display() {
+        let mut inner = Inner { workspace: Workspace::new(two_displays()), ..Inner::default() };
+        assert!(!inner.follows_pointer());
+        inner.workspace.start_screen(None);
+        assert!(inner.follows_pointer());
+        inner.workspace.on_displays_changed(two_displays().into_iter().take(1).collect());
+        assert!(!inner.follows_pointer(), "one display has nothing to cross to");
+        inner.workspace.on_displays_changed(two_displays());
+        assert!(inner.follows_pointer());
+        inner.workspace.open_board(None, true);
+        assert!(!inner.follows_pointer());
+    }
+
+    #[test]
+    fn the_window_with_the_keyboard_asks_before_the_marks_go() {
+        let mut workspace = Workspace::new(two_displays());
+        assert_eq!(close_question_label(&workspace.start_screen(None)), "whiteboard-overlay-left");
+        assert_eq!(close_question_label(&workspace.set_screen_mode(ScreenMode::Interact)), LABEL_CONTROLS);
+    }
+
+    #[test]
+    fn an_export_that_fails_midway_keeps_the_earlier_one() {
+        use std::io::Write;
+        let dir = crate::test_support::temp_root().join("lw-wb-export");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("board.lwboard");
+        write_export_atomic(&path, b"earlier").unwrap();
+        let full = |file: &mut std::fs::File| {
+            file.write_all(b"half")?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        };
+        assert_eq!(replace_export(&path, full), Err("whiteboardStorageFailed"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"earlier");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file stays");
+        write_export_atomic(&path, b"later").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"later");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

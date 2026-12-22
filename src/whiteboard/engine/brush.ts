@@ -3,24 +3,17 @@
  * closed-shape recognition built on `perfect-freehand`.
  */
 import { getStroke, getStrokePoints } from "perfect-freehand";
-import { outline } from "./geometry";
+import { distance, outline, svg } from "./geometry";
 import type { InkObject, Point2, ShapeKind, StrokePoint } from "./types";
 
 const clamp = (value: number | undefined, fallback = 0.5): number =>
   Math.max(0, Math.min(1, Number.isFinite(value) ? value! : fallback));
-const distance = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const midpoint = (a: readonly number[], b: readonly number[]): Point2 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 const xy = (p: readonly number[]): string =>
   p
     .slice(0, 2)
     .map(v => Math.round(v * 1000) / 1000)
     .join(" ");
-
-function svg(tag: string, attributes: Record<string, string | number>): SVGElement {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
-  return node;
-}
 
 function perimeterPath(ring: number[][]): string {
   if (!ring.length) return "";
@@ -54,6 +47,29 @@ function graphite(group: SVGElement, color: string, origin: readonly number[]): 
   defs.append(pattern);
   group.append(defs);
   return `url(#${id})`;
+}
+
+/** The same grain as `graphite`, for the canvas renderer. */
+export function graphitePattern(ctx: CanvasRenderingContext2D, color: string, [x, y]: readonly number[]): CanvasPattern | string {
+  const { a, b } = ctx.getTransform();
+  const scale = Math.max(1, Math.min(16, Math.ceil(Math.hypot(a, b))));
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 11 * scale;
+  const grit = tile.getContext("2d");
+  const pattern = grit && (() => {
+    grit.scale(scale, scale);
+    grit.fillStyle = grit.strokeStyle = color;
+    grit.globalAlpha = 0.34;
+    grit.fillRect(0, 0, 11, 11);
+    grit.globalAlpha = 0.84;
+    grit.lineWidth = 0.69;
+    grit.lineCap = "round";
+    grit.stroke(new Path2D(grain));
+    return ctx.createPattern(tile, "repeat");
+  })();
+  if (!pattern) return color;
+  pattern.setTransform(new DOMMatrix([1 / scale, 0, 0, 1 / scale, x, y]));
+  return pattern;
 }
 
 export function bandPath(points: StrokePoint[], width: number, straight: boolean, stability: number): string {

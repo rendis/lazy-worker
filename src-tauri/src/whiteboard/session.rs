@@ -104,7 +104,8 @@ impl DisplaySession {
             connected: true,
             last_width: display.frame.width,
             last_height: display.frame.height,
-            mode: ScreenMode::Draw,
+            // Drawing starts only when something asks for it, never because a display joined the session.
+            mode: ScreenMode::Interact,
             scope: ScreenScope::Full,
             content_hidden: false,
             previous_mode_before_hide: None,
@@ -267,6 +268,15 @@ impl Workspace {
 
     pub fn board_presentation(&self) -> &BoardPresentation {
         &self.board_presentation
+    }
+
+    /// Whether the active display takes the pointer for drawing.
+    fn is_drawing(&self) -> bool {
+        self.state == WorkspaceState::Active
+            && self.active_surface == Surface::Screen
+            && self.active_display.as_ref()
+                .and_then(|id| self.screen_sessions.get(id))
+                .is_some_and(|session| session.mode == ScreenMode::Draw && !session.content_hidden)
     }
 
     fn connected_list(&self) -> Vec<DisplayInfo> {
@@ -455,6 +465,7 @@ impl Workspace {
         if self.stroke_lock.is_some() {
             return self.plan(false, None);
         }
+        let was_drawing = self.is_drawing();
         if let Some(id) = self.active_display.clone() {
             self.ensure_screen_session(&id);
             if let Some(session) = self.screen_sessions.get_mut(&id) {
@@ -470,7 +481,8 @@ impl Workspace {
                 }
             }
         }
-        self.plan(false, None)
+        // Passing pointer events through does not release keyboard focus on its own.
+        self.plan(was_drawing && !self.is_drawing(), None)
     }
 
     /// Toggles Hide content (eye / `I`) on the active surface only.
@@ -480,13 +492,17 @@ impl Workspace {
         if self.state != WorkspaceState::Active {
             return self.plan(false, None);
         }
+        let was_drawing = self.is_drawing();
         match self.active_surface {
             Surface::Board => {
                 self.board_content_hidden = !self.board_content_hidden;
             }
             Surface::Screen => {
                 if let Some(id) = self.active_display.clone() {
-                    self.ensure_screen_session(&id);
+                    if !self.screen_sessions.contains_key(&id) {
+                        // The display of the session was unplugged: nothing to hide here, so begin on this one.
+                        return self.set_screen_mode(ScreenMode::Draw);
+                    }
                     if let Some(session) = self.screen_sessions.get_mut(&id) {
                         if !session.content_hidden {
                             session.previous_mode_before_hide = Some(session.mode);
@@ -502,7 +518,7 @@ impl Workspace {
                 }
             }
         }
-        self.plan(false, None)
+        self.plan(was_drawing && !self.is_drawing(), None)
     }
 
     /// Toggles toolbar visibility alone (`Shift+B`), preserving surface contents and hidden state.
@@ -588,7 +604,27 @@ impl Workspace {
             return None;
         }
         self.capturing = active;
-        Some(self.plan(false, None))
+        // The camera takes the keyboard for its crop and preview, so cursor mode gives it back.
+        Some(self.plan(!active && !self.is_drawing(), None))
+    }
+
+    /// The page of an overlay is gone, and its marks with it. The display stops taking input while the page reloads.
+    pub fn on_overlay_lost(&mut self, display: &DisplayId) -> HostPlan {
+        let was_drawing = self.is_drawing();
+        if self.active_display.as_ref() == Some(display) {
+            self.capturing = false;
+            self.stroke_lock = None;
+        }
+        if let Some(session) = self.screen_sessions.get_mut(display) {
+            session.has_marks = false;
+            session.mode = ScreenMode::Interact;
+            session.content_hidden = false;
+            session.previous_mode_before_hide = None;
+            if let ScreenScope::SelectingRegion { previous } = &session.scope {
+                session.scope = (**previous).clone();
+            }
+        }
+        self.plan(was_drawing && !self.is_drawing(), None)
     }
 
     /// Locks active drag ownership to `owner` so pointer crossing cannot switch displays mid-stroke.
@@ -630,16 +666,23 @@ impl Workspace {
                 }
             }
         }
+        let was_drawing = self.is_drawing();
+        let first_visit = !self.screen_sessions.contains_key(&target_id);
         self.ensure_screen_session(&target_id);
+        if let Some(session) = self.screen_sessions.get_mut(&target_id) {
+            // Moving the pointer keeps cursor mode: only an explicit action takes the clicks of another display.
+            if !was_drawing {
+                session.mode = ScreenMode::Interact;
+            } else if first_visit {
+                session.mode = ScreenMode::Draw;
+            }
+        }
         self.active_display = Some(target_id.clone());
-        self.plan(false, Some(target_id))
+        self.plan(was_drawing && !self.is_drawing(), Some(target_id))
     }
 
-    pub fn shortcut_resumes_drawing(&self) -> bool {
-        self.active_surface == Surface::Screen
-            && self.active_display.as_ref()
-                .and_then(|id| self.screen_sessions.get(id))
-                .is_some_and(|session| session.mode == ScreenMode::Interact || session.content_hidden)
+    fn shortcut_resumes_drawing(&self) -> bool {
+        self.active_surface == Surface::Screen && !self.is_drawing()
     }
 
     /// Global shortcut (`Option+Shift+D`, `README.md`):
@@ -672,10 +715,7 @@ impl Workspace {
                         }
                         return self.plan(false, None);
                     }
-                    let mut plan = self.set_screen_mode(ScreenMode::Interact);
-                    // Passing pointer events through does not release keyboard focus on its own.
-                    plan.restore_previous_app = plan.controls.screen_mode == ScreenMode::Interact;
-                    return plan;
+                    return self.set_screen_mode(ScreenMode::Interact);
                 }
                 self.suspend(SuspendReason::User)
             }
@@ -701,6 +741,7 @@ impl Workspace {
     /// Retains disconnected sessions in memory without revealing marks on another display,
     /// and never auto-restores a private surface after a display change.
     pub fn on_displays_changed(&mut self, next: Vec<DisplayInfo>) -> HostPlan {
+        let was_drawing = self.is_drawing();
         self.capturing = false;
         let mut next_map = BTreeMap::new();
         for display in next {
@@ -751,7 +792,7 @@ impl Workspace {
             self.suspend_reason = Some(SuspendReason::DisplayChange);
         }
 
-        self.plan(false, None)
+        self.plan(was_drawing && !self.is_drawing(), None)
     }
 
     /// Compute the transfer without discarding the source. Revalidate after delivery,
@@ -786,9 +827,32 @@ impl Workspace {
         Some(self.plan(false, None))
     }
 
+    /// Closes the Board alone, for one that was deleted. Screen marks stay, passing input through. The person is in
+    /// the window that deleted it, so no other app comes forward.
+    pub fn close_board(&mut self) -> HostPlan {
+        self.board_open = false;
+        self.board_presentation = BoardPresentation::Parked;
+        self.last_board_presentation = None;
+        self.board_content_hidden = false;
+        if self.active_surface == Surface::Board {
+            self.stroke_lock = None;
+            self.active_surface = Surface::Screen;
+            for session in self.screen_sessions.values_mut() {
+                session.mode = ScreenMode::Interact;
+            }
+            if self.screen_sessions.is_empty() {
+                self.toolbar_hidden = false;
+                self.state = WorkspaceState::Idle;
+                self.suspend_reason = None;
+            }
+        }
+        self.plan(false, None)
+    }
+
     /// Ends the temporary Screen session, dropping every monitor's in-memory state.
     pub fn finish_screen(&mut self) -> HostPlan {
         self.capturing = false;
+        self.toolbar_hidden = false;
         self.screen_sessions.clear();
         self.stroke_lock = None;
         self.pending_pointer = None;
@@ -804,6 +868,7 @@ impl Workspace {
     /// Ends both Screen (dropping temporary layers) and closes/parks the active Board window.
     pub fn finish_all(&mut self) -> HostPlan {
         self.capturing = false;
+        self.toolbar_hidden = false;
         self.screen_sessions.clear();
         self.stroke_lock = None;
         self.pending_pointer = None;
@@ -930,7 +995,7 @@ impl Workspace {
             .active_display
             .as_ref()
             .and_then(|id| self.screen_sessions.get(id))
-            .map_or(ScreenMode::Draw, |session| session.mode);
+            .map_or(ScreenMode::Interact, |session| session.mode);
 
         let controls = ControlsPlan {
             visible: self.state == WorkspaceState::Active
@@ -1225,6 +1290,123 @@ mod tests {
         assert_eq!(s4.workspace_state, WorkspaceState::Active);
         assert!(matches!(s4.board, BoardWindowPlan::Visible { .. }));
         assert!(!s4.controls.visible);
+    }
+
+    #[test]
+    fn crossing_to_another_display_never_turns_cursor_mode_into_drawing() {
+        let (primary, external) = (DisplayId::new("primary"), DisplayId::new("external"));
+        let (on_primary, on_external) = (Point::new(200.0, 200.0), Point::new(-500.0, 200.0));
+        let mut ws = Workspace::new(dual_displays());
+        // Drawing goes with the pointer to a display visited for the first time.
+        ws.start_screen(Some(on_primary));
+        let drawing = ws.on_pointer_moved(on_external);
+        assert!(matches!(drawing.overlays[&external], OverlayPlan::Interactive { .. }));
+        assert!(!drawing.restore_previous_app);
+        // Cursor mode holds on the way back, though that display was left in Draw.
+        ws.set_screen_mode(ScreenMode::Interact);
+        let back = ws.on_pointer_moved(on_primary);
+        assert!(matches!(back.overlays[&primary], OverlayPlan::PassThrough { .. }));
+        assert_eq!(back.controls.screen_mode, ScreenMode::Interact);
+
+        // And it holds on a display never visited.
+        let mut ws = Workspace::new(dual_displays());
+        ws.start_screen(Some(on_primary));
+        ws.set_screen_mode(ScreenMode::Interact);
+        let fresh = ws.on_pointer_moved(on_external);
+        assert!(matches!(fresh.overlays[&external], OverlayPlan::PassThrough { .. }));
+        // Drawing here and crossing to the display in cursor mode keeps that display in cursor mode.
+        ws.set_screen_mode(ScreenMode::Draw);
+        let crossed = ws.on_pointer_moved(on_primary);
+        assert!(matches!(crossed.overlays[&primary], OverlayPlan::PassThrough { .. }));
+        assert!(crossed.restore_previous_app, "the overlay left behind no longer needs the keyboard");
+    }
+
+    #[test]
+    fn every_change_from_drawing_to_cursor_mode_returns_the_keyboard() {
+        let mut ws = Workspace::new(dual_displays());
+        let id = DisplayId::new("primary");
+        ws.start_screen(Some(Point::new(200.0, 200.0)));
+        assert!(ws.set_screen_mode(ScreenMode::Interact).restore_previous_app);
+        assert!(!ws.set_screen_mode(ScreenMode::Interact).restore_previous_app, "nothing changed");
+        assert!(!ws.set_capturing(&id, true).unwrap().restore_previous_app);
+        assert!(ws.set_capturing(&id, false).unwrap().restore_previous_app);
+        assert!(!ws.set_screen_mode(ScreenMode::Draw).restore_previous_app);
+        assert!(ws.toggle_content_hidden().restore_previous_app, "hidden marks pass input through");
+        assert!(!ws.toggle_content_hidden().restore_previous_app);
+    }
+
+    #[test]
+    fn finishing_shows_the_toolbar_again() {
+        for finish in [Workspace::finish_screen, Workspace::finish_all] {
+            let mut ws = Workspace::new(dual_displays());
+            ws.start_screen(None);
+            assert!(!ws.toggle_toolbar_hidden().controls.visible);
+            finish(&mut ws);
+            assert!(ws.start_screen(None).controls.visible);
+        }
+    }
+
+    #[test]
+    fn after_an_unplug_the_strip_says_cursor_and_the_first_action_draws() {
+        let primary = DisplayId::new("primary");
+        let mut unplugged = Workspace::new(dual_displays());
+        unplugged.start_screen(Some(Point::new(-500.0, 200.0)));
+        let plan = unplugged.on_displays_changed(vec![dual_displays()[0].clone()]);
+        assert_eq!(plan.controls.screen_mode, ScreenMode::Interact);
+        assert!(plan.controls.visible && plan.restore_previous_app);
+        let actions: [fn(&mut Workspace) -> HostPlan; 3] = [
+            |ws| ws.on_global_shortcut(None),
+            Workspace::toggle_content_hidden,
+            |ws| ws.set_screen_mode(ScreenMode::Draw),
+        ];
+        for act in actions {
+            let mut ws = unplugged.clone();
+            let plan = act(&mut ws);
+            assert!(matches!(plan.overlays[&primary], OverlayPlan::Interactive { .. }));
+            assert_eq!(plan.controls.screen_mode, ScreenMode::Draw);
+        }
+    }
+
+    #[test]
+    fn deleting_the_open_board_closes_its_window_and_keeps_screen_marks() {
+        let mut ws = Workspace::new(dual_displays());
+        ws.open_board(None, true);
+        let closed = ws.close_board();
+        assert_eq!(closed.board, BoardWindowPlan::Hidden);
+        assert_eq!(closed.workspace_state, WorkspaceState::Idle);
+        assert!(!closed.restore_previous_app, "the person is in the window that deleted it");
+
+        // With marks on a screen the session goes on, passing input through.
+        let id = DisplayId::new("primary");
+        ws.start_screen(Some(Point::new(200.0, 200.0)));
+        ws.set_display_has_marks(&id, true);
+        ws.open_board(None, true);
+        let kept = ws.close_board();
+        assert_eq!(kept.board, BoardWindowPlan::Hidden);
+        assert!(ws.any_screen_marks() && kept.controls.visible);
+        assert!(matches!(kept.overlays[&id], OverlayPlan::PassThrough { .. }));
+        // A parked board leaves the drawing as it is.
+        ws.open_board(None, true);
+        ws.start_screen(Some(Point::new(200.0, 200.0)));
+        let drawing = ws.close_board();
+        assert!(matches!(drawing.overlays[&id], OverlayPlan::Interactive { .. }));
+        let finished = ws.finish_screen();
+        assert_eq!((finished.workspace_state, finished.board), (WorkspaceState::Idle, BoardWindowPlan::Hidden));
+    }
+
+    #[test]
+    fn an_overlay_page_that_dies_never_keeps_the_clicks() {
+        let mut ws = Workspace::new(dual_displays());
+        let id = DisplayId::new("primary");
+        ws.start_screen(Some(Point::new(200.0, 200.0)));
+        ws.set_display_has_marks(&id, true);
+        ws.begin_stroke(StrokeOwner::Screen { display_id: id.clone() });
+        ws.set_capturing(&id, true);
+        let plan = ws.on_overlay_lost(&id);
+        assert!(!plan.capturing && plan.restore_previous_app && plan.controls.visible);
+        assert!(matches!(plan.overlays[&id], OverlayPlan::PassThrough { .. }));
+        assert!(!ws.any_screen_marks());
+        assert!(matches!(ws.set_screen_mode(ScreenMode::Draw).overlays[&id], OverlayPlan::Interactive { .. }));
     }
 
     #[test]

@@ -27,21 +27,21 @@ import {
   Sticker,
   StickyNote,
   Sun,
-  Trash2,
   Type,
   Undo2,
   X,
   createElement,
 } from "lucide";
 import { desktop, type WhiteboardSnapshot } from "../bridge/desktop";
-import { messages } from "../i18n/messages";
+import type { Message } from "../i18n/messages";
 import { formatShortcut } from "../ui/shortcut";
 import { hideNow } from "../ui/motion";
 import { onToolHover, selectionMotion } from "./engine/bar-motion";
+import { discardQuestion } from "./finish-dialog";
 import { applyWhiteboardLook, installWhiteboardWindowEnv, nudgeScreenControls } from "./window-env";
+import { tr } from "./words";
 
 type LucideNode = Parameters<typeof createElement>[0];
-const t = (en: string, es: string): string => (document.documentElement.lang?.startsWith("es") ? es : en);
 
 const LASER_POINTER_ICON: LucideNode = [
   ["path", { d: "M3 17 11 9l4 4-8 8a1.5 1.5 0 0 1-2 0l-2-2a1.5 1.5 0 0 1 0-2ZM9 11l4 4" }],
@@ -71,25 +71,25 @@ let failedDisplay: string | null = null;
 let lastWindowSize: [number, number] = [0, 0];
 let ctrlHintsActive = false;
 
-const INK_ICONS: Record<string, { icon: LucideNode; en: string; es: string }> = {
-  pen: { icon: PenTool, en: "Pen", es: "Pluma" },
-  pencil: { icon: Pencil, en: "Pencil", es: "Lápiz" },
-  highlight: { icon: Highlighter, en: "Highlighter", es: "Resaltador" },
-  tape: { icon: PaintRoller, en: "Tape", es: "Cinta" },
+const INK_ICONS: Record<string, { icon: LucideNode; name: Message }> = {
+  pen: { icon: PenTool, name: "wbToolPen" },
+  pencil: { icon: Pencil, name: "wbToolPencil" },
+  highlight: { icon: Highlighter, name: "wbToolHighlighter" },
+  tape: { icon: PaintRoller, name: "wbToolTape" },
 };
 
-const TOOL_SPECS: Record<string, { icon: LucideNode; en: string; es: string }> = {
-  select: { icon: Lasso, en: "Select · Lasso", es: "Seleccionar · Lazo" },
+const TOOL_SPECS: Record<string, { icon: LucideNode; name: Message }> = {
+  select: { icon: Lasso, name: "wbToolSelect" },
   ...INK_ICONS,
-  eraser: { icon: Eraser, en: "Eraser", es: "Borrador" },
-  shape: { icon: Shapes, en: "Shapes", es: "Figuras" },
-  arrow: { icon: ArrowUpRight, en: "Arrow", es: "Flecha" },
-  text: { icon: Type, en: "Text", es: "Texto" },
-  note: { icon: StickyNote, en: "Note", es: "Nota" },
-  image: { icon: Image, en: "Insert image", es: "Insertar imagen" },
-  elements: { icon: Sticker, en: "Elements", es: "Elementos" },
-  laser: { icon: LASER_POINTER_ICON, en: "Laser", es: "Láser" },
-  focus: { icon: Sun, en: "Focus", es: "Foco" },
+  eraser: { icon: Eraser, name: "wbToolEraser" },
+  shape: { icon: Shapes, name: "wbToolShapes" },
+  arrow: { icon: ArrowUpRight, name: "wbToolArrow" },
+  text: { icon: Type, name: "wbToolText" },
+  note: { icon: StickyNote, name: "wbToolNote" },
+  image: { icon: Image, name: "wbToolImage" },
+  elements: { icon: Sticker, name: "wbToolElements" },
+  laser: { icon: LASER_POINTER_ICON, name: "wbToolLaser" },
+  focus: { icon: Sun, name: "wbToolFocus" },
 };
 
 function isActiveRegion(snapshot: WhiteboardSnapshot | null): boolean {
@@ -128,7 +128,7 @@ function makeControl(opts: {
   if (!opts.active) {
     const toggle = current?.shortcutRegistered && (opts.id === "draw" || opts.id === "interact");
     const keys = toggle && current
-      ? formatShortcut(current.shortcut, t(messages.en.launcherSpaceKey, messages.es.launcherSpaceKey))
+      ? formatShortcut(current.shortcut, tr("launcherSpaceKey"))
       : "⌃" + opts.ctrlKey;
     btn.title = `${opts.title} · ${keys}`;
   }
@@ -154,7 +154,7 @@ function makeGrip(): HTMLSpanElement {
   const grip = document.createElement("span");
   grip.className = "wb-controls-grip";
   grip.setAttribute("aria-hidden", "true");
-  grip.title = t("Move bar · Shift + arrows", "Mover barra · Mayús + flechas");
+  grip.title = tr("wbMoveBar");
   grip.append(svgIcon(GripVertical));
   grip.addEventListener("pointerdown", ev => {
     if (ev.button !== 0) return;
@@ -275,7 +275,7 @@ function renderSubmenu(): void {
     submenu.replaceChildren(
       makeSubmenuRow({
         icon: Monitor,
-        label: t("Whole screen", "Toda la pantalla"),
+        label: tr("wbWholeScreen"),
         ctrlKey: "1",
         selected: !isRegion,
         onClick() {
@@ -285,7 +285,7 @@ function renderSubmenu(): void {
       }),
       makeSubmenuRow({
         icon: Crop,
-        label: t("Select area…", "Seleccionar área…"),
+        label: tr("wbSelectArea"),
         ctrlKey: "2",
         selected: isRegion,
         onClick() {
@@ -298,10 +298,10 @@ function renderSubmenu(): void {
     if (target) {
       current?.disconnectedDisplays.forEach(([source, name], index) => {
         const label = movingDisplay === source
-          ? t("Moving marks…", "Moviendo marcas…")
+          ? tr("wbMovingMarks")
           : failedDisplay === source
-            ? t("Try again", "Reintentar")
-            : t("Move marks here", "Mover marcas aquí");
+            ? tr("wbTryAgain")
+            : tr("wbMoveMarksHere");
         const button = makeSubmenuRow({
           icon: Monitor,
           label: `${label} · ${name || source}`,
@@ -330,7 +330,7 @@ function renderSubmenu(): void {
     const rows: HTMLElement[] = [
       makeSubmenuRow({
         icon: Monitor,
-        label: t("Whole screen", "Toda la pantalla"),
+        label: tr("wbWholeScreen"),
         ctrlKey: "1",
         onClick() {
           closeSubmenu();
@@ -342,7 +342,7 @@ function renderSubmenu(): void {
       rows.push(
         makeSubmenuRow({
           icon: Crop,
-          label: t("Current area", "Área actual"),
+          label: tr("wbCurrentArea"),
           ctrlKey: "2",
           onClick() {
             closeSubmenu();
@@ -354,7 +354,7 @@ function renderSubmenu(): void {
     rows.push(
       makeSubmenuRow({
         icon: Scan,
-        label: t("Select another area…", "Seleccionar otra área…"),
+        label: tr("wbSelectOtherArea"),
         ctrlKey: isRegion ? "3" : "2",
         onClick() {
           closeSubmenu();
@@ -364,33 +364,15 @@ function renderSubmenu(): void {
     );
     submenu.replaceChildren(...rows);
   } else if (openSubmenu === "confirmFinish") {
-    const title = document.createElement("p");
-    title.className = "wb-sub-heading";
-    title.id = "wb-finish-question";
-    submenu.setAttribute("aria-labelledby", title.id);
-    const words = messages[document.documentElement.lang.startsWith("es") ? "es" : "en"];
-    title.textContent = words.wbDiscardQuestion;
-    const actions = document.createElement("div");
-    actions.className = "wb-sub-actions";
-
-    const doneBtn = document.createElement("button");
-    doneBtn.type = "button";
-    doneBtn.className = "wb-sub-pill wb-sub-pill-danger";
-    doneBtn.append(svgIcon(Trash2), document.createTextNode(words.wbDiscard));
-    doneBtn.onclick = () => {
-      closeSubmenu();
-      void desktop.finishWhiteboardScreen();
-    };
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "wb-sub-pill";
-    cancelBtn.setAttribute("aria-label", t("Cancel", "Cancelar"));
-    cancelBtn.append(svgIcon(X));
-    cancelBtn.onclick = closeSubmenu;
-    cancelBtn.title = words.cancel;
-    actions.append(doneBtn, cancelBtn);
-    submenu.replaceChildren(title, actions);
+    const question = discardQuestion({
+      onDiscard() {
+        closeSubmenu();
+        void desktop.finishWhiteboardScreen();
+      },
+      onCancel: closeSubmenu,
+    });
+    submenu.setAttribute("aria-labelledby", question.heading.id);
+    submenu.replaceChildren(question.heading, question.actions);
   }
 
   hideNow(submenu, false);
@@ -407,7 +389,7 @@ function render(): void {
   const previous = submenu.dataset.kind;
   const snapshot = current;
   const surface = snapshot?.plan.controls.surface ?? "screen";
-  const screenMode = snapshot?.plan.controls.screenMode ?? "draw";
+  const screenMode = snapshot?.plan.controls.screenMode ?? "interact";
   const activeId = snapshot?.plan.activeDisplay;
   const overlay = activeId ? snapshot?.plan.overlays[activeId] : undefined;
   const isRegion = isActiveRegion(snapshot);
@@ -434,7 +416,7 @@ function render(): void {
     makeControl({
       id: "board",
       icon: Presentation,
-      title: t("Board", "Pizarra"),
+      title: tr("wbSurfaceBoard"),
       ctrlKey: "B",
       active: surface === "board",
       pressed: surface === "board",
@@ -447,7 +429,7 @@ function render(): void {
     makeControl({
       id: "draw",
       icon: Pencil,
-      title: t("Draw on screen", "Dibujar en pantalla"),
+      title: tr("wbDrawOnScreen"),
       ctrlKey: "D",
       active: isDraw,
       pressed: isDraw,
@@ -461,7 +443,7 @@ function render(): void {
     makeControl({
       id: "interact",
       icon: MousePointer2,
-      title: t("Interact with apps", "Interactuar con apps"),
+      title: tr("wbInteract"),
       ctrlKey: "A",
       active: isInteract,
       pressed: isInteract,
@@ -495,7 +477,7 @@ function render(): void {
         makeControl({
           id: `tool:${toolKey}`,
           icon: spec.icon,
-          title: t(spec.en, spec.es),
+          title: tr(spec.name),
           ctrlKey: String((idx + 1) % 10),
           active: isSelected,
           pressed: isSelected,
@@ -511,7 +493,7 @@ function render(): void {
       makeControl({
         id: "more",
         icon: Ellipsis,
-        title: t("More tools", "Más herramientas"),
+        title: tr("wbMoreTools"),
         ctrlKey: "M",
         onClick() {
           closeSubmenu();
@@ -522,7 +504,7 @@ function render(): void {
       makeControl({
         id: "undo",
         icon: Undo2,
-        title: t("Undo", "Deshacer"),
+        title: tr("wbUndo"),
         ctrlKey: "Z",
         disabled: !ui.canUndo,
         onClick() {
@@ -533,7 +515,7 @@ function render(): void {
       makeControl({
         id: "redo",
         icon: Redo2,
-        title: t("Redo", "Rehacer"),
+        title: tr("wbRedo"),
         ctrlKey: "Y",
         disabled: !ui.canRedo,
         onClick() {
@@ -544,7 +526,7 @@ function render(): void {
       makeControl({
         id: "narrate",
         icon: Clapperboard,
-        title: t("Narration", "Narración"),
+        title: tr("wbNarration"),
         ctrlKey: "N",
         active: ui.narrationActive,
         pressed: ui.narrationActive,
@@ -557,7 +539,7 @@ function render(): void {
       makeControl({
         id: "keys",
         icon: Keyboard,
-        title: t("Actions & shortcuts", "Acciones y atajos"),
+        title: tr("wbActionsShortcuts"),
         ctrlKey: "K",
         onClick() {
           closeSubmenu();
@@ -573,7 +555,7 @@ function render(): void {
       id: "scope",
       icon: isRegion ? Crop : Monitor,
       trailIcon: ChevronDown,
-      title: isRegion ? t("Area scope", "Alcance: área") : t("Whole screen scope", "Alcance: toda la pantalla"),
+      title: isRegion ? tr("wbScopeArea") : tr("wbScopeScreen"),
       ctrlKey: "S",
       pressed: openSubmenu === "scope",
       extraClass: openSubmenu === "scope" ? "wb-open-trigger" : undefined,
@@ -582,7 +564,7 @@ function render(): void {
     makeControl({
       id: "hide",
       icon: hidden ? EyeOff : Eye,
-      title: hidden ? t("Show annotations", "Mostrar anotaciones") : t("Hide annotations", "Ocultar anotaciones"),
+      title: hidden ? tr("wbShowMarks") : tr("wbHideMarks"),
       ctrlKey: "I",
       active: hidden,
       pressed: hidden,
@@ -594,7 +576,7 @@ function render(): void {
     makeControl({
       id: "capture",
       icon: Camera,
-      title: t("Capture", "Capturar"),
+      title: tr("wbCapture"),
       ctrlKey: "C",
       pressed: openSubmenu === "capture",
       extraClass: openSubmenu === "capture" ? "wb-open-trigger" : undefined,
@@ -603,7 +585,7 @@ function render(): void {
     makeControl({
       id: "finish",
       icon: X,
-      title: messages[document.documentElement.lang.startsWith("es") ? "es" : "en"].wbFinishScreen,
+      title: tr("wbFinishScreen"),
       ctrlKey: "X",
       pressed: openSubmenu === "confirmFinish",
       extraClass: openSubmenu === "confirmFinish" ? "wb-control-danger" : undefined,

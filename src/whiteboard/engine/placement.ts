@@ -43,9 +43,9 @@ export function position(
         const h = Math.min(y + height, rect.y + rect.height + 10) - Math.max(y, rect.y - above);
         return Math.max(0, w) * Math.max(0, h);
       };
-      const covered = obstaclesList.reduce((area, rect) => area + overlap(rect), 0);
       const dist = Math.hypot(x - cx, y - cy) + (target && y > cy ? 15 : 0);
-      const cost = (target ? overlap(target, 34) * 1000 : 0) + covered + dist / (frame.width + frame.height);
+      let cost = (target ? overlap(target, 34) * 1000 : 0) + dist / (frame.width + frame.height);
+      for (let i = 0; i < obstaclesList.length && cost < score; i++) cost += overlap(obstaclesList[i]);
       if (cost < score) {
         score = cost;
         best = [x, y];
@@ -85,18 +85,13 @@ export function placeBar(bar: HTMLElement, target: RectLike): void {
     movePanel(bar, saved[0], saved[1]);
     return;
   }
+  const width = bar.offsetWidth;
+  const height = bar.offsetHeight;
+  const taken = obstacles();
   if (bar.id === "context") {
-    const x = Math.max(
-      8,
-      Math.min(window.innerWidth - bar.offsetWidth - 8, target.x + (target.width - bar.offsetWidth) / 2),
-    );
-    const y = target.y - bar.offsetHeight - 36;
-    if (
-      y >= 8 &&
-      !obstacles().some(
-        r => r.x < x + bar.offsetWidth && r.right > x && r.y < y + bar.offsetHeight && r.bottom > y,
-      )
-    ) {
+    const x = Math.max(8, Math.min(window.innerWidth - width - 8, target.x + (target.width - width) / 2));
+    const y = target.y - height - 36;
+    if (y >= 8 && !taken.some(r => r.x < x + width && r.right > x && r.y < y + height && r.bottom > y)) {
       bar.style.left = `${x}px`;
       bar.style.top = `${y}px`;
       return;
@@ -104,9 +99,9 @@ export function placeBar(bar: HTMLElement, target: RectLike): void {
   }
   const [x, y] = position(
     { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
-    bar.offsetWidth,
-    bar.offsetHeight,
-    obstacles(),
+    width,
+    height,
+    taken,
     target,
   );
   bar.style.left = `${x}px`;

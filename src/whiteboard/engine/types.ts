@@ -276,10 +276,6 @@ export type EditorPrefs = {
 
 export const INK_TYPES: ReadonlySet<BoardObject["type"]> = new Set(["pen", "pencil", "highlight", "tape"]);
 
-export function isInkObject(o: BoardObject): o is InkObject {
-  return INK_TYPES.has(o.type);
-}
-
 export function isBoxObject(o: BoardObject): o is ShapeObject | TextObject | NoteObject | ImageObject | EmojiObject {
   return !("points" in o);
 }

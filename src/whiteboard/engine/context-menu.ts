@@ -2,25 +2,25 @@
  * Contextual right-click menu action planning and localized rendering.
  */
 import { groupCommand } from "./selection";
+import type { Message } from "../../i18n/messages";
+import { fill } from "../../ui/fill";
+import { tr } from "../words";
 import type { BoardObject, InkObject } from "./types";
 
-const t = (en: string, es: string): string => (document.documentElement.lang?.startsWith("es") ? es : en);
-
 export function objectTitle(type: BoardObject["type"]): string {
-  const titles: Record<BoardObject["type"], [string, string]> = {
-    pen: ["Pen", "Pluma"],
-    pencil: ["Pencil", "Lápiz"],
-    highlight: ["Highlighter", "Resaltador"],
-    tape: ["Tape", "Cinta"],
-    shape: ["Shape", "Figura"],
-    arrow: ["Arrow", "Flecha"],
-    text: ["Text", "Texto"],
-    note: ["Note", "Nota"],
-    image: ["Image", "Imagen"],
-    emoji: ["Emoji", "Emoji"],
+  const titles: Record<BoardObject["type"], Message> = {
+    pen: "wbToolPen",
+    pencil: "wbToolPencil",
+    highlight: "wbToolHighlighter",
+    tape: "wbToolTape",
+    shape: "wbShape",
+    arrow: "wbToolArrow",
+    text: "wbToolText",
+    note: "wbToolNote",
+    image: "wbImage",
+    emoji: "wbEmoji",
   };
-  const [en, es] = titles[type];
-  return t(en, es);
+  return tr(titles[type]);
 }
 
 const editable = new Set<BoardObject["type"]>(["shape", "text", "note"]);
@@ -85,27 +85,27 @@ export function renderContextMenu(
 ): void {
   const first = items[0];
   const title = !items.length
-    ? t("Board", "Pizarra")
+    ? tr("wbSurfaceBoard")
     : items.length === 1
       ? objectTitle(first.type)
-      : t(`${items.length} objects`, `${items.length} objetos`);
+      : fill(tr("wbSelectionCount"), { count: items.length });
   const labels: Record<string, string> = {
-    reveal: first?.type === "tape" && first.revealed ? t("Cover with tape", "Cubrir con cinta") : t("Reveal content", "Revelar contenido"),
-    label: first?.type === "shape" && !first.text ? t("Add text", "Añadir texto") : t("Edit text", "Editar texto"),
+    reveal: first?.type === "tape" && first.revealed ? tr("wbTapeCover") : tr("wbTapeReveal"),
+    label: first?.type === "shape" && !first.text ? tr("wbAddText") : tr("wbEditText"),
     style:
       items.length > 1
-        ? t("Recolor", "Recolorear")
+        ? tr("wbRecolor")
         : first?.type === "shape"
-          ? t("Edit shape", "Editar figura")
+          ? tr("wbEditShape")
           : first?.type === "arrow"
-            ? t("Edit arrow", "Editar flecha")
-            : t("Style", "Estilo"),
+            ? tr("wbEditArrow")
+            : tr("wbStyle"),
     convert:
       first?.type === "note"
-        ? t("Convert to text", "Convertir en texto")
+        ? tr("wbConvertToText")
         : first?.type === "shape"
-          ? t("Back to stroke", "Volver a trazo")
-          : t("Convert to shape", "Convertir en figura"),
+          ? tr("wbConvertToStroke")
+          : tr("wbConvertToShape"),
   };
   const aliases: Record<string, string> = { reveal: "tape" };
   const list = document.createElement("div");

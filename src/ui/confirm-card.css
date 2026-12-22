@@ -1,0 +1,58 @@
+/* The one question before an action (`confirmCard`): a small card that floats at the button that asked, over everything,
+   so nothing of the page moves. The material of the menus, a mark of its tone, the question in bold, an optional line
+   under it, one filled button with the action's verb and icon, and a small cross for Cancel. Danger is red, a grant that
+   can be taken back is amber, a safe question (an export) is teal. It is placed by `confirmCard` (fixed, at its button). The
+   floating panel and the Boards windows load this file without the controls, so the card styles its two buttons whole. */
+.confirm-card {
+  --tone: var(--warning);
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 16px));
+  padding: 9px 9px 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l, 10px);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop, 0 7px 20px var(--shadow));
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--text);
+  font-size: var(--text-s, 13px);
+  line-height: 1.35;
+  text-align: start;
+  white-space: normal;
+  transform-origin: top right;
+}
+.confirm-card[data-above] { transform-origin: bottom right; }
+.confirm-card[data-tone="warning"] { --tone: #e0a23a; }
+:root[data-theme="light"] .confirm-card[data-tone="warning"] { --tone: #a8640a; }
+.confirm-card[data-tone="primary"] { --tone: var(--accent-em); }
+.confirm-mark { display: grid; place-items: center; align-self: start; height: 1.35em; color: var(--tone); }
+.confirm-mark svg { width: 16px; height: 16px; }
+.confirm-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 38ch; }
+.confirm-question { font-weight: 650; overflow-wrap: break-word; }
+.confirm-detail:empty { display: none; }
+.confirm-detail { color: var(--secondary); }
+.confirm-answers { display: flex; align-items: center; gap: 4px; }
+.confirm-card .confirm-yes {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 11px;
+  border: 0; border-radius: var(--radius-m, 7px); background: var(--tone); color: var(--accent-ink);
+  font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: background-color .16s ease;
+}
+.confirm-card[data-tone="primary"] .confirm-yes { background: var(--accent); }
+.confirm-card .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--tone) 86%, var(--text)); }
+.confirm-card[data-tone="primary"] .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--accent) 86%, var(--text)); }
+.confirm-card .confirm-yes svg { width: 14px; height: 14px; }
+.confirm-card .confirm-no {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--secondary); cursor: pointer; transition: background-color .16s ease, color .16s ease;
+}
+.confirm-card .confirm-no:hover { background: var(--glass, var(--hairline)); color: var(--text); }
+.confirm-card .confirm-no svg { width: 16px; height: 16px; }
+.confirm-card :is(.confirm-yes, .confirm-no):focus-visible { outline: 2px solid var(--choice); outline-offset: 1px; }

@@ -13,6 +13,7 @@ import {
   Highlighter,
 } from "lucide";
 import { hideNow } from "../../ui/motion";
+import { tr } from "../words";
 import { barMotion, glideFit, segment } from "./bar-motion";
 import {
   codeBackground,
@@ -24,15 +25,15 @@ import {
   toggleLines,
 } from "./code";
 import { contrast, opposite, textPaper } from "./contrast";
-import { foldSize, strokePattern } from "./geometry";
+import { foldSize, strokePattern, svg } from "./geometry";
 import { addPanelGrip, placeBar } from "./placement";
-import type { Box, NoteObject, ShapeObject, StrokeDash, TextAlign, TextObject, Viewport } from "./types";
+import type { BoardObject, Box, NoteObject, ShapeObject, StrokeDash, TextAlign, TextObject, Viewport } from "./types";
 
 type TextBearing = ShapeObject | TextObject | NoteObject;
 
-const ns = "http://www.w3.org/2000/svg";
-const t = (en: string, es: string): string => (document.documentElement.lang?.startsWith("es") ? es : en);
 const fonts = ["system-ui", "Georgia", "monospace", "Helvetica", "Verdana"];
+/** Canvas and DOM resolve the generic family to different fonts, which breaks measuring and export. */
+export const fontStack = (font: string): string => (font === "monospace" ? "Menlo, monospace" : font);
 const hexColor = (value: string | undefined): string | null => (value && /^#[\da-f]{6}$/i.test(value) ? value : null);
 const bounded = (value: number | undefined, low: number, high: number, fallback: number): number =>
   Number.isFinite(value) ? Math.min(high, Math.max(low, value!)) : fallback;
@@ -67,12 +68,6 @@ export function typography(o: TextBearing): Typography {
   };
 }
 
-function svg(name: string, attrs: Record<string, string | number>): SVGElement {
-  const el = document.createElementNS(ns, name);
-  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
-  return el;
-}
-
 let measure: CanvasRenderingContext2D | null = null;
 
 function getMeasure(): CanvasRenderingContext2D {
@@ -82,9 +77,12 @@ function getMeasure(): CanvasRenderingContext2D {
   return measure!;
 }
 
+export const canvasFont = (o: TextBearing, style: Typography): string =>
+  `${o.italic ? "italic " : ""}${o.bold ? "bold " : ""}${style.size}px ${fontStack(style.font)}`;
+
 export function layoutTextLines(o: TextBearing, style: Typography): string[] {
   const ctx = getMeasure();
-  ctx.font = `${o.italic ? "italic " : ""}${o.bold ? "bold " : ""}${style.size}px ${style.font}`;
+  ctx.font = canvasFont(o, style);
   const width = Math.max(1, o.w - 2 * style.padding);
   const lines: string[] = [];
   for (const [index, paragraph] of (o.text || "").split("\n").entries()) {
@@ -113,7 +111,7 @@ export function layoutTextLines(o: TextBearing, style: Typography): string[] {
 
 function codeMeasure(style: Typography): number {
   const ctx = getMeasure();
-  ctx.font = `${style.size}px monospace`;
+  ctx.font = `${style.size}px ${fontStack("monospace")}`;
   return ctx.measureText("0").width || style.size * 0.6;
 }
 
@@ -171,6 +169,18 @@ function fitCode(o: TextBearing, style: Typography): { w: number; h: number } {
   };
 }
 
+/** Make a text box or note tall enough for its content, keeping its upright top (or bottom) edge in place. */
+export function growText<T extends BoardObject>(o: T, fromBottom = false): T {
+  if ((o.type !== "text" && o.type !== "note") || !o.text) return o;
+  const style = typography(o);
+  const rows = o.language ? codeRows(o, style).length : layoutTextLines(o, style).length;
+  const h = Math.ceil(rows * style.size * style.lineHeight + style.padding + style.bottom);
+  if (o.h >= h) return o;
+  const shift = ((h - o.h) / 2) * (fromBottom ? -1 : 1);
+  const angle = ((o.angle || 0) * Math.PI) / 180;
+  return { ...o, h, x: o.x - shift * Math.sin(angle), y: o.y + (o.h - h) / 2 + shift * Math.cos(angle) };
+}
+
 export type CodeRow = { marked: boolean; runs: { text: string; color: string }[] };
 
 export function codeRows(o: TextBearing, style: Typography): CodeRow[] {
@@ -216,7 +226,7 @@ function codeLettering(o: TextBearing, style: Typography): SVGElement {
       x: style.padding,
       y: top + step / 2 + style.size * 0.33,
       "font-size": style.size,
-      "font-family": "monospace",
+      "font-family": fontStack("monospace"),
       "xml:space": "preserve",
     });
     line.style.whiteSpace = "pre";
@@ -230,7 +240,7 @@ function codeLettering(o: TextBearing, style: Typography): SVGElement {
   return group;
 }
 
-function textBorder(o: TextBearing): { width: number; stroke: string; dash?: StrokeDash } {
+export function textBorder(o: TextBearing): { width: number; stroke: string; dash?: StrokeDash } {
   if (o.type !== "text") return { width: 0, stroke: "#222523" };
   const width = Math.min(o.borderWidth || 0, o.w / 2, o.h / 2);
   return { width, stroke: hexColor(o.borderColor) || "#222523", dash: o.borderDash };
@@ -274,7 +284,7 @@ function textLettering(o: TextBearing): SVGElement {
   const top = o.type === "shape" ? Math.max(0, (o.h - lines.length * step) / 2) : style.padding;
   const anchorMap: Record<TextAlign, string> = { left: "start", center: "middle", right: "end" };
   const text = svg("text", {
-    "font-family": style.font,
+    "font-family": fontStack(style.font),
     "font-size": style.size,
     "font-weight": o.bold ? "bold" : "normal",
     "font-style": o.italic ? "italic" : "normal",
@@ -357,18 +367,18 @@ export function formatBar(
 ): HTMLElement {
   const bar = element("div", "wb-format");
   bar.setAttribute("role", "group");
-  labelNode(bar, t("Text formatting", "Formato del texto"));
+  labelNode(bar, tr("wbTextFormatting"));
   const style = typography(o);
   const patch = (key: string, value: unknown) => update({ [key]: value });
   if (section !== "paragraph") {
     const presetChoices: [string, string][] = [
-      ["", t("Style", "Estilo")],
-      ["plain", t("Plain", "Normal")],
-      ["heading", t("Heading", "Título")],
-      ["label", t("Label", "Etiqueta")],
-      ...(o.type === "text" || editorActions?.text ? ([["code", t("Code", "Código")]] as [string, string][]) : []),
+      ["", tr("wbStyle")],
+      ["plain", tr("wbPresetPlain")],
+      ["heading", tr("wbPresetHeading")],
+      ["label", tr("wbPresetLabel")],
+      ...(o.type === "text" || editorActions?.text ? ([["code", tr("wbPresetCode")]] as [string, string][]) : []),
     ];
-    const preset = formatSelect(t("Text preset", "Estilo de texto"), presetChoices, o.language ? "code" : "", value => {
+    const preset = formatSelect(tr("wbTextPreset"), presetChoices, o.language ? "code" : "", value => {
       if (!value) return;
       if (value === "code") {
         update({
@@ -399,7 +409,7 @@ export function formatBar(
       });
       preset.value = "";
     });
-    const size = formatPicker(t("Font size", "Tamaño de letra"), "number", style.size, value => {
+    const size = formatPicker(tr("wbFontSize"), "number", style.size, value => {
       if (value && size.validity.valid) patch("size", +value);
       else size.value = String(style.size);
     });
@@ -411,10 +421,10 @@ export function formatBar(
       bar.append(preset);
       if (section === "all") bar.append(size);
       if (editorActions) {
-        if (lang === "JSON") bar.append(formatIconButton(t("Format JSON", "Formatear JSON"), Braces, editorActions.format));
+        if (lang === "JSON") bar.append(formatIconButton(tr("wbFormatJson"), Braces, editorActions.format));
         bar.append(
-          formatIconButton(t("Toggle line highlight", "Marcar o desmarcar líneas"), Highlighter, editorActions.mark),
-          formatIconButton(t("Fit code to content", "Ajustar código al contenido"), WandSparkles, editorActions.fit),
+          formatIconButton(tr("wbHighlightLines"), Highlighter, editorActions.mark),
+          formatIconButton(tr("wbFitCode"), WandSparkles, editorActions.fit),
         );
       }
       return bar;
@@ -422,20 +432,20 @@ export function formatBar(
     bar.append(
       preset,
       formatSelect(
-        t("Font", "Fuente"),
-        fonts.map(f => [f, f === "system-ui" ? t("System", "Sistema") : f]),
+        tr("wbFont"),
+        fonts.map(f => [f, f === "system-ui" ? tr("wbFontSystem") : f]),
         style.font,
         v => patch("font", v),
       ),
     );
     if (section === "all") {
-      bar.append(size, formatPicker(t("Text color", "Color de texto"), "color", style.textColor, v => patch("textColor", v)));
+      bar.append(size, formatPicker(tr("wbTextColor"), "color", style.textColor, v => patch("textColor", v)));
     }
     const toggleFormats: [keyof Pick<TextBearing, "bold" | "italic" | "underline" | "strike">, string, string][] = [
-      ["bold", t("Bold", "Negrita"), "B"],
-      ["italic", t("Italic", "Cursiva"), "I"],
-      ["underline", t("Underline", "Subrayado"), "U"],
-      ["strike", t("Strikethrough", "Tachado"), "S"],
+      ["bold", tr("wbBold"), "B"],
+      ["italic", tr("wbItalic"), "I"],
+      ["underline", tr("wbUnderline"), "U"],
+      ["strike", tr("wbStrikethrough"), "S"],
     ];
     for (const [key, title, caption] of toggleFormats) {
       const b = formatButton(title, caption, () => {
@@ -453,19 +463,19 @@ export function formatBar(
   const groups: [string, string, [string, string, Parameters<typeof createElement>[0]][]][] = [
     [
       "align",
-      t("Alignment", "Alineación"),
+      tr("wbAlignment"),
       [
-        ["left", t("Left", "Izquierda"), AlignLeft],
-        ["center", t("Center", "Centro"), AlignCenter],
-        ["right", t("Right", "Derecha"), AlignRight],
+        ["left", tr("wbAlignLeft"), AlignLeft],
+        ["center", tr("wbAlignCenter"), AlignCenter],
+        ["right", tr("wbAlignRight"), AlignRight],
       ],
     ],
     [
       "list",
-      t("List", "Lista"),
+      tr("wbTextList"),
       [
-        ["bullet", t("Bullets", "Viñetas"), List],
-        ["number", t("Numbered", "Numerada"), ListOrdered],
+        ["bullet", tr("wbBullets"), List],
+        ["number", tr("wbNumbered"), ListOrdered],
       ],
     ],
   ];
@@ -486,24 +496,24 @@ export function formatBar(
     }
     bar.append(group);
   }
-  if (editorActions) bar.append(formatIconButton(t("Fit to content", "Ajustar al contenido"), WandSparkles, editorActions.fit));
+  if (editorActions) bar.append(formatIconButton(tr("wbFitContent"), WandSparkles, editorActions.fit));
   const heights = [...new Set([0, 1, 1.25, 1.5, 2, o.lineHeight || 0])].sort((a, b) => a - b);
   bar.append(
     formatSelect(
-      t("Line height", "Interlineado"),
-      heights.map(n => [n, n ? `${n}×` : t("Auto height", "Interl. auto")]),
+      tr("wbLineHeight"),
+      heights.map(n => [n, n ? `${n}×` : tr("wbLineHeightAuto")]),
       o.lineHeight || 0,
       v => patch("lineHeight", +v),
     ),
   );
   if (section === "all" && (o.type === "text" || o.type === "note")) {
-    const bg = t("Background color", "Color de fondo");
+    const bg = tr("wbBackgroundColor");
     const swatch = formatPicker(bg, "color", hexColor(o.fill) || "#faf9f5", v => patch("fill", v));
     const field = element("label", "wb-format-fill");
-    field.textContent = t("Fill", "Fondo");
+    field.textContent = tr("wbTextFill");
     field.append(swatch);
     if (o.type === "text") {
-      const transparent = formatButton(t("Remove background", "Quitar fondo"), "", () => patch("fill", "none"));
+      const transparent = formatButton(tr("wbRemoveBackground"), "", () => patch("fill", "none"));
       transparent.className = "transparent";
       transparent.setAttribute("aria-pressed", String(!hexColor(o.fill)));
       bar.append(transparent);
@@ -515,7 +525,7 @@ export function formatBar(
 
 export function editTextObject<T extends TextBearing>(
   o: T,
-  viewport: Viewport,
+  view: () => Viewport,
   commit: (draft: T) => void,
   cancel: () => void,
   previewObject?: (draft: T) => void,
@@ -524,9 +534,9 @@ export function editTextObject<T extends TextBearing>(
 ): () => void {
   const draft: T = { ...o };
   const field = element("textarea", "wb-write-field");
-  labelNode(field, t("Edit text", "Editar texto"));
+  labelNode(field, tr("wbEditText"));
   if (o.type === "shape") field.classList.add("wb-edit-shape");
-  else field.placeholder = t("Type here", "Escribe aquí");
+  else field.placeholder = tr("wbTypeHere");
   field.maxLength = 100_000;
   field.value = o.text || "";
   const dock = element("div", "wb-write-dock");
@@ -617,10 +627,7 @@ export function editTextObject<T extends TextBearing>(
         message.textContent = "";
         position();
       } catch {
-        message.textContent = t(
-          "Could not format. Check the JSON or its size. Original text kept.",
-          "No se pudo formatear. Revisa el JSON o su tamaño. Se conservó el original.",
-        );
+        message.textContent = tr("wbFormatFailed");
       }
       field.focus();
     },
@@ -629,6 +636,9 @@ export function editTextObject<T extends TextBearing>(
 
   let bar: HTMLElement | null = null;
   let done = false;
+  // The input binder re-centers the board on resize first, because it observes the surface first.
+  const surface = document.getElementById("surface");
+  const resized = new ResizeObserver(() => position());
   let composing = false;
   field.spellcheck = false;
   field.setAttribute("autocorrect", "off");
@@ -637,21 +647,14 @@ export function editTextObject<T extends TextBearing>(
     done = true;
     cancelFit?.();
     document.removeEventListener("pointerdown", outside, true);
-    window.removeEventListener("resize", onResize);
+    resized.disconnect();
     preview.remove();
     field.remove();
     dock.remove();
   }
 
   function snapshot(): T {
-    const copy = { ...draft, text: field.value };
-    if (copy.type === "text" || copy.type === "note") {
-      const style = typography(copy);
-      const rows = copy.language ? codeRows(copy, style).length : layoutTextLines(copy, style).length;
-      const content = rows * style.size * style.lineHeight;
-      copy.h = Math.max(copy.h, Math.ceil(content + style.padding + style.bottom));
-    }
-    return copy;
+    return growText({ ...draft, text: field.value });
   }
 
   function finish(save: boolean): void {
@@ -684,8 +687,9 @@ export function editTextObject<T extends TextBearing>(
       cancelFit = undefined;
     }
     const s = typography(box);
+    const viewport = view();
     const z = viewport.zoom;
-    const surfaceRect = document.getElementById("surface")?.getBoundingClientRect();
+    const surfaceRect = surface?.getBoundingClientRect();
     const offsetX = surfaceRect ? surfaceRect.left : 0;
     const offsetY = surfaceRect ? surfaceRect.top : 0;
     const left = offsetX + viewport.x + box.x * z;
@@ -709,7 +713,7 @@ export function editTextObject<T extends TextBearing>(
       width: `${Math.max(1, box.w * z)}px`,
       height: `${Math.max(1, box.h * z - bottom)}px`,
       transformOrigin: `center ${(box.h * z) / 2}px`,
-      fontFamily: s.font,
+      fontFamily: fontStack(s.font),
       fontSize: `${s.size * z}px`,
       fontWeight: box.bold ? "bold" : "normal",
       fontStyle: box.italic ? "italic" : "normal",
@@ -744,8 +748,6 @@ export function editTextObject<T extends TextBearing>(
     }
   }
 
-  const onResize = () => position();
-
   function controls(): void {
     dock.classList.toggle("wb-code-dock", Boolean(draft.language));
     if (draft.type === "note") previewObject?.(draft);
@@ -755,8 +757,9 @@ export function editTextObject<T extends TextBearing>(
         message.textContent = "";
         previousSize = null;
         if (patch.language && !draft.language) {
-          draft.w = Math.max(draft.w, Math.min(360, window.innerWidth - 32) / viewport.zoom);
-          draft.h = Math.max(draft.h, Math.min(156, window.innerHeight / 2) / viewport.zoom);
+          const { zoom } = view();
+          draft.w = Math.max(draft.w, Math.min(360, window.innerWidth - 32) / zoom);
+          draft.h = Math.max(draft.h, Math.min(156, window.innerHeight / 2) / zoom);
         }
         const transition = barMotion(dock);
         Object.assign(draft, patch);
@@ -774,7 +777,7 @@ export function editTextObject<T extends TextBearing>(
   }
 
   dock.append(message);
-  addPanelGrip(dock, t("Move panel · Drag or use arrow keys", "Mover panel · Arrastra o usa las teclas de dirección"));
+  addPanelGrip(dock, tr("wbMovePanelHint"));
   controls();
   document.body.append(preview, field, dock);
 
@@ -825,7 +828,7 @@ export function editTextObject<T extends TextBearing>(
   field.onwheel = dock.onwheel = e => e.stopPropagation();
   position();
   document.addEventListener("pointerdown", outside, true);
-  window.addEventListener("resize", onResize);
+  if (surface) resized.observe(surface);
   field.focus({ preventScroll: true });
   field.setSelectionRange(field.value.length, field.value.length);
   return () => finish(true);

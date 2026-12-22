@@ -26,12 +26,14 @@ import {
   createElement,
 } from "lucide";
 import { hideNow } from "../../ui/motion";
+import { fill } from "../../ui/fill";
 import { iconField } from "../../ui/ui";
+import { tr } from "../words";
 import { segment } from "./bar-motion";
 import { world } from "./drawing";
 import type { Editor } from "./editor";
 import { CURATED_EMOJIS, emojis } from "./emoji";
-import { boardImportMessage, imageInsertSize, isAllowedMediaSrc, readBoardFile, showMedia } from "./media";
+import { imageInsertSize, isAllowedMediaSrc, readBoardFile, showMedia } from "./media";
 import { readPreferences, savePreferences } from "./preferences";
 import { showDegrees, signedDegrees } from "./rotation";
 import { BUILTIN_STICKERS, STICKER_PREFIX, lookupSticker, renderStickerSvg } from "./stickers";
@@ -44,8 +46,6 @@ type LucideNode = Parameters<typeof createElement>[0];
 const SAVED_ELEMENTS_KEY = "lw-whiteboard.elements.v1";
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const ALLOWED_MIMES = /^image\/(png|jpeg|webp|gif)$/;
-
-const t = (en: string, es: string): string => (document.documentElement.lang?.startsWith("es") ? es : en);
 
 export type SavedElementEntry = {
   name: string;
@@ -87,7 +87,6 @@ type RulerState = {
   frame: number;
   cleanup: () => void;
 };
-
 
 let activeModal: HTMLDialogElement | null = null;
 let activeRuler: RulerState | null = null;
@@ -151,7 +150,7 @@ function openDialog(title: string, iconDef: LucideNode): HTMLDialogElement {
   panel.setAttribute("aria-labelledby", heading.id);
   top.append(
     heading,
-    makeButton(t("Close", "Cerrar"), () => panel.close(), X, true),
+    makeButton(tr("close"), () => panel.close(), X, true),
   );
   panel.append(top);
   panel.addEventListener("close", () => {
@@ -169,7 +168,7 @@ function openDialog(title: string, iconDef: LucideNode): HTMLDialogElement {
 
 function stickerEntries(): SavedElementEntry[] {
   return BUILTIN_STICKERS.map(st => ({
-    name: t(st.en, st.es),
+    name: tr(st.label),
     src: `${STICKER_PREFIX}${st.id}`,
     w: 112,
     h: 112,
@@ -275,7 +274,7 @@ export function createGallery(store?: GalleryStore) {
 }
 
 function galleryError(api: ExtrasApi) {
-  api.toast(t("Could not update elements", "No se pudieron actualizar los elementos"));
+  api.toast(tr("wbElementsSaveFailed"));
 }
 
 function placeElement(api: ExtrasApi, entry: SavedElementEntry): void {
@@ -316,7 +315,7 @@ export async function readClipboard(): Promise<{ image?: Blob | string; text?: s
     if (type) return { image: await item.getType(type) };
   }
   if (items.some(item => item.types.some(type => type.startsWith("image/")))) {
-    throw new Error(t("Unsupported image format.", "Formato de imagen no compatible."));
+    throw new Error(tr("wbImageUnsupported"));
   }
   for (const item of items) {
     if (item.types.includes("text/plain")) {
@@ -336,7 +335,7 @@ async function fetchImageBlob(text: string): Promise<Blob> {
   }
   if (!url || !directURL(text) || url.username || url.password) {
     throw new Error(
-      t("Use a direct http or https URL without credentials.", "Usa una URL directa http o https sin credenciales."),
+      tr("wbImageUrlInvalid"),
     );
   }
   const controller = new AbortController();
@@ -349,24 +348,18 @@ async function fetchImageBlob(text: string): Promise<Blob> {
     });
     if (!response.ok) {
       throw new Error(
-        t(
-          `Server returned HTTP ${response.status}. Try a local file.`,
-          `El servidor respondió con HTTP ${response.status}. Prueba con un archivo local.`,
-        ),
+        fill(tr("wbImageUrlStatus"), { status: response.status }),
       );
     }
     const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
     if (!ALLOWED_MIMES.test(type)) {
       throw new Error(
-        t(
-          "The URL must return a PNG, JPEG, WebP, or GIF image.",
-          "La URL debe devolver una imagen PNG, JPEG, WebP o GIF, no una página web.",
-        ),
+        tr("wbImageUrlNotImage"),
       );
     }
     const reader = response.body?.getReader();
     if (!reader) {
-      throw new Error(t("The server did not return an image.", "El servidor no devolvió una imagen."));
+      throw new Error(tr("wbImageUrlNoAnswer"));
     }
     const parts: BlobPart[] = [];
     let bytes = 0;
@@ -375,21 +368,18 @@ async function fetchImageBlob(text: string): Promise<Blob> {
       if (done) break;
       bytes += value.byteLength;
       if (bytes > MAX_MEDIA_BYTES) {
-        throw new Error(t("The image exceeds the 8 MB limit.", "La imagen supera el límite de 8 MB."));
+        throw new Error(tr("wbImageTooHeavy"));
       }
       parts.push(value);
     }
     return new Blob(parts, { type });
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error(t("Download took longer than 15 seconds.", "La descarga tardó más de 15 segundos."));
+      throw new Error(tr("wbImageUrlTimeout"));
     }
     if (error instanceof TypeError) {
       throw new Error(
-        t(
-          "Could not download the image. Check network or site CORS permissions, or pick a local file.",
-          "No se pudo descargar la imagen. Revisa la conexión o los permisos del sitio (CORS). Prueba con un archivo local.",
-        ),
+        tr("wbImageUrlFailed"),
       );
     }
     throw error;
@@ -420,41 +410,38 @@ export async function decodeImage(
   api: ExtrasApi,
 ): Promise<{ name: string; src: string; w: number; h: number; animated: boolean } | undefined> {
   if (!source) return undefined;
-  if (!api.storeImageBytes) throw new Error(t("Image import unavailable.", "No se pueden insertar imágenes."));
+  if (!api.storeImageBytes) throw new Error(tr("wbImageImportUnavailable"));
   let blob: Blob;
   try {
     blob = typeof source === "string" ? await (api.fetchImage ?? fetchImageBlob)(source.trim()) : source;
   } catch (error) {
     if (error instanceof Error) throw error;
-    if (error === "whiteboardAssetTooLarge") throw new Error(t("The image exceeds 8 MB.", "La imagen supera los 8 MB."));
-    throw new Error(t(
-      "Use a direct public PNG, JPEG, WebP or GIF link without redirects, or choose a file.",
-      "Usa un enlace público directo a PNG, JPEG, WebP o GIF sin redirecciones, o elige un archivo.",
-    ));
+    if (error === "whiteboardAssetTooLarge") throw new Error(tr("wbImageTooHeavy"));
+    throw new Error(tr("wbImageUrlRefused"));
   }
   if (blob.size > MAX_MEDIA_BYTES) {
-    throw new Error(t("The image exceeds the 8 MB limit.", "La imagen supera el límite de 8 MB."));
+    throw new Error(tr("wbImageTooHeavy"));
   }
   if (!ALLOWED_MIMES.test(blob.type)) {
-    throw new Error(t("Choose a PNG, JPEG, WebP or GIF.", "Elige un PNG, JPEG, WebP o GIF."));
+    throw new Error(tr("wbImageChooseFormat"));
   }
   const { width, height } = await measureImageBlob(blob).catch(() => {
-    throw new Error(t("Could not decode the image. Check the original file.", "No se pudo decodificar la imagen. Comprueba el archivo original."));
+    throw new Error(tr("wbImageDecodeFailed"));
   });
   if (!width || !height || width * height > 32_000_000) {
-    throw new Error(t("Choose an image up to 32 megapixels.", "Elige una imagen de hasta 32 megapíxeles."));
+    throw new Error(tr("wbImageTooLarge"));
   }
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const stored = await api.storeImageBytes(bytes, blob.type).catch(error => {
     if (error === "whiteboardScreenFull") {
-      throw new Error(t("Screen media is full. Finish this session first.", "No queda espacio para imágenes. Finaliza esta sesión de Pantalla."));
+      throw new Error(tr("wbScreenMediaFull"));
     }
     throw error;
   });
   if (!stored) {
-    throw new Error(t("Could not store the image.", "No se pudo guardar la imagen."));
+    throw new Error(tr("wbImageStoreFailed"));
   }
-  const fileName = "name" in blob && typeof blob.name === "string" && blob.name ? blob.name : t("Pasted image", "Imagen pegada");
+  const fileName = "name" in blob && typeof blob.name === "string" && blob.name ? blob.name : tr("wbImagePasted");
   return {
     name: fileName,
     src: stored.uri,
@@ -481,7 +468,7 @@ export function bindDrop(editor: Editor, api: ExtrasApi): () => void {
     const files = event.dataTransfer?.files;
     if (!files?.length) return;
     if (files.length !== 1) {
-      api.toast(t("Drop one file at a time", "Arrastra un archivo a la vez"));
+      api.toast(tr("wbDropOneFile"));
       return;
     }
     const file = files[0];
@@ -489,7 +476,7 @@ export function bindDrop(editor: Editor, api: ExtrasApi): () => void {
       try {
         await api.importLwboardBytes(await readBoardFile(file));
       } catch {
-        api.toast(boardImportMessage(t));
+        api.toast(tr("wbImportInvalid"));
       }
       return;
     }
@@ -505,7 +492,7 @@ export function bindDrop(editor: Editor, api: ExtrasApi): () => void {
       api.toast(
         error instanceof Error && error.message
           ? error.message
-          : t("Could not insert the image.", "No se pudo insertar la imagen."),
+          : tr("wbImageInsertFailed"),
       );
     }
   };
@@ -543,7 +530,7 @@ function buildImportControls(panel: HTMLDialogElement, api: ExtrasApi, galleryMo
     error.textContent =
       cause instanceof Error && cause.message
         ? cause.message
-        : t("Could not insert the image.", "No se pudo insertar la imagen.");
+        : tr("wbImageInsertFailed");
   };
 
   async function insert(source: Blob | File | string | undefined): Promise<void> {
@@ -569,7 +556,7 @@ function buildImportControls(panel: HTMLDialogElement, api: ExtrasApi, galleryMo
     row.append(
       input,
       makeButton(
-        galleryMode ? t("Choose GIF", "Elegir GIF") : t("Choose file", "Elegir archivo"),
+        galleryMode ? tr("wbChooseGif") : tr("wbChooseFile"),
         () => input.click(),
         Upload,
       ),
@@ -579,7 +566,7 @@ function buildImportControls(panel: HTMLDialogElement, api: ExtrasApi, galleryMo
   if (!galleryMode) {
     row.append(
       makeButton(
-        t("Paste image", "Pegar imagen"),
+        tr("wbPasteImage"),
         () => {
           void (async () => {
             try {
@@ -588,20 +575,20 @@ function buildImportControls(panel: HTMLDialogElement, api: ExtrasApi, galleryMo
                 await insert(image);
                 return;
               }
-              report(new Error(t("Copy an image or its direct URL.", "Copia una imagen o su URL directa.")));
+              report(new Error(tr("wbPasteImageHint")));
             } catch {
-              report(new Error(t("Press ⌘V or pick a file.", "Prueba con ⌘V o elige un archivo.")));
+              report(new Error(tr("wbPasteImageFailed")));
             }
           })();
         },
         Clipboard,
       ),
     );
-    const submit = makeButton(t("Insert from URL", "Insertar desde URL"), null, ArrowRight, true);
+    const submit = makeButton(tr("wbInsertFromUrl"), null, ArrowRight, true);
     const linkIcon = createElement(Link2);
     const { field: urlRow, input: url } = iconField({
       type: "url",
-      label: t("Direct image or GIF URL", "URL directa de imagen o GIF"),
+      label: tr("wbImageUrl"),
       icon: linkIcon,
       submit,
       onSubmit(value) {
@@ -609,10 +596,7 @@ function buildImportControls(panel: HTMLDialogElement, api: ExtrasApi, galleryMo
       },
     });
     url.required = true;
-    url.title = t(
-      "Copy the original GIF address to preserve animation. Max 8 MB.",
-      "Para conservar la animación, copia la dirección del GIF original. Máximo 8 MB.",
-    );
+    url.title = tr("wbImageUrlHint");
     row.append(urlRow);
     panel.addEventListener("paste", event => {
       if (event.target === url || !event.clipboardData) return;
@@ -633,7 +617,7 @@ const EMOJI_CHOICES: SavedElementEntry[] = CURATED_EMOJIS.map(glyph => ({
 }));
 
 function openGallery(api: ExtrasApi): void {
-  const panel = openDialog(t("Elements", "Elementos"), Sticker);
+  const panel = openDialog(tr("wbToolElements"), Sticker);
   const tabs = el("div", "wx-tabs");
   const pages = el("div", "wx-pages");
   let activeIndex: number | undefined;
@@ -678,7 +662,7 @@ function openGallery(api: ExtrasApi): void {
           placeElement(api, entry);
           panel.close();
         } catch {
-          api.toast(t("Could not insert element.", "No se pudo insertar el elemento."));
+          api.toast(tr("wbElementInsertFailed"));
         }
       });
       tile.classList.add("wx-tile");
@@ -722,16 +706,16 @@ function openGallery(api: ExtrasApi): void {
         el(
           "p",
           "wx-empty",
-          t("Elements you insert or save will appear here.", "Aquí aparecerán los elementos que insertes."),
+          tr("wbElementsEmpty"),
         ),
       );
     }
   }
 
   const tabSpecs: [string, LucideNode][] = [
-    [t("Stickers", "Pegatinas"), Sticker],
-    [t("Emojis", "Emojis"), Smile],
-    [t("Recent", "Recientes"), History],
+    [tr("wbStickers"), Sticker],
+    [tr("wbEmojis"), Smile],
+    [tr("wbElementsRecent"), History],
   ];
   tabSpecs.forEach(([name, iconDef], i) => {
     tabs.append(segment(makeButton(name, () => showTab(i), iconDef), "gallery"));
@@ -748,18 +732,18 @@ function openGallery(api: ExtrasApi): void {
 function openCreateElement(api: ExtrasApi): void {
   const objects = api.selection();
   if (!objects?.length) {
-    api.toast(t("Select one or more objects to save as an element.", "Selecciona uno o más objetos para crear un elemento."));
+    api.toast(tr("wbElementSelectFirst"));
     return;
   }
-  const panel = openDialog(t("Save as element", "Crear elemento"), Layers);
+  const panel = openDialog(tr("wbElementSave"), Layers);
   const form = el("form", "wx-form");
-  const label = el("label", "", t("Element name", "Nombre del elemento"));
+  const label = el("label", "", tr("wbElementName"));
   const input = el("input");
   input.maxLength = 64;
   input.required = true;
-  input.value = `${t("Element", "Elemento")} ${api.gallery.recent.length + 1}`;
+  input.value = `${tr("wbElement")} ${api.gallery.recent.length + 1}`;
   label.append(input);
-  const save = makeButton(t("Add to Recent", "Añadir a Recientes"), null, Plus);
+  const save = makeButton(tr("wbElementAdd"), null, Plus);
   save.type = "submit";
   form.append(label, save);
   form.onsubmit = async event => {
@@ -779,7 +763,7 @@ function openCreateElement(api: ExtrasApi): void {
       return;
     }
     panel.close();
-    api.toast(t("Element added to Recent", "Elemento añadido a Recientes"));
+    api.toast(tr("wbElementAdded"));
   };
   panel.append(form);
   input.focus();
@@ -867,20 +851,20 @@ function toggleRuler(api: ExtrasApi): void {
 
   const node = el("div", "wx-ruler");
   node.setAttribute("role", "group");
-  node.setAttribute("aria-label", t("Ruler", "Regla"));
+  node.setAttribute("aria-label", tr("wbRuler"));
   const canvas = el("canvas");
-  const grip = makeButton(t("Move ruler (arrows)", "Mover regla (flechas)"), () => {}, Move, true);
+  const grip = makeButton(tr("wbRulerMove"), () => {}, Move, true);
   const controls = el("div", "wx-ruler-controls");
-  const reset = makeButton(t("Reset to 0°", "Restablecer a 0°"), () => {
+  const reset = makeButton(tr("wbRulerReset"), () => {
     turnRuler(r, r, 0, 0);
     saveRuler();
   });
-  reset.title = t("Reset to 0°", "Restablecer a 0°");
+  reset.title = tr("wbRulerReset");
   reset.setAttribute("aria-label", reset.title);
   controls.append(
     grip,
     reset,
-    makeButton(t("Hide ruler", "Ocultar regla"), () => toggleRuler(api), X, true),
+    makeButton(tr("wbRulerHide"), () => toggleRuler(api), X, true),
   );
   node.append(canvas, controls);
   document.body.append(node);
@@ -930,7 +914,7 @@ function toggleRuler(api: ExtrasApi): void {
     try {
       savePreferences({ ruler: { width: r.width, angle: r.angle } });
     } catch {
-      api.toast(t("Could not save ruler settings", "No se pudo guardar el ajuste de regla"));
+      api.toast(tr("wbRulerSaveFailed"));
     }
   }
 
@@ -960,19 +944,19 @@ function toggleRuler(api: ExtrasApi): void {
     addHandle(
       "length",
       side,
-      side < 0 ? t("Resize left edge", "Ajustar longitud izquierda") : t("Resize right edge", "Ajustar longitud derecha"),
+      side < 0 ? tr("wbRulerResizeLeft") : tr("wbRulerResizeRight"),
       MoveHorizontal,
     );
     addHandle(
       "turn",
       side,
       side < 0
-        ? t("Rotate holding right corner", "Girar con esquina derecha fija")
-        : t("Rotate holding left corner", "Girar con esquina izquierda fija"),
+        ? tr("wbRulerRotateRight")
+        : tr("wbRulerRotateLeft"),
       RotateCw,
     );
   }
-  addHandle("turn", 0, t("Rotate around center", "Girar desde el centro"), RotateCw);
+  addHandle("turn", 0, tr("wbRulerRotateCenter"), RotateCw);
 
   node.onpointerdown = ev => {
     if (ev.button !== 0 || drag) return;
@@ -1057,10 +1041,7 @@ function toggleRuler(api: ExtrasApi): void {
   };
   draw();
   api.toast(
-    t(
-      "Drag to move · ↔ Length · ↻ Rotate · Shift snaps every 15°",
-      "Arrastra para mover · ↔ Longitud · ↻ Giro · Mayús ajusta cada 15°",
-    ),
+    tr("wbRulerHint"),
   );
   // On compact windows the initial hint can otherwise cover the angle and drag handles.
   const hint = document.getElementById("feedback");
@@ -1078,7 +1059,7 @@ export function runExtra(action: "elements" | "image" | "create" | "ruler", api:
       openGallery(api);
       return;
     case "image":
-      buildImportControls(openDialog(t("Insert image", "Insertar imagen"), ImageIcon), api, false);
+      buildImportControls(openDialog(tr("wbToolImage"), ImageIcon), api, false);
       return;
     case "create":
       openCreateElement(api);

@@ -380,7 +380,6 @@ impl Request {
             | Self::UpdateWhiteboardBoardMeta { .. }
             | Self::DeleteWhiteboardBoard { .. }
             | Self::StoreWhiteboardAsset { .. }
-            | Self::ExportWhiteboardFile { .. }
             | Self::ImportWhiteboardFile { .. }
             | Self::StoreWhiteboardScreenAsset { .. }
             | Self::RecognizeWhiteboardInk { .. }
@@ -736,7 +735,6 @@ impl Request {
             | Self::ReadWhiteboardGallery
             | Self::ListWhiteboardLibrary { .. }
             | Self::SearchWhiteboardTitles { .. }
-            | Self::ExportWhiteboardFile { .. }
             | Self::MailboxPoll
             | Self::MailboxPollSecrets
             | Self::MailboxRead { .. }
@@ -1079,7 +1077,6 @@ impl Request {
             | Self::UpdateWhiteboardBoardMeta { .. }
             | Self::DeleteWhiteboardBoard { .. }
             | Self::StoreWhiteboardAsset { .. }
-            | Self::ExportWhiteboardFile { .. }
             | Self::ImportWhiteboardFile { .. }
             | Self::StoreWhiteboardScreenAsset { .. }
             | Self::RecognizeWhiteboardInk { .. }
@@ -1192,6 +1189,7 @@ impl Request {
                 | Self::ListWhiteboardLibrary { .. }
                 | Self::SearchWhiteboardTitles { .. }
                 | Self::CreateWhiteboardFolder { .. }
+                | Self::MoveWhiteboardFolder { .. }
                 | Self::RenameWhiteboardFolder { .. }
                 | Self::DeleteWhiteboardFolder { .. }
                 | Self::CreateWhiteboardBoard { .. }
@@ -1200,7 +1198,6 @@ impl Request {
                 | Self::UpdateWhiteboardBoardMeta { .. }
                 | Self::DeleteWhiteboardBoard { .. }
                 | Self::StoreWhiteboardAsset { .. }
-                | Self::ExportWhiteboardFile { .. }
                 | Self::ImportWhiteboardFile { .. }
                 | Self::StoreWhiteboardScreenAsset { .. }
                 | Self::RecognizeWhiteboardInk { .. }

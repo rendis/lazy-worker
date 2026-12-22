@@ -1,3 +1,4 @@
+import { distance } from "./geometry";
 import { bounds } from "./selection";
 import type { BoardObject, Box, InkObject, StrokePoint } from "./types";
 
@@ -9,7 +10,6 @@ export function narratedInk(o: InkObject, progress: number): InkObject {
 }
 
 export function partialPath(points: StrokePoint[], progress: number): StrokePoint[] {
-  const distance = (a: StrokePoint, b: StrokePoint) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   let remaining = progress * points.reduce((sum, p, i) => i ? sum + distance(points[i - 1], p) : sum, 0);
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1];

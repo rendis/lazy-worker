@@ -60,9 +60,10 @@ define_class!(
     }
 );
 
+/// Turns a tao window into `panel` and returns its own class. `whiteboard_host.rs` shares it, and the helpers below.
+///
 /// SAFETY: runs on the main thread with a live window.
-unsafe fn into_panel(window: &NSWindow) -> Option<&'static AnyClass> {
-    let panel = LauncherPanel::class();
+pub(super) unsafe fn into_panel(window: &NSWindow, panel: &'static AnyClass) -> Option<&'static AnyClass> {
     let object: &AnyObject = window.as_ref();
     if object.class().instance_size() != panel.instance_size() {
         return None;
@@ -71,7 +72,7 @@ unsafe fn into_panel(window: &NSWindow) -> Option<&'static AnyClass> {
 }
 
 /// SAFETY: `original` is the class returned by `into_panel` for this window.
-unsafe fn out_of_panel(window: &NSWindow, original: &AnyClass) {
+pub(super) unsafe fn out_of_panel(window: &NSWindow, original: &AnyClass) {
     let object: &AnyObject = window.as_ref();
     if object.class().instance_size() == original.instance_size() {
         AnyObject::set_class(object, original);
@@ -79,13 +80,32 @@ unsafe fn out_of_panel(window: &NSWindow, original: &AnyClass) {
     window.setReleasedWhenClosed(false);
 }
 
-fn guarded<T>(run: impl FnOnce() -> Result<T, Code> + std::panic::UnwindSafe) -> Result<T, Code> {
+pub(super) fn guarded<T>(failed: Code, run: impl FnOnce() -> Result<T, Code> + std::panic::UnwindSafe) -> Result<T, Code> {
     match objc2::exception::catch(run) {
         Ok(result) => result,
         Err(exception) => {
-            eprintln!("An AppKit call of the launcher window raised: {exception:?}");
-            Err(FAILED)
+            eprintln!("An AppKit call raised ({failed}): {exception:?}");
+            Err(failed)
         }
+    }
+}
+
+/// The process of the app in front, unless it is Lazy Worker itself.
+pub(super) fn frontmost_other_app() -> Option<i32> {
+    let own_pid = NSRunningApplication::currentApplication().processIdentifier();
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+        .filter(|&pid| pid != own_pid)
+}
+
+/// Brings the app of a process forward, if it still runs.
+pub(super) fn activate(pid: i32) {
+    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+        #[allow(deprecated)]
+        let options = NSApplicationActivationOptions::ActivateIgnoringOtherApps;
+        #[allow(deprecated)]
+        let _ = app.activateWithOptions(options);
     }
 }
 
@@ -110,7 +130,7 @@ fn active_screen(marker: objc2::MainThreadMarker) -> Option<Retained<NSScreen>> 
 }
 
 /// SAFETY: runs on the main thread; classes are looked up by name.
-unsafe fn material(frame: NSRect) -> Option<(Retained<NSView>, Look)> {
+pub(super) unsafe fn material(frame: NSRect) -> Option<(Retained<NSView>, Look)> {
     if let Some(class) = AnyClass::get(c"NSGlassEffectView") {
         let alloc: Allocated<NSView> = msg_send![class, alloc];
         let view: Retained<NSView> = msg_send![alloc, initWithFrame: frame];
@@ -147,11 +167,11 @@ pub fn adapter() -> Arc<dyn LauncherWindow> {
 
 impl LauncherWindow for Appkit {
     fn dress(&self, native: Native) -> Result<Look, Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             let _: () = msg_send![window, setRestorable: false];
-            let original = into_panel(window);
+            let original = into_panel(window, LauncherPanel::class());
             let is_panel = original.is_some();
             if let Some(class) = original {
                 if let Ok(mut map) = self.original.lock() {
@@ -191,19 +211,14 @@ impl LauncherWindow for Appkit {
     }
 
     fn show(&self, native: Native, width: f64, height: f64) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             let marker = objc2::MainThreadMarker::new().ok_or(FAILED)?;
 
             // Remember the previously active app when it is not Lazy Worker itself.
-            let own_pid = NSRunningApplication::currentApplication().processIdentifier();
-            let previous = NSWorkspace::sharedWorkspace()
-                .frontmostApplication()
-                .map(|app| app.processIdentifier())
-                .filter(|&pid| pid != own_pid);
             if let Ok(mut slot) = self.previous_pid.lock() {
-                *slot = previous;
+                *slot = frontmost_other_app();
             }
 
             // Center horizontally on the screen under the pointer, anchored in its upper third.
@@ -242,7 +257,7 @@ impl LauncherWindow for Appkit {
     }
 
     fn resize(&self, native: Native, height: f64) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let current = window.frame();
             let marker = objc2::MainThreadMarker::new().ok_or(FAILED)?;
@@ -268,18 +283,13 @@ impl LauncherWindow for Appkit {
     }
 
     fn hide(&self, native: Native, restore_previous: bool) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             window.orderOut(None);
             let previous = self.previous_pid.lock().ok().and_then(|mut slot| slot.take());
             if restore_previous {
                 if let Some(pid) = previous {
-                    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
-                        #[allow(deprecated)]
-                        let options = NSApplicationActivationOptions::ActivateIgnoringOtherApps;
-                        #[allow(deprecated)]
-                        let _ = app.activateWithOptions(options);
-                    }
+                    activate(pid);
                 }
             }
             Ok(())
@@ -287,7 +297,7 @@ impl LauncherWindow for Appkit {
     }
 
     fn restore(&self, native: Native) -> Result<(), Code> {
-        guarded(std::panic::AssertUnwindSafe(|| unsafe {
+        guarded(FAILED, std::panic::AssertUnwindSafe(|| unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let original = self
                 .original

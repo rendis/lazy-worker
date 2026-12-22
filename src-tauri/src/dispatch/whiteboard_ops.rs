@@ -4,7 +4,7 @@ use super::{json, Request};
 use crate::{platform, whiteboard::{self, storage::StorageError}};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 fn store(app: &AppHandle) -> Result<std::sync::Arc<whiteboard::storage::BoardStore>, &'static str> {
     whiteboard::host::store(app).ok_or("workerUnavailable")
@@ -15,9 +15,9 @@ fn map_err(err: StorageError) -> &'static str {
 }
 
 const MAX_BASE64_ASSET_LEN: usize = 24 * 1024 * 1024;
-const MAX_BASE64_IMPORT_LEN: usize = 45 * 1024 * 1024;
+const MAX_BASE64_IMPORT_LEN: usize = whiteboard::storage::library::MAX_IMPORT_BYTES.div_ceil(3) * 4;
 const MAX_BASE64_PREVIEW_LEN: usize = 3 * 1024 * 1024;
-const MAX_DOCUMENT_JSON_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MARKS_JSON_BYTES: usize = 32 * 1024 * 1024;
 
 fn decode_bounded_base64(input: &str, max_len: usize, err: &'static str) -> Result<Vec<u8>, &'static str> {
     if input.is_empty() || input.len() > max_len {
@@ -30,7 +30,7 @@ pub(super) fn reassign(request: Request, app: &AppHandle, label: &str) -> Result
     let Request::ReassignWhiteboardDisplay { from_display, to_display, transfer, marks } = request else {
         return Err("badRequest");
     };
-    if marks.as_ref().is_some_and(|data| data.is_empty() || data.len() > MAX_DOCUMENT_JSON_BYTES) {
+    if marks.as_ref().is_some_and(|data| data.is_empty() || data.len() > MAX_MARKS_JSON_BYTES) {
         return Err("badRequest");
     }
     whiteboard::host::reassign_disconnected_display(app, label, from_display, to_display, transfer, marks)?;
@@ -89,14 +89,20 @@ pub(super) fn run(request: Request, app: &AppHandle) -> Result<Value, &'static s
             json(store(app)?.open_board(&id).map_err(map_err)?)
         }
         Request::SaveWhiteboardBoard { id, expected_revision, document } => {
-            let size = serde_json::to_vec(&document).map_err(|_| "badRequest")?.len();
-            if size > MAX_DOCUMENT_JSON_BYTES {
-                return Err("badRequest");
-            }
             json(store(app)?.save_board(&id, expected_revision, document).map_err(map_err)?)
         }
         Request::UpdateWhiteboardBoardMeta { id, title, folder_id, favorite } => {
-            json(store(app)?.update_board_meta(&id, title, folder_id, favorite).map_err(map_err)?)
+            let renamed = title.is_some();
+            let board = store(app)?.update_board_meta(&id, title, folder_id, favorite).map_err(map_err)?;
+            if renamed {
+                let _ = app.emit_to(
+                    whiteboard::host::LABEL_BOARD,
+                    "whiteboard-board-renamed",
+                    serde_json::json!({ "id": board.id, "title": board.title }),
+                );
+                let _ = app.emit_to("main", "whiteboard-library-changed", ());
+            }
+            json(board)
         }
         Request::DeleteWhiteboardBoard { id } => {
             let next = store(app)?.delete_board(&id).map_err(map_err)?;
@@ -106,10 +112,6 @@ pub(super) fn run(request: Request, app: &AppHandle) -> Result<Value, &'static s
         Request::StoreWhiteboardAsset { data_base64 } => {
             let bytes = decode_bounded_base64(&data_base64, MAX_BASE64_ASSET_LEN, StorageError::AssetTooLarge.code())?;
             json(store(app)?.put_asset(&bytes).map_err(map_err)?)
-        }
-        Request::ExportWhiteboardFile { id } => {
-            let bytes = store(app)?.export_lwboard(&id).map_err(map_err)?;
-            json(serde_json::json!({ "dataBase64": BASE64.encode(bytes) }))
         }
         Request::ImportWhiteboardFile { data_base64, folder_id } => {
             let bytes = decode_bounded_base64(&data_base64, MAX_BASE64_IMPORT_LEN, StorageError::InvalidImport.code())?;

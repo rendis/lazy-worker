@@ -349,6 +349,17 @@ body.wb-body {
   color: #505960;
 }
 
+/* The question of a board that closes over marks left on the screen (`discardQuestion`) */
+.wb-discard-popover {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 13px;
+  border-radius: 16px;
+}
+
 /* Save error dialog — unified dark frosted glass matching Whiteboard dialogs */
 .wb-error-dialog {
   width: min(420px, calc(100vw - 32px));
@@ -868,8 +879,7 @@ body[data-ctrl-hints="true"] .wb-sub-check {
 }
 
 .wb-sub-actions {
-  display: grid;
-  grid-template-columns: auto 32px;
+  display: flex;
   gap: 6px;
 }
 
@@ -891,6 +901,7 @@ body[data-ctrl-hints="true"] .wb-sub-check {
 }
 
 .wb-sub-pill:last-child {
+  width: 32px;
   padding: 0;
   background: transparent;
 }
