@@ -4,6 +4,7 @@ import {
   type LauncherDevice,
   type LauncherSnapshot,
 } from "../bridge/desktop-types";
+import { system } from "../bridge/system";
 import type { ToolId } from "../bridge/tools";
 
 export type LauncherSection =
@@ -491,7 +492,7 @@ function remoteAppActions(
   w: LauncherWords,
 ): LauncherItemAction[] {
   const actions: LauncherItemAction[] = [];
-  const canMirror = device.capabilities.includes("useApplications") && (!app.terminal || device.shellActive);
+  const canMirror = system.can.deviceWindows && device.capabilities.includes("useApplications") && (!app.terminal || device.shellActive);
   const canOpen = device.capabilities.includes("applications") || device.capabilities.includes("useApplications");
 
   if (mirrored) {
@@ -1184,7 +1185,7 @@ export function buildItems(
     const isOnline = device.online === true && !device.refusal;
     const actions: LauncherItemAction[] = [];
     if (isOnline) {
-      if (device.capabilities.includes("screen")) {
+      if (system.can.screenSharing && device.capabilities.includes("screen")) {
         actions.push({
           id: "open-screen",
           label: w.screen,
@@ -1219,7 +1220,7 @@ export function buildItems(
         exec: { kind: "openDeviceWindow", deviceId: device.id, deviceName: device.name },
       });
     } else {
-      actions.push({
+      if (system.can.deviceWindows) actions.push({
         id: "check-device",
         label: w.check,
         glyph: "refresh-cw",

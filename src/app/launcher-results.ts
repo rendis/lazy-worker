@@ -6,7 +6,7 @@ import claudeBrand from "../assets/brands/claude.svg";
 import openaiBrand from "../assets/brands/openai.svg";
 import { desktop, type LauncherSnapshot } from "../bridge/desktop";
 import { native } from "../bridge/preview/base";
-import { articles } from "../help/articles";
+import { articles } from "../help/here";
 import { messages, type Message } from "../i18n/messages";
 import { drawIcons, h, icon } from "../ui/dom";
 import {

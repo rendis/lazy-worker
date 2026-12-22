@@ -24,8 +24,10 @@ Rules for building views, components, navigation, search, the guide, Home, Awake
 
 - **Facts first:** the app gives every page `window.__LAZY_WORKER_SYSTEM__` (`system_facts` in `main.rs`, from `platform::System::facts()`) before any script runs. Read it as `system` from `src/bridge/system.ts` or `desktop.system`. Ask for a capability (`system.can.remoteLogin`), never for the name of the system or the user agent.
 - **Nothing broken on screen:** a control that needs a capability carries `data-needs="<capability>"` in `index.html` (`awake.<option>` for an option of Keep awake). `dropUnsupported` takes it out of the page. A view that loses its purpose says in one line what is missing and why, such as This device (`connectsOnlyBody`) or Meetings.
-- **Words of Windows:** `src/i18n/windows.ts` replaces, in both languages, a message that names something of macOS. `src/i18n/windows.test.ts` fails when a new message names macOS and Windows can show it. Write shortcuts with `src/ui/shortcut.ts`.
+- **Words of Windows:** `src/i18n/windows.ts` replaces, in both languages, a message that names something of macOS. `src/help/windows.test.ts` fails when a new message names macOS and Windows can show it. Write shortcuts with `src/ui/shortcut.ts`.
 - **Preview:** `?system=windows` shows the page as Windows does. Keep `src/bridge/preview/facts.ts` in step with `platform/windows/mod.rs`.
+- **What a system lacks:** never show a control that cannot work. Mark static markup with `data-needs="<capability>"`, and read `desktop.system.can` in code. Where the person would look for it, one plain line says what is missing (`data-lacks="<capability>"` in markup), and the article `windows-limits` of Help tells the rest with what to do instead.
+- **Help per system:** in `src/help/articles.ts`, `needs` and `on` take an article, a step, a picture or a line out of a system; read the list through `src/help/here.ts`, never `articles`. A picture with `there` shows the other device. `npm run help:shots` also captures Windows and keeps `<article>-<step>-windows-…` only where it differs; restore pictures of macOS that changed by noise.
 
 ## Layout, glass, motion, and controls
 

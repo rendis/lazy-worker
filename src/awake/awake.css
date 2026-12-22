@@ -32,6 +32,7 @@
 }
 .awake-card :is(.setting-row, .disclosure-row) { min-height: 54px; }
 .awake-card .caffeinate-lid { padding-bottom: 0; }
+.awake-card .lid-limit { margin: 0; padding-block: 10px 4px; }
 .awake-card .run-for-modes { max-width: 100%; }
 .awake-card .run-for-process-popup { max-width: 100%; }
 .awake-card .setting-label { font-size: 15px; font-weight: 450; }

@@ -217,6 +217,26 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 
 <br>
 
+## Windows
+
+A Windows version is being built. It is not in the downloads yet. It connects to your Macs and accepts no connection from the network, so nothing stays open on the Windows device. What its first version does:
+
+| | Mac | Windows |
+| --- | --- | --- |
+| Keep awake, Appear active | Yes | Yes, except staying awake with the lid closed |
+| Open Claude and Codex, providers with your own key | Yes | Yes |
+| Shared internet, in both directions | Yes | Yes, with a paired Mac |
+| Terminal, tools and actions of a paired Mac | Yes | Yes |
+| Mailbox with a paired Mac | Yes | Yes |
+| Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
+| Screen, files and app windows of another device | Yes | Not yet |
+| Being controlled from another device | Yes | Not yet |
+| Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
+
+What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows).
+
+<br>
+
 ## Shared across the whole workspace
 
 Every pillar lives inside the same calm macOS desktop shell:

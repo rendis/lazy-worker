@@ -4,7 +4,9 @@ import { type Child, disclosure, h, icon } from "../ui/dom";
 import { fadeThrough, setHidden } from "../ui/motion";
 import { actionButton, searchField, textLink } from "../ui/ui";
 import { mountViewHeader } from "../app/modules";
-import { articles, shotName, topics, type HelpArticle, type HelpPlace } from "./articles";
+import { system } from "../bridge/system";
+import { articles } from "./here";
+import { shotName, topics, troubleLine, type HelpArticle, type HelpPlace } from "./articles";
 
 // The pictures of the steps, made by scripts/capture-help.mjs. Vite gives each file its address in the app.
 const pictureFiles = import.meta.glob<string>("../assets/help/*.webp", { eager: true, import: "default", query: "?url" });
@@ -49,7 +51,7 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
   const search = searchField({ placeholder: translate("helpSearch"), clearLabel: translate("helpSearchClear"), class: "help-search" });
   const items = new Map<string, HTMLButtonElement>();
   const foldedTopics = new Set<string>();
-  const groups = topics.map(topic => {
+  const groups = topics.filter(topic => articles.some(article => article.topic === topic.id)).map(topic => {
     const own = articles.filter(article => article.topic === topic.id);
     const list = h("ul", { role: "list" }, ...own.map(article => {
       const item = h("button", { type: "button", class: "help-nav-item", "data-article": article.id }, words(article.title));
@@ -88,7 +90,9 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
 
   const language = (): "es" | "en" => document.documentElement.lang === "es" ? "es" : "en";
   const theme = (): "light" | "dark" => document.documentElement.dataset.theme === "light" ? "light" : "dark";
-  const pictureOf = (owner: HelpArticle, step: number): string | undefined => pictures[`${shotName(owner, step)}-${language()}-${theme()}`];
+  /** The picture of this system, or the one of macOS where both look the same. */
+  const pictureOf = (owner: HelpArticle, step: number): string | undefined =>
+    pictures[`${shotName(owner, step, system.name)}-${language()}-${theme()}`] ?? pictures[`${shotName(owner, step)}-${language()}-${theme()}`];
 
   const folded = new Set<string>();
   function section(key: string, title: Message, ...children: Child[]): HTMLElement[] {
@@ -130,8 +134,8 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
       h("p", { class: "help-summary" }, translate(owner.summary)),
       h("ol", { class: "help-steps", "aria-label": translate("helpSteps") }, ...steps),
       h("p", { class: "help-tip" }, icon("lightbulb"), h("span", {}, h("strong", {}, translate("helpTip")), " ", ...rich(owner.tip))),
-      h("section", { class: "help-trouble", "aria-labelledby": "help-trouble-title" },
-        ...section("trouble", "helpTrouble", h("ul", {}, ...owner.trouble.map(line => h("li", {}, ...rich(line)))))),
+      owner.trouble.length ? h("section", { class: "help-trouble", "aria-labelledby": "help-trouble-title" },
+        ...section("trouble", "helpTrouble", h("ul", {}, ...owner.trouble.map(line => h("li", {}, ...rich(troubleLine(line))))))) : "",
       h("div", { class: "help-end" },
         h("section", { class: "help-related", "aria-labelledby": "help-related-title" },
           ...section("related", "helpRelated", h("ul", {}, ...related))),
@@ -234,7 +238,8 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
 
   /** Opens Help, at this article, or where the person left it. */
   function open(id?: string): void {
-    const wanted = helpArticle(id);
+    // The "?" of a tool that Windows does not have opens the article that says so.
+    const wanted = helpArticle(id) ?? (id ? helpArticle("windows-limits") : undefined);
     if (wanted) {
       search.input.value = "";
       filter();

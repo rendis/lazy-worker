@@ -191,6 +191,7 @@
 .device-tabs .tab-panels { flex: 1; min-height: 0; height: auto; }
 /* Under the tools: the ways into the device (Terminal, Screen, Files), each with its state and, when it is off, a way to ask. */
 .device-ways { padding-block-start: var(--space-m); }
+.ways-limit { padding-block: 10px 6px; }
 .tools-note { margin: 0; padding: 14px 2px; }
 .tools-note[data-warning] { color: var(--pending-color); }
 .ask-access { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-block-start: 6px; }

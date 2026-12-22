@@ -139,9 +139,11 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
       h("span", { class: "action-icon" }, icon("folder")),
       h("div", { class: "device-row-text" }, h("strong", {}, t("connectFiles")), filesState, filesAsk.root),
       h("div", { class: "device-end shell-buttons" }, filesOpen.root));
+    const { screenSharing, documents, deviceWindows } = desktop.system.can;
     const waysIn = h("section", { class: "device-ways" },
       h("div", { class: "device-subhead" }, h("h3", {}, t("deviceWaysIn"))),
-      h("div", { class: "device-rows" }, terminalRow, screenRow, filesRow));
+      h("div", { class: "device-rows" }, terminalRow, screenSharing && screenRow, documents && filesRow),
+      !deviceWindows && h("p", { class: "setting-note ways-limit" }, t("deviceWaysLimit")));
 
     // The tools of the device, then the ways into it. A message about the tools takes the place of the list only.
     const toolsNote = h("p", { class: "setting-note tools-note", hidden: true });
@@ -167,7 +169,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
 
     return {
       root,
-      actions: [headScreen.root, headFiles.root],
+      actions: [...(screenSharing ? [headScreen.root] : []), ...(documents ? [headFiles.root] : [])],
       update(current: RemoteDevice): void {
         latest = current;
         const offline = current.online !== true;
@@ -197,7 +199,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         const state = appsOf(current.id);
         const listed = state.apps ?? [];
         const denied = !offline && state.permitted === false;
-        const use = found?.permissions?.capabilities?.includes("useApplications") === true;
+        const use = deviceWindows && found?.permissions?.capabilities?.includes("useApplications") === true;
         // The device says whether its shell is on. Only the person at that device turns it on. Until it has
         // answered, a terminal is not held back: the device itself refuses one that needs the shell.
         const grant = found?.shell ?? null;

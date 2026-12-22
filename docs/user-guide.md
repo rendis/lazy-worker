@@ -1,6 +1,7 @@
 # User guide
 
 - [Get started](#get-started)
+- [Lazy Worker on Windows](#lazy-worker-on-windows)
 - [Menu bar](#menu-bar)
 - [Quick launcher](#quick-launcher)
 - [Home](#home)
@@ -32,6 +33,34 @@ The **Guide** (the play button beside the bell, in the title bar) is a short vis
 Drag an edge or a corner to resize the panel. Lazy Worker remembers the size you choose for the next launch. Drag the right edge of the sidebar to make it wider. Select the sidebar button next to the window controls to fold it into a rail of icons, and select it again to open it. In the rail, point to an icon to see its name. A dot on an icon still shows a tool that runs. You can also focus the sidebar edge with Tab and use the Left and Right arrow keys, Home, End, or Return. Lazy Worker remembers the width and whether the sidebar is folded.
 
 In **Settings**, choose Light or Dark and English or Spanish, or leave either setting on System. For language, System uses your first supported preferred language and falls back to English.
+
+## Lazy Worker on Windows
+
+The Windows version is being built, and is not in the downloads yet. This guide describes the Mac. On Windows the same tools work the same way, with these differences:
+
+| | Mac | Windows |
+| --- | --- | --- |
+| Keep awake, Appear active | Yes | Yes, except staying awake with the lid closed |
+| Open Claude and Codex, providers with your own key | Yes | Yes |
+| Shared internet, in both directions | Yes | Yes, with a paired Mac |
+| Terminal, tools and actions of a paired Mac | Yes | Yes |
+| Mailbox with a paired Mac | Yes | Yes |
+| Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
+| Screen, files and app windows of another device | Yes | Not yet |
+| Being controlled from another device | Yes | Not yet |
+| Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
+
+Why it leaves something out, and what to do instead:
+
+- **Being controlled.** The Windows device connects to your Macs and none connects to it: Lazy Worker opens no port to the network there. What it shares with a Mac travels over the link that it opened itself, so it works while Lazy Worker is open on Windows.
+- **Screen, files and app windows.** They use parts of macOS on both sides. To send a file to a Mac, use the **Mailbox**.
+- **Meetings.** Hearing the call, telling the voices apart and the speech models are built for the Mac.
+- **The lid.** Windows decides what closing the lid does: **Control Panel → Power Options → Choose what closing the lid does**.
+- **A shared screen.** The windows of Lazy Worker stay out of a recording or a shared screen, but your drawings and boards show in it.
+
+Shortcuts on Windows: `Alt+Shift+Space` opens the Quick launcher, `Ctrl+K` searches in the panel, and `Alt+Shift+D` draws on the screen. In the drawing bar, hold `Alt` to see the letter of each button.
+
+In the app, **Help → What Windows does not do yet** says the same.
 
 ## Menu bar
 

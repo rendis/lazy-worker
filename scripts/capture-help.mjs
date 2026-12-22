@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Captures the pictures of Help (src/help/articles.ts) from the browser preview, in WebKit (the engine macOS uses),
-// for both languages and both themes, and saves them as WebP under src/assets/help/.
+// for both languages and both themes, and saves them as WebP under src/assets/help/. It follows the articles of Windows
+// too (`?system=windows`), and keeps a picture of Windows (`launcher-1-windows-es-dark.webp`) only where it looks different.
 //
 // Each step with a `shot` names a scene: the page to open, what to press on the way, and the element to ring. The
 // script follows it, rings that element where it really is, with the number of the step beside it, and keeps only
@@ -11,12 +12,14 @@
 //   npm run help:shots -- record pair  the pictures of these articles only
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { articles, shotName } from "../src/help/articles.ts";
+import { previewSystem } from "../src/bridge/preview/facts.ts";
+import { articlesFor, shotName } from "../src/help/articles.ts";
 import { messages } from "../src/i18n/messages.ts";
+import { windowsMessages } from "../src/i18n/windows.ts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const outDir = join(root, "src", "assets", "help");
@@ -51,9 +54,9 @@ function findWebkit() {
 }
 
 /** `{key}` in a selector becomes the words of that message in the language of the picture. */
-function words(selector, language) {
+function words(selector, language, system) {
   return selector.replace(/\{([A-Za-z0-9]+)\}/g, (_, key) => {
-    const text = messages[language][key];
+    const text = (system === "windows" ? windowsMessages[language][key] : undefined) ?? messages[language][key];
     if (text === undefined) throw new Error(`unknown message ${key} in ${selector}`);
     return text.replace(/"/g, '\\"');
   });
@@ -68,10 +71,13 @@ async function serve() {
   return { server, base: `http://127.0.0.1:${address.port}/` };
 }
 
-async function capture(page, base, language, theme, article, index) {
+/** Makes the picture of a step as a PNG and gives its file. */
+async function capture(page, base, language, theme, article, index, system) {
   const { scene } = article.steps[index].shot;
-  const name = `${shotName(article, index)}-${language}-${theme}`;
-  await page.goto(`${base}${scene.page ?? ""}${scene.query ?? ""}`);
+  const say = selector => words(selector, language, system);
+  const address = new URL(`${scene.page ?? ""}${scene.query ?? ""}`, base);
+  if (system === "windows") address.search += `${address.search ? "&" : "?"}system=windows`;
+  await page.goto(address.href);
   if (!scene.page) {
     await page.waitForFunction(() => !document.querySelector(".workspace")?.hasAttribute("data-booting"), null, { timeout: 20000 });
   }
@@ -85,13 +91,13 @@ async function capture(page, base, language, theme, article, index) {
       await page.mouse.up();
       continue;
     }
-    const control = page.locator(words(step.click, language)).first();
+    const control = page.locator(say(step.click)).first();
     if (step.optional && !(await control.isVisible())) continue;
     // A row whose name runs long can sit over its own button; the press then goes to the button as it is.
     await control.click({ timeout: 4000 }).catch(() => control.click({ timeout: 4000, force: true }));
     await page.waitForTimeout(step.wait ?? 550);
   }
-  const target = page.locator(words(scene.target, language)).first();
+  const target = page.locator(say(scene.target)).first();
   await target.waitFor({ state: "visible", timeout: 8000 });
   await target.evaluate(node => node.scrollIntoView({ block: "center", inline: "nearest" }));
   await page.waitForTimeout(350);
@@ -100,13 +106,13 @@ async function capture(page, base, language, theme, article, index) {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
   await page.waitForTimeout(250);
   const box = await target.boundingBox();
-  const also = scene.also ? await page.locator(words(scene.also, language)).first().boundingBox() : null;
-  const frame = await page.locator(words(scene.frame ?? "main", language)).first().boundingBox();
+  const also = scene.also ? await page.locator(say(scene.also)).first().boundingBox() : null;
+  const frame = await page.locator(say(scene.frame ?? "main")).first().boundingBox();
   if (!box) throw new Error("target has no box");
   // What the target belongs to: the nearest row, card or list around it that is as wide as a picture (or as the frame
   // allows). The picture keeps it whole across, so no word is cut and the marked button keeps its row.
   // A scene can name it instead (`context`), where the nearest wide parent is the whole window.
-  const context = scene.context ? await page.locator(words(scene.context, language)).first().boundingBox() : await target.evaluate((node, [minimum, edge]) => {
+  const context = scene.context ? await page.locator(say(scene.context)).first().boundingBox() : await target.evaluate((node, [minimum, edge]) => {
     const limit = Math.min(minimum, edge.width);
     let at = node.parentElement;
     let found = node.getBoundingClientRect();
@@ -247,12 +253,25 @@ async function capture(page, base, language, theme, article, index) {
     bottom: Math.min(VIEWPORT.height, edges.bottom, Math.max(bounds.y + bounds.height + slack, need.bottom)),
   };
   const clip = { x: Math.floor(cut.left), y: Math.floor(cut.top), width: Math.ceil(cut.right - cut.left), height: Math.ceil(cut.bottom - cut.top) };
-  const png = join(work, `${name}.png`);
+  const png = join(work, `${article.id}-${index + 1}-${system}-${language}-${theme}.png`);
   await page.screenshot({ path: png, clip, omitBackground: scene.page === "whiteboard-controls.html" });
+  return { png, width: Math.min(MAX_WIDTH, clip.width * SCALE) };
+}
+
+function save({ png, width }, name) {
   const out = join(outDir, `${name}.webp`);
-  const width = Math.min(MAX_WIDTH, clip.width * SCALE);
   execFileSync("cwebp", ["-quiet", "-q", "72", "-m", "6", "-resize", String(width), "0", png, "-o", out]);
   return out;
+}
+
+const articles = articlesFor(previewSystem("macos"));
+const windowsArticles = articlesFor(previewSystem("windows"));
+
+/** The step of Windows with the title of this one, when its picture can differ. */
+function onWindows(article, index) {
+  const twin = windowsArticles.find(other => other.id === article.id);
+  const at = twin?.steps.findIndex(step => step.title === article.steps[index].title) ?? -1;
+  return at >= 0 && twin.steps[at].shot && !twin.steps[at].shot.there ? { article: twin, index: at } : undefined;
 }
 
 async function run() {
@@ -288,7 +307,16 @@ async function run() {
         // A busy machine can miss a step once, so each picture has a second try.
         for (let attempt = 1; ; attempt += 1) {
           try {
-            made.add(await capture(page, base, language, theme, article, index));
+            const picture = await capture(page, base, language, theme, article, index, "macos");
+            made.add(save(picture, `${shotName(article, index)}-${language}-${theme}`));
+            const other = onWindows(article, index);
+            if (other) {
+              const own = await capture(page, base, language, theme, other.article, other.index, "windows");
+              const name = `${shotName(other.article, other.index, "windows")}-${language}-${theme}`;
+              // The same picture under the same number serves both: Help then shows the one of macOS.
+              if (other.index === index && readFileSync(own.png).equals(readFileSync(picture.png))) rmSync(join(outDir, `${name}.webp`), { force: true });
+              else made.add(save(own, name));
+            }
             break;
           } catch (error) {
             if (attempt < 2) continue;
