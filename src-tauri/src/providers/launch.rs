@@ -57,8 +57,13 @@ pub struct Plan {
     pub env: Vec<(String, String)>,
 }
 
-/// A TOML basic string, for a `-c key=value` argument of Codex.
-fn toml(text: &str) -> String {
+/// A TOML string, for a `-c key=value` argument of Codex. It is a literal one, between single quotes, where a line of
+/// the system cannot hold double quotes and the text allows it.
+fn toml(text: &str, double_quotes: bool) -> String {
+    if !double_quotes && !text.contains("'''") && !text.chars().any(char::is_control) {
+        let quotes = if text.contains('\'') { "'''" } else { "'" };
+        return format!("{quotes}{text}{quotes}");
+    }
     let mut quoted = String::from("\"");
     for character in text.chars() {
         match character {
@@ -131,11 +136,10 @@ pub fn plan(
             if models.codex.is_empty() {
                 return Err("providerModelMissing");
             }
+            let double_quotes = platform::user_session().renders_double_quotes();
             let mut args = Vec::new();
-            let mut option = |key: &str, value: &str| {
-                args.push("-c".to_owned());
-                args.push(format!("{key}={}", toml(value)));
-            };
+            let mut setting = |key: &str, value: &str| args.extend(["-c".to_owned(), format!("{key}={value}")]);
+            let mut option = |key: &str, text: &str| setting(key, &toml(text, double_quotes));
             option("model_provider", "lazyworker");
             option("model_providers.lazyworker.name", &server.name);
             option("model_providers.lazyworker.base_url", &responses_base(port));
@@ -155,8 +159,10 @@ pub fn plan(
                     return Err("providerLaunchFailed");
                 }
                 let (key, value) = codex_option.pair();
-                args.push("-c".to_owned());
-                args.push(format!("{key}={value}"));
+                match value.strip_prefix('"').and_then(|text| text.strip_suffix('"')) {
+                    Some(text) => setting(key, &toml(text, double_quotes)),
+                    None => setting(key, &value),
+                }
             }
             set(&mut env, CODEX_TOKEN_VARIABLE, token);
             Plan { program: "codex".into(), args, env }
@@ -409,6 +415,11 @@ mod tests {
         assert_eq!(super::plan(&Client::ClaudeCode, &server, 1, TOKEN, None, None, "sh"), Err("providerNoClaudeCode"));
     }
 
+    /// A setting of Codex as this system writes it.
+    fn setting(key: &str, text: &str) -> String {
+        format!("{key}={}", toml(text, platform::user_session().renders_double_quotes()))
+    }
+
     #[test]
     fn codex_gets_its_provider_through_arguments_and_the_token_through_env_key() {
         let mut server = sample();
@@ -417,20 +428,20 @@ mod tests {
         let plan = plan(&Client::Codex, &server, 8901, TOKEN, None, Some("studio.local:8899"), "/bin/zsh").unwrap();
         assert_eq!(plan.program, "codex");
         no_token_in_arguments(&plan);
-        assert_eq!(
-            plan.args,
-            [
-                "-c", r#"model_provider="lazyworker""#,
-                "-c", r#"model_providers.lazyworker.name="Kimi \"work\"""#,
-                "-c", r#"model_providers.lazyworker.base_url="http://127.0.0.1:8901/openai/v1""#,
-                "-c", r#"model_providers.lazyworker.env_key="LAZY_WORKER_TOKEN""#,
-                "-c", r#"model_providers.lazyworker.wire_api="responses""#,
-                "-c", r#"model="kimi-k3""#,
-                "-c", r#"review_model="kimi-k3-review""#,
-                "-c", "model_context_window=1048576",
-            ]
-        );
+        let settings = [
+            setting("model_provider", "lazyworker"),
+            setting("model_providers.lazyworker.name", "Kimi \"work\""),
+            setting("model_providers.lazyworker.base_url", "http://127.0.0.1:8901/openai/v1"),
+            setting("model_providers.lazyworker.env_key", "LAZY_WORKER_TOKEN"),
+            setting("model_providers.lazyworker.wire_api", "responses"),
+            setting("model", "kimi-k3"),
+            setting("review_model", "kimi-k3-review"),
+            "model_context_window=1048576".to_owned(),
+        ];
+        assert_eq!(plan.args, settings.into_iter().flat_map(|setting| ["-c".to_owned(), setting]).collect::<Vec<_>>());
         assert_eq!(env(&plan, CODEX_TOKEN_VARIABLE), Some(TOKEN));
+        server.name = "Ana's Kimi".into();
+        assert!(shell_line(&super::plan(&Client::Codex, &server, 1, TOKEN, None, None, "sh").unwrap()).is_ok(), "every system can copy it");
         assert_eq!(env(&plan, "HTTPS_PROXY"), Some("http://studio.local:8899"));
         assert_eq!(env(&plan, "NO_PROXY"), Some("localhost,127.0.0.1,::1"));
         server.models.codex = String::new();
@@ -443,14 +454,14 @@ mod tests {
     fn codex_gets_the_settings_of_its_template_and_still_no_token() {
         let mut server = sample();
         for (template, pair) in [
-            ("glm", r#"model_reasoning_effort="max""#),
-            ("deepseek", r#"model_reasoning_effort="high""#),
-            ("minimax", "model_context_window=524288"),
+            ("glm", setting("model_reasoning_effort", "max")),
+            ("deepseek", setting("model_reasoning_effort", "high")),
+            ("minimax", "model_context_window=524288".to_owned()),
         ] {
             server.template = template.into();
             let plan = plan(&Client::Codex, &server, 8901, TOKEN, None, None, "/bin/zsh").unwrap();
             no_token_in_arguments(&plan);
-            assert_eq!(plan.args[plan.args.len() - 2..], ["-c".to_owned(), pair.to_owned()], "{template}");
+            assert_eq!(plan.args[plan.args.len() - 2..], ["-c".to_owned(), pair], "{template}");
             assert_eq!(plan.args.iter().filter(|arg| *arg == "-c").count(), plan.args.len() / 2);
         }
         // A template without settings, or one the app does not know, adds none.
@@ -540,7 +551,10 @@ mod tests {
 
     #[test]
     fn toml_strings_are_escaped() {
-        assert_eq!(toml(r#"a"b\c"#), r#""a\"b\\c""#);
-        assert_eq!(toml("x\ny"), "\"x\\u000Ay\"");
+        assert_eq!(toml(r#"a"b\c"#, true), r#""a\"b\\c""#);
+        assert_eq!(toml("x\ny", true), "\"x\\u000Ay\"");
+        assert_eq!(toml(r"a\b", false), r"'a\b'");
+        assert_eq!(toml("Ana's", false), "'''Ana's'''");
+        assert_eq!(toml("x\ny", false), "\"x\\u000Ay\"");
     }
 }

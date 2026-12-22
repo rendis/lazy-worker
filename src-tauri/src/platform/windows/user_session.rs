@@ -107,7 +107,11 @@ impl UserSession for Session {
         find_program(Path::new(name), &self.command_path(), std::env::var("PATHEXT").ok().as_deref())
     }
 
-    /// PowerShell 5.1 and 7 give a double quote inside a word to a program in different ways, so no line can hold one.
+    /// PowerShell 5.1 and 7 give one inside a word to a program in different ways, so no line can hold it.
+    fn renders_double_quotes(&self) -> bool {
+        false
+    }
+
     fn render_line(&self, run: &Run) -> Result<String, Code> {
         let program = run.program.to_string_lossy();
         let args: Vec<_> = run.args.iter().map(|arg| arg.to_string_lossy()).collect();

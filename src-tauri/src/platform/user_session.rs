@@ -15,6 +15,10 @@ pub trait UserSession: Send + Sync {
     fn command_path(&self) -> Vec<PathBuf>;
     /// The program that a command of this name starts in a terminal of the person.
     fn find_command(&self, name: &str) -> Option<PathBuf>;
+    /// Whether `render_line` can give a program a word that holds a double quote.
+    fn renders_double_quotes(&self) -> bool {
+        true
+    }
     /// The line a person pastes into a terminal of this system to start `run`.
     fn render_line(&self, run: &Run) -> Result<String, Code>;
 }
