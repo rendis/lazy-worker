@@ -209,7 +209,8 @@ impl Caffeinate {
     }
 
     /// Keeps the screen on while the charger is connected, for a session that asks for it. Call it on every clock tick.
-    pub fn follow_charger(&mut self, on_charger: impl FnOnce() -> bool) {
+    /// A reading of `None` failed, and leaves the screen as it is.
+    pub fn follow_charger(&mut self, on_charger: impl FnOnce() -> Option<bool>) {
         let Some(session) = &mut self.session else {
             return;
         };
@@ -217,7 +218,9 @@ impl Caffeinate {
             return;
         }
         if session.ticks == 0 {
-            session.worker.hold_screen(on_charger());
+            if let Some(on_charger) = on_charger() {
+                session.worker.hold_screen(on_charger);
+            }
         }
         session.ticks = (session.ticks + 1) % CHARGER_CHECK_TICKS;
     }

@@ -49,6 +49,7 @@ pub struct Lid {
     /// This app turned the system switch on, so it must turn it off again.
     /// The marker file keeps this across a forced exit.
     managed: bool,
+    /// The last reading of the charger that worked.
     on_charger: bool,
     ticks: u8,
 }
@@ -56,10 +57,12 @@ pub struct Lid {
 impl Lid {
     pub fn new(directory: PathBuf) -> Self {
         let marker = directory.join(MARKER);
+        let managed = marker.exists();
         Self {
-            managed: marker.exists(),
+            managed,
             marker,
-            on_charger: false,
+            // Until the first reading works, a switch that this app left on stays on.
+            on_charger: managed,
             ticks: 0,
         }
     }
@@ -72,9 +75,15 @@ impl Lid {
         }
     }
 
-    /// True while the charger is connected.
-    pub fn on_charger() -> bool {
+    /// Whether the charger is connected, or `None` when macOS did not say.
+    pub fn on_charger() -> Option<bool> {
         platform::on_charger()
+    }
+
+    /// A reading that failed says nothing about the charger, so the last one stands. Taking it as "on battery"
+    /// would let a Mac with its lid closed sleep.
+    fn note_charger(&mut self, reading: Option<bool>) {
+        self.on_charger = reading.unwrap_or(self.on_charger);
     }
 
     /// True when the one-time permission is in place.
@@ -111,7 +120,7 @@ impl Lid {
         }
         if mode == LidMode::Charger && caffeinate_active {
             if self.ticks == 0 {
-                self.on_charger = platform::on_charger();
+                self.note_charger(platform::on_charger());
             }
             self.ticks = (self.ticks + 1) % CHARGER_CHECK_TICKS;
         } else {
@@ -172,8 +181,8 @@ mod platform {
         output(PMSET, &["-g"]).is_some_and(|settings| super::parse_sleep_disabled(&settings))
     }
 
-    pub fn on_charger() -> bool {
-        output(PMSET, &["-g", "batt"]).is_some_and(|source| source.contains("AC Power"))
+    pub fn on_charger() -> Option<bool> {
+        output(PMSET, &["-g", "batt"]).and_then(|source| super::parse_on_charger(&source))
     }
 
     /// True when the rule is installed.
@@ -226,8 +235,8 @@ mod platform {
         false
     }
 
-    pub fn on_charger() -> bool {
-        false
+    pub fn on_charger() -> Option<bool> {
+        None
     }
 
     pub fn authorized() -> bool {
@@ -250,6 +259,15 @@ fn parse_sleep_disabled(settings: &str) -> bool {
         let mut words = line.split_whitespace();
         words.next() == Some("SleepDisabled") && words.next() == Some("1")
     })
+}
+
+/// Reads the power source from the output of `pmset -g batt`, or `None` when it names no source.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_on_charger(source: &str) -> Option<bool> {
+    source
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Now drawing from "))
+        .map(|name| name.contains("AC Power"))
 }
 
 /// A short user name can enter the sudoers rule as it is.
@@ -277,6 +295,36 @@ mod tests {
     fn charger_mode_follows_the_power_source() {
         assert!(wanted(LidMode::Charger, true, true));
         assert!(!wanted(LidMode::Charger, true, false));
+    }
+
+    #[test]
+    fn reads_the_power_source() {
+        assert_eq!(parse_on_charger("Now drawing from 'AC Power'\n -InternalBattery-0 80%; charging\n"), Some(true));
+        assert_eq!(parse_on_charger("Now drawing from 'Battery Power'\n -InternalBattery-0 80%; discharging\n"), Some(false));
+        assert_eq!(parse_on_charger(""), None);
+        assert_eq!(parse_on_charger("No power source information\n"), None);
+    }
+
+    #[test]
+    fn a_failed_reading_keeps_the_last_state_of_the_charger() {
+        let directory = std::env::temp_dir().join(format!("lid-charger-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let mut lid = Lid::new(directory.clone());
+        lid.note_charger(None);
+        assert!(!lid.on_charger);
+        lid.note_charger(Some(true));
+        lid.note_charger(None);
+        assert!(wanted(LidMode::Charger, true, lid.on_charger));
+        lid.note_charger(Some(false));
+        lid.note_charger(None);
+        assert!(!wanted(LidMode::Charger, true, lid.on_charger));
+
+        // After a forced exit with the switch on, a first reading that fails does not turn it off.
+        fs::write(directory.join(MARKER), []).unwrap();
+        let mut lid = Lid::new(directory.clone());
+        lid.note_charger(None);
+        assert!(wanted(LidMode::Charger, true, lid.on_charger));
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

@@ -187,15 +187,19 @@ mod tests {
         settings.flags.d = true;
         assert_eq!(caffeinate.set_active(true, &settings).mode, "manual");
         let held = |caffeinate: &Caffeinate| caffeinate.session.as_ref().unwrap().worker.screen.is_some();
-        let check = |caffeinate: &mut Caffeinate, on_charger: bool| {
+        let check = |caffeinate: &mut Caffeinate, on_charger: Option<bool>| {
             (0..CHARGER_CHECK_TICKS).for_each(|_| caffeinate.follow_charger(|| on_charger));
         };
         assert!(!held(&caffeinate));
-        check(&mut caffeinate, true);
+        check(&mut caffeinate, Some(true));
         assert!(held(&caffeinate));
-        check(&mut caffeinate, false);
+        check(&mut caffeinate, None);
+        assert!(held(&caffeinate));
+        check(&mut caffeinate, Some(false));
         assert!(!held(&caffeinate));
-        check(&mut caffeinate, true);
+        check(&mut caffeinate, None);
+        assert!(!held(&caffeinate));
+        check(&mut caffeinate, Some(true));
         assert!(held(&caffeinate));
 
         // Without the screen, the session goes on and the charger is not read again.
