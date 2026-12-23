@@ -332,6 +332,7 @@ pub fn run_if_requested() -> Option<i32> {
     if args.get(1).is_none_or(|word| word != ARGUMENT) || args.len() != 3 {
         return None;
     }
+    platform::console::claim();
     let socket = PathBuf::from(&args[2]);
     let plan = match receive(&socket) {
         Ok(plan) => plan,

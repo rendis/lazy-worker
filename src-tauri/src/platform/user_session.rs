@@ -21,4 +21,8 @@ pub trait UserSession: Send + Sync {
     }
     /// The line a person pastes into a terminal of this system to start `run`.
     fn render_line(&self, run: &Run) -> Result<String, Code>;
+    /// The same for a mode of this app's own program. The shell must wait for it as for any program of a terminal.
+    fn render_own_line(&self, run: &Run) -> Result<String, Code> {
+        self.render_line(run)
+    }
 }

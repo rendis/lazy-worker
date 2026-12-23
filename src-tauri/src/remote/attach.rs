@@ -308,6 +308,7 @@ pub fn run_if_requested() -> Option<i32> {
     if args.get(1).is_none_or(|word| word != WORD) {
         return None;
     }
+    console::claim();
     let fail = |text: &str| {
         eprintln!("Lazy Worker: {text}");
         console::hold_window();

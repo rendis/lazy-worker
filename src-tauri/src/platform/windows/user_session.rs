@@ -130,6 +130,18 @@ impl UserSession for Session {
         }
         Ok(line)
     }
+
+    /// PowerShell does not wait for a program with windows, which the installed app is, and both would read the keys.
+    fn render_own_line(&self, run: &Run) -> Result<String, Code> {
+        let program = run.program.to_string_lossy();
+        let args: Vec<_> = run.args.iter().map(|arg| arg.to_string_lossy()).collect();
+        // `Start-Process` puts the arguments together with no quotes of its own.
+        let plain = |arg: &str| !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        if !run.env.is_empty() || !args.iter().all(|arg| plain(arg)) {
+            return Err(UNSUPPORTED);
+        }
+        Ok(format!("Start-Process -Wait -NoNewWindow -FilePath {} -ArgumentList {}", quoted(&program), quoted(&args.join(" "))))
+    }
 }
 
 /// The value of an assignment, which is always in quotes: a bare word there is a command.
@@ -141,6 +153,22 @@ fn quoted(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_of_this_program_makes_powershell_wait() {
+        let run = |args: &[&str]| Run {
+            program: r"C:\Users\it's me\lazy-worker.exe".into(),
+            args: args.iter().map(Into::into).collect(),
+            env: Vec::new(),
+            cwd: None,
+            io: Io::Inherit,
+        };
+        assert_eq!(
+            Session.render_own_line(&run(&["shell", "0a1b", "2c"])).unwrap(),
+            r"Start-Process -Wait -NoNewWindow -FilePath 'C:\Users\it''s me\lazy-worker.exe' -ArgumentList 'shell 0a1b 2c'"
+        );
+        assert!(Session.render_own_line(&run(&["a b"])).is_err());
+    }
 
     #[test]
     fn a_line_gives_powershell_every_word_as_it_is() {

@@ -11,6 +11,9 @@ use std::{
     thread,
 };
 
+/// A program always has the terminal that started it.
+pub fn claim() {}
+
 /// The settings of the terminal before raw mode, for every way out: a normal end, a signal, and a panic.
 static SAVED: OnceLock<libc::termios> = OnceLock::new();
 /// The pipe that a change of the window size writes to, from its signal handler.

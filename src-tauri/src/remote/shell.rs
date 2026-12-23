@@ -133,7 +133,7 @@ fn shell_launch(program: &Path, peer: &super::identity::DeviceId, token: &str) -
 /// program, the device, and a token that works once and for `attach::COPY_FOR`. No key, passphrase,
 /// or ssh option is in it.
 pub fn copy_command(program: &Path, peer: &super::identity::DeviceId, token: &str) -> Result<String, &'static str> {
-    platform::user_session().render_line(&shell_launch(program, peer, token))
+    platform::user_session().render_own_line(&shell_launch(program, peer, token))
 }
 
 /// Opens the shell of one device in a terminal, which runs our program with a token that works once. The app opens
@@ -184,7 +184,8 @@ mod tests {
         let program = Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker");
         let token = "cd".repeat(16);
         let line = copy_command(program, &id, &token).unwrap();
-        assert!(line.ends_with(&format!("'/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker' shell {} {token}", id.as_str())), "{line}");
+        assert!(line.contains("'/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker'"), "{line}");
+        assert!(line.trim_end_matches('\'').ends_with(&format!("shell {} {token}", id.as_str())), "{line}");
         assert!(!line.contains('\n') && !line.contains("rm -f") && !line.contains("exec"));
         // No key text, no ssh option, and the key file is never named.
         for word in ["PRIVATE KEY", "BEGIN", "ssh-ed25519", "id_", "-o", "ssh_config"] {

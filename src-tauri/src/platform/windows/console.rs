@@ -12,13 +12,26 @@ use windows_sys::Win32::{
     Globalization::CP_UTF8,
     System::{
         Console::{
-            GetConsoleMode, GetConsoleProcessList, GetConsoleScreenBufferInfo, GetStdHandle, ReadConsoleW, SetConsoleMode, SetConsoleOutputCP,
-            CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT,
+            AllocConsole, AttachConsole, GetConsoleMode, GetConsoleProcessList, GetConsoleScreenBufferInfo, GetStdHandle, ReadConsoleW, SetConsoleMode, SetConsoleOutputCP,
+            ATTACH_PARENT_PROCESS, CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT,
             ENABLE_VIRTUAL_TERMINAL_PROCESSING, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         },
         Threading::GetCurrentProcess,
     },
 };
+
+/// Gets a console for a mode of this program that talks to a person. The installed app is a program with windows, which
+/// Windows starts without a console: it joins the one of the terminal that started it, or opens a new one. Both calls
+/// set the standard handles.
+pub fn claim() {
+    let mut ids = [0u32; 1];
+    // SAFETY: the buffer is valid for the count that the call is told, and the other calls take plain values.
+    unsafe {
+        if GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) == 0 && AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            AllocConsole();
+        }
+    }
+}
 
 /// How often the size of the window is read. Windows tells a change only to a reader of input records, and the keys
 /// are read as text here.
