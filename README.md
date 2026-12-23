@@ -60,7 +60,7 @@ Lazy Worker brings all four into **one calm, native macOS workspace** — sharin
   <tr>
     <td width="50%" valign="top">
       <a href="#devices"><img src="docs/images/screens/devices.png" width="100%" alt="Devices view controlling a paired Mac with remote tools, applications, actions, screen, files, and mailbox"></a>
-      <h3>Devices — Peer-to-peer Mac control &amp; App Mirror</h3>
+      <h3>Devices — Peer-to-peer control &amp; App Mirror</h3>
       <p>Pair your Macs with a 6-digit SPAKE2 code over SSH (LAN or Tailscale). Run a single app from another Mac inside its own native window here, open its screen or scoped files, send ephemeral secrets via Mailbox, schedule actions, or grant a timed shell.</p>
       <p><a href="#devices">Details</a> · <a href="docs/user-guide.md#devices">Watch Miga clip →</a></p>
     </td>
