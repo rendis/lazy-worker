@@ -296,6 +296,52 @@ fn grabar_automaticamente_records_without_asking() {
 }
 
 #[test]
+fn detection_opens_another_session_when_the_helper_ends_and_asks_about_the_call_that_runs() {
+    let audio = fake::MeetingAudio::scripted(vec![Message::Ended]);
+    audio.next.lock().unwrap().push_back(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
+    let fixture = fixture(audio, asking());
+    fixture.recorder.set_detecting(true);
+    wait_for("the question", || !fixture.host.asked.lock().unwrap().is_empty());
+    assert!(fixture.recorder.detecting());
+    assert_eq!(fixture.recorder.error(), None, "one failure that is over is not told");
+    assert!(fixture.host.warnings.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_recording_that_the_helper_cuts_is_told_and_its_call_is_recorded_again() {
+    let zoom = || Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]));
+    let audio = fake::MeetingAudio::scripted(vec![zoom()]);
+    audio.next.lock().unwrap().push_back(vec![zoom()]);
+    let fixture = fixture(audio, Settings::default());
+    fixture.recorder.set_detecting(true);
+    wait_for("the recording", || fixture.recorder.recording().is_some());
+    let first = fixture.recorder.recording().unwrap().id;
+    fixture.audio.later.lock().unwrap().push_back(Message::Ended);
+    wait_for("the second recording", || fixture.recorder.recording().is_some_and(|recording| recording.id != first));
+    assert_eq!(*fixture.host.warnings.lock().unwrap(), ["meetingAudioFailed"]);
+    assert_eq!(fixture.vault.list(&Filter::default()).unwrap().meetings.len(), 2, "what was heard before the cut is kept");
+}
+
+#[test]
+fn detection_that_keeps_failing_is_told_once_goes_on_trying_and_stops_when_turned_off() {
+    // No session opens after the first one.
+    let fixture = fixture(fake::MeetingAudio::scripted(vec![Message::Ended]), asking());
+    let opens = || fixture.audio.opens.load(std::sync::atomic::Ordering::SeqCst);
+    fixture.recorder.set_detecting(true);
+    wait_for("more tries than the one that is told", || opens() > REOPEN_TOLD + 2);
+    assert!(fixture.recorder.detecting());
+    assert_eq!(fixture.recorder.error(), Some("meetingAudioFailed"));
+    assert_eq!(*fixture.host.warnings.lock().unwrap(), ["meetingAudioFailed"]);
+    fixture.recorder.set_detecting(false);
+    wait_for("the thread to go", || fixture.recorder.control.lock().unwrap().is_none());
+    // A try that was already on its way may still end.
+    thread::sleep(Duration::from_millis(100));
+    let tried = opens();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(opens(), tried, "nothing tries again once it is off");
+}
+
+#[test]
 fn a_recording_starts_with_detection_off_and_ends_when_the_helper_ends() {
     let route = Route { headphones: false, lid_closed: true, built_in_microphone: true };
     let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Route(route)), Message::Ended]);

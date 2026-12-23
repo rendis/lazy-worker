@@ -56,6 +56,16 @@ const RECOVER_GRACE: Duration = Duration::from_secs(10);
 const RECOVER_GRACE: Duration = Duration::from_millis(300);
 /// How long the helper session stays up after the sources were listed, for the press on Record that follows.
 const KEEP: Duration = Duration::from_secs(30);
+/// How long detection waits before it opens a session that ended or did not open again: one wait after each failure in a
+/// row, then the last one every time.
+#[cfg(not(test))]
+const REOPEN: [Duration; 4] = [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
+#[cfg(test)]
+const REOPEN: [Duration; 4] = [Duration::from_millis(20); 4];
+/// The failures in a row after which the person hears that nothing is being detected.
+const REOPEN_TOLD: usize = 3;
+/// A session that lived this long was a good one: the next failure is the first of its row.
+const STEADY: Duration = Duration::from_secs(60);
 /// How long "Grabar" waits for the first list of programs with audio.
 const PROBE: Duration = Duration::from_millis(1500);
 
@@ -316,6 +326,8 @@ struct Shared {
     held: Vec<Active>,
     offer: Option<Offer>,
     error: Option<Code>,
+    /// The sessions in a row that ended by themselves or did not open while detection was on (`Recorder::reopen`).
+    failures: usize,
     /// The programs with audio open, as the thread saw them last. `None` until the first list.
     processes: Option<Vec<crate::platform::AudioProcess>>,
     /// "Grabar" is starting: the thread stays up, to read the list of programs and to take the capture.
@@ -481,6 +493,7 @@ impl Recorder {
             }
             shared.detecting = on;
             shared.error = None;
+            shared.failures = 0;
         }
         if on || self.control.lock().unwrap().is_some() {
             self.send(Control::Detecting(on));
@@ -647,6 +660,34 @@ impl Recorder {
         Ok(())
     }
 
+    /// After a session that failed: detection stays on, and opens another one after a wait. True when the person must
+    /// hear of the failure: a recording lost its audio (`cut`), nothing tries again, or it keeps failing.
+    fn reopen(self: &Arc<Self>, code: Code, cut: bool) -> bool {
+        let (wait, tell) = {
+            let mut shared = self.shared.lock().unwrap();
+            shared.offer = None;
+            if !shared.detecting {
+                shared.error = Some(code);
+                return true;
+            }
+            shared.failures += 1;
+            let tell = cut || shared.failures == REOPEN_TOLD;
+            if tell {
+                shared.error = Some(code);
+            }
+            (REOPEN[(shared.failures - 1).min(REOPEN.len() - 1)], tell)
+        };
+        let this = self.clone();
+        thread::spawn(move || {
+            thread::sleep(wait);
+            // Turned off meanwhile, or a recording already opened a session: nothing to do.
+            if this.detecting() && this.control.lock().unwrap().is_none() {
+                this.send(Control::Detecting(true));
+            }
+        });
+        tell
+    }
+
     /// Sends a control to the thread, starting the thread when it is not there.
     fn send(self: &Arc<Self>, mut control: Control) {
         let mut slot = self.control.lock().unwrap();
@@ -748,6 +789,8 @@ impl Engine {
             Ok(session) => session,
             Err(code) => return Self::failed(&recorder, code, &controls),
         };
+        let opened = Instant::now();
+        let mut steady = false;
         let mut engine = Engine { recorder, session, book: Book::default(), counting: None, held: HashMap::new(), processes: Vec::new(), route: Route::default(), live: None };
         loop {
             while let Ok(control) = controls.try_recv() {
@@ -759,6 +802,10 @@ impl Engine {
                 engine.message(message);
             }
             engine.timers();
+            if !steady && opened.elapsed() >= STEADY {
+                steady = true;
+                engine.steady();
+            }
             if ended {
                 engine.fail("meetingAudioFailed");
                 break;
@@ -780,22 +827,40 @@ impl Engine {
         // Dropping the session ends the helper and every device it opened.
     }
 
+    /// The session holds: what failed before is over.
+    fn steady(&self) {
+        let told = {
+            let mut shared = self.recorder.shared.lock().unwrap();
+            let told = shared.failures > 0 && shared.error.take().is_some();
+            shared.failures = 0;
+            told
+        };
+        if told {
+            self.recorder.host().changed();
+        }
+    }
+
     /// The session did not open: the recording that waits for it ends, and the tool says why.
     fn failed(recorder: &Arc<Recorder>, code: Code, controls: &Receiver<Control>) {
         let abandoned = {
             let mut shared = recorder.shared.lock().unwrap();
-            shared.error = Some(code);
-            shared.detecting = false;
-            shared.offer = None;
-            shared.recording.take()
+            let abandoned = shared.recording.take();
+            // Together, so nobody sees a recording that went away with no reason.
+            if abandoned.is_some() {
+                shared.error = Some(code);
+            }
+            abandoned
         };
+        let cut = abandoned.is_some();
         // A meeting that never heard anything is not kept.
         if let Some(active) = abandoned {
             let _ = recorder.vault.delete(&active.id);
         }
         *recorder.control.lock().unwrap() = None;
         while controls.try_recv().is_ok() {}
-        recorder.host().warn(code);
+        if recorder.reopen(code, cut) {
+            recorder.host().warn(code);
+        }
         recorder.host().changed();
     }
 
@@ -805,18 +870,23 @@ impl Engine {
     }
 
     fn fail(&mut self, code: Code) {
-        {
+        let cut = {
             let mut shared = self.recorder.shared.lock().unwrap();
-            shared.error = Some(code);
-            shared.detecting = false;
-        }
+            let cut = shared.recording.is_some() || !shared.held.is_empty();
+            if cut {
+                shared.error = Some(code);
+            }
+            cut
+        };
         self.withdraw();
         self.end();
         while self.unhold(None) {
             self.end();
         }
         *self.recorder.control.lock().unwrap() = None;
-        self.recorder.host().warn(code);
+        if self.recorder.reopen(code, cut) {
+            self.recorder.host().warn(code);
+        }
         self.recorder.host().changed();
     }
 

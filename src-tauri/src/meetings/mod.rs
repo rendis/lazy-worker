@@ -302,7 +302,7 @@ impl Meetings {
         self.recorder.clone()
     }
 
-    /// Since when detection runs. It stops by itself when the audio cannot open.
+    /// Since when detection is on. When the audio fails it stays on and tries again (`Recorder::reopen`).
     fn detecting_since(&self) -> Option<Instant> {
         self.detecting.filter(|_| self.recorder.detecting())
     }

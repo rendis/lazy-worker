@@ -13,6 +13,10 @@ use std::{
 /// Audio that a test plays: the messages of a session in order, then silence. Every command the domain sends is kept.
 pub struct MeetingAudio {
     script: Mutex<Option<VecDeque<Message>>>,
+    /// The scripts of the sessions that open after the first one. With none left, a session does not open.
+    pub next: Mutex<VecDeque<Vec<Message>>>,
+    /// How many times the domain asked for a session.
+    pub opens: std::sync::atomic::AtomicUsize,
     pub commands: Arc<Calls<Command>>,
     /// What the fake system says about the microphone, and how many times the person was asked.
     pub microphone: Mutex<MicrophoneAccess>,
@@ -33,7 +37,7 @@ impl Default for MeetingAudio {
 
 impl MeetingAudio {
     pub fn scripted(messages: Vec<Message>) -> Self {
-        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default(), microphone: Mutex::new(MicrophoneAccess::Allowed), asked: Default::default(), hold: Arc::default(), pass: Arc::default(), later: Arc::default() }
+        Self { script: Mutex::new(Some(messages.into())), next: Mutex::default(), opens: Default::default(), commands: Arc::default(), microphone: Mutex::new(MicrophoneAccess::Allowed), asked: Default::default(), hold: Arc::default(), pass: Arc::default(), later: Arc::default() }
     }
 
     /// Replays two recordings as one session: `chunk_ms` of each channel in turn, on one clock that starts at
@@ -73,7 +77,9 @@ impl Intent for MeetingAudio {
     }
 
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
-        let script = self.script.lock().unwrap().take().ok_or("meetingAudioFailed")?;
+        self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let first = self.script.lock().unwrap().take();
+        let script = first.or_else(|| self.next.lock().unwrap().pop_front().map(Into::into)).ok_or("meetingAudioFailed")?;
         Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone(), hold: self.hold.clone(), pass: self.pass.clone(), later: self.later.clone() }))
     }
 }
