@@ -1,17 +1,18 @@
-//! The frames of the speakers helper (`src/platform/macos/speakers/helper`: FluidAudio's offline diarization, pyannote
-//! community-1 segmentation, WeSpeaker embeddings, PLDA and VBx), over the same `write_frame` and `read_frame`. The
-//! helper gets the files of its models as descriptors 3 and up, in the order of `MODEL_FILES`. Kind `REQUEST` carries
+//! The frames of the speakers helper (pyannote segmentation, WeSpeaker embeddings, PLDA and VBx: FluidAudio in
+//! `src/platform/macos/speakers/helper`, speakrs in `src/platform/linux/speakers/helper`), over the same `write_frame` and
+//! `read_frame`. The helper gets the files of its models as descriptors 3 and up, in the order of `MODEL_FILES` or
+//! `SPEAKRS_FILES`. Kind `REQUEST` carries
 //! `[json length: u32][json of SpeakersRequest][f32 little endian samples]`, as the model helper's requests do; kind
 //! `ANSWER` the JSON of `SpeakersAnswer`.
 //!
 //! The helper hears the meeting channel as one continuous stream and keeps it in its own memory for the session. A
 //! `Refresh` diarizes everything heard so far; a `Who` names the speakers of new stretches against the last refresh.
 
-use super::{bad, write_frame, ANSWER, MAX_SAMPLES, REQUEST};
+use super::{bad, split_request, write_frame, ANSWER, MAX_SAMPLES, REQUEST};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 
-/// The files of the models, by their path inside the models folder, in the order of their descriptors.
+/// The files of the models of FluidAudio, by their path inside the models folder, in the order of their descriptors.
 pub const MODEL_FILES: [&str; 21] = [
     "Segmentation.mlmodelc/coremldata.bin",
     "Segmentation.mlmodelc/metadata.json",
@@ -34,6 +35,18 @@ pub const MODEL_FILES: [&str; 21] = [
     "PldaRho.mlmodelc/weights/weight.bin",
     "PldaRho.mlmodelc/analytics/coremldata.bin",
     "plda-parameters.json",
+];
+/// The files of the models of speakrs, by the names it opens them with, in the order of their descriptors.
+pub const SPEAKRS_FILES: [&str; 9] = [
+    "segmentation-3.0.safetensors",
+    "wespeaker-multimask-tail.safetensors",
+    "wespeaker-voxceleb-resnet34.min_num_samples.txt",
+    "plda_mean1.npy",
+    "plda_mean2.npy",
+    "plda_lda.npy",
+    "plda_mu.npy",
+    "plda_tr.npy",
+    "plda_psi.npy",
 ];
 /// The most speakers an answer may name.
 pub const MAX_SPEAKERS: u32 = 64;
@@ -94,6 +107,16 @@ pub fn encode_speakers_request(request: &SpeakersRequest, samples: &[f32]) -> io
     Ok(bytes)
 }
 
+/// Parses a request frame and checks its limits.
+pub fn read_speakers_request(payload: &[u8]) -> io::Result<(SpeakersRequest, Vec<f32>)> {
+    let (request, samples) = split_request(payload)?;
+    let ok = match &request {
+        SpeakersRequest::Who { spans } => spans.len() <= MAX_SPANS && spans.iter().all(|[start, end]| start < end),
+        SpeakersRequest::Listen | SpeakersRequest::Refresh | SpeakersRequest::Quit => true,
+    };
+    if ok && samples.iter().all(|sample| sample.is_finite()) { Ok((request, samples)) } else { Err(bad("request")) }
+}
+
 pub fn write_speakers_request(writer: &mut impl Write, request: &SpeakersRequest, samples: &[f32]) -> io::Result<()> {
     write_frame(writer, REQUEST, &encode_speakers_request(request, samples)?)
 }
@@ -112,7 +135,7 @@ pub fn read_speakers_answer(payload: &[u8]) -> io::Result<SpeakersAnswer> {
     if ok { Ok(answer) } else { Err(bad("answer")) }
 }
 
-/// Writes an answer (the helper's side, for tests).
+/// Writes an answer: the side of the helper.
 pub fn write_speakers_answer(writer: &mut impl Write, answer: &SpeakersAnswer) -> io::Result<()> {
     write_frame(writer, ANSWER, &serde_json::to_vec(answer).map_err(|_| bad("answer"))?)
 }
@@ -128,6 +151,9 @@ mod tests {
         let length = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
         assert_eq!(&bytes[4..4 + length], br#"{"op":"listen"}"#);
         assert_eq!(bytes.len(), 4 + length + 8);
+        assert_eq!(read_speakers_request(&bytes).unwrap(), (SpeakersRequest::Listen, vec![0.5, -1.0]));
+        assert!(read_speakers_request(&encode_speakers_request(&SpeakersRequest::Listen, &[f32::NAN]).unwrap()).is_err());
+        assert!(read_speakers_request(&encode_speakers_request(&SpeakersRequest::Who { spans: vec![[4, 4]] }, &[]).unwrap()).is_err());
         assert!(encode_speakers_request(&SpeakersRequest::Listen, &vec![0.0; MAX_SAMPLES + 1]).is_err());
         assert!(encode_speakers_request(&SpeakersRequest::Who { spans: vec![[0, 1]; MAX_SPANS + 1] }, &[]).is_err());
     }

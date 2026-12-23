@@ -141,7 +141,7 @@ pub fn process_exists(pid: i32) -> bool {
 #[cfg(test)]
 pub use imp::symlink;
 /// The speech models that this system offers. The first is what a new device uses.
-pub use imp::SPEECH_MODELS;
+pub use imp::{SPEAKER_ENGINE, SPEECH_MODELS};
 /// The longest path `channel_path` accepts, for the tests of its callers.
 #[cfg(test)]
 pub use channel::CHANNEL_PATH_MAX;
@@ -188,7 +188,7 @@ pub use terminal::{Setup, Terminal};
 pub use language_model::{Embedding, LanguageModel};
 pub use model_servers::{ModelServer, ModelServers, StartedServer, SERVER_NOT_INSTALLED};
 #[allow(unused_imports)]
-pub use speakers::{Diarizing, Match, SpeakerModels, Speakers, Turn};
+pub use speakers::{Diarizing, Match, SpeakerEngine, SpeakerModels, Speakers, Turn};
 #[allow(unused_imports)]
 pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, SpeechFiles, Transcriber, TranscriptionEngine, Tuning, Voice};
 pub use user_session::UserSession;

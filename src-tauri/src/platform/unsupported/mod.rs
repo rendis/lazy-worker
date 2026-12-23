@@ -12,6 +12,7 @@ use std::{
 
 pub const NAME: &str = "other";
 pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Whisper, super::TranscriptionEngine::CohereNano];
+pub const SPEAKER_ENGINE: super::SpeakerEngine = super::SpeakerEngine::FluidAudio;
 
 /// Answers for every intent.
 pub struct Unsupported;

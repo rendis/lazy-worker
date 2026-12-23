@@ -1,0 +1,43 @@
+speakrs 0.8.1: join the inference results of stretches of one recording, so each window is measured once while
+the recording goes on. The layout of the windows is private to the crate, so nothing outside it can do this.
+
+--- a/src/pipeline/types/data.rs
++++ b/src/pipeline/types/data.rs
+@@ -202,6 +202,37 @@
+         })
+     }
+ 
++    /// Keep the first `count` windows
++    pub fn first(self, count: usize) -> Self {
++        let count = count.min(self.segmentations.0.shape()[0]);
++        Self {
++            layout: self.layout.with_num_chunks(count),
++            segmentations: DecodedSegmentations(self.segmentations.0.slice_move(s![..count, .., ..])),
++            embeddings: ChunkEmbeddings(self.embeddings.0.slice_move(s![..count, .., ..])),
++            #[cfg(feature = "_metrics")]
++            stage_timings: None,
++        }
++    }
++
++    /// Join with the artifacts of the audio whose first window comes one step after the last one here
++    pub fn join(&self, next: &Self) -> Result<Self, super::PipelineError> {
++        let axis = ndarray::Axis(0);
++        let shape = |error: ndarray::ShapeError| super::PipelineError::Invariant(error.to_string());
++        let segmentations =
++            ndarray::concatenate(axis, &[self.segmentations.0.view(), next.segmentations.0.view()])
++                .map_err(shape)?;
++        let embeddings =
++            ndarray::concatenate(axis, &[self.embeddings.0.view(), next.embeddings.0.view()])
++                .map_err(shape)?;
++        Self::try_new(
++            self.layout.clone().with_num_chunks(segmentations.shape()[0]),
++            DecodedSegmentations(segmentations),
++            ChunkEmbeddings(embeddings),
++            #[cfg(feature = "_metrics")]
++            None,
++        )
++    }
++
+     pub(in crate::pipeline) fn empty_with_layout(layout: ChunkLayout) -> Self {
+         Self {
+             layout: layout.with_num_chunks(0),

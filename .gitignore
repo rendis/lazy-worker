@@ -13,5 +13,6 @@
 /scripts/release-verifier/target/
 /src-tauri/src/platform/unix/helpers/llm/target/
 /src-tauri/src/platform/macos/speakers/helper/.build/
+/src-tauri/src/platform/linux/speakers/helper/target/
 /src-tauri/src/platform/unix/helpers/confined/target/
 /src-tauri/src/platform/unix/helpers/confined/Cargo.lock

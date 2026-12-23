@@ -1,14 +1,14 @@
-//! The Unix adapter of `Speakers`: the speakers helper of each system (on macOS `platform/macos/speakers/helper`,
-//! FluidAudio's offline diarization), a program of its own that runs confined, with no network. It gets the model files in
-//! the order of `meetings_wire::speakers::MODEL_FILES` and talks in the bounded frames of `meetings-wire` (`helper_link`).
+//! The Unix adapter of `Speakers`: the speakers helper of each system (`platform/macos/speakers/helper` with FluidAudio,
+//! `platform/linux/speakers/helper` with speakrs), a program of its own that runs confined, with no network. It gets the
+//! model files in the order that `meetings_wire::speakers` gives for that library, and talks in the bounded frames of `meetings-wire` (`helper_link`).
 
 use super::helper_link::{Link, Program, Protocol, LOAD_FAILED};
 use crate::platform::{
-    speakers::{Diarizing, Match, SpeakerModels, Speakers, Turn},
+    speakers::{Diarizing, Match, SpeakerEngine, SpeakerModels, Speakers, Turn},
     Code,
 };
 use meetings_wire::{
-    speakers::{encode_speakers_request, read_speakers_answer, SpeakersAnswer, SpeakersRequest, MODEL_FILES},
+    speakers::{encode_speakers_request, read_speakers_answer, SpeakersAnswer, SpeakersRequest, MODEL_FILES, SPEAKRS_FILES},
     write_frame, MAX_SAMPLES, REQUEST,
 };
 use std::{fs::File, sync::Arc, time::Duration};
@@ -33,7 +33,11 @@ struct Helper;
 
 impl Speakers for Helper {
     fn open(&self, models: SpeakerModels) -> Result<Box<dyn Diarizing>, Code> {
-        if models.files.len() != MODEL_FILES.len() {
+        let wanted = match crate::platform::SPEAKER_ENGINE {
+            SpeakerEngine::FluidAudio => MODEL_FILES.len(),
+            SpeakerEngine::Speakrs => SPEAKRS_FILES.len(),
+        };
+        if models.files.len() != wanted {
             return Err(LOAD_FAILED);
         }
         let protocol = Protocol {

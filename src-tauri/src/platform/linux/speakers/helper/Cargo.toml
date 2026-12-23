@@ -1,0 +1,25 @@
+[package]
+name = "meetings-speakers"
+version = "0.1.0"
+edition = "2021"
+description = "The speakers helper of Meetings on Linux: who speaks when, on the processor alone, in a sandbox with no network"
+license = "MIT"
+
+# The helper builds on its own: the app's build script runs cargo here.
+[workspace]
+
+[dependencies]
+meetings-wire = { path = "../../../../../helpers/wire" }
+confined = { path = "../../../unix/helpers/confined" }
+libc = "0.2"
+ndarray = "0.17"
+# speakrs 0.8.1 (Apache-2.0) with `stretches.patch`, which lets the results of several stretches of audio be joined. The
+# app's build script (`build.rs`, `SPEAKRS`) downloads the crate, checks it and puts the patched source here.
+speakrs = { path = "target/vendor/speakrs-0.8.1", default-features = false, features = ["cpu"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "debuginfo"
+codegen-units = 4
+panic = "abort"

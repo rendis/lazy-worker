@@ -27,6 +27,7 @@
         "files": {
           "/usr/lib/lazy-worker/meetings-llm": "binaries/linux/meetings-llm",
           "/usr/lib/lazy-worker/meetings-models": "binaries/linux/meetings-models",
+          "/usr/lib/lazy-worker/meetings-speakers": "binaries/linux/meetings-speakers",
           "/usr/share/applications/com.rendis.lazyworker.desktop": "linux/com.rendis.lazyworker.desktop",
           "/usr/share/polkit-1/actions/com.rendis.lazyworker.policy": "linux/com.rendis.lazyworker.policy"
         }

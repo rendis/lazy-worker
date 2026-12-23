@@ -52,6 +52,7 @@ use std::sync::Arc;
 
 pub const NAME: &str = "macos";
 pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Whisper, super::TranscriptionEngine::CohereNano];
+pub const SPEAKER_ENGINE: super::SpeakerEngine = super::SpeakerEngine::FluidAudio;
 
 pub fn system() -> System {
     let meeting_support = meetings::adapter();

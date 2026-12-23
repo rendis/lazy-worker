@@ -42,6 +42,10 @@ fn main() {
         "src/platform/unix/helpers/llm/build.rs",
         "src/platform/unix/helpers/llm/Info.plist",
         "src/platform/unix/helpers/llm/sandbox.entitlements",
+        "src/platform/linux/speakers/helper/src",
+        "src/platform/linux/speakers/helper/Cargo.toml",
+        "src/platform/linux/speakers/helper/Cargo.lock",
+        "src/platform/linux/speakers/helper/stretches.patch",
         "src/platform/macos/speakers/helper/Sources",
         "src/platform/macos/speakers/helper/Package.swift",
         "src/platform/macos/speakers/helper/Info.plist",
@@ -172,9 +176,11 @@ fn main() {
         // The package takes them from here (`tauri.linux.conf.json`). They confine themselves (`src/platform/unix/helpers/confined`).
         let binaries = PathBuf::from("binaries/linux");
         fs::create_dir_all(&binaries).expect("Could not create the helper folder");
+        vendor_speakrs();
         for (folder, program, variable, archive) in [
             ("src/platform/unix/helpers/models", "meetings-models", "MEETINGS_MODELS_HELPER", Some(sherpa)),
             ("src/platform/unix/helpers/llm", "meetings-llm", "MEETINGS_LLM_HELPER", None),
+            (SPEAKRS_HELPER, "meetings-speakers", "MEETINGS_SPEAKERS_HELPER", None),
         ] {
             let mut cargo = helper_build(folder);
             // The package runs on other devices than this one: ggml may not take what only this processor has. On x86 both
@@ -264,6 +270,34 @@ const COHERE_SOURCE: Archive = Archive {
     size: 61_937,
     sha256: "69ee2dd0fe341459e20a01d03bb74ab28a7bfaa254bb1ada031359a4b948ca88",
 };
+
+/// The voices of Meetings on Linux, and the crate it runs them with (Apache-2.0), as crates.io publishes it.
+const SPEAKRS_HELPER: &str = "src/platform/linux/speakers/helper";
+const SPEAKRS: Archive = Archive {
+    name: "speakrs-0.8.1.crate",
+    url: "https://static.crates.io/crates/speakrs/speakrs-0.8.1.crate",
+    size: 567_321,
+    sha256: "0db077f782686a799f8364b1e73ada240a5021257e0ec137f01b6f0be2c7dac8",
+};
+
+/// Puts the checked source of speakrs, with our patch, where the helper's manifest looks for it.
+fn vendor_speakrs() {
+    let archive = verified_archive(SPEAKRS_HELPER, &SPEAKRS);
+    let patch = fs::canonicalize(format!("{SPEAKRS_HELPER}/stretches.patch")).expect("The patch of speakrs is not there");
+    let vendor = Path::new(SPEAKRS_HELPER).join("target/vendor");
+    let marker = vendor.join("speakrs.pinned");
+    let wanted = format!("{} {}", SPEAKRS.sha256, sha256(&patch).expect("Could not read the patch of speakrs"));
+    if fs::read_to_string(&marker).ok().as_deref() == Some(&wanted) {
+        return;
+    }
+    let _ = fs::remove_dir_all(&vendor);
+    fs::create_dir_all(&vendor).expect("Could not create the vendor folder");
+    let status = Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&vendor).status().expect("Could not run tar");
+    assert!(status.success(), "Could not unpack speakrs");
+    let status = Command::new("patch").current_dir(vendor.join("speakrs-0.8.1")).args(["-p1", "-i"]).arg(patch).status().expect("Could not run patch");
+    assert!(status.success(), "Could not patch speakrs");
+    fs::write(marker, wanted).expect("Could not write the marker");
+}
 
 /// The SHA-256 of a file, from the system tool.
 fn sha256(path: &Path) -> Option<String> {

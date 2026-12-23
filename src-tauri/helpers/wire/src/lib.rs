@@ -222,7 +222,8 @@ pub fn encode_request(request: &Request, samples: &[f32]) -> io::Result<Vec<u8>>
     Ok(bytes)
 }
 
-pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
+/// The JSON of a request and the samples after it.
+fn split_request<T: serde::de::DeserializeOwned>(payload: &[u8]) -> io::Result<(T, Vec<f32>)> {
     let length = payload.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(|| bad("request"))?;
     let json = payload.get(4..).and_then(|rest| rest.get(..length)).ok_or_else(|| bad("request"))?;
     let request = serde_json::from_slice(json).map_err(|_| bad("request"))?;
@@ -230,6 +231,12 @@ pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
     if !audio.len().is_multiple_of(4) || audio.len() / 4 > MAX_SAMPLES {
         return Err(bad("audio"));
     }
+    let samples = audio.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    Ok((request, samples))
+}
+
+pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
+    let (request, samples) = split_request(payload)?;
     let prompt = match &request {
         Request::Transcribe { prompt, .. } | Request::Provisional { prompt, .. } => prompt.len(),
         _ => 0,
@@ -237,7 +244,6 @@ pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
     if prompt > MAX_PROMPT {
         return Err(bad("prompt"));
     }
-    let samples = audio.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     Ok((request, samples))
 }
 
