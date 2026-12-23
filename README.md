@@ -12,9 +12,10 @@
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/Download_for_macOS-111315?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS"></a>
   <a href="#windows-11"><img src="https://img.shields.io/badge/Download_for_Windows_11-0067C0?style=for-the-badge" height="44" alt="Download for Windows 11"></a>
+  <a href="#ubuntu-2604"><img src="https://img.shields.io/badge/Download_for_Ubuntu_26.04-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" height="44" alt="Download for Ubuntu 26.04"></a>
 </p>
 
-<p align="center"><sub>Free &amp; open source (MIT) · macOS 12+ (Apple silicon &amp; Intel), signed &amp; notarized · Windows 11 (x64 &amp; ARM64), in testing · Meetings requires Apple silicon &amp; macOS 14.2+</sub></p>
+<p align="center"><sub>Free &amp; open source (MIT) · macOS 12+ (Apple silicon &amp; Intel), signed &amp; notarized · Windows 11 and Ubuntu 26.04 (x64 &amp; ARM64), in testing · Meetings requires Ubuntu, or Apple silicon &amp; macOS 14.2+</sub></p>
 
 <p align="center">
   <a href="https://rendis.github.io/lazy-worker/">Website</a> ·
@@ -243,6 +244,22 @@ What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-wo
 
 <br>
 
+## Ubuntu
+
+Lazy Worker for Ubuntu 26.04 is in the [downloads](#ubuntu-2604), and it is still being tested. It does what the Mac does, in both directions: an Ubuntu device and a Mac control each other, share internet, pass files, and open the screen and the applications of the other. It also records meetings, with every model on the device.
+
+> **How far it has been tested.** Only on a virtual machine so far, on ARM64. The x64 package is built and installed automatically, and nobody has used it yet. A physical device, a graphics card, several screens, a touch screen, a pen and a real laptop lid are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
+
+What is different there, because of the desktop:
+
+- GNOME asks once before a shortcut, a screen or an application is shared, and each time a meeting looks at a window.
+- Nothing can hide a window from someone else's capture, so the Quick launcher and the drawing bar show in a shared screen.
+- Turning handwriting into text is only on the Mac.
+
+The rest is in [Lazy Worker on Ubuntu](docs/user-guide.md#lazy-worker-on-ubuntu).
+
+<br>
+
 ## Shared across the whole workspace
 
 Every pillar lives inside the same calm macOS desktop shell:
@@ -287,6 +304,8 @@ No technical knowledge needed. Lazy Worker is in beta: there is no stable versio
 | Mac with Intel | [Lazy-Worker-intel.dmg](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg) |
 | Windows 11, most PCs (x64) | [Lazy-Worker-windows-x64-setup.exe](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-windows-x64-setup.exe) |
 | Windows 11 with an ARM processor | [Lazy-Worker-windows-arm64-setup.exe](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-windows-arm64-setup.exe) |
+| Ubuntu 26.04, most PCs (x64) | [Lazy-Worker-linux-x64.deb](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-x64.deb) |
+| Ubuntu 26.04 with an ARM processor | [Lazy-Worker-linux-arm64.deb](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-arm64.deb) |
 
 ### macOS
 
@@ -311,6 +330,22 @@ Get-FileHash "$env:USERPROFILE\Downloads\Lazy-Worker-windows-x64-setup.exe"
 ```
 
 What it does and does not do there: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows). To uninstall it: **Settings → Apps → Installed apps**.
+
+### Ubuntu 26.04
+
+1. **Check your processor:** **Settings → System → About → System Details**. Take **ARM64** only if it names an ARM processor; every other PC takes **x64**.
+2. **Download the package** for it from the table and open it: **App Center** installs it and asks for your password. App Center warns that the package comes from outside its catalog.
+3. **Open** Lazy Worker from the applications. It stays as an icon in the top bar and updates itself, with no password.
+
+From a terminal, in the folder of the download:
+
+```bash
+sudo apt install ./Lazy-Worker-linux-x64.deb
+```
+
+To check the file, compare the answer of `sha256sum Lazy-Worker-linux-x64.deb` with `SHA256SUMS.txt` in the [newest release](https://github.com/rendis/lazy-worker/releases).
+
+How it differs from the Mac, and how to uninstall it: [Lazy Worker on Ubuntu](docs/user-guide.md#lazy-worker-on-ubuntu).
 
 ### Install or update a Mac from Terminal
 

@@ -95,5 +95,5 @@
   color: var(--accent);
 }
 .tour-end-key .lucide { width: 30px; height: 30px; }
-.tour-end h2 { margin: 6px 0 0; font-family: var(--font-serif); font-size: 26px; font-weight: 600; }
+.tour-end h2 { margin: 6px 0 0; font-size: 26px; font-weight: 600; }
 .tour-end p { max-width: 46ch; margin: 0; color: var(--secondary); font-size: var(--text-m); line-height: 1.5; }

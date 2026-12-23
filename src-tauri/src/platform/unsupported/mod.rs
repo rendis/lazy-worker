@@ -628,17 +628,7 @@ impl SystemSettings for Unsupported {
     }
 }
 
-impl Install for Unsupported {
-    fn own_program(&self) -> Option<PathBuf> {
-        None
-    }
-    fn identifier(&self) -> String {
-        String::new()
-    }
-    fn install_root(&self) -> Option<PathBuf> {
-        None
-    }
-}
+impl Install for Unsupported {}
 
 /// The local channel facts of a system without an adapter: no peer is ever named, so the domain
 /// refuses every connection.

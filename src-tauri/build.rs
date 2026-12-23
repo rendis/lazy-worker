@@ -4,19 +4,20 @@ use std::{
     process::Command,
 };
 
-/// The identifier of this build: the one of the configuration, or the one that `tauri build --config` gives instead.
-fn identifier() -> String {
-    let of = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok()?.get("identifier")?.as_str().map(str::to_owned);
+/// A text of the configuration of this build: the one of the file, or the one that `tauri build --config` gives instead.
+fn configured(pointer: &str) -> String {
+    let of = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok()?.pointer(pointer)?.as_str().map(str::to_owned);
     env::var("TAURI_CONFIG")
         .ok()
         .and_then(|merged| of(&merged))
         .or_else(|| of(&fs::read_to_string("tauri.conf.json").ok()?))
-        .expect("tauri.conf.json has no identifier")
+        .unwrap_or_else(|| panic!("tauri.conf.json has no {pointer}"))
 }
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
-    println!("cargo:rustc-env=LAZY_WORKER_IDENTIFIER={}", identifier());
+    println!("cargo:rustc-env=LAZY_WORKER_IDENTIFIER={}", configured("/identifier"));
+    println!("cargo:rustc-env=LAZY_WORKER_UPDATER_KEY={}", configured("/plugins/updater/pubkey"));
     println!("cargo:rerun-if-changed=native/main.swift");
     println!("cargo:rerun-if-changed=native/AppIcon.swift");
     println!("cargo:rerun-if-changed=native/IdleGate.swift");

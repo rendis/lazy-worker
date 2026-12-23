@@ -84,6 +84,9 @@ webrtc-audio-processing-config = "~2.1"
 # The adapters of `platform/linux`: the windows, the message bus and the pictures of the desktop. The version that Tauri
 # already uses.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The versions that the updater already uses. The administrator's side checks the signature of an update again.
+minisign-verify = "0.3"
+semver = "1"
 # The file picker of the desktop, through its portal.
 tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = ["xdg-portal"] }
 gtk = "0.18"

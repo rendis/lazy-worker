@@ -3,7 +3,7 @@
    `data-look` says which one it got. The tint over it follows the slider of the menu (`--float-glass`).
    Three sizes share one bar: `data-size` is minimal (the pill), compact (standard) and expanded. */
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-text);
   color-scheme: light;
   --easing: cubic-bezier(.22, .7, .36, 1);
   --motion-fast: .16s;

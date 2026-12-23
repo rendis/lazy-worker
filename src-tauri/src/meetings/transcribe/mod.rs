@@ -1688,6 +1688,6 @@ mod tests;
 pub(crate) mod real_tests;
 #[cfg(all(test, unix))]
 mod speech_bench;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, unix))]
 #[path = "cohere_tests.rs"]
 mod cohere_real_tests;

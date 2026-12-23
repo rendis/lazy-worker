@@ -2,6 +2,7 @@
 
 - [Get started](#get-started)
 - [Lazy Worker on Windows](#lazy-worker-on-windows)
+- [Lazy Worker on Ubuntu](#lazy-worker-on-ubuntu)
 - [Menu bar](#menu-bar)
 - [Quick launcher](#quick-launcher)
 - [Home](#home)
@@ -80,6 +81,23 @@ It feels the same as controlling another Mac. The difference is who connects: th
 3. On the Mac, select **Connect a device**, choose the Windows device and type the code. Both must be on the same network this first time.
 
 It works while Lazy Worker is open on Windows and the Mac is within reach, and it comes back by itself after a cut. If you turn off remote access on the Mac, the Windows device goes offline; its page on the Mac says so, with a button to turn it on again. In the app, **Help → Control a Windows device** has the same steps with pictures.
+
+## Lazy Worker on Ubuntu
+
+The Ubuntu version is for Ubuntu 26.04 with its own desktop, and it is still being tested. [Download it here](../README.md#ubuntu-2604): most PCs take the **x64** package, and a PC with an ARM processor takes **ARM64**. This guide describes the Mac. On Ubuntu the same tools work the same way, and an Ubuntu device and a Mac control each other in both directions. Where something differs, its own section says so under **On Ubuntu**.
+
+**How far it has been tested.** Only on a virtual machine so far, on ARM64. The x64 package is built and installed automatically, and nobody has used it yet. A physical device, a graphics card, several screens, a touch screen, a pen and a real laptop lid are unknown. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
+
+- **Updates.** Lazy Worker installs them itself, only when they carry the signature of the project, and asks for no password. Going back from a beta to an older stable version asks for it.
+- **Remote access.** **Turn on remote access** installs the SSH server of Ubuntu when it is missing, lets in only the devices that you pair, and asks for your password.
+- **Passwords and keys.** They are kept in the keyring of Ubuntu. With an account that signs in by itself, the keyring stays locked until you type its password, and Lazy Worker asks for it.
+- **A shared screen.** The desktop has no way to leave a window out of a capture, so the Quick launcher and the drawing bar show in it.
+- **Meetings** work without a graphics card. With one that supports Vulkan you can choose the most exact speech model.
+- **Handwriting** is not turned into text.
+
+Shortcuts on Ubuntu: `Ctrl+K` searches in the panel, and the desktop asks once before it gives Lazy Worker the shortcut of the Quick launcher and the one that draws on the screen. **Settings** shows both.
+
+To uninstall it, first turn off **Remote access** in **Devices**, **This device**, if you turned it on: the SSH server belongs to Ubuntu and would stay on. Then open **App Center**, find Lazy Worker under **Manage** and choose **Uninstall**, or run `sudo apt remove lazy-worker`. Your settings, boards, meetings and paired devices stay for the next time.
 
 ## Menu bar
 

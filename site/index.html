@@ -69,7 +69,7 @@
         <div class="hero-meta">
           <span class="ver-badge">{{VERSION}}</span>
           <span class="meta-dot" aria-hidden="true">·</span>
-          <span data-i18n="heroBadge">Open source for macOS and Windows</span>
+          <span data-i18n="heroBadge">Open source for macOS, Windows and Ubuntu</span>
         </div>
 
         <h1 data-i18n="heroTitle">Control your Macs, route your AI tools, and work without limits.</h1>
@@ -86,6 +86,10 @@
           <a class="pill-btn pill-primary" href="#download" data-pick="dl-tab-windows">
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>
             <span data-i18n="heroDownloadWindows">Download for Windows</span>
+          </a>
+          <a class="pill-btn pill-primary" href="#download" data-pick="dl-tab-ubuntu">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6"/><circle cx="4.6" cy="12" r="1.6" fill="currentColor"/><circle cx="15.7" cy="5.6" r="1.6" fill="currentColor"/><circle cx="15.7" cy="18.4" r="1.6" fill="currentColor"/></svg>
+            <span data-i18n="heroDownloadUbuntu">Download for Ubuntu</span>
           </a>
           <a class="pill-btn pill-outline" href="https://github.com/rendis/lazy-worker" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
@@ -573,6 +577,10 @@
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>
               <span>Windows</span>
             </button>
+            <button type="button" role="tab" id="dl-tab-ubuntu" aria-selected="false" data-panel="dl-panel-ubuntu">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6"/><circle cx="4.6" cy="12" r="1.6" fill="currentColor"/><circle cx="15.7" cy="5.6" r="1.6" fill="currentColor"/><circle cx="15.7" cy="18.4" r="1.6" fill="currentColor"/></svg>
+              <span>Ubuntu</span>
+            </button>
             <button type="button" role="tab" id="dl-tab-cli" aria-selected="false" data-panel="dl-panel-cli">
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
               <span data-i18n="dlTabCli">Terminal</span>
@@ -638,6 +646,32 @@
                   <strong data-i18n="winTestedTitle">How far it has been tested</strong>
                   <p data-i18n="winTestedText">This version is in testing. So far it has only run on virtual machines (Windows 11 on ARM64, and x64 under emulation), never on a physical PC, and without a real Claude or Codex account. It does not record meetings.</p>
                   <p><a href="https://github.com/rendis/lazy-worker/blob/main/docs/user-guide.md#lazy-worker-on-windows" target="_blank" rel="noopener" data-i18n="winLink">What it does on Windows</a></p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Ubuntu panel -->
+            <div role="tabpanel" id="dl-panel-ubuntu" aria-labelledby="dl-tab-ubuntu" hidden="until-found">
+              <div class="download-panel-inner">
+                <div class="app-row">
+                  <h3 class="app-row-title">Lazy Worker App</h3>
+                  <span class="ver-badge">{{VERSION}}</span>
+                </div>
+
+                <div class="download-actions">
+                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-x64.deb" data-i18n="ctaX64">Download for most PCs (x64)</a>
+                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-arm64.deb" data-i18n="ctaArm64">Download for ARM</a>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="winPickTitle">Which one is mine?</strong>
+                  <p data-i18n="ubuntuPickText">Almost every PC takes x64. Take ARM64 only if Settings → System → About → System Details names an ARM processor. It needs Ubuntu 26.04. Open the package with App Center, which asks for your password. After that Lazy Worker updates itself.</p>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="winTestedTitle">How far it has been tested</strong>
+                  <p data-i18n="ubuntuTestedText">This version is in testing. It does what the Mac does, meetings included, but so far it has only run on a virtual machine (ARM64), never on a physical PC, and without a real Claude or Codex account.</p>
+                  <p><a href="https://github.com/rendis/lazy-worker/blob/main/docs/user-guide.md#lazy-worker-on-ubuntu" target="_blank" rel="noopener" data-i18n="ubuntuLink">What is different on Ubuntu</a></p>
                 </div>
               </div>
             </div>

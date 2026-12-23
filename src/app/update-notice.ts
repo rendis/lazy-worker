@@ -165,7 +165,7 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
       installing = false;
       progress = null;
       if (error === "updateChanged") await refresh();
-      else failed = true;
+      else failed = error !== "adminCanceled";
       render();
     }
   }

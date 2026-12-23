@@ -15,12 +15,13 @@ const translations = {
     navDownload: "Download",
     switchDark: "Switch to dark theme",
     switchLight: "Switch to light theme",
-    heroBadge: "Open source for macOS and Windows",
+    heroBadge: "Open source for macOS, Windows and Ubuntu",
     heroTitle: "Control your Macs, route your AI tools, and work without limits.",
     heroLead:
       "Peer-to-peer Mac control with native App Mirror over SSH, multi-Mac AI gateways with Keychain-bound keys, power tools, plus encrypted local meeting notes — with no accounts and no cloud servers.",
     heroDownload: "Download for macOS",
     heroDownloadWindows: "Download for Windows",
+    heroDownloadUbuntu: "Download for Ubuntu",
     ctaGithub: "Explore on GitHub",
     stat1Title: "Peer-to-peer Devices",
     stat1Desc: "6-digit SPAKE2 pairing, SSH + yamux, native App Mirror, Screen, Files & Mailbox.",
@@ -124,6 +125,9 @@ const translations = {
     winTestedTitle: "How far it has been tested",
     winTestedText: "This version is in testing. So far it has only run on virtual machines (Windows 11 on ARM64, and x64 under emulation), never on a physical PC, and without a real Claude or Codex account. It does not record meetings.",
     winLink: "What it does on Windows",
+    ubuntuPickText: "Almost every PC takes x64. Take ARM64 only if Settings → System → About → System Details names an ARM processor. It needs Ubuntu 26.04. Open the package with App Center, which asks for your password. After that Lazy Worker updates itself.",
+    ubuntuTestedText: "This version is in testing. It does what the Mac does, meetings included, but so far it has only run on a virtual machine (ARM64), never on a physical PC, and without a real Claude or Codex account.",
+    ubuntuLink: "What is different on Ubuntu",
     cliTitle: "Install or update via Terminal",
     cliVerifyTitle: "Automatic verification",
     cliVerifyText:
@@ -146,12 +150,13 @@ const translations = {
     navDownload: "Descargar",
     switchDark: "Cambiar a tema oscuro",
     switchLight: "Cambiar a tema claro",
-    heroBadge: "Open source para macOS y Windows",
+    heroBadge: "Open source para macOS, Windows y Ubuntu",
     heroTitle: "Controla tus Macs, rutea tus apps de IA y trabaja sin límites.",
     heroLead:
       "Control Mac-a-Mac con App Mirror nativo sobre SSH, gateways de IA entre equipos sin sacar tus llaves del Keychain, herramientas de energía y además notas locales cifradas de reuniones — sin cuentas ni servidores en la nube.",
     heroDownload: "Descargar para macOS",
     heroDownloadWindows: "Descargar para Windows",
+    heroDownloadUbuntu: "Descargar para Ubuntu",
     ctaGithub: "Explorar en GitHub",
     stat1Title: "Dispositivos punto a punto",
     stat1Desc: "Emparejamiento SPAKE2 de 6 dígitos, SSH + yamux, App Mirror, Pantalla, Archivos y Buzón.",
@@ -255,6 +260,9 @@ const translations = {
     winTestedTitle: "Hasta dónde se ha probado",
     winTestedText: "Esta versión está en pruebas. Hasta ahora solo se ha usado en máquinas virtuales (Windows 11 en ARM64, y x64 por emulación), nunca en un PC físico ni con una cuenta real de Claude o Codex. No graba reuniones.",
     winLink: "Qué hace en Windows",
+    ubuntuPickText: "Casi todos los PC usan x64. Elige ARM64 solo si Configuración → Sistema → Acerca de → Detalles del sistema nombra un procesador ARM. Necesita Ubuntu 26.04. Abre el paquete con el Centro de aplicaciones, que pide tu contraseña. Después Lazy Worker se actualiza sola.",
+    ubuntuTestedText: "Esta versión está en pruebas. Hace lo mismo que en el Mac, también las reuniones, pero hasta ahora solo se ha usado en una máquina virtual (ARM64), nunca en un PC físico ni con una cuenta real de Claude o Codex.",
+    ubuntuLink: "Qué cambia en Ubuntu",
     cliTitle: "Instalar o actualizar por Terminal",
     cliVerifyTitle: "Verificación automática",
     cliVerifyText:
@@ -347,8 +355,9 @@ for (const root of document.querySelectorAll("[data-tabs]")) {
     for (const link of document.querySelectorAll(`[data-pick="${tab.id}"]`)) link.addEventListener("click", () => selectTab(tab));
   }
 
-  // A visitor on Windows finds the Windows download open.
-  const own = tabs.find((tab) => tab.id === "dl-tab-windows" && /Windows/.test(navigator.userAgent));
+  // A visitor finds the download of their own system open. Android also says Linux.
+  const system = /Windows/.test(navigator.userAgent) ? "windows" : /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? "ubuntu" : "";
+  const own = tabs.find((tab) => tab.id === `dl-tab-${system}`);
   if (own) selectTab(own, { scroll: false });
 
   tablist?.addEventListener("keydown", (event) => {

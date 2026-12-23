@@ -13,6 +13,7 @@ mod documents;
 mod entry;
 mod global_shortcut;
 mod input;
+mod install;
 mod launcher_window;
 pub mod local;
 mod login;
@@ -80,6 +81,7 @@ pub fn system() -> System {
         user_session: user_session(),
         applications: applications(),
         documents: documents(),
+        install: install::adapter(),
         device: device(),
         meeting_support,
         meeting_screen: meeting_screen::adapter(),

@@ -1,6 +1,5 @@
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-text);
   --sidebar-width: var(--sidebar-user-width, 236px);
   --rail-width: 68px;
   --sidebar-motion: .28s var(--glide-easing);

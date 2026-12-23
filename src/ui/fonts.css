@@ -1,0 +1,11 @@
+/* The two fonts of the app, those of the system it runs on. Every rule takes them from here. */
+:root {
+  --font-text: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+}
+/* WebKit of Linux does not know the names above. It looks up each family of the list again for every size and weight, which
+   held the first page back for more than a second, so the font of Ubuntu comes first by its own name. */
+:root[data-system="linux"] {
+  --font-text: "Ubuntu Sans", sans-serif;
+  --font-mono: "Ubuntu Sans Mono", monospace;
+}

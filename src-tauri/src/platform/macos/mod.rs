@@ -92,7 +92,7 @@ pub fn system() -> System {
         model_servers: unix::model_servers::adapter(),
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),
-        install: install::adapter(),
+        install: super::unsupported::install(),
         whiteboard_host: whiteboard_host::adapter(),
         capabilities: Capabilities {
             processes: true,

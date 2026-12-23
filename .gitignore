@@ -16,3 +16,4 @@
 /src-tauri/src/platform/linux/speakers/helper/target/
 /src-tauri/src/platform/unix/helpers/confined/target/
 /src-tauri/src/platform/unix/helpers/confined/Cargo.lock
+/linux-packages/

@@ -10,8 +10,7 @@
 .wb-format,
 .wb-write-dock {
   font:
-    13px/1.25 system-ui,
-    sans-serif;
+    13px/1.25 var(--font-text);
   color: inherit;
   box-sizing: border-box;
 }

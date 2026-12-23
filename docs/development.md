@@ -196,6 +196,21 @@ The server uses plain HTTP. Use it only on a network you trust, and never to shi
 
 The in-process tests need no second device. `cargo test --manifest-path src-tauri/Cargo.toml` runs the dispatcher routing and access tests, the pairing exchange, the socket server with a fake helper, the client with a fake transport, and the managed `authorized_keys` lines.
 
+## Work on the Ubuntu version
+
+Its adapters are in `src-tauri/src/platform/linux/`, one file per intent, and what it shares with macOS is in `src-tauri/src/platform/unix/`. [Lazy Worker on Ubuntu](user-guide.md#lazy-worker-on-ubuntu) says what differs for the person.
+
+You need Ubuntu 26.04 with Rust, Node and the packages that [check.yml](../.github/workflows/check.yml) installs. `src-tauri/.cargo/config.toml` hides the libraries of the system, so set them back in each terminal:
+
+```bash
+export PKG_CONFIG_LIBDIR=$(pkg-config --variable pc_path pkg-config)
+```
+
+- Run it: `npm run tauri dev`. The shortcuts, the shared applications and the updates need the installed package.
+- Test it: `cargo test --manifest-path src-tauri/Cargo.toml`.
+- Build the package for this device: `node scripts/linux-package.mjs`. Add `--debug` for a faster one.
+- See its interface from another system: open the browser preview with `?system=linux`.
+
 ## Work on the Windows version
 
 What it does and what it leaves out is in [Lazy Worker on Windows](user-guide.md#lazy-worker-on-windows). Its adapters are in `src-tauri/src/platform/windows/`, one file per intent. An intent without an adapter answers `unsupported`, and its flag in `capabilities` stays off, so the interface says so instead of offering it.

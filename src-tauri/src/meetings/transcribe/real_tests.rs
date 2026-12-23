@@ -336,14 +336,11 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
 
     let folder = Folder(crate::test_support::fresh_path("lw-video-call"));
     let store = models(&folder.0).expect("the local transcription models");
-    let engine = TranscriptionEngine::Whisper;
-    // Cohere's models have a runtime for macOS alone.
-    #[cfg(target_os = "macos")]
     let engine = if std::env::var_os("LW_MEETING_TEST_COHERE").is_some() {
         super::cohere_real_tests::add_models(&folder.0).expect("local Cohere models");
         TranscriptionEngine::CohereNano
     } else {
-        engine
+        TranscriptionEngine::Whisper
     };
     let minutes = if std::env::var("LW_MEETING_TEST_HOUR").as_deref() == Ok("1") { 60 } else { 1 };
     let ((es, es_text), (en, en_text)) = (clip("smoke-es"), clip("smoke-en"));

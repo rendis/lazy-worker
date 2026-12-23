@@ -643,8 +643,11 @@ fn main() {
             app.manage(whiteboard::screen_assets::ScreenAssets::default());
             // The panel is made hidden and shows once its page has painted, when this launch opens it.
             if let Some(panel) = app.get_webview_window("main") {
-                // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame.
-                let _ = panel.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame. Without a glass
+                // there is nothing behind it but black.
+                if app.state::<platform::System>().capabilities.glass {
+                    let _ = panel.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                }
                 if opens_panel {
                     reveal::created(app.handle(), "main");
                 } else {

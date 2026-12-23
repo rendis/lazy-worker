@@ -164,7 +164,7 @@ pub use global_shortcut::{
     launcher_shortcuts, GlobalShortcut, Purpose, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
     SHORTCUT_UNAVAILABLE,
 };
-pub use install::Install;
+pub use install::{Install, NewVersion};
 pub use jobs::{Io, Job, Jobs, Run};
 pub use launcher_window::LauncherWindow;
 pub use link_priority::{LinkPriority, LINK_PRIORITY_CANCELED};

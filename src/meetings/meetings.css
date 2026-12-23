@@ -106,7 +106,7 @@
 /* The code of a sign-in: large, apart, and easy to read out. It is text from the service, set as text. */
 .meetings-plan-page { margin: 6px 2px 0; overflow-wrap: anywhere; color: var(--secondary); font-size: var(--text-s); user-select: text; }
 .meetings-plan-code { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 18px 0; }
-.meetings-plan-code > span { font: 700 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; user-select: text; }
+.meetings-plan-code > span { font: 700 28px/1.2 var(--font-mono); letter-spacing: .12em; user-select: text; }
 .meetings-plan-state { display: flex; align-items: center; gap: 8px; margin: 0 2px; }
 .meetings-plan-state[data-tone="bad"] { color: var(--pending-color); }
 .meetings-plan-state .lucide { width: 16px; height: 16px; }
@@ -373,7 +373,7 @@
    groups as fit. Each pane scrolls inside itself. */
 .meetings-settings > .tab-panels > .tab-panel { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
 .meetings-settings { --page-gutter: clamp(32px, 4.4vw, 92px); padding: var(--main-pad-top) var(--page-gutter) 0; }
-.meetings-settings-title { display: flex; align-items: center; margin: 0 0 clamp(18px, 3vh, 32px); min-height: 44px; font-family: var(--font-serif); font-size: var(--text-title); font-weight: 710; letter-spacing: -.037em; line-height: 1.19; }
+.meetings-settings-title { display: flex; align-items: center; margin: 0 0 clamp(18px, 3vh, 32px); min-height: 44px; font-size: var(--text-title); font-weight: 710; letter-spacing: -.037em; line-height: 1.19; }
 .meetings-settings-title:focus { outline: none; }
 .meetings-settings .meetings-pane > .meetings-panel { margin: 0; padding: var(--workspace-section-gap) 6px var(--scroll-end, 40px) 0; }
 .meetings-settings .meetings-jobs-title { font-size: 19px; font-weight: 620; letter-spacing: -.025em; }

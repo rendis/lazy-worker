@@ -254,17 +254,17 @@ export function mountSettings(host: SettingsHost) {
   }
 
   function renderTheme(animate: boolean): void {
+    // Until the preferences arrive, the theme of the boot script stays: the ones here are only the defaults.
+    if (!host.loaded()) return;
     const preferences = host.preferences();
     const theme = preferences.theme === "system"
       ? (systemAppearance.matches ? "dark" : "light")
       : preferences.theme;
     // The boot script reads this before the first paint of the next launch.
-    if (host.loaded()) {
-      try {
-        localStorage.setItem("lazy-worker-theme", preferences.theme);
-      } catch {
-        // Without storage, the next launch starts with the system theme.
-      }
+    try {
+      localStorage.setItem("lazy-worker-theme", preferences.theme);
+    } catch {
+      // Without storage, the next launch starts with the system theme.
     }
     if (document.documentElement.dataset.theme === theme) return;
     if (animate) document.documentElement.setAttribute("data-theme-transition", "");
