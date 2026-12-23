@@ -64,6 +64,8 @@ pub use super::unix::symlink;
 #[cfg(test)]
 pub fn mark_out_of_backup(_: &Path) {}
 
+pub fn prepare_windows() {}
+
 pub fn watch_web_processes(
     builder: tauri::Builder<tauri::Wry>,
     _: fn(&tauri::Webview),
@@ -504,7 +506,7 @@ impl GlobalShortcut for Unsupported {
     fn check_conflict(&self, _: &Shortcut) -> Option<ShortcutConflict> {
         None
     }
-    fn register(&self, _: &Shortcut, _: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn ShortcutRegistration>, Code> {
+    fn register(&self, _: crate::platform::Purpose, _: &Shortcut, _: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn ShortcutRegistration>, Code> {
         Err(UNSUPPORTED)
     }
 }

@@ -4,25 +4,51 @@
 mod applications;
 mod bus;
 pub mod child;
+mod clipboard;
 mod device_info;
 mod documents;
+mod entry;
+mod global_shortcut;
+mod launcher_window;
 pub mod local;
 mod login;
+mod login_item;
 mod main_thread;
 mod meeting_audio;
+mod notifier;
+pub mod panel_window;
+mod portal;
 pub mod posix;
+mod power;
+mod presence;
 mod processes;
+mod secrets;
+mod session_activity;
+mod settings;
+mod terminal;
+pub mod tray_icon;
+mod web_page;
+mod web_process;
+mod window;
 
-pub use super::unsupported::{
-    clipboard, discovery, launcher_shortcuts, meeting_window, panel_window, screen, secrets, settings,
-    ssh_server, terminal, tray_icon, watch_web_processes,
-};
+pub use super::unsupported::{discovery, screen, ssh_server};
 #[cfg(test)]
 pub use super::{unix::symlink, unsupported::mark_out_of_backup};
 
 pub use applications::known_app;
+pub use global_shortcut::launcher_shortcuts;
+pub use web_process::watch as watch_web_processes;
+pub use window::choose_display as prepare_windows;
 
-use super::{unix, unsupported, Applications, Capabilities, DeviceInfo, Documents, Jobs, System, UserSession};
+/// The windows of GTK stand for the floating one of a meeting too.
+pub mod meeting_window {
+    pub use super::window::with_native;
+}
+
+use super::{
+    unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Documents, Jobs, SecretStore, System, SystemSettings, Terminal,
+    UserSession,
+};
 use std::sync::Arc;
 
 /// The identifier of this build, from the configuration it was built with (`build.rs`). A test build has its own.
@@ -42,7 +68,33 @@ pub fn system() -> System {
         documents: documents(),
         device: device(),
         meeting_audio: meeting_audio::adapter(),
-        capabilities: Capabilities { processes: true, jobs: true, applications: true, ..Capabilities::none() },
+        terminal: terminal(),
+        power: power::adapter(),
+        presence: presence::adapter(),
+        session_activity: session_activity::adapter(),
+        notifier: notifier::adapter(),
+        login_item: login_item::adapter(),
+        global_shortcut: global_shortcut::adapter(),
+        launcher_window: launcher_window::adapter(),
+        secrets: secrets(),
+        clipboard: clipboard(),
+        settings: settings(),
+        web_page: web_page::adapter(),
+        capabilities: Capabilities {
+            processes: true,
+            jobs: true,
+            terminal: true,
+            applications: true,
+            secrets: true,
+            keep_awake: true,
+            lid_sleep: true,
+            notifications: true,
+            clipboard: true,
+            login_item: true,
+            settings: true,
+            launcher: true,
+            ..Capabilities::none()
+        },
         ..unsupported::system()
     }
 }
@@ -74,4 +126,20 @@ pub fn documents() -> Arc<dyn Documents> {
 
 pub fn device() -> Arc<dyn DeviceInfo> {
     device_info::adapter()
+}
+
+pub fn secrets() -> Arc<dyn SecretStore> {
+    secrets::adapter()
+}
+
+pub fn clipboard() -> Arc<dyn Clipboard> {
+    clipboard::adapter()
+}
+
+pub fn settings() -> Arc<dyn SystemSettings> {
+    settings::adapter()
+}
+
+pub fn terminal() -> Arc<dyn Terminal> {
+    terminal::adapter()
 }

@@ -1,9 +1,6 @@
-import { messages, type Language, type Message } from "./messages";
+import type { Language, Message } from "./messages";
 
-/**
- * What a message says on Windows, where the one of `messages.ts` names something of macOS. Both languages have the same
- * keys, and `src/help/windows.test.ts` finds a message that Windows can show and that still names macOS.
- */
+/** What a message says on Windows, where the one of `messages.ts` names something of macOS. */
 export const windowsMessages: Record<Language, Partial<Record<Message, string>>> = {
   en: {
     homeNoDevicesBothHint: "Connect a device to use it from here.",
@@ -29,11 +26,9 @@ export const windowsMessages: Record<Language, Partial<Record<Message, string>>>
     secretStoreForeign: "Another user of this device left a key that this one cannot change.",
     mailboxReveal: "Show in File Explorer",
     filesDenied: "Windows does not let Lazy Worker use that.",
-    shortcutInvalid: "Include Ctrl or Alt with a key (or use F1–F11).",
     shortcutInUse: "That shortcut is already in use by another app or Windows.",
     launcherConflictTag: "Windows",
     launcherConflictSystem: "{shortcut} is used by Windows. Click “Set shortcut” or pick a free suggestion.",
-    guideLauncherText: "Press Alt+Shift+Space anywhere to find and run apps, tools and actions, without opening the panel.",
     guideTourEndText: "Open it any time with this button at the top right. Every step of every tool is in Help, in the sidebar.",
     guideAiCardProvidersText: "Your own key, kept encrypted on this device. Add one and use it right away.",
     guideDevicesText: "Pair your Mac and use it from here: its terminal, its tools and its internet, over an encrypted link.",
@@ -41,24 +36,17 @@ export const windowsMessages: Record<Language, Partial<Record<Message, string>>>
     wbKeyDenied: "Windows denied access to your Boards encryption key. Your boards are intact.",
     wbErrorKeyMissing: "Could not find the Boards key on this device. Keep this board open to preserve your pending edits; existing encrypted files were left untouched.",
     wbErrorKeyDenied: "Windows denied access to the Boards key. Try again. Keep this board open to preserve pending changes.",
-    wbPasteImageFailed: "Press Ctrl+V or pick a file.",
-    wbPasteHint: "Press Ctrl+V on the canvas to paste",
     // Help: what an article says of macOS, said of Windows. `articlesFor` leaves out what Windows cannot do.
     helpWhatIsStep1Text: "Boards, Awake, AI apps and Devices each have their own view. Meetings needs a Mac.",
     helpWhatIsStep1Alt: "The sidebar of Lazy Worker, with Boards marked among the tools.",
     helpWhatIsSummary: "A toolbox beside the clock of the taskbar: it links your devices, opens your AI apps, draws on your screen and keeps your device awake.",
     helpWhatIsTrouble1: "A tool says it cannot run here: Windows does not have it yet. More in [[windows-limits]].",
-    helpWhatIsTip: "Press Ctrl+K in the panel to find any setting, or to run an action, by its name.",
     helpHomeStep3Text: "Select Boards to open the library. On tools with a power switch, the At open bolt turns that tool on each time Lazy Worker opens: it is filled when it is on.",
-    helpHomeStep4Text: "Press Ctrl+K, or select Search, and type a name. It opens a tool or a setting, and also runs actions such as Turn on or Turn off.",
-    helpHomeStep4Alt: "The top of the sidebar, with Search and its Ctrl+K shortcut marked.",
     helpHomeTrouble2: "A tool does not turn on at open: check that its At open bolt is filled.",
     helpMenuBarTitle: "Taskbar icon and shortcuts",
     helpMenuBarSummary: "Lazy Worker lives beside the clock of the taskbar: its wind-up key opens the panel and turns tools on or off without opening it.",
     helpMenuBarStep1: "Select the wind-up key beside the clock",
     helpMenuBarStep1Text: "Its menu opens the panel, the Quick launcher and each tool. A tool on a timer shows its time left, and Turn Off Selected turns off what you marked. The key turns terracotta while a tool runs.",
-    helpMenuBarStep2: "Search and run from the panel with Ctrl+K",
-    helpMenuBarStep2Alt: "The top of the sidebar, with Search and its Ctrl+K shortcut marked.",
     helpMenuBarStep3Text: "In Settings › General, select the shortcut field and press your keys. It is Alt+Shift+Space at first.",
     helpMenuBarTrouble1: "You do not see the key: Windows keeps new icons behind the arrow beside the clock. Select the arrow and drag the key to the taskbar.",
     helpMenuBarTip: "Close the panel and Lazy Worker keeps running beside the clock. Choose Quit Lazy Worker in its menu to exit.",
@@ -74,17 +62,8 @@ export const windowsMessages: Record<Language, Partial<Record<Message, string>>>
     helpKeepAwakeSummary: "Stops the device from sleeping during a long task, with the screen on or off as you choose.",
     helpKeepAwakeStep3Text: "Keep the screen on stops the screen from turning off. Stay awake says when the device stays awake: On charger or Always.",
     helpKeepAwakeTrouble1: "The device slept with the lid closed: Windows decides that. In Control Panel › Power Options, select Choose what closing the lid does, and pick Do nothing.",
-    helpLauncherStep1: "Press Alt+Shift+Space",
-    helpLauncherStep1Text: "Or your own shortcut, from any app. The first run shows it with its keys and answers when you press it.",
-    helpLauncherStep3: "Press Enter or Tab",
-    helpLauncherStep3Text: "Enter runs the highlighted action. What turns off, closes or stops something waits 3 seconds, with a bar under its button: press Enter again to cancel it. If you close the search, it runs at once. Tab and Shift+Tab move between actions and reveal the selected label. Ctrl+Enter, or the arrow button on the highlighted row, shows it in Lazy Worker. Esc closes it.",
-    helpWhiteboardStep1Text: "Open Boards from Home or the sidebar. In Quick launcher, search for “boards” and press Enter to open the library, or “annotate screen” to draw on screen. Choose New board beside New folder to create a board. Press Alt+Shift+D to draw on screen. Repeat to switch between drawing and using your apps. To change the default, go to Settings › General › Annotate screen and press your new combination in the shortcut field.",
-    helpWhiteboardStep2Text: "Switch between Screen and Board without losing temporary marks. Use Image to choose a file, paste or enter a direct public URL.",
-    helpWhiteboardPresentText: "The bar shows what works from any app: Alt+Shift+D switches between Draw and Interact, Alt+Shift+H hides or shows your marks and Alt+Shift+X clears them, with an Undo beside the bar. Hold Alt to see the letter of each button. Esc goes from drawing back to your apps. The X finishes.",
-    helpWhiteboardKeys: "Use F6 for keyboard drawing, arrow keys to move and Space to begin or end a stroke. On Board, press Ctrl+O to import a .lwboard file.",
     helpWhiteboardTip: "Capture before you finish if you want to keep a copy: Discard deletes the marks. While you share your screen, your marks and boards show in it, without their toolbar.",
-    helpWhiteboardTrouble2: "If the encryption key does not answer, try again. Your boards are never overwritten.",
-    helpLauncherStep2Text: "Try “board” for the library or “screen” to annotate your desktop. A misspelled word like “scren” is taken for the nearest one, and a line over the results says which. You can also type a verb and a name, like “open Teams”. A row about another device says which one. Keep awake, when off, also offers 30 min and 1 h beside Turn on. Ctrl+K in the panel finds the same things.",
+    shortcutInvalid: "Include Ctrl or Alt with a key (or use F1–F11).",
   },
   es: {
     homeNoDevicesBothHint: "Conecta un dispositivo para usarlo desde aquí.",
@@ -110,11 +89,9 @@ export const windowsMessages: Record<Language, Partial<Record<Message, string>>>
     secretStoreForeign: "Otro usuario de este dispositivo dejó una clave que este no puede cambiar.",
     mailboxReveal: "Mostrar en el Explorador de archivos",
     filesDenied: "Windows no deja que Lazy Worker use eso.",
-    shortcutInvalid: "Usa Ctrl o Alt junto con otra tecla (o usa F1–F11).",
     shortcutInUse: "Ese atajo ya lo usa otra app o Windows.",
     launcherConflictTag: "Windows",
     launcherConflictSystem: "{shortcut} lo usa Windows. Haz clic en «Definir atajo» o elige una sugerencia libre.",
-    guideLauncherText: "Pulsa Alt+Shift+Espacio en cualquier lugar para buscar y ejecutar apps, herramientas y acciones, sin abrir el panel.",
     guideTourEndText: "Ábrela cuando quieras con este botón, arriba a la derecha. Cada paso de cada herramienta está en Ayuda, en la barra lateral.",
     guideAiCardProvidersText: "Tu propia clave, guardada cifrada en este dispositivo. Añade una y úsala enseguida.",
     guideDevicesText: "Empareja tu Mac y úsalo desde aquí: su terminal, sus herramientas y su internet, por un enlace cifrado.",
@@ -122,24 +99,17 @@ export const windowsMessages: Record<Language, Partial<Record<Message, string>>>
     wbKeyDenied: "Windows denegó el acceso a tu clave de cifrado de Pizarras. Tus pizarras siguen intactas.",
     wbErrorKeyMissing: "No se encontró la clave de Pizarras en este dispositivo. Mantén abierta la pizarra para conservar los cambios pendientes; los archivos cifrados siguen intactos.",
     wbErrorKeyDenied: "Windows denegó el acceso a la clave de Pizarras. Inténtalo de nuevo. Mantén abierta la pizarra para conservar los cambios pendientes.",
-    wbPasteImageFailed: "Prueba con Ctrl+V o elige un archivo.",
-    wbPasteHint: "Usa Ctrl+V sobre el lienzo para pegar",
     // Help: what an article says of macOS, said of Windows. `articlesFor` leaves out what Windows cannot do.
     helpWhatIsStep1Text: "Pizarras, Mantener activo, Apps de IA y Dispositivos tienen cada una su propia vista. Reuniones necesita un Mac.",
     helpWhatIsStep1Alt: "La barra lateral de Lazy Worker, con Pizarras marcada entre las herramientas.",
     helpWhatIsSummary: "Una caja de herramientas junto al reloj de la barra de tareas: une tus dispositivos, abre tus apps de IA, dibuja sobre tu pantalla y mantiene despierto tu dispositivo.",
     helpWhatIsTrouble1: "Una herramienta dice que no funciona aquí: Windows todavía no la tiene. Más en [[windows-limits]].",
-    helpWhatIsTip: "Pulsa Ctrl+K en el panel para encontrar cualquier ajuste, o ejecutar una acción, por su nombre.",
     helpHomeStep3Text: "Pulsa Pizarras para abrir la biblioteca. En las herramientas con interruptor, el rayo de Al abrir enciende esa herramienta cada vez que se abre Lazy Worker: está relleno cuando está activo.",
-    helpHomeStep4Text: "Pulsa Ctrl+K, o selecciona Buscar, y escribe un nombre. Abre una herramienta o un ajuste, y también ejecuta acciones como Encender o Apagar.",
-    helpHomeStep4Alt: "La parte de arriba de la barra lateral, con Buscar y su atajo Ctrl+K marcados.",
     helpHomeTrouble2: "Una herramienta no se enciende al abrir: comprueba que su rayo Al abrir esté relleno.",
     helpMenuBarTitle: "Icono de la barra de tareas y atajos",
     helpMenuBarSummary: "Lazy Worker vive junto al reloj de la barra de tareas: su llave de cuerda abre el panel y enciende o apaga herramientas sin abrirlo.",
     helpMenuBarStep1: "Selecciona la llave de cuerda junto al reloj",
     helpMenuBarStep1Text: "Su menú abre el panel, el Buscador rápido y cada herramienta. Una herramienta con temporizador muestra el tiempo que falta, y Apagar selección apaga lo que marcaste. La llave se vuelve terracota mientras una herramienta funciona.",
-    helpMenuBarStep2: "Busca y ejecuta en el panel con Ctrl+K",
-    helpMenuBarStep2Alt: "La parte de arriba de la barra lateral, con Buscar y su atajo Ctrl+K marcados.",
     helpMenuBarStep3Text: "En Ajustes › General, selecciona el campo del atajo y pulsa tus teclas. Al principio es Alt+Shift+Espacio.",
     helpMenuBarTrouble1: "No ves la llave: Windows guarda los iconos nuevos tras la flecha junto al reloj. Selecciona la flecha y arrastra la llave a la barra de tareas.",
     helpMenuBarTip: "Cierra el panel y Lazy Worker sigue junto al reloj. Elige Salir de Lazy Worker en su menú para cerrarlo.",
@@ -155,21 +125,7 @@ export const windowsMessages: Record<Language, Partial<Record<Message, string>>>
     helpKeepAwakeSummary: "Evita que el dispositivo se duerma durante una tarea larga, con la pantalla encendida o no, como elijas.",
     helpKeepAwakeStep3Text: "Mantener la pantalla encendida evita que la pantalla se apague. Seguir despierto dice cuándo no se duerme el dispositivo: Con cargador o Siempre.",
     helpKeepAwakeTrouble1: "El dispositivo se durmió con la tapa cerrada: eso lo decide Windows. En Panel de control › Opciones de energía, selecciona Elegir el comportamiento del cierre de la tapa y elige No hacer nada.",
-    helpLauncherStep1: "Pulsa Alt+Shift+Espacio",
-    helpLauncherStep1Text: "O tu propio atajo, desde cualquier app. El primer inicio lo muestra con sus teclas y responde cuando lo pulsas.",
-    helpLauncherStep3: "Pulsa Intro o Tab",
-    helpLauncherStep3Text: "Intro ejecuta la acción marcada. Lo que apaga, cierra o detiene algo espera 3 segundos, con una barra bajo su botón: pulsa Intro otra vez para cancelarlo. Si cierras el buscador, se hace al momento. Tab y Shift+Tab recorren las acciones y muestran el nombre de la seleccionada. Ctrl+Intro, o el botón de flecha de la fila marcada, la muestra en Lazy Worker. Esc lo cierra.",
-    helpWhiteboardStep1Text: "Abre Pizarras desde Inicio o la barra lateral. En el Buscador rápido, escribe «pizarra» y pulsa Intro para abrir la biblioteca o «anotar pantalla» para dibujar. Para crear una pizarra, elige Nueva pizarra junto a Nueva carpeta. Pulsa Alt+Shift+D para dibujar en pantalla. Repite el atajo para alternar entre dibujar y usar las apps. Para cambiarlo, ve a Ajustes › General › Anotar pantalla, selecciona el campo y pulsa la nueva combinación.",
-    helpWhiteboardStep2Text: "Cambia entre Pantalla y Pizarra sin perder tus marcas temporales. En Imagen elige un archivo, pega o introduce una URL pública directa.",
-    helpWhiteboardPresentText: "La barra muestra lo que funciona desde cualquier app: Alt+Shift+D alterna entre Dibujar e Interactuar, Alt+Shift+H oculta o muestra tus marcas y Alt+Shift+X las vacía, con Deshacer junto a la barra. Mantén pulsada Alt para ver la letra de cada botón. Esc pasa de dibujar a tus apps. La X termina.",
-    helpWhiteboardKeys: "Pulsa F6 para dibujar con el teclado. Usa las flechas para moverte y Espacio para empezar o terminar el trazo. En Pizarra, pulsa Ctrl+O para importar un archivo .lwboard.",
     helpWhiteboardTip: "Captura antes de terminar si quieres conservar una copia: Descartar elimina las marcas. Mientras compartes pantalla, tus marcas y pizarras se ven, sin su barra de herramientas.",
-    helpWhiteboardTrouble2: "Si la clave de cifrado no responde, inténtalo de nuevo. Tus pizarras nunca se sobrescriben.",
-    helpLauncherStep2Text: "Prueba «pizarra» para abrir la biblioteca o «pantalla» para anotar sobre el escritorio. Una palabra mal escrita, como «pizzarra», se toma por la más parecida, y una línea sobre los resultados dice cuál. Puedes combinar un verbo y un nombre, como «abrir Teams». Una fila sobre otro dispositivo dice cuál. Mantener despierto, apagado, ofrece también 30 min y 1 h junto a Encender. Ctrl+K en el panel encuentra lo mismo.",
+    shortcutInvalid: "Usa Ctrl o Alt junto con otra tecla (o usa F1–F11).",
   },
 };
-
-/** Puts the words of Windows in the messages. It runs before any view reads them. */
-export function useWindowsWords(): void {
-  for (const language of ["en", "es"] as const) Object.assign(messages[language], windowsMessages[language]);
-}

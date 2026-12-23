@@ -1,0 +1,33 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lazy Worker",
+        "width": 1040,
+        "height": 640,
+        "minWidth": 1040,
+        "minHeight": 600,
+        "center": true,
+        "resizable": true,
+        "maximizable": true,
+        "visible": false
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["deb"],
+    "category": "Utility",
+    "icon": ["icons/linux/32.png", "icons/linux/64.png", "icons/linux/128.png", "icons/linux/256.png", "icons/linux/512.png"],
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": ["libsecret-1-0", "openssh-client", "pipewire-bin", "xdg-desktop-portal", "xdg-terminal-exec"],
+        "desktopTemplate": "linux/bundler.desktop",
+        "files": {
+          "/usr/share/applications/com.rendis.lazyworker.desktop": "linux/com.rendis.lazyworker.desktop"
+        }
+      }
+    }
+  }
+}

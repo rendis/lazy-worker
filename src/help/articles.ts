@@ -1,4 +1,4 @@
-import type { SystemCapability, SystemFacts } from "../bridge/system";
+import type { SystemCapability, SystemFacts, SystemName } from "../bridge/system";
 import type { Message } from "../i18n/messages";
 
 // The articles of Help: one per task a person comes to do, grouped by tool. Their words are keys of src/i18n/messages.ts
@@ -47,7 +47,7 @@ export type HelpScene = {
  * Where a piece of Help belongs: `needs` leaves it out of a system without that capability, `on` keeps it for one system.
  * A system reads only what it can do; `articlesFor` takes out the rest.
  */
-export type HelpWhere = { needs?: SystemCapability; on?: "macos" | "windows" };
+export type HelpWhere = { needs?: SystemCapability; on?: SystemName };
 
 /** `there`: the picture shows the other device, a Mac, so every system shows the same one. */
 export type HelpShot = HelpWhere & { alt: Message; scene: HelpScene; there?: true };

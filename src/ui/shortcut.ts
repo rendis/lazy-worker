@@ -1,23 +1,25 @@
 import type { LauncherShortcut } from "../bridge/desktop-types";
 import { system } from "../bridge/system";
 
-const windows = system.name === "windows";
+/** Every system but macOS writes its shortcuts in words, and holds those of an app with Ctrl. */
+const mac = system.name === "macos";
 /** The modifiers as the keyboards of this system print them, in the order that it writes them. */
-const MODIFIERS = windows ? { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Win" } : { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
-/** Windows writes a shortcut with a plus between its keys, and macOS with nothing. */
-const JOINT = windows ? "+" : "";
+const MODIFIERS = mac
+  ? { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" }
+  : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: system.name === "windows" ? "Win" : "Super" };
+const JOINT = mac ? "" : "+";
 /** The key that goes with a letter in the shortcuts of an app. */
-export const commandKey = windows ? MODIFIERS.ctrl : MODIFIERS.cmd;
+export const commandKey = mac ? MODIFIERS.cmd : MODIFIERS.ctrl;
 
 /** Writes the keys of a shortcut together, as this system does. */
 export const joinKeys = (...keys: string[]): string => keys.join(JOINT);
 /** Whether the key of the app shortcuts is down. */
-export const commandDown = (event: { metaKey: boolean; ctrlKey: boolean }): boolean => windows ? event.ctrlKey : event.metaKey;
+export const commandDown = (event: { metaKey: boolean; ctrlKey: boolean }): boolean => mac ? event.metaKey : event.ctrlKey;
 
 const KEY_LABELS: Record<string, string> = {
   space: "Space",
-  return: "↵",
-  tab: "⇥",
+  return: mac ? "↵" : "Enter",
+  tab: mac ? "⇥" : "Tab",
   minus: "-",
   equal: "=",
   leftbracket: "[",
@@ -29,7 +31,7 @@ const KEY_LABELS: Record<string, string> = {
   period: ".",
   slash: "/",
   grave: "`",
-  intlbackslash: "§",
+  intlbackslash: mac ? "§" : "<",
 };
 
 const MODIFIER_CODES = new Set([
@@ -81,6 +83,21 @@ export function keyFromEventCode(code: string): string | null {
   return null;
 }
 
+/** The keys that write these marks. */
+const MARKS: Record<string, string> = Object.fromEntries(Object.entries(KEY_LABELS).filter(([, label]) => label.length === 1).map(([key, label]) => [label, key]));
+
+/**
+ * The key of a shortcut. macOS holds it by its place on the keyboard, and the others by what it writes, which is not the
+ * same on every keyboard: the key beside Tab writes Q on some and A on others. A keyboard without Latin letters goes by place.
+ */
+export function keyFromEvent({ code, key }: Pick<KeyboardEvent, "code" | "key">, byPlace = mac): string | null {
+  const placed = keyFromEventCode(code);
+  if (byPlace || key.length !== 1 || key === " ") return placed;
+  if (/^[a-z]$/i.test(key)) return key.toLowerCase();
+  // A mark on the key that writes a letter elsewhere: with Shift down it may be one that no shortcut can name.
+  return MARKS[key] ?? (/^[!-~]$/.test(key) && code.startsWith("Key") ? null : placed);
+}
+
 /** Splits a shortcut into the keys of this system (e.g. `["⇧", "⌘", "L"]` on macOS). */
 export function shortcutParts(shortcut: LauncherShortcut, spaceLabel = "Space"): string[] {
   const key = shortcut.key.trim().toLowerCase();
@@ -94,14 +111,14 @@ export function shortcutParts(shortcut: LauncherShortcut, spaceLabel = "Space"):
   return parts;
 }
 
-/** Writes a shortcut as this system does (`⌥Space` on macOS, `Alt+Space` on Windows). */
+/** Writes a shortcut as this system does (`⌥Space` on macOS, `Alt+Space` elsewhere). */
 export function formatShortcut(shortcut: LauncherShortcut, spaceLabel = "Space"): string {
   return joinKeys(...shortcutParts(shortcut, spaceLabel));
 }
 
 /** Captures a valid global shortcut from a `KeyboardEvent`, or returns `null` if incomplete. */
 export function shortcutFromEvent(event: KeyboardEvent): LauncherShortcut | null {
-  const key = keyFromEventCode(event.code);
+  const key = keyFromEvent(event);
   if (!key) return null;
   const isFn = /^f([1-9]|1[0-2])$/.test(key);
   if (!isFn && !event.altKey && !event.metaKey && !event.ctrlKey) return null;

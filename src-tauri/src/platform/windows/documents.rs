@@ -2,7 +2,7 @@
 
 use super::{registry::wide, shell};
 use crate::platform::{zip, BackupExclusion, Code, Documents};
-use std::{fs, path::{Path, PathBuf}, ptr::null, sync::Arc};
+use std::{fs, path::Path, ptr::null, sync::Arc};
 use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
 
 pub fn adapter() -> Arc<dyn Documents> {

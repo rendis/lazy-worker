@@ -4,8 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Language } from "../../i18n/messages";
 import type {
-  ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LauncherShortcut, LauncherShortcutStatus, LauncherSnapshot, LidMode, LidStatus,
-  MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
+  ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LauncherPresetStatus, LauncherShortcut, LauncherShortcutStatus, LauncherSnapshot, LidMode,
+  LidStatus, MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
   Theme, UpdateChannel, UpdateProgress, UpdateStatus,
 } from "../desktop-types";
 import { defaultLauncherShortcut, defaultWhiteboardShortcut } from "../desktop-types";
@@ -150,17 +150,18 @@ export const systemBridge = {
     const conflict = previewQuery.has("shortcut-conflict") && s.alt && !s.cmd && !s.ctrl && s.shift === first.shift && s.key === first.key
       ? "system"
       : undefined;
-    const windows = system.name === "windows";
+    const { name } = system;
+    const keys = (alt: boolean, ctrl: boolean, shift: boolean, cmd: boolean, key: string): LauncherShortcut => ({ enabled: true, alt, ctrl, shift, cmd, key });
+    const others: LauncherPresetStatus[] = name === "linux"
+      ? [{ shortcut: keys(true, false, false, true, "space") }, { shortcut: keys(true, false, true, false, "k") }, { shortcut: keys(true, false, false, true, "k") }]
+      : name === "windows"
+        ? [{ shortcut: keys(false, true, true, false, "space") }, { shortcut: keys(true, false, true, false, "k") }, { shortcut: keys(false, true, true, false, "k") }]
+        : [{ shortcut: keys(false, false, true, true, "space") }, { shortcut: keys(false, true, false, false, "space"), conflict: "system" }, { shortcut: keys(true, false, false, false, "k") }];
     return {
       shortcut: s,
       registered: s.enabled && s.key.trim().length > 0 && !conflict,
       conflict,
-      presets: [
-        { shortcut: first, conflict },
-        { shortcut: { ...first, alt: false, cmd: !windows, ctrl: windows, shift: true } },
-        windows ? { shortcut: { ...first, key: "k" } } : { shortcut: { ...first, alt: false, ctrl: true }, conflict: "system" },
-        { shortcut: { ...first, alt: !windows, ctrl: windows, key: "k" } },
-      ],
+      presets: [{ shortcut: first, conflict }, ...others],
     };
   },
   async onLauncherHotkeyFired(onFire: () => void): Promise<void> {

@@ -15,7 +15,19 @@ pub struct Object<'a> {
 }
 
 /// How long a service that asks nobody has to answer.
-const SOON: Duration = Duration::from_secs(5);
+pub const SOON: Duration = Duration::from_secs(5);
+
+/// The login manager, logind.
+pub const LOGIN: Object = Object {
+    service: "org.freedesktop.login1",
+    path: "/org/freedesktop/login1",
+    interface: "org.freedesktop.login1.Manager",
+};
+
+/// The bus of the desktop session.
+pub fn session() -> Result<DBusConnection, Error> {
+    gio::bus_get_sync(BusType::Session, gio::Cancellable::NONE)
+}
 
 /// The bus of the system, where the login manager and the power of the device are.
 pub fn system() -> Result<DBusConnection, Error> {

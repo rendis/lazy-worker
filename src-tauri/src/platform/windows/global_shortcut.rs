@@ -195,7 +195,7 @@ impl GlobalShortcut for HotKeys {
         })
     }
 
-    fn register(&self, shortcut: &Shortcut, on_press: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn ShortcutRegistration>, Code> {
+    fn register(&self, _: crate::platform::Purpose, shortcut: &Shortcut, on_press: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn ShortcutRegistration>, Code> {
         let shortcut = shortcut.normalized()?;
         let (modifiers, key) = (modifiers(&shortcut), key_code(&shortcut.key).ok_or(SHORTCUT_INVALID)?);
         if belongs_to_system(modifiers, key) {
@@ -233,7 +233,7 @@ mod tests {
         let keys = |alt, cmd, shift, key: &str| Shortcut { enabled: true, alt, cmd, ctrl: false, shift, key: key.into() };
         for taken in [keys(true, false, false, "space"), keys(true, false, true, "tab"), keys(false, true, false, "k"), keys(true, false, true, "f12")] {
             assert_eq!(HotKeys.check_conflict(&taken), Some(ShortcutConflict::System), "{taken:?}");
-            assert_eq!(HotKeys.register(&taken, Box::new(|| {})).err(), Some(SHORTCUT_IN_USE));
+            assert_eq!(HotKeys.register(crate::platform::Purpose::Launcher, &taken, Box::new(|| {})).err(), Some(SHORTCUT_IN_USE));
         }
         for free in launcher_shortcuts() {
             assert!(!belongs_to_system(modifiers(&free), key_code(&free.key).unwrap()), "{free:?}");
@@ -246,7 +246,7 @@ mod tests {
         let keys = Shortcut { enabled: true, alt: true, cmd: false, ctrl: true, shift: true, key: "f11".into() };
         let presses = Arc::new(AtomicU32::new(0));
         let count = presses.clone();
-        let registration = HotKeys.register(&keys, Box::new(move || drop(count.fetch_add(1, Ordering::Relaxed)))).unwrap();
+        let registration = HotKeys.register(crate::platform::Purpose::Launcher, &keys, Box::new(move || drop(count.fetch_add(1, Ordering::Relaxed)))).unwrap();
         let (window, id) = KEYS.with_borrow(|keys| (keys.window.unwrap(), *keys.held.keys().next().unwrap()));
         // SAFETY: the window belongs to this thread.
         let press = || unsafe { SendMessageW(window, WM_HOTKEY, id as WPARAM, 0) };

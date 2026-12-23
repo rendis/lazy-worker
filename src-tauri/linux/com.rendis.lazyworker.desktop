@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Lazy Worker
+Comment=Your devices, AI apps and meetings in one place
+Comment[es]=Tus dispositivos, apps de IA y reuniones en un solo lugar
+Exec=lazy-worker
+Icon=lazy-worker
+Categories=Utility;
+Keywords=remote;device;awake;proxy;meeting;AI;
+Keywords[es]=remoto;dispositivo;despierto;proxy;reunión;IA;
+StartupNotify=true
+StartupWMClass=lazy-worker

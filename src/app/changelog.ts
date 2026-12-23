@@ -4,7 +4,7 @@ import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { desktop } from "../bridge/desktop";
-import { system } from "../bridge/system";
+import { system, type SystemName } from "../bridge/system";
 import { h, icon } from "../ui/dom";
 import { isNews, runningBeta } from "./versions";
 
@@ -12,7 +12,7 @@ import { isNews, runningBeta } from "./versions";
 // Settings opens the one of the running version, with a link to every version on GitHub, and the panel shows the new
 // ones once after an update.
 
-type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard"; /** The only system it is for. Without it, every one. */ on?: "macos" | "windows" };
+type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard"; /** The only system it is for. Without it, every one. */ on?: SystemName };
 export type Release = { version: string; date: string; changes: readonly Change[] };
 
 /** The changes from before Lazy Worker ran on Windows, or of a tool that Windows does not have. */

@@ -62,7 +62,8 @@ pub const CTRL_HINTS_EVENT: &str = "whiteboard-ctrl-hints";
 /// Default global entry shortcut for Whiteboard (`README.md`: Option+Shift+D).
 pub fn default_shortcut() -> Shortcut {
     Shortcut {
-        enabled: true,
+        // Off where the system asks the person about the keys, as the one of the launcher.
+        enabled: platform::launcher_shortcuts()[0].enabled,
         alt: true,
         cmd: false,
         ctrl: false,
@@ -338,7 +339,7 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: &Shortcut) -> Result<(), platfo
         let system = handle.state::<platform::System>();
         let trigger = handle.clone();
         host.inner.lock().map_err(|_| "workerUnavailable")?.binding.apply(
-            system.global_shortcut.as_ref(), shortcut, move || {
+            system.global_shortcut.as_ref(), platform::Purpose::Boards, shortcut, move || {
                 let _ = trigger.emit_to("main", "whiteboard-hotkey-fired", ());
                 let _ = trigger_global_shortcut(&trigger);
             },
@@ -1576,13 +1577,13 @@ fn sync_screen_shortcuts(app: &AppHandle, host: &Host, on: bool) {
     let (hide, clear) = (screen_shortcut("h"), screen_shortcut("x"));
     if !inner.hide_binding.registered() {
         let handle = app.clone();
-        let _ = inner.hide_binding.apply(system.as_ref(), hide, move || {
+        let _ = inner.hide_binding.apply(system.as_ref(), platform::Purpose::HideMarks, hide, move || {
             let _ = toggle_content_hidden(&handle);
         });
     }
     if !inner.clear_binding.registered() {
         let handle = app.clone();
-        let _ = inner.clear_binding.apply(system.as_ref(), clear, move || {
+        let _ = inner.clear_binding.apply(system.as_ref(), platform::Purpose::ClearMarks, clear, move || {
             let _ = clear_screen(&handle);
         });
     }

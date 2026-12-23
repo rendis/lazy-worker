@@ -322,6 +322,7 @@ fn main() {
     }
     // The adapters of this system, built once. Domain types take the fields they need.
     let system = platform::system();
+    platform::prepare_windows();
     // The pictures of shared screens come from the vault through a scheme of their own, with no copy kept by the web view.
     let builder = tauri::Builder::default()
         .plugin(system_facts(&system))

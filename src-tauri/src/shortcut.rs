@@ -1,5 +1,5 @@
 //! Main-thread bindings shared by the launcher and screen annotation shortcuts.
-use crate::platform::{self, GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration};
+use crate::platform::{self, GlobalShortcut, Purpose, Shortcut, ShortcutConflict, ShortcutRegistration};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -48,6 +48,7 @@ impl Binding {
     pub fn apply(
         &mut self,
         system: &dyn GlobalShortcut,
+        purpose: Purpose,
         shortcut: Shortcut,
         callback: impl Fn() + Send + Sync + 'static,
     ) -> Result<(), platform::Code> {
@@ -56,7 +57,7 @@ impl Binding {
         }
         // Register before releasing the working shortcut so a conflict leaves it intact.
         let registration = if shortcut.enabled && !shortcut.key.is_empty() {
-            match system.register(&shortcut, Box::new(callback)) {
+            match system.register(purpose, &shortcut, Box::new(callback)) {
                 Ok(reg) => Some(reg),
                 Err(code) => {
                     if !self.registered() {
@@ -159,10 +160,10 @@ mod tests {
     fn failed_rebind_preserves_the_working_registration_and_clear_releases_it() {
         let os = FakeGlobalShortcut::default();
         let mut binding = Binding::default();
-        binding.apply(&os, default_shortcut(), || {}).unwrap();
+        binding.apply(&os, Purpose::Launcher, default_shortcut(), || {}).unwrap();
         *os.fail_with.lock().unwrap() = Some(platform::SHORTCUT_IN_USE);
         assert_eq!(
-            binding.apply(&os, Shortcut::default(), || {}),
+            binding.apply(&os, Purpose::Launcher, Shortcut::default(), || {}),
             Err(platform::SHORTCUT_IN_USE)
         );
         assert_eq!(binding.active, Some(default_shortcut()));
@@ -170,6 +171,7 @@ mod tests {
         binding
             .apply(
                 &os,
+                Purpose::Launcher,
                 Shortcut {
                     key: String::new(),
                     ..default_shortcut()

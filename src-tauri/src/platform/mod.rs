@@ -58,6 +58,8 @@ mod user_session;
 mod verification;
 mod whiteboard_host;
 #[cfg(not(target_os = "macos"))]
+mod tray_glyph;
+#[cfg(not(target_os = "macos"))]
 mod zip;
 
 mod local;
@@ -156,7 +158,7 @@ pub use device_info::{safe_current_user, safe_user, DeviceInfo, DeviceKind, Inte
 pub use discovery::{Announced, Announcement, Discovery, ServiceKind, DISCOVERY_FAILED, MAX_ANNOUNCED};
 pub use documents::{BackupExclusion, Documents};
 pub use global_shortcut::{
-    launcher_shortcuts, GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
+    launcher_shortcuts, GlobalShortcut, Purpose, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
     SHORTCUT_UNAVAILABLE,
 };
 pub use install::Install;
@@ -343,6 +345,11 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 
 pub use imp::UPDATE_ENDS_APP;
 
+/// What the windows need before the first one is made.
+pub fn prepare_windows() {
+    imp::prepare_windows();
+}
+
 /// Tells when the process behind the page of a window ended, and when the one that every page needs did: then no window
 /// of the app draws again.
 pub fn watch_web_processes(
@@ -428,8 +435,8 @@ pub use imp::mark_out_of_backup;
 #[cfg(all(unix, test))]
 pub use unix::user_session::Session as TestSession;
 /// Our settings of the SSH server, for the tests that start one.
-#[cfg(all(unix, test))]
-pub use unix::sshd::drop_in_text as ssh_server_settings;
+#[cfg(test)]
+pub use ssh_server::settings_text as ssh_server_settings;
 
 /// What a line for any terminal runs before a program that keeps its sign-in in the secret store of the system, where a
 /// session may start with that store locked. It asks the person only then, and the line goes on without it.

@@ -12,6 +12,17 @@ pub struct SecretName<'a> {
     pub account: &'a str,
 }
 
+/// The name of a service in a store that every copy of the app shares. Only a release uses the plain one, so a test build
+/// never reads or replaces a secret of the installed app.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn service_of(service: &str, released: bool) -> std::borrow::Cow<'_, str> {
+    match (released, cfg!(feature = "local-preview")) {
+        (true, _) => service.into(),
+        (false, true) => format!("{service}.preview").into(),
+        (false, false) => format!("{service}.dev").into(),
+    }
+}
+
 /// Secrets of this user only, never synchronized to other devices.
 pub trait SecretStore: Send + Sync {
     fn get(&self, name: SecretName) -> Result<Option<Secret>, Code>;

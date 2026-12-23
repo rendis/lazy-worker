@@ -1,14 +1,15 @@
 // What the system of this device lets Lazy Worker do. The app gives it before any script runs (`system_facts` in main.rs),
 // so a view never offers first what the system lacks. A window that controls another device also reads its own system here.
-import { useWindowsWords } from "../i18n/windows";
+import { useWordsOf } from "../i18n/systems";
 import { previewSystem } from "./preview/facts";
 
 export type SystemCapability =
   | "processes" | "jobs" | "terminal" | "applications" | "remoteFiles" | "secrets" | "remoteLogin" | "screenSharing" | "deviceWindows"
   | "discovery" | "keepAwake" | "lidSleep" | "notifications" | "clipboard" | "loginItem" | "settings" | "meetings" | "whiteboard"
   | "launcher" | "buttonsOverPage" | "glass" | "captureSignal" | "handwriting";
+export type SystemName = "macos" | "linux" | "windows";
 export type SystemFacts = {
-  name: "macos" | "windows" | "other";
+  name: SystemName | "other";
   can: Record<SystemCapability, boolean>;
   /** What a hold of Keep awake can mean here. */
   awake: { systemIdle: boolean; display: boolean; disk: boolean; systemOnCharger: boolean; userActive: boolean };
@@ -19,7 +20,7 @@ declare global {
 }
 
 export const system: SystemFacts = (typeof window === "undefined" ? undefined : window.__LAZY_WORKER_SYSTEM__) ?? previewSystem();
-if (system.name === "windows") useWindowsWords();
+useWordsOf(system.name);
 if (typeof document !== "undefined") document.documentElement.dataset.system = system.name;
 
 /** Whether this system has what `need` names: a capability, or an option of Keep awake as `awake.disk`. */

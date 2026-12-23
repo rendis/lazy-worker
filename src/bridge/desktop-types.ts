@@ -256,11 +256,12 @@ export type LauncherShortcut = {
 };
 /** The keys that `launcher_shortcuts` of `platform/<system>/global_shortcut.rs` puts first. */
 export const defaultLauncherShortcut: LauncherShortcut = {
-  enabled: true,
+  // The desktop of Linux asks the person about the keys, so they turn them on first.
+  enabled: system.name !== "linux",
   alt: true,
   cmd: false,
   ctrl: false,
-  shift: system.name === "windows",
+  shift: system.name !== "macos",
   key: "space",
 };
 export const defaultWhiteboardShortcut: LauncherShortcut = { ...defaultLauncherShortcut, shift: true, key: "d" };

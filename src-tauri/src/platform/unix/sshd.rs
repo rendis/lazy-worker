@@ -4,7 +4,10 @@
 //! that an administrator runs, and the server's own `sshd -t` must accept it before it stays.
 
 use super::ssh_tools;
-use crate::platform::imp::posix::ROOT_GROUP;
+use crate::platform::{
+    imp::posix::ROOT_GROUP,
+    ssh_server::{settings_text, EXPOSE_AUTH_INFO, SETTINGS},
+};
 use std::{
     net::{SocketAddr, TcpStream},
     path::Path,
@@ -16,38 +19,10 @@ const SSHD: &str = "/usr/sbin/sshd";
 const SSHD_CONFIG: &str = "/etc/ssh/sshd_config";
 const DROP_IN_DIR: &str = "/etc/ssh/sshd_config.d";
 const DROP_IN: &str = "/etc/ssh/sshd_config.d/000-lazy-worker.conf";
-/// Fixed text that every OpenSSH from 8.6 on accepts. The algorithm lines remove names from the
-/// default list of the server (`-` with wildcards), so none of them depends on the local version.
-/// What stays: ML-KEM, sntrup761 and curve25519 key exchange; ChaCha20-Poly1305 and AES-GCM;
-/// the `-etm` SHA-2 MACs; and ed25519 for host keys and for every user key. The last one also
-/// locks out the RSA and ECDSA keys of the user for any SSH login to this device: the owner chose
-/// the strongest setting with no middle ground. `ExposeAuthInfo` (OpenSSH 7.6 on) names to the
-/// session the key that sshd accepted, which the app socket checks (`remote::user_auth`).
-const DROP_IN_LINES: [&str; 13] = [
-    "# Lazy Worker: only ed25519 keys can log in over SSH, with modern algorithms. Remove this file to allow passwords again.",
-    "PasswordAuthentication no",
-    "AuthenticationMethods publickey",
-    "PermitRootLogin no",
-    "PermitEmptyPasswords no",
-    "MaxAuthTries 3",
-    "LoginGraceTime 20",
-    "KexAlgorithms -diffie-hellman-*,ecdh-sha2-*",
-    "Ciphers -*-cbc,aes*-ctr,3des-*",
-    "MACs -*-sha1*,umac-*,hmac-md5*,hmac-sha2-256,hmac-sha2-512",
-    "HostKeyAlgorithms -*rsa*,*ecdsa*,*dss*",
-    "PubkeyAcceptedAlgorithms -*rsa*,*ecdsa*,*dss*",
-    EXPOSE_AUTH_INFO,
-];
-const EXPOSE_AUTH_INFO: &str = "ExposeAuthInfo yes";
 /// Makes each default host key that is missing and leaves the others as they are.
 const HOST_KEYS: &str = "/usr/bin/ssh-keygen -A";
 /// Checks the configuration with the new file, as sshd reads it on the next login.
 const SSHD_CHECK: &str = "/usr/sbin/sshd -t";
-
-/// The file as the steps write it: each line ends with a newline.
-pub fn drop_in_text() -> String {
-    DROP_IN_LINES.iter().map(|line| format!("{line}\n")).collect()
-}
 
 /// Where our drop-in stands: absent, written by an older version, or the current text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +53,7 @@ pub fn drop_in() -> DropIn {
 fn drop_in_state(content: Option<&str>) -> DropIn {
     match content {
         None => DropIn::Missing,
-        Some(text) if text == drop_in_text() => DropIn::Current,
+        Some(text) if text == settings_text() => DropIn::Current,
         Some(_) => DropIn::Outdated,
     }
 }
@@ -91,7 +66,7 @@ pub fn drop_in_valid() -> bool {
     *VALID.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("lw-sshd-check-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let valid = crate::platform::ensure_private_dir(&dir).is_ok() && sshd_accepts(&dir, &drop_in_text());
+        let valid = crate::platform::ensure_private_dir(&dir).is_ok() && sshd_accepts(&dir, &settings_text());
         let _ = std::fs::remove_dir_all(&dir);
         valid
     })
@@ -193,7 +168,7 @@ fn config_includes_drop_ins(config: &str) -> bool {
 /// A device that never had its server on may have no host keys, and `sshd -t` refuses any text
 /// without one, so the missing default keys are made first, as the system does when sshd first starts.
 pub fn drop_in_steps() -> String {
-    let lines = DROP_IN_LINES
+    let lines = SETTINGS
         .iter()
         .map(|line| format!("echo '{line}'"))
         .collect::<Vec<_>>()
@@ -250,7 +225,7 @@ mod tests {
         let steps = drop_in_steps();
         assert!(!steps.contains('"') && !steps.contains('\\'));
         assert!(steps.contains(DROP_IN) && steps.contains(SSHD_CHECK));
-        for line in DROP_IN_LINES {
+        for line in SETTINGS {
             assert!(steps.contains(&format!("echo '{line}'")));
         }
         assert!(!steps.contains("KbdInteractiveAuthentication"));
@@ -298,8 +273,8 @@ mod tests {
             assert_eq!(status.success(), accept);
             fs::read_to_string(&file).ok()
         };
-        assert_eq!(run(true, None), Some(drop_in_text()));
-        assert_eq!(run(true, Some("old\n")), Some(drop_in_text()));
+        assert_eq!(run(true, None), Some(settings_text()));
+        assert_eq!(run(true, Some("old\n")), Some(settings_text()));
         assert_eq!(run(false, Some("old\n")).as_deref(), Some("old\n"));
         assert_eq!(run(false, None), None);
         fs::remove_dir_all(dir).unwrap();
@@ -321,7 +296,7 @@ mod tests {
         assert!(keygen.success());
         let drop_ins = dir.join("sshd_config.d");
         fs::create_dir(&drop_ins).unwrap();
-        fs::write(drop_ins.join("000-lazy-worker.conf"), DROP_IN_LINES.join("\n") + "\n").unwrap();
+        fs::write(drop_ins.join("000-lazy-worker.conf"), SETTINGS.join("\n") + "\n").unwrap();
         let config = dir.join("sshd_config");
         fs::write(
             &config,
@@ -383,9 +358,9 @@ mod tests {
             return;
         }
         let good = scratch("sshd-good");
-        assert!(sshd_accepts(&good, &drop_in_text()));
+        assert!(sshd_accepts(&good, &settings_text()));
         let bad = scratch("sshd-bad");
-        assert!(!sshd_accepts(&bad, &(drop_in_text() + "KexAlgorithms no-such-kex\n")));
+        assert!(!sshd_accepts(&bad, &(settings_text() + "KexAlgorithms no-such-kex\n")));
         assert!(drop_in_valid());
         fs::remove_dir_all(good).unwrap();
         fs::remove_dir_all(bad).unwrap();
@@ -393,19 +368,19 @@ mod tests {
     #[test]
     fn an_older_drop_in_is_outdated_and_only_the_exact_text_is_current() {
         assert_eq!(drop_in_state(None), DropIn::Missing);
-        assert_eq!(drop_in_state(Some(&drop_in_text())), DropIn::Current);
+        assert_eq!(drop_in_state(Some(&settings_text())), DropIn::Current);
         // The text of 0.7.0, before the algorithm lines.
         let old = "# Lazy Worker: only keys can log in over SSH. Remove this file to allow passwords again.\n\
                    PasswordAuthentication no\nAuthenticationMethods publickey\n";
         assert_eq!(drop_in_state(Some(old)), DropIn::Outdated);
         assert_eq!(drop_in_state(Some("")), DropIn::Outdated);
-        assert_eq!(drop_in_state(Some(drop_in_text().trim_end())), DropIn::Outdated);
-        assert_eq!(drop_in_state(Some(&(drop_in_text() + "PasswordAuthentication yes\n"))), DropIn::Outdated);
+        assert_eq!(drop_in_state(Some(settings_text().trim_end())), DropIn::Outdated);
+        assert_eq!(drop_in_state(Some(&(settings_text() + "PasswordAuthentication yes\n"))), DropIn::Outdated);
         // The text of 0.8.3, before `ExposeAuthInfo`: outdated, and it does not name the key.
-        let before = DROP_IN_LINES[..12].iter().map(|line| format!("{line}\n")).collect::<String>();
+        let before = SETTINGS[..12].iter().map(|line| format!("{line}\n")).collect::<String>();
         assert_eq!(drop_in_state(Some(&before)), DropIn::Outdated);
         assert!(!text_exposes_user_auth(&before) && !text_exposes_user_auth(old) && !text_exposes_user_auth(""));
-        assert!(text_exposes_user_auth(&drop_in_text()));
+        assert!(text_exposes_user_auth(&settings_text()));
         assert!(text_exposes_user_auth(&(before + "ExposeAuthInfo yes\nSomeLaterLine x\n")));
         assert!(!text_exposes_user_auth("# ExposeAuthInfo yes\nExposeAuthInfo no\n"));
     }

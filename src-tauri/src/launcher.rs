@@ -292,7 +292,7 @@ fn apply_shortcut_on_main(app: &AppHandle, shortcut: Shortcut) -> Result<(), pla
         .map_err(|_| platform::SHORTCUT_UNAVAILABLE)?;
 
     let trigger_app = app.clone();
-    inner.binding.apply(system.global_shortcut.as_ref(), shortcut, move || {
+    inner.binding.apply(system.global_shortcut.as_ref(), platform::Purpose::Launcher, shortcut, move || {
         let _ = trigger_app.emit_to("main", "launcher-hotkey-fired", ());
         toggle(&trigger_app);
     })

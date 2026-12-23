@@ -454,7 +454,7 @@ impl GlobalShortcut for CarbonShortcut {
 
     fn register(
         &self,
-        shortcut: &Shortcut,
+        _: crate::platform::Purpose, shortcut: &Shortcut,
         on_press: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn ShortcutRegistration>, Code> {
         let _access = HOTKEY_ACCESS.lock().unwrap_or_else(|err| err.into_inner());
@@ -548,7 +548,7 @@ mod tests {
             shift: true,
             key: "f12".into(),
         };
-        let reg = adapter.register(&combo, Box::new(|| {})).expect("exclusive hotkey registration should succeed");
+        let reg = adapter.register(crate::platform::Purpose::Launcher, &combo, Box::new(|| {})).expect("exclusive hotkey registration should succeed");
         // Our own active hotkey must not self-report as a conflict while registered.
         assert_eq!(adapter.check_conflict(&combo), None);
         drop(reg);

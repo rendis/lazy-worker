@@ -85,6 +85,10 @@ webrtc-audio-processing-config = "~2.1"
 # already uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# The keyring of the person. The version that goes with this `gtk`; the web view already needs its library.
+libsecret = { version = "0.4", features = ["v0_19"] }
+# What WebKitGTK tells of its processes, which Tauri does not pass on. The version that Tauri already uses.
+webkit2gtk = "2.0"
 
 # Folders that go to another device (`platform::zip`). The version that the updater of Tauri already uses.
 [target.'cfg(not(target_os = "macos"))'.dependencies]

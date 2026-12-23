@@ -140,6 +140,9 @@ pub fn documents() -> Arc<dyn super::Documents> {
 }
 
 /// WebKit starts its other processes again by itself.
+/// AppKit needs nothing before its first window.
+pub fn prepare_windows() {}
+
 pub fn watch_web_processes(
     builder: tauri::Builder<tauri::Wry>,
     page_ended: fn(&tauri::Webview),

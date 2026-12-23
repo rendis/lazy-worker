@@ -3,7 +3,7 @@
   "identifier": "whiteboard-overlay",
   "description": "Allow fixed per-display Whiteboard Screen overlay windows to call their screen-only dispatch allowlist and listen for host events (no window drag or resize)",
   "windows": ["whiteboard-overlay-*"],
-  "platforms": ["macOS", "windows"],
+  "platforms": ["macOS", "windows", "linux"],
   "permissions": [
     "allow-dispatch",
     "core:event:allow-listen",

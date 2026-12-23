@@ -9,6 +9,7 @@ pub mod local;
 pub mod open_files;
 pub mod process;
 pub mod pty;
+pub mod scripts;
 pub mod stream;
 pub mod secure;
 pub mod signals;

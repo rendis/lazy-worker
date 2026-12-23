@@ -9,7 +9,7 @@ use std::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{ffi::OsStrExt, fs::MetadataExt},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -73,6 +73,20 @@ pub fn all() -> impl Iterator<Item = ProcessId> {
     entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).map(ProcessId)
 }
 
+/// The arguments in the command line of a process. Chromium, and so the apps made with it, writes its own again as one
+/// text with spaces.
+fn arguments_in(line: &[u8], program: Option<&Path>) -> Vec<OsString> {
+    let mut words = words(line);
+    let first = words.next().unwrap_or_default();
+    let rest: Vec<&[u8]> = words.collect();
+    let joined = program.and_then(|program| first.strip_prefix(program.as_os_str().as_bytes())?.strip_prefix(b" "));
+    let words = match joined {
+        Some(joined) if rest.iter().all(|word| word.is_empty()) => joined.split(|byte| *byte == b' ').filter(|word| !word.is_empty()).collect(),
+        _ => rest,
+    };
+    words.into_iter().map(|word| OsStr::from_bytes(word).to_os_string()).collect()
+}
+
 impl Processes for Proc {
     fn list_own(&self) -> Vec<ProcessInfo> {
         all().filter_map(|pid| self.info(pid)).collect()
@@ -113,7 +127,7 @@ impl Processes for Proc {
     /// A process could change them only by writing over its own memory.
     fn arguments(&self, pid: ProcessId) -> Option<Vec<OsString>> {
         let data = read(pid, "cmdline").filter(|data| !data.is_empty())?;
-        Some(words(&data).skip(1).map(|word| OsStr::from_bytes(word).to_os_string()).collect())
+        Some(arguments_in(&data, self.program(pid).as_deref()))
     }
 
     /// The process that started it chose that environment.
@@ -238,5 +252,14 @@ mod tests {
         assert_eq!(of("/user.slice/user-1000.slice/user@1000.service/app.slice/session-137.scope"), None);
         assert_eq!(of("/system.slice/session-1.scope"), None);
         assert_eq!(of("/user.slice/user-1000.slice/session-../x.scope"), None);
+    }
+
+    #[test]
+    fn the_arguments_are_found_in_a_line_that_the_app_wrote_again() {
+        let read = |line: &[u8]| arguments_in(line, Some(Path::new("/usr/lib/a b/app")));
+        assert_eq!(read(b"/usr/lib/a b/app\0--one=1\0two words\0"), ["--one=1", "two words"]);
+        assert_eq!(read(b"/usr/lib/a b/app --one=1 --two  \0"), ["--one=1", "--two"]);
+        assert!(read(b"/usr/lib/a b/app\0").is_empty());
+        assert!(read(b"app --one\0").is_empty());
     }
 }
