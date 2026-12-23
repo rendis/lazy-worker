@@ -470,7 +470,11 @@ main > [data-module-view="meetings"][data-view-wide] {
 }
 /* Open content may show a tooltip past its edge. Its width never grows the grid, so a long name cannot make the panel scroll sideways. */
 .collapse > * { min-width: 0; }
-.collapse[data-open] > * { overflow: visible; opacity: 1; }
+.collapse[data-open] > * { overflow: visible; opacity: 1; animation: collapse-settled 0s var(--selection-duration) forwards; }
+/* Once open, the content takes its own height. In a `1fr` row WebKit keeps the height it had when the pane changes its
+   width and the words wrap, so the content would cover what is under it. While it opens, that height would skip the motion. */
+@keyframes collapse-settled { to { height: max-content; } }
+@media (prefers-reduced-motion: reduce) { .collapse[data-open] > * { height: max-content; } }
 
 /* A disclosure: a trigger with its chevron, and the `.collapse` it opens (`disclosure` in `src/dom.ts`). */
 .disclosure-chevron.lucide { flex: none; width: 14px; height: 14px; transition: transform var(--selection-duration) var(--selection-easing); }

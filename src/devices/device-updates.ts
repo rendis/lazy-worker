@@ -253,10 +253,14 @@ export function mountDeviceUpdates(ctx: DevicesContext): UpdatesApi {
         ? fill(t("updateAllOne"), { name: behindNow[0].name })
         : fill(t("updateAllMany"), { count: behindNow.length }));
     }
-    setText(askWords, t("updateAll"));
+    // With one device behind there is no "all": the button and its question speak of that device.
+    const one = behindNow.length === 1;
+    if (behindNow.length > 0) {
+      setText(askWords, t(one ? "deviceUpdate" : "updateAll"));
+      setText(questionDetail, t(one ? "updateAllDetailOne" : "updateAllDetail"));
+      setText(yesWords, t(one ? "deviceUpdate" : "updateAll"));
+    }
     setText(question, t("updateAllConfirm"));
-    setText(questionDetail, t("updateAllDetail"));
-    setText(yesWords, t("updateAll"));
     if (!confirming) confirm.close();
     setHidden(ask, listing || behindNow.length === 0);
 

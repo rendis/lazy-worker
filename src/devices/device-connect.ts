@@ -124,11 +124,16 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     h("div", { class: "guide-actions" }, pairButton));
   // The end of a pairing that worked: the two devices connect, and the window stays with what the person can do next.
   const addOpen = actionButton({ tone: "primary", icon: "arrow-right", label: h("span") });
-  const addReverse = actionButton({ icon: "arrow-left-right", label: bind(h("span"), "pairReverse") });
+  const addReverse = actionButton({ icon: "lock-keyhole-open", label: bind(h("span"), "pairReverse") });
   const addDone = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
-  const addReverseNote = h("p", { class: "setting-note pair-reverse-note" });
-  const addResult = resultPanel({ visual: connectVisual(), actions: remoteLogin ? [addOpen, addReverse, addDone] : [addOpen, addDone] });
-  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root, remoteLogin && addReverseNote);
+  const addReverseTitle = h("strong");
+  const addReverseNote = h("span", { class: "setting-note" });
+  // A device that takes no connections cannot be controlled, so it has no other direction to offer.
+  const addResult = resultPanel({
+    visual: connectVisual(), actions: [addOpen, addDone],
+    next: remoteLogin ? { icon: "arrow-left-right", title: addReverseTitle, text: addReverseNote, action: addReverse } : undefined,
+  });
+  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
   // Windows can come without its SSH client. Nothing here works without it, so it goes first, with what it is and what Windows asks.
   const clientLabel = h("span");
   const clientInstall = actionButton({ tone: "primary", icon: "download", label: clientLabel });
@@ -429,6 +434,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
         showStep("done");
         addResult.show(fill(t("pairPaired"), { name: device.name }), true);
         setText(addOpen.querySelector("span")!, fill(t("pairOpenDevice"), { name: device.name }));
+        setText(addReverseTitle, fill(t("pairReverseHereTitle"), { name: device.name }));
         setText(addReverseNote, fill(t("pairReverseHere"), { name: device.name }));
         addOpen.focus();
       }

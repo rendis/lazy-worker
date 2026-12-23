@@ -360,8 +360,9 @@ export function confirmCard(options: {
       target.setAttribute("aria-expanded", "true");
       // Inside a window the card lives in its overlay, which is neither covered nor made inert while the window shows; a page
       // that is one panel (the floating panel) marks its root with `data-confirm-bounds`, which holds the card and bounds it.
+      // In a view, the card stays in the view: it never covers the sidebar.
       const layer = target.closest(".log-overlay, [data-confirm-bounds]") ?? document.body;
-      bounds = target.closest(".log-window, [role=dialog], [data-confirm-bounds]");
+      bounds = target.closest(".log-window, [role=dialog], [data-confirm-bounds], main");
       leaving.get(root)?.();
       layer.append(root);
       drawIcons();
