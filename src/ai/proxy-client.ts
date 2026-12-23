@@ -5,7 +5,7 @@ import {
 import type { Message } from "../i18n/messages";
 import { moreMenu } from "../ui/menus";
 import { errorKey, ModelPicker, modelName } from "../ui/model-picker";
-import { only, setHidden } from "../ui/motion";
+import { focusShown, only, setHidden } from "../ui/motion";
 import { formatMoment } from "../ui/time";
 import { actionButton, confirmCard, copyButton, iconButton, infoTip, quickStartSwitch, setOpening, settingRow, switchControl, textField, textLink, tip } from "../ui/ui";
 import { card, enter, glide, leave, places } from "../ui/cards";
@@ -205,7 +205,7 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
         if (s.locked) return;
         s.editingApp = app.id;
         ctx.calls.render();
-        field.focus();
+        focusShown(field);
       },
     }, {
       glyph: "trash-2", label: t("remove"), danger: true, question: t("proxyDeleteConfirm"),

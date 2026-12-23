@@ -3,7 +3,7 @@ import type { FilesMode, FilesScope, PrivacyCheck, PrivacyTouch } from "../bridg
 import type { FilesConfig } from "./device-sensitive";
 import type { Language, Message } from "../i18n/messages";
 import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
-import { fadeText, only, setHidden } from "../ui/motion";
+import { fadeText, focusShown, only, setHidden } from "../ui/motion";
 import { askKnown } from "../ui/permission";
 import { mountWindow } from "../ui/windows";
 import { actionButton, iconButton, infoTip, notice, segments } from "../ui/ui";
@@ -363,7 +363,7 @@ export function mountFilesGrantWindow(host: Host) {
       step = "result";
       render();
       body.scrollTop = 0;
-      done.focus();
+      focusShown(done);
     }, (error: unknown) => {
       window.clearTimeout(slow);
       if (mine !== session) return;

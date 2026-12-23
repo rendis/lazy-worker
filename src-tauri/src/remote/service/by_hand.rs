@@ -27,6 +27,35 @@ impl Handler for Socketed {
     }
 }
 
+/// A device that dials keeps the link of each one that controls it, and shares nothing else.
+struct Held(Weak<Service>);
+
+impl crate::remote::hub::HubServices for Held {
+    fn wanted(&self) -> std::collections::HashMap<String, crate::remote::hub::Wanted> {
+        let held = self.0.upgrade().map(|service| service.controllers_to_hold()).unwrap_or_default();
+        held.into_iter()
+            .map(|id| (id, crate::remote::hub::Wanted { services: vec![crate::remote::stream::Service::Control], shares: None }))
+            .collect()
+    }
+
+    fn ready(&self, device: &str, _: &crate::remote::stream::Service) -> Result<crate::remote::hub::Serve, &'static str> {
+        let (service, device) = (self.0.clone(), device.to_owned());
+        Ok(Box::new(move |stream| {
+            if let Some(Ok(server)) = service.upgrade().as_ref().and_then(|service| service.running().ok()).map(|running| running.server.as_ref()) {
+                server.serve_control(&device, stream);
+            }
+        }))
+    }
+
+    fn push(&self, _: &str, _: &Value) -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    fn record(&self, _: &str, event: &str, outcome: &str, _: &crate::remote::stream::Service) {
+        println!("{}", json!({ "link": event, "outcome": outcome }));
+    }
+}
+
 fn run(service: &Service, line: &Value) -> Result<Value, &'static str> {
     let text = |name: &str| line[name].as_str().unwrap_or_default();
     match text("do") {
@@ -53,7 +82,8 @@ fn run(service: &Service, line: &Value) -> Result<Value, &'static str> {
 
 /// `HOME` is the folder of the device, and `LAZY_WORKER_BY_HAND` says it again, so the test never opens the real one.
 /// `LAZY_WORKER_TEST_PROGRAM` is the built app program, and `LAZY_WORKER_TEST_HELPER` what the lines of paired devices
-/// run: a script that sets `HOME` and starts that program.
+/// run: a script that sets `HOME` and starts that program. With `LAZY_WORKER_TEST_DIALS`, it is a device with no SSH
+/// server, as Windows: it opens the link to the ones that control it.
 #[test]
 #[ignore = "waits for lines"]
 fn a_device_by_hand() {
@@ -65,8 +95,12 @@ fn a_device_by_hand() {
     let layout = Layout::open(&crate::platform::config_root().unwrap().join(crate::remote::app_socket::IDENTIFIER), &std::env::temp_dir()).unwrap();
     let own = Arc::new(std::sync::OnceLock::new());
     let processes = crate::platform::system().processes;
-    let service = Arc::new(Service(Service::open(&layout, Some(folder), Some(helper), Socketed(own.clone()), processes, false)));
+    let dials = std::env::var_os("LAZY_WORKER_TEST_DIALS").is_some();
+    let service = Arc::new(Service(Service::open(&layout, Some(folder), Some(helper), Socketed(own.clone()), processes, dials)));
     let _ = own.set(Arc::downgrade(&service));
+    let _links = service.running().ok().and_then(|running| running.device_streams.clone()).filter(|_| dials).map(|streams| {
+        crate::remote::hub::Hub::start(SshOpener(streams), Held(Arc::downgrade(&service)), crate::remote::hub::LIMITS)
+    });
     println!("ready {:?}", service.0.as_ref().map(|_| ()));
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let answer = serde_json::from_str(&line).map_err(|_| "badMessage").and_then(|line| run(&service, &line));

@@ -81,4 +81,4 @@ HOME=$D LAZY_WORKER_BY_HAND=$D LAZY_WORKER_TEST_PROGRAM=<built lazy-worker> carg
 {"do":"call","id":"<device id>","request":{"command":"getStatuses"}}
 ```
 
-Keep `$D` short: the path of a socket holds at most 104 bytes on macOS. The key lives in memory, so a new run pairs again. To let the other system connect here, run an `sshd` of your own on another port, and give `LAZY_WORKER_TEST_HELPER` a script that sets `HOME=$D` and starts the built program.
+Keep `$D` short: the path of a socket holds at most 104 bytes on macOS. The key lives in memory, so a new run pairs again. To let the other system connect here, run an `sshd` of your own on another port, and give `LAZY_WORKER_TEST_HELPER` a script that sets `HOME=$D` and starts the built program. With `LAZY_WORKER_TEST_DIALS=1` it is a device without an SSH server, as Windows: it dials the ones that control it, so `open` there and type its code in the other one.

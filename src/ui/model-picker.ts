@@ -1,7 +1,7 @@
 import type { ProviderTemplate } from "../bridge/desktop";
 import { messages, type Message } from "../i18n/messages";
 import { h, icon } from "./dom";
-import { only, setHidden } from "./motion";
+import { focusShown, only, setHidden } from "./motion";
 import { iconButton, textField } from "./ui";
 
 /** The error code of a failed call when the interface has words for it. */
@@ -165,7 +165,7 @@ export class ModelPicker {
     this.back.addEventListener("click", () => {
       this.typing = false;
       this.show();
-      this.combo.focus();
+      focusShown(this.combo);
     });
   }
 
@@ -337,7 +337,7 @@ export class ModelPicker {
       this.typing = true;
       this.field.value = typed || this.choices.value;
       this.show();
-      this.field.focus();
+      focusShown(this.field);
       return;
     }
     this.closeList();
