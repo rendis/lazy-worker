@@ -4,7 +4,7 @@ import { formatBytes } from "../bridge/files";
 import { type Message, messages } from "../i18n/messages";
 import { h, icon, note, collapse, setAttribute, fill, setText } from "../ui/dom";
 import { fadeText, only, setHidden, enterNode, spotlight } from "../ui/motion";
-import { emptyState, infoTip, actionButton, tip, settingRow as settingRowOf, notice } from "../ui/ui";
+import { infoTip, actionButton, tip, settingRow as settingRowOf, notice } from "../ui/ui";
 import { formatCountdown, formatLogMoment } from "../ui/time";
 import type { DevicesContext } from "./device-context";
 import { type WarningItem } from "./device-context";
@@ -33,16 +33,10 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
   let logVersion = 0;
   let logTicker: number | undefined;
 
-  /** The body on a system that no device can control: what this device does with the others, and what it cannot do yet. */
-  function connectsOnlyBody() {
-    const text = bind(h("p", { class: "setting-note" }), "thisConnectsText");
-    const why = bind(h("p", { class: "setting-note" }), "thisConnectsLimit");
-    const root = h("div", { class: "device-body" }, emptyState({ icon: "link", title: bind(h("h2"), "thisConnectsTitle"), text, more: [why] }));
-    return { root, update: () => {} };
-  }
-
   function thisDeviceBody() {
-    if (!desktop.system.can.remoteLogin) return connectsOnlyBody();
+    // With an SSH server, the others dial this device and its person turns that on here. Without one, this device dials
+    // them, so nothing has to be turned on, and nothing here waits for a connection.
+    const { remoteLogin } = desktop.system.can;
     const accessInfo = infoTip();
     const accessLabel = h("span", { class: "setting-label" }, t("remoteAccess"), " ", accessInfo);
     const warnIcon = h("span", { class: "access-icon", "data-kind": "warn" }, icon("triangle-alert"));
@@ -179,7 +173,13 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     });
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
-    const accessBody = tabBody(access.root, screenRow, mirrorBox.root, smoothBox.root, pairingRow, cut);
+    const dialsText = h("div", { class: "access-text" }, bind(h("span", { class: "setting-label" }), "thisDialsTitle"),
+      bind(h("p", { class: "setting-note" }), "thisDialsText"));
+    const dialsRow = settingRowOf({ icon: "shield-check", label: dialsText, plain: true, class: "device-access" });
+    const limit = bind(h("p", { class: "setting-note ways-limit" }), "thisControlLimit");
+    const accessBody = remoteLogin
+      ? tabBody(access.root, screenRow, mirrorBox.root, smoothBox.root, pairingRow, cut)
+      : tabBody(dialsRow, pairingRow, cut, limit);
     // Allow control without remote access leads here: the Access tab opens and its Turn on button takes the focus.
     ctx.revealAccess = () => {
       tabs.select("access", true);
@@ -206,95 +206,100 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     logBody.scroll.setAttribute("aria-label", t("deviceLog"));
     const root = h("div", { class: "device-body" }, warningRows, socketNote.root, tabs.root);
 
+    /** The rows of what a device with an SSH server turns on for the others: remote access, the screen and its applications. */
+    function updateServer(data: DevicesOverview["thisDevice"]): void {
+      const remote = data.remoteAccess;
+      const isolated = data.socket.error === "previewControlDisabled";
+      const off = remote.remoteLogin === "off";
+      const noUser = remote.userAllowed === false;
+      const needsTurnOn = off || noUser || remote.passwordLogin !== "blocked";
+      // An older drop-in still keeps passwords out, so pairing stays open. The same prompt updates it.
+      const outdated = !needsTurnOn && remote.managedFile && !remote.managedCurrent;
+      const note: Message = off ? "remoteNoteOff" : noUser ? "remoteNoteUser"
+        : remote.passwordLogin === "allowed" ? "remoteNotePasswords"
+        : remote.passwordLogin === "unknown" ? "remoteNoteUnknown"
+        : outdated ? "remoteNoteOutdated" : remote.sshProtected ? "remoteNoteProtected" : "remoteNoteKeys";
+      fadeText(accessMessage, t(note));
+      const warn = noUser || remote.passwordLogin === "allowed";
+      only([warnIcon, okIcon], warn ? [warnIcon] : needsTurnOn || outdated ? [] : [okIcon]);
+      accessNote.toggleAttribute("data-warning", warn);
+      setTip(accessInfo, t("remoteAccessHelp"));
+      setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
+      // Remote Login that macOS already has on, without our protection, needs protecting, not turning on.
+      const unprotected = needsTurnOn && remote.remoteLogin === "on";
+      const exposed = unprotected && remote.passwordLogin === "allowed";
+      accessNote.toggleAttribute("data-urgent", exposed);
+      enable.toggleAttribute("data-urgent", exposed);
+      fadeText(enableLabel, t(outdated ? (ctx.enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
+        : unprotected ? (ctx.enabling ? "remoteAccessProtecting" : "remoteAccessProtect")
+        : ctx.enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
+      setHidden(enableTip, isolated || (!needsTurnOn && !outdated));
+      setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : unprotected ? "remoteAccessProtectTip" : "remoteAccessEnableTip"));
+      // Protecting or updating keeps it on, so its icon is the shield of Access; turning on is power.
+      // The icon library swaps each `<i>` for an `<svg>` that keeps its `data-lucide`, so read it from the button.
+      const wantIcon = unprotected || outdated ? "shield-check" : "power";
+      const shownIcon = enable.firstElementChild;
+      if (shownIcon && shownIcon.getAttribute("data-lucide") !== wantIcon) {
+        shownIcon.replaceWith(icon(wantIcon));
+        ctx.host.refreshIcons();
+      }
+      setTip(passwords.root, t("remoteAccessDisableTip"));
+      if (enable.disabled !== ctx.enabling) enable.disabled = ctx.enabling;
+      enable.toggleAttribute("data-attention", !ctx.enabling);
+      enable.setAttribute("aria-busy", String(ctx.enabling));
+      if (afterCut && (off || data.controllers.length > 0)) afterCut = false;
+      setHidden(cutNote, !afterCut);
+      setHidden(sharing.root, !(off || noUser || afterCut));
+      const canAllow = !isolated && remote.remoteLogin === "on";
+      if (ctx.confirming === "passwords" && !canAllow) ctx.confirming = undefined;
+      setHidden(passwords.root, !canAllow);
+      if (ctx.confirming !== "passwords") passwordAsk.close();
+      const screen = ctx.localScreen;
+      const screenOff = screen !== undefined && !screen.on;
+      const screenNoUser = screen?.on === true && screen.userAllowed === false;
+      // Until the first answer the note says nothing, so it never shows a state that is not known.
+      const screenKey: Message | undefined = !screen ? undefined : screenOff ? "screenNoteOff" : screenNoUser ? "screenNoteUser" : "screenNoteOn";
+      fadeText(screenMessage, screenKey ? t(screenKey) : "");
+      only([screenWarn, screenOk], screenNoUser ? [screenWarn] : screen?.on ? [screenOk] : []);
+      screenNote.toggleAttribute("data-warning", screenNoUser);
+      setTip(screenInfo, t("screenSharingHelp"));
+      setAttribute(screenInfo, "aria-label", t("screenSharingHelp"));
+      fadeText(screenEnableLabel, t(ctx.enablingScreen ? "screenSharingEnabling" : "screenSharingEnable"));
+      setHidden(screenEnable, isolated || !screenOff);
+      if (screenEnable.disabled !== ctx.enablingScreen) screenEnable.disabled = ctx.enablingScreen;
+      screenEnable.toggleAttribute("data-attention", !ctx.enablingScreen);
+      screenEnable.setAttribute("aria-busy", String(ctx.enablingScreen));
+      setHidden(screenSettings.root, !(screenOff || screenNoUser));
+      const waiting = data.controllers.filter(controller => !controller.permissions.screen);
+      if (ctx.offerScreen && (screen?.on !== true || screenNoUser || waiting.length === 0)) ctx.offerScreen = false;
+      screenFor = data.controllers.length === 1 ? waiting[0] : undefined;
+      const allowText = screenFor ? fill(t("screenAllowOne"), { name: screenFor.name }) : t("screenAllowChoose");
+      if (ctx.offerScreen) {
+        fadeText(screenAllowLabel, allowText);
+        setTip(screenAllowTip, allowText);
+        setAttribute(screenAllow, "aria-label", allowText);
+      }
+      setHidden(screenAllowTip, !ctx.offerScreen);
+      const lets = data.controllers.some(controller => levelAllows(controller.permissions.level, "useApplications"));
+      mirrorBox.set(lets);
+      smoothBox.update({ shown: lets });
+      const mirror = ctx.localMirror();
+      const mirrorReady = mirror?.supported === true && mirror.screenRecording && mirror.accessibility;
+      const mirrorKey: Message | undefined = !mirror ? undefined : !mirror.supported ? "useAppsUnsupported" : mirrorReady ? "useAppsReady"
+        : !mirror.screenRecording && !mirror.accessibility ? "useAppsMissingBoth" : !mirror.screenRecording ? "useAppsMissingScreen" : "useAppsMissingAccess";
+      fadeText(mirrorMessage, mirrorKey ? t(mirrorKey) : "");
+      only([mirrorWarn, mirrorOk], !mirror ? [] : mirrorReady ? [mirrorOk] : [mirrorWarn]);
+      mirrorNote.toggleAttribute("data-warning", mirror !== undefined && !mirrorReady);
+      setTip(mirrorInfo, t("useAppsHelp"));
+      setAttribute(mirrorInfo, "aria-label", t("useAppsHelp"));
+      setHidden(mirrorRequest, !(mirror?.supported === true && !mirrorReady));
+      ctx.syncGuide();
+    }
+
     return {
       root,
       update(data: DevicesOverview["thisDevice"]): void {
-        const remote = data.remoteAccess;
-        const isolated = data.socket.error === "previewControlDisabled";
-        const off = remote.remoteLogin === "off";
-        const noUser = remote.userAllowed === false;
-        const needsTurnOn = off || noUser || remote.passwordLogin !== "blocked";
-        // An older drop-in still keeps passwords out, so pairing stays open. The same prompt updates it.
-        const outdated = !needsTurnOn && remote.managedFile && !remote.managedCurrent;
-        const note: Message = off ? "remoteNoteOff" : noUser ? "remoteNoteUser"
-          : remote.passwordLogin === "allowed" ? "remoteNotePasswords"
-          : remote.passwordLogin === "unknown" ? "remoteNoteUnknown"
-          : outdated ? "remoteNoteOutdated" : remote.sshProtected ? "remoteNoteProtected" : "remoteNoteKeys";
-        fadeText(accessMessage, t(note));
-        const warn = noUser || remote.passwordLogin === "allowed";
-        only([warnIcon, okIcon], warn ? [warnIcon] : needsTurnOn || outdated ? [] : [okIcon]);
-        accessNote.toggleAttribute("data-warning", warn);
-        setTip(accessInfo, t("remoteAccessHelp"));
-        setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
-        // Remote Login that macOS already has on, without our protection, needs protecting, not turning on.
-        const unprotected = needsTurnOn && remote.remoteLogin === "on";
-        const exposed = unprotected && remote.passwordLogin === "allowed";
-        accessNote.toggleAttribute("data-urgent", exposed);
-        enable.toggleAttribute("data-urgent", exposed);
-        fadeText(enableLabel, t(outdated ? (ctx.enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
-          : unprotected ? (ctx.enabling ? "remoteAccessProtecting" : "remoteAccessProtect")
-          : ctx.enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
-        setHidden(enableTip, isolated || (!needsTurnOn && !outdated));
-        setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : unprotected ? "remoteAccessProtectTip" : "remoteAccessEnableTip"));
-        // Protecting or updating keeps it on, so its icon is the shield of Access; turning on is power.
-        // The icon library swaps each `<i>` for an `<svg>` that keeps its `data-lucide`, so read it from the button.
-        const wantIcon = unprotected || outdated ? "shield-check" : "power";
-        const shownIcon = enable.firstElementChild;
-        if (shownIcon && shownIcon.getAttribute("data-lucide") !== wantIcon) {
-          shownIcon.replaceWith(icon(wantIcon));
-          ctx.host.refreshIcons();
-        }
-        setTip(passwords.root, t("remoteAccessDisableTip"));
-        if (enable.disabled !== ctx.enabling) enable.disabled = ctx.enabling;
-        enable.toggleAttribute("data-attention", !ctx.enabling);
-        enable.setAttribute("aria-busy", String(ctx.enabling));
-        if (afterCut && (off || data.controllers.length > 0)) afterCut = false;
-        setHidden(cutNote, !afterCut);
-        setHidden(sharing.root, !(off || noUser || afterCut));
-        const canAllow = !isolated && remote.remoteLogin === "on";
-        if (ctx.confirming === "passwords" && !canAllow) ctx.confirming = undefined;
-        setHidden(passwords.root, !canAllow);
-        if (ctx.confirming !== "passwords") passwordAsk.close();
-        const screen = ctx.localScreen;
-        const screenOff = screen !== undefined && !screen.on;
-        const screenNoUser = screen?.on === true && screen.userAllowed === false;
-        // Until the first answer the note says nothing, so it never shows a state that is not known.
-        const screenKey: Message | undefined = !screen ? undefined : screenOff ? "screenNoteOff" : screenNoUser ? "screenNoteUser" : "screenNoteOn";
-        fadeText(screenMessage, screenKey ? t(screenKey) : "");
-        only([screenWarn, screenOk], screenNoUser ? [screenWarn] : screen?.on ? [screenOk] : []);
-        screenNote.toggleAttribute("data-warning", screenNoUser);
-        setTip(screenInfo, t("screenSharingHelp"));
-        setAttribute(screenInfo, "aria-label", t("screenSharingHelp"));
-        fadeText(screenEnableLabel, t(ctx.enablingScreen ? "screenSharingEnabling" : "screenSharingEnable"));
-        setHidden(screenEnable, isolated || !screenOff);
-        if (screenEnable.disabled !== ctx.enablingScreen) screenEnable.disabled = ctx.enablingScreen;
-        screenEnable.toggleAttribute("data-attention", !ctx.enablingScreen);
-        screenEnable.setAttribute("aria-busy", String(ctx.enablingScreen));
-        setHidden(screenSettings.root, !(screenOff || screenNoUser));
-        const waiting = data.controllers.filter(controller => !controller.permissions.screen);
-        if (ctx.offerScreen && (screen?.on !== true || screenNoUser || waiting.length === 0)) ctx.offerScreen = false;
-        screenFor = data.controllers.length === 1 ? waiting[0] : undefined;
-        const allowText = screenFor ? fill(t("screenAllowOne"), { name: screenFor.name }) : t("screenAllowChoose");
-        if (ctx.offerScreen) {
-          fadeText(screenAllowLabel, allowText);
-          setTip(screenAllowTip, allowText);
-          setAttribute(screenAllow, "aria-label", allowText);
-        }
-        setHidden(screenAllowTip, !ctx.offerScreen);
-        const lets = data.controllers.some(controller => levelAllows(controller.permissions.level, "useApplications"));
-        mirrorBox.set(lets);
-        smoothBox.update({ shown: lets });
-        const mirror = ctx.localMirror();
-        const mirrorReady = mirror?.supported === true && mirror.screenRecording && mirror.accessibility;
-        const mirrorKey: Message | undefined = !mirror ? undefined : !mirror.supported ? "useAppsUnsupported" : mirrorReady ? "useAppsReady"
-          : !mirror.screenRecording && !mirror.accessibility ? "useAppsMissingBoth" : !mirror.screenRecording ? "useAppsMissingScreen" : "useAppsMissingAccess";
-        fadeText(mirrorMessage, mirrorKey ? t(mirrorKey) : "");
-        only([mirrorWarn, mirrorOk], !mirror ? [] : mirrorReady ? [mirrorOk] : [mirrorWarn]);
-        mirrorNote.toggleAttribute("data-warning", mirror !== undefined && !mirrorReady);
-        setTip(mirrorInfo, t("useAppsHelp"));
-        setAttribute(mirrorInfo, "aria-label", t("useAppsHelp"));
-        setHidden(mirrorRequest, !(mirror?.supported === true && !mirrorReady));
-        ctx.syncGuide();
+        if (remoteLogin) updateServer(data);
         const paired = data.controllers.length;
         const pairingText = data.pairing.open && data.pairing.expires !== null
           ? fill(t("pairingWaiting"), { time: formatCountdown(data.pairing.expires - seconds()) })
@@ -318,7 +323,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         if (data.controllers.length === 0 && ctx.confirming === "cut") ctx.confirming = undefined;
         controllerList.sync(data.controllers);
         controllersBody.say(data.controllers.length === 0 ? t("noControllers") : "");
-        const paused = data.remoteAccess.remoteLogin === "off" && data.controllers.length > 0;
+        const paused = remoteLogin && data.remoteAccess.remoteLogin === "off" && data.controllers.length > 0;
         pausedBox.set(paused);
         controllerRows.toggleAttribute("data-paused", paused);
         controllerRows.inert = paused;

@@ -33,8 +33,11 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const addTip = addButton.parentElement!;
   const allowTip = allowButton.parentElement!;
   const allowLabel = document.getElementById("allow-control-label")!;
-  /** Whether this device must turn remote access on before another Mac can pair with it. */
+  /** A device without an SSH server dials the one that controls it, so nothing here must be turned on first. */
+  const dials = !desktop.system.can.remoteLogin;
+  /** Whether this device must turn remote access on before another one can pair with it. */
   const accessMissing = (): boolean => {
+    if (dials) return false;
     const remote = ctx.overview?.thisDevice.remoteAccess;
     return !remote || remote.remoteLogin === "off" || remote.userAllowed === false || remote.passwordLogin !== "blocked";
   };
@@ -224,6 +227,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
   const accountText = h("dd");
   const reachText = h("dd", { class: "pair-reach" });
+  const nameText = h("dd");
   const timeText = h("span", { class: "pair-time" });
   const attemptsText = h("dd");
   const fact = (label: Message, ...value: Child[]) => [bind(h("dt"), label), ...value];
@@ -235,7 +239,8 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
         bind(h("p", { class: "setting-note" }), "pairCodeLabel"), codeLine, codeHidden,
         bind(h("p", { class: "setting-note" }), "pairCodeCopyHint")),
       h("dl", { class: "pair-facts" },
-        ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
+        // The other device finds one that dials by its name on this network. It needs no account and no address.
+        ...(dials ? fact("pairNameLabel", nameText) : [...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText)]),
         ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText))),
     h("div", { class: "pair-choices-side" }, choices, pairSensitive.root));
   // The window has one way out: its close button, which also ends a pairing that waits, so no code waits unseen.
@@ -316,6 +321,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
       only([codeLine, codeHidden], [current ? codeLine : codeHidden]);
       // The tip follows the language, which can change while the window is open.
       if (!codeCopy.button.hasAttribute("data-copied")) codeCopy.setLabel(t("pairCodeCopy"));
+      setText(nameText, ctx.overview?.thisDevice.name ?? "—");
       setText(accountText, current?.account ?? ctx.overview?.thisDevice.account ?? "—");
       const names = [reach?.hostname, ...(reach?.addresses ?? [])].filter((name): name is string => Boolean(name));
       reachText.replaceChildren(...(names.length ? names.map(name => h("span", {}, name)) : [h("span", {}, "—")]));

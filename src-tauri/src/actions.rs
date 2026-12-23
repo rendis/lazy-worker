@@ -4,7 +4,7 @@
 //! command. Schedules run here while the app is open, whether or not the device that set them is on.
 //! A run missed while the app was closed or the device slept is not run late: it is logged as skipped.
 
-mod run;
+pub mod run;
 mod schedule;
 mod store;
 

@@ -385,7 +385,7 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
         return [emptyState({
           icon: "monitor-smartphone", title: h("h2", {}, t("homeNoDevicesBoth")), text: t("homeNoDevicesBothHint"), class: "home-devices-empty",
           more: [h("div", { class: "home-empty-actions" },
-            desktop.system.can.remoteLogin && actionButton({ icon: "lock-keyhole-open", label: h("span", {}, t("pairButton")), tone: "secondary", attributes: { "data-pair": "allow-control" } }),
+            desktop.system.can.controlled && actionButton({ icon: "lock-keyhole-open", label: h("span", {}, t("pairButton")), tone: "secondary", attributes: { "data-pair": "allow-control" } }),
             actionButton({ icon: "link", label: h("span", {}, t("addDevice")), tone: "secondary", attributes: { "data-pair": "add-device" } }))],
         })];
       }

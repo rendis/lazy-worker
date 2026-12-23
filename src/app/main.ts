@@ -259,7 +259,7 @@ function toolError(tool: ToolId): Message | undefined {
     return errorMessage(error, startFailures[tool]);
   }
   // A tool that this system does not have says so in its own view, and is no problem to tell.
-  if (tool === "meetings" && !desktop.system.can.meetings) return undefined;
+  if (tool === "meetings" && !(session?.system ?? desktop.system).can.meetings) return undefined;
   if (ready && !supported) return unsupportedTools[tool];
 }
 
@@ -1175,6 +1175,7 @@ async function readRemote(): Promise<void> {
   banner.setSession(next);
   savedPreferences = { ...device, language: viewer.language, theme: viewer.theme };
   settings.setVersion(next.version);
+  if (next.system) dropUnsupported(document, next.system);
   if (document.title !== `${remoteName} — Lazy Worker`) document.title = `${remoteName} — Lazy Worker`;
 }
 

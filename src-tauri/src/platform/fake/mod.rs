@@ -125,6 +125,7 @@ pub fn system() -> System {
             applications: true,
             remote_files: true,
             secrets: true,
+            controlled: true,
             remote_login: true,
             screen_sharing: true,
             device_windows: true,

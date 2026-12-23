@@ -356,10 +356,19 @@ impl HubChannels {
     /// Forgets a hub: what it shares and its links, when it is removed, loses Control, or access is
     /// cut. Closing a link ends every stream in it.
     pub fn forget(&self, hub: &str) {
+        self.close_links(hub, |_| true);
+    }
+
+    /// Forgets what a hub shares, and leaves the link by which this device controls it.
+    pub fn stop_sharing(&self, hub: &str) {
+        self.close_links(hub, |service| *service != Service::Control);
+    }
+
+    fn close_links(&self, hub: &str, which: impl Fn(&Service) -> bool) {
         let gone: Vec<Arc<mux::Link>> = {
             let mut inner = self.lock();
             inner.shares.remove(hub);
-            let keys: Vec<Key> = inner.links.keys().filter(|(owner, _)| owner == hub).cloned().collect();
+            let keys: Vec<Key> = inner.links.keys().filter(|(owner, service)| owner == hub && which(service)).cloned().collect();
             keys.iter().filter_map(|key| inner.links.remove(key)).collect()
         };
         for link in gone {

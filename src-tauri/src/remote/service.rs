@@ -17,6 +17,7 @@ use super::{
     pake::{Own, OwnDevice},
     pairing::{Opened, Pairing},
     peers::{clean_name, Peer, PeerPermissions, Peers},
+    route::Route,
     now,
     server::{Handler, Server, StreamServe},
     screen,
@@ -714,13 +715,12 @@ impl Service {
         // New links ask the store which address of a device answers.
         let routes = controlled.as_ref().ok().cloned();
         let device_streams = routes.clone().map(|store| {
-            let homes = homes.clone();
-            let addresses = Box::new(move |id: &str| {
+            let (homes, channels) = (homes.clone(), hub_channels.clone());
+            let routes = Box::new(move |id: &str| {
                 let store = if store.get(id).is_some() { &store } else { &homes };
-                let device = store.get(id).ok_or("notPaired")?;
-                store.address(&device)
+                Route::to(&store.get(id).ok_or("notPaired")?, Some(store), &channels)
             });
-            Arc::new(super::stream::SshStreams::new(layout.clone(), addresses))
+            Arc::new(super::stream::SshStreams::new(layout.clone(), routes))
         });
         let server = Server::start(
             layout.socket_file(),
@@ -932,6 +932,8 @@ impl Service {
             .peers
             .list()
             .into_iter()
+            // A device that this one controls and that may do nothing here is no controller.
+            .filter(|peer| !self.only_keeps_its_link(peer))
             .map(|peer| Controller::new(&peer, connected.contains(&peer.id), running.home.as_deref()))
             .collect()
     }
@@ -968,7 +970,7 @@ impl Service {
             if let Ok(server) = &running.server {
                 server.close_links(id);
             }
-            running.hub_channels.forget(id);
+            running.hub_channels.stop_sharing(id);
         }
         if before.level != level.normalized() {
             let _ = running.log.append(&Entry::new(Some(id), Some(&name), "peerPermissions", "ok"));
@@ -1033,6 +1035,10 @@ impl Service {
     pub fn remove_peer(&self, id: &str) -> Result<(), &'static str> {
         DeviceId::parse(id)?;
         let running = self.running()?;
+        // This device still controls it, over a link that needs its key here: it only loses what it may do.
+        if self.device(id).is_some_and(|device| device.held) {
+            return self.leave_only_its_link(id);
+        }
         let peer = running.peers.remove(id)?.ok_or("notPaired")?;
         running.uploads.cancel_peer(id);
         running.hub_channels.forget(id);
@@ -1062,6 +1068,17 @@ impl Service {
             "removePeer",
             outcome.err().unwrap_or("ok"),
         ));
+        outcome
+    }
+
+    /// Takes from a device everything that it may do here, and leaves its key.
+    fn leave_only_its_link(&self, id: &str) -> Result<(), &'static str> {
+        let running = self.running()?;
+        let name = running.peers.get(id).ok_or("notPaired")?.name;
+        let _ = self.revoke_shell(id);
+        let _ = self.revoke_files(id);
+        let outcome = self.set_permissions(id, Level::custom([])).map(|_| ());
+        let _ = running.log.append(&Entry::new(Some(id), Some(&name), "removePeer", outcome.err().unwrap_or("ok")));
         outcome
     }
 
@@ -1241,10 +1258,13 @@ impl Service {
     fn hub_devices(&self) -> Vec<Controlled> {
         self.running().ok().and_then(|running| running.controlled.as_ref().ok().map(Store::list))
             .unwrap_or_default()
-            .into_iter()
-            // This one cannot dial a held device, so it opens no link there.
-            .filter(|device| !device.held)
-            .collect()
+    }
+
+    /// Whether the peer `id` is here only to keep the link by which this device controls it: it may do nothing.
+    fn only_keeps_its_link(&self, peer: &Peer) -> bool {
+        self.device(&peer.id).is_some_and(|device| device.held)
+            && peer.permissions == PeerPermissions::new(Level::custom([]))
+            && !peer.shell_until.is_some_and(|until| until.active(now()))
     }
 
     /// Whether this device keeps a link open to `device`: the person here let that one in, and it cannot dial.
@@ -1635,7 +1655,7 @@ impl Service {
     pub fn open_shell(&self, id: &str) -> Result<(), &'static str> {
         let peer = DeviceId::parse(id)?;
         let running = self.running()?;
-        self.device(id).ok_or("notPermitted")?.destination()?;
+        self.device(id).ok_or("notPermitted")?;
         let program = super::askpass::program().ok_or("terminalFailed")?;
         let token = running.shell_tokens.issue(&peer, super::attach::OPEN_FOR)?;
         shell::open(&program, &peer, &token)
@@ -1653,11 +1673,7 @@ impl Service {
         // The shell has a connection of its own, so it goes to the address that answers now, as a link does.
         let store = running.controlled.as_ref().map_err(|_| "notPermitted")?;
         let device = store.get(id).ok_or("notPermitted")?;
-        let opened = if device.held {
-            super::attach::Opened::on(super::control_link::open(&running.hub_channels, id, &super::wire::Opening::Shell)?)?
-        } else {
-            super::attach::open(&running.layout, &store.address(&device)?, &peer)?
-        };
+        let opened = super::attach::open(&Route::to(&device, Some(store), &running.hub_channels)?, &running.layout, &peer)?;
         Ok(Box::new(move |socket| opened.serve(socket)))
     }
 
@@ -1895,7 +1911,7 @@ impl Service {
     pub fn shell_command(&self, id: &str) -> Result<String, &'static str> {
         let peer = DeviceId::parse(id)?;
         let running = self.running()?;
-        self.device(id).ok_or("notPermitted")?.destination()?;
+        self.device(id).ok_or("notPermitted")?;
         let program = super::askpass::program().ok_or("terminalFailed")?;
         let token = running.shell_tokens.issue(&peer, super::attach::COPY_FOR)?;
         shell::copy_command(&program, &peer, &token)
@@ -2071,11 +2087,17 @@ impl Service {
         if let Ok(server) = &running.server {
             server.close_terminals(id);
         }
-        let stopped = device.destination().and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id));
+        let stopped = if device.held {
+            Ok(())
+        } else {
+            device.destination().and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id))
+        };
         let (detail, forgotten) = match asked {
             Ok(()) => ("left", Forgotten { remove_on_device: false, pending: false }),
             Err(code) if already_left(code) => ("alreadyLeft", Forgotten { remove_on_device: false, pending: false }),
             Err(code) if leave_unsupported(code) => ("removeThere", Forgotten { remove_on_device: true, pending: false }),
+            // This device cannot dial it later to ask, and its key goes from here now.
+            Err(_) if device.held => ("removeThere", Forgotten { remove_on_device: true, pending: false }),
             // The pinned host key stays, so only this device can take the request later.
             Err(_) => match running.leaving.as_ref().map_err(|code| *code).and_then(|leaving| leaving.add(device.clone())) {
                 Ok(()) => ("pending", Forgotten { remove_on_device: false, pending: true }),
@@ -2083,9 +2105,16 @@ impl Service {
             },
         };
         // The device is gone either way. A step that fails is reported after the others ran.
-        let unpinned = if forgotten.pending { Ok(()) } else { known_hosts::unpin(&running.layout, &device_id) };
+        // The key of a held device leaves too, unless it controls this one.
+        let unlisted = match running.peers.get(id).filter(|_| device.held) {
+            Some(peer) if peer.permissions == PeerPermissions::new(Level::custom([])) => self.remove_peer(id),
+            _ => Ok(()),
+        };
+        // This device may still dial it, so that it controls this one.
+        let pinned = forgotten.pending || running.homes.get(id).is_some();
+        let unpinned = if pinned { Ok(()) } else { known_hosts::unpin(&running.layout, &device_id) };
         ssh::forget_host(&running.layout, &device_id);
-        let outcome = unpinned.and(stopped);
+        let outcome = unpinned.and(stopped).and(unlisted);
         let _ = running.log.append(
             &Entry::new(Some(id), Some(&device.name), "forgetDevice", outcome.err().unwrap_or("ok")).with_detail(detail),
         );
@@ -2225,6 +2254,23 @@ impl Service {
         if outcome.is_err() {
             for peer in &gone {
                 Self::line_failed(running, &peer.id);
+            }
+        }
+        // A device that dialed this one keeps no way to do so.
+        for home in running.homes.list() {
+            let _ = running.homes.remove(&home.id);
+            if let Some(hub) = running.hub.get() {
+                hub.cut(&home.id);
+            }
+        }
+        // The devices that this one controls over their own link come back with their key and no permission.
+        for mut peer in gone.into_iter().filter(|peer| self.device(&peer.id).is_some_and(|device| device.held)) {
+            peer.permissions = PeerPermissions::new(Level::custom([]));
+            peer.shell_until = None;
+            peer.files_grant = None;
+            let _ = running.peers.insert(peer.clone());
+            if let Ok(keys) = &running.keys {
+                let _ = keys.install(&peer, &running.peers.networks());
             }
         }
         let _ = running.log.append(&Entry::new(

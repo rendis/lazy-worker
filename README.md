@@ -219,7 +219,7 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 
 ## Windows
 
-A Windows version is being built. It is not in the downloads yet. It connects to your Macs and accepts no connection from the network, so nothing stays open on the Windows device. What its first version does:
+A Windows version is being built. It is not in the downloads yet. It opens the connection to your Macs, also to be controlled from them, and accepts none from the network, so no port stays open on the Windows device. What its first version does:
 
 | | Mac | Windows |
 | --- | --- | --- |
@@ -230,7 +230,8 @@ A Windows version is being built. It is not in the downloads yet. It connects to
 | Mailbox with a paired Mac | Yes | Yes |
 | Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
 | Screen, files and app windows of another device | Yes | Not yet |
-| Being controlled from another device | Yes | Not yet |
+| Being controlled from a Mac: tools, actions and terminal | Yes | Yes |
+| Its own screen, files and apps from another device | Yes | Not yet |
 | Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
 
 What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows).

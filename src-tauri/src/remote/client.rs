@@ -9,7 +9,8 @@ use super::{
     controlled::{Controlled, Store},
     identity::DeviceId,
     hub_channels::HubChannels,
-    ssh::{self, RemoteCommand},
+    route::Route,
+    ssh,
     wire::{read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
     Layout,
 };
@@ -482,30 +483,18 @@ impl End for SshEnd {
 
 impl Transport for SshTransport {
     fn open(&self, device: &Controlled) -> Result<Pipes, &'static str> {
-        if device.held {
-            return super::control_link::open(&self.channels, &device.id, &Opening::Dispatch);
-        }
+        let route = Route::to(device, self.routes.as_ref(), &self.channels)?;
         if !self.configured.load(Ordering::Acquire) {
             ssh::write_config(&self.layout)?;
             self.configured.store(true, Ordering::Release);
         }
-        let destination = match &self.routes {
-            Some(store) => store.address(device)?,
-            None => device.destination()?,
-        };
-        let peer = DeviceId::parse(&device.id)?;
-        spawn(ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?)
+        route.open(&self.layout, &DeviceId::parse(&device.id)?, &Opening::Dispatch)
     }
 
     fn renew(&self, device: &Controlled) {
-        if device.held {
-            return;
-        }
-        let destination = match &self.routes {
-            Some(store) => store.address(device),
-            None => device.destination(),
-        };
-        if let (Ok(destination), Ok(peer)) = (destination, DeviceId::parse(&device.id)) {
+        // A link that the device keeps open has no master here.
+        let Ok(Route::Dial(destination)) = Route::to(device, self.routes.as_ref(), &self.channels) else { return };
+        if let Ok(peer) = DeviceId::parse(&device.id) {
             let _ = ssh::stop_master(&self.layout, &destination, &peer);
         }
     }

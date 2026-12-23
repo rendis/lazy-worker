@@ -3,14 +3,16 @@ import claudeIcon from "../../assets/apps/claude.svg";
 import notesIcon from "../../assets/apps/notes.svg";
 import safariIcon from "../../assets/apps/safari.svg";
 import {
+  type CapabilityId,
   type AccessLevel, type AppMirror, type AppMirrorPermission, type AppMirrorStatus, type SmoothMirror, type Controller, type DeclaredCapability, type DevicesOverview, type DiscoveredDevice, type HubShare, type KeysWarning,
   type OpenedPairing, type PairingPermissions, type PairingState, type RemoteAccess, type RemoteApp, type RemoteDevice,
   type RemoteLogEntry, type ScreenSharing, type ShellState, type Status, type Statuses, type UpdateStatus, levelAllows, offStatus,
 } from "../desktop-types";
+import { system } from "../system";
 import { PROTOCOL, type Session, refusal } from "../remote";
 import { type ToolId } from "../tools";
 import { previewQuery, previewVersion } from "./base";
-import { previewGate, previewPermissions, previewStates, remoteId } from "./gate";
+import { previewGate, previewHeldFacts, previewHeldId, previewPermissions, previewStates, remoteId } from "./gate";
 import { loadPreviewPreferences } from "./preferences";
 import { copyText } from "./system";
 
@@ -64,6 +66,15 @@ function previewHubShareOf(id: string, online: boolean | null): Pick<RemoteDevic
   return { share: { ...share, noProviders: [...share.noProviders ?? []] }, shareChannels: ready ? 2 : 0, shareServices: services };
 }
 let previewLog: RemoteLogEntry[] | undefined;
+
+/** What the previewed system has behind a capability, as `Capability::exists` answers it. */
+function previewOffers(id: CapabilityId): boolean {
+  const { can } = system;
+  if (id === "applications") return can.applications;
+  if (id === "useApplications") return can.deviceWindows;
+  if (id === "meetings") return can.meetings;
+  return id !== "screen" || can.screenSharing;
+}
 
 /** The registry of the browser preview, as `capabilities::registry` answers it. */
 const previewCapabilities: DeclaredCapability[] = [
@@ -224,9 +235,9 @@ function previewDeviceList(now: number): DevicesOverview {
         const files = filesEnded ? null : controller.files;
         return { ...controller, shell, files, permissions: { ...controller.permissions, shell: shell !== null, files: files !== null } };
       }),
-      capabilities: previewCapabilities.map(capability => ({ ...capability })),
+      capabilities: previewCapabilities.filter(({ id }) => previewOffers(id)).map(capability => ({ ...capability })),
       pairingLevel: previewPairingLevel(),
-      recommendedLevel: { kind: "custom", capabilities: ["tools", "awake", "passThrough", "providers", "hub", "applications", "actions", "mailbox", "screen"] },
+      recommendedLevel: { kind: "custom", capabilities: ["tools", "awake", "passThrough", "providers", "hub", "applications", "actions", "mailbox", "screen"].filter(id => previewOffers(id as CapabilityId)) as CapabilityId[] },
       socket: { listening: true, error: null },
       warnings: previewWarningList().map(warning => ({ ...warning })),
     },
@@ -289,6 +300,7 @@ export async function getSession(): Promise<Session> {
   previewGate("getSession");
   const device = previewDevices().devices.find(item => item.id === remoteId);
   return {
+    ...(remoteId === previewHeldId ? previewHeldSystem : {}),
     device: { id: remoteId ?? "", name: device?.name ?? "Device", kind: device?.kind ?? "desktop" },
     permissions: previewPermissions(),
     shell: previewShellOf(remoteId ?? ""),
@@ -340,6 +352,7 @@ export async function remoteStatuses(id: string): Promise<Statuses> {
 export async function remoteSession(id: string): Promise<Session> {
   const session = { ...(await getSession()), shell: previewShellOf(id), device: { id, name: "", kind: "desktop" as const } };
   if (previewRestarting.has(id)) throw "appNotRunning";
+  if (id === previewHeldId) Object.assign(session, previewHeldSystem);
   return { ...session, version: previewOlder.get(id) ?? session.version };
 }
 
@@ -534,6 +547,7 @@ export async function discoverDevices(): Promise<DiscoveredDevice[]> {
     },
     { name: "Mac mini de la sala", host: "mac-mini-de-la-sala.local", port: 22, pairing: null },
     // `?many-found` fills the list like a busy office network.
+    ...(previewQuery.has("held") ? [{ name: "PC del taller", host: "pc-del-taller.local", port: 22, pairing: { account: "device", id: previewHeldId, dials: true } }] : []),
     ...(previewQuery.has("many-found") ? Array.from({ length: 12 }, (_, at) => ({
       name: `MacBook de la oficina ${at + 1}`, host: `macbook-oficina-${at + 1}.local`, port: 22, pairing: null,
     })) : []),
@@ -571,12 +585,26 @@ export async function closePairing(): Promise<void> {
   Object.assign(previewPairing, { open: false, expires: null, attemptsLeft: 0 });
 }
 
-export async function pairDevice(user: string, host: string, port: number | null, code: string): Promise<RemoteDevice> {
+/** A device that keeps its link here: with `?held` it can be paired, and with `?held=paired` it is paired already. */
+function previewHeld(id: string): RemoteDevice {
+  return {
+    id, name: "PC del taller", kind: "desktop", user: "device", host: "pc-del-taller.local", port: 22, added: Math.floor(Date.now() / 1000), held: true,
+    online: true, tools: [], apps: { pinned: [] }, share: {}, shareChannels: 0, shareServices: 0,
+  };
+}
+if (previewQuery.get("held") === "paired") previewDeviceAdditions.push(previewHeld(previewHeldId));
+/** What a held device says of its system. */
+const previewHeldSystem: Pick<Session, "offers" | "system"> = {
+  offers: { capabilities: ["tools", "awake", "passThrough", "providers", "hub", "actions", "mailbox"], files: false },
+  system: previewHeldFacts,
+};
+
+export async function pairDevice(user: string, host: string, port: number | null, code: string, dials?: string): Promise<RemoteDevice> {
   await new Promise(resolve => setTimeout(resolve, 900));
   if (!/^\d{6}$/.test(code)) throw "pairingCodeInvalid";
   // A preview takes one code, so a wrong one can be tried too.
   if (code !== "123456") throw "wrongCode";
-  const device: RemoteDevice = {
+  const device: RemoteDevice = dials ? previewHeld(dials) : {
     id: Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(""),
     name: host, kind: "desktop", user, host, port: port ?? 22, added: Math.floor(Date.now() / 1000), online: true,
     tools: [], apps: { pinned: [] }, share: {}, shareChannels: 0, shareServices: 0,

@@ -37,7 +37,7 @@
 //! The hub that controls a device uses the same path the other way for what it shares
 //! (`mux:hub:<service>`, `super::hub`): the hub opens the link, and the device opens the streams.
 
-use super::{client, destination::Destination, identity::DeviceId, mux, ssh, Layout};
+use super::{client, identity::DeviceId, mux, route::Route, ssh, wire::Opening, Layout};
 use crate::platform::Duplex;
 use crate::providers::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
 use std::{
@@ -178,8 +178,8 @@ impl StreamName {
     }
 }
 
-/// Finds where a controlled device answers now.
-pub type Addresses = dyn Fn(&str) -> Result<Destination, &'static str> + Send + Sync;
+/// Finds how a device is reached now.
+pub type Routes = dyn Fn(&str) -> Result<Route, &'static str> + Send + Sync;
 
 type Key = (String, Service);
 
@@ -199,7 +199,7 @@ impl Opened {
 /// The links of this Mac to the services of the devices it controls, over the system ssh.
 pub struct SshStreams {
     layout: Layout,
-    addresses: Box<Addresses>,
+    routes: Box<Routes>,
     configured: AtomicBool,
     idle: Duration,
     links: Arc<Mutex<HashMap<Key, Arc<Opened>>>>,
@@ -208,25 +208,24 @@ pub struct SshStreams {
 }
 
 impl SshStreams {
-    pub fn new(layout: Layout, addresses: Box<Addresses>) -> Self {
-        Self::with_idle(layout, addresses, LINK_IDLE)
+    pub fn new(layout: Layout, routes: Box<Routes>) -> Self {
+        Self::with_idle(layout, routes, LINK_IDLE)
     }
 
     /// The same, with links that close after carrying nothing for `idle`.
-    pub fn with_idle(layout: Layout, addresses: Box<Addresses>, idle: Duration) -> Self {
-        Self { layout, addresses, configured: AtomicBool::new(false), idle, links: Arc::default(), opening: Mutex::default() }
+    pub fn with_idle(layout: Layout, routes: Box<Routes>, idle: Duration) -> Self {
+        Self { layout, routes, configured: AtomicBool::new(false), idle, links: Arc::default(), opening: Mutex::default() }
     }
 
-    /// Starts `ssh -- lw-<device id> lw` with the name in its first line, on an SSH connection of its
-    /// own: one session for the whole link, so it never shares a master with anything else.
+    /// Opens a session with the name in its first line. Over SSH it has a connection of its own: one session
+    /// for the whole link, so it never shares a master with anything else.
     fn ssh(&self, device: &str, name: &StreamName) -> Result<client::Pipes, &'static str> {
         let peer = DeviceId::parse(device)?;
         if !self.configured.load(Ordering::Acquire) {
             ssh::write_config(&self.layout)?;
             self.configured.store(true, Ordering::Release);
         }
-        let destination = (self.addresses)(device)?;
-        client::spawn(ssh::stream_command(&self.layout, &destination, &peer, name)?)
+        (self.routes)(device)?.open(&self.layout, &peer, &Opening::Stream(name.clone()))
     }
 
     /// Opens the link of the hub to one service of its own (`mux:hub:<service>`). The hub keeps it.

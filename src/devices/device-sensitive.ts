@@ -1,3 +1,4 @@
+import { desktop } from "../bridge/desktop";
 import type { FilesMode, FilesScope, FilesUntil } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
 import { fill, h, icon, setAttribute, setText } from "../ui/dom";
@@ -28,7 +29,8 @@ export type SensitiveState = {
   busy?: boolean;
 };
 
-export const sensitiveIds: SensitiveId[] = ["files", "shell"];
+/** The ones that this system can give. */
+export const sensitiveIds: SensitiveId[] = desktop.system.can.remoteFiles ? ["files", "shell"] : ["shell"];
 const sensitiveText: Record<SensitiveId, { icon: string; label: Message; off: Message }> = {
   files: { icon: "folder", label: "permFiles", off: "sensFilesOff" },
   shell: { icon: "terminal", label: "permShell", off: "sensShellOff" },

@@ -1,8 +1,8 @@
 //! The hub side of the services that this Mac shares with the devices it controls.
 //!
-//! This Mac is the hub. The devices it controls never control it and never connect to it, in any
-//! sense, so the hub needs no Remote Login. A service flows from the hub to a device only through
-//! SSH sessions that the hub opens to that device.
+//! This device is the hub. The devices it controls never control it. A service flows from the hub to a device only
+//! through links that the hub opens to that device: an SSH session of its own, or one stream on the link that a device
+//! without an SSH server keeps open to the hub (`super::route`).
 //!
 //! For each device it controls, the hub shares everything that is on here, less what the person
 //! here kept back from that device (`controlled::Share`). For each device and each service shared

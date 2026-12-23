@@ -2,7 +2,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type CapabilityId, type RemoteAccess } from "../desktop-types";
 import { type Session, refusal } from "../remote";
+import { type SystemFacts, system } from "../system";
 import { native, previewQuery } from "./base";
+import { previewSystem } from "./facts";
 
 /** A preview shows the remote access state with `?remote=off|password|keys|outdated|nouser`. The actions change it until the page reloads. */
 export const previewStates: Record<string, RemoteAccess> = {
@@ -23,6 +25,11 @@ export const remoteId: string | null = (() => {
   if (!native) return remoteParam;
   return getCurrentWindow().label === `remote-${remoteParam}` && /^[0-9a-f]{32}$/.test(remoteParam) ? remoteParam : null;
 })();
+/** The sample device that keeps its link here (`?held`), and its system. */
+export const previewHeldId = "49b9f296c6d928710199384adf48beaf";
+export const previewHeldFacts = previewSystem("windows");
+/** The system that the page is about: the one of the device, in a window that controls it. */
+export const previewedSystem = (): SystemFacts => remoteId === previewHeldId ? previewHeldFacts : system;
 export const linkListeners = new Set<(error: string | undefined) => void>();
 let linkState: string | undefined;
 export function reportLink(error: string | undefined): void {

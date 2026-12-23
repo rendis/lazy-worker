@@ -278,6 +278,8 @@ enum Use {
     Mirror,
     /// A terminal shell of this app on a device that it controls, named by that device.
     Terminal,
+    /// The link that a device keeps open so that this one controls it. Nothing that it may do here covers it.
+    Control,
 }
 
 /// One listed connection. A shell session and a stream are listed too, so that revoking, cutting,
@@ -662,8 +664,18 @@ fn control(shared: &Arc<Shared>, id: &str, stream: Duplex) {
             // The thread that reads the input holds the stream until it ends.
             whole.end();
         }
+        Some(Opening::Stream(name)) => serve_stream(reader, writer, registered, &mut slot, shared, id, (Some(name), Caller::Link)),
         _ => reply(&mut writer, "commandNotAllowed"),
     }
+}
+
+/// Who brought a session to this app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    /// The helper that sshd started, over the socket of the app. The kernel names it, and it is checked.
+    Socket,
+    /// The device at the other end of a link that this app opened itself, to the host key that pairing bound.
+    Link,
 }
 
 /// Serves one link of a peer: to a provider server or the Pass-through of this device, or the link
@@ -680,10 +692,9 @@ fn serve_stream(
     slot: &mut Slot,
     shared: &Arc<Shared>,
     id: &str,
-    name: &str,
+    (name, caller): (Option<super::stream::StreamName>, Caller),
 ) {
     use super::stream::{Service, StreamName};
-    let name = StreamName::parse(name);
     let (used, refused) = match name {
         Some(StreamName::Link(Service::PassThrough)) => ("passThroughStream", "passThroughStreamRefused"),
         Some(StreamName::Link(Service::Screen)) => ("screenStream", "screenStreamRefused"),
@@ -704,11 +715,13 @@ fn serve_stream(
     if !reader.buffer().is_empty() {
         return refuse(&mut writer, "badHello");
     }
-    let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
-    match confirms(shared, &registered, askpass::Claim::Peer { id, key: &key }) {
-        Ok(()) => {}
-        Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
-        Err(code) => return refuse(&mut writer, code),
+    if caller == Caller::Socket {
+        let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
+        match confirms(shared, &registered, askpass::Claim::Peer { id, key: &key }) {
+            Ok(()) => {}
+            Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
+            Err(code) => return refuse(&mut writer, code),
+        }
     }
     // Providers covers the provider servers of this device, Pass-through its Pass-through, and
     // Screen its screen. The link of a hub comes only from a device whose level here grants Hub.
@@ -723,6 +736,7 @@ fn serve_stream(
     let (max, kind) = match linked {
         Service::Screen => (MAX_SCREENS_PER_PEER, Use::Screen),
         Service::UseApplication => (MAX_MIRRORS_PER_PEER, Use::Mirror),
+        Service::Control => (MAX_STREAMS_PER_PEER, Use::Control),
         _ => (MAX_STREAMS_PER_PEER, Use::Stream),
     };
     if register(shared, slot, id, max, listed, kind).is_err() {
@@ -965,7 +979,7 @@ fn connection(stream: LocalStream, mut slot: Slot) {
         if shell.is_some() {
             return reply(&mut writer, "badHello");
         }
-        return serve_stream(reader, writer, registered, &mut slot, &shared, &id, &name);
+        return serve_stream(reader, writer, registered, &mut slot, &shared, &id, (super::stream::StreamName::parse(&name), Caller::Socket));
     }
     // A stream answers its own refusal above, as a refused stream.
     let key = shared.peers.get(&id).map(|peer| peer.public_key).unwrap_or_default();

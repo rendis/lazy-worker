@@ -39,6 +39,9 @@ pub fn find_program(name: &Path, folders: &[PathBuf], endings: Option<&str>) -> 
         .find(|path| path.is_file())
 }
 
+/// PowerShell and the programs it starts write in the code page of the console, which loses every letter outside it.
+const UTF8_OUTPUT: &str = "try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new() } catch {}; ";
+
 /// The arguments that give one line to the shell.
 pub fn line_arguments(line: &str) -> Vec<OsString> {
     ["-NoLogo", "-NoProfile", "-Command", line].map(OsString::from).to_vec()
@@ -80,7 +83,7 @@ impl UserSession for Session {
         if let Ok(path) = std::env::join_paths(self.command_path()) {
             env.push(("PATH".into(), path.to_string_lossy().into_owned()));
         }
-        Run { program: self.login_shell(), args: line_arguments(line), env, cwd: self.home(), io: Io::Captured }
+        Run { program: self.login_shell(), args: line_arguments(&format!("{UTF8_OUTPUT}{line}")), env, cwd: self.home(), io: Io::Captured }
     }
 
     fn keeps(&self, name: &str) -> bool {

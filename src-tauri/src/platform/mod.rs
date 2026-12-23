@@ -176,7 +176,9 @@ pub use secrets::{Secret, SecretName, SecretStore};
 pub use session_activity::SessionActivity;
 pub use app_mirror::{valid_bundle_id, AppMirror, MirrorPermission, MirrorProcess, MirrorSession, MirrorSize, MirrorStatus, MirrorWords, MIRROR_FAILED, MIRROR_NEEDS_SHELL, MIRROR_NOT_ALLOWED, MIRROR_UNSUPPORTED};
 pub use settings::{Pane, SystemSettings};
-pub use shell_host::{HostedShell, ShellControl, ShellHost};
+pub use shell_host::{HostedShell, ShellHost};
+#[cfg(any(windows, test))]
+pub use shell_host::ShellControl;
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::{Setup, Terminal};
 pub use language_model::{Embedding, LanguageModel};
@@ -237,7 +239,10 @@ pub struct Capabilities {
     /// The files of another device, and those of this one for it.
     pub remote_files: bool,
     pub secrets: bool,
-    /// Another device can control this one.
+    /// Another device can control this one, whichever of the two dials.
+    pub controlled: bool,
+    /// The system has an SSH server that another device dials. Without one, this device dials its controllers
+    /// (`remote::control_link`).
     pub remote_login: bool,
     /// The screen of a paired device, and this one for others.
     pub screen_sharing: bool,

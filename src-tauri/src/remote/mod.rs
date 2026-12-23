@@ -39,6 +39,7 @@ pub mod pairing_key;
 pub mod peers;
 pub mod pick;
 pub mod procs;
+pub mod route;
 pub mod screen;
 pub mod server;
 pub mod service;

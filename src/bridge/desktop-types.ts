@@ -796,6 +796,8 @@ export type RemoteDevice = {
   port: number;
   /** Unix seconds when the pairing ended. */
   added: number;
+  /** It has no server to dial: it keeps a link open to this device, and everything goes through it. */
+  held?: boolean;
   /** `null` until the first reachability check ends. */
   online: boolean | null;
   /** Why a device that is there does not let this Mac in: it removed this Mac, or its remote access is off. */
@@ -848,7 +850,11 @@ export type OpenedPairing = { code: string; account: string; expires: number };
 export type DiscoveredDevice = {
   name: string; host: string; port: number;
   /** What its open pairing window announced on this network. It is a hint: the code is still needed to pair. */
-  pairing: { account: string; id: string } | null;
+  pairing: {
+    account: string; id: string;
+    /** It has no server to dial, so it opens the link to this device itself once the code is typed here. */
+    dials?: boolean;
+  } | null;
 };
 /** What a pairing grants: its level. Screen is one capability of it. */
 export type PairingPermissions = { level: AccessLevel };

@@ -17,10 +17,10 @@
 
 use super::{
     client::{End, Pipes},
-    destination::Destination,
     identity::DeviceId,
+    route::Route,
     terminal::{self, Frame, Pacer},
-    wire::{read_line, MAX_RESPONSE_LINE},
+    wire::{read_line, Opening, MAX_RESPONSE_LINE},
     Layout,
 };
 use crate::platform::console;
@@ -142,8 +142,8 @@ pub struct Opened {
 
 /// Opens a shell on `destination`, with ssh on a connection of its own. It waits for the login, so call
 /// it off the main thread.
-pub fn open(layout: &Layout, destination: &Destination, peer: &DeviceId) -> Result<Opened, &'static str> {
-    Opened::on(super::client::spawn(super::ssh::shell_command(layout, destination, peer)?)?)
+pub fn open(route: &Route, layout: &Layout, peer: &DeviceId) -> Result<Opened, &'static str> {
+    Opened::on(route.open(layout, peer, &Opening::Shell)?)
 }
 
 /// What the program sends that the app passes on, paced.

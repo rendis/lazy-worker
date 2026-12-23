@@ -174,6 +174,21 @@ mod tests {
         fn shell_host(&self) -> Arc<dyn ShellHost> {
             self.0.clone()
         }
+
+        fn pass_through_stream(&self, _: &str) -> Result<crate::remote::server::StreamServe, &'static str> {
+            Ok(Box::new(|mut stream| {
+                let mut asked = [0u8; 4];
+                if stream.read_exact(&mut asked).is_ok() {
+                    let _ = stream.write_all(&asked.to_ascii_uppercase());
+                }
+            }))
+        }
+
+        fn hub_link(&self, _: &str, _: &Service) -> Result<crate::remote::server::StreamServe, &'static str> {
+            Ok(Box::new(|mut stream| {
+                let _ = stream.write_all(b"held");
+            }))
+        }
     }
 
     /// The controlled device `ID_B` and its controller `ID_A`, with a link between them that the first one opened.
@@ -280,6 +295,36 @@ mod tests {
         assert_eq!(clients.call(&device(), &statuses()), Err("sshUnreachable"));
         rig.dial();
         assert_eq!(clients.call(&device(), &statuses()), Ok(json!("done")));
+        rig.server.stop();
+    }
+
+    #[test]
+    fn the_services_of_both_sides_go_through_the_link_with_their_own_capability() {
+        let rig = Rig::new("control-services");
+        let layout = crate::remote::Layout::open(&scratch("control-services-app"), &std::env::temp_dir()).unwrap();
+        let channels = rig.channels.clone();
+        let streams = crate::remote::stream::SshStreams::new(layout, Box::new(move |_| Ok(crate::remote::route::Route::Held(channels.clone()))));
+        let read = |mut stream: crate::providers::DeviceStream| {
+            let mut text = Vec::new();
+            let _ = stream.writer.write_all(b"ping");
+            let _ = stream.reader.read_to_end(&mut text);
+            String::from_utf8(text).unwrap()
+        };
+        // The controller uses the internet of the device, while the person there allows it.
+        rig.peers.set_permissions(ID_A, Level::custom([])).unwrap();
+        assert!(read(streams.open_service(ID_B, &Service::PassThrough).unwrap()).contains("notPermitted"));
+        rig.peers.set_permissions(ID_A, Level::custom([crate::capabilities::Capability::PassThrough])).unwrap();
+        assert!(read(streams.open_service(ID_B, &Service::PassThrough).unwrap()).ends_with("PING"));
+        // The controller shares its own internet with the device, which needs Hub there. It sends nothing before the answer.
+        let shared = || {
+            let mut text = String::new();
+            let _ = streams.open_link(ID_B, &Service::PassThrough).unwrap().reader.read_to_string(&mut text);
+            text
+        };
+        assert!(shared().contains("notPermitted"));
+        rig.peers.set_permissions(ID_A, Level::custom([crate::capabilities::Capability::Hub])).unwrap();
+        assert_eq!(shared(), "{\"ok\":\"stream\"}\nheld");
+        streams.stop();
         rig.server.stop();
     }
 

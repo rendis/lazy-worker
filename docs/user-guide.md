@@ -47,12 +47,14 @@ The Windows version is being built, and is not in the downloads yet. This guide 
 | Mailbox with a paired Mac | Yes | Yes |
 | Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
 | Screen, files and app windows of another device | Yes | Not yet |
-| Being controlled from another device | Yes | Not yet |
+| Being controlled from a Mac: tools, actions and terminal | Yes | Yes |
+| Its own screen, files and apps from another device | Yes | Not yet |
 | Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
 
 Why it leaves something out, and what to do instead:
 
-- **Being controlled.** The Windows device connects to your Macs and none connects to it: Lazy Worker opens no port to the network there. What it shares with a Mac travels over the link that it opened itself, so it works while Lazy Worker is open on Windows.
+- **Being controlled.** A Mac controls a Windows device as it does another Mac: press **Allow control** on Windows and type the code on the Mac. The difference is who connects. The Windows device opens the link to the Mac and keeps it open, so no port waits for a connection on Windows, and remote access must be on at the Mac; if it is off, **Connect a device** offers to turn it on. It works while Lazy Worker is open on Windows and the Mac is within reach, and it comes back by itself after a cut. Both must be on the same network the first time. A Windows device cannot control another Windows device yet.
+- **Actions and Terminal.** They run in PowerShell there.
 - **Screen, files and app windows.** They use parts of macOS on both sides. To send a file to a Mac, use the **Mailbox**.
 - **Meetings.** Hearing the call, telling the voices apart and the speech models are built for the Mac.
 - **The lid.** Windows decides what closing the lid does: **Control Panel → Power Options → Choose what closing the lid does**.
@@ -369,6 +371,8 @@ Do this on each device that others will control.
 
 1. Under **This device**, select **Turn on remote access**. If macOS already has remote login on without this protection, so that any password can try to log in, the button says **Protect remote access** instead, and it does the same.
 2. Enter your administrator password when macOS asks. Lazy Worker never sees it.
+
+On a Windows device there is nothing to turn on: it connects by itself to the devices that you allow.
 
 This turns on Remote Login for your user and limits it to keys. Nobody can log in with a password. The row then shows the real state, for example **Only paired keys can log in**.
 

@@ -92,6 +92,7 @@ pub fn system() -> System {
             keep_awake: true,
             notifications: true,
             clipboard: true,
+            controlled: true,
             discovery: true,
             login_item: true,
             settings: true,

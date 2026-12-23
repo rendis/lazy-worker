@@ -210,6 +210,35 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_action_keeps_its_letters_its_code_and_its_stop() {
+        use crate::actions::run::{spawn, Runner, State};
+        let run = |line: &str, limit| {
+            let handle = spawn(&Runner::system(), line, Duration::from_secs(limit), |_| {});
+            let until = Instant::now() + crate::test_support::WAIT_BOUND;
+            while handle.state() == State::Running {
+                assert!(Instant::now() < until, "the run did not end");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            handle.view()
+        };
+        let view = run("echo 'año 日本'; cmd /c echo camión; exit 3", 60);
+        assert_eq!((view.state, view.exit_code), (State::Finished, Some(3)));
+        assert_eq!(view.output.lines().collect::<Vec<_>>(), ["año 日本", "camión"]);
+        let missing = run("no-such-command-here", 60);
+        assert_eq!((missing.state, missing.exit_code), (State::Finished, Some(1)));
+        assert!(missing.output.contains("no-such-command-here"), "{}", missing.output);
+        assert_eq!(run("Start-Sleep 60", 1).state, State::TimedOut);
+        let handle = spawn(&Runner::system(), "Start-Sleep 60", Duration::from_secs(60), |_| {});
+        handle.stop();
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
+        while handle.state() == State::Running {
+            assert!(Instant::now() < until, "the run did not stop");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(handle.state(), State::Stopped);
+    }
+
+    #[test]
     fn the_end_of_a_job_reaches_what_its_program_started() {
         let mut job = Objects.start(&shell("(Start-Process ping.exe '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru).Id; Start-Sleep 60")).unwrap();
         let mut output = job.output().unwrap();
