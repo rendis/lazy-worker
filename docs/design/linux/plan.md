@@ -74,6 +74,8 @@ Remote access with an explained prompt, permissions per device, terminal, files,
 
 ### 6. Meetings
 
+**First, the cost of recording:** transcript and voices together, live, without a GPU: processor used, memory, delay, and the wait at the end. The models and the live features are chosen from that result, before the rest is built.
+
 Capture, models in a confined helper with no network, vault, voices, summaries, shared screens. Quality is measured with `npm run test:speech` against the Mac's numbers. A device that cannot keep up says so before recording.
 
 ### 7. Screen and app windows
