@@ -190,11 +190,12 @@ pub fn output() -> Box<dyn Write> {
     Box::new(std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(copy) }))
 }
 
+/// Set for what this app opens in a window of its own, which closes when the program ends.
+pub const OWN_WINDOW: &str = "LAZY_WORKER_OWN_WINDOW";
+
 /// Keeps the window open until a key, when it closes with this program. Without it nobody could read why it failed.
 pub fn hold_window() {
-    let mut ids = [0u32; 2];
-    // SAFETY: the buffer is valid for the count that the call is told.
-    if unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) } != 1 {
+    if std::env::var_os(OWN_WINDOW).is_none() {
         return;
     }
     eprint!("\r\nPress any key to close. ");

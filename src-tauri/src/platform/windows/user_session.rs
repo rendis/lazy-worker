@@ -135,11 +135,12 @@ impl UserSession for Session {
     fn render_own_line(&self, run: &Run) -> Result<String, Code> {
         let program = run.program.to_string_lossy();
         let args: Vec<_> = run.args.iter().map(|arg| arg.to_string_lossy()).collect();
-        // `Start-Process` puts the arguments together with no quotes of its own.
-        let plain = |arg: &str| !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-        if !run.env.is_empty() || !args.iter().all(|arg| plain(arg)) {
+        if !run.env.is_empty() || args.iter().any(|arg| arg.contains('"') || arg.ends_with('\\')) {
             return Err(UNSUPPORTED);
         }
+        // `Start-Process` gives the arguments as one text, with no quotes of its own.
+        let plain = |arg: &str| !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        let args: Vec<String> = args.iter().map(|arg| if plain(arg) { arg.to_string() } else { format!("\"{arg}\"") }).collect();
         Ok(format!("Start-Process -Wait -NoNewWindow -FilePath {} -ArgumentList {}", quoted(&program), quoted(&args.join(" "))))
     }
 }
@@ -167,7 +168,10 @@ mod tests {
             Session.render_own_line(&run(&["shell", "0a1b", "2c"])).unwrap(),
             r"Start-Process -Wait -NoNewWindow -FilePath 'C:\Users\it''s me\lazy-worker.exe' -ArgumentList 'shell 0a1b 2c'"
         );
-        assert!(Session.render_own_line(&run(&["a b"])).is_err());
+        let line = Session.render_own_line(&run(&["provider-launch", r"C:\it's me\x.sock"])).unwrap();
+        assert!(line.ends_with(r#"-ArgumentList 'provider-launch "C:\it''s me\x.sock"'"#), "{line}");
+        assert!(Session.render_own_line(&run(&["a\"b"])).is_err());
+        assert!(Session.render_own_line(&run(&[r"C:\a b\"])).is_err());
     }
 
     #[test]
