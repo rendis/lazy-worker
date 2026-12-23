@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-const SSHD: &str = "/usr/sbin/sshd";
+pub const SSHD: &str = "/usr/sbin/sshd";
 const SSHD_CONFIG: &str = "/etc/ssh/sshd_config";
 const DROP_IN_DIR: &str = "/etc/ssh/sshd_config.d";
 const DROP_IN: &str = "/etc/ssh/sshd_config.d/000-lazy-worker.conf";
@@ -111,6 +111,11 @@ fn sshd_accepts(dir: &Path, text: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Whether this device has the server at all.
+pub fn installed() -> bool {
+    Path::new(SSHD).exists()
+}
+
 /// Whether the server takes connections of this device.
 pub fn listening() -> bool {
     let address = SocketAddr::from(([127, 0, 0, 1], 22));
@@ -160,6 +165,22 @@ fn config_includes_drop_ins(config: &str) -> bool {
     })
 }
 
+/// The commands that write each line of our settings.
+fn echo_settings() -> String {
+    SETTINGS.map(|line| format!("echo '{line}'")).join("; ")
+}
+
+/// Puts our settings where a server that is not installed yet reads them from its first start.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn first_drop_in_step() -> String {
+    format!("umask 022; /bin/mkdir -p {DROP_IN_DIR} && {{ {}; }} > {DROP_IN} || exit 1;", echo_settings())
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn remove_drop_in_step() -> String {
+    format!("/bin/rm -f {DROP_IN};")
+}
+
 /// The steps that write our drop-in. The text holds no double quote and no backslash, so it
 /// needs no escaping where a system wraps the script, and no data from outside. A copy of the file that is there
 /// is kept first. The new file is copied in place and `sshd -t` checks it. When the server
@@ -168,11 +189,7 @@ fn config_includes_drop_ins(config: &str) -> bool {
 /// A device that never had its server on may have no host keys, and `sshd -t` refuses any text
 /// without one, so the missing default keys are made first, as the system does when sshd first starts.
 pub fn drop_in_steps() -> String {
-    let lines = SETTINGS
-        .iter()
-        .map(|line| format!("echo '{line}'"))
-        .collect::<Vec<_>>()
-        .join("; ");
+    let lines = echo_settings();
     format!(
         "/usr/bin/grep -Eqi '^[[:space:]]*Include[[:space:]].*{DROP_IN_DIR}/' {SSHD_CONFIG} || exit 3; \
          [ -d {DROP_IN_DIR} ] || /bin/mkdir -m 755 {DROP_IN_DIR} || exit 1; \

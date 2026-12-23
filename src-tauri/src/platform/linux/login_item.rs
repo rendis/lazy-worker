@@ -2,7 +2,7 @@
 //! of the desktop list.
 
 use super::{entry, IDENTIFIER};
-use crate::platform::{login_item::AT_LOGIN, Code, LoginItem};
+use crate::platform::{own_program, login_item::AT_LOGIN, Code, LoginItem};
 use gtk::glib::{self, KeyFile, KeyFileFlags};
 use std::{fs, path::PathBuf, sync::Arc};
 
@@ -41,7 +41,7 @@ impl LoginItem for Autostart {
                 _ => Ok(()),
             };
         }
-        let program = std::env::current_exe().map_err(|_| FAILED)?;
+        let program = own_program().map_err(|_| FAILED)?;
         let command = entry::command([program.to_str().ok_or(FAILED)?, AT_LOGIN]);
         let file = KeyFile::new();
         for (key, value) in [("Type", "Application"), ("Name", "Lazy Worker"), ("Icon", "lazy-worker"), ("Exec", &command)] {

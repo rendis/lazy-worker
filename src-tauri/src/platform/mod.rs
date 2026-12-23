@@ -345,6 +345,21 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 
 pub use imp::UPDATE_ENDS_APP;
 
+/// The program of this process, as it was when it started: an update may replace the file while the app runs.
+pub fn own_program() -> std::io::Result<std::path::PathBuf> {
+    static PROGRAM: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    if let Some(program) = PROGRAM.get() {
+        return Ok(program.clone());
+    }
+    let program = std::env::current_exe()?;
+    Ok(PROGRAM.get_or_init(|| program).clone())
+}
+
+/// Runs the task that this process was started for as an administrator, and gives its exit code.
+pub fn administer_if_requested() -> Option<i32> {
+    imp::administer_if_requested()
+}
+
 /// What the windows need before the first one is made.
 pub fn prepare_windows() {
     imp::prepare_windows();

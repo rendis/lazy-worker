@@ -547,7 +547,7 @@ impl Service {
         let helper = if cfg!(feature = "local-preview") {
             None
         } else {
-            std::env::current_exe().and_then(std::fs::canonicalize).ok()
+            crate::platform::own_program().and_then(std::fs::canonicalize).ok()
         };
         let layout = Layout::open(config_dir, &std::env::temp_dir());
         let processes = app.state::<crate::platform::System>().processes.clone();
@@ -1156,7 +1156,7 @@ impl Service {
     }
 
     fn protected(&self, running: &Running) -> Vec<PathBuf> {
-        let program = std::env::current_exe().ok();
+        let program = crate::platform::own_program().ok();
         files::protected_paths(running.layout.remote_dir().parent(), running.home.as_deref(), program.as_deref())
     }
 
@@ -2180,6 +2180,9 @@ pub struct LinkStreams {
     /// On this device: the link of each hub that controls it.
     pub hubs: std::collections::BTreeMap<String, usize>,
 }
+
+#[cfg(test)]
+mod by_hand;
 
 #[cfg(test)]
 mod tests {

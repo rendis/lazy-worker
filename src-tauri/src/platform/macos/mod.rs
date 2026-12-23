@@ -140,6 +140,11 @@ pub fn documents() -> Arc<dyn super::Documents> {
 }
 
 /// WebKit starts its other processes again by itself.
+/// The administrator prompt of this system starts no process of this program.
+pub fn administer_if_requested() -> Option<i32> {
+    None
+}
+
 /// AppKit needs nothing before its first window.
 pub fn prepare_windows() {}
 

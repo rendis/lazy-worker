@@ -179,7 +179,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     });
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
-    const accessBody = tabBody(access.root, screenRow, mirrorBox.root, smoothBox.root, pairingRow, cut);
+    const accessBody = tabBody(access.root, desktop.system.can.screenSharing && screenRow, mirrorBox.root, smoothBox.root, pairingRow, cut);
     // Allow control without remote access leads here: the Access tab opens and its Turn on button takes the focus.
     ctx.revealAccess = () => {
       tabs.select("access", true);

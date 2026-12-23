@@ -276,7 +276,7 @@ fn config(server: &ProviderServer, key: Option<keys::Secret>) -> Config {
 
 impl Providers {
     pub fn new(keys: Box<dyn KeyStore>, launches: launches::Store, processes: Arc<dyn Processes>) -> Self {
-        let program = std::env::current_exe().unwrap_or_default();
+        let program = crate::platform::own_program().unwrap_or_default();
         let providers = Self::with(keys, handoff_directory(), program, std::env::temp_dir().join("lazy-worker"), launches, processes);
         let watched = Arc::downgrade(&providers.0);
         thread::spawn(move || watch(watched));

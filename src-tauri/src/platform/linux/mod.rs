@@ -1,6 +1,7 @@
 //! The Linux adapters, one file per intent. An intent that Linux has no adapter for answers `unsupported`, and its flag in
 //! `capabilities` stays off, so the webview says so instead of offering it.
 
+mod administrator;
 mod applications;
 mod bus;
 pub mod child;
@@ -26,13 +27,15 @@ mod processes;
 mod secrets;
 mod session_activity;
 mod settings;
+mod ssh_server;
 mod terminal;
 pub mod tray_icon;
 mod web_page;
 mod web_process;
 mod window;
 
-pub use super::unsupported::{screen, ssh_server};
+pub use super::unsupported::screen;
+pub use administrator::run_if_requested as administer_if_requested;
 #[cfg(test)]
 pub use super::{unix::symlink, unsupported::mark_out_of_backup};
 
@@ -47,7 +50,7 @@ pub mod meeting_window {
 }
 
 use super::{
-    unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Documents, Jobs, SecretStore, System, SystemSettings, Terminal,
+    unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Documents, Jobs, SecretStore, SshServer, System, SystemSettings, Terminal,
     UserSession,
 };
 use std::sync::Arc;
@@ -95,6 +98,7 @@ pub fn system() -> System {
             settings: true,
             launcher: true,
             discovery: true,
+            remote_login: true,
             ..Capabilities::none()
         },
         ..unsupported::system()
@@ -148,4 +152,8 @@ pub fn terminal() -> Arc<dyn Terminal> {
 
 pub fn discovery() -> Arc<dyn Discovery> {
     discovery::adapter()
+}
+
+pub fn ssh_server() -> Arc<dyn SshServer> {
+    ssh_server::adapter()
 }

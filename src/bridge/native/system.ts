@@ -22,8 +22,8 @@ const updateProgressListeners = new Set<(progress: UpdateProgress) => void>();
 export const systemBridge = {
   /** The system of this device and what it lets the app do. */
   system,
-  /** The states of the Accessibility permission show on macOS, and in a browser preview with `?accessibility=<state>`. */
-  showsAccessibility: native ? system.name === "macos" : previewQuery.has("accessibility"),
+  /** Whether moving the pointer needs a permission. In a browser preview, with `?accessibility=<state>`. */
+  showsAccessibility: native ? system.name === "macos" || system.name === "linux" : previewQuery.has("accessibility"),
   /** True when the Devices view shows sample data, because no native app answers. */
   sampleDevices: !native,
   /** Opening at login needs an installed app, so a browser preview does not offer it. */

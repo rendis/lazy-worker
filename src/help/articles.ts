@@ -412,11 +412,12 @@ export const articles: readonly HelpArticle[] = [
     title: "helpAppearActiveTitle", summary: "helpAppearActiveSummary",
     steps: [
       { on: "macos", title: "helpAppearActiveStep1", text: "helpAppearActiveStep1Text", shot: { alt: "helpAppearActiveStep1Alt", scene: {"query":"?accessibility=required","open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-permissions"},{"click":"[aria-controls=\"settings-permissions-activity\"]"}],"target":"[data-permission-row=\"accessibility\"]"} } },
+      { on: "linux", title: "helpAppearActiveStep1", text: "helpAppearActiveStep1Text" },
       { title: "helpAppearActiveStep2", text: "helpAppearActiveStep2Text", shot: { alt: "helpAppearActiveStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"activity\"] [data-tool-power=\"activity\"]","frame":"[data-tool-card=\"activity\"]"} } },
       { title: "helpAppearActiveStep3", text: "helpAppearActiveStep3Text", shot: { alt: "helpAppearActiveStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"activity\"] .segments:has([id^=\"activity-run-mode\"])","frame":"[data-tool-card=\"activity\"]"} } },
     ],
     tip: "helpAppearActiveTip",
-    trouble: [{ on: "macos", line: "helpAppearActiveTrouble1" }],
+    trouble: [{ on: "macos", line: "helpAppearActiveTrouble1" }, { on: "linux", line: "helpAppearActiveTrouble1" }],
     related: ["keep-awake","what-is"],
     go: {"label":"awake","place":{"view":"activity","spot":"[data-tool-card=\"activity\"]"}},
   },

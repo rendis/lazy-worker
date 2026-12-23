@@ -64,6 +64,11 @@ pub use super::unix::symlink;
 #[cfg(test)]
 pub fn mark_out_of_backup(_: &Path) {}
 
+/// The administrator prompt of this system starts no process of this program.
+pub fn administer_if_requested() -> Option<i32> {
+    None
+}
+
 pub fn prepare_windows() {}
 
 pub fn watch_web_processes(

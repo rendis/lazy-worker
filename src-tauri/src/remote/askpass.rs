@@ -81,7 +81,7 @@ pub fn program() -> Option<PathBuf> {
         return Some(path);
     }
     PROGRAM
-        .get_or_init(|| std::env::current_exe().and_then(std::fs::canonicalize).ok())
+        .get_or_init(|| crate::platform::own_program().and_then(std::fs::canonicalize).ok())
         .clone()
 }
 
