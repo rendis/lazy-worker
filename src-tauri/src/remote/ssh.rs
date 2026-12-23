@@ -861,6 +861,9 @@ pub fn classify_stderr(stderr: &str) -> &'static str {
     } else if has("unable to negotiate") {
         // The other server offers none of our pinned algorithms.
         "sshAlgorithmsUnsupported"
+    } else if text.lines().any(|line| line.contains("connect to host") && line.contains("permission denied")) {
+        // A firewall here stopped the connection, so the other device never answered.
+        "sshUnreachable"
     } else if has("permission denied") {
         "sshDenied"
     } else if has("timed out") {

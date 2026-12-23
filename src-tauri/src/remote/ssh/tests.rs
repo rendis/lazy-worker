@@ -522,6 +522,7 @@ fn stderr_is_classified_into_codes() {
         ("Offending ED25519 key in /r/known_hosts:1\nHost key verification failed.", "sshHostKeyChanged"),
         ("No ED25519 host key is known for lw-ab and you have requested strict checking.\nHost key verification failed.", "sshHostKeyUnknown"),
         ("me@imac.local: Permission denied (publickey).", "sshDenied"),
+        ("ssh: connect to host imac.local port 22: Permission denied", "sshUnreachable"),
         ("Unable to negotiate with 10.0.0.9 port 22: no matching key exchange method found. Their offer: diffie-hellman-group14-sha256", "sshAlgorithmsUnsupported"),
         ("Unable to negotiate with 10.0.0.9 port 22: no matching host key type found. Their offer: ssh-rsa", "sshAlgorithmsUnsupported"),
         ("ssh: connect to host imac.local port 22: Operation timed out", "sshTimeout"),
