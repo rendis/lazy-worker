@@ -22,12 +22,14 @@
     "linux": {
       "deb": {
         "section": "utils",
-        "depends": ["libsecret-1-0", "libstdc++6", "libvulkan1", "libpipewire-0.3-0t64", "openssh-client", "pipewire-bin", "pkexec", "remmina", "remmina-plugin-vnc", "tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-spa", "xdg-desktop-portal", "xdg-terminal-exec", "zenity"],
+        "depends": ["libsecret-1-0", "libstdc++6", "libvulkan1", "libpipewire-0.3-0t64", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-gtk3", "openssh-client", "pipewire-bin", "pkexec", "remmina", "remmina-plugin-vnc", "tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-spa", "xdg-desktop-portal", "xdg-terminal-exec", "zenity"],
         "desktopTemplate": "linux/bundler.desktop",
         "files": {
           "/usr/lib/lazy-worker/meetings-llm": "binaries/linux/meetings-llm",
           "/usr/lib/lazy-worker/meetings-models": "binaries/linux/meetings-models",
           "/usr/lib/lazy-worker/meetings-speakers": "binaries/linux/meetings-speakers",
+          "/usr/share/gnome-shell/extensions/lazy-worker@rendis.com/extension.js": "linux/extension/extension.js",
+          "/usr/share/gnome-shell/extensions/lazy-worker@rendis.com/metadata.json": "linux/extension/metadata.json",
           "/usr/share/applications/com.rendis.lazyworker.desktop": "linux/com.rendis.lazyworker.desktop",
           "/usr/share/polkit-1/actions/com.rendis.lazyworker.policy": "linux/com.rendis.lazyworker.policy"
         }

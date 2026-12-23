@@ -3,9 +3,11 @@
 //! window, which the person chooses each time.
 
 use super::{
-    bus, main_thread,
+    bus,
+    input::Input,
+    main_thread,
     portal::{self, Refusal},
-    IDENTIFIER,
+    posted, IDENTIFIER,
 };
 use crate::platform::{open_private, unix::files};
 use gtk::{
@@ -29,6 +31,8 @@ const MONITOR: u32 = 1;
 /// The pointer comes apart from the picture.
 const POINTER_APART: u32 = 4;
 const WINDOW: u32 = 2;
+/// A screen that is there only for the session.
+const VIRTUAL: u32 = 4;
 const NO_POINTER: u32 = 1;
 
 /// What a session controls.
@@ -37,13 +41,24 @@ pub enum Controls {
     Pointer,
     /// The pointer and the keys, with the picture of a screen.
     Screen,
+    /// The pointer and the keys, on a screen that the desktop makes for this session.
+    OwnScreen,
 }
 
 impl Controls {
     fn devices(self) -> u32 {
         match self {
             Self::Pointer => 2,
-            Self::Screen => 1 | 2,
+            Self::Screen | Self::OwnScreen => 1 | 2,
+        }
+    }
+
+    /// The kind of the source that the session shows, and how the pointer comes with it.
+    fn shows(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Pointer => None,
+            Self::Screen => Some((MONITOR, POINTER_APART)),
+            Self::OwnScreen => Some((VIRTUAL, NO_POINTER)),
         }
     }
 }
@@ -102,6 +117,12 @@ impl Drop for Session {
     }
 }
 
+/// Whether the desktop can make a screen for a session.
+pub fn makes_screens() -> bool {
+    let kinds = || portal::interface(SCREEN_CAST).property(&portal::bus().ok()?, "AvailableSourceTypes").ok()?.get::<u32>();
+    kinds().is_some_and(|kinds| kinds & VIRTUAL != 0)
+}
+
 impl Session {
     /// Opens a session, waiting `wait` for the person. Not for the main thread.
     pub fn open(permission: &Permission, controls: Controls, wait: Duration) -> Result<Self, Refusal> {
@@ -115,10 +136,10 @@ impl Session {
             options.insert("restore_token", word);
         }
         portal::request(REMOTE_DESKTOP, "SelectDevices", options, with, REMEMBERED)?;
-        if controls == Controls::Screen {
+        if let Some((source, pointer)) = controls.shows() {
             let options = VariantDict::new(None);
-            options.insert("types", MONITOR);
-            options.insert("cursor_mode", POINTER_APART);
+            options.insert("types", source);
+            options.insert("cursor_mode", pointer);
             portal::request(SCREEN_CAST, "SelectSources", options, with, REMEMBERED)?;
         }
         let start = |options| Variant::tuple_from_iter([path.clone(), "".to_variant(), options]);
@@ -129,7 +150,7 @@ impl Session {
             return Err(Refusal::LookOnly);
         }
         permission.keep(answer.lookup("restore_token").ok().flatten());
-        if controls == Controls::Screen {
+        if controls.shows().is_some() {
             session.shown = Some(shown(&answer).ok_or(Refusal::Portal)?);
         }
         Ok(session)
@@ -170,7 +191,9 @@ impl Session {
         Ok(ObjectPath::try_from(self.path.clone()).map_err(|_| Refusal::Portal)?.to_variant())
     }
 
+    /// Sends one input, which every program of ours then knows as ours.
     fn notify(&self, method: &str, arguments: impl IntoIterator<Item = Variant>) -> Result<(), Refusal> {
+        posted::mark();
         let head = [self.object()?, VariantDict::new(None).end()];
         let arguments = Variant::tuple_from_iter(head.into_iter().chain(arguments));
         portal::interface(REMOTE_DESKTOP).call(&portal::bus()?, method, Some(&arguments), "()")?;
@@ -205,12 +228,24 @@ impl Session {
 
     /// The way to the pictures of the session.
     pub fn pictures(&self) -> Result<OwnedFd, Refusal> {
+        self.way(SCREEN_CAST, "OpenPipeWireRemote")
+    }
+
+    /// The pointer and the keys of the session, on a screen that was made for it with this size.
+    pub fn input(&self, size: (u32, u32)) -> Result<Input, Refusal> {
+        Input::open(self.way(REMOTE_DESKTOP, "ConnectToEIS")?, size).map_err(|error| {
+            eprintln!("lazy-worker: the desktop takes no input: {error}");
+            Refusal::Portal
+        })
+    }
+
+    fn way(&self, interface: &str, method: &str) -> Result<OwnedFd, Refusal> {
         let arguments = Variant::tuple_from_iter([self.object()?, VariantDict::new(None).end()]);
         let (answer, files) = portal::bus()?.call_with_unix_fd_list_sync(
             Some(portal::SERVICE),
             portal::PATH,
-            SCREEN_CAST,
-            "OpenPipeWireRemote",
+            interface,
+            method,
             Some(&arguments),
             Some(VariantTy::new("(h)").expect("a fixed type")),
             DBusCallFlags::NONE,

@@ -32,7 +32,7 @@ pub struct AppMirror {
 impl Default for AppMirror {
     fn default() -> Self {
         Self {
-            status: Mutex::new(MirrorStatus { supported: true, screen_recording: true, accessibility: true }),
+            status: Mutex::new(MirrorStatus { supported: true, screen_recording: true, accessibility: true, sign_out: false }),
             frames: Mutex::default(),
             sent: Arc::default(),
             exit: Mutex::new(Ok(())),

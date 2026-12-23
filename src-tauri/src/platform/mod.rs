@@ -357,9 +357,9 @@ pub fn own_program() -> std::io::Result<std::path::PathBuf> {
     Ok(PROGRAM.get_or_init(|| program).clone())
 }
 
-/// Runs the task that this process was started for as an administrator, and gives its exit code.
-pub fn administer_if_requested() -> Option<i32> {
-    imp::administer_if_requested()
+/// Runs this process when the app started it as a part of itself, and gives its exit code.
+pub fn run_part_if_requested() -> Option<i32> {
+    imp::run_part_if_requested()
 }
 
 /// What the windows need before the first one is made.

@@ -48,6 +48,9 @@ pub struct MirrorStatus {
     pub screen_recording: bool,
     /// The person allowed this program to move the pointer and press keys.
     pub accessibility: bool,
+    /// What the person allowed starts with their next session: they sign out and in once.
+    #[serde(default)]
+    pub sign_out: bool,
 }
 
 impl MirrorStatus {
@@ -184,8 +187,8 @@ mod tests {
 
     #[test]
     fn ready_needs_all_three() {
-        assert!(MirrorStatus { supported: true, screen_recording: true, accessibility: true }.ready());
-        assert!(!MirrorStatus { supported: true, screen_recording: true, accessibility: false }.ready());
+        assert!(MirrorStatus { supported: true, screen_recording: true, accessibility: true, ..MirrorStatus::default() }.ready());
+        assert!(!MirrorStatus { supported: true, screen_recording: true, accessibility: false, ..MirrorStatus::default() }.ready());
         assert!(!MirrorStatus::default().ready());
     }
 }

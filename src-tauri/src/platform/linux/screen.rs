@@ -155,7 +155,7 @@ fn live() -> Result<Arc<Live>, Code> {
     let (taking, ending) = (board.clone(), board.clone());
     session.on_end(move || ending.take(Seen::Ended)).map_err(|_| NOT_OPEN)?;
     let node = session.shown.ok_or(NOT_OPEN)?.node;
-    let pictures = Screencast::start(session.pictures().map_err(|_| NOT_OPEN)?, node, RATE, move |seen| taking.take(seen))?;
+    let pictures = Screencast::start(session.pictures().map_err(|_| NOT_OPEN)?, node, RATE, None, move |seen| taking.take(seen))?;
     // A screen that somebody looks at does not go dark or lock.
     let awake = power::adapter().hold(&KeepAwake { display: true, system_idle: true, ..KeepAwake::default() }, None).ok().map(Mutex::new);
     let live = Arc::new(Live { _pictures: pictures, session, board, _awake: awake });

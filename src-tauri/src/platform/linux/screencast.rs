@@ -57,13 +57,14 @@ pub struct Screencast {
 
 impl Screencast {
     /// Takes the pictures of `node` over the connection `remote`, at most `rate` in a second, on a thread of its own.
-    pub fn start(remote: OwnedFd, node: u32, rate: u32, take: impl FnMut(Seen) + Send + 'static) -> Result<Self, Code> {
+    /// A screen that the desktop makes for the capture gets the `size` that is asked for.
+    pub fn start(remote: OwnedFd, node: u32, rate: u32, size: Option<(u32, u32)>, take: impl FnMut(Seen) + Send + 'static) -> Result<Self, Code> {
         let (quit, asked) = pw::channel::channel();
         let runner = thread::Builder::new()
             .name("screencast".into())
             .spawn(move || {
                 let take = std::rc::Rc::new(std::cell::RefCell::new(take));
-                if let Err(error) = run(remote, node, rate, asked, take.clone()) {
+                if let Err(error) = run(remote, node, rate, size, asked, take.clone()) {
                     eprintln!("lazy-worker: the pictures of the screen do not come: {error}");
                 }
                 (take.borrow_mut())(Seen::Ended);
@@ -84,7 +85,7 @@ impl Drop for Screencast {
 
 type Take<F> = std::rc::Rc<std::cell::RefCell<F>>;
 
-fn run<F: FnMut(Seen) + 'static>(remote: OwnedFd, node: u32, rate: u32, quit: pw::channel::Receiver<()>, take: Take<F>) -> Result<(), pw::Error> {
+fn run<F: FnMut(Seen) + 'static>(remote: OwnedFd, node: u32, rate: u32, size: Option<(u32, u32)>, quit: pw::channel::Receiver<()>, take: Take<F>) -> Result<(), pw::Error> {
     pw::init();
     let main = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main, None)?;
@@ -134,7 +135,7 @@ fn run<F: FnMut(Seen) + 'static>(remote: OwnedFd, node: u32, rate: u32, quit: pw
             }
         })
         .register()?;
-    let wanted = bytes(picture(rate));
+    let wanted = bytes(picture(rate, size));
     stream.connect(Direction::Input, Some(node), StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS, &mut [Pod::from_bytes(&wanted).expect("a pod of ours")])?;
     main.run();
     Ok(())
@@ -144,8 +145,13 @@ fn bytes(object: Object) -> Vec<u8> {
     PodSerializer::serialize(Cursor::new(Vec::new()), &Value::Object(object)).expect("memory takes it").0.into_inner()
 }
 
-/// The pictures that we take: four bytes a pixel, in memory, of any size.
-fn picture(rate: u32) -> Object {
+/// The pictures that we take: four bytes a pixel, in memory, of any size or of this one.
+fn picture(rate: u32, size: Option<(u32, u32)>) -> Object {
+    let square = |side| Rectangle { width: side, height: side };
+    let (usual, least, most) = match size.map(|(width, height)| Rectangle { width, height }) {
+        Some(size) => (size, size, size),
+        None => (Rectangle { width: 1280, height: 800 }, square(1), square(MAX_SIDE)),
+    };
     pod::object!(
         SpaTypes::ObjectParamFormat,
         ParamType::EnumFormat,
@@ -157,9 +163,9 @@ fn picture(rate: u32) -> Object {
             Choice,
             Range,
             Rectangle,
-            Rectangle { width: 1280, height: 800 },
-            Rectangle { width: 1, height: 1 },
-            Rectangle { width: MAX_SIDE, height: MAX_SIDE }
+            usual,
+            least,
+            most
         ),
         // The desktop sends one when something changed, so there is no rate but a highest one.
         pod::property!(FormatProperties::VideoFramerate, Fraction, Fraction { num: 0, denom: 1 }),

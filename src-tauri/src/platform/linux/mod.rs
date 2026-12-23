@@ -2,6 +2,7 @@
 //! `capabilities` stays off, so the webview says so instead of offering it.
 
 mod administrator;
+mod app_mirror;
 mod applications;
 mod bus;
 pub mod child;
@@ -11,6 +12,7 @@ mod discovery;
 mod documents;
 mod entry;
 mod global_shortcut;
+mod input;
 mod launcher_window;
 pub mod local;
 mod login;
@@ -24,6 +26,7 @@ mod notifier;
 pub mod panel_window;
 mod portal;
 pub mod posix;
+mod posted;
 mod power;
 mod presence;
 mod processes;
@@ -43,7 +46,6 @@ mod web_process;
 mod whiteboard_host;
 mod window;
 
-pub use administrator::run_if_requested as administer_if_requested;
 #[cfg(test)]
 pub use super::{unix::symlink, unsupported::mark_out_of_backup};
 
@@ -94,6 +96,7 @@ pub fn system() -> System {
         session_activity: session_activity::adapter(),
         notifier: notifier::adapter(),
         login_item: login_item::adapter(),
+        app_mirror: app_mirror::adapter(),
         global_shortcut: global_shortcut::adapter(),
         launcher_window: launcher_window::adapter(),
         secrets: secrets(),
@@ -120,12 +123,18 @@ pub fn system() -> System {
             remote_login: true,
             remote_files: true,
             screen_sharing: true,
+            device_windows: true,
             capture_signal: true,
             meetings,
             ..Capabilities::none()
         },
         ..unsupported::system()
     }
+}
+
+/// Runs this process when it was started as a part of the app: one task of an administrator, or one end of a mirror.
+pub fn run_part_if_requested() -> Option<i32> {
+    administrator::run_if_requested().or_else(app_mirror::run_if_requested)
 }
 
 pub fn installed_identifier() -> Option<String> {

@@ -137,8 +137,8 @@ pub fn documents() -> Arc<dyn super::Documents> {
     documents::adapter()
 }
 
-/// The administrator prompt of this system starts no process of this program.
-pub fn administer_if_requested() -> Option<i32> {
+/// No part of the app is this same program here.
+pub fn run_part_if_requested() -> Option<i32> {
     None
 }
 

@@ -8,6 +8,7 @@ mod helper_link;
 pub mod interfaces;
 pub mod jobs;
 pub mod language_model;
+pub mod mirror_process;
 pub mod model_servers;
 pub mod local;
 pub mod open_files;

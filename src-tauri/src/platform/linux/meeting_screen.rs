@@ -262,7 +262,7 @@ impl Worker {
             Seen::Ended => drop(orders.send(Order::Gone)),
             Seen::Pointer(_) => {}
         };
-        let started = window.pictures().ok().and_then(|remote| Screencast::start(remote, node, RATE, take).ok());
+        let started = window.pictures().ok().and_then(|remote| Screencast::start(remote, node, RATE, None, take).ok());
         let Some(running) = started else {
             self.say(Event::Failed(FAILED))?;
             return Err(Over);

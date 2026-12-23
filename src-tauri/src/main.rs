@@ -303,8 +303,8 @@ fn main() {
     // No core file of this process can hold a key or a transcript, and no helper below needs one either.
     meetings::vault::harden();
     let _ = platform::own_program();
-    // Started as root by the administrator prompt of the system for one fixed task.
-    if let Some(code) = platform::administer_if_requested() {
+    // Started by the app as a part of it: one fixed task of an administrator, or one end of a mirror.
+    if let Some(code) = platform::run_part_if_requested() {
         std::process::exit(code);
     }
     // Started by an `ssh` of this app as its askpass: ask the app for the passphrase of the device key and exit.

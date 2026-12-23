@@ -99,6 +99,11 @@ pipewire = "0.10"
 # password answers with. Versions that the tree already has.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 des = "0.9"
+# The video of an app in the window of another device. The versions that go with this `gtk`.
+gstreamer = "0.21"
+gstreamer-app = "0.21"
+# The pointer and the keys on a screen of its own (libei).
+reis = "0.7"
 # The picture of the screen that the desktop leaves as a file.
 image = { version = "0.25", default-features = false, features = ["png"] }
 
