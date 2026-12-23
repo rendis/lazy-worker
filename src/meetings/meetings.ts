@@ -1269,6 +1269,8 @@ export function mountMeetings(host: Host) {
     tabs.select(open ? "settings" : "library");
     if (open) {
       refreshUsage();
+      // The library opens and locks the vault by itself, so what the settings say of it may be old.
+      void api.refresh().catch(host.fail);
       focusPage(settingsTitle, "settings");
     }
   }

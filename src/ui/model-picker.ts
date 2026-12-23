@@ -295,7 +295,7 @@ export class ModelPicker {
     let text = "";
     if (filter) text = shown ? this.translate("modelMatches").replace("{count}", String(shown)).replace("{total}", String(total))
       : this.translate("modelNone");
-    else if (total) text = this.translate("modelCount").replace("{count}", String(total));
+    else if (total) text = this.translate(total === 1 ? "modelCountOne" : "modelCount").replace("{count}", String(total));
     if (found.length > shownMatches) text += ` · ${this.translate("modelNarrow")}`;
     text = [loading, note, text].filter(Boolean).join(" · ");
     this.count.textContent = text;

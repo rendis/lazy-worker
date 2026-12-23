@@ -1273,6 +1273,7 @@ export function mountLibrary(host: Host) {
     filterPanel.replaceChildren();
     searchModes.replaceChildren();
     setText(heading, "");
+    lastHeadingTitle = undefined;
     filterDisclosure.set(false);
     await doc.close(true).catch(() => {});
   }

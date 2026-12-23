@@ -19,6 +19,28 @@ import { call } from "./call";
 /** The listeners of the preview's update download. */
 const updateProgressListeners = new Set<(progress: UpdateProgress) => void>();
 
+/** The theme that the window of Linux was given last. It opens with the one of the desktop. */
+let givenTheme: Theme = "system";
+
+/**
+ * Gives the window its theme. The window library of Linux takes "no theme" as the light one, so there the window gets the
+ * one of the desktop by its name. Every later change of the desktop also reaches the window, whatever the person chose.
+ */
+async function showTheme(theme: Theme): Promise<void> {
+  const page = getCurrentWindow();
+  if (system.name !== "linux") return page.setTheme(theme === "system" ? null : theme);
+  if (theme === givenTheme) return;
+  if (givenTheme === "system") {
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    dark.onchange = () => {
+      if (givenTheme !== "system" && dark.matches !== (givenTheme === "dark")) void page.setTheme(givenTheme).catch(() => {});
+    };
+  }
+  givenTheme = theme;
+  await page.setTheme(theme === "system" ? null : theme);
+  if (theme === "system") await page.setTheme(await page.theme());
+}
+
 export const systemBridge = {
   /** The system of this device and what it lets the app do. */
   system,
@@ -403,6 +425,6 @@ export const systemBridge = {
     return preview.awake.startCaffeinateFor(seconds);
   },
   setTheme(theme: Theme): void {
-    if (native) void getCurrentWindow().setTheme(theme === "system" ? null : theme).catch(() => {});
+    if (native) void showTheme(theme).catch(() => {});
   },
 };
