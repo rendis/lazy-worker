@@ -9,6 +9,9 @@ on:
       - "docs/images/**"
       - "src/assets/clips/**"
       - "scripts/build-site.mjs"
+      - "scripts/site-platforms.mjs"
+      - "src/help/platforms.ts"
+      - "src/i18n/messages.ts"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -30,7 +33,7 @@ jobs:
         with:
           node-version: "22"
       - name: Build static site
-        run: node scripts/build-site.mjs
+        run: npm run site:build
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

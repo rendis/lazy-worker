@@ -51,7 +51,7 @@ for (const { name, leavesOut } of systems) {
   test(`the Help of ${name} has no step and no link that needs what it lacks`, () => {
     const ids = new Set<string>(shown.map(article => article.id));
     for (const article of shown) {
-      assert.ok(article.steps.length > 0, article.id);
+      assert.ok(article.steps.length > 0 || article.table, article.id);
       for (const language of ["en", "es"] as const) for (const key of keysOf(article)) {
         for (const [, link] of wordsOf(name, language)[key].matchAll(/\[\[([a-z-]+)\]\]/g)) assert.ok(ids.has(link), `${key} links to ${link}`);
       }

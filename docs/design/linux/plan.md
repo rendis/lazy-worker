@@ -27,7 +27,7 @@ This table is the acceptance list. Each row closes with an observed result, not 
 | Being controlled: tools, actions, terminal, files, mailbox, applications | `sshd` drop-in, polkit prompt, systemd | 4 | Full |
 | Boards | Existing engine | 5 | Full |
 | Drawing on the screen | XWayland overlay of type dock, no extension | 5 | Full |
-| Handwriting to text | A local recognizer | 5 | *(to prove)* |
+| Handwriting to text | Tesseract, as on the Mac | 5 | Full |
 | Meetings: capture, transcript, voices, summaries | PipeWire, whisper.cpp with Vulkan, `speakrs` for the voices with a 2 s step | 6 | Voices are analyzed on the CPU while recording, so the end does not wait *(to prove)*; transcript and live names depend on the device |
 | Meetings: shared screens | ScreenCast portal | 6 | Asks for permission |
 | Screen of a Mac from Ubuntu | VNC client over the SSH link | 7 | Full |
@@ -40,7 +40,6 @@ This table is the acceptance list. Each row closes with an observed result, not 
 
 | Capability | State |
 | --- | --- |
-| Handwriting to text | Not offered on Ubuntu. It is a part of macOS, and the drawing itself is kept |
 | Hiding our windows from captures | Another program that captures is noticed, and the window and the icons hide. The launcher and the drawing bar show, and so does a still picture of the desktop |
 | App windows of a Mac on Ubuntu | Opened with the Mac's encoder and viewer. A real Mac as the host was not tried: it needs its permissions |
 | Speed on a graphics card, NVIDIA, a real lid, several screens, a pen, x86_64 in use | Not tried. They need a physical device |

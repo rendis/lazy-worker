@@ -34,6 +34,8 @@ The [Check workflow](.github/workflows/check.yml) checks platform boundaries, bu
 
 ## Add a tool
 
+Every feature also has a row in `src/help/platforms.ts`, with where it works on each system. Run `npm run docs:platforms` after you change it.
+
 A new tool touches the same places every time. Use this list, and see [AGENTS.md](AGENTS.md) for the detail behind each step.
 
 1. **Register it.** Add the module to `src/app/modules.ts`, which mounts its header, its sidebar entry, its row in Home, and its power and Quick start pills (`toolPills`: name what its switch does in `pill`). Build its view from the shared components in [Building views](AGENTS.md#building-views): buttons, links, tips, questions, status, power and Quick start switches, copy buttons, notices, fields, switches, choices, rows and empty states from `src/ui/ui.ts` (the module icon is `Tool.icon`), and tabs, cards, windows, collapses, disclosures, and popovers from their modules, with the motion and size tokens. Never build one of them by hand: `npm run check:ui` refuses it. A feature can import its own folder, `ui`, `bridge`, `i18n` and the registry in `app/modules.ts`. Register a new feature folder in `FEATURES` in `scripts/check-layers.mjs` and run `npm run check:layers`. In `index.html` a piece is a slot (`data-ui="…"`) and a window is a `<template data-ui="window">`, which `mountUi` builds from `src/ui/ui.ts`; the page never writes their classes. A missing piece is added to `src/ui/ui.ts` first.

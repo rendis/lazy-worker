@@ -4,6 +4,7 @@ pub mod console;
 pub mod echo;
 pub mod face_gate;
 pub mod files;
+pub mod handwriting;
 mod helper_link;
 pub mod interfaces;
 pub mod jobs;

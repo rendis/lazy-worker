@@ -121,6 +121,7 @@ pub fn system() -> System {
             settings: true,
             launcher: true,
             whiteboard: true,
+            handwriting: true,
             discovery: true,
             controlled: true,
             remote_login: true,

@@ -172,7 +172,7 @@ Boards, drawing over the screen, the capture and the export with the desktop's f
 - A keyring that is closed is not a lost key: the app asks to open it and leaves the encrypted boards alone.
 - The page cannot move its own window on Wayland, so the desktop moves the bar from the press.
 - WebKit draws no words in the lists of a transparent window, so the lists of the text panel are ours.
-- Handwriting to text uses a part of macOS and is not offered.
+- Handwriting to text uses the same Tesseract as the Mac, which the package brings. An earlier note here said that it needs a part of macOS: it does not.
 
 ## Stage 8: updates, both packages and speed (2026-12-23)
 

@@ -727,6 +727,296 @@ a {
   line-height: 1.45;
 }
 
+/* What works on each system (scripts/site-platforms.mjs) */
+:root[lang="en"] [data-lang="es"],
+:root[lang="es"] [data-lang="en"] {
+  display: none;
+}
+
+.pair {
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--studio-mat);
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+.pair-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(3rem, 0.7fr) minmax(0, 1fr);
+  align-items: center;
+}
+
+.pair-side {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  text-align: center;
+}
+
+.pair-side legend {
+  width: 100%;
+  padding: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.pair-device {
+  display: block;
+  margin-block: 0.75rem;
+}
+
+.pair-device[hidden] {
+  display: none;
+}
+
+.pair-device svg {
+  display: inline-block;
+  stroke-width: 0.9;
+}
+
+.pair-choices {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.pair-choices label {
+  position: relative;
+  cursor: pointer;
+}
+
+.pair-choices input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pair-choices span {
+  display: block;
+  padding: 0.42rem 0.95rem;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.pair-choices input:checked + span {
+  background: var(--ink);
+  color: var(--ink-inv);
+}
+
+.pair-choices input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The line runs from the one that controls to the other. It is cut where they cannot reach each other. */
+.pair-link {
+  position: relative;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 16px);
+  background-size: 16px 2px;
+}
+
+.pair-link::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 0;
+  width: 9px;
+  height: 9px;
+  border: solid var(--accent);
+  border-width: 2px 2px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pair-link {
+    animation: pair-flow 0.9s linear infinite;
+  }
+}
+
+@keyframes pair-flow {
+  to {
+    background-position-x: 16px;
+  }
+}
+
+.pair[data-apart] .pair-link {
+  animation: none;
+  opacity: 0.3;
+}
+
+.pair-note {
+  margin: 1.75rem 0 1rem;
+  text-align: center;
+  font-size: 0.95rem;
+  font-weight: 560;
+}
+
+.pair-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.pair-item {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.pair-item:not([data-state="yes"]) {
+  background: transparent;
+  color: var(--muted);
+}
+
+.pair-item > .fit-mark {
+  display: none;
+}
+
+.pair-item[data-state="yes"] > .fit-mark[data-state="yes"],
+.pair-item[data-state="part"] > .fit-mark[data-state="part"],
+.pair-item[data-state="todo"] > .fit-mark[data-state="todo"],
+.pair-item[data-state="no"] > .fit-mark[data-state="no"] {
+  display: inline-flex;
+}
+
+.fit-mark {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.fit-mark[data-state="yes"] {
+  color: var(--accent);
+}
+
+.fit-mark[data-state="part"] {
+  color: light-dark(#a35f12, #e0a45c);
+}
+
+.fit-title {
+  margin: 3.5rem 0 0.75rem;
+  font-size: 1.35rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+
+.fit-legend {
+  list-style: none;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.fit-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.fit-group {
+  border-top: 1px solid var(--line);
+}
+
+.fit-group:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.fit-group summary {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem 1.5rem;
+  padding-block: 1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.fit-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.fit-group summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline: 0.25rem;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.fit-group[open] summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.fit-name {
+  flex: 1;
+  font-weight: 560;
+}
+
+.fit-count {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fit-table {
+  width: 100%;
+  margin-bottom: 1.25rem;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.fit-table th {
+  text-align: start;
+  font-weight: 450;
+}
+
+.fit-table thead th {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.fit-table small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.fit-table :is(td, thead th:not(:first-child)) {
+  width: 6.5rem;
+  text-align: center;
+}
+
+.fit-table :is(th, td) {
+  padding: 0.6rem 0.4rem;
+  vertical-align: top;
+}
+
+.fit-table tbody :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+
 /* Architecture hairline grid */
 .arch-grid {
   display: grid;
@@ -996,5 +1286,29 @@ a {
   }
   .download-actions .pill-lg {
     width: 100%;
+  }
+  .pair-stage,
+  .pair-list {
+    grid-template-columns: 1fr;
+  }
+  .pair-link {
+    width: 72px;
+    margin: 2.25rem auto;
+    rotate: 90deg;
+  }
+  .fit-group summary {
+    flex-wrap: wrap;
+  }
+  .fit-name {
+    flex-basis: 80%;
+  }
+  .fit-group summary::after {
+    order: 1;
+  }
+  .fit-count {
+    order: 2;
+  }
+  .fit-table :is(td, thead th:not(:first-child)) {
+    width: 4.2rem;
   }
 }

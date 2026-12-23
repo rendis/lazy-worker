@@ -148,6 +148,10 @@ fn follow(window: &gtk::Window) {
 }
 
 impl WhiteboardHost for Host {
+    fn recognize_ink(&self, width: u32, height: u32, pixels: &[u8]) -> Result<String, Code> {
+        crate::platform::unix::handwriting::recognize(width, height, pixels)
+    }
+
     fn is_main_thread(&self) -> bool {
         gtk::is_initialized_main_thread()
     }

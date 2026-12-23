@@ -57,7 +57,7 @@ export type HelpStep = HelpWhere & { title: Message; text: Message; shot?: HelpS
 /** A line of "If something fails", alone when every system can need it. */
 export type HelpTrouble = Message | (HelpWhere & { line: Message });
 
-export type HelpId = "what-is" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "control-windows";
+export type HelpId = "what-is" | "platforms" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "control-windows";
 
 export type HelpArticle = HelpWhere & {
   id: HelpId;
@@ -67,6 +67,8 @@ export type HelpArticle = HelpWhere & {
   /** One sentence: what it is for. */
   summary: Message;
   steps: readonly HelpStep[];
+  /** Shows the table of `platforms.ts` in the place of the steps. */
+  table?: true;
   tip: Message;
   /** "If something fails": one line for each thing that goes wrong, with what to do. */
   trouble: readonly HelpTrouble[];
@@ -111,7 +113,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpWhatIsTip",
     trouble: ["helpWhatIsTrouble1", { needs: "meetings", line: "helpWhatIsTrouble2" }, { on: "macos", line: "helpWhatIsTrouble3" }],
-    related: ["home","menu-bar","launcher","windows-use","windows-limits"],
+    related: ["home","menu-bar","launcher","platforms","windows-use","windows-limits"],
     go: {"label":"home","place":{"view":"tools"}},
   },
   {
@@ -140,6 +142,15 @@ export const articles: readonly HelpArticle[] = [
     trouble: ["helpMenuBarTrouble1", "helpMenuBarTrouble2"],
     related: ["launcher","what-is"],
     go: {"label":"settings","place":{"view":"settings","press":"#settings-tab-general","spot":"#launcher-shortcut-setting"}},
+  },
+  {
+    id: "platforms", topic: "start", icon: "table-2",
+    title: "helpPlatformsTitle", summary: "helpPlatformsSummary",
+    steps: [], table: true,
+    tip: "helpPlatformsTip",
+    trouble: [],
+    related: ["what-is","windows-limits","control-windows"],
+    go: {"label":"home","place":{"view":"tools"}},
   },
   {
     id: "permissions-macos", topic: "start", icon: "shield-check", on: "macos",
@@ -184,7 +195,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpWindowsTip",
     trouble: [],
-    related: ["windows-use","control-windows","mailbox","keep-awake"],
+    related: ["platforms","windows-use","control-windows","mailbox","keep-awake"],
     go: {"label":"devices","place":{"view":"devices","spot":"#add-device"}},
   },
   {

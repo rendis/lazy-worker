@@ -254,7 +254,6 @@ What is different there, because of the desktop:
 
 - GNOME asks once before a shortcut, a screen or an application is shared, and each time a meeting looks at a window.
 - Nothing can hide a window from someone else's capture, so the Quick launcher and the drawing bar show in a shared screen.
-- Turning handwriting into text is only on the Mac.
 
 The rest is in [Lazy Worker on Ubuntu](docs/user-guide.md#lazy-worker-on-ubuntu).
 

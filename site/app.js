@@ -11,6 +11,7 @@ const translations = {
   en: {
     navPillars: "Workspace",
     navClips: "Clips",
+    navSystems: "Systems",
     navPrivacy: "Privacy",
     navDownload: "Download",
     switchDark: "Switch to dark theme",
@@ -146,6 +147,7 @@ const translations = {
   es: {
     navPillars: "Espacio",
     navClips: "Clips",
+    navSystems: "Sistemas",
     navPrivacy: "Privacidad",
     navDownload: "Descargar",
     switchDark: "Cambiar a tema oscuro",
@@ -419,6 +421,27 @@ for (const btn of document.querySelectorAll("[data-set-lang]")) {
 }
 
 applyLanguage(currentLang);
+
+// Which device controls which: the page holds the answer of each pair, from scripts/site-platforms.mjs
+const pair = document.getElementById("pair");
+function showPair() {
+  const [from, to] = ["from", "to"].map((side) => {
+    const own = pair.querySelector(`[data-side="${side}"]`);
+    const { value } = own.querySelector("input:checked");
+    for (const device of own.querySelectorAll(".pair-device")) device.hidden = device.dataset.system !== value;
+    return value;
+  });
+  const items = [...pair.querySelectorAll(".pair-item")];
+  for (const item of items) item.dataset.state = JSON.parse(item.dataset.pairs)[`${from}-${to}`];
+  const ready = items.filter((item) => item.dataset.state === "yes").length;
+  pair.toggleAttribute("data-apart", ready === 0);
+  const words = ready === 0
+    ? ["Two Windows devices cannot reach each other yet", "Dos dispositivos con Windows todavía no se conectan"]
+    : [`${ready} of ${items.length} available today`, `${ready} de ${items.length} disponibles hoy`];
+  for (const [index, lang] of ["en", "es"].entries()) pair.querySelector(`.pair-count [data-lang="${lang}"]`).textContent = words[index];
+}
+pair?.addEventListener("change", showPair);
+if (pair) showPair();
 
 // 4. Copy buttons (Terminal commands & AI Agent prompt)
 async function writeClipboard(text) {

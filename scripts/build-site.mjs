@@ -3,13 +3,14 @@
 // shared screenshots, Miga clips, and app icon already stored in the repo.
 //
 // Usage:
-//   node scripts/build-site.mjs          # assemble _site/
-//   node scripts/build-site.mjs --serve  # assemble _site/ and serve locally
+//   npm run site:build    # assemble _site/
+//   npm run site:preview  # assemble _site/ and serve locally
 
 import { createServer } from "node:http";
 import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { platformsSection } from "./site-platforms.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const siteSrc = join(root, "site");
@@ -48,7 +49,7 @@ function build() {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const indexPath = join(out, "index.html");
   if (existsSync(indexPath) && pkg.version) {
-    const html = readFileSync(indexPath, "utf8").replaceAll("{{VERSION}}", `v${pkg.version}`);
+    const html = readFileSync(indexPath, "utf8").replaceAll("{{VERSION}}", `v${pkg.version}`).replace("{{SYSTEMS}}", () => platformsSection());
     writeFileSync(indexPath, html, "utf8");
   }
 

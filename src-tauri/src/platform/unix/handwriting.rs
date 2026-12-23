@@ -1,4 +1,4 @@
-//! Optional local Tesseract adapter. Only raw grayscale pixels cross the app boundary.
+//! The text of handwriting, with the Tesseract of the device: a dependency of the Ubuntu package, optional on macOS. Only raw grayscale pixels cross the app boundary.
 use crate::{platform::Code, spawn};
 use std::{
     io::{Read, Write},
@@ -13,7 +13,7 @@ const UNAVAILABLE: Code = "whiteboardRecognitionUnavailable";
 const MAX_OUTPUT: u64 = 65_536;
 static RECOGNIZER: Mutex<()> = Mutex::new(());
 
-pub(super) fn recognize(width: u32, height: u32, pixels: &[u8]) -> Result<String, Code> {
+pub fn recognize(width: u32, height: u32, pixels: &[u8]) -> Result<String, Code> {
     if !(1..=2048).contains(&width)
         || !(1..=2048).contains(&height)
         || pixels.len() != (width * height) as usize
@@ -25,6 +25,7 @@ pub(super) fn recognize(width: u32, height: u32, pixels: &[u8]) -> Result<String
         "/opt/homebrew/bin/tesseract",
         "/usr/local/bin/tesseract",
         "/opt/local/bin/tesseract",
+        "/usr/bin/tesseract",
     ]
     .into_iter()
     .find(|path| Path::new(path).is_file())

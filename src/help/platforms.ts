@@ -1,0 +1,111 @@
+import type { SystemCapability, SystemFacts } from "../bridge/system";
+import type { Message } from "../i18n/messages";
+import type { HelpTopic } from "./articles";
+
+// Every feature of Lazy Worker and where it works: the one list behind the table of Help and `docs/platforms.md`
+// (`npm run docs:platforms`). A change that adds a feature, or takes it to another system, changes its row here.
+// `src/help/platforms.test.ts` compares the rows with what each system declares in `src-tauri/src/platform/`.
+
+/** `part`: with a limit that `note` says. `todo`: it can be done and nobody has yet. `no`: the system does not allow it, or does not need it. */
+export type Support = "yes" | "part" | "todo" | "no";
+export type PlatformName = "macos" | "windows" | "linux";
+
+/** The systems, in the order of the columns. `dials`: it accepts no connection, so it opens the one to the device that controls it. */
+export const platforms: readonly { id: PlatformName; label: string; dials?: true }[] = [
+  { id: "macos", label: "Mac" },
+  { id: "windows", label: "Windows", dials: true },
+  { id: "linux", label: "Ubuntu" },
+];
+
+type Everywhere = Record<PlatformName, Support>;
+/** What two devices do together, by the side that each one takes: `controls` uses it on the other, `controlled` offers it. */
+export type Sides = { controls: Everywhere; controlled: Everywhere };
+
+export type Feature = Everywhere & {
+  topic: HelpTopic;
+  name: Message;
+  /** What the system must declare for it: a capability, or an option of Keep awake as `awake.disk`. */
+  needs?: SystemCapability | `awake.${keyof SystemFacts["awake"]}`;
+  note?: Message;
+  sides?: Sides;
+};
+
+/** A feature between two devices. A system that does only one of the sides has it in part. */
+function between(name: Message, windows: Partial<Record<keyof Sides, Support>> = {}, more: Pick<Feature, "needs" | "note"> & { topic?: HelpTopic } = {}): Feature {
+  const { controls = "yes", controlled = "yes" } = windows;
+  return {
+    topic: "devices", name, macos: "yes", windows: controls === controlled ? controls : "part", linux: "yes", ...more,
+    sides: { controls: { macos: "yes", windows: controls, linux: "yes" }, controlled: { macos: "yes", windows: controlled, linux: "yes" } },
+  };
+}
+const pending = { controls: "todo", controlled: "todo" } as const;
+
+export const features: readonly Feature[] = [
+  { topic: "start", name: "platformTrayRow", macos: "yes", windows: "yes", linux: "yes" },
+  { topic: "start", name: "platformLoginRow", macos: "yes", windows: "yes", linux: "yes", needs: "loginItem" },
+  { topic: "start", name: "platformAtOpenRow", macos: "yes", windows: "yes", linux: "yes" },
+  { topic: "start", name: "platformSearchRow", macos: "yes", windows: "yes", linux: "yes", needs: "launcher" },
+  { topic: "start", name: "platformNoticesRow", macos: "yes", windows: "yes", linux: "yes", needs: "notifications" },
+  { topic: "start", name: "platformUpdatesRow", macos: "yes", windows: "yes", linux: "yes" },
+  { topic: "start", name: "platformGlassRow", macos: "yes", windows: "todo", linux: "no", needs: "glass", note: "platformGlassNote" },
+  { topic: "start", name: "platformSharingRow", macos: "yes", windows: "part", linux: "part", note: "platformSharingNote" },
+  { topic: "meetings", name: "platformRecordRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", note: "platformRecordNote" },
+  { topic: "meetings", name: "platformDetectRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformTranscriptRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformVoicesRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformNamesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformNamesNote" },
+  { topic: "meetings", name: "platformSlidesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformSlidesNote" },
+  { topic: "meetings", name: "platformFloatingRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformLocalSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformLibraryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformUnlockRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "whiteboard", name: "platformBoardsRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
+  { topic: "whiteboard", name: "platformReplayRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
+  { topic: "whiteboard", name: "platformDrawRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
+  { topic: "whiteboard", name: "platformCaptureRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
+  { topic: "whiteboard", name: "platformHandwritingRow", macos: "yes", windows: "todo", linux: "yes", needs: "handwriting", note: "platformHandwritingNote" },
+  { topic: "devices", name: "platformPairRow", macos: "yes", windows: "part", linux: "yes", needs: "discovery", note: "platformPairNote" },
+  { topic: "devices", name: "platformControlledRow", macos: "yes", windows: "part", linux: "yes", needs: "controlled", note: "platformControlledNote" },
+  between("platformToolsRow", {}, { needs: "controlled" }),
+  between("platformActionsRow", {}, { needs: "jobs" }),
+  between("platformTerminalRow", {}, { needs: "terminal" }),
+  between("platformMailboxRow"),
+  between("platformOpenAppsRow", { controlled: "todo" }, { needs: "applications", note: "platformOpenAppsNote" }),
+  between("platformFilesRow", pending, { needs: "remoteFiles" }),
+  between("platformScreenRow", pending, { needs: "screenSharing" }),
+  between("platformWindowsRow", pending, { needs: "deviceWindows" }),
+  { topic: "devices", name: "platformSmoothRow", macos: "yes", windows: "no", linux: "no", note: "platformSmoothNote" },
+  { topic: "ai", name: "platformDesktopAppsRow", macos: "yes", windows: "yes", linux: "yes" },
+  { topic: "ai", name: "platformTerminalAppsRow", macos: "yes", windows: "yes", linux: "yes", needs: "terminal" },
+  { topic: "ai", name: "platformProvidersRow", macos: "yes", windows: "yes", linux: "yes", needs: "secrets" },
+  between("platformInternetRow", {}, { topic: "ai" }),
+  between("platformHubRow", {}, { topic: "ai" }),
+  { topic: "awake", name: "platformAwakeRow", macos: "yes", windows: "yes", linux: "yes", needs: "keepAwake" },
+  { topic: "awake", name: "platformLidRow", macos: "yes", windows: "todo", linux: "yes", needs: "lidSleep", note: "platformLidNote" },
+  { topic: "awake", name: "platformDiskRow", macos: "yes", windows: "no", linux: "no", needs: "awake.disk", note: "platformDiskNote" },
+  { topic: "awake", name: "platformWakeScreenRow", macos: "yes", windows: "no", linux: "yes", needs: "awake.userActive", note: "platformWakeScreenNote" },
+  { topic: "awake", name: "platformActiveRow", macos: "yes", windows: "yes", linux: "yes", note: "platformActiveNote" },
+  { topic: "awake", name: "platformTimersRow", macos: "yes", windows: "yes", linux: "yes" },
+];
+
+/** What each cell of the table says, and its sign. */
+export const cells: Record<Support, { label: Message; icon: string; sign: string }> = {
+  yes: { label: "platformYes", icon: "check", sign: "✅" },
+  part: { label: "platformPart", icon: "circle-dot", sign: "🟡" },
+  todo: { label: "platformTodo", icon: "clock", sign: "⏳" },
+  no: { label: "platformNo", icon: "circle-off", sign: "—" },
+};
+
+/** Whether a system has the feature, also with a limit. */
+export const works = (support: Support): boolean => support === "yes" || support === "part";
+
+/** What two devices do together, and whether a device of `from` can do it on one of `to`. */
+export const shared = features.filter((feature): feature is Feature & { sides: Sides } => feature.sides !== undefined);
+export function onDevice(feature: Feature & { sides: Sides }, from: PlatformName, to: PlatformName): Support {
+  const dials = (id: PlatformName): boolean => platforms.find(platform => platform.id === id)?.dials === true;
+  // Neither of the two takes the connection of the other.
+  if (dials(from) && dials(to)) return "todo";
+  const order: readonly Support[] = ["yes", "part", "todo", "no"];
+  return order[Math.max(order.indexOf(feature.sides.controls[from]), order.indexOf(feature.sides.controlled[to]))];
+}

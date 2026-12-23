@@ -93,7 +93,6 @@ The Ubuntu version is for Ubuntu 26.04 with its own desktop, and it is still bei
 - **Passwords and keys.** They are kept in the keyring of Ubuntu. With an account that signs in by itself, the keyring stays locked until you type its password, and Lazy Worker asks for it.
 - **A shared screen.** The desktop has no way to leave a window out of a capture, so the Quick launcher and the drawing bar show in it.
 - **Meetings** work without a graphics card. With one that supports Vulkan you can choose the most exact speech model.
-- **Handwriting** is not turned into text.
 
 Shortcuts on Ubuntu: `Ctrl+K` searches in the panel, and the desktop asks once before it gives Lazy Worker the shortcut of the Quick launcher and the one that draws on the screen. **Settings** shows both.
 
@@ -148,7 +147,7 @@ Use **Paper** to choose a board background. The same drawing tools work on the b
 - Press **P** for the pen, **D** for the pencil, **H** for the highlighter or **E** for the eraser. Use **⌘Z** to undo and **⌘⇧Z** to redo.
 - Use **G** for shapes, **T** for text and **N** for notes. With **A**, drag an arrow between two edges. The anchor dots show where it will stay connected as you move the objects.
 - Drag or paste an image, or open **Image** to choose a file or enter a direct public image URL. **Elements** offers stickers, emoji and GIFs.
-- Press **V** and use a rectangular or freehand lasso to select objects. Right-click for actions on that selection. To convert handwriting, select the strokes and review the recognized text before replacing them. This requires local Tesseract.
+- Press **V** and use a rectangular or freehand lasso to select objects. Right-click for actions on that selection. To convert handwriting, select the strokes and review the recognized text before replacing them. On the Mac this requires Tesseract installed; the Ubuntu package brings it.
 - To replay a diagram, open the clapperboard and choose everything, a selection or an area. Playback draws the remaining objects in creation order and skips deleted objects. Use **+** to add areas. Separate areas play together and overlapping ones merge. Drag an area's number to move it or a corner to resize it. Adjust the speed, pause or turn off **Loop** to finish the current cycle. **Esc** exits without editing or recording anything.
 
 ### Annotate the screen
