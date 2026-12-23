@@ -354,6 +354,11 @@ pub struct Recorder {
     control: Mutex<Option<Sender<Control>>>,
 }
 
+/// The programs whose windows are read for a call, and which of them are browsers.
+fn window_ids(app: &KnownApp) -> (Vec<String>, Vec<String>) {
+    (app.ids(), if app.browser { app.ids() } else { Vec::new() })
+}
+
 impl Recorder {
     pub fn new(audio: Arc<dyn MeetingAudio>, vault: Arc<Vault>) -> Arc<Self> {
         Arc::new(Self {
@@ -441,15 +446,20 @@ impl Recorder {
     /// Only a specific meeting app can supply a window. Choosing all system audio
     /// or the microphone never authorizes reading windows, even with saved screen settings.
     pub fn watching(&self) -> Option<Watching> {
-        let shared = self.shared.lock().unwrap();
-        let ids = |app: &KnownApp| (app.ids(), if app.browser { app.ids() } else { Vec::new() });
-        if let Some(offer) = shared.offer.as_ref().filter(|offer| offer.holds && offer.app.shares) {
-            let (apps, browsers) = ids(offer.app);
+        let offered = self.shared.lock().unwrap().offer.filter(|offer| offer.holds && offer.app.shares);
+        if let Some(offer) = offered {
+            let (apps, browsers) = window_ids(offer.app);
             return Some(Watching { id: OFFERED.into(), apps, browsers, at_ms: 0, names_only: true });
         }
+        self.watching_recording()
+    }
+
+    /// `watching`, and never the call that is only offered.
+    pub fn watching_recording(&self) -> Option<Watching> {
+        let shared = self.shared.lock().unwrap();
         let active = shared.recording.as_ref().filter(|active| active.paused.is_none() && matches!(active.source, Source::Apps(_)))?;
         let app = active.app.filter(|app| app.shares)?;
-        let (apps, browsers) = ids(app);
+        let (apps, browsers) = window_ids(app);
         Some(Watching { id: active.id.clone(), apps, browsers, at_ms: millis(active.started.elapsed()), names_only: false })
     }
 

@@ -749,6 +749,8 @@ fn a_call_answered_during_another_is_recorded_apart_and_the_first_goes_on_after_
     fixture.calls(vec![calling(TEAMS, &[10, 11]), calling(ZOOM, &[5])]);
     wait_for("the count of the other call", || fixture.recorder.prompt().is_some_and(|prompt| prompt.app == "Zoom" && prompt.holds));
     assert!(fixture.current().is_some_and(|(id, held)| id == daily && held), "the daily is paused meanwhile");
+    assert_eq!(fixture.recorder.watching().map(|watch| watch.id), Some(OFFERED.to_owned()));
+    assert_eq!(fixture.recorder.watching_recording().map(|watch| watch.id), None, "a chosen window says nothing of a call that is only offered");
     // What is said during the count belongs to the call that is answered.
     fixture.sound(5_000);
     wait_for("the other meeting", || fixture.current().is_some_and(|(id, _)| id != daily));

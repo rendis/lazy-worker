@@ -2,6 +2,8 @@ import "../ui/palette.css";
 import "../ui/layout.css";
 import "./meeting-live.css";
 import "./floating.css";
+// The words and the letters of this system.
+import "../bridge/system";
 import {
   ALargeSmall, AlignLeft, AppWindow, ArrowDown, AudioLines, Bold, Highlighter, Hourglass, List, Check, Circle, CircleCheck, CircleHelp, Clock, Columns2, Ellipsis, ExternalLink, EyeOff, Minus, Monitor, Pause, Pencil, Play, RotateCcw, Sparkles, SpellCheck, Square, SunMedium, TriangleAlert, X, createIcons,
 } from "lucide";
@@ -770,6 +772,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       summary: event => model.summaryEvent(event),
       // The floating window shows the names that the person gave and the ones that wait for a yes. It never shows a popover or a picture.
       voices: event => model.voicesEvent(event),
+      // How many pictures were kept, or why none: only their number shows here.
+      picture: event => model.pictureEvent(event),
       window: next => {
         const before = layout.size;
         // A dragged edge went into another size. While the page moves to one that it chose, only it says the size.

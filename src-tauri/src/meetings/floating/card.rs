@@ -9,9 +9,9 @@
 //!   the panel. The card itself stays: a recording that starts by itself always says so.
 
 use super::{apply_to, area, bare, destroy_window, menu, state as panel_state, theme, window, Dims, FAILED, LEAVE_TIME};
-use crate::{meetings::recorder::Prompt, Controller};
+use crate::{meetings::recorder::Prompt, platform::Look, Controller};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     thread,
@@ -91,7 +91,8 @@ pub fn state(app: &AppHandle) -> Result<Value, &'static str> {
     serde_json::to_value(Card { prompt, held }).map_err(|_| FAILED)
 }
 
-/// The page measured itself: the window takes that size and shows, without focus.
+/// The page measured itself: the window takes that size and shows, without focus. A window that the system gives no
+/// material (`plain`) draws its own ground.
 pub async fn fit(app: &AppHandle, width: f64, height: f64) -> Result<Value, &'static str> {
     if !(width.is_finite() && height.is_finite() && (1.0..=WIDEST).contains(&width) && (1.0..=TALLEST).contains(&height)) {
         return Err("badRequest");
@@ -99,14 +100,15 @@ pub async fn fit(app: &AppHandle, width: f64, height: f64) -> Result<Value, &'st
     let window = app.get_webview_window(LABEL).ok_or(FAILED)?;
     let dims = Dims { width, height };
     let (x, y) = corner(app, dims);
-    apply_to(app, LABEL, move |system, native| {
+    let look = apply_to(app, LABEL, move |system, native| {
         let _ = window.set_size(LogicalSize::new(dims.width, dims.height));
         let _ = window.set_position(LogicalPosition::new(x, y));
-        system.float(native)?;
-        system.present(native, true)
+        let look = system.float(native)?;
+        system.present(native, true)?;
+        Ok(look)
     })
     .await?;
-    Ok(Value::Null)
+    Ok(json!({ "plain": look == Look::Plain }))
 }
 
 /// The question was answered or its call ended: the card fades, then its window goes.
@@ -139,7 +141,6 @@ pub(super) fn protect(app: &AppHandle, protect: bool) {
 mod tests {
     use super::*;
     use crate::meetings::recorder::Kind;
-    use serde_json::json;
 
     #[test]
     fn the_card_says_the_program_its_time_and_who_waits() {

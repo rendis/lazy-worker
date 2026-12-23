@@ -884,8 +884,16 @@ async function run() {
     attachErrorGuards(floatPage);
     await floatPage.goto(`${base}/floating.html?preview&lang=es&names`);
     await floatPage.waitForFunction(() => (document.body.textContent ?? "").trim().length > 20, { timeout: 15000 });
+    // What becomes of a shared screen after the panel opened reaches its line too: the sample keeps a capture at 14 s.
+    await floatPage.evaluate(() => { const now = Date.now; Date.now = () => now() + 14_000; });
+    await floatPage.locator(".float-screen[data-open='true']", { hasText: "1 captura guardada" }).waitFor({ timeout: 5000 });
+    // Each window reads its system, or it says the words of a Mac on the others.
+    for (const page of ["floating", "floating-menu", "floating-card", "launcher"]) {
+      await floatPage.goto(`${base}/${page}.html?preview&lang=es&system=linux`);
+      await floatPage.waitForFunction(() => document.documentElement.dataset.system === "linux", { timeout: 5000 });
+    }
     await floatCtx.close();
-    console.log("  ok  floating window preview renders cleanly");
+    console.log("  ok  floating window preview renders cleanly and hears of new captures");
 
     // 6. Global quick launcher preview: search, verb promotion, inline actions, and Tab switching.
     const launchCtx = await browser.newContext({ viewport: { width: 760, height: 560 } });

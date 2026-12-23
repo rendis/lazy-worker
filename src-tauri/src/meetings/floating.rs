@@ -71,6 +71,11 @@ const SETTLE: Duration = Duration::from_millis(400);
 const LEAST_GLASS: u8 = 20;
 /// The glass of a panel whose slider the person never moved.
 const GLASS: u8 = 40;
+
+/// Without a material of the system behind it, nothing blurs what is under the words, so the panel starts solid.
+fn glass(look: Option<Look>) -> u8 {
+    if look == Some(Look::Plain) { 100 } else { GLASS }
+}
 /// Where a drag of the edge goes from one size to the next: under `PILL` points of height it is the pill, and from `BOTH`
 /// points of width it shows both columns.
 const PILL: f64 = 130.0;
@@ -392,7 +397,7 @@ pub fn shows(app: &AppHandle, id: &str) -> bool {
 fn window_state(app: &AppHandle, label: &str) -> WindowState {
     let floating = panel(app, label);
     let inner = floating.inner.lock().unwrap();
-    WindowState { look: inner.look, size: inner.size, opacity: inner.saved.glass.unwrap_or(GLASS) }
+    WindowState { look: inner.look, size: inner.size, opacity: inner.saved.glass.unwrap_or_else(|| glass(inner.look)) }
 }
 
 /// Runs `run` with the native window, on the thread that owns windows.
@@ -435,11 +440,11 @@ async fn apply(
 }
 
 /// `apply` for any window of the meeting: the panel, or its menu.
-async fn apply_to(
+async fn apply_to<T: Send + 'static>(
     app: &AppHandle,
     label: &str,
-    run: impl FnOnce(&dyn platform::FloatingWindow, Native) -> Result<(), &'static str> + Send + 'static,
-) -> Result<(), &'static str> {
+    run: impl FnOnce(&dyn platform::FloatingWindow, Native) -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
     let window = app.get_webview_window(label).ok_or(FAILED)?;
     let system = app.state::<platform::System>().floating_window.clone();
     let (answer, result) = oneshot::channel();
@@ -449,7 +454,7 @@ async fn apply_to(
         }
     }).map_err(|_| FAILED)?;
     match tokio::time::timeout(ACTION_TIMEOUT, result).await {
-        Ok(Ok(Ok(()))) => Ok(()),
+        Ok(Ok(Ok(done))) => Ok(done),
         _ => Err(FAILED),
     }
 }
@@ -954,6 +959,7 @@ mod tests {
 
     #[test]
     fn the_glass_keeps_a_ground_for_the_words_whatever_the_slider_asks() {
+        assert_eq!((glass(Some(Look::Plain)), glass(Some(Look::Glass)), glass(None)), (100, GLASS, GLASS));
         for opacity in [0, 19, 101, 255] {
             assert_eq!(checked_opacity(opacity), Err("badRequest"));
         }

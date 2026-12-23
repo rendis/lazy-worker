@@ -1,6 +1,8 @@
 import "../ui/palette.css";
 import "../ui/layout.css";
 import "./floating.css";
+// The words and the letters of this system.
+import "../bridge/system";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AppWindow, AudioLines, Columns2, ExternalLink, EyeOff, Minus, SpellCheck, SunMedium, ALargeSmall, createIcons } from "lucide";

@@ -448,6 +448,8 @@ button { font: inherit; color: inherit; }
 /* It says one thing for a few seconds over any window, so it keeps more tint than the panel. */
 .float-card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--float-tint); opacity: .62; }
 @media (prefers-reduced-transparency: reduce) { .float-card::before { opacity: 1; } }
+/* The system draws no material behind it. */
+.float-card[data-plain]::before { background: var(--panel); opacity: 1; }
 .float-card h1 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 14px; font-weight: 700; line-height: 1.35; }
 .float-card h1 svg { flex: none; width: 18px; height: 18px; }
 .float-card p { margin: 3px 0 0; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }

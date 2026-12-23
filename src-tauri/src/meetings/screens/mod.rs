@@ -463,7 +463,9 @@ impl Screens {
                 }
                 chosen_for = recording;
             }
-            let want = self.recorder.watching().filter(|_| settings.shared_screens || settings.propose_names);
+            // A window that the person chose is the one of the recording: it says nothing of a call that is only offered.
+            let watched = if self.screen.asks_for_window() { self.recorder.watching_recording() } else { self.recorder.watching() };
+            let want = watched.filter(|_| settings.shared_screens || settings.propose_names);
             let key = want.as_ref().map(|watch| (watch.id.clone(), pictures(&settings) && !watch.names_only, settings.propose_names && !watch.names_only));
             // Another recording, a setting that changed, or none: the session ends here (its helper stops capturing).
             if following.as_ref().map(|current| &current.key) != key.as_ref() {

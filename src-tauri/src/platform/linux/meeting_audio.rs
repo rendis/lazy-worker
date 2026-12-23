@@ -186,10 +186,13 @@ fn run(orders: pw::channel::Receiver<Order>, outbox: &Outbox, opened: impl FnOnc
         .add_listener_local()
         .error({
             let log = log.clone();
-            // An error of another object is an answer to a request about something that is gone.
-            move |id, _, _, _| {
-                if id == PW_ID_CORE {
+            // Only a broken connection ends the session. Any other error answers a request about something that is
+            // gone, and the server gives some of those to the connection itself.
+            move |id, _, code, message| {
+                if id == PW_ID_CORE && code == -libc::EPIPE {
                     note(&log, Seen::Lost);
+                } else {
+                    eprintln!("lazy-worker: the audio server refused a request: {message}");
                 }
             }
         })

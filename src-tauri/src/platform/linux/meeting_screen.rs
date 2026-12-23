@@ -159,6 +159,10 @@ struct Watch {
     top: Option<(RgbaImage, Instant, Option<Layout>)>,
     /// What the caller was told: a call, or none.
     told: Option<Option<Layout>>,
+    /// The room of the page, as it was read first. Another page leaves it: the call goes on behind it.
+    room: Option<String>,
+    /// The caller does not know the room yet.
+    moved: bool,
     _pictures: Screencast,
 }
 
@@ -267,7 +271,7 @@ impl Worker {
             self.say(Event::Failed(FAILED))?;
             return Err(Over);
         };
-        self.watch = Some(Watch { expected, pictures, slot, top: None, told: None, _pictures: running });
+        self.watch = Some(Watch { expected, pictures, slot, top: None, told: None, room: None, moved: false, _pictures: running });
         Ok(())
     }
 
@@ -326,6 +330,10 @@ impl Worker {
             (self.newest, self.asked) = (None, None);
             return Ok(());
         }
+        if std::mem::take(&mut watch.moved) {
+            // One window is all that is seen here, and its end is `Denied`: it never says that a call is open.
+            self.out.send(Message::Event(Event::Call { open: false, title: None, windows: watch.room.iter().cloned().collect() }))?;
+        }
         self.number += 1;
         if watch.pictures {
             let small = imageops::thumbnail(&image, THUMB, (image.height() * THUMB / image.width()).clamp(1, GLANCE));
@@ -362,7 +370,13 @@ impl Watch {
             }
         }
         let lines: Vec<String> = words::read(&top, Rect::new(0.0, 0.0, 1.0, 1.0), words::Drawn::Bars).unwrap_or_default().into_iter().map(|line| line.text).collect();
-        let layout = page::call(self.expected, &lines);
+        let shown = page::call(self.expected, &lines);
+        let layout = shown.as_ref().map(|shown| shown.layout);
+        if let Some(room) = shown.and_then(|shown| shown.room) {
+            if !self.room.as_ref().is_some_and(|known| page::same_room(known, &room)) {
+                (self.room, self.moved) = (Some(room), true);
+            }
+        }
         self.top = Some((top, Instant::now(), layout));
         layout
     }

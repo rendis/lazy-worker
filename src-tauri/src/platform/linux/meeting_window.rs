@@ -57,8 +57,9 @@ impl FloatingWindow for Floating {
         Ok(())
     }
 
-    /// Not read yet, so a window that stands still counts as let go.
+    /// The desktop moves the window, and the app hears of the button once the pointer is back over one of its windows.
     fn dragging(&self) -> bool {
-        false
+        let pointer = gdk::Display::default().and_then(|display| display.default_seat()).and_then(|seat| seat.pointer());
+        pointer.is_some_and(|pointer| gdk::Window::default_root_window().device_position(&pointer).3.contains(gdk::ModifierType::BUTTON1_MASK))
     }
 }

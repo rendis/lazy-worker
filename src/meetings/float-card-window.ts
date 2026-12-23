@@ -1,6 +1,8 @@
 import "../ui/palette.css";
 import "../ui/layout.css";
 import "./floating.css";
+// The words and the letters of this system.
+import "../bridge/system";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AudioLines, CircleDot, CircleHelp, Link2, Split, X, createIcons } from "lucide";
@@ -55,7 +57,8 @@ async function start(): Promise<void> {
   createIcons({ icons: ICONS, attrs: { "aria-hidden": "true", "stroke-width": 1.75 } });
   if (native) {
     await listen("meeting-card-leave", leave);
-    await call("fitMeetingCard", { width: card.root.offsetWidth, height: card.root.offsetHeight });
+    const placed = await call<{ plain: boolean }>("fitMeetingCard", { width: card.root.offsetWidth, height: card.root.offsetHeight });
+    card.root.toggleAttribute("data-plain", placed.plain);
   }
   requestAnimationFrame(() => card.root.setAttribute("data-open", ""));
 }

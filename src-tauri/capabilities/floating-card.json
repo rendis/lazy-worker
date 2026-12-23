@@ -3,7 +3,7 @@
   "identifier": "meeting-card",
   "description": "Allow the card that asks about a call to call dispatch (only its own few requests) and to hear when it leaves",
   "windows": ["meeting-card"],
-  "platforms": ["macOS"],
+  "platforms": ["macOS", "linux"],
   "permissions": [
     "allow-dispatch",
     "core:event:allow-listen",
