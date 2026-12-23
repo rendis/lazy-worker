@@ -213,6 +213,8 @@ export PKG_CONFIG_LIBDIR=$(pkg-config --variable pc_path pkg-config)
 - Build the package for this device: `node scripts/linux-package.mjs`. Add `--debug` for a faster one.
 - See its interface from another system: open the browser preview with `?system=linux`.
 
+To run and test on Ubuntu from a Mac, follow [Testing on Ubuntu from a Mac](agents/linux-vm.md).
+
 ## Work on the Windows version
 
 What it does and what it leaves out is in [Lazy Worker on Windows](user-guide.md#lazy-worker-on-windows). Its adapters are in `src-tauri/src/platform/windows/`, one file per intent. An intent without an adapter answers `unsupported`, and its flag in `capabilities` stays off, so the interface says so instead of offering it.

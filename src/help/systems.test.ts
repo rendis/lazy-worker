@@ -66,6 +66,7 @@ test("each system has the articles that are only its own", () => {
     assert.ok(ids("windows").includes(own), own);
     for (const name of ["macos", "linux"] as const) assert.ok(!ids(name).includes(own), name);
   }
-  for (const name of ["macos", "windows", "linux"] as const) for (const kept of ["permissions", "terminal", "control-windows"]) assert.ok(ids(name).includes(kept), `${name} ${kept}`);
+  assert.deepEqual((["macos", "windows", "linux"] as const).filter(name => ids(name).includes("linux-use")), ["linux"]);
+  for (const name of ["macos", "windows", "linux"] as const) for (const kept of ["platforms", "permissions", "terminal", "control-windows"]) assert.ok(ids(name).includes(kept), `${name} ${kept}`);
   assert.ok(!ids("linux").includes("permissions-macos"));
 });

@@ -75,10 +75,14 @@ Rules for `src/devices/` and `src-tauri/src/remote/`, `actions/`, `apps/`, `capa
 
 `remote/service/by_hand.rs` is this device without its window: the real service in a folder of its own, told what to do by one JSON line at a time. Use it to pair with the app of another system, for example in a virtual machine, without touching the installed app. It is an ignored test:
 
+[`scripts/device-by-hand.sh`](../../scripts/device-by-hand.sh) runs it on a Mac, in `~/.lwmac`:
+
 ```bash
-HOME=$D LAZY_WORKER_BY_HAND=$D LAZY_WORKER_TEST_PROGRAM=<built lazy-worker> cargo test a_device_by_hand -- --ignored --nocapture
-{"do":"pair","user":"me","host":"192.168.64.4","code":"123456"}
-{"do":"call","id":"<device id>","request":{"command":"getStatuses"}}
+npm run build && cargo build --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+scripts/device-by-hand.sh start
+scripts/device-by-hand.sh send '{"do":"pair","user":"me","host":"192.168.64.4","code":"123456"}'
+scripts/device-by-hand.sh send '{"do":"call","id":"<device id>","request":{"command":"getStatuses"}}'
+scripts/device-by-hand.sh stop
 ```
 
-Keep `$D` short: the path of a socket holds at most 104 bytes on macOS. The key lives in memory, so a new run pairs again. To let the other system connect here, run an `sshd` of your own on another port, and give `LAZY_WORKER_TEST_HELPER` a script that sets `HOME=$D` and starts the built program. With `LAZY_WORKER_TEST_DIALS=1` it is a device without an SSH server, as Windows: it dials the ones that control it, so `open` there and type its code in the other one.
+Keep its folder short: the path of a socket holds at most 104 bytes on macOS. The key lives in memory, so a new run pairs again. To let the other system connect here, run an `sshd` of your own on another port, and the script gives it the helper that this needs. With `LAZY_WORKER_TEST_DIALS=1` before `start` it is a device without an SSH server, as Windows: it dials the ones that control it, so `open` there and type its code in the other one.

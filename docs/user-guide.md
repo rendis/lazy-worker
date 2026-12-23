@@ -43,18 +43,7 @@ The Windows version is for Windows 11, and it is still being tested. [Download i
 
 **When Windows warns or blocks it.** The installer has no Windows certificate yet. If Windows says that it protected your PC, select **More info**, then **Run anyway**, only if you downloaded it from the project. If **Smart App Control** is on, Windows blocks it and gives no way to allow a single app; do not turn it off just for Lazy Worker.
 
-| | Mac | Windows |
-| --- | --- | --- |
-| Keep awake, Appear active | Yes | Yes, except staying awake with the lid closed |
-| Open Claude and Codex, providers with your own key | Yes | Yes |
-| Shared internet, in both directions | Yes | Yes, with a paired Mac |
-| Terminal, tools and actions of a paired Mac | Yes | Yes |
-| Mailbox with a paired Mac | Yes | Yes |
-| Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
-| Screen, files and app windows of another device | Yes | Not yet |
-| Being controlled from a Mac: tools, actions and terminal | Yes | Yes |
-| Its own screen, files and apps from another device | Yes | Not yet |
-| Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
+It keeps the device awake, opens Claude and Codex with your own providers, draws on the screen, and shares tools, actions, terminal, mailbox and internet with your devices. The screen, the files and the app windows of a device, and recording meetings, are not there yet. [What works on each system](platforms.md) lists every feature.
 
 Why it leaves something out, and what to do instead:
 

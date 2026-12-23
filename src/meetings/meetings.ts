@@ -1319,7 +1319,7 @@ export function mountMeetings(host: Host) {
   const records = desktop.system.can.meetings;
   const unsupportedBox = emptyState({
     icon: records ? "triangle-alert" : "audio-lines", title: bind(h("h2"), "meetingsNotSupported"), text: unsupportedReason,
-    action: records ? undefined : actionButton({ icon: "book-open", label: bind(h("span"), "meetingsWhatWorks"), attributes: { "data-help-article": "windows-use" } }),
+    action: records ? undefined : actionButton({ icon: "book-open", label: bind(h("span"), "meetingsWhatWorks"), attributes: { "data-help-article": "platforms" } }),
     class: "meetings-state", attributes: { hidden: true },
   });
   // A vault that opened read-only after damage says so, and that nothing was deleted.

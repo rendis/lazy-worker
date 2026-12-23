@@ -225,20 +225,9 @@ Lazy Worker for Windows 11 is in the [downloads](#windows-11), and it is still b
 
 > **How far it has been tested.** Only on virtual machines so far: Windows 11 on ARM64, and the x64 version under the emulation of that same Windows. Nobody has run it on a physical PC yet, so several screens, a pen, sleep and a laptop battery are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. The installer has no Windows certificate, so Windows warns about it, and [Smart App Control](#windows-11) can block it. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
 
-The Windows device opens the connection to your Mac, also when the Mac is the one that controls it. No port stays open on Windows, and **the Mac needs its remote access on**. What the first version does:
+The Windows device opens the connection to your Mac, also when the Mac is the one that controls it. No port stays open on Windows, and **the Mac needs its remote access on**.
 
-| | Mac | Windows |
-| --- | --- | --- |
-| Keep awake, Appear active | Yes | Yes, except staying awake with the lid closed |
-| Open Claude and Codex, providers with your own key | Yes | Yes |
-| Shared internet, in both directions | Yes | Yes, with a paired Mac |
-| Terminal, tools and actions of a paired Mac | Yes | Yes |
-| Mailbox with a paired Mac | Yes | Yes |
-| Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
-| Screen, files and app windows of another device | Yes | Not yet |
-| Being controlled from a Mac: tools, actions and terminal | Yes | Yes |
-| Its own screen, files and apps from another device | Yes | Not yet |
-| Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
+It keeps the device awake, opens Claude and Codex with your own providers, draws on the screen, and shares tools, actions, terminal, mailbox and internet with your devices. The screen, the files and the app windows of a device, and recording meetings, are not there yet. [What works on each system](docs/platforms.md) lists every feature.
 
 What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows).
 
@@ -247,6 +236,8 @@ What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-wo
 ## Ubuntu
 
 Lazy Worker for Ubuntu 26.04 is in the [downloads](#ubuntu-2604), and it is still being tested. It does what the Mac does, in both directions: an Ubuntu device and a Mac control each other, share internet, pass files, and open the screen and the applications of the other. It also records meetings, with every model on the device.
+
+Every feature, system by system, and what two devices do together: [What works on each system](docs/platforms.md).
 
 > **How far it has been tested.** Only on a virtual machine so far, on ARM64. The x64 package is built and installed automatically, and nobody has used it yet. A physical device, a graphics card, several screens, a touch screen, a pen and a real laptop lid are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
 

@@ -11,6 +11,7 @@ Global project invariants. Detailed subsystem rules live in `docs/agents/` — r
 | AI apps & Hub | [docs/agents/ai-and-proxy.md](docs/agents/ai-and-proxy.md) | `src/ai/`, `src-tauri/src/proxy/`, `src-tauri/src/providers/`, Pass-through, gateways, provider keys, or Hub / Hub bridge |
 | Meetings | [docs/agents/meetings.md](docs/agents/meetings.md) | `src/meetings/`, `src-tauri/src/meetings/`, `floating.html`, capture/model/LLM/speaker helpers, vault, summaries, or shared screens |
 | macOS, builds & releases | [docs/agents/macos-and-releases.md](docs/agents/macos-and-releases.md) | `panel.rs`, `tray.rs`, `notifications.rs`, `updates.rs`, `build.rs`, signing, entitlements, `scripts/release.mjs`, or test harnesses |
+| Testing on Ubuntu | [docs/agents/linux-vm.md](docs/agents/linux-vm.md) | anything that Ubuntu runs: `platform/linux/`, `platform/unix/`, `tauri.linux.conf.json`, the `.deb`, or a view that differs there |
 | Testing on Windows | [docs/agents/windows-vm.md](docs/agents/windows-vm.md) | anything that Windows runs: `platform/windows/`, `tauri.windows.conf.json`, the Windows installer, or a view that differs there |
 
 ## Global invariants

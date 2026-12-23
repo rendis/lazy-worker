@@ -57,7 +57,7 @@ export type HelpStep = HelpWhere & { title: Message; text: Message; shot?: HelpS
 /** A line of "If something fails", alone when every system can need it. */
 export type HelpTrouble = Message | (HelpWhere & { line: Message });
 
-export type HelpId = "what-is" | "platforms" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "control-windows";
+export type HelpId = "what-is" | "platforms" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "linux-use" | "control-windows";
 
 export type HelpArticle = HelpWhere & {
   id: HelpId;
@@ -113,7 +113,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpWhatIsTip",
     trouble: ["helpWhatIsTrouble1", { needs: "meetings", line: "helpWhatIsTrouble2" }, { on: "macos", line: "helpWhatIsTrouble3" }],
-    related: ["home","menu-bar","launcher","platforms","windows-use","windows-limits"],
+    related: ["home","menu-bar","launcher","platforms","windows-use","windows-limits","linux-use"],
     go: {"label":"home","place":{"view":"tools"}},
   },
   {
@@ -181,6 +181,21 @@ export const articles: readonly HelpArticle[] = [
     tip: "helpWindowsUseTip",
     trouble: ["helpWindowsUseTrouble1"],
     related: ["windows-limits","menu-bar","control-windows","launcher"],
+    go: {"label":"settings","place":{"view":"settings"}},
+  },
+  {
+    id: "linux-use", topic: "start", icon: "app-window", on: "linux",
+    title: "helpLinuxUseTitle", summary: "helpLinuxUseSummary",
+    steps: [
+      { title: "helpLinuxUseStep1", text: "helpLinuxUseStep1Text" },
+      { title: "helpLinuxUseStep2", text: "helpLinuxUseStep2Text", shot: { alt: "helpWindowsUseStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-general"}],"target":"#launcher-shortcut-setting"} } },
+      { title: "helpLinuxUseStep3", text: "helpLinuxUseStep3Text", shot: { alt: "helpWindowsUseStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"#allow-control","also":"#add-device"} } },
+      { title: "helpLinuxUseStep4", text: "helpLinuxUseStep4Text" },
+      { title: "helpLinuxUseStep5", text: "helpLinuxUseStep5Text" },
+    ],
+    tip: "helpLinuxUseTip",
+    trouble: ["helpLinuxUseTrouble1"],
+    related: ["platforms","menu-bar","control","launcher"],
     go: {"label":"settings","place":{"view":"settings"}},
   },
   {

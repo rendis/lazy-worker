@@ -240,8 +240,8 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
 
   /** Opens Help, at this article, or where the person left it. */
   function open(id?: string): void {
-    // The "?" of a tool that Windows does not have opens the article that says so.
-    const wanted = helpArticle(id) ?? (id ? helpArticle("windows-limits") : undefined);
+    // The "?" of a tool that this system does not have opens the article that says so.
+    const wanted = helpArticle(id) ?? (id ? helpArticle("windows-limits") ?? helpArticle("platforms") : undefined);
     if (wanted) {
       search.input.value = "";
       filter();
