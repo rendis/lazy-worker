@@ -367,7 +367,7 @@ export function mountSettings(host: SettingsHost) {
       runningVersion = version;
       setText(element("app-version"), version);
       setHidden(element("settings-version"), false);
-      setHidden(element("windows-tested"), desktop.system.name !== "windows");
+      setHidden(element("version-tested"), desktop.system.name === "macos");
       renderChannelNote();
     },
     /** Reads what only the system knows, when the view opens or the window comes back. */

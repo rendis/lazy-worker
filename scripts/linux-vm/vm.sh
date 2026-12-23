@@ -33,9 +33,10 @@ remote() { find_it; ssh "${options[@]}" "lw@$ip" "$@"; }
 copy() { find_it; scp -q "${options[@]}" "$@" "lw@$ip:"; }
 desk() { remote "$session $*"; }
 
+# In a subshell, because `remote` ends the script when the machine has no address yet.
 wait_for() {
   local end=$((SECONDS + $1)); shift
-  until "$@" >/dev/null 2>&1; do [ $SECONDS -lt $end ] || return 1; sleep 3; done
+  until ("$@") >/dev/null 2>&1; do [ $SECONDS -lt $end ] || return 1; sleep 3; done
 }
 
 # Ready is a desktop in front, not only a network. The account signs in by itself, so nothing gives the keyring its
