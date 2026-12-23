@@ -187,7 +187,7 @@ const startFailures: Record<ToolId, Message> = {
   activity: "workerUnavailable", caffeinate: "caffeinateStartFailed", proxy: "proxyStartFailed", meetings: "workerUnavailable",
 };
 const unsupportedTools: Record<ToolId, Message> = {
-  activity: "unsupported", caffeinate: "caffeinateUnsupported", proxy: "proxyUnsupported", meetings: "meetingsUnsupported",
+  activity: "activityUnsupported", caffeinate: "caffeinateUnsupported", proxy: "proxyUnsupported", meetings: "meetingsUnsupported",
 };
 let workerAction: { target: FeedbackTarget; running: boolean; keepQuickStartLayout: boolean } | undefined;
 let ready = false;

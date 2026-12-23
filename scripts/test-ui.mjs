@@ -210,6 +210,8 @@ async function visitAllViews(page, lang) {
       assert(chips > 0, `${lang}/${target.name}: no row says its connection`);
       // A provider of the person's own has a form of its own, with its addresses at the top.
       await page.getByRole("tab").filter({ hasText: /^(Providers|Proveedores)/ }).click();
+      // The tab that leaves has a button of the same name.
+      await page.waitForTimeout(260);
       await page.getByRole("button", { name: /^(Add a provider|Añadir un proveedor)$/ }).filter({ visible: true }).first().click();
       await page.locator(".provider-group-other .provider-row").click();
       await page.waitForTimeout(400);
