@@ -191,7 +191,7 @@ fn valid_pins(pinned: &[String]) -> Result<(), &'static str> {
     if pinned.len() > MAX_PINNED
         || !pinned
             .iter()
-            .all(|id| crate::apps::valid_bundle_id(id) && seen.insert(id.as_str()))
+            .all(|id| crate::platform::valid_bundle_id(id) && seen.insert(id.as_str()))
     {
         return Err("badRequest");
     }

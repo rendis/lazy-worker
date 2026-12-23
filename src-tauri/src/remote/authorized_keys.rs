@@ -712,6 +712,8 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     /// A program in a directory of `mode`, under a scratch root. Returns the root and the program.
     fn program_in(label: &str, mode: u32) -> (PathBuf, PathBuf) {
         let root = crate::remote::testing::scratch(label);
+        // A person's umask can leave new folders open to their group.
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         let dir = root.join("App.app");
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();

@@ -1,6 +1,6 @@
 //! What the domain asks about files and folders, with POSIX calls.
 
-use crate::platform::private::Fault;
+use crate::platform::{imp::posix, private::Fault};
 use std::{
     ffi::CString,
     fs::{File, Metadata, OpenOptions},
@@ -11,10 +11,6 @@ use std::{
     },
     path::{Path, PathBuf},
 };
-
-/// The group of the administrators on macOS. They can become root, so a directory of root that
-/// they can write is as safe as one that root alone can write.
-const ADMIN_GID: u32 = 80;
 
 fn text(path: &Path) -> io::Result<CString> {
     Ok(CString::new(path.as_os_str().as_bytes())?)
@@ -57,20 +53,7 @@ pub fn same_entry(one: &Path, other: &Path) -> io::Result<bool> {
 
 /// Renames, and fails when the new name exists.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let (from, to) = (text(from)?, text(to)?);
-        // SAFETY: both are valid NUL-terminated paths that live for the call.
-        let status = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-        if status == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if std::fs::symlink_metadata(to).is_ok() {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
-        std::fs::rename(from, to)
-    }
+    posix::rename_new(&text(from)?, &text(to)?)
 }
 
 /// The bytes that this user may still write on the disk of a folder.
@@ -93,8 +76,7 @@ pub fn create_shared_dir(path: &Path) -> io::Result<()> {
 /// Whether the entry belongs to the system or to `ours`, and no one else can change it.
 fn entry_safe(uid: u32, gid: u32, mode: u32, ours: u32) -> bool {
     let owner = uid == 0 || uid == ours;
-    // `/Applications` belongs to the system, and only administrators write there.
-    let group_only_admin = uid == 0 && gid == ADMIN_GID;
+    let group_only_admin = uid == 0 && Some(gid) == posix::ADMIN_GROUP;
     let others = mode & 0o002 == 0;
     let group = mode & 0o020 == 0 || group_only_admin;
     owner && others && group
@@ -143,7 +125,7 @@ pub fn short_private_dir(name: &str) -> PathBuf {
 /// The folder that holds the settings folder of every app of this user.
 pub fn config_root() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())?;
-    Some(home.join("Library/Application Support"))
+    Some(posix::config_root(&home))
 }
 
 #[cfg(test)]
@@ -154,7 +136,9 @@ mod tests {
     fn only_the_system_its_administrators_and_we_may_change_a_trusted_entry() {
         assert!(entry_safe(0, 0, 0o755, 501));
         assert!(entry_safe(501, 20, 0o755, 501));
-        assert!(entry_safe(0, ADMIN_GID, 0o775, 501), "/Applications");
+        if let Some(group) = posix::ADMIN_GROUP {
+            assert!(entry_safe(0, group, 0o775, 501), "/Applications");
+        }
         assert!(!entry_safe(501, 20, 0o775, 501), "group write on ours");
         assert!(!entry_safe(0, 0, 0o775, 501), "group write on root, not admin");
         assert!(!entry_safe(501, 20, 0o757, 501), "others write");

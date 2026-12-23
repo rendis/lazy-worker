@@ -2,8 +2,8 @@
 //!
 //! - `<intent>.rs` states the intent in domain terms. No signature names an OpenSSH flag or a
 //!   macOS name, and no file here uses a type from the rest of the crate.
-//! - `macos/` and `windows/` hold the adapters of each system, `unix/` the POSIX code that macOS shares with any
-//!   later Unix, and `unsupported/` answers for a system without one.
+//! - `macos/`, `linux/` and `windows/` hold the adapters of each system, `unix/` the POSIX code that macOS and Linux share,
+//!   and `unsupported/` answers for an intent that a system has no adapter for.
 //! - The local channel facts (`peer`, `this_user`, `channel_path`) are plain functions, not trait
 //!   objects: they sit on every connection, and tests use real sockets.
 //! - `fake/` holds one test fake per trait. Domain tests take `fake::system()`.
@@ -25,6 +25,8 @@ pub mod echo;
 mod global_shortcut;
 mod install;
 mod jobs;
+#[cfg(not(target_os = "macos"))]
+mod launch_watch;
 mod launcher_window;
 mod link_priority;
 pub mod login_item;
@@ -55,6 +57,8 @@ mod transcriber;
 mod user_session;
 mod verification;
 mod whiteboard_host;
+#[cfg(not(target_os = "macos"))]
+mod zip;
 
 mod local;
 
@@ -66,10 +70,12 @@ mod unsupported;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as imp;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as imp;
 #[cfg(windows)]
 use windows as imp;
-#[cfg(not(any(target_os = "macos", windows)))]
-use unsupported as imp;
 
 // POSIX code that the Unix adapters share, and the channel facts every Unix answers alike.
 #[cfg(unix)]
@@ -109,7 +115,7 @@ pub use unix::user_session::line_arguments;
 #[cfg(windows)]
 pub use windows::user_session::line_arguments;
 
-/// Local channels: a Unix socket at a path of this device, on macOS and on Windows. `into_async` hands one to the async
+/// Local channels: a Unix socket at a path of this device, on every system. `into_async` hands one to the async
 /// runtime.
 pub use channel::{into_async, AsyncLocalStream, LocalListener, LocalStream};
 /// Ends a TCP stream both ways from any thread. Use it in place of `shutdown(Both)`, which leaves a read of another
@@ -118,9 +124,9 @@ pub use channel::end_tcp;
 pub use channel::{channel_path, system_user, this_user};
 /// One end of a local stream whose reads always see the end of the other side; see `duplex`.
 pub use duplex::{end as end_local, Duplex};
-/// The default of every signal for a new session, in a child before its `exec`.
+/// A terminal of our own with a program inside it. Only a system that other devices control has it.
 #[cfg(unix)]
-pub use unix::signals::reset_signals;
+pub use unix::pty;
 /// The exit code of a process that a hangup ended, for the tests of a remote shell.
 #[cfg(all(unix, test))]
 pub use unix::signals::HANGUP_EXIT;
@@ -141,13 +147,11 @@ pub use imp::local::peer;
 pub use imp::child;
 /// Runs a closure with the native window and web view of a Tauri window, on the thread that owns windows.
 pub use imp::meeting_window::with_native;
-/// The helper that draws the icons of applications.
-#[cfg(target_os = "macos")]
-pub use imp::activity_helper;
 pub use local::Peer;
 
 pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp, RunningApp};
 pub use clipboard::Clipboard;
+#[allow(unused_imports)]
 pub use device_info::{safe_current_user, safe_user, DeviceInfo, DeviceKind, Interface};
 pub use discovery::{Announced, Announcement, Discovery, ServiceKind, DISCOVERY_FAILED, MAX_ANNOUNCED};
 pub use documents::{BackupExclusion, Documents};
@@ -169,7 +173,7 @@ pub use notifier::{Answer, Button, Notice, Notifier, OnAnswer, Permission, Sound
 pub use power::{AwakeHold, KeepAwake, Power};
 pub use presence::{InputPermission, Presence, PresenceSession};
 pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
-pub use screen::{ScreenSharing, ScreenState};
+pub use screen::{ScreenSharing, ScreenState, SCREEN_PORT};
 pub use screen_cover::{Cover, Report as CoverReport, ScreenCover, Watching};
 pub use secrets::{Secret, SecretName, SecretStore};
 pub use session_activity::SessionActivity;
@@ -364,6 +368,16 @@ pub fn applications() -> Arc<dyn Applications> {
     imp::applications()
 }
 
+/// The SSH server of this device, the same adapter `System` holds, for code that runs outside a request.
+pub fn ssh_server() -> Arc<dyn SshServer> {
+    imp::ssh_server()
+}
+
+/// The screen sharing of this system, the same adapter `System` holds, for code that runs outside a request.
+pub fn screen() -> Arc<dyn ScreenSharing> {
+    imp::screen()
+}
+
 /// How this system names a desktop app that a built-in client opens, installed or not.
 pub fn known_app(app: KnownApp) -> &'static str {
     imp::known_app(app)
@@ -413,6 +427,9 @@ pub use imp::mark_out_of_backup;
 
 #[cfg(all(unix, test))]
 pub use unix::user_session::Session as TestSession;
+/// Our settings of the SSH server, for the tests that start one.
+#[cfg(all(unix, test))]
+pub use unix::sshd::drop_in_text as ssh_server_settings;
 
 /// What a line for any terminal runs before a program that keeps its sign-in in the secret store of the system, where a
 /// session may start with that store locked. It asks the person only then, and the line goes on without it.

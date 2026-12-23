@@ -193,6 +193,9 @@ impl Processes for Unsupported {
     fn watch_exit(&self, _: ProcessId) -> Result<Box<dyn ExitWatch>, Code> {
         Err(UNSUPPORTED)
     }
+    fn ssh_servers(&self, _: ProcessId) -> Vec<UserId> {
+        Vec::new()
+    }
     fn own_session(&self) -> Option<ProcessId> {
         None
     }
@@ -244,8 +247,8 @@ impl Applications for Unsupported {
     fn installed(&self, _: &AppId) -> bool {
         false
     }
-    fn scan(&self) -> Vec<InstalledApp> {
-        Vec::new()
+    fn scan(&self) -> Result<Vec<InstalledApp>, Code> {
+        Err(UNSUPPORTED)
     }
     fn running(&self) -> HashSet<AppId> {
         HashSet::new()
@@ -297,9 +300,6 @@ impl Documents for Unsupported {
     fn exclude_from_backup(&self, _: &Path) -> BackupExclusion {
         BackupExclusion::Unsupported
     }
-    fn startup_places(&self, _: &Path) -> Vec<PathBuf> {
-        Vec::new()
-    }
 }
 
 /// A system without a secret store keeps no secret.
@@ -322,20 +322,14 @@ impl SshServer for Unsupported {
     fn status(&self) -> RemoteLoginFacts {
         RemoteLoginFacts::default()
     }
-    fn enable(&self) -> Result<RemoteLoginFacts, Code> {
+    fn enable(&self) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
-    fn allow_password_login(&self) -> Result<RemoteLoginFacts, Code> {
+    fn disable(&self) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
-    fn keys_file(&self) -> Result<PathBuf, Code> {
-        Err(UNSUPPORTED)
-    }
-    fn keys_file_trusted(&self, _: &Path) -> Result<(), Code> {
-        Err(UNSUPPORTED)
-    }
-    fn helper_command(&self, _: &Path, _: &[&str]) -> Result<String, Code> {
-        Err(UNSUPPORTED)
+    fn names_accepted_key(&self) -> bool {
+        false
     }
 }
 
@@ -343,7 +337,7 @@ impl ScreenSharing for Unsupported {
     fn status(&self) -> ScreenState {
         ScreenState::default()
     }
-    fn enable(&self) -> Result<ScreenState, Code> {
+    fn enable(&self) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
     fn open_viewer(&self, _: &str, _: u16) -> Result<(), Code> {

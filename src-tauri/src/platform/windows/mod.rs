@@ -44,6 +44,7 @@ pub use secrets::released;
 
 #[cfg(test)]
 pub use files::symlink;
+pub use super::unsupported::{screen, ssh_server};
 
 use super::{unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Jobs, SecretStore, System, SystemSettings, Terminal, UserSession};
 use std::sync::Arc;

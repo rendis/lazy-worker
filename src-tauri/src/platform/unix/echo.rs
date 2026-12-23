@@ -1,4 +1,4 @@
-//! The echo canceller of macOS.
+//! The echo canceller of macOS and Linux.
 //!
 //! The engine is WebRTC's AEC3 through the `webrtc-audio-processing` crate, as the proof of concept `p2-echo` chose
 //! (ERLE above 20 dB, correlation at or below 0.30 on a real recording, 2 to 4 % of a core). It is configured as the

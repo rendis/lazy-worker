@@ -1,7 +1,6 @@
-//! The SSH server of this device, for the person who runs the app, and its keys file.
+//! The SSH server of this device, which other devices log in to.
 
 use super::Code;
-use std::path::{Path, PathBuf};
 
 /// What the system says about logins over SSH to this user.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,19 +15,18 @@ pub struct RemoteLoginFacts {
     pub managed: bool,
     /// True while those settings hold the text of this version.
     pub managed_current: bool,
-    /// True when every check of SSH protection passed.
-    pub protected: bool,
+    /// True when the server of this device accepts that text.
+    pub settings_accepted: bool,
 }
 
 pub trait SshServer: Send + Sync {
+    /// It starts processes, so call it off the main thread.
     fn status(&self) -> RemoteLoginFacts;
-    /// Turns the server on for this user with our settings, after one administrator prompt.
-    fn enable(&self) -> Result<RemoteLoginFacts, Code>;
-    fn allow_password_login(&self) -> Result<RemoteLoginFacts, Code>;
-    /// Where the server reads the keys of this user.
-    fn keys_file(&self) -> Result<PathBuf, Code>;
-    /// Checks the owner and mode that the server demands of the keys file and its folders.
-    fn keys_file_trusted(&self, path: &Path) -> Result<(), Code>;
-    /// The forced command of a keys line that runs `helper` with `args`, quoted as the server needs.
-    fn helper_command(&self, helper: &Path, args: &[&str]) -> Result<String, Code>;
+    /// Turns the server on for this user with our settings, after one administrator prompt. Settings of an older version
+    /// become the ones of this one. The server may need a moment more to listen.
+    fn enable(&self) -> Result<(), Code>;
+    /// Turns the server off, and keeps it off, after one administrator prompt.
+    fn disable(&self) -> Result<(), Code>;
+    /// Whether our settings in the server make it say which key each login used.
+    fn names_accepted_key(&self) -> bool;
 }

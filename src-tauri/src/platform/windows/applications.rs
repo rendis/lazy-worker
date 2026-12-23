@@ -7,7 +7,7 @@ use super::{
     registry, user_session,
 };
 use crate::platform::{
-    unsupported, AppId, AppLaunch, Applications, Code, InstalledApp, Io, KnownApp, ProcessId, Run, RunningApp, UserSession,
+    launch_watch, unsupported, AppId, AppLaunch, Applications, Code, InstalledApp, Io, KnownApp, ProcessId, Run, RunningApp, UserSession,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -16,12 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     ptr::{null, null_mut},
-    sync::{
-        mpsc::{channel, RecvTimeoutError, Sender},
-        Arc,
-    },
-    thread,
-    time::Duration,
+    sync::Arc,
 };
 use windows_sys::{
     core::BOOL,
@@ -38,9 +33,6 @@ use windows_sys::{
 };
 
 const FAILED: Code = "appOpenFailed";
-/// How often the watch looks for a launch. Windows tells a program of new processes only with the rights of an
-/// administrator.
-const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 pub fn known_app(app: KnownApp) -> &'static str {
     match app {
@@ -202,9 +194,6 @@ fn description(program: &Path) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Ends its thread when it is dropped.
-struct Watch(#[allow(dead_code)] Sender<()>);
-
 struct Desktop {
     rest: Arc<dyn Applications>,
 }
@@ -218,7 +207,7 @@ impl Applications for Desktop {
         known(app).and_then(Known::starter).is_some()
     }
 
-    fn scan(&self) -> Vec<InstalledApp> {
+    fn scan(&self) -> Result<Vec<InstalledApp>, Code> {
         self.rest.scan()
     }
 
@@ -275,6 +264,7 @@ impl Applications for Desktop {
         self.rest.icon_png(path, max_px)
     }
 
+    /// Windows tells a program of new processes only with the rights of an administrator.
     fn watch_launches(
         &self,
         bundles: Vec<AppId>,
@@ -284,28 +274,14 @@ impl Applications for Desktop {
             let entries = processes::snapshot();
             bundles.iter().filter_map(|app| Some((app.clone(), known(app)?.main(&entries)?))).collect()
         };
-        let (keep, ended) = channel();
-        // An app that already runs was not launched now.
-        let mut before = look();
-        thread::Builder::new()
-            .name("app-launches".into())
-            .spawn(move || {
-                while ended.recv_timeout(WATCH_EVERY) == Err(RecvTimeoutError::Timeout) {
-                    let now = look();
-                    for (app, pid) in now.iter().filter(|(app, pid)| before.get(app) != Some(pid)) {
-                        on_launch(app.clone(), *pid);
-                    }
-                    before = now;
-                }
-            })
-            .map_err(|_| crate::platform::UNSUPPORTED)?;
-        Ok(Box::new(Watch(keep)))
+        launch_watch::start(look, on_launch)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{sync::mpsc::channel, thread, time::Duration};
 
     #[test]
     fn a_program_has_the_name_it_gives_itself() {

@@ -62,10 +62,8 @@ jobs:
       - run: npm run build
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
-  # Baseline for the platform adapters plan. Linux has no version yet, so it does not block.
   check-linux:
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -80,4 +78,4 @@ jobs:
       - run: npm ci
       - run: npm run build
       # `.cargo/config.toml` empties `PKG_CONFIG_LIBDIR` for macOS static abseil; restore the system path so Linux finds glib/GTK.
-      - run: PKG_CONFIG_LIBDIR="$(pkg-config --variable pc_path pkg-config)" cargo check --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - run: PKG_CONFIG_LIBDIR="$(pkg-config --variable pc_path pkg-config)" cargo test --locked --manifest-path src-tauri/Cargo.toml

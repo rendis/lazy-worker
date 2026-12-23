@@ -1,14 +1,10 @@
 use crate::platform::{self, Code, RemoteLoginFacts};
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::sync::Mutex;
 
-/// A server that `enable` turns on, with a keys file the test chooses.
+/// A server that `enable` turns on.
 #[derive(Default)]
 pub struct SshServer {
     pub facts: Mutex<RemoteLoginFacts>,
-    pub keys: PathBuf,
 }
 
 impl platform::SshServer for SshServer {
@@ -16,32 +12,24 @@ impl platform::SshServer for SshServer {
         *self.facts.lock().unwrap()
     }
 
-    fn enable(&self) -> Result<RemoteLoginFacts, Code> {
-        let mut facts = self.facts.lock().unwrap();
-        facts.on = true;
-        facts.managed = true;
-        facts.managed_current = true;
-        facts.protected = true;
-        Ok(*facts)
-    }
-
-    fn allow_password_login(&self) -> Result<RemoteLoginFacts, Code> {
-        let mut facts = self.facts.lock().unwrap();
-        facts.password_login = Some(true);
-        Ok(*facts)
-    }
-
-    fn keys_file(&self) -> Result<PathBuf, Code> {
-        Ok(self.keys.clone())
-    }
-
-    fn keys_file_trusted(&self, _: &Path) -> Result<(), Code> {
+    fn enable(&self) -> Result<(), Code> {
+        *self.facts.lock().unwrap() = RemoteLoginFacts {
+            on: true,
+            password_login: Some(false),
+            user_allowed: Some(true),
+            managed: true,
+            managed_current: true,
+            settings_accepted: true,
+        };
         Ok(())
     }
 
-    fn helper_command(&self, helper: &Path, args: &[&str]) -> Result<String, Code> {
-        let mut words = vec![helper.to_string_lossy().into_owned()];
-        words.extend(args.iter().map(|arg| (*arg).to_owned()));
-        Ok(words.join(" "))
+    fn disable(&self) -> Result<(), Code> {
+        self.facts.lock().unwrap().on = false;
+        Ok(())
+    }
+
+    fn names_accepted_key(&self) -> bool {
+        self.facts.lock().unwrap().managed_current
     }
 }

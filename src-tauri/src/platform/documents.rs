@@ -23,6 +23,12 @@ pub trait Documents: Send + Sync {
     fn fast_copy(&self, from: &Path, to: &Path) -> Result<(), Code>;
     fn compress_folder(&self, folder: &Path, zip: &Path) -> Result<(), Code>;
     fn exclude_from_backup(&self, folder: &Path) -> BackupExclusion;
-    /// The places under `home` that this system reads at login or when a program starts.
-    fn startup_places(&self, home: &Path) -> Vec<PathBuf>;
+    /// The places under `home` that this system closes behind a question the first time an app reads them.
+    fn guarded_places(&self, _home: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// The disks that it closes the same way.
+    fn guarded_disks(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
 }

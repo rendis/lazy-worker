@@ -14,14 +14,13 @@ impl platform::ScreenSharing for ScreenSharing {
         *self.state.lock().unwrap()
     }
 
-    fn enable(&self) -> Result<ScreenState, Code> {
-        let mut state = self.state.lock().unwrap();
-        state.on = true;
-        Ok(*state)
+    fn enable(&self) -> Result<(), Code> {
+        self.state.lock().unwrap().on = true;
+        Ok(())
     }
 
-    fn open_viewer(&self, host: &str, port: u16) -> Result<(), Code> {
-        self.viewed.push((host.to_owned(), port));
+    fn open_viewer(&self, user: &str, port: u16) -> Result<(), Code> {
+        self.viewed.push((user.to_owned(), port));
         Ok(())
     }
 }

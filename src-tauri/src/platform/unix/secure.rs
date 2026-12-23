@@ -1,6 +1,6 @@
 //! Files and folders that only this user reads, and memory that stays off the disk, with POSIX calls.
 
-use crate::platform::{private::Fault, Code, UNSUPPORTED};
+use crate::platform::{imp::posix, private::Fault, Code, UNSUPPORTED};
 use std::{
     fs::{File, OpenOptions},
     io,
@@ -81,17 +81,12 @@ pub fn write_at(file: &File, buffer: &[u8], offset: u64) -> io::Result<()> {
 }
 
 /// Flushes the file. With `durable` the drive is asked to flush too where the system can, which survives a power
-/// loss and costs about 4 ms on a Mac. Without it, the data survives a process that is killed.
+/// loss. Without it, the data survives a process that is killed.
 pub fn sync(file: &File, durable: bool) -> io::Result<()> {
     let descriptor = file.as_raw_fd();
-    #[cfg(target_os = "macos")]
-    if durable {
-        // SAFETY: the descriptor belongs to `file`, which is open for the whole call.
-        if unsafe { libc::fcntl(descriptor, libc::F_FULLFSYNC) } == 0 {
-            return Ok(());
-        }
+    if durable && posix::flush_drive(descriptor) {
+        return Ok(());
     }
-    let _ = durable;
     // SAFETY: the descriptor belongs to `file`, which is open for the whole call.
     if unsafe { libc::fsync(descriptor) } == 0 {
         Ok(())

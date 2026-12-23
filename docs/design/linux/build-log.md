@@ -61,3 +61,21 @@ What we saw on the four AMI meetings that the Mac was measured on, four people e
 
 - With MTU 1500, TLS to some servers (rust-lang.org, crates.io, GitHub downloads) timed out from the machine and not from the Mac: the post-quantum hello takes two packets. MTU 1380 fixes it.
 - Waking the portal over SSH before the desktop is ready leaves it stuck. The app starts inside the session, so this is only a trap for tests.
+
+## Stage 1: the core (2026-12-23)
+
+| Suite | Before | After |
+| --- | --- | --- |
+| `cargo test` in Ubuntu 26.04 (arm64) | about 80 failed | 1454 passed, 0 failed, 14 ignored |
+| `cargo test` on the Mac | | 1529 passed, 0 failed, 25 ignored |
+
+- **New seams.** `SshServer`, `ScreenSharing` and `Applications` now do on the Mac what `remote/access.rs`, `remote/screen.rs` and `apps/macos.rs` did. What a system shares with another one has one place: `unix/` for the Mac and Linux (sshd settings, terminals, echo canceller), `zip` and `launch_watch` for Windows and Linux.
+- **Who logged in.** Ubuntu hides the program of a root process, so the walk up to sshd proves nothing. The login manager does: the control group `session-N.scope` right under the slice of the user, which only root makes, and logind says that sshd opened it.
+- **Which application is open.** No Linux desktop tells a program. Control groups are no answer: ChatGPT calls its own `org.chromium.Chromium`, and what the message bus starts has none. The adapter goes by the program of the process, then by what GIO notes in its environment (`GIO_LAUNCHED_DESKTOP_FILE_PID`).
+- **Quitting an application** is `SIGTERM`. Claude and ChatGPT end in a second. Claude did not while GNOME waited for a password for a new keyring.
+- **Shared folders.** The places that no device may write to now include the Linux ones (`.config/systemd`, `.local/share/applications`, `.local/bin`, `bin`…). The list is one for every system, so `.local/bin` and `bin` are closed on the Mac too.
+
+### Traps of the machine
+
+- With automatic login there is no keyring, so the first application that asks for it gets a prompt. The machine has one with an empty password now.
+- GTK belongs to the main thread, and tao gives the main context back between turns: `MainContext::invoke` can run on the caller. `main_thread::run` queues instead.

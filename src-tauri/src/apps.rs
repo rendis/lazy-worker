@@ -3,32 +3,26 @@
 //! An application is named by its bundle identifier. Only an identifier from the scanned list ever
 //! reaches a path or a command, so text from a request never becomes either.
 
+use crate::{
+    platform::{self, valid_bundle_id, AppId, InstalledApp},
+    remote::peers::clean_name,
+};
 use serde::Serialize;
 use std::{
-    io::Read,
+    collections::HashSet,
     path::PathBuf,
-    process::{Command, Stdio},
     sync::{Arc, Mutex},
-    thread,
     time::{Duration, Instant},
 };
 
-#[cfg(target_os = "macos")]
-#[path = "apps/macos.rs"]
-mod platform;
-
-#[cfg(not(target_os = "macos"))]
-#[path = "apps/unsupported.rs"]
-mod platform;
-
 /// The most applications that the list holds.
 pub const MAX_APPS: usize = 1000;
-const MAX_ID: usize = 255;
 /// The scan reads the disk, so its answer is kept for this long.
 const CACHE_FOR: Duration = Duration::from_secs(60);
-/// The helper has this long to draw one icon, and may write this much.
-const ICON_TIMEOUT: Duration = Duration::from_secs(5);
+/// The side of an icon, and the most bytes of one.
+const ICON_SIDE: u32 = 128;
 const MAX_ICON: usize = 512 * 1024;
+const MAX_VERSION: usize = 32;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// One installed application. `path` stays on this device and is never sent.
@@ -83,27 +77,36 @@ pub trait ByRoute: Send + Sync {
 /// The one `ByRoute` of the app.
 pub struct Routes(pub Box<dyn ByRoute>);
 
-/// 1 to 255 characters of letters, digits, dots, and hyphens. It never starts with a hyphen, so
-/// no command could read it as an option.
-pub fn valid_bundle_id(text: &str) -> bool {
-    (1..=MAX_ID).contains(&text.len())
-        && !text.starts_with('-')
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
-}
-
 static CACHE: Mutex<Option<(Instant, Arc<Vec<App>>)>> = Mutex::new(None);
 
-fn installed() -> Arc<Vec<App>> {
+fn installed() -> Result<Arc<Vec<App>>, &'static str> {
     let mut cache = CACHE.lock().unwrap_or_else(|error| error.into_inner());
     if let Some((scanned, apps)) = cache.as_ref() {
         if scanned.elapsed() < CACHE_FOR {
-            return Arc::clone(apps);
+            return Ok(Arc::clone(apps));
         }
     }
-    let apps = Arc::new(platform::scan());
+    let apps = Arc::new(listable(platform::applications().scan()?));
     *cache = Some((Instant::now(), Arc::clone(&apps)));
+    Ok(apps)
+}
+
+/// The applications that another device may see, by name. The first copy of an identifier wins. Their text goes to people,
+/// so it is cleaned as a device name is.
+fn listable(found: Vec<InstalledApp>) -> Vec<App> {
+    let mut seen = HashSet::new();
+    let mut apps: Vec<App> = found
+        .into_iter()
+        .filter(|app| valid_bundle_id(app.id.as_str()) && seen.insert(app.id.clone()))
+        .take(MAX_APPS)
+        .map(|app| App {
+            name: app.names.iter().map(|name| clean_name(name)).find(|name| !name.is_empty()).unwrap_or_else(|| app.id.as_str().to_owned()),
+            version: clean_name(&app.version).chars().take(MAX_VERSION).collect::<String>().trim().to_owned(),
+            bundle_id: app.id.as_str().to_owned(),
+            path: app.path,
+        })
+        .collect();
+    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.bundle_id.cmp(&b.bundle_id)));
     apps
 }
 
@@ -112,7 +115,7 @@ fn find(bundle_id: &str) -> Result<App, &'static str> {
     if !valid_bundle_id(bundle_id) {
         return Err("appNotFound");
     }
-    installed()
+    installed()?
         .iter()
         .find(|app| app.bundle_id == bundle_id)
         .cloned()
@@ -130,31 +133,20 @@ pub fn list(
     badges: &std::collections::HashMap<String, String>,
     terminal: impl Fn(&str) -> bool,
 ) -> Result<Vec<Listed>, &'static str> {
-    platform::supported()?;
-    let open = platform::running();
-    Ok(installed()
+    let apps = installed()?;
+    let open = platform::applications().running();
+    Ok(apps
         .iter()
         .map(|app| Listed {
             bundle_id: app.bundle_id.clone(),
             name: app.name.clone(),
             version: app.version.clone(),
-            open: open.contains(&app.bundle_id),
+            open: open.contains(&AppId::new(app.bundle_id.as_str())),
             badge: badges.get(&app.bundle_id).cloned(),
             terminal: terminal(&app.bundle_id),
             route: None,
         })
         .collect())
-}
-
-/// The command that opens an application: the system `open` with the canonical path that the scan found, so the
-/// copy that was listed is the copy that opens. The path is absolute, so `open` never reads it as an option.
-fn open_command(path: &std::path::Path) -> Result<Command, &'static str> {
-    if !path.is_absolute() {
-        return Err("appOpenFailed");
-    }
-    let mut command = crate::spawn::command("/usr/bin/open");
-    command.arg(path);
-    Ok(command)
 }
 
 /// Asks an open application of the scanned list to quit on this device. See `quit`.
@@ -184,32 +176,15 @@ pub fn quit(
     ask(bundle_id, pid).map_err(|_| "appQuitFailed")
 }
 
-/// Opens an application of the scanned list. It brings an open one forward.
+/// Opens an application of the scanned list: the copy that was listed is the copy that opens. It brings an open one forward.
 pub fn open(bundle_id: &str) -> Result<(), &'static str> {
-    platform::supported()?;
-    let app = find(bundle_id)?;
-    let status = open_command(&app.path)?
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if status.is_ok_and(|status| status.success()) {
-        Ok(())
-    } else {
-        Err("appOpenFailed")
-    }
+    platform::applications().open(&find(bundle_id)?.path).map_err(|_| "appOpenFailed")
 }
 
 /// The icon of an application of the scanned list, as one PNG.
 pub fn icon(bundle_id: &str) -> Result<Vec<u8>, &'static str> {
-    platform::supported()?;
-    let app = find(bundle_id)?;
-    let png = platform::render_icon(&app.path)?;
-    if png.starts_with(PNG_SIGNATURE) {
-        Ok(png)
-    } else {
-        Err("appIconFailed")
-    }
+    let png = platform::applications().icon_png(&find(bundle_id)?.path, ICON_SIDE).map_err(|_| "appIconFailed")?;
+    if png.starts_with(PNG_SIGNATURE) && png.len() <= MAX_ICON { Ok(png) } else { Err("appIconFailed") }
 }
 
 /// The icon as the text that goes in an answer.
@@ -219,47 +194,7 @@ pub fn icon_base64(bundle_id: &str) -> Result<String, &'static str> {
 }
 
 
-/// Runs a program and returns what it writes to standard output. The program has `timeout` to end,
-/// and more than `cap` bytes of output, or a failure status, is an error.
-fn run_limited(
-    mut command: Command,
-    timeout: Duration,
-    cap: usize,
-) -> Result<Vec<u8>, &'static str> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "appIconFailed")?;
-    let stdout = child.stdout.take().ok_or("appIconFailed")?;
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout.take(cap as u64 + 1).read_to_end(&mut bytes).map(|_| bytes)
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let bytes = reader.join().map_err(|_| "appIconFailed")?;
-    match (status, bytes) {
-        (Some(status), Ok(bytes)) if status.success() && !bytes.is_empty() && bytes.len() <= cap => {
-            Ok(bytes)
-        }
-        _ => Err("appIconFailed"),
-    }
-}
-
-// Only macOS lists its applications for another device.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -286,63 +221,39 @@ mod tests {
         assert_eq!(quit("com.microsoft.teams2", listed, pid, |_, _| Err("reopenQuitFailed")), Err("appQuitFailed"));
     }
 
-    #[test]
-    fn a_bundle_id_is_short_and_made_of_safe_characters() {
-        for good in ["com.apple.Safari", "com.rendis.lazy-worker", "a", "Foo.Bar-2"] {
-            assert!(valid_bundle_id(good), "{good}");
-        }
-        let longest = "a".repeat(255);
-        assert!(valid_bundle_id(&longest));
-        for bad in [
-            "", "-b", "--help", "com.apple Safari", "com/apple", "com.apple;ls", "a\nb",
-            "com.apple.\u{43f}", "$(id)", "a`b`", "com.apple.Safari ", "../x", "a\0b",
-        ] {
-            assert!(!valid_bundle_id(bad), "{bad:?}");
-        }
-        assert!(!valid_bundle_id(&"a".repeat(256)));
+    fn found(id: &str, names: &[&str], version: &str, path: &str) -> InstalledApp {
+        InstalledApp { id: AppId::new(id), names: names.iter().map(|&name| name.to_owned()).collect(), version: version.into(), path: path.into() }
     }
 
     #[test]
-    fn opening_runs_the_system_open_with_the_scanned_absolute_path_and_nothing_else() {
-        let command = open_command(std::path::Path::new("/Applications/Safari.app")).unwrap();
-        assert_eq!(command.get_program(), "/usr/bin/open");
-        let arguments: Vec<_> = command.get_args().collect();
-        assert_eq!(arguments, ["/Applications/Safari.app"]);
-        // A path that is not absolute could be read as an option, so it is refused.
-        assert_eq!(open_command(std::path::Path::new("-a")).err(), Some("appOpenFailed"));
-        assert_eq!(open_command(std::path::Path::new("Safari.app")).err(), Some("appOpenFailed"));
+    fn the_list_is_by_name_with_one_copy_of_each_valid_identifier() {
+        let apps = listable(vec![
+            found("com.example.zed", &["Zed"], "", "/a/Zed"),
+            found("com.example.alpha", &["alpha"], "", "/a/Alpha"),
+            found("com.example.alpha", &["Copy"], "", "/b/Alpha"),
+            found("bad id", &["Bad"], "", "/a/Bad"),
+            found("-x", &["Option"], "", "/a/Option"),
+        ]);
+        assert_eq!(apps.iter().map(|app| (app.name.as_str(), app.path.to_str().unwrap())).collect::<Vec<_>>(), [("alpha", "/a/Alpha"), ("Zed", "/a/Zed")]);
+        let many = (0..MAX_APPS + 5).map(|number| found(&format!("com.example.a{number}"), &["A"], "", "/a")).collect();
+        assert_eq!(listable(many).len(), MAX_APPS);
+    }
+
+    #[test]
+    fn text_of_an_application_is_cleaned_like_a_device_name() {
+        let hostile = found("com.example.app", &[" \u{200B}\u{202E} ", "\u{202E}Evil\u{0007} App\n"], &format!("\u{200B}1.2.3{}", "9".repeat(60)), "/a");
+        let app = listable(vec![hostile]).remove(0);
+        assert_eq!(app.name, "Evil App");
+        assert!(app.version.starts_with("1.2.3") && app.version.chars().count() == MAX_VERSION);
+        assert_eq!(listable(vec![found("com.example.app", &[""], "", "/a")])[0].name, "com.example.app");
+        assert_eq!(listable(vec![found("com.example.app", &[&"n".repeat(200)], "", "/a")])[0].name.chars().count(), 60);
     }
 
     #[test]
     fn an_application_outside_the_list_is_not_found_and_nothing_runs() {
         for id in ["com.example.not-installed-anywhere", "-b", "", "a b"] {
-            assert_eq!(open(id), Err("appNotFound"), "{id:?}");
-            assert_eq!(icon(id), Err("appNotFound"), "{id:?}");
+            assert!(matches!(open(id), Err("appNotFound" | platform::UNSUPPORTED)), "{id:?}");
+            assert!(matches!(icon(id), Err("appNotFound" | platform::UNSUPPORTED)), "{id:?}");
         }
-    }
-
-    #[test]
-    fn a_program_that_is_slow_or_noisy_or_fails_gives_no_icon() {
-        let sh = |script: &str| {
-            let mut command = crate::spawn::command("/bin/sh");
-            command.args(["-c", script]);
-            command
-        };
-        let quick = Duration::from_secs(5);
-        assert_eq!(run_limited(sh("printf abc"), quick, 10), Ok(b"abc".to_vec()));
-        assert_eq!(run_limited(sh("printf abcdefghijkl"), quick, 10), Err("appIconFailed"));
-        assert_eq!(run_limited(sh("printf abc; exit 1"), quick, 10), Err("appIconFailed"));
-        assert_eq!(run_limited(sh("exit 0"), quick, 10), Err("appIconFailed"));
-        let started = Instant::now();
-        assert_eq!(
-            run_limited(sh("sleep 5"), Duration::from_millis(200), 10),
-            Err("appIconFailed")
-        );
-        assert!(started.elapsed() < Duration::from_secs(3));
-        // A program that fills the pipe and never ends is cut at the time limit too.
-        assert_eq!(
-            run_limited(sh("yes"), Duration::from_millis(300), 1024),
-            Err("appIconFailed")
-        );
     }
 }

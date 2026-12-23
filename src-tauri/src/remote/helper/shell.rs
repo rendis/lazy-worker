@@ -11,17 +11,13 @@ use super::{
     },
     check_command, parse_args, read_opening, stream_session, Output, Role, ANSWER, EXIT_REFUSED,
 };
-use crate::platform::{Duplex, ProcessId, Processes};
+use crate::platform::{pty::{self, Pty}, Duplex, ProcessId, Processes};
 use std::{
     ffi::OsString,
-    fs,
+    fs::File,
     io::{BufReader, IsTerminal, Read, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::process::CommandExt,
-    },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -55,7 +51,7 @@ pub fn run_if_requested() -> Option<i32> {
         }
         (Ok((Role::Peer(peer), Opening::Shell)), Some(socket)) => {
             let system = crate::platform::system();
-            shell_session(&socket, &peer, input, login_shell(), &output, &*system.processes)
+            shell_session(&socket, &peer, input, Some(system.user_session.login_shell()), &output, &*system.processes)
         }
         (Ok((role, _)), Some(socket)) => super::session(&socket, &role, input, output),
         (Ok(_), None) => {
@@ -80,118 +76,12 @@ const TERM: &str = "xterm-256color";
 /// How long the last output of an ended shell may take to arrive before the exit code goes.
 const DRAIN: Duration = Duration::from_secs(1);
 
-/// The login shell of this user from the user database. It must be an absolute path to a file.
-fn login_shell() -> Option<PathBuf> {
-    // SAFETY: the entry and the buffer outlive the call, and the length is the buffer's own.
-    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut found: *mut libc::passwd = std::ptr::null_mut();
-    let mut buffer = vec![0 as libc::c_char; 8192];
-    // SAFETY: as above. `geteuid` takes no arguments.
-    let status = unsafe {
-        libc::getpwuid_r(libc::geteuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found)
-    };
-    if status != 0 || found.is_null() || entry.pw_shell.is_null() {
-        return None;
-    }
-    // SAFETY: a found entry has a shell text that ends with a zero inside the buffer.
-    let text = unsafe { std::ffi::CStr::from_ptr(entry.pw_shell) }.to_str().ok()?;
-    let path = PathBuf::from(text);
-    (path.is_absolute() && path.is_file()).then_some(path)
-}
-
 /// The user's login shell, interactive. Nothing from the request reaches it. `shell_session_with`
 /// puts it in its terminal.
 fn shell_command(shell: &Path) -> Command {
     let mut command = crate::spawn::command(shell);
     command.args(["-l", "-i"]).env_remove("SSH_ORIGINAL_COMMAND");
     command
-}
-
-/// A new terminal: its controlling side, which the helper keeps, and the side of the shell.
-fn open_terminal() -> Result<(OwnedFd, OwnedFd), &'static str> {
-    let (mut controller, mut shell) = (-1, -1);
-    // SAFETY: the struct is plain data, so all zeros is a valid value.
-    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-    (size.ws_row, size.ws_col) = FIRST_SIZE;
-    // SAFETY: `openpty` writes two descriptors and reads the size, all of which outlive the call.
-    let opened = unsafe { libc::openpty(&mut controller, &mut shell, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) };
-    if opened != 0 {
-        return Err("shellUnavailable");
-    }
-    // SAFETY: `openpty` returned two new descriptors that nothing else owns.
-    let (controller, shell) = unsafe { (OwnedFd::from_raw_fd(controller), OwnedFd::from_raw_fd(shell)) };
-    for fd in [&controller, &shell] {
-        // SAFETY: `fcntl` sets a flag on a descriptor that this process owns.
-        unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-    Ok((controller, shell))
-}
-
-/// Puts `command` in the terminal `side`: its input, output, and error, and the controlling
-/// terminal of a new session that the shell leads, so its jobs get the signals of the keys. The
-/// session starts with the default of every signal, as a login does, whatever the helper inherited:
-/// a shell that starts with Ctrl-C ignored could never give it to its jobs.
-fn in_terminal(command: &mut Command, side: &OwnedFd) -> Result<(), &'static str> {
-    let stdio = || side.try_clone().map(Stdio::from).map_err(|_| "shellUnavailable");
-    command.stdin(stdio()?).stdout(stdio()?).stderr(stdio()?).env("TERM", TERM);
-    // SAFETY: the closure calls only `signal`, `sigprocmask`, `setsid` and `ioctl`, which are safe after fork.
-    unsafe {
-        command.pre_exec(|| {
-            crate::platform::reset_signals();
-            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY.into(), 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    Ok(())
-}
-
-/// True while any process is in the group.
-fn group_alive(group: i32) -> bool {
-    // SAFETY: signal 0 only checks that the group exists.
-    unsafe { libc::kill(-group, 0) == 0 }
-}
-
-/// Ends every process of the shell's group, and each other process in `targets`: hang up, then
-/// kill what is left after `kill_after`. The child is reaped. Returns its exit code.
-fn end_group(child: &mut Child, kill_after: Duration, targets: &[i32]) -> i32 {
-    let Ok(group) = i32::try_from(child.id()) else { return 1 };
-    let signal_all = |signal: libc::c_int| {
-        // SAFETY: `killpg` and `kill` take a process or group id and a signal number.
-        unsafe { libc::killpg(group, signal) };
-        for &pid in targets {
-            // SAFETY: as above.
-            unsafe { libc::kill(pid, signal) };
-        }
-    };
-    // SAFETY: signal 0 only checks that the process exists.
-    let others_alive = || targets.iter().any(|&pid| unsafe { libc::kill(pid, 0) } == 0);
-    signal_all(libc::SIGHUP);
-    let deadline = Instant::now() + kill_after;
-    let mut code = None;
-    loop {
-        if code.is_none() {
-            if let Ok(Some(status)) = child.try_wait() {
-                code = Some(exit_code(status));
-            }
-        }
-        if code.is_some() && !group_alive(group) && !others_alive() {
-            break;
-        }
-        if Instant::now() >= deadline {
-            signal_all(libc::SIGKILL);
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    code.unwrap_or_else(|| child.wait().map_or(1, exit_code))
-}
-
-/// The code of a shell that ended, as a shell reports it: its own code, or 128 and the signal.
-fn exit_code(status: std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    status.code().or_else(|| status.signal().map(|signal| 128 + signal)).unwrap_or(1).clamp(0, 255)
 }
 
 /// How often a running session looks for the jobs that the shell started.
@@ -207,7 +97,6 @@ fn supervise(
     processes: &dyn Processes,
     session: Option<ProcessId>,
 ) -> i32 {
-    let shell = i32::try_from(child.id()).unwrap_or(0);
     let mut tracked = procs::Tracked::default();
     let mut scanned = Instant::now();
     tracked.scan(&processes.list_own(), ProcessId(child.id()));
@@ -217,12 +106,7 @@ fn supervise(
             scanned = Instant::now();
         }
         // Look before the shell is reaped, while its jobs are still its children.
-        let mut status: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: `waitid` with `WNOWAIT` only reads the state of our own child into `status`.
-        let exited = unsafe {
-            libc::waitid(libc::P_PID, shell as libc::id_t, &mut status, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
-        } == 0 && unsafe { status.si_pid() } == shell;
-        if exited {
+        if pty::ended(child) {
             break;
         }
         match closed.recv_timeout(Duration::from_millis(50)) {
@@ -231,12 +115,8 @@ fn supervise(
         }
     }
     let me = ProcessId(std::process::id());
-    let targets: Vec<i32> = tracked
-        .targets(&processes.list_own(), ProcessId(child.id()), me, session)
-        .into_iter()
-        .filter_map(|pid| i32::try_from(pid.0).ok())
-        .collect();
-    end_group(child, kill_after, &targets)
+    let targets = tracked.targets(&processes.list_own(), ProcessId(child.id()), me, session);
+    pty::end_group(child, kill_after, &targets)
 }
 
 /// Runs one shell session: asks the app, starts the login shell in a terminal of its own, relays
@@ -297,20 +177,11 @@ pub(crate) fn shell_session_with(
     }
     let Some(shell) = shell else { return fail("shellUnavailable") };
     let _ = answers.get_ref().set_read_timeout(None);
-    let Ok((controller, side)) = open_terminal() else { return fail("shellUnavailable") };
     let mut command = build(&shell);
-    if in_terminal(&mut command, &side).is_err() {
-        return fail("shellUnavailable");
-    }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(_) => return fail("shellUnavailable"),
-    };
-    // Only the shell holds its side now, so the terminal ends when the shell and its jobs do.
-    drop(command);
-    drop(side);
-    let (Ok(keys), Ok(screen)) = (controller.try_clone(), controller.try_clone()) else {
-        let _ = end_group(&mut child, kill_after, &[]);
+    command.env("TERM", TERM);
+    let Ok((terminal, mut child)) = Pty::spawn(command, FIRST_SIZE.0, FIRST_SIZE.1) else { return fail("shellUnavailable") };
+    let (Ok(keys), Ok(mut screen)) = (terminal.file(), terminal.file()) else {
+        let _ = pty::end_group(&mut child, kill_after, &[]);
         return fail("shellUnavailable");
     };
     output.line("{\"ok\":\"shell\"}\n");
@@ -339,7 +210,6 @@ pub(crate) fn shell_session_with(
     {
         let output = output.clone();
         thread::spawn(move || {
-            let mut screen = fs::File::from(screen);
             let mut chunk = vec![0u8; terminal::MAX_DATA];
             let mut sending = true;
             loop {
@@ -361,7 +231,7 @@ pub(crate) fn shell_session_with(
     let code = supervise(&mut child, &closed, kill_after, processes, processes.own_session());
     let _ = drained.recv_timeout(DRAIN);
     output.raw(&Frame::Exit(code).encode());
-    drop(controller);
+    drop(terminal);
     // The app records the end when this connection closes.
     let _ = writer.shutdown(std::net::Shutdown::Both);
     code
@@ -370,9 +240,8 @@ pub(crate) fn shell_session_with(
 /// Copies the paced input of the other device into the terminal. Keys go in as they are, a resize
 /// sets the size of the terminal, which signals the foreground job, and a fake key gets a small
 /// answer and nothing else. Returns at the end of the input or at the first frame that breaks a rule.
-fn relay_input(input: impl Read, keys: OwnedFd, output: &Output) {
+fn relay_input(input: impl Read, mut terminal: File, output: &Output) {
     let mut input = BufReader::new(input);
-    let mut terminal = fs::File::from(keys);
     loop {
         match Frame::read(&mut input) {
             Ok(Some(Frame::Keys(bytes))) if bytes.is_empty() => {
@@ -385,13 +254,7 @@ fn relay_input(input: impl Read, keys: OwnedFd, output: &Output) {
                     return;
                 }
             }
-            Ok(Some(Frame::Resize { rows, cols })) => {
-                // SAFETY: the struct is plain data, so all zeros is a valid value.
-                let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-                (size.ws_row, size.ws_col) = (rows, cols);
-                // SAFETY: `TIOCSWINSZ` reads one `winsize`, which outlives the call.
-                unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCSWINSZ, &size) };
-            }
+            Ok(Some(Frame::Resize { rows, cols })) => pty::resize(&terminal, rows, cols),
             // Only paced input comes this way.
             Ok(Some(_)) | Ok(None) | Err(_) => return,
         }
@@ -401,7 +264,7 @@ fn relay_input(input: impl Read, keys: OwnedFd, output: &Output) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::BufRead, process::Stdio};
+    use std::{io::BufRead, os::unix::process::CommandExt, process::Stdio};
 
     /// A shell stand-in in its own group, with no terminal. It prints the id of a background `sleep`.
     fn group(script: &str) -> Command {
@@ -422,8 +285,7 @@ mod tests {
 
     fn gone(pid: i32) -> bool {
         for _ in 0..100 {
-            // SAFETY: signal 0 only checks that the process exists.
-            if unsafe { libc::kill(pid, 0) } != 0 {
+            if !crate::platform::process_exists(pid) {
                 return true;
             }
             thread::sleep(Duration::from_millis(20));
@@ -487,9 +349,8 @@ mod tests {
 
     #[test]
     fn the_login_shell_is_an_absolute_file_and_the_command_carries_no_request_text() {
-        if let Some(path) = login_shell() {
-            assert!(path.is_absolute() && path.is_file());
-        }
+        let shell = crate::platform::user_session().login_shell();
+        assert!(shell.is_absolute() && shell.is_file());
         let command = shell_command(Path::new("/bin/zsh"));
         assert_eq!(command.get_program(), "/bin/zsh");
         assert_eq!(command.get_args().collect::<Vec<_>>(), ["-l", "-i"]);

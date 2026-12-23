@@ -54,4 +54,12 @@ mod tests {
         // A test never runs as root here. If it did, the askpass checks would take it for sshd.
         assert_ne!(this_user(), system_user());
     }
+
+    #[test]
+    fn the_kernel_names_this_process_at_the_other_end_of_a_pair() {
+        let (one, _other) = LocalStream::pair().unwrap();
+        let found = crate::platform::peer(&one).unwrap();
+        assert_eq!(found.user, this_user());
+        assert_eq!(found.process, Some(crate::platform::ProcessId(std::process::id())));
+    }
 }

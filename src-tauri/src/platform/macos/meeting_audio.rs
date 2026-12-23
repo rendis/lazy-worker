@@ -84,7 +84,7 @@ mod microphone {
 
 impl MeetingAudio for Helper {
     fn echo_canceller(&self) -> Result<Box<dyn EchoCanceller>, Code> {
-        Ok(Box::new(super::echo::Aec3::new()?))
+        Ok(Box::new(crate::platform::unix::echo::Aec3::new()?))
     }
 
     fn microphone_access(&self) -> MicrophoneAccess {

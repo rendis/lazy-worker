@@ -816,7 +816,7 @@ impl Service {
     /// Where an already-cached icon sits on disk, without making a network request.
     pub fn cached_icon_local(&self, id: &str, bundle_id: &str, version: &str) -> Option<String> {
         DeviceId::parse(id).ok()?;
-        if !apps::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
+        if !crate::platform::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
             return None;
         }
         let running = self.running().ok()?;
@@ -836,7 +836,7 @@ impl Service {
         version: &str,
     ) -> Result<String, &'static str> {
         DeviceId::parse(id)?;
-        if !apps::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
+        if !crate::platform::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
             return Err("badRequest");
         }
         let running = self.running()?;
@@ -1133,8 +1133,10 @@ impl Service {
                 _ => folder.clone(),
             })
             .collect();
-        let volumes = if view.scope == FilesScope::Folders || view.scope == FilesScope::Disk { files::mounted_volumes() } else { Vec::new() };
-        files::touch_locations(&files::privacy_locations(view.scope, &folders, home, &volumes), home)
+        let documents = crate::platform::documents();
+        let volumes = if view.scope == FilesScope::Home { Vec::new() } else { documents.guarded_disks() };
+        let protected = home.map(|home| documents.guarded_places(home)).unwrap_or_default();
+        files::touch_locations(&files::privacy_locations(view.scope, &folders, protected, &volumes), home)
     }
 
     /// Ends the files that a device may reach, and the uploads it has in progress, now.
@@ -1645,7 +1647,7 @@ impl Service {
         changed: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<(), &'static str> {
         DeviceId::parse(id)?;
-        if !apps::valid_bundle_id(bundle_id) || !crate::platform::valid_bundle_id(bundle_id) {
+        if !crate::platform::valid_bundle_id(bundle_id) {
             return Err("badRequest");
         }
         let device = self.device(id).ok_or("notPermitted")?;

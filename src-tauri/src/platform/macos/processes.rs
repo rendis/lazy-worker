@@ -1,7 +1,7 @@
 //! The macOS adapter of `Processes`: libproc for the facts, `KERN_PROCARGS2` for the arguments and
 //! the environment a process started with, and a kqueue (`EVFILT_PROC`) for the end of one.
 
-use crate::platform::{unix, Code, ExitWatch, ProcessId, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
+use crate::platform::{unix::{self, process::pid_t}, Code, ExitWatch, ProcessId, ProcessIdentity, ProcessInfo, ProcessOwner, Processes, UserId};
 use std::{
     ffi::{OsStr, OsString},
     io,
@@ -10,7 +10,7 @@ use std::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::ffi::OsStrExt,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr,
     sync::Arc,
 };
@@ -24,8 +24,27 @@ pub fn adapter() -> Arc<dyn Processes> {
 
 struct Libproc;
 
-fn pid_t(pid: ProcessId) -> Option<libc::pid_t> {
-    libc::pid_t::try_from(pid.0).ok()
+/// The programs of sshd. It runs a forced command under its session process: `sshd-session` from OpenSSH 9.8, `sshd`
+/// itself before (macOS 12 to 14).
+const SSHD: [&str; 2] = ["/usr/libexec/sshd-session", "/usr/sbin/sshd"];
+/// How many processes above one are read to find its sshd. The helper sits at most a shell and a session process below
+/// the sshd of the system.
+const MAX_ABOVE: usize = 6;
+
+/// The users of the sshd processes in `above`, from the nearest process up. Each process on the way must be ours: a
+/// process of this user cannot put itself under a root one, so only a login that sshd accepted gets to it.
+fn ssh_servers(above: impl Iterator<Item = (UserId, PathBuf)>, ours: &UserId) -> Vec<UserId> {
+    let mut found = Vec::new();
+    for (user, program) in above {
+        let foreign = user != *ours;
+        if SSHD.iter().any(|sshd| program == Path::new(sshd)) {
+            found.push(user);
+        }
+        if foreign {
+            break;
+        }
+    }
+    found
 }
 
 /// A C string in a fixed buffer, up to its end mark.
@@ -117,25 +136,28 @@ impl Processes for Libproc {
         self.info(process.pid).is_some_and(|info| info.started == process.started)
     }
 
-    /// Signal 0 only checks that the process exists. It sends nothing, and `EPERM` still means it exists.
     fn exists(&self, pid: ProcessId) -> bool {
-        let Some(pid) = pid_t(pid).filter(|pid| *pid > 0) else { return false };
-        // SAFETY: signal 0 sends nothing, and the id names one process, never a group.
-        let result = unsafe { libc::kill(pid, 0) };
-        result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        unix::process::exists(pid)
     }
 
     fn watch_exit(&self, pid: ProcessId) -> Result<Box<dyn ExitWatch>, Code> {
         Ok(Box::new(Exit::watch(pid.0)?))
     }
 
-    /// sshd makes a new session for each connection with a terminal, and the helper leads it, so
-    /// every process in it belongs to this connection. Anywhere else, such as a test, the session
-    /// is shared, and nothing is said.
+    fn ssh_servers(&self, pid: ProcessId) -> Vec<UserId> {
+        let mut parent = self.owner(pid).map(|owner| owner.parent);
+        let above = std::iter::from_fn(|| {
+            let pid = parent.filter(|pid| pid.0 > 1)?;
+            // A process above that is gone or hidden ends the walk.
+            let (owner, program) = (self.owner(pid)?, self.program(pid)?);
+            parent = Some(owner.parent);
+            Some((owner.user, program))
+        });
+        ssh_servers(above.take(MAX_ABOVE), &unix::local::this_user())
+    }
+
     fn own_session(&self) -> Option<ProcessId> {
-        // SAFETY: `getsid(0)` and `getpid` take no pointers.
-        let (sid, pid) = unsafe { (libc::getsid(0), libc::getpid()) };
-        (sid > 1 && sid == pid).then_some(ProcessId(sid as u32))
+        unix::process::own_session()
     }
 }
 
@@ -301,6 +323,22 @@ mod tests {
         assert!(Libproc.exists(ProcessId(1)), "EPERM still means it exists");
         assert!(!Libproc.exists(ProcessId(0)), "0 names a group, never a process");
         assert!(!Libproc.exists(ProcessId(u32::MAX)));
+    }
+
+    #[test]
+    fn a_login_of_the_system_sshd_has_only_processes_of_ours_below_it() {
+        let user = |uid: u32| unix::local::user(uid);
+        let (me, root) = (501, 0);
+        let of = |above: &[(u32, &str)]| ssh_servers(above.iter().map(|(uid, program)| (user(*uid), PathBuf::from(program))), &user(me));
+        assert_eq!(of(&[(me, SSHD[0]), (root, SSHD[0])]), [user(me), user(root)]);
+        // A login shell that did not exec the command, and the sshd of macOS 12 to 14.
+        assert_eq!(of(&[(me, "/bin/bash"), (me, SSHD[0]), (root, SSHD[0])]).last(), Some(&user(root)));
+        assert_eq!(of(&[(me, SSHD[1]), (root, SSHD[1])]).last(), Some(&user(root)));
+        // A terminal, an sshd that the user started, an sshd of the system put under a process of the user, and nothing above.
+        assert!(of(&[(me, "/bin/zsh"), (root, "/usr/bin/login")]).is_empty());
+        assert_eq!(of(&[(me, SSHD[0]), (me, SSHD[1]), (me, "/bin/zsh")]), [user(me), user(me)]);
+        assert!(of(&[(me, "/tmp/evil"), (root, "/sbin/launchd"), (root, SSHD[0])]).is_empty());
+        assert!(of(&[]).is_empty());
     }
 
     /// The layout of `KERN_PROCARGS2`: the count, the program path and its padding, the arguments,

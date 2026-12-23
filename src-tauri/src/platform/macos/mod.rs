@@ -1,13 +1,13 @@
 //! The macOS adapters, one file per intent. A step that moves an intent here replaces its stub
 //! and turns on its flag in `capabilities`.
 
+mod administrator;
 mod applications;
 pub mod child;
 mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
-mod echo;
 mod global_shortcut;
 mod install;
 mod jobs;
@@ -22,6 +22,7 @@ pub mod meeting_window;
 mod meetings;
 mod notifier;
 pub mod panel_window;
+pub mod posix;
 mod power;
 mod presence;
 mod processes;
@@ -29,7 +30,7 @@ mod screen;
 mod screen_cover;
 mod secrets;
 mod session_activity;
-pub mod activity_helper;
+mod activity_helper;
 mod app_mirror;
 mod settings;
 mod ssh_server;
@@ -66,8 +67,8 @@ pub fn system() -> System {
         applications: applications(),
         documents: documents(),
         secrets: secrets(),
-        ssh_server: ssh_server::adapter(),
-        screen: screen::adapter(),
+        ssh_server: ssh_server(),
+        screen: screen(),
         discovery: discovery(),
         device: device(),
         power: power::adapter(),
@@ -124,6 +125,14 @@ pub fn system() -> System {
 
 pub fn applications() -> Arc<dyn super::Applications> {
     applications::adapter()
+}
+
+pub fn ssh_server() -> Arc<dyn super::SshServer> {
+    ssh_server::adapter()
+}
+
+pub fn screen() -> Arc<dyn super::ScreenSharing> {
+    screen::adapter()
 }
 
 pub fn documents() -> Arc<dyn super::Documents> {

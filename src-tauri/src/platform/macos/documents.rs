@@ -71,7 +71,21 @@ impl Documents for Mac {
         if done { BackupExclusion::Excluded } else { BackupExclusion::Failed }
     }
 
-    fn startup_places(&self, _: &Path) -> Vec<PathBuf> {
-        Vec::new()
+    /// The last one is iCloud Drive.
+    fn guarded_places(&self, home: &Path) -> Vec<PathBuf> {
+        ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map(|name| home.join(name)).to_vec()
+    }
+
+    /// The disks mounted under `/Volumes`, not counting the one that holds the system.
+    fn guarded_disks(&self) -> Vec<PathBuf> {
+        let mut disks: Vec<PathBuf> = std::fs::read_dir("/Volumes")
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|item| item.path())
+            .filter(|path| std::fs::canonicalize(path).is_ok_and(|real| real != Path::new("/")))
+            .collect();
+        disks.sort();
+        disks
     }
 }

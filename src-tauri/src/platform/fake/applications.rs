@@ -43,8 +43,8 @@ impl platform::Applications for Applications {
         self.installed.iter().any(|installed| installed.id == *app)
     }
 
-    fn scan(&self) -> Vec<InstalledApp> {
-        self.installed.clone()
+    fn scan(&self) -> Result<Vec<InstalledApp>, Code> {
+        Ok(self.installed.clone())
     }
 
     fn running(&self) -> HashSet<AppId> {

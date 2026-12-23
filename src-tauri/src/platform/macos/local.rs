@@ -25,16 +25,3 @@ pub fn peer(stream: &LocalStream) -> Option<Peer> {
     let process = u32::try_from(pid).ok().filter(|pid| result == 0 && *pid > 0).map(ProcessId);
     Some(Peer { user: unix::local::user(uid), process })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_kernel_names_this_process_at_the_other_end_of_a_pair() {
-        let (one, _other) = LocalStream::pair().unwrap();
-        let found = peer(&one).unwrap();
-        assert_eq!(found.user, unix::local::this_user());
-        assert_eq!(found.process, Some(ProcessId(std::process::id())));
-    }
-}

@@ -17,8 +17,6 @@ pub enum Document {
 #[derive(Default)]
 pub struct Documents {
     pub calls: Calls<Document>,
-    /// What `startup_places` answers, under the home it gets.
-    pub startup: Vec<PathBuf>,
 }
 
 impl platform::Documents for Documents {
@@ -49,9 +47,5 @@ impl platform::Documents for Documents {
     fn exclude_from_backup(&self, folder: &Path) -> BackupExclusion {
         self.calls.push(Document::Excluded(folder.to_owned()));
         BackupExclusion::Excluded
-    }
-
-    fn startup_places(&self, home: &Path) -> Vec<PathBuf> {
-        self.startup.iter().map(|place| home.join(place)).collect()
     }
 }

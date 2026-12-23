@@ -1,4 +1,4 @@
-use crate::platform::{self, Code, ExitWatch, ProcessId, ProcessIdentity, ProcessInfo, ProcessOwner};
+use crate::platform::{self, Code, ExitWatch, ProcessId, ProcessIdentity, ProcessInfo, ProcessOwner, UserId};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -90,6 +90,10 @@ impl platform::Processes for Processes {
         let ended = Arc::new(AtomicBool::new(false));
         self.ended.lock().unwrap().insert(pid, ended.clone());
         Ok(Box::new(Watch(ended)))
+    }
+
+    fn ssh_servers(&self, _: ProcessId) -> Vec<UserId> {
+        Vec::new()
     }
 
     fn own_session(&self) -> Option<ProcessId> {

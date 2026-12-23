@@ -1,6 +1,9 @@
 //! The session of the person on Unix: the login shell and home of the user database.
 
-use crate::platform::{Code, Io, Run, UserSession};
+use crate::platform::{
+    imp::posix::{FALLBACK_SHELL, SESSION_VARIABLES},
+    Code, Io, Run, UserSession,
+};
 use std::{
     ffi::OsString,
     io::Read,
@@ -11,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FALLBACK_SHELL: &str = "/bin/zsh";
 /// The variables that a started program keeps, with every `LC_*`. A secret never reaches the environment of the app,
 /// and nothing else of it reaches a program.
 const KEPT: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"];
@@ -27,7 +29,7 @@ pub struct Session {
 
 impl Session {
     pub fn of_this_user() -> Self {
-        let (shell, home) = passwd();
+        let Account { shell, home, .. } = account();
         let shell = shell
             .map(PathBuf::from)
             .filter(|shell| shell.is_absolute() && shell.is_file())
@@ -40,7 +42,7 @@ impl Session {
         Self { shell, home }
     }
 
-    /// The shell of the person when it accepts `NAME=value command`. For any other, zsh.
+    /// The shell of the person when it accepts `NAME=value command`. For any other, the fallback of the system.
     pub fn assigning_shell(&self) -> PathBuf {
         let accepts = self.shell.ends_with("zsh") || self.shell.ends_with("bash");
         if accepts { self.shell.clone() } else { FALLBACK_SHELL.into() }
@@ -93,8 +95,15 @@ impl Session {
     }
 }
 
-/// The login shell and the home folder in the user database.
-fn passwd() -> (Option<String>, Option<String>) {
+/// What the user database says of the user of this process.
+#[derive(Default)]
+struct Account {
+    name: Option<String>,
+    shell: Option<String>,
+    home: Option<String>,
+}
+
+fn account() -> Account {
     // SAFETY: the struct is plain data, so all zeros is a valid value.
     let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
     let mut found: *mut libc::passwd = std::ptr::null_mut();
@@ -102,13 +111,18 @@ fn passwd() -> (Option<String>, Option<String>) {
     // SAFETY: the entry and the buffer outlive the call, and the length is the buffer's own.
     let status = unsafe { libc::getpwuid_r(libc::geteuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
     if status != 0 || found.is_null() {
-        return (None, None);
+        return Account::default();
     }
     let text = |pointer: *const libc::c_char| {
         // SAFETY: a non-null field of a found entry points to a text that ends with a zero inside the buffer.
         (!pointer.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(pointer) }.to_string_lossy().into_owned())
     };
-    (text(entry.pw_shell), text(entry.pw_dir))
+    Account { name: text(entry.pw_name), shell: text(entry.pw_shell), home: text(entry.pw_dir) }
+}
+
+/// The login name of the user of this process.
+pub fn user_name() -> Option<String> {
+    account().name.filter(|name| !name.is_empty())
 }
 
 /// The arguments that give one line to the shell.
@@ -146,7 +160,7 @@ impl UserSession for Session {
     }
 
     fn keeps(&self, name: &str) -> bool {
-        KEPT.contains(&name) || name.starts_with("LC_")
+        KEPT.contains(&name) || SESSION_VARIABLES.contains(&name) || name.starts_with("LC_")
     }
 
     fn command_path(&self) -> Vec<PathBuf> {
