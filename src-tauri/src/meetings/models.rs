@@ -170,10 +170,11 @@ pub const VOICE_SEGMENTATION: Item = Item {
 
 pub const VOICE_EMBEDDING: Item = Item {
     file: "voices/embedding.onnx",
-    // The file at a fixed commit: the release asset of sherpa-onnx with this name was replaced on 2026-12-07.
-    url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f/wespeaker_en_voxceleb_resnet34_LM.onnx",
-    sha256: "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
-    size: 26_530_550,
+    // The export that says how to normalize its input (`feature_normalize_type=global-mean`, k2-fsa/sherpa-onnx#4405). Without
+    // that line, which the one before 2026-12-07 lacked, sherpa-onnx skips the step and strangers sound alike.
+    url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/wespeaker_en_voxceleb_resnet34_LM.onnx",
+    sha256: "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+    size: 26_530_589,
     archive: None,
 };
 
@@ -851,18 +852,17 @@ mod tests {
         let member = by_file("sherpa-onnx-pyannote-segmentation-3-0/model.onnx");
         assert_eq!((member["sha256"].as_str(), member["size"].as_u64()), (Some(VOICE_SEGMENTATION.sha256), Some(VOICE_SEGMENTATION.size)));
         // The embedding model is the one of pyannote's `speaker-diarization-3.1` (WeSpeaker ResNet34 VoxCeleb LM), as
-        // sherpa-onnx shipped it: the hash is the one that `checksum.txt` of its `speaker-recongition-models` release
-        // had until the asset was replaced on 2026-12-07. The address is the same file at a fixed commit of the
-        // publisher's repository, which cannot be replaced.
-        assert!(VOICE_EMBEDDING.url.ends_with("/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f/wespeaker_en_voxceleb_resnet34_LM.onnx"));
-        assert_eq!(VOICE_EMBEDDING.sha256, "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012");
+        // sherpa-onnx ships it since 2026-12-07 with the normalization of its input. The address is the same file at a fixed
+        // commit of the publisher's repository, which cannot be replaced.
+        assert!(VOICE_EMBEDDING.url.ends_with("/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/wespeaker_en_voxceleb_resnet34_LM.onnx"));
+        assert_eq!(VOICE_EMBEDDING.sha256, "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b");
         let activity = by_file("silero_vad.onnx");
         assert_eq!((activity["url"].as_str(), activity["sha256"].as_str(), activity["size"].as_u64()), (Some(VOICE_ACTIVITY.url), Some(VOICE_ACTIVITY.sha256), Some(VOICE_ACTIVITY.size)));
         for item in TRANSCRIPTION.iter().chain(&COHERE).chain(&PARAKEET).chain(VOICE_FILES.iter()) {
             assert!(item.url.starts_with("https://"));
         }
         assert_eq!(total(ModelKind::Transcription), 1_624_555_275);
-        assert_eq!(total(ModelKind::Voices), 6_958_444 + 26_530_550 + 643_854 + SPEAKERS.iter().map(|item| item.size).sum::<u64>());
+        assert_eq!(total(ModelKind::Voices), 6_958_444 + 26_530_589 + 643_854 + SPEAKERS.iter().map(|item| item.size).sum::<u64>());
         use meetings_wire::speakers::{MODEL_FILES, SPEAKRS_FILES};
         assert_eq!((FLUIDAUDIO.len(), SPEAKRS.len()), (MODEL_FILES.len(), SPEAKRS_FILES.len()));
         for (item, file) in FLUIDAUDIO.iter().zip(MODEL_FILES).chain(SPEAKRS.iter().zip(SPEAKRS_FILES)) {

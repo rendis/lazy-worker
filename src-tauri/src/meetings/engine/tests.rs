@@ -471,6 +471,10 @@ fn a_plan_call_sends_the_account_with_the_token_and_renews_once_when_the_service
     let calls = Arc::new(Mutex::new(0u32));
     let count = calls.clone();
     let api = Fake::start(move |seen| {
+        // The list that the suggested model is read from: this service has none.
+        if seen.path().starts_with("/models") {
+            return Reply(404, "{}".into());
+        }
         let mut calls = count.lock().unwrap();
         *calls += 1;
         // The first call is refused: the token on disk was revoked early. The second carries the renewed one.
@@ -486,7 +490,7 @@ fn a_plan_call_sends_the_account_with_the_token_and_renews_once_when_the_service
     rig.secrets.set(SecretName { service: plans::SERVICE, account: "chatgpt" }, stored.to_string().as_bytes()).unwrap();
     choose(&rig, Choice::Plan { plan: Plan::Chatgpt, model: None });
     assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "Resumen");
-    let seen = api.requests();
+    let seen: Vec<Seen> = api.requests().into_iter().filter(|seen| !seen.path().starts_with("/models")).collect();
     assert_eq!(seen.len(), 2);
     assert!(seen[0].head.contains(&format!("bearer {access}").to_lowercase()));
     assert!(!seen[1].head.contains(&format!("bearer {access}").to_lowercase()), "the second call uses the renewed token");
@@ -794,10 +798,36 @@ fn the_chatgpt_plan_gets_the_model_of_its_job_and_the_effort_as_codex_sends_it()
     // A plan with no saved model gets the one of its job.
     rig.settings.lock().unwrap().summary = profile(Choice::Plan { plan: Plan::Chatgpt, model: None }, None);
     rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap();
-    let seen: Vec<Value> = api.requests().iter().map(Seen::json).collect();
+    // Its answer to the model list names none, so the tested models stand.
+    let seen: Vec<Value> = api.requests().iter().filter(|seen| seen.path() == "/responses").map(Seen::json).collect();
     assert_eq!((seen[0]["model"].clone(), seen[0]["reasoning"]["effort"].clone()), (json!("gpt-6-luna"), json!("low")));
     assert_eq!((seen[1]["model"].clone(), seen[1]["reasoning"]["effort"].clone()), (json!("gpt-6.2-sol"), json!("low")));
     assert_eq!((seen[2]["model"].clone(), seen[2].get("reasoning").is_none()), (json!("gpt-6.2-sol"), true));
+}
+
+#[test]
+fn a_plan_on_the_suggested_model_takes_the_newest_of_its_family_and_a_chosen_one_stays() {
+    let api = Fake::start(|seen| {
+        if seen.path().starts_with("/models") {
+            return ok(json!({"models": [{"slug": "gpt-6.2-sol", "visibility": "list"}, {"slug": "gpt-6.3-sol", "visibility": "list"}, {"slug": "gpt-6-luna", "visibility": "list"}]}).to_string());
+        }
+        ok("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n")
+    });
+    let rig = signed_in_chatgpt(&api);
+    assert_eq!(rig.engines.suggested().summary.chatgpt, "gpt-6.2-sol", "nothing was read, and saying it asks no service");
+    assert!(api.requests().is_empty());
+    let run = |model: Option<&str>| {
+        rig.settings.lock().unwrap().summary = profile(Choice::Plan { plan: Plan::Chatgpt, model: model.map(str::to_owned) }, None);
+        rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap();
+    };
+    run(None);
+    run(None);
+    run(Some("gpt-6.2-sol"));
+    let seen = api.requests();
+    let models: Vec<Value> = seen.iter().filter(|seen| seen.path() == "/responses").map(|seen| seen.json()["model"].clone()).collect();
+    assert_eq!(models, vec![json!("gpt-6.3-sol"), json!("gpt-6.3-sol"), json!("gpt-6.2-sol")]);
+    assert_eq!(seen.len(), 4, "the list is read once");
+    assert_eq!(rig.engines.suggested().summary.chatgpt, "gpt-6.3-sol");
 }
 
 #[test]

@@ -1,11 +1,11 @@
 /**
  * The parts of a summary fold under their headings: a chevron before a heading hides what follows it, up to the next
- * heading (or the box of a daily); the box and each person of a daily fold their own rows.
+ * heading; the box folds its own rows.
  * Folding never changes the document: it is a decoration (`data-folded`), so nothing of it is saved with the summary.
  *
- * What stays folded across meetings is the kind of a part (the overview, "Por persona", the box, a section of layout 1),
- * kept in web storage as those words only, never text of a meeting (`scripts/check-meeting-leak.mjs`). A topic or a
- * person folds for as long as the document is open.
+ * What stays folded across meetings is the kind of a part (the box, the detail by topic, a section of layout 1),
+ * kept in web storage as those words only, never text of a meeting (`scripts/check-meeting-leak.mjs`). A topic
+ * folds for as long as the document is open.
  *
  * Source: https://prosemirror.net/docs/ref/#view.Decoration^node (node attributes), ^widget (the chevron), and plugin
  * state with transaction metadata (https://prosemirror.net/docs/ref/#state.PluginSpec.state).
@@ -18,8 +18,8 @@ import { drawIcons, h, icon } from "../ui/dom";
 import { durations, easing, still } from "../ui/motion";
 
 const STORE = "lazy-worker-meetings-folds";
-/** The kinds of parts whose fold is remembered. Anything else (a topic, a person) is folded only in memory. */
-const KEPT = /^(overview|byPerson|box|section:\w+)$/;
+/** The kinds of parts whose fold is remembered ("topics" is kept while it is open, since it starts folded). Anything else (a topic) is folded only in memory. */
+const KEPT = /^(box|topics|section:\w+)$/;
 
 function keptFolds(): Set<string> {
   try {
@@ -36,6 +36,15 @@ function keepFolds(folded: ReadonlySet<string>): void {
   } catch {
     // Storage can be unavailable: the fold still holds while the document is open.
   }
+}
+
+/** Whether a part that lies outside the editors is kept as the person left it, and what keeps it. */
+export const keptFold = (key: "topics"): boolean => keptFolds().has(key);
+export function keepFold(key: "topics", on: boolean): void {
+  const folded = keptFolds();
+  if (on) folded.add(key);
+  else folded.delete(key);
+  keepFolds(folded);
 }
 
 export type FoldWords = { open(section: string): string; close(section: string): string; box: string; replies(count: number): string };
@@ -57,22 +66,17 @@ function partsOf(doc: Doc): Part[] {
   let topic = 0;
   children.forEach(({ node, pos }, index) => {
     if (node.type.name === "heading") {
-      const level = node.attrs.level as number;
-      const next = children[index + 1]?.node;
       const key = typeof node.attrs.section === "string" ? `section:${node.attrs.section}`
-        : level === 2 ? (next?.type.name === "paragraph" && next.attrs.note === "overview" ? "overview" : "byPerson")
-          : `topic:${topic++}`;
+        : `topic:${topic++}`;
       const hides: Part["hides"] = [];
       for (const after of children.slice(index + 1)) {
         if (after.node.type.name === "summaryBox") break;
-        // Topics have no heading over them, so the overview stops at the first one too.
         if (after.node.type.name === "heading") break;
         hides.push({ pos: after.pos, size: after.node.nodeSize });
       }
       if (hides.length > 0) parts.push({ key, at: pos + 1, label: node.textContent, hides });
-    } else if (node.type.name === "summaryBox" || node.type.name === "personBlock") {
-      const key = node.type.name === "summaryBox" ? "box" : `person:${String(node.attrs.person)}`;
-      parts.push({ key, at: pos, label: "", self: { pos, size: node.nodeSize }, hides: [] });
+    } else if (node.type.name === "summaryBox") {
+      parts.push({ key: "box", at: pos, label: "", self: { pos, size: node.nodeSize }, hides: [] });
     }
   });
   // The replies under a point, wherever the point is.
@@ -165,7 +169,8 @@ export const summaryFolds = (words: FoldWords) => Extension.create({
         apply(tr, folded) {
           const key = tr.getMeta(foldKey) as string | undefined;
           if (!key) return folded;
-          const next = new Set(folded);
+          // What the page keeps on its own ("topics") may have changed since this editor opened.
+          const next = new Set([...folded, ...keptFolds()]);
           if (next.has(key)) next.delete(key);
           else next.add(key);
           if (KEPT.test(key)) keepFolds(next);
@@ -179,7 +184,7 @@ export const summaryFolds = (words: FoldWords) => Extension.create({
           for (const part of partsOf(state.doc)) {
             const shut = shutIn(folded, part.key);
             if (part.self) {
-              // The box and a person draw their own chevron (`summaryBox`, `personBlock`); the decoration tells them the state.
+              // The box draws its own chevron (`summaryBox`); the decoration tells it the state.
               if (shut) decorations.push(Decoration.node(part.self.pos, part.self.pos + part.self.size, { "data-shut": "" }, { folded: true }));
               continue;
             }

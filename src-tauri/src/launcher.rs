@@ -172,6 +172,12 @@ pub struct LauncherMeetings {
     pub supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recording: Option<LauncherRecording>,
+    /// The recordings that wait while another one runs, the last left first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<LauncherRecording>,
+    /// The question of the meeting card.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<crate::meetings::recorder::Prompt>,
     pub floating_hidden: bool,
     pub vault_unlocked: bool,
 }
@@ -655,20 +661,23 @@ pub fn refresh(app: &AppHandle, force: bool) {
 
 /// Builds a live snapshot of all local state + cached remote device data with zero network I/O.
 pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
-    let (statuses_val, preferences, recording, vault_unlocked) = {
+    let (statuses_val, preferences, recording, held, prompt, vault_unlocked) = {
         let mut tools = controller.lock().map_err(|_| "workerUnavailable")?;
         let preferences = tools.activity.preferences();
         let statuses = tools.statuses();
         let statuses_val = serde_json::to_value(&statuses).map_err(|_| "workerUnavailable")?;
-        let recording = tools.meetings.recording().map(|rec| LauncherRecording {
+        let view = |rec: crate::meetings::Recording| LauncherRecording {
             id: rec.id,
             paused: rec.paused,
             seconds: rec.seconds,
             title: rec.title.or(rec.suggested_title),
             app: rec.app,
-        });
-        let vault_unlocked = !tools.meetings.vault().is_locked();
-        (statuses_val, preferences, recording, vault_unlocked)
+        };
+        let recording = tools.meetings.recording().map(view);
+        let held = tools.meetings.held().into_iter().map(view).collect();
+        let prompt = tools.meetings.recorder().prompt();
+        let vault_unlocked = !tools.meetings.vault().state().locked;
+        (statuses_val, preferences, recording, held, prompt, vault_unlocked)
     };
 
     let floating_hidden = crate::meetings::floating::hidden(app);
@@ -787,6 +796,8 @@ pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'sta
         meetings: LauncherMeetings {
             supported: meetings_supported,
             recording,
+            held,
+            prompt,
             floating_hidden,
             vault_unlocked,
         },

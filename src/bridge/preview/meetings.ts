@@ -1,4 +1,5 @@
 // The sample device of Meetings: models, plans, the vault, the library, and the voice of the person.
+import type { LiveRecording } from "../meeting-types";
 import {
   type MeetingEstimate, type MeetingOrganization, type MeetingOrganizeOp, type MeetingProposal, type MeetingReorganizeStep,
   type MeetingChange, type MeetingDocument, type MeetingFilter, type MeetingFolder, type MeetingLibrary, type MeetingModel, type MeetingBalance, type MeetingEffort,
@@ -157,6 +158,26 @@ export async function setMeetingSpeechModel(_engine: SpeechEngine): Promise<void
   previewGate("setMeetingSpeechModel");
 }
 
+/** `?held` plays a recording that waits while another call is recorded. */
+let previewWaiting = previewQuery.has("held");
+const previewHeld = (): LiveRecording[] => previewWaiting && previewRecording && !previewLocked
+  ? [{ id: previewLibrary().meetings.find(item => item.series === "daily norte")?.id ?? "", title: "Daily Norte", seconds: 754, app: "teams", paused: true, held: true, warning: null }] : [];
+
+export async function resumeMeetingRecording(_id: string): Promise<void> {
+  previewGate("resumeMeetingRecording");
+  previewWaiting = false;
+}
+
+export async function splitMeeting(id: string, segment: number): Promise<string> {
+  previewGate("splitMeeting");
+  return previewLibraryOpen().split(id, segment);
+}
+
+export async function joinMeetings(id: string, other: string): Promise<void> {
+  previewGate("joinMeetings");
+  previewLibraryOpen().join(id, other);
+}
+
 export async function getMeetingsState(): Promise<MeetingsState> {
   const reason = previewMeetingReason();
   return {
@@ -170,6 +191,7 @@ export async function getMeetingsState(): Promise<MeetingsState> {
       firstLossMs: previewRecording.partial ? 0 : null,
       sample: { screens: previewRecording.screens, names: previewRecording.names, resumeMs: previewRecording.resumeMs, voices: structuredClone(previewRecording.voices) },
     },
+    held: previewHeld(),
     vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false, biometrics: true },
     summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- overview: two or three sentences with what matters most: the result of the meeting, what was decided, what is still open. Leave it empty when the meeting is trivial.\n- topics: group what was said by subject, in the order of the meeting, two to six of them. In each topic give the result, the reasons, the decisions, the questions that stayed open and what is blocked.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them, or when the owner is the person who commits to it; never guess them.\n\nHow to write:\n- Write the content, not who said it: not \"Ana said that the budget grew\", but \"The budget grew by 10%\". Never write that something \"was discussed\": write what was concluded.\n- Name a person only when it matters: who decided, who owns a task, who disagreed.\n- Never start two items in a row with the same words, and do not open most points with the same impersonal form (in Spanish, \"Se acordó\", \"Se discutió\"): state the fact itself.\n- Merge related remarks into one point, and related points into one topic: a topic with a single point belongs inside another topic. Leave out small talk and repeats.\n- Each point must make sense on its own, without the others.\n- Write in the third person, in short plain sentences.",
     // The sample device has the transcription model, and the others only with `?meetings=models-ready`.
@@ -183,7 +205,7 @@ export async function getMeetingsState(): Promise<MeetingsState> {
     },
     speechModels: ["whisper", "cohereNano"],
     suggested: {
-      format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" }, slides: { chatgpt: "gpt-6.2-sol", copilot: "claude-haiku-5.5" },
+      format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.6" }, slides: { chatgpt: "gpt-6.2-sol", copilot: "claude-haiku-5.5" },
       effort: { format: { chatgpt: "low", copilot: "low" }, summary: { chatgpt: "low", copilot: "medium" }, slides: { chatgpt: "low", copilot: "low" } },
       openrouter: { format: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"], summary: ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"], slides: ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"] },
     },
@@ -339,6 +361,7 @@ export async function listMeetingModels(from: { plan: MeetingPlan } | { server: 
       { id: "gpt-4.1", name: "GPT-4.1", efforts: [], cost: cost(0), sees: false },
       { id: "claude-haiku-5.5", name: "Claude Haiku 5.5", efforts: ["low", "medium"], cost: cost(0.33), sees: true },
       { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"], cost: cost(1), sees: true },
+      { id: "claude-sonnet-5.6", name: "Claude Sonnet 5.6", efforts: ["low", "medium", "high"], cost: cost(1), sees: true },
       { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high"], cost: cost(1), sees: true },
       { id: "claude-opus-5.5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"], cost: cost(3), sees: true },
     ];
@@ -478,7 +501,10 @@ export async function listMeetings(filter: MeetingFilter = {}): Promise<MeetingL
 
 export async function getMeeting(id: string): Promise<MeetingDocument> {
   previewGate("getMeeting");
-  return previewLibraryOpen().get(id);
+  const meeting = previewLibraryOpen().get(id);
+  // `?why=nobody` (or `people`, `engine`…): a meeting that has no pictures of a shared screen, and the reason.
+  const why = previewQuery.get("why");
+  return why ? { ...meeting, pictures: [], noPictures: why } : meeting;
 }
 
 export async function searchMeetings(query: string, filter: MeetingFilter = {}): Promise<SearchAnswer> {

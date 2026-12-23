@@ -4,8 +4,10 @@
 //! - `crypto`: XChaCha20-Poly1305, locked and wiped keys, padding.
 //! - `records`: what a meeting is made of (properties, transcript segments, summary, notes, pictures, voiceprints).
 //! - this file: `Vault`, which owns the lock. The vault key is random. It lives in the login Keychain
-//!   (`SecretStore`) and is read only after the person proves themselves (`UserVerification`: Touch ID or the account
-//!   password). Locking drops every key from memory. Deleting a meeting destroys its key, gives the file a new vault
+//!   (`SecretStore`). The person reads their meetings only after they prove themselves (`UserVerification`: Touch ID or the
+//!   account password). A recording that starts while the vault is locked opens it for the app's own work alone, so the first
+//!   words of a call never wait for a prompt: every view still finds it locked (`shut`), and it closes when that work ends.
+//!   Locking drops every key from memory. Deleting a meeting destroys its key, gives the file a new vault
 //!   key, and rewrites it without the meeting. An optional recovery phrase (24 words) can open the vault when the
 //!   Keychain item is gone.
 //!
@@ -19,6 +21,7 @@ mod container;
 pub(crate) mod crypto;
 mod records;
 pub mod organize;
+pub mod parts;
 pub mod search;
 
 use crate::{
@@ -36,13 +39,13 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
 };
 use zeroize::Zeroizing;
 
-pub use records::{Formatted, Meeting, Meta, PictureInfo, Proposal, Segment, Voiceprint, Voices, VoicesView};
+pub use records::{Formatted, Meeting, Meta, Pause, PictureInfo, Proposal, Segment, VoiceSample, Voiceprint, Voices, VoicesView};
 
 /// The vault has a recovery phrase and the Keychain no longer holds its key: a new file would lose the phrase without
 /// saying so. The person makes a new phrase first.
@@ -126,8 +129,10 @@ pub struct Vault {
     gate: Mutex<()>,
     inner: Mutex<Option<Unlocked>>,
     recordings: Arc<AtomicUsize>,
+    /// Open for a recording only: the person did not prove themselves, so it is locked for them.
+    shut: AtomicBool,
     /// A retention or compaction pass runs; a second one waits for the next minute.
-    maintaining: std::sync::atomic::AtomicBool,
+    maintaining: AtomicBool,
     /// How many times each meeting lost its transcript (deleted, or kept only its summary) in this process. The end pass reads
     /// it when it starts and `replace_transcript` writes nothing when it moved: a pass never brings back what the person let go.
     epochs: Mutex<HashMap<u64, u64>>,
@@ -256,7 +261,7 @@ fn stored_key(secrets: &dyn SecretStore, name: SecretName) -> Result<Option<Secr
 impl Vault {
     /// The vault under `dir` (a folder inside the app's config folder, made 0700 at the first unlock).
     pub fn new(dir: PathBuf, secrets: Arc<dyn SecretStore>, verification: Arc<dyn UserVerification>, activity: Arc<dyn SessionActivity>) -> Self {
-        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), maintaining: std::sync::atomic::AtomicBool::new(false), search: search::Index::default(), reason: Mutex::new(None), forget: Mutex::new(None), epochs: Mutex::default(), rewrites: Mutex::default() }
+        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), shut: AtomicBool::new(false), maintaining: AtomicBool::new(false), search: search::Index::default(), reason: Mutex::new(None), forget: Mutex::new(None), epochs: Mutex::default(), rewrites: Mutex::default() }
     }
 
     /// Where the vault says that the transcript of a meeting goes (`forget`).
@@ -332,9 +337,9 @@ impl Vault {
     pub fn state(&self) -> VaultState {
         let exists = container::exists(&self.dir);
         let (locked, damaged) = match self.inner.try_lock() {
-            Ok(inner) => (inner.is_none(), inner.as_ref().is_some_and(|unlocked| unlocked.container.is_damaged())),
+            Ok(inner) => (inner.is_none() || self.shut(), inner.as_ref().is_some_and(|unlocked| unlocked.container.is_damaged())),
             // A vault that is busy with a record is open. This runs under the lock of the app, so it never waits.
-            Err(std::sync::TryLockError::WouldBlock) => (false, false),
+            Err(std::sync::TryLockError::WouldBlock) => (self.shut(), false),
             Err(_) => (true, false),
         };
         VaultState { exists, locked, recovery: exists && matches!(container::recovery_wrap(&self.dir), Ok(Some(_))), damaged, biometrics: self.verification.biometrics() }
@@ -347,7 +352,8 @@ impl Vault {
     /// nothing to protect. An open vault stays as it is.
     pub fn unlock(&self, verify: bool) -> Result<(), Code> {
         let _one_at_a_time = self.gate.lock().map_err(|_| container::FAILED)?;
-        if self.guard()?.is_some() {
+        let open = self.guard()?.is_some();
+        if open && !self.shut() {
             return Ok(());
         }
         if verify && container::exists(&self.dir) {
@@ -355,9 +361,31 @@ impl Vault {
             let words = reason.map_or_else(|| UNLOCK_REASON.to_owned(), |reason| reason());
             self.verification.verify(&words)?;
         }
-        let unlocked = self.open_container()?;
-        *self.guard()? = Some(unlocked);
+        let mut inner = self.guard()?;
+        // The recording that had it open may have ended while the prompt waited, and the vault closed with it.
+        if inner.is_none() {
+            *inner = Some(self.open_container()?);
+        }
+        self.shut.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Opens the vault for a recording, with no prompt: a call does not wait for one. With `verify` a vault that was locked
+    /// stays locked for the person (`shut`) until they prove themselves (`unlock`). An open vault stays as it is.
+    pub fn unlock_to_record(&self, verify: bool) -> Result<(), Code> {
+        let _one_at_a_time = self.gate.lock().map_err(|_| container::FAILED)?;
+        let mut inner = self.guard()?;
+        if inner.is_none() {
+            let asks = verify && container::exists(&self.dir);
+            *inner = Some(self.open_container()?);
+            self.shut.store(asks, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    /// Whether the vault is open for a recording only, and so locked for every view.
+    pub fn shut(&self) -> bool {
+        self.shut.load(Ordering::SeqCst)
     }
 
     pub fn busy(&self) -> bool {
@@ -376,15 +404,22 @@ impl Vault {
     /// Drops every key and every property from memory. The next read asks again.
     pub fn lock(&self) {
         // A poisoned lock still drops the keys: the vault must lock whatever panicked before.
-        *self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *inner = None;
+        self.shut.store(false, Ordering::SeqCst);
+        drop(inner);
         self.inner.clear_poison();
         // After the vault lock is let go: a search refresh holds the index and waits for the vault.
         self.search.clear();
     }
 
     /// Locks when the screen locks, or after the idle time of "after 10 minutes idle". Never during a recording:
-    /// its keys must stay until it ends, and the next tick locks. Nothing to ask again when Touch ID is off.
+    /// its keys must stay until it ends, and the next tick locks. Nothing to ask again when Touch ID is off. A vault that is
+    /// open for a recording only locks as soon as no recording needs it.
     pub fn tick(&self, require_verification: bool, relock: Relock) {
+        if self.shut() && self.recordings.load(Ordering::SeqCst) == 0 {
+            return self.lock();
+        }
         if !require_verification || self.recordings.load(Ordering::SeqCst) > 0 {
             return;
         }
@@ -572,6 +607,11 @@ impl Vault {
                 unlocked.index.insert(meeting, meta);
             }
         }
+        if !unlocked.container.is_damaged() && self.drop_old_voices(&mut unlocked).is_err() && unlocked.container.is_broken() {
+            // The file changed and a step after it failed: the next unlock opens it again from disk. Any other failure (a full
+            // drive) leaves the file as it was, no read answers the old voices, and the next unlock tries again.
+            return Err(container::FAILED);
+        }
         unlocked.folders = unlocked.container.read(LIBRARY, &[records::FOLDERS]).ok().and_then(|mut found| found.pop()).and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
         if let Some((_, _, data)) = unlocked.container.read(LIBRARY, &[records::ORGANIZATION]).ok().and_then(|mut found| found.pop()) {
             match records::decode(&data) {
@@ -647,6 +687,9 @@ impl Vault {
     /// Opens a vault whose Keychain item is gone with its recovery phrase, and puts the key back in the Keychain.
     pub fn recover(&self, words: &str) -> Result<(), Code> {
         let _one_at_a_time = self.gate.lock().map_err(|_| container::FAILED)?;
+        if self.shut() {
+            return Err(crate::meetings::recorder::BUSY);
+        }
         if self.guard()?.is_some() {
             return Ok(());
         }
@@ -685,20 +728,22 @@ impl Vault {
 
     /// Starts a meeting and returns its id. The meeting is on disk at once, so a kill leaves it.
     pub fn create_meeting(&self, meta: Meta) -> Result<String, Code> {
-        self.with(|unlocked| {
-            let meeting = loop {
-                let mut bytes = [0u8; 8];
-                crypto::random(&mut bytes);
-                let meeting = u64::from_le_bytes(bytes);
-                if meeting != LIBRARY && !unlocked.container.has_meeting(meeting) {
-                    break meeting;
-                }
-            };
-            unlocked.container.create_meeting(meeting)?;
-            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
-            unlocked.index.insert(meeting, meta);
-            Ok(id_of(meeting))
-        })
+        self.with(|unlocked| self.create_in(unlocked, meta).map(id_of))
+    }
+
+    fn create_in(&self, unlocked: &mut Unlocked, meta: Meta) -> Result<u64, Code> {
+        let meeting = loop {
+            let mut bytes = [0u8; 8];
+            crypto::random(&mut bytes);
+            let meeting = u64::from_le_bytes(bytes);
+            if meeting != LIBRARY && !unlocked.container.has_meeting(meeting) {
+                break meeting;
+            }
+        };
+        unlocked.container.create_meeting(meeting)?;
+        unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+        unlocked.index.insert(meeting, meta);
+        Ok(meeting)
     }
 
     /// Replaces the properties of a meeting.
@@ -972,8 +1017,19 @@ impl Vault {
     /// A meeting that keeps only its summary takes none (`append`): its voices went with its transcript.
     pub fn put_voiceprint(&self, id: Option<&str>, voiceprint: &Voiceprint) -> Result<(), Code> {
         match id {
-            Some(id) => self.append(id, records::VOICEPRINT, &records::encode(voiceprint)),
-            None => self.with(|unlocked| unlocked.container.append(LIBRARY, records::VOICEPRINT, &records::encode(voiceprint))),
+            Some(id) => self.append(id, records::VOICEPRINT, &encode_voice(voiceprint)),
+            None => self.with(|unlocked| {
+                unlocked.container.append(LIBRARY, records::VOICEPRINT, &encode_voice(voiceprint))?;
+                // Each change of a known voice is a whole record: past this many, only the newest of each voice stays.
+                let known = unlocked.container.read(LIBRARY, &[records::VOICEPRINT])?;
+                let total = known.len();
+                let known = newest_voices(known);
+                if total > known.len() + OLD_VOICES {
+                    let add = known.iter().map(|print| (records::VOICEPRINT, encode_voice(print))).collect();
+                    unlocked.container.rewrite_in_place(records::REPLACED, container::Replace { meeting: LIBRARY, drop: vec![records::VOICEPRINT], add })?;
+                }
+                Ok(())
+            }),
         }
     }
 
@@ -1023,36 +1079,49 @@ impl Vault {
     /// voices, which the person names again; it never keeps the deleted one.
     pub fn delete_known_voice(&self, voice: &str) -> Result<(), Code> {
         self.with(|unlocked| {
-            let mut kept = Vec::new();
-            for (_, _, data) in unlocked.container.read(LIBRARY, &[records::VOICEPRINT])? {
-                if let Some(print) = records::decode::<Voiceprint>(&data) {
-                    kept.retain(|known: &Voiceprint| known.id != print.id);
-                    kept.push(print);
-                }
-            }
-            if !kept.iter().any(|print| print.id == voice) {
+            let mut kept = newest_voices(unlocked.container.read(LIBRARY, &[records::VOICEPRINT])?);
+            let before = kept.len();
+            kept.retain(|print| print.id != voice);
+            if kept.len() == before {
                 return Err(crate::meetings::NOT_FOUND);
             }
-            kept.retain(|print| print.id != voice);
             self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::OWNER_VOICE, records::ORGANIZATION])))?;
             for print in &kept {
-                unlocked.container.append(LIBRARY, records::VOICEPRINT, &records::encode(print))?;
+                unlocked.container.append(LIBRARY, records::VOICEPRINT, &encode_voice(print))?;
             }
             Ok(())
         })
     }
 
+    /// Deletes every saved voice, the person's own too, that another model measured: they cannot be compared with what the
+    /// app hears now, so the person names them again. The names that the meetings have stay. The library is written again
+    /// under a new key, as `delete_known_voice` does, so the old numbers do not stay in the file.
+    fn drop_old_voices(&self, unlocked: &mut Unlocked) -> Result<(), Code> {
+        let known = unlocked.container.read(LIBRARY, &[records::VOICEPRINT])?;
+        let owner = unlocked.container.read(LIBRARY, &[records::OWNER_VOICE])?;
+        if known.iter().chain(&owner).all(|(_, _, data)| decode_voice(data).is_some()) {
+            return Ok(());
+        }
+        let known = newest_voices(known);
+        let owner = owner.last().and_then(|(_, _, data)| decode_voice(data));
+        self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::ORGANIZATION])))?;
+        for (kind, print) in known.iter().map(|print| (records::VOICEPRINT, print)).chain(owner.iter().map(|print| (records::OWNER_VOICE, print))) {
+            unlocked.container.append(LIBRARY, kind, &encode_voice(print))?;
+        }
+        Ok(())
+    }
+
     /// The voice of the person at this device, as the embedding that enrollment measured. It is a unit vector and never
     /// leaves the device. The newest one wins.
     pub fn put_owner_voice(&self, embedding: &[f32]) -> Result<(), Code> {
-        let print = Voiceprint { id: "you".into(), name: None, embedding: embedding.to_vec() };
-        self.with(|unlocked| unlocked.container.append(LIBRARY, records::OWNER_VOICE, &records::encode(&print)))
+        let print = Voiceprint { id: "you".into(), name: None, embedding: embedding.to_vec(), ..Voiceprint::default() };
+        self.with(|unlocked| unlocked.container.append(LIBRARY, records::OWNER_VOICE, &encode_voice(&print)))
     }
 
     pub fn owner_voice(&self) -> Result<Option<Vec<f32>>, Code> {
         self.with(|unlocked| {
             let mut found = unlocked.container.read(LIBRARY, &[records::OWNER_VOICE])?;
-            Ok(found.pop().and_then(|(_, _, data)| records::decode::<Voiceprint>(&data)).map(|print| print.embedding).filter(|embedding| !embedding.is_empty()))
+            Ok(found.pop().and_then(|(_, _, data)| decode_voice(&data)).map(|print| print.embedding).filter(|embedding| !embedding.is_empty()))
         })
     }
 
@@ -1071,18 +1140,11 @@ impl Vault {
         self.with(|unlocked| Ok(unlocked.container.read(LIBRARY, &[records::GLOSSARY])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default()))
     }
 
-    /// The voices of a meeting, or the known ones when `id` is none. The newest record of each voice wins.
+    /// The voices of a meeting, or the known ones when `id` is none. The newest record of each voice wins, and one that
+    /// another model measured does not count.
     pub fn voiceprints(&self, id: Option<&str>) -> Result<Vec<Voiceprint>, Code> {
         let meeting = id.map(meeting_of).transpose()?.unwrap_or(LIBRARY);
-        self.with(|unlocked| {
-            let mut voices: BTreeMap<String, Voiceprint> = BTreeMap::new();
-            for (_, _, data) in unlocked.container.read(meeting, &[records::VOICEPRINT])? {
-                if let Some(voice) = records::decode::<Voiceprint>(&data) {
-                    voices.insert(voice.id.clone(), voice);
-                }
-            }
-            Ok(voices.into_values().collect())
-        })
+        self.with(|unlocked| Ok(newest_voices(unlocked.container.read(meeting, &[records::VOICEPRINT])?)))
     }
 
     /// Replaces the user's tree of folders. A meeting whose folder is gone goes back to Recientes (no folder).
@@ -1119,7 +1181,8 @@ impl Vault {
         self.with(|unlocked| {
             let matches = |meta: &Meta| {
                 let Filter { folder, tag, person, from, to } = filter;
-                folder.as_ref().is_none_or(|folder| meta.folder.as_ref() == Some(folder))
+                // An empty folder is the inbox: what is not filed.
+                folder.as_ref().is_none_or(|folder| meta.folder.as_deref().unwrap_or_default() == folder)
                     && tag.as_ref().is_none_or(|tag| meta.tags.contains(tag))
                     && person.as_ref().is_none_or(|person| meta.people.contains(person))
                     && from.is_none_or(|from| meta.started_at >= from)
@@ -1165,7 +1228,7 @@ impl Vault {
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok((Meeting { item: meta.item(id_of(meeting)), transcribing: meta.transcribing, improving: meta.improving, improve_failed: meta.improve_failed, summary_only: meta.summary_only, loss_note: crate::meetings::capture::losses::worth_note(&meta.losses, meta.seconds), losses: meta.losses.clone(), losses_seen: meta.losses_seen, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, marked, voices: voices.view(), usage }, stand))
+            Ok((Meeting { item: meta.item(id_of(meeting)), transcribing: meta.transcribing, improving: meta.improving, improve_failed: meta.improve_failed, summary_only: meta.summary_only, loss_note: crate::meetings::capture::losses::worth_note(&meta.losses, meta.seconds), losses: meta.losses.clone(), losses_seen: meta.losses_seen, pauses: meta.pauses.clone(), segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, no_pictures: meta.no_pictures.clone().filter(|_| pictures.is_empty()), pictures: pictures.into_values().collect(), marks, marked, voices: voices.view(), usage }, stand))
         })
     }
 
@@ -1392,6 +1455,26 @@ impl Vault {
             Ok(())
         })
     }
+}
+
+/// How many old versions of the known voices the file keeps before it is written again without them.
+const OLD_VOICES: usize = 200;
+
+/// The model that measures the voices now. Another one makes every saved voice useless (`Vault::drop_old_voices`).
+const VOICE_MODEL: &str = crate::meetings::models::VOICE_EMBEDDING.sha256;
+
+fn encode_voice(print: &Voiceprint) -> Vec<u8> {
+    records::encode(&Voiceprint { model: VOICE_MODEL.to_owned(), ..print.clone() })
+}
+
+fn decode_voice(data: &[u8]) -> Option<Voiceprint> {
+    records::decode::<Voiceprint>(data).filter(|print| print.model == VOICE_MODEL)
+}
+
+/// The newest record of each voice, by id.
+fn newest_voices(records: Vec<container::Record>) -> Vec<Voiceprint> {
+    let voices: BTreeMap<String, Voiceprint> = records.iter().filter_map(|(_, _, data)| decode_voice(data)).map(|print| (print.id.clone(), print)).collect();
+    voices.into_values().collect()
 }
 
 #[cfg(test)]

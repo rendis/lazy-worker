@@ -7,13 +7,14 @@ export default defineConfig({
   build: {
     target: ["safari15", "edge109"],
     assetsInlineLimit: 0,
-    // The panel, the floating window of a recording and its ⋯ menu, the global quick launcher, and Whiteboard host windows.
+    // The panel, the floating window of a recording and its ⋯ menu, the card that asks about a call, the global quick launcher, and Whiteboard host windows.
     rollupOptions: {
       input: {
         main: "index.html",
         floating: "floating.html",
         launcher: "launcher.html",
         floatingMenu: "floating-menu.html",
+        floatingCard: "floating-card.html",
         whiteboardOverlay: "whiteboard-overlay.html",
         whiteboardBoard: "whiteboard-board.html",
         whiteboardControls: "whiteboard-controls.html",

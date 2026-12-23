@@ -63,7 +63,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
     document.querySelector<HTMLButtonElement>(`[data-theme-choice="${theme}"]`)?.click();
   });
 
-  // The document has its own header.
+  // A document says where it is in its own page.
   function location(): void {
     const page = actions.dataset.meetingPage;
     const inLibrary = page === "library";
@@ -82,7 +82,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
         : page === "settings" ? ["meetingsSettingsOpen", "sliders-horizontal"] as const
         : library.hasAttribute("data-live") ? ["liveNav", "mic"] as const
         : ["meetings", "audio-lines"] as const;
-      const back = !remote && (!inLibrary || library.hasAttribute("data-live"));
+      const back = !remote && !inLibrary;
       if (word.dataset.text !== key || location.hasAttribute("data-back") !== back) {
         word.dataset.text = key;
         // Swap the icon and the space for Back with the title, in step with the header controls.

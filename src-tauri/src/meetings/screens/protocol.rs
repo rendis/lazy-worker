@@ -50,6 +50,10 @@ pub fn respond(vault: &Vault, window: &str, path: &str) -> Response<Vec<u8>> {
     if !model::valid_id(meeting) {
         return refuse(StatusCode::BAD_REQUEST);
     }
+    // Open for a recording only is locked for a view (`Vault::shut`).
+    if vault.shut() {
+        return refuse(StatusCode::NOT_FOUND);
+    }
     match vault.picture(meeting, picture) {
         Ok((info, mut bytes)) => answer(StatusCode::OK, std::mem::take(&mut *bytes), &info.mime),
         // A locked vault, a deleted meeting, a picture that is gone: the same refusal, so nothing is said about what exists.

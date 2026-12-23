@@ -174,7 +174,7 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 - **No audio kept, no bot in the call:** captures the meeting app and microphone with WebRTC AEC3 echo cancellation, auto-detects Zoom, Meet, and Teams, and always asks before recording unless you opt in.
 - **Local speech &amp; speaker recognition:** runs Whisper or Cohere Nano locally, separates speakers, learns your voiceprint (**Your voice**), and lets you rename or merge voices across meetings. Change the speech model mid-recording; each line remembers which one wrote it.
 - **Live floating companion:** take notes or follow the live transcript and running summary in a transparent panel in three sizes (pill, standard, expanded) with one ⋯ menu, hidden during screen sharing.
-- **Cited summaries &amp; encrypted library:** topics, people chips, source circles, and **Tasks**, written by your ChatGPT/Copilot plan (with quota tracking), any OpenAI-compatible/BYOK provider, or your own Ollama or LM Studio — only text is sent, never images or audio. Meetings get a type, tags, and a folder by themselves (with Undo and **Reorganize**), search by meaning or words (`⌘K`), and show their tasks in Home.
+- **Cited summaries &amp; encrypted library:** topics, people chips, source circles, and **Tasks** under who does each one, with what is on you first, written by your ChatGPT/Copilot plan (with quota tracking), any OpenAI-compatible/BYOK provider, or your own Ollama or LM Studio — only text is sent, never images or audio. Meetings get a type, tags, and a folder by themselves (with Undo and **Reorganize**), search by meaning or words (`⌘K`), and show their tasks in Home.
 
 <p align="center">
   <img src="docs/images/screens/floating.png" width="760" alt="Floating meeting window displaying live speaker-labeled transcript beside a running summary">
@@ -265,7 +265,7 @@ The Windows device opens the connection to your Mac or Ubuntu device, also when 
 
 It keeps the device awake, opens Claude and Codex with your own providers, draws on the screen, and shares tools, actions, terminal, mailbox and internet with your devices. The screen, the files and the app windows of a device, and recording meetings, are [pending](#what-works-on-each-system).
 
-What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows).
+What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows). Feature by feature, with what is still pending: [What works on each system](docs/platforms.md).
 
 <br>
 

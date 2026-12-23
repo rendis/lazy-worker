@@ -533,8 +533,8 @@ fn main() {
                     }
                 }));
                 let recorder = tools.meetings.recorder();
-                // The names that the person confirmed, and the pictures of shared screens, reach the panel only: the floating
-                // window shows neither pictures nor proposals. Both are content, and never go to a log.
+                // The names that the person confirmed, and what became of the shared screens, reach the panel and the floating
+                // window. Both are content, and never go to a log.
                 let panel = app.handle().clone();
                 naming.set_events(Arc::new(move |event| {
                     let _ = panel.emit_to("main", "meeting-voices", &event);
@@ -543,7 +543,8 @@ fn main() {
                 let panel = app.handle().clone();
                 let screens = tools.meetings.screens();
                 screens.set_events(Arc::new(move |event| {
-                    let _ = panel.emit_to("main", "meeting-picture", event);
+                    let _ = panel.emit_to("main", "meeting-picture", &event);
+                    let _ = panel.emit_to(meetings::floating::LABEL, "meeting-picture", event);
                 }));
                 screens.set_warning(Arc::new({
                     let recorder = recorder.clone();

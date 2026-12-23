@@ -405,6 +405,7 @@
 .meetings-preview:not([aria-busy]) > :nth-child(n+3) { opacity: 0; }
 .meetings-preview[aria-busy] > .lucide-loader-circle { animation: spin 1s linear infinite; }
 
+.live-back { justify-self: start; align-self: flex-start; margin-bottom: 14px; }
 .meeting-live-paper { padding-top: 23px; container: live-meeting / inline-size; }
 .meeting-live-title-input {
   display: block; width: 100%; min-width: 0; padding: 0; color: inherit; background: transparent; border: 0;

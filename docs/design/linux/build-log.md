@@ -202,3 +202,17 @@ Made with `scripts/linux-vm/vm.sh create`, with the release package put in from 
 - A double click on a `.deb` opens File Roller, before and after that update: the way in is **Open With…**.
 - Settings showed the mark of a missing permission with no list of permissions to go to. On Ubuntu the tool asks for it in place.
 - Handwriting to text read a word written with the mouse.
+
+## The Meetings round of 23 December on Ubuntu (2026-12-23)
+
+Tried in the machine with a stand-in for Meet in Firefox, in English and Spanish, light and dark.
+
+- **Which call is which.** PipeWire has streams and no calls, and a program opens new ones when its microphone changes, so their numbers would cut a call in two: `call_ids` stays empty on Linux. The room in the address of the chosen window tells a call from the next one, and a pause in the sound asks "Is this another meeting?". Teams and Zoom have only the pause.
+- **A dark browser was not read.** At twice their size, the letters of its address came in pieces, and the app said that it did not find the call. At three times they are read in both themes, for 0.28 s instead of 0.19 s, and only when the bars change.
+- **The card** needs its own permission file to name Linux, or it cannot answer. It draws its own background, as the menu does.
+- **The panel starts solid.** With no blurred material behind it, the 40 % of glass of the Mac leaves its words over whatever is below. The slider still goes down to 20 %.
+- **Holding still is not letting go.** The compositor moves the window, but the X server still knows that the button is down, so the panel settles into a corner or a size only at the release.
+- **The panel did not hear what became of the shared screen** after it opened, on the Mac too: it kept saying that it did not find the window.
+- **The panel, its menu and the card said the words of a Mac**, in its letters: their pages never read which system they are on. The interface test now opens each one as Ubuntu.
+- **The detection of calls went off by itself once** ("could not listen to the audio of this device"), and did not come back in 11 starts nor with 700 short sounds. Not reproduced, so the cause is a guess: the adapter ended its session on any error that the server gave to the connection, and the server also gives there the answers about things that are gone. Now only a broken connection (`EPIPE`) ends it, as in `pw-dump` and `pw-cat`, and any other error is written to the journal.
+- Each recording asks for its window, also when only the room changed in the same one.

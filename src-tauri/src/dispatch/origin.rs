@@ -124,6 +124,8 @@ pub(super) enum Route {
     /// The ⋯ menu of the floating panel (or of its preview), in its own window: it reads what it shows and hands each
     /// choice to its panel, nothing else.
     FloatingMenu,
+    /// The card that asks about a call.
+    MeetingCard,
     /// The global quick launcher: this device's own, limited to the launcher and execution actions it exposes.
     Launcher,
     /// The native Whiteboard Board window: local-only, full Board + library allowlist.
@@ -159,6 +161,9 @@ impl Route {
         if label == meetings::floating::menu::LABEL || label == meetings::floating::menu::PREVIEW {
             return Ok(Self::FloatingMenu);
         }
+        if label == meetings::floating::card::LABEL {
+            return Ok(Self::MeetingCard);
+        }
         match label.strip_prefix("remote-") {
             Some(id) if is_device_id(id) && controls(id) => Ok(Self::Device(id.to_owned())),
             _ => Err("notPermitted"),
@@ -191,6 +196,7 @@ pub(super) fn floating_may(request: &Request) -> bool {
             | Request::GetMeetingLive
             | Request::RetryMeetingTranscription { .. }
             | Request::PauseMeetingRecording { .. }
+            | Request::ResumeMeetingRecording { .. }
             | Request::StopMeetingRecording
             | Request::UpdateMeetingSummary { .. }
             | Request::SetMeetingLiveFormat { .. }
@@ -217,6 +223,11 @@ pub(super) fn floating_may(request: &Request) -> bool {
 /// What the menu window of the floating panel may ask: what it shows, its own place, a choice for its panel, and to close.
 pub(super) fn floating_menu_may(request: &Request) -> bool {
     matches!(request, Request::GetFloatingMenu | Request::FitFloatingMenu { .. } | Request::FloatingMenuAction { .. } | Request::CloseFloatingMenu { .. })
+}
+
+/// What the card of a call question may ask: what it says, its own place, and the answer.
+pub(super) fn meeting_card_may(request: &Request) -> bool {
+    matches!(request, Request::GetMeetingCard | Request::FitMeetingCard { .. } | Request::AnswerMeetingPrompt { .. })
 }
 
 impl Request {
@@ -278,6 +289,8 @@ pub(super) fn launcher_may(request: &Request) -> bool {
             | Request::RemoteCall { .. }
             | Request::StopMeetingRecording
             | Request::PauseMeetingRecording { .. }
+            | Request::ResumeMeetingRecording { .. }
+            | Request::AnswerMeetingPrompt { .. }
             | Request::ShowMeetingWindow
             | Request::OpenMeetingInApp { .. }
             | Request::SearchMeetings { .. }
@@ -381,6 +394,7 @@ pub(super) fn plan(route: &Route, request: &Request) -> Plan {
     match route {
         Route::Local | Route::Device(_) if request.is_floating_menu() || matches!(request,
             Request::EditFloatingNotes { .. } | Request::SetFloatingOpacity { .. } | Request::SaveFloatingNotes { .. }
+                | Request::GetMeetingCard | Request::FitMeetingCard { .. }
         ) => Plan::Refuse,
         Route::Local if matches!(request, Request::ReplyWhiteboardQuit { .. } | Request::FetchWhiteboardImage { .. } | Request::ReadWhiteboardGallery | Request::WriteWhiteboardGallery { .. }) => Plan::Refuse,
         Route::Local => Plan::Here,
@@ -388,6 +402,8 @@ pub(super) fn plan(route: &Route, request: &Request) -> Plan {
         Route::Floating => Plan::Refuse,
         Route::FloatingMenu if floating_menu_may(request) => Plan::Here,
         Route::FloatingMenu => Plan::Refuse,
+        Route::MeetingCard if meeting_card_may(request) => Plan::Here,
+        Route::MeetingCard => Plan::Refuse,
         Route::Launcher if launcher_may(request) => Plan::Here,
         Route::Launcher => Plan::Refuse,
         Route::WhiteboardBoard if whiteboard_board_may(request) => Plan::Here,

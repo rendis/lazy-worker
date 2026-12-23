@@ -207,6 +207,8 @@ export type LauncherExec =
   | { kind: "openDeviceWindow"; deviceId: string; deviceName: string }
   | { kind: "checkDevice"; deviceId: string; deviceName: string }
   | { kind: "pauseRecording"; paused: boolean }
+  | { kind: "resumeRecording"; id: string }
+  | { kind: "answerMeeting"; record: boolean }
   | { kind: "stopRecording" }
   | { kind: "showMeetingWindow" }
   | { kind: "openMeeting"; id: string }
@@ -329,6 +331,11 @@ export type LauncherWords = {
   recordMeeting: string;
   recordingLive: string;
   recordingPaused: string;
+  meetingDetected: string;
+  sameMeeting: string;
+  separateMeeting: string;
+  notNow: string;
+  recordNow: string;
   thisDevice: string;
   providerServer: string;
   /** What a provider is, shown beside its state: "AI provider". */
@@ -639,6 +646,45 @@ export function buildItems(
       priority: 1000,
       featured: true,
       actions,
+    });
+  }
+
+  // The recordings that wait: this one goes on, and the one that runs waits instead.
+  for (const other of snapshot.meetings.held ?? []) {
+    items.push({
+      id: `live:held:${other.id}`,
+      section: "live",
+      title: other.title || w.recordingPaused,
+      subtitle: w.recordingPaused,
+      origin: { kind: "local", label: w.thisMac },
+      glyph: "pause",
+      keywords: ["meeting", "reunión", "grabar", "record", "recording", "grabación", "pausa", "paused", other.app ?? ""],
+      priority: 990,
+      actions: [{
+        id: "resume-held", label: w.resume, glyph: "play", intents: ["on", "record"], tone: "primary", closes: false, restoresFocus: false,
+        exec: { kind: "resumeRecording", id: other.id },
+      }],
+    });
+  }
+
+  // The question of the meeting card.
+  const prompt = snapshot.meetings.prompt;
+  if (prompt) {
+    const separate = prompt.kind === "separate";
+    items.push({
+      id: "live:prompt",
+      section: "live",
+      title: w.meetingDetected.replace("{app}", prompt.app),
+      subtitle: separate ? w.separateMeeting : w.recordMeeting,
+      origin: { kind: "local", label: w.thisMac },
+      glyph: "radio",
+      keywords: ["meeting", "reunión", "grabar", "record", prompt.app],
+      priority: 1010,
+      featured: true,
+      actions: [
+        { id: "answer-yes", label: separate ? w.separateMeeting : w.recordNow, glyph: separate ? "split" : "mic", intents: ["on", "record"], tone: "primary", closes: false, restoresFocus: false, exec: { kind: "answerMeeting", record: true } },
+        { id: "answer-no", label: separate ? w.sameMeeting : w.notNow, glyph: "x", intents: ["off"], tone: "secondary", closes: false, restoresFocus: false, exec: { kind: "answerMeeting", record: false } },
+      ],
     });
   }
 

@@ -17,14 +17,14 @@ use crate::{
 };
 use std::{os::unix::fs::symlink, path::Path, path::PathBuf, time::Duration, time::Instant};
 
-const CACHE: [(&Item, &str); 8] = [
+pub(super) const CACHE: [(&Item, &str); 8] = [
     (&SPEECH, "whisper-large-v3-turbo/ggml-large-v3-turbo.bin"),
     (&PARAKEET_ENCODER, "parakeet/encoder.int8.onnx"),
     (&PARAKEET_DECODER, "parakeet/decoder.int8.onnx"),
     (&PARAKEET_JOINER, "parakeet/joiner.int8.onnx"),
     (&PARAKEET_TOKENS, "parakeet/tokens.txt"),
     (&VOICE_SEGMENTATION, "p8/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
-    (&VOICE_EMBEDDING, "embeddings/wespeaker_en_voxceleb_resnet34_LM.onnx"),
+    (&VOICE_EMBEDDING, "embeddings/wespeaker_en_voxceleb_resnet34_LM.global-mean.onnx"),
     (&VOICE_ACTIVITY, "p8/silero_vad.onnx"),
 ];
 
@@ -34,10 +34,17 @@ pub(super) fn models(folder: &Path) -> Option<Arc<ModelStore>> {
         eprintln!("skipped: the test clips are not in {}", audio().display());
         return None;
     }
+    cached(folder)
+}
+
+/// The same with no need of the clips, for a test that brings its own audio. What the cache lacks comes from the app that is
+/// installed here, if it has the same file.
+pub(crate) fn cached(folder: &Path) -> Option<Arc<ModelStore>> {
     let cache = PathBuf::from(std::env::var_os("HOME")?).join(".cache/lazy-worker-poc/models");
+    let apps = PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support");
     for (item, cached) in CACHE {
-        let from = cache.join(cached);
-        if !from.is_file() {
+        let places = [cache.join(cached), apps.join("com.rendis.lazyworker.preview/models").join(item.file), apps.join("com.rendis.lazyworker/models").join(item.file)];
+        let Some(from) = places.iter().find(|from| from.metadata().is_ok_and(|meta| meta.len() == item.size)) else {
             let other = match crate::platform::SPEECH_MODELS[0] {
                 TranscriptionEngine::Parakeet => item.file.starts_with(SPEECH.file),
                 _ => item.file.starts_with("speech/parakeet/"),
@@ -45,9 +52,9 @@ pub(super) fn models(folder: &Path) -> Option<Arc<ModelStore>> {
             if other {
                 continue;
             }
-            eprintln!("skipped: {} is not in the cache of the proofs of concept", from.display());
+            eprintln!("skipped: {} is not in the cache of the proofs of concept", places[0].display());
             return None;
-        }
+        };
         let to = folder.join(item.file);
         std::fs::create_dir_all(to.parent()?).ok()?;
         symlink(from, to).ok()?;

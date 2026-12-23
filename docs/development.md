@@ -31,6 +31,8 @@ To run and test on Windows from a Mac, follow [Testing on Windows from a Mac](ag
 
 Run the [contributor checks](../CONTRIBUTING.md#workflow) before opening a pull request. For Rust changes, run `npm run check:rust` to check the app with Clippy. For changes to tests that wait, `npm run test:stress` runs three suites at once for eight rounds. For changes to capture window titles or speaker colors, `npm run test:capture` exercises the Swift classification rules.
 
+For a change to how Meetings follows calls, `npm run test:calls` drives the real capture helper with a simulated call program (`CallSimulator.swift`): a call that starts, ends, and gives way to another one. It needs no meeting and no account. Before a release, repeat it with the official test calls of Zoom and Teams.
+
 For a change to Meetings, two leak checks guard the rule that nothing of a meeting reaches the disk in plain. The first runs in `cargo test`: it puts random markers into a meeting, and looks for them in the vault folder and the system's temporary folder, with a positive control (`nothing_of_a_meeting_reaches_the_disk_in_plain`). The second drives the floating window's page in WebKit and looks for a marker in every file of the browser profile, also with a control: `npm run build`, then `npm run check:leak`. It needs Playwright with its WebKit build, which is not a dependency. Name its package with `PLAYWRIGHT_DIR` (the folder of the `playwright` package) and, when the browser is already downloaded, `PLAYWRIGHT_WEBKIT` (its `pw_run.sh`). A skipped WebKit check means the browser profile was not tested. Look for the positive control and the final `check-meeting-leak: ok`.
 
 A development launch may require enabling the terminal or the helper under Accessibility.
@@ -47,7 +49,7 @@ Open `Lazy Worker Preview.app` directly from the target's `release/bundle/macos`
 
 `npm run test:models` runs the ignored `real_tests` suites one test at a time. The default model cache is `~/.cache/lazy-worker-poc/models`. Some tests skip when files are missing. The speaker attribution comparison requires the Whisper, voice and Cohere files and the AMI fixtures.
 
-For the paired speech tests, set `LW_MEETING_TEST_COHERE` to the models directory containing `speech/cohere-nano` on the same filesystem as the test folder. Set `LW_MEETING_TEST_SPEAKERS` to the `speakers` folder to use FluidAudio. The corpus tests read public recordings from `~/.cache/lazy-worker-poc/data` or `P1_DATA`. The attribution test compares the same correctly recognized words and reports missing labels separately.
+For the paired speech tests, set `LW_MEETING_TEST_COHERE` to the models directory containing `speech/cohere-nano` on the same filesystem as the test folder. Set `LW_MEETING_TEST_SPEAKERS` to the `speakers` folder to use FluidAudio. The corpus tests read public recordings from `~/.cache/lazy-worker-poc/data` or `P1_DATA`. The attribution test compares the same correctly recognized words and reports missing labels separately. The known voices test needs `poc/meetings/p1-models/data.py voices` once: it checks, with real people through the codec of a call, that a voice takes the right name or none.
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml cohere_real_tests -- --ignored --test-threads=1 --nocapture

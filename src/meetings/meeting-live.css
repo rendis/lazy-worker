@@ -75,6 +75,10 @@
 .summary-section li::before { content: ""; flex: none; align-self: flex-start; margin-top: calc(.7em - 2.5px); width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .55; }
 .summary-section li.summary-task::before { display: none; }
 .summary-section li .lucide { flex: none; align-self: flex-start; margin-top: calc(.7em - 6.5px); width: 13px; height: 13px; opacity: .65; }
+/* The owner and the date of a task go under its words when they do not fit beside them. */
+.summary-section li.summary-task { flex-wrap: wrap; row-gap: 2px; }
+.summary-task .summary-words { flex: 1 1 0; min-width: 70%; }
+.summary-task .summary-detail { margin-inline-start: 21px; }
 .summary-detail { opacity: .7; white-space: nowrap; }
 .summary-detail[data-later] { animation: summary-detail-in var(--motion-fade-in, .24s) ease .9s both; }
 @keyframes summary-detail-in { from { opacity: 0; } to { opacity: .7; } }
@@ -125,15 +129,20 @@
    through `opacity`; a text change dips from `swapLine` in src/meeting-live.ts, whose `PARTIAL_OPACITY` is this number. */
 .turn-line { transition: opacity var(--motion-glide, .32s) var(--selection-easing, var(--easing, ease)), background-color var(--motion-fast, .16s) ease, box-shadow var(--motion-fast, .16s) ease; }
 .turn-line[data-layer="partial"] { opacity: .6; }
-/* "Ver original": it keeps its place in the header and fades in when some line was formatted. */
 .live-pane-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-/* "Ver original": an icon with its tip, pressed while the original words show. */
-.live-original { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-inline-start: auto; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--secondary, inherit); cursor: pointer; opacity: 0; visibility: hidden; transition: opacity var(--motion-fast, .16s) ease, visibility 0s linear var(--motion-fast, .16s), background var(--motion-fast, .16s) ease, color var(--motion-fast, .16s) ease; }
-.live-original[data-shown="true"] { opacity: 1; visibility: visible; transition-delay: 0s; }
-.live-original[aria-pressed="true"] { background: var(--choice-wash-strong, rgba(154, 89, 70, .16)); color: var(--text, inherit); border-color: var(--choice, #9a5946); }
-.live-original svg { width: 15px; height: 15px; }
-.live-original:hover { color: var(--text, inherit); background: var(--choice-wash, rgba(154, 89, 70, .08)); }
-.live-original:focus-visible { outline: 1.5px solid var(--choice, #9a5946); outline-offset: 1px; }
+/* "aa | Aa": the words as they were heard, or corrected (`formatSwitch`). It keeps its place in the header and fades in
+   once some line was corrected. */
+.format-switch { flex: none; margin-inline-start: auto; opacity: 0; visibility: hidden; transition: opacity var(--motion-fast, .16s) ease, visibility 0s linear var(--motion-fast, .16s); }
+.format-switch[data-shown="true"] { opacity: 1; visibility: visible; transition-delay: 0s; }
+/* Named with its group: in the built app the styles of the library load after these. */
+.segments.format-switch button { min-width: 28px; padding-inline: 5px; }
+.format-switch [data-format="raw"] { font: 500 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.format-switch [data-format="neat"] { font: 700 14px/1 ui-serif, "New York", Georgia, serif; }
+/* The time when the recording waited: a dashed line on both sides of its words. */
+.turn-pause { padding-block: 8px; }
+.turn-pause > span { display: flex; align-items: center; gap: 10px; color: var(--secondary); font-size: 12px; font-weight: 550; }
+.turn-pause > span::before, .turn-pause > span::after { content: ""; flex: 1; border-top: 1px dashed color-mix(in srgb, var(--secondary) 55%, transparent); }
+.turn-pause svg { width: 12px; height: 12px; margin-inline-end: -4px; }
 /* "To the end": a round icon over the bottom of a transcript, shown only while the person reads back. */
 .live-end { position: absolute; inset-inline-start: 50%; bottom: 12px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line, rgba(128, 128, 128, .35)); border-radius: 50%; background: var(--panel); box-shadow: 0 4px 12px var(--shadow, rgba(0, 0, 0, .12)); color: var(--text, inherit); cursor: pointer; opacity: 0; transform: translate(-50%, 6px); transition: opacity var(--motion-fast, .16s) ease, transform var(--motion-fast, .16s) ease; }
 .live-end[data-shown="true"] { opacity: 1; transform: translate(-50%, 0); }

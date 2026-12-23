@@ -123,6 +123,11 @@ impl Book {
         &self.voices[index]
     }
 
+    /// The voices that did not join another.
+    pub fn standing(&self) -> impl Iterator<Item = &Voice> {
+        self.voices.iter().filter(|voice| voice.into.is_none())
+    }
+
     /// The voice that spoke last, for audio that cannot be measured.
     pub fn last(&self) -> Option<usize> {
         self.last.map(|index| self.resolve(index))

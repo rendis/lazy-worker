@@ -14,16 +14,15 @@
 //! - It closes on Escape, on a press outside it (the panel's page, or another app: the menu loses the keyboard), when
 //!   the panel moves, changes shape, hides, is covered or closes. It fades out (`LEAVE`) before the window goes.
 
-use super::{apply_to, area, destroy_window, panel, theme, Area, Dims, Size, FAILED, LABEL as PANEL, OPTIONS, PREVIEW as PREVIEW_PANEL};
+use super::{apply_to, area, bare, destroy_window, panel, theme, Area, Dims, Size, FAILED, LABEL as PANEL, LEAVE_TIME, PREVIEW as PREVIEW_PANEL};
 use crate::{meetings::settings::TranscriptionEngine, platform::Look, Controller};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::Duration,
 };
-use tauri::{window::Color, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WindowEvent};
 
 /// The menu of the recording's panel, and of its preview.
 pub const LABEL: &str = "meeting-floating-menu";
@@ -35,8 +34,6 @@ const LEAVE: &str = "meeting-menu-leave";
 /// To the panel: a choice of the menu, and the menu closed.
 const ACTION: &str = "meeting-menu-action";
 const CLOSED: &str = "meeting-menu-closed";
-/// How long the menu fades before its window goes: `durations.fadeOut` of `src/ui/motion.ts` and a frame.
-const LEAVE_TIME: Duration = Duration::from_millis(160);
 /// The room between the button and the menu, and the least the menu keeps from the edges of the screen.
 const GAP: f64 = 6.0;
 const EDGE: f64 = 8.0;
@@ -138,7 +135,7 @@ fn menu_pair(label: &str) -> Result<(&'static str, &'static str), &'static str> 
 
 /// Where the menu stands, in points of the screen: under the button with its right edge on the button's, above the
 /// button when the screen has no room below, and always inside the screen. It answers whether it went above.
-fn place(button: Anchor, menu: Dims, area: Area) -> (f64, f64, bool) {
+pub(super) fn place(button: Anchor, menu: Dims, area: Area) -> (f64, f64, bool) {
     let (top, bottom) = (area.y + EDGE, area.y + area.height - EDGE);
     let below = button.y + button.height + GAP;
     let over = button.y - GAP - menu.height;
@@ -184,29 +181,11 @@ pub fn open(app: &AppHandle, label: &str, anchor: Anchor, state: MenuState) -> R
     let scale = parent.scale_factor().map_err(|_| FAILED)?;
     let origin = parent.inner_position().map_err(|_| FAILED)?.to_logical::<f64>(scale);
     let (x, y, _) = place(Anchor { x: origin.x + anchor.x, y: origin.y + anchor.y, ..anchor }, FIRST, area(app, Some(&parent)));
-    let mut builder = WebviewWindowBuilder::new(app, menu_label, WebviewUrl::App(format!("{PAGE}?lang={language}").into()))
+    let builder = bare(app, menu_label, format!("{PAGE}?lang={language}"), FIRST, (x, y), protected, theme(preferences.theme))
         .parent(&parent)
         .map_err(|_| FAILED)?
-        .title(OPTIONS.title)
-        .inner_size(FIRST.width, FIRST.height)
-        .position(x, y)
-        .decorations(false)
-        .resizable(false)
-        .transparent(true)
-        .always_on_top(true)
-        .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
-        // It takes the keyboard only once it is a non-activating panel (`fit`), so the app never comes forward.
-        .focusable(false)
-        .focused(false)
-        .accept_first_mouse(true)
-        .content_protected(protected)
-        .visible(false)
-        .background_color(Color(0, 0, 0, 0));
-    if let Some(theme) = theme(preferences.theme) {
-        builder = builder.theme(Some(theme));
-    }
-    let window = match crate::platform::private_page(builder).build() {
+        .resizable(false);
+    let window = match builder.build() {
         Ok(window) => window,
         Err(error) => {
             eprintln!("Could not open the menu of the meeting window: {error}");

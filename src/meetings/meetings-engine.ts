@@ -356,7 +356,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const key = keyOf(engine);
     if (!from || current.lists.has(key)) return settle(current);
     current.lists.set(key, {});
-    desktop.listMeetingModels(from).then(list => {
+    desktop.listMeetingModels(from).then(async list => {
+      // The suggestions of the app follow the list that it just read.
+      await host.refresh().catch(() => {});
       current.lists.set(key, { list });
       settle(current);
       // OpenRouter says what is left on the account: its credits and the free requests of the day.
@@ -436,16 +438,22 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function savePage(): void {
     const shown = page;
     if (!shown) return;
+    const current = (engine: MeetingEngine) => shown.models.lists.get(keyOf(engine))?.list;
     const next = { summary: host.profile("summary"), format: host.profile("format"), slides: host.profile("slides") };
     for (const job of roles) {
       const chosen = shown.models.chosen[job];
       if (sameProfile(shown.models, job, chosen, next[job])) continue;
       if (!ready(shown.models, chosen, job)) return;
       if (chosen.engine.kind === "provider") remember(chosen.engine.server, job, chosen.engine.model);
-      next[job] = chosen;
+      // The suggested model of a plan is saved as the suggestion and not by its name, so the job takes the next version by itself.
+      const engine = chosen.engine;
+      const list = current(engine);
+      const follows = engine.kind === "plan" && list && engine.model === suggestedModels(job, engine, list)[0];
+      next[job] = follows ? { ...chosen, engine: { kind: "plan", plan: engine.plan } } : chosen;
     }
     host.useProfiles(next);
     shown.models.chosen = { summary: { ...next.summary }, format: { ...next.format }, slides: { ...next.slides } };
+    settle(shown.models);
     const after = shown.after;
     shown.after = undefined;
     after?.();

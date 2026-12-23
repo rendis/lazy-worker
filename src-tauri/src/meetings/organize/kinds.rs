@@ -29,8 +29,11 @@ impl KindDef {
     }
 }
 
+/// The group of the meetings that come back every sprint.
+pub const RITUALS: &str = "rituals";
+
 /// The groups that hold the folders of related types: key, English name, Spanish name.
-pub const GROUPS: &[(&str, &str, &str)] = &[("rituals", "Sprint rituals", "Rituales sprint")];
+pub const GROUPS: &[(&str, &str, &str)] = &[(RITUALS, "Sprint rituals", "Rituales sprint")];
 
 /// The key of the daily: its summary is shown by person (`summary::prompt::Summary::by_person`).
 pub const DAILY: &str = "daily";
@@ -45,11 +48,11 @@ fn base_kind(key: &str, en: &str, es: &str, group: Option<&str>) -> KindDef {
 /// The base list, in the order the views show it.
 pub fn base() -> Vec<KindDef> {
     vec![
-        base_kind(DAILY, "Daily", "Daily", Some("rituals")),
-        base_kind("retro", "Retrospective", "Retrospectiva", Some("rituals")),
-        base_kind("refinement", "Refinement", "Refinamiento", Some("rituals")),
-        base_kind("planning", "Planning", "Planificación", Some("rituals")),
-        base_kind("review", "Review / demo", "Review / demo", Some("rituals")),
+        base_kind(DAILY, "Daily", "Daily", Some(RITUALS)),
+        base_kind("retro", "Retrospective", "Retrospectiva", Some(RITUALS)),
+        base_kind("refinement", "Refinement", "Refinamiento", Some(RITUALS)),
+        base_kind("planning", "Planning", "Planificación", Some(RITUALS)),
+        base_kind("review", "Review / demo", "Review / demo", Some(RITUALS)),
         base_kind("one-to-one", "1:1", "1:1", None),
         base_kind("client", "Client", "Cliente", None),
         base_kind("interview", "Interview", "Entrevista", None),

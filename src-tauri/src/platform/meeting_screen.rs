@@ -146,8 +146,8 @@ pub enum Event {
     NoWindow,
     /// Whether a call window of a program (never a browser page) is open, on screen or not, and the name of the meeting
     /// that a call window shows, said at the start of a watch and on each change. The name is text of the meeting: it goes
-    /// to the vault only.
-    Call { open: bool, title: Option<String> },
+    /// to the vault only. `windows` tells the windows of its meetings apart (a name or a room): it is compared in memory.
+    Call { open: bool, title: Option<String>, windows: Vec<String> },
     /// The person did not allow this device to read other programs' windows, or chose none, or took the choice back.
     Denied,
     /// The adapter dropped the cut that was asked for (the frame was replaced, or the cut was empty): no `Picture` follows.

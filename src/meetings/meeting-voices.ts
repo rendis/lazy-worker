@@ -147,6 +147,12 @@ export function voicePicker(host: Host, meeting: string, id: string, label: stri
       add(proposal, { name: proposal }, "check", t("voiceConfirm"));
       inMeeting.add(nameKey(proposal));
     }
+    // The name came from how the voice sounds, and the window shows another one: the person decides.
+    const shown = state.known.includes(id) ? state.proposals[id] : undefined;
+    if (shown && nameKey(shown.name).includes(query)) {
+      add(shown.name, { name: shown.name }, "monitor", fill(t("voiceShown"), { app: programName(shown.program) }));
+      inMeeting.add(nameKey(shown.name));
+    }
     for (const [other, person] of Object.entries(state.names)) {
       const key = nameKey(person);
       if (other === id || other === "you" || state.known.includes(other) || !key.includes(query) || inMeeting.has(key)) continue;

@@ -20,13 +20,15 @@ impl Drop for Folder {
 #[derive(Default)]
 struct TestHost {
     asked: Mutex<Vec<String>>,
+    kinds: Mutex<Vec<Kind>>,
     withdrawn: Mutex<usize>,
     warnings: Mutex<Vec<Code>>,
 }
 
 impl Host for TestHost {
-    fn ask(&self, app: &KnownApp) {
-        self.asked.lock().unwrap().push(app.name.to_owned());
+    fn ask(&self, offer: &Offer) {
+        self.asked.lock().unwrap().push(offer.app.name.to_owned());
+        self.kinds.lock().unwrap().push(offer.kind);
     }
     fn withdraw(&self) {
         *self.withdrawn.lock().unwrap() += 1;
@@ -43,6 +45,11 @@ struct Fixture {
     audio: Arc<fake::MeetingAudio>,
     stream: Stream,
     _folder: Folder,
+}
+
+/// Settings of a person who chose to be asked. By default a call is recorded by itself after a count.
+fn asking() -> Settings {
+    Settings { on_start: super::super::settings::OnStart::Ask, ..Settings::default() }
 }
 
 fn fixture(audio: fake::MeetingAudio, settings: Settings) -> Fixture {
@@ -68,7 +75,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 fn process(app: &str, input: bool) -> AudioProcess {
-    AudioProcess { pid: 7, app: app.into(), input, output: true, call: false }
+    AudioProcess { pid: 7, app: app.into(), input, output: true, call: false, call_ids: Vec::new() }
 }
 
 /// Noise with a slow envelope: something an echo canceller can learn from.
@@ -185,7 +192,7 @@ fn detection_asks_once_for_a_program_that_listens_and_never_for_a_video() {
         Message::Event(Event::Processes(vec![process("com.google.Chrome", false), process("us.zoom.xos", true)])),
         Message::Event(Event::Processes(vec![process("us.zoom.xos", true)])),
     ]);
-    let fixture = fixture(audio, Settings::default());
+    let fixture = fixture(audio, asking());
     fixture.recorder.set_detecting(true);
     wait_for("the question", || !fixture.host.asked.lock().unwrap().is_empty());
     thread::sleep(Duration::from_millis(100));
@@ -203,7 +210,7 @@ fn detection_asks_once_for_a_program_that_listens_and_never_for_a_video() {
 fn a_call_that_runs_before_detection_turns_on_is_asked_about() {
     // The preparation page read the programs, so the session is up and the helper will not send this list again.
     let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
-    let fixture = fixture(audio, Settings::default());
+    let fixture = fixture(audio, asking());
     fixture.recorder.with_sources(|sources| {
         assert_eq!(sources.len(), 1);
         fixture.recorder.set_detecting(true);
@@ -215,7 +222,7 @@ fn a_call_that_runs_before_detection_turns_on_is_asked_about() {
 #[test]
 fn grabar_starts_the_recording_of_the_program_that_asked() {
     let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.google.Chrome.helper", true)]))]);
-    let fixture = fixture(audio, Settings::default());
+    let fixture = fixture(audio, asking());
     fixture.recorder.set_detecting(true);
     wait_for("the question", || !fixture.host.asked.lock().unwrap().is_empty());
     assert_eq!(*fixture.host.asked.lock().unwrap(), vec!["Chrome".to_owned()]);
@@ -231,7 +238,7 @@ fn grabar_starts_the_recording_of_the_program_that_asked() {
 #[test]
 fn only_an_explicit_choice_records_everything() {
     let teams = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.microsoft.teams2", true), process("com.apple.Music", false)]))]);
-    let fixture_teams = fixture(teams, Settings::default());
+    let fixture_teams = fixture(teams, asking());
     let recording = fixture_teams.recorder.start_manual("teams").unwrap();
     assert_eq!((recording.app, recording.browser), (Some("Microsoft Teams"), false));
     let ids = detect::KNOWN.iter().find(|known| known.key == "teams").unwrap().ids();
@@ -240,7 +247,7 @@ fn only_an_explicit_choice_records_everything() {
     assert_eq!(fixture_teams.vault.list(&Filter::default()).unwrap().meetings.remove(0).app.as_deref(), Some("teams"));
 
     let several = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true), process("com.microsoft.teams2", true)]))]);
-    let fixture_several = fixture(several, Settings { shared_screens: true, propose_names: true, ..Settings::default() });
+    let fixture_several = fixture(several, Settings { shared_screens: true, propose_names: true, ..asking() });
     // Multiple probes share the detector's one scripted platform session.
     fixture_several.recorder.set_detecting(true);
     assert_eq!(fixture_several.recorder.sources().len(), 2);
@@ -258,14 +265,80 @@ fn only_an_explicit_choice_records_everything() {
 }
 
 #[test]
+fn a_recording_that_the_person_starts_takes_the_place_of_the_count() {
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
+    let f = fixture(audio, Settings::default());
+    f.recorder.set_detecting(true);
+    wait_for("the count", || !f.audio.commands.all().is_empty());
+    let recording = f.recorder.start_manual("microphone").unwrap();
+    wait_for("the capture of the person", || f.audio.commands.all().last() == Some(&Command::Capture(Source::Microphone(None))));
+    // The count is over, and its time does not start a second recording.
+    thread::sleep(COUNTDOWN + Duration::from_millis(400));
+    assert_eq!(f.recorder.recording().map(|now| now.id), Some(recording.id));
+    assert!(f.recorder.prompt().is_none());
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().meetings.len(), 1);
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+}
+
+#[test]
 fn grabar_automaticamente_records_without_asking() {
     let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
     let settings = Settings { on_start: OnStart::Record, ..Settings::default() };
     let fixture = fixture(audio, settings);
     fixture.recorder.set_detecting(true);
-    wait_for("the recording", || fixture.recorder.recording().is_some());
-    assert!(fixture.host.asked.lock().unwrap().is_empty());
+    // The count is shown, and it hears the call from its first moment.
+    wait_for("the count", || fixture.recorder.prompt().is_some_and(|prompt| prompt.kind == Kind::Count && prompt.app == "Zoom" && prompt.left_ms <= prompt.total_ms));
     wait_for("the capture", || !fixture.audio.commands.all().is_empty());
+    assert!(fixture.recorder.recording().is_none(), "nothing is written before the count is over");
+    wait_for("the recording", || fixture.recorder.recording().is_some());
+    assert_eq!(*fixture.host.kinds.lock().unwrap(), [Kind::Count]);
+    assert_eq!(fixture.audio.commands.all().len(), 1, "the capture of the count goes on");
+}
+
+#[test]
+fn detection_opens_another_session_when_the_helper_ends_and_asks_about_the_call_that_runs() {
+    let audio = fake::MeetingAudio::scripted(vec![Message::Ended]);
+    audio.next.lock().unwrap().push_back(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
+    let fixture = fixture(audio, asking());
+    fixture.recorder.set_detecting(true);
+    wait_for("the question", || !fixture.host.asked.lock().unwrap().is_empty());
+    assert!(fixture.recorder.detecting());
+    assert_eq!(fixture.recorder.error(), None, "one failure that is over is not told");
+    assert!(fixture.host.warnings.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_recording_that_the_helper_cuts_is_told_and_its_call_is_recorded_again() {
+    let zoom = || Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]));
+    let audio = fake::MeetingAudio::scripted(vec![zoom()]);
+    audio.next.lock().unwrap().push_back(vec![zoom()]);
+    let fixture = fixture(audio, Settings::default());
+    fixture.recorder.set_detecting(true);
+    wait_for("the recording", || fixture.recorder.recording().is_some());
+    let first = fixture.recorder.recording().unwrap().id;
+    fixture.audio.later.lock().unwrap().push_back(Message::Ended);
+    wait_for("the second recording", || fixture.recorder.recording().is_some_and(|recording| recording.id != first));
+    assert_eq!(*fixture.host.warnings.lock().unwrap(), ["meetingAudioFailed"]);
+    assert_eq!(fixture.vault.list(&Filter::default()).unwrap().meetings.len(), 2, "what was heard before the cut is kept");
+}
+
+#[test]
+fn detection_that_keeps_failing_is_told_once_goes_on_trying_and_stops_when_turned_off() {
+    // No session opens after the first one.
+    let fixture = fixture(fake::MeetingAudio::scripted(vec![Message::Ended]), asking());
+    let opens = || fixture.audio.opens.load(std::sync::atomic::Ordering::SeqCst);
+    fixture.recorder.set_detecting(true);
+    wait_for("more tries than the one that is told", || opens() > REOPEN_TOLD + 2);
+    assert!(fixture.recorder.detecting());
+    assert_eq!(fixture.recorder.error(), Some("meetingAudioFailed"));
+    assert_eq!(*fixture.host.warnings.lock().unwrap(), ["meetingAudioFailed"]);
+    fixture.recorder.set_detecting(false);
+    wait_for("the thread to go", || fixture.recorder.control.lock().unwrap().is_none());
+    // A try that was already on its way may still end.
+    thread::sleep(Duration::from_millis(100));
+    let tried = opens();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(opens(), tried, "nothing tries again once it is off");
 }
 
 #[test]
@@ -304,17 +377,17 @@ fn a_recording_ends_once_the_call_window_has_been_gone_for_the_grace_time() {
     let id = fixture.recorder.start(Source::Everything, None).unwrap().id;
     let closed = || fixture.recorder.shared.lock().unwrap().recording.as_ref().and_then(|active| active.call_closed);
     // No call window was seen yet: a recording before the call opens never ends for it.
-    fixture.recorder.call_window(&id, false);
+    fixture.recorder.call_window(&id, false, Vec::new());
     assert!(closed().is_none());
-    fixture.recorder.call_window(&id, true);
-    fixture.recorder.call_window("other", false);
+    fixture.recorder.call_window(&id, true, Vec::new());
+    fixture.recorder.call_window("other", false, Vec::new());
     assert!(closed().is_none(), "another meeting's window changes nothing");
-    fixture.recorder.call_window(&id, false);
+    fixture.recorder.call_window(&id, false, Vec::new());
     let since = closed().expect("the window went");
     // It comes back (a window that was moved to another space): the call goes on.
-    fixture.recorder.call_window(&id, true);
+    fixture.recorder.call_window(&id, true, Vec::new());
     assert!(closed().is_none());
-    fixture.recorder.call_window(&id, false);
+    fixture.recorder.call_window(&id, false, Vec::new());
     assert!(closed().is_some_and(|again| again >= since));
     // The grace time has passed, whatever audio the program keeps.
     fixture.recorder.shared.lock().unwrap().recording.as_mut().unwrap().call_closed = Instant::now().checked_sub(END_GRACE);
@@ -388,7 +461,7 @@ fn the_level_follows_the_loudness_of_each_channel_and_reaches_the_views_at_its_p
 #[test]
 fn an_audio_only_program_never_offers_or_opens_a_window() {
     let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.tinyspeck.slackmacgap", true)]))]);
-    let f = fixture(audio, Settings { shared_screens: true, propose_names: true, ..Settings::default() });
+    let f = fixture(audio, Settings { shared_screens: true, propose_names: true, ..asking() });
     f.recorder.set_detecting(true);
     let offered = f.recorder.sources();
     assert_eq!(offered.len(), 1);
@@ -532,15 +605,13 @@ fn a_meeting_channel_told_as_failed_takes_the_warning_back_once_it_returns() {
 #[test]
 fn a_channel_that_fails_while_the_call_is_quiet_is_left_to_the_helper_and_not_told() {
     let call = vec![process("us.zoom.xos", true)];
-    let audio = fake::MeetingAudio::scripted(vec![
-        Message::Event(Event::Processes(call)),
-        // The program stops all audio: the recording is quiet, and its end waits for the grace time.
-        Message::Event(Event::Processes(Vec::new())),
-        Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")),
-    ]);
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(call))]);
     let f = fixture(audio, Settings { on_start: OnStart::Record, ..Settings::default() });
     f.recorder.set_detecting(true);
     wait_for("the recording", || f.recorder.recording().is_some());
+    // The program stops all audio: the recording is quiet, and its end waits for the grace time.
+    f.calls(Vec::new());
+    f.audio.later.lock().unwrap().push_back(Message::Event(Event::Failed(Channel::Meeting, "meetingsCaptureFailed")));
     thread::sleep(RECOVER_GRACE * 3);
     assert_eq!(f.audio.commands.all().iter().filter(|command| matches!(command, Command::Capture(_))).count(), 1);
     assert!(!f.host.warnings.lock().unwrap().contains(&"meetingsCaptureFailed"));
@@ -618,7 +689,7 @@ fn a_writer_that_cannot_start_never_opens_audio() {
 #[test]
 fn editing_a_live_title_and_notes_survives_pause_stop_and_reopening_the_vault() {
     use crate::meetings::model::Change;
-    let f = fixture(fake::MeetingAudio::default(), Settings::default());
+    let f = fixture(fake::MeetingAudio::default(), asking());
     let id = f.recorder.start_manual("microphone").unwrap().id;
     f.vault.update(&id, &Change {
         title: Some("Design review".into()),
@@ -637,4 +708,193 @@ fn editing_a_live_title_and_notes_survives_pause_stop_and_reopening_the_vault() 
     assert_eq!(reopened.item.title, "Design review");
     assert!(!reopened.item.title_auto);
     assert_eq!(reopened.notes, "Check final dates");
+}
+
+// ---- several calls ----
+
+const TEAMS: &str = "com.microsoft.teams2";
+const ZOOM: &str = "us.zoom.xos";
+
+/// A program in the call that these ids name.
+fn calling(app: &str, ids: &[u64]) -> AudioProcess {
+    AudioProcess { pid: 8, app: app.into(), input: true, output: true, call: true, call_ids: ids.to_vec() }
+}
+
+impl Fixture {
+    /// The system says which programs are in a call now.
+    fn calls(&self, list: Vec<AudioProcess>) {
+        self.audio.later.lock().unwrap().push_back(Message::Event(Event::Processes(list)));
+    }
+
+    /// Both channels hear this for 100 ms.
+    fn sound(&self, at_ms: u64) {
+        for channel in [Channel::Microphone, Channel::Meeting] {
+            self.audio.later.lock().unwrap().push_back(Message::Audio { channel, at_ns: 1_000_000_000 + at_ms * 1_000_000, samples: vec![0.1; 1600] });
+        }
+    }
+
+    fn current(&self) -> Option<(String, bool)> {
+        self.recorder.recording().map(|recording| (recording.id, recording.held))
+    }
+}
+
+/// A fixture that records by itself, with the signals that each meeting's writer got.
+type Written = Arc<Mutex<std::collections::HashMap<String, Vec<Signal>>>>;
+
+fn automatic() -> (Fixture, Written) {
+    let fixture = fixture(fake::MeetingAudio::default(), Settings { on_start: OnStart::Record, ..Settings::default() });
+    let written = Written::default();
+    let into = written.clone();
+    fixture.recorder.set_consumer(Arc::new(move |meeting, _| {
+        let (sink, frames) = sync_channel(capture::QUEUE);
+        let (into, meeting) = (into.clone(), meeting.to_owned());
+        thread::spawn(move || {
+            while let Ok(signal) = frames.recv() {
+                into.lock().unwrap().entry(meeting.clone()).or_default().push(signal);
+            }
+        });
+        Ok(sink)
+    }));
+    fixture.recorder.set_detecting(true);
+    (fixture, written)
+}
+
+fn ended(written: &Written, meeting: &str) -> bool {
+    written.lock().unwrap().get(meeting).is_some_and(|signals| matches!(signals.last(), Some(Signal::Ended { .. })))
+}
+
+fn sounds(written: &Written, meeting: &str) -> usize {
+    written.lock().unwrap().get(meeting).map_or(0, |signals| signals.iter().filter(|signal| matches!(signal, Signal::Audio(_))).count())
+}
+
+#[test]
+fn a_call_right_after_another_is_a_meeting_of_its_own() {
+    let (fixture, written) = automatic();
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    wait_for("the first meeting", || fixture.current().is_some());
+    let first = fixture.current().unwrap().0;
+    fixture.sound(0);
+    wait_for("its sound", || sounds(&written, &first) > 0);
+    // The person hangs up and is called again: the ids are all new, with nothing between.
+    fixture.calls(vec![calling(TEAMS, &[20, 21])]);
+    wait_for("the end of the first", || ended(&written, &first));
+    wait_for("the second meeting", || fixture.current().is_some_and(|(id, _)| id != first));
+    assert!(fixture.recorder.held().is_empty(), "a call that is over does not wait");
+    assert_eq!(fixture.vault.list(&Filter::default()).unwrap().meetings.len(), 2);
+}
+
+#[test]
+fn a_call_answered_during_another_is_recorded_apart_and_the_first_goes_on_after_it() {
+    let (fixture, written) = automatic();
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    wait_for("the daily", || fixture.current().is_some());
+    let daily = fixture.current().unwrap().0;
+    fixture.sound(0);
+    wait_for("its sound", || sounds(&written, &daily) > 0);
+
+    fixture.calls(vec![calling(TEAMS, &[10, 11]), calling(ZOOM, &[5])]);
+    wait_for("the count of the other call", || fixture.recorder.prompt().is_some_and(|prompt| prompt.app == "Zoom" && prompt.holds));
+    assert!(fixture.current().is_some_and(|(id, held)| id == daily && held), "the daily is paused meanwhile");
+    assert_eq!(fixture.recorder.watching().map(|watch| watch.id), Some(OFFERED.to_owned()));
+    assert_eq!(fixture.recorder.watching_recording().map(|watch| watch.id), None, "a chosen window says nothing of a call that is only offered");
+    // What is said during the count belongs to the call that is answered.
+    fixture.sound(5_000);
+    wait_for("the other meeting", || fixture.current().is_some_and(|(id, _)| id != daily));
+    let other = fixture.current().unwrap().0;
+    wait_for("the sound of the count", || sounds(&written, &other) > 0);
+    assert_eq!(fixture.recorder.held().iter().map(|held| held.id.as_str()).collect::<Vec<_>>(), [daily.as_str()]);
+    assert!(written.lock().unwrap()[&daily].iter().any(|signal| matches!(signal, Signal::Held)), "its model may go");
+    let heard = sounds(&written, &daily);
+
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    wait_for("the daily again", || fixture.current() == Some((daily.clone(), false)));
+    fixture.sound(9_000);
+    wait_for("the daily goes on", || sounds(&written, &daily) > heard);
+    let recording = fixture.recorder.recording().unwrap();
+    assert!(!recording.paused);
+    assert_eq!(recording.pauses.len(), 1, "the document says where it waited");
+    let pauses = recording.pauses;
+    fixture.recorder.stop();
+    wait_for("the end", || ended(&written, &daily) && fixture.recorder.recording().is_none());
+    assert_eq!(fixture.vault.read(&daily).unwrap().pauses, pauses);
+}
+
+#[test]
+fn a_call_that_the_person_does_not_want_leaves_nothing_and_the_first_one_waits_for_it() {
+    let (fixture, written) = automatic();
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    wait_for("the daily", || fixture.current().is_some());
+    let daily = fixture.current().unwrap().0;
+    fixture.calls(vec![calling(TEAMS, &[10, 11]), calling(ZOOM, &[5])]);
+    wait_for("the count", || fixture.recorder.prompt().is_some());
+    fixture.sound(0);
+    fixture.recorder.answer(false);
+    wait_for("the count to go", || fixture.recorder.prompt().is_none());
+    // Zoom still sounds: nothing of it may reach the daily.
+    thread::sleep(COUNTDOWN * 2);
+    assert_eq!(fixture.current(), Some((daily.clone(), true)));
+    assert_eq!(sounds(&written, &daily), 0);
+    assert_eq!(fixture.vault.list(&Filter::default()).unwrap().meetings.len(), 1);
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    wait_for("the daily again", || fixture.current() == Some((daily.clone(), false)));
+}
+
+#[test]
+fn a_pause_of_the_person_is_never_undone_by_a_call() {
+    let (fixture, _) = automatic();
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    wait_for("the daily", || fixture.current().is_some());
+    let daily = fixture.current().unwrap().0;
+    wait_for("the capture", || !fixture.audio.commands.all().is_empty());
+    fixture.recorder.pause(true).unwrap();
+    wait_for("the pause", || fixture.recorder.recording().unwrap().paused);
+    fixture.calls(vec![calling(TEAMS, &[10, 11]), calling(ZOOM, &[5])]);
+    wait_for("the other meeting", || fixture.current().is_some_and(|(id, _)| id != daily));
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    fixture.recorder.stop();
+    wait_for("the daily again", || fixture.current().is_some_and(|(id, _)| id == daily));
+    thread::sleep(Duration::from_millis(300));
+    assert!(fixture.recorder.recording().unwrap().paused, "only the person goes on with it");
+}
+
+#[test]
+fn the_person_can_go_back_to_a_meeting_on_hold_and_quitting_ends_them_all() {
+    let (fixture, written) = automatic();
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    wait_for("the daily", || fixture.current().is_some());
+    let daily = fixture.current().unwrap().0;
+    fixture.calls(vec![calling(TEAMS, &[10, 11]), calling(ZOOM, &[5])]);
+    wait_for("the other meeting", || fixture.current().is_some_and(|(id, _)| id != daily));
+    let other = fixture.current().unwrap().0;
+    assert_eq!(fixture.recorder.take("nothing"), Err("meetingNoRecording"));
+    fixture.recorder.take(&daily).unwrap();
+    wait_for("the daily", || fixture.current() == Some((daily.clone(), false)));
+    assert_eq!(fixture.recorder.held().len(), 1);
+    fixture.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    wait_for("both to end", || ended(&written, &daily) && ended(&written, &other));
+    assert!(fixture.recorder.recording().is_none() && fixture.recorder.held().is_empty());
+}
+
+#[test]
+fn a_recording_of_everything_is_never_cut_by_a_call() {
+    let (fixture, _) = automatic();
+    let id = fixture.recorder.start(Source::Everything, None).unwrap().id;
+    fixture.calls(vec![calling(TEAMS, &[10, 11])]);
+    thread::sleep(COUNTDOWN * 3);
+    assert_eq!(fixture.current(), Some((id, false)));
+    assert!(fixture.recorder.prompt().is_none());
+}
+
+#[test]
+fn a_recording_starts_with_no_prompt_while_the_vault_is_locked() {
+    let settings = Settings { require_touch_id: true, ..Settings::default() };
+    let f = fixture(fake::MeetingAudio::default(), settings);
+    f.vault.unlock(false).unwrap();
+    f.vault.lock();
+    let recording = f.recorder.start(Source::Apps(Vec::new()), None).unwrap();
+    assert!(f.vault.shut() && f.vault.state().locked, "the person still has to prove themselves to read");
+    f.recorder.stop();
+    wait_for("the recording to end", || f.recorder.recording().is_none());
+    f.vault.unlock(false).unwrap();
+    assert!(f.vault.read(&recording.id).is_ok(), "the meeting is there");
 }

@@ -4,6 +4,7 @@ import type { Language, Message } from "./messages";
 export const linuxMessages: Record<Language, Partial<Record<Message, string>>> = {
   en: {
     jobsInfoSlides: "When someone shares a screen in Zoom, Teams or Meet, Meetings keeps a picture of each new slide, with the meeting and at the moment it was shown. To find the slide, a small copy of the window goes to the AI you choose, with faces and people covered on this device first. Every picture is checked again on this device before it is kept, so it never keeps people. The pictures stay encrypted. It needs a small download and a model that reads images.",
+    picturesDenied: "No captures: no window of the call was chosen for this recording",
     meetingsVoiceNamesNote: "Reads the highlighted name in Teams, Meet and Zoom. Each frame is dropped at once.",
     filesHomeWarning: "This device will be able to see, copy and change everything in your home folder, such as Desktop, Documents and Downloads. Changing your files also lets it run programs as you, as Terminal can.",
     filesHomeWarningRead: "This device will be able to see and copy everything in your home folder, such as Desktop, Documents and Downloads.",
@@ -142,6 +143,7 @@ export const linuxMessages: Record<Language, Partial<Record<Message, string>>> =
   },
   es: {
     jobsInfoSlides: "Cuando alguien comparte pantalla en Zoom, Teams o Meet, Reuniones guarda una foto de cada diapositiva nueva, junto a la reunión y en el momento en que se mostró. Para encontrar la diapositiva, una copia pequeña de la ventana va a la IA que elijas, con las caras y las personas tapadas antes en este dispositivo. Cada foto se revisa otra vez en este dispositivo antes de guardarla, así que nunca guarda a las personas. Las fotos quedan cifradas. Necesita una descarga pequeña y un modelo que lea imágenes.",
+    picturesDenied: "Sin capturas: no se eligió la ventana de la llamada en esta grabación",
     meetingsVoiceNamesNote: "Lee el nombre resaltado en Teams, Meet y Zoom. Cada imagen se descarta al instante.",
     filesHomeWarning: "Este dispositivo podrá ver, copiar y cambiar todo lo de tu carpeta personal, como Escritorio, Documentos y Descargas. Cambiar tus archivos también le deja ejecutar programas como tú, igual que Terminal.",
     filesHomeWarningRead: "Este dispositivo podrá ver y copiar todo lo de tu carpeta personal, como Escritorio, Documentos y Descargas.",

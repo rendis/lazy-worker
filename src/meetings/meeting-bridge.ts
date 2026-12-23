@@ -5,7 +5,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FloatingSize, Level, LiveSegment, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
+import type { FloatingSize, Level, LiveSegment, LiveRecording, LiveScreen, NoPictures, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
 import type { MeetingsState } from "../bridge/desktop-types";
 import { readySpeech } from "../bridge/meeting-asr";
 import { SPEECH_MODELS, type SpeechEngine } from "./speech-model";
@@ -29,6 +29,10 @@ export type Bridge = {
   live(): Promise<LiveState>;
   /** Only the recording: the page reads it every few seconds. */
   recording(): Promise<LiveRecording | null>;
+  /** The recording and the ones that wait while another call is recorded, the last one left first. */
+  current(): Promise<{ recording: LiveRecording | null; held: LiveRecording[] }>;
+  /** Goes back to a recording that waits; the one that runs waits instead. */
+  resume(id: string): Promise<void>;
   /** Listens for the events of the recording. The answer stops listening. */
   subscribe(handlers: Handlers): Promise<() => void>;
   /** A line marked as important, or no longer: the summary covers every marked line. */
@@ -64,8 +68,6 @@ export type Bridge = {
   ready(): Promise<void>;
   /** Starts moving the window with the pointer. */
   drag(): Promise<void>;
-  /** Starts resizing the window from its bottom right corner with the pointer. */
-  resize(): Promise<void>;
   /** The ⋯ menu in a window of its own, in the app. A browser preview has none and shows it in the page. */
   menu?: MenuBridge;
 };
@@ -91,6 +93,8 @@ function nativeBridge(): Bridge {
     live: () => call("getMeetingLive"),
     saveNotes: (id, base, notes) => call("saveFloatingNotes", { id, base, notes }),
     recording: async () => (await call<{ recording: LiveRecording | null }>("getMeetingsState")).recording,
+    current: () => call("getMeetingsState"),
+    resume: id => call("resumeMeetingRecording", { id }),
     async subscribe(handlers) {
       const stops = await Promise.all([
         listen<TranscriptEvent>("meeting-transcript", event => handlers.transcript(event.payload)),
@@ -121,7 +125,6 @@ function nativeBridge(): Bridge {
     answerName: (meeting, voice, name) => name === null ? call("rejectMeetingName", { meeting, voice }) : call("nameMeetingSpeaker", { meeting, voice, name }),
     ready: () => call("windowReady"),
     drag: () => getCurrentWindow().startDragging(),
-    resize: () => getCurrentWindow().startResizeDragging("SouthEast"),
     menu: menuBridge,
   };
 }
@@ -153,7 +156,7 @@ function previewBridge(options: PreviewOptions): Bridge {
   // `?screen=denied|searching|off` plays the state of the screen watcher, `?summary=fail` a summary that fails, and `?warning=` a warning key.
   const query = new URLSearchParams(location.search);
   let sampleNotes: string | undefined;
-  let frame: WindowState = { look: "glass", size: "expanded", opacity: 100, ...options.window };
+  let frame: WindowState = { look: "glass", size: "expanded", opacity: 40, ...options.window };
   let liveFormat = query.has("fix");
   const pass = query.get("pass");
   // `?speech=chunks`: provisional text over whole chunks, replaced by their final lines (see `meeting-sample.ts`).
@@ -168,6 +171,9 @@ function previewBridge(options: PreviewOptions): Bridge {
   const marked = new Set<number>();
   const seconds = () => ((paused ?? Date.now()) - started - pausedBefore) / 1000;
   let meeting = "0000000000000001";
+  // `?held` plays a call answered during another meeting, which waits; `?held=2` leaves two of them waiting.
+  const waiting = (id: string, title: string, seconds: number, app: string): LiveRecording => ({ id, title, seconds, app, paused: true, held: true, warning: null });
+  let held = query.has("held") ? [waiting("0000000000000002", "Daily Norte", 754, "teams"), ...(query.get("held") === "2" ? [waiting("0000000000000003", "Plan de enero con diseño y ventas", 1890, "zoom")] : [])] : [];
   const recording = async (): Promise<LiveRecording | null> => {
     const outside = await options.recording?.();
     if (options.recording) {
@@ -193,7 +199,9 @@ function previewBridge(options: PreviewOptions): Bridge {
     const interrupted = query.has("interrupted");
     const partial = interrupted || query.has("partial");
     return ended ? null : {
-      id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle, title: ownTitle, speechModel: SPEECH_MODELS[speech],
+      id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle, title: ownTitle, app: "teams",
+      // `?pauses` plays a wait of six minutes after the second line.
+      pauses: query.has("pauses") ? [{ startMs: 6000, endMs: 366_000 }] : [], speechModel: SPEECH_MODELS[speech],
       transcriptionInterrupted: interrupted, partial, firstLossMs: partial ? 0 : null,
     };
   };
@@ -212,10 +220,10 @@ function previewBridge(options: PreviewOptions): Bridge {
   let summarySent = 0;
   let sink: Parameters<Bridge["subscribe"]>[0] | undefined;
   const screenState = query.get("screen");
-  const screen: LiveScreen = screenState === "denied" || screenState === "searching" || screenState === "off" ? { state: screenState } : { state: "following", app: "teams" };
+  const screen: LiveScreen = screenState === "denied" || screenState === "searching" || screenState === "off" ? { state: screenState } : { state: "following", app: "teams", why: query.get("why") as NoPictures | null };
   let titleSettled = false;
   /** The title that was accepted: the app reads it from the vault, so it outlives a reload of the view. */
-  let ownTitle: string | null = null;
+  let ownTitle: string | null = query.has("held") ? "Llamada con Carlos" : null;
   /** Someone shares a slide at 12 s of the sample. */
   const slide = { id: 1, atMs: 12_000, mime: "image/webp", width: 640, height: 360 };
   let slideSent = false;
@@ -243,6 +251,16 @@ function previewBridge(options: PreviewOptions): Bridge {
       };
     },
     recording,
+    async current() {
+      return { recording: await recording(), held: options.recording ? [] : held };
+    },
+    async resume(id) {
+      const back = held.find(other => other.id === id);
+      if (!back) return;
+      held = [waiting(meeting, ownTitle ?? "", Math.floor(seconds()), "teams"), ...held.filter(other => other !== back)];
+      meeting = back.id;
+      ownTitle = back.title ?? null;
+    },
     async subscribe(handlers) {
       sink = handlers;
       // `?pass=work` also says where the pass is, so the share of the button can be seen.
@@ -359,7 +377,6 @@ function previewBridge(options: PreviewOptions): Bridge {
     },
     async ready() {},
     async drag() {},
-    async resize() {},
   };
 }
 
@@ -390,7 +407,6 @@ export function createBridge(options: PreviewOptions = {}): Bridge {
     setOpacity: opacity => call("setFloatingOpacity", { opacity }),
     setWindow: change => call("setMeetingWindow", change),
     drag: () => getCurrentWindow().startDragging(),
-    resize: () => getCurrentWindow().startResizeDragging("SouthEast"),
     menu: menuBridge,
   };
 }

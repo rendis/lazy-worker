@@ -15,7 +15,10 @@ const LONGEST: Duration = Duration::from_secs(10);
 /// Letters over a video are white: what is darker than this is its background.
 const WHITE: u8 = 165;
 /// How far around a letter its background is measured, in pixels of the larger picture.
-const AROUND: f32 = 14.0;
+const AROUND: f32 = 21.0;
+/// How much larger the letters become: those of a window are smaller than what Tesseract learned. At twice their size, the
+/// address of a dark browser comes in pieces.
+const LARGER: u32 = 3;
 /// A letter that differs this much from its background is as clear as black on white. A browser writes a part of the
 /// address in a pale grey.
 const CLEAR: u32 = 96;
@@ -32,14 +35,6 @@ pub enum Drawn {
 }
 
 impl Drawn {
-    /// How much larger the letters become: those of a window are smaller than what Tesseract learned.
-    fn larger(self) -> u32 {
-        match self {
-            Self::White => 3,
-            Self::Bars => 2,
-        }
-    }
-
     /// A name may be in Spanish. An address needs no accents, and one language takes half the time.
     fn languages(self) -> &'static str {
         match self {
@@ -58,8 +53,7 @@ pub fn read(window: &RgbaImage, part: Rect, drawn: Drawn) -> Option<Vec<Text>> {
         return Some(Vec::new());
     }
     let mut gray = imageops::grayscale(&cut);
-    let larger = drawn.larger();
-    gray = imageops::resize(&gray, cut.width() * larger, cut.height() * larger, imageops::FilterType::CatmullRom);
+    gray = imageops::resize(&gray, cut.width() * LARGER, cut.height() * LARGER, imageops::FilterType::CatmullRom);
     match drawn {
         Drawn::White => gray.pixels_mut().for_each(|pixel| pixel.0[0] = if pixel.0[0] > WHITE { 0 } else { 255 }),
         Drawn::Bars => {
@@ -71,7 +65,7 @@ pub fn read(window: &RgbaImage, part: Rect, drawn: Drawn) -> Option<Vec<Text>> {
     }
     let table = tesseract(&gray, drawn.languages())?;
     let place = |[left, top, wide, high]: [f32; 4]| {
-        let larger = larger as f32;
+        let larger = LARGER as f32;
         Rect::new((x as f32 + left / larger) / width, (y as f32 + top / larger) / height, wide / larger / width, high / larger / height)
     };
     Some(lines(&table).into_iter().map(|(text, pixels)| Text { text, rect: place(pixels) }).collect())
@@ -149,13 +143,20 @@ mod tests {
         assert!(lines("").is_empty());
     }
 
-    /// The bars of Firefox on Ubuntu 26.04, with the address of a call in its pale grey.
+    /// The bars of Firefox on Ubuntu 26.04, light and dark, with the address of a call in its pale grey.
     #[test]
     #[ignore = "needs Tesseract"]
     fn the_pale_address_of_a_browser_is_read() {
-        let bars = image::load_from_memory(include_bytes!("firefox.png")).unwrap().to_rgba8();
-        let read = read(&bars, Rect::new(0.0, 0.0, 1.0, 1.0), Drawn::Bars).unwrap();
-        let lines: Vec<String> = read.into_iter().map(|line| line.text).collect();
-        assert_eq!(super::super::page::call(super::super::page::Expected::Page, &lines), Some(crate::platform::meeting_screen::Layout::Meet), "{lines:?}");
+        let browsers: [(&[u8], &str); 2] = [(include_bytes!("firefox.png"), "abc-defg-hij"), (include_bytes!("firefox-dark.png"), "qqq-zzzz-www")];
+        for (bars, room) in browsers {
+            let bars = image::load_from_memory(bars).unwrap().to_rgba8();
+            let started = Instant::now();
+            let read = read(&bars, Rect::new(0.0, 0.0, 1.0, 1.0), Drawn::Bars).unwrap();
+            println!("{room}: {:?}", started.elapsed());
+            let lines: Vec<String> = read.into_iter().map(|line| line.text).collect();
+            let shown = super::super::page::call(super::super::page::Expected::Page, &lines).unwrap_or_else(|| panic!("{lines:?}"));
+            assert_eq!(shown.layout, crate::platform::meeting_screen::Layout::Meet);
+            assert!(shown.room.as_ref().is_some_and(|read| super::super::page::same_room(read, room)), "{shown:?}");
+        }
     }
 }

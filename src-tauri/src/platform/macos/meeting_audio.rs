@@ -28,6 +28,8 @@ use std::{
 pub const MAX_FRAME: usize = 1 << 20;
 /// The most processes one list of the helper may hold.
 const MAX_PROCESSES: usize = 512;
+/// The calls of one process.
+const MAX_CALLS: usize = 32;
 /// The most input devices one list of the helper may hold.
 const MAX_INPUTS: usize = 64;
 /// Messages that wait for the reader. A full queue slows the helper, which then drops audio, never memory.
@@ -96,8 +98,7 @@ impl MeetingAudio for Helper {
     }
 
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
-        let program = std::env::current_exe().map_err(|_| FAILED)?.with_file_name("meeting-capture-helper");
-        let mut child = crate::spawn::command(program)
+        let mut child = crate::spawn::command(helper().ok_or(FAILED)?)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -130,6 +131,15 @@ struct Session {
     stdin: Mutex<Option<ChildStdin>>,
     messages: Mutex<Receiver<Message>>,
     child: Mutex<Child>,
+}
+
+/// The helper beside this program. In a development build it is in `binaries/`, so the tests need no bundle.
+fn helper() -> Option<std::path::PathBuf> {
+    let beside = std::env::current_exe().ok()?.with_file_name("meeting-capture-helper");
+    if beside.is_file() || !cfg!(debug_assertions) {
+        return Some(beside);
+    }
+    Some(std::path::PathBuf::from(format!("{}/binaries/meeting-capture-helper-{}-apple-darwin", env!("CARGO_MANIFEST_DIR"), std::env::consts::ARCH)))
 }
 
 impl AudioSession for Session {
@@ -300,6 +310,7 @@ fn event(payload: &[u8]) -> Option<Event> {
                         input: entry["input"].as_bool().unwrap_or(false),
                         output: entry["output"].as_bool().unwrap_or(false),
                         call: entry["call"].as_bool().unwrap_or(false),
+                        call_ids: entry["calls"].as_array().map(|ids| ids.iter().take(MAX_CALLS).filter_map(Value::as_u64).collect()).unwrap_or_default(),
                     })
                 })
                 .collect();
@@ -346,7 +357,7 @@ mod tests {
         let mut bytes = Vec::new();
         bytes.extend(json(r#"{"event":"ready","version":1}"#));
         bytes.extend(json(r#"{"event":"route","headphones":true,"lidClosed":true,"builtInMicrophone":true}"#));
-        bytes.extend(json(r#"{"event":"processes","list":[{"pid":42,"bundle":"us.zoom.xos","input":true,"output":false},{"pid":43,"bundle":"com.microsoft.teams2","input":false,"output":false,"call":true}]}"#));
+        bytes.extend(json(r#"{"event":"processes","list":[{"pid":42,"bundle":"us.zoom.xos","input":true,"output":false},{"pid":43,"bundle":"com.microsoft.teams2","input":false,"output":false,"call":true,"calls":[7,9]}]}"#));
         bytes.extend(json(r#"{"event":"rebuilt","channel":"meeting","reason":"silence"}"#));
         bytes.extend(json("{\"event\":\"input\",\"name\":\"Brio\\u0007\",\"followed\":true}"));
         bytes.extend(json("{\"event\":\"inputs\",\"list\":[{\"id\":\"BuiltInMic\",\"name\":\"Micr\\u00f3fono\\u0007\"},{\"id\":\"\",\"name\":\"x\"}]}"));
@@ -365,8 +376,8 @@ mod tests {
                 Event::Ready,
                 Event::Route(Route { headphones: true, lid_closed: true, built_in_microphone: true }),
                 Event::Processes(vec![
-                    AudioProcess { pid: 42, app: "us.zoom.xos".into(), input: true, output: false, call: false },
-                    AudioProcess { pid: 43, app: "com.microsoft.teams2".into(), input: false, output: false, call: true },
+                    AudioProcess { pid: 42, app: "us.zoom.xos".into(), input: true, output: false, call: false, call_ids: vec![] },
+                    AudioProcess { pid: 43, app: "com.microsoft.teams2".into(), input: false, output: false, call: true, call_ids: vec![7, 9] },
                 ]),
                 Event::Rebuilt(Channel::Meeting),
                 Event::Input { name: "Brio".into(), followed: true },

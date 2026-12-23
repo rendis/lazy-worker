@@ -12,22 +12,23 @@ import type { Message } from "../i18n/messages";
 import { collapse, fill, h, icon, setText } from "../ui/dom";
 import { durations, easing, fadeText, inTiming, only, outTiming, reducedMotion, still } from "../ui/motion";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
-import { actionButton } from "../ui/ui";
+import { actionButton, fillSegments, segmentsGroup } from "../ui/ui";
 import { failureKey } from "./summary-words";
 import { later, stepOfStage } from "./summary-steps";
 import { mountSteps } from "./summary-steps-view";
 import type { People, PeopleData } from "./speaker-chips";
 import { isVersionTwo } from "./summary-version";
-import { chipState } from "./speaker-tokens";
+import { chipState, tokenOf } from "./speaker-tokens";
+import { decidedOf } from "./summary-blocks";
 import { modelChanges, speechModelName } from "./speech-model";
 export { appName, meetingTitle } from "../bridge/meeting-title";
 
 export type {
-  FloatingSize, FormattedLine, Layer, LiveItem, LivePicture, LiveProposal, LiveRecording, LiveScreen, LiveSegment, LiveState,
-  LiveSummary, LiveVoices, PictureEvent, SummaryEvent, SummaryStage, TranscriptEvent, TranscriptState, VoicesEvent, WindowState,
+  FloatingSize, FormattedLine, Layer, LiveItem, LivePicture, LiveProposal, LiveRecording, LiveScreen, NoPictures, LiveSegment, LiveState,
+  LiveSummary, LiveVoices, Pause, PictureEvent, SummaryEvent, SummaryStage, TranscriptEvent, TranscriptState, VoicesEvent, WindowState,
 } from "../bridge/meeting-types";
 import type {
-  Layer, LivePicture, LiveProposal, LiveRecording, LiveScreen, LiveSegment, LiveState, LiveSummary, LiveVoices, PictureEvent, PointKind, SummaryEvent, SummaryStage,
+  Layer, LivePicture, LiveProposal, LiveRecording, LiveScreen, NoPictures, LiveSegment, LiveState, LiveSummary, LiveVoices, Pause, PictureEvent, PointKind, SummaryEvent, SummaryStage,
   TranscriptEvent, TranscriptState, VoicesEvent,
 } from "../bridge/meeting-types";
 
@@ -108,8 +109,21 @@ export function ago(seconds: number): string {
 /** A paragraph: consecutive lines of one speaker with no long pause (`transcript-paragraphs.ts`). Its key is the id of its first line. */
 export type Turn = Paragraph<LiveSegment>;
 
-export function turnsOf(segments: Iterable<LiveSegment>): Turn[] {
-  return paragraphsOf(segments);
+/** A wait shorter than this is a slip of the button: it draws no divider. */
+const SHORT_PAUSE_MS = 10_000;
+
+/** The waits that a transcript shows, in order. */
+export function shownPauses(pauses: readonly Pause[] | undefined): Pause[] {
+  return (pauses ?? []).filter(pause => pause.endMs - pause.startMs >= SHORT_PAUSE_MS).sort((a, b) => a.startMs - b.startMs);
+}
+
+/** The paragraphs of the lines. A wait of the recording ends a paragraph, so its divider has a place. */
+export function turnsOf(segments: Iterable<LiveSegment>, pauses?: readonly Pause[]): Turn[] {
+  const waits = shownPauses(pauses);
+  if (waits.length === 0) return paragraphsOf(segments);
+  const stretches: LiveSegment[][] = [[], ...waits.map(() => [])];
+  for (const segment of segments) stretches[waits.filter(pause => segment.startMs > pause.startMs).length].push(segment);
+  return stretches.flatMap(stretch => paragraphsOf(stretch));
 }
 
 export type Pass = { format: boolean; running: boolean; final: boolean };
@@ -459,12 +473,12 @@ export class LiveModel {
 
   /** The paragraphs of the transcript, with the provisional phrases. */
   get turns(): Turn[] {
-    return turnsOf(this.lines());
+    return turnsOf(this.lines(), this.recording?.pauses);
   }
 
   /** The paragraphs without provisional text: what a quote or a name may cite. */
   get settledTurns(): Turn[] {
-    return turnsOf(this.lines(true));
+    return turnsOf(this.lines(true), this.recording?.pauses);
   }
 }
 
@@ -524,17 +538,22 @@ export type TranscriptOptions = {
   /** The words of a voice that is still being identified, which take the place of its name. */
   identifying?: string;
   pictures?: PictureOptions;
+  /** The times when the recording waited: a divider says each one, except the shortest. */
+  pauses?: readonly Pause[];
   /** A line was marked or unmarked from its hover button. Without it the lines offer no button (a view that only reads). */
   onMark?: (segment: number, marked: boolean) => void;
 };
 
-type Entry = { kind: "turn"; turn: Turn } | { kind: "picture"; picture: LivePicture };
+type Entry = { kind: "turn"; turn: Turn } | { kind: "picture"; picture: LivePicture } | { kind: "pause"; pause: Pause };
 
-/** The turns, with each picture before the first turn that began after it was shown. */
-function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[]): Entry[] {
+/** The turns, with each picture and each wait before the first turn that began after it. */
+function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[], pauses?: readonly Pause[]): Entry[] {
   const later = [...pictures].sort((a, b) => a.atMs - b.atMs || a.id - b.id);
+  // A wait before the first turn on screen divides nothing.
+  const waits = shownPauses(pauses).filter(pause => turns.length > 0 && pause.startMs >= turns[0].segments[0].startMs);
   const entries: Entry[] = [];
   for (const turn of turns) {
+    while (waits.length > 0 && waits[0].startMs < turn.segments[0].startMs) entries.push({ kind: "pause", pause: waits.shift()! });
     while (later.length > 0 && later[0].atMs <= turn.segments[0].startMs) entries.push({ kind: "picture", picture: later.shift()! });
     entries.push({ kind: "turn", turn });
   }
@@ -742,12 +761,13 @@ export function transcriptDrawer(container: HTMLElement) {
     const streaming = stream && all.length > 0;
     if (all.length > 0) stream = true;
     const turns = options.last === undefined ? all : all.slice(-options.last);
-    const entries = entriesOf(turns, options.pictures?.list ?? []);
+    const entries = entriesOf(turns, options.pictures?.list ?? [], options.pauses);
     // The lines where the speech model changed mid-meeting: a thin divider before each (and the name on hover, below).
     const changed = modelChanges(turns.flatMap(turn => turn.segments));
     reconcile(
-      container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : `p${entry.picture.id}`,
+      container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : entry.kind === "picture" ? `p${entry.picture.id}` : `w${entry.pause.startMs}`,
       entry => {
+        if (entry.kind === "pause") return h("div", { class: "turn-pause", role: "separator" }, h("span", {}, icon("pause"), h("span", {})));
         if (entry.kind === "picture") {
           const figure = h("figure", { class: "turn-picture" }, h("figcaption", {}), h("button", { type: "button", class: "turn-picture-button" }, h("img", { alt: "", decoding: "async" })));
           return figure;
@@ -782,6 +802,10 @@ export function transcriptDrawer(container: HTMLElement) {
         return element;
       },
       (element, entry) => {
+        if (entry.kind === "pause") {
+          setText(element.querySelector<HTMLElement>("span > span")!, fill(options.translate("livePausedFor"), { time: ago((entry.pause.endMs - entry.pause.startMs) / 1000) }));
+          return;
+        }
         if (entry.kind === "picture") {
           const { picture } = entry;
           const shown = options.pictures!;
@@ -806,7 +830,9 @@ export function transcriptDrawer(container: HTMLElement) {
         const name = element.querySelector<HTMLElement>(".turn-name")!;
         const proposed = pendingName(turn.speaker, options.names, options.proposals);
         const waiting = turn.speaker !== null && (options.pending?.has(turn.speaker) ?? false) && options.names.has(turn.speaker);
-        const state = turn.speaker === null ? null : chipState({ voice: turn.speaker, named: options.names.has(turn.speaker) && !waiting, proposed: proposed !== undefined || waiting, tentative: turn.segments.some(segment => segment.tentative) });
+        // The name that waits for an answer: the window's, or the one of a known voice that sounds like this one.
+        const asked = proposed ?? (waiting ? options.names.get(turn.speaker!) : undefined);
+        const state = turn.speaker === null ? null : chipState({ voice: turn.speaker, named: options.names.has(turn.speaker) && !waiting, proposed: asked !== undefined, tentative: turn.segments.some(segment => segment.tentative) });
         const label = proposed ?? (state === "progress" && options.identifying ? options.identifying : speakerName(turn.speaker, options.translate, options.names));
         if (name.textContent !== label) name.textContent = label;
         const pendingMark = element.querySelector<HTMLElement>(".turn-pending")!;
@@ -814,22 +840,22 @@ export function transcriptDrawer(container: HTMLElement) {
         // A voice that the person can name is a button: it shows dashed until it has a name, with a mark when a name waits.
         const head = element.querySelector<HTMLElement>(".turn-head")!;
         const press = options.onVoice && turn.speaker !== null && turn.speaker !== "you" ? options.onVoice : undefined;
-        pressed.set(head, { turn, name: proposed, press });
+        pressed.set(head, { turn, name: asked, press });
         const time = clock(turn.startMs / 1000);
         const stamp = element.querySelector<HTMLElement>(".turn-time")!;
         if (stamp.textContent !== time) stamp.textContent = time;
         head.toggleAttribute("data-unnamed", unnamed(turn.speaker, options.names) && proposed === undefined);
-        head.toggleAttribute("data-proposed", proposed !== undefined || waiting);
+        head.toggleAttribute("data-proposed", asked !== undefined);
         // The same three states as the chips of the summary: confirmed, suggested, and a voice that is still being identified.
         if (state === null) head.removeAttribute("data-state");
         else head.dataset.state = state;
         // The answers of a suggested name: only for a view that takes them, and only while the name waits.
-        const answerable = options.onAnswer !== undefined && proposed !== undefined && (options.answerAt?.(turn) ?? true);
+        const answerable = options.onAnswer !== undefined && asked !== undefined && (options.answerAt?.(turn) ?? true);
         head.toggleAttribute("data-answerable", answerable);
         const yes = element.querySelector<HTMLButtonElement>(".turn-yes")!;
         const no = element.querySelector<HTMLButtonElement>(".turn-no")!;
         if (answerable) {
-          yes.setAttribute("aria-label", fill(options.translate("voiceYes"), { name: proposed.split(" ")[0] }));
+          yes.setAttribute("aria-label", fill(options.translate("voiceYes"), { name: asked.split(" ")[0] }));
           no.setAttribute("aria-label", options.translate("voiceNo"));
           yes.dataset.tip = yes.getAttribute("aria-label")!;
           no.dataset.tip = options.translate("voiceNo");
@@ -838,7 +864,7 @@ export function transcriptDrawer(container: HTMLElement) {
         if (press) {
           head.setAttribute("role", "button");
           head.tabIndex = 0;
-          head.setAttribute("aria-label", `${proposed ? fill(options.translate("voicePendingName"), { name: proposed }) : label} · ${options.translate("voiceRename")}`);
+          head.setAttribute("aria-label", `${asked ? fill(options.translate("voicePendingName"), { name: asked }) : label} · ${options.translate("voiceRename")}`);
         } else {
           head.removeAttribute("role");
           head.removeAttribute("tabindex");
@@ -907,28 +933,34 @@ const OLD_SECTIONS = [
 ] as const;
 
 /** A row of the running summary: a sentence with its people as chips, or a task with its owner and date. */
-type SummaryRow = { key: string; text: string; kind?: PointKind; task?: boolean; owner?: string | null; ownerVoice?: string | null; due?: string | null };
-/** A section of the running summary: the overview, a topic, the tasks, or one of the four of version 1. */
+type SummaryRow = { key: string; text: string; kind?: PointKind; waiting?: boolean; task?: boolean; owner?: string | null; ownerVoice?: string | null; due?: string | null };
+/** A section of the running summary: the overview, the tasks of the person or of the others, the box, a topic, or one of the four of version 1. */
 type SummaryBlock = { key: string; title: string; paragraph?: boolean; rows: SummaryRow[]; range?: string };
 
 const KIND_ICON: Record<Exclude<PointKind, "point">, string> = { decision: "circle-check", question: "circle-help", blocker: "triangle-alert" };
 const KIND_WORDS: Record<Exclude<PointKind, "point">, Message> = { decision: "kindDecision", question: "kindQuestion", blocker: "kindBlocker" };
 
-/** The sections to show, from the summary: version 2 as overview, topics and tasks; version 1 as its sections that have items. */
+/** The sections to show, from the summary: version 2 as the parts of the document; version 1 as its sections that have items. */
 export function summaryBlocks(summary: LiveSummary | null, translate: (key: Message) => string): SummaryBlock[] {
   if (!summary) return [];
   const tasks = (summary.tasks ?? []).map((item): SummaryRow => ({
     key: `${item.text}\u0000${item.owner ?? ""}\u0000${item.ownerVoice ?? ""}\u0000${item.due ?? ""}`, text: item.text, task: true, owner: item.owner, ownerVoice: item.ownerVoice, due: item.due,
   }));
   if (isVersionTwo(summary)) {
+    // The order of the document (`summary-page.ts`): what matters, what is on the person, on everyone else, the box, the topics.
     const blocks: SummaryBlock[] = [];
-    if (summary.overview) blocks.push({ key: "overview", title: translate("docOverview"), paragraph: true, rows: [{ key: summary.overview, text: summary.overview }] });
+    const add = (key: string, title: Message, rows: SummaryRow[]) => { if (rows.length > 0) blocks.push({ key, title: translate(title), rows }); };
+    if (summary.overview) blocks.push({ key: "overview", title: "", paragraph: true, rows: [{ key: summary.overview, text: summary.overview }] });
+    const waits = (summary.byPerson ?? []).filter(person => person.person === tokenOf("you")).flatMap(person => person.items).filter(item => item.kind === "waiting");
+    add("you", "docForYou", [...tasks.filter(task => task.ownerVoice === "you").map(task => ({ ...task, ownerVoice: null, owner: null })), ...waits.map(item => ({ key: `waiting\u0000${item.text}`, text: item.text, waiting: true }))]);
+    add("others", "docOthers", tasks.filter(task => task.ownerVoice !== "you"));
+    add("decided", "docDecided", decidedOf(summary).map(item => ({ key: `${item.kind}\u0000${item.text}`, text: item.text, kind: item.kind })));
     (summary.topics ?? []).forEach(topic => {
-      if (topic.points.length === 0) return;
+      const points = topic.points.filter(point => point.kind === "point");
+      if (points.length === 0) return;
       const range = topic.startMs !== null && topic.endMs !== null ? `${clock(topic.startMs / 1000)}–${clock(topic.endMs / 1000)}` : undefined;
-      blocks.push({ key: `topic:${topic.title}`, title: topic.title.trim() || translate("docTopic"), range, rows: topic.points.map(point => ({ key: `${point.kind}\u0000${point.text}`, text: point.text, kind: point.kind })) });
+      blocks.push({ key: `topic:${topic.title}`, title: topic.title.trim() || translate("docTopic"), range, rows: points.map(point => ({ key: point.text, text: point.text })) });
     });
-    if (tasks.length > 0) blocks.push({ key: "tasks", title: translate("livePending"), rows: tasks });
     return blocks;
   }
   return OLD_SECTIONS.flatMap(([field, title]): SummaryBlock[] => {
@@ -939,7 +971,7 @@ export function summaryBlocks(summary: LiveSummary | null, translate: (key: Mess
 }
 
 /**
- * The running summary as a document: the overview, the topics with their points, the tasks. Version 1 shows its sections
+ * The running summary as a document: the overview, the tasks, what was decided and the topics. Version 1 shows its sections
  * instead. A task shows its owner and date. A new summary changes it in place: a row that stays keeps its element, a new
  * one opens and writes itself in, and one that went closes, so nothing in it jumps. The people in it are chips of `people`,
  * which keep their names current when a voice is named or confirmed anywhere.
@@ -978,7 +1010,7 @@ export function summaryDrawer(container: HTMLElement) {
       let section = sections.get(block.key);
       const fresh = !section;
       if (!section) {
-        section = h("section", { class: "summary-section" }, h("h3", {}, h("span", { class: "summary-title" }), h("span", { class: "summary-range" })), block.paragraph ? h("div", { class: "summary-overview-box" }) : h("ul", {}));
+        section = h("section", { class: "summary-section" }, block.title ? h("h3", {}, h("span", { class: "summary-title" }), h("span", { class: "summary-range" })) : false, block.paragraph ? h("div", { class: "summary-overview-box" }) : h("ul", {}));
         sections.set(block.key, section);
         items.set(section, new Map());
         added = true;
@@ -990,8 +1022,11 @@ export function summaryDrawer(container: HTMLElement) {
         else container.prepend(section);
       }
       before = section;
-      setText(section.querySelector(".summary-title")!, block.title);
-      setText(section.querySelector(".summary-range")!, block.range ?? "");
+      // The overview has no title over it, as in the document.
+      if (block.title) {
+        setText(section.querySelector(".summary-title")!, block.title);
+        setText(section.querySelector(".summary-range")!, block.range ?? "");
+      }
       const known = items.get(section)!;
       const list = section.querySelector<HTMLElement>("ul, .summary-overview-box")!;
       const keep = new Set<string>();
@@ -1008,8 +1043,8 @@ export function summaryDrawer(container: HTMLElement) {
           }
           const lead = row.kind && row.kind !== "point"
             ? h("span", { class: "summary-kind", "data-kind": row.kind, role: "img", "aria-label": translate(KIND_WORDS[row.kind]) }, icon(KIND_ICON[row.kind]))
-            : row.task ? icon("circle") : false;
-          element = block.paragraph ? words : h("li", { class: row.task ? "summary-task" : row.kind && row.kind !== "point" ? "summary-point" : undefined }, lead, words, detail || false);
+            : row.waiting ? h("span", { class: "summary-kind", "data-kind": "waiting", role: "img", "aria-label": translate("docReportWaiting") }, icon("hourglass")) : row.task ? icon("circle") : false;
+          element = block.paragraph ? words : h("li", { class: row.task ? "summary-task" : row.waiting || (row.kind && row.kind !== "point") ? "summary-point" : undefined }, lead, words, detail || false);
           known.set(row.key, element);
           list.insertBefore(element, list.children[index] ?? null);
           added = true;
@@ -1194,10 +1229,25 @@ export function progressDrawer(translate: (key: Message) => string, retry: () =>
 
 const PROGRAM_NAMES = { zoom: "Zoom", meet: "Meet", teams: "Teams" } as const;
 
+const NO_PICTURES: Record<NoPictures, Message> = {
+  noEngine: "picturesNoEngine", denied: "picturesDenied", failed: "picturesFailed", noWindow: "picturesNoWindow", noModels: "picturesNoModels",
+  people: "picturesPeople", unclear: "picturesUnclear", engine: "picturesEngine", nobody: "picturesNobody", noFrames: "picturesNoFrames",
+};
+
+/** How many pictures a meeting has, or why it has none. Empty when neither is known. */
+export function picturesWords(count: number, why: string | null | undefined, translate: (key: Message) => string): string {
+  if (count > 0) return count === 1 ? translate("picturesOne") : fill(translate("picturesMany"), { n: count });
+  return why && why in NO_PICTURES ? translate(NO_PICTURES[why as NoPictures]) : "";
+}
+
 /** The status line of the shared screens and names: why something is read, or why nothing is. Names of programs only. */
-export function screenWords(screen: LiveScreen, translate: (key: Message) => string): string {
+export function screenWords(screen: LiveScreen, pictures: number, translate: (key: Message) => string): string {
   switch (screen.state) {
-    case "following": return screen.app ? fill(translate("liveScreenFollowing"), { app: PROGRAM_NAMES[screen.app] }) : translate("liveScreenFollowingOther");
+    case "following": {
+      const window = screen.app ? fill(translate("liveScreenFollowing"), { app: PROGRAM_NAMES[screen.app] }) : translate("liveScreenFollowingOther");
+      const about = picturesWords(pictures, screen.why === "noFrames" ? null : screen.why, translate);
+      return about ? `${window} · ${about}` : window;
+    }
     case "searching": return translate("liveScreenSearching");
     case "denied": return translate("liveScreenDenied");
     case "off": return translate("liveScreenOff");
@@ -1211,24 +1261,33 @@ export function screenWords(screen: LiveScreen, translate: (key: Message) => str
 // --- "Ver original" ----------------------------------------------------------------------------------------------------
 
 /**
- * The toggle of the transcript header that swaps the formatted text for the original one. It stays in its place and
- * fades in once some line was formatted (`data-shown`), so the header never moves. Both live views use it.
+ * "aa | Aa": the words as they were heard, or the text that the formatting corrected, which is what shows at first. It
+ * appears once a line has a corrected text (`data-shown`); the floating window keeps its place and says that there is none.
  */
-export function originalToggle(model: LiveModel, translate: (key: Message) => string) {
-  const root = h("button", { type: "button", class: "live-original", "aria-pressed": "false", "data-shown": "false", inert: true, "aria-label": translate("liveOriginal") }, icon("type"));
-  root.dataset.tip = translate("liveOriginalTip");
-  root.addEventListener("click", () => {
-    model.showOriginal = !model.showOriginal;
+export function formatSwitch(model: LiveModel, translate: (key: Message) => string) {
+  const root = segmentsGroup({ name: "format", label: translate("formatLabel"), class: "format-switch", attributes: { "data-shown": "false" } });
+  fillSegments(root, { name: "format" }, [
+    { value: "raw", label: [h("span", { "aria-hidden": "true" }, "aa")], tip: true },
+    { value: "neat", label: [h("span", { "aria-hidden": "true" }, "Aa")], tip: true },
+  ]);
+  const [raw, neat] = root.querySelectorAll<HTMLElement>("[data-format]");
+  root.addEventListener("click", event => {
+    const button = (event.target as Element).closest<HTMLElement>("[data-format]");
+    if (button && model.formatted) model.showOriginal = button.dataset.format === "raw";
   });
   return {
     root,
-    draw(): void {
+    /** `note` takes the place of the tip of the corrected text: why there is none, or what works on it. */
+    draw(note?: string): void {
       const shown = model.formatted;
       root.dataset.shown = String(shown);
-      root.inert = !shown;
-      root.setAttribute("aria-pressed", String(model.showOriginal));
-      root.setAttribute("aria-label", translate("liveOriginal"));
-      root.dataset.tip = translate("liveOriginalTip");
+      root.setAttribute("aria-label", translate("formatLabel"));
+      raw.setAttribute("aria-pressed", String(shown && model.showOriginal));
+      neat.setAttribute("aria-pressed", String(!shown || !model.showOriginal));
+      for (const [button, words] of [[raw, translate("formatRaw")], [neat, note ?? translate("formatNeat")]] as const) {
+        button.setAttribute("aria-label", words);
+        button.dataset.tip = words;
+      }
     },
   };
 }

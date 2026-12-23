@@ -111,6 +111,7 @@ export function sampleSummary(seconds: number): LiveSummary | null {
     summary.topics!.push({ title: "Demo al cliente", startMs: 17_000, endMs: 23_400, points: [{ text: "Queda abierto quién presenta la demo al cliente; @{v1} lo deja para la próxima.", kind: "question", sources: [6, 7], unsourced: false }] });
     summary.questions.push(item("Queda abierto quién presenta la demo al cliente; Carlos Vega lo deja para la próxima.", [6, 7]));
   }
+  if (seconds >= 28) summary.byPerson = [{ person: "@{you}", items: [{ kind: "waiting", text: "@{v3} confirma el precio de la licencia anual.", sources: [8], unsourced: false }] }];
   if (seconds >= 32) summary.tasks.push(item("Envío las notas de la reunión", [9], { owner: "Yo", ownerVoice: "you" }));
   if (seconds >= 22) summary.overview = "@{v1} cierra el plan del trimestre: lanzamiento el 15 de enero y la demo al cliente sigue abierta.";
   return summary;

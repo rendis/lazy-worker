@@ -1,0 +1,20 @@
+/* "Separar en dos" and "Unir con otra" (`meeting-parts.ts`). */
+.doc-parts-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 8px 8px 8px 12px; border-radius: var(--radius-m); background: var(--glass-strong); font-size: var(--text-m); }
+.doc-parts-bar > .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.doc-parts-bar > span:first-of-type { flex: 1; min-width: 0; }
+/* The cut between two paragraphs: a dashed line with its button. */
+.doc-cut { display: flex; align-items: center; gap: 10px; padding: 4px 0 10px; }
+.doc-cut::before, .doc-cut::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+.doc-cut > .doc-cut-button { flex: none; }
+.doc-cut:is(:hover, :focus-within)::before, .doc-cut:is(:hover, :focus-within)::after { border-color: var(--choice); }
+.meetings-join-window { width: min(520px, 100%); height: min(540px, 100%, calc(100dvh - 24px)); grid-template-rows: auto auto minmax(0, 1fr); }
+.doc-join { display: grid; align-content: start; gap: 2px; min-height: 0; overflow-y: auto; }
+.doc-join-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--radius-m); background: transparent; color: inherit; text-align: start; transition: background-color var(--motion-fast) ease; }
+.doc-join-row:hover { background: var(--glass-strong); }
+.doc-join-row > .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.doc-join-row > .lucide:last-child { opacity: 0; transition: opacity var(--motion-fast) ease; }
+.doc-join-row:is(:hover, :focus-visible) > .lucide:last-child { opacity: 1; }
+.doc-join-words { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.doc-join-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-join-words > strong { font-weight: 600; }
+.doc-join-words > span { color: var(--secondary); font-size: var(--text-s); }

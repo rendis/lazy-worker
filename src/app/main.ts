@@ -309,15 +309,19 @@ const onboarding = mountOnboarding({
     },
     read: refreshAccessibility,
   },
-  detection: { supported: () => statusesKnown && statuses.meetings.supported, on: () => preferences.quickStart.meetings },
-  onClose: ({ detect, awake: keepAwake }) => {
+  detection: { supported: () => statusesKnown && statuses.meetings.supported, on: () => preferences.quickStart.meetings, records: () => preferences.meetings.onStart === "record" },
+  onClose: ({ detect, record, awake: keepAwake }) => {
     markVersionSeen();
     // The switch of the Keep awake step: on now and at every launch.
     if (keepAwake && canChangeTool("caffeinate", true)) {
       setQuickStart("caffeinate", "caffeinate", true);
       updateWorker("caffeinate", async () => setToolActive("caffeinate", true), { fallback: "workerUnavailable" });
     }
-    // The switch of the first screen decides: only On starts detection (it only asks; "When a meeting starts" is Ask).
+    // What a detected meeting does is saved before detection starts: record by itself after the count, or ask.
+    if (record !== undefined && record !== (preferences.meetings.onStart === "record")) {
+      updatePreference("meetings", { key: "meetingsSettings", apply: current => ({ ...current, meetings: { ...current.meetings, onStart: record ? "record" : "ask" } }) });
+    }
+    // The switch of the first screen decides: only On starts detection.
     if (detect && canChangeTool("meetings", true)) {
       updateWorker("tools", async () => {
         if (!savedPreferences.quickStart.meetings) throw "saveFailed";

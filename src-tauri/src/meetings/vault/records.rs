@@ -54,6 +54,14 @@ pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, MARKED, 
 /// The vectors of search go: some were made from the transcript, and search makes new ones from what stays.
 pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, USAGE];
 
+/// A time when the recording waited: the person paused it, or another call was answered. The meeting clock went on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pause {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
 /// The properties of a meeting: its line in the library.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -82,6 +90,12 @@ pub struct Meta {
     /// The person dismissed the note about those losses. A release that does not know the field ignores it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub losses_seen: bool,
+    /// The times when it waited. The last stable release ignores them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pauses: Vec<Pause>,
+    /// Why no picture of a shared screen was kept (`screens::Trace::why`), while there is none. The last stable release ignores it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_pictures: Option<String>,
     /// The title is the one the recorder made (program and date). The summary only proposes one made from the content
     /// (`suggested_title`); the person accepts it or types another.
     pub title_auto: bool,
@@ -271,18 +285,43 @@ impl Voices {
             names: self.names.clone(),
             known: self.known.keys().cloned().collect(),
             merged: self.merged.clone(),
-            proposals: self.proposals.iter().filter(|(voice, _)| !self.names.contains_key(*voice) && !self.merged.contains_key(*voice)).map(|(voice, proposal)| (voice.clone(), proposal.clone())).collect(),
+            proposals: self.proposals.iter().filter(|(voice, _)| !self.confirmed(voice) && !self.merged.contains_key(*voice)).map(|(voice, proposal)| (voice.clone(), proposal.clone())).collect(),
         }
     }
 }
 
 /// The voice of one person, as numbers. It never leaves the device, so no request returns it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Voiceprint {
     pub id: String,
     pub name: Option<String>,
+    /// How the voice sounds, as a unit vector. Of a known person, the mean of `samples`.
     pub embedding: Vec<f32>,
+    /// The hash of the model that measured it, which the vault writes. Numbers of two models say nothing of each other, so a
+    /// print of any other model is never read (`Vault::voiceprints`). The fields from here on are new in this release; the
+    /// last stable one ignores them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    /// How long the voice of a meeting spoke, in milliseconds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub speech_ms: u64,
+    /// The meetings that a known person was heard in, the newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<VoiceSample>,
+}
+
+/// One voice of one meeting that the person said is a known person, so a correction can take it back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSample {
+    pub meeting: String,
+    pub voice: String,
+    pub embedding: Vec<f32>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A meeting as the webview reads it. The summary is whatever the summary stage wrote.
@@ -303,6 +342,8 @@ pub struct Meeting {
     /// The losses are worth the note (`losses::worth_note`): the webview shows it by this, and the export says it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub loss_note: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pauses: Vec<Pause>,
     pub segments: Vec<Segment>,
     /// The formatted text of phrases, by segment id, in the order of the ids. A view shows it in place of the real text
     /// and keeps the real text for the sources of the summary.
@@ -314,6 +355,9 @@ pub struct Meeting {
     pub edited: bool,
     pub notes: String,
     pub pictures: Vec<PictureInfo>,
+    /// Why there is none (`Meta::no_pictures`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_pictures: Option<String>,
     /// The moments that the person marked, in milliseconds on the meeting clock (the old "Marcar" button).
     pub marks: Vec<u64>,
     /// The lines that the person marked, by segment id.

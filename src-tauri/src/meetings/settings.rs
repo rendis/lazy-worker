@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub enum OnStart {
     /// Ask first ("Grabar" or "Ahora no"). A prompt that nobody answers records nothing.
-    #[default]
     Ask,
-    /// Record at once.
+    /// Record by itself, after a short count that the person can stop. The welcome screen says so and offers the switch.
+    #[default]
     Record,
 }
 
@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn the_defaults_are_the_ones_of_the_story() {
         let settings = Settings::default();
-        assert_eq!(settings.on_start, OnStart::Ask);
+        assert_eq!(settings.on_start, OnStart::Record);
         assert_eq!(settings.floating_mode, FloatingMode::Both);
         assert_eq!(settings.live_summary_seconds, 600);
         assert!(settings.shared_screens && settings.propose_names);

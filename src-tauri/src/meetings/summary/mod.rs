@@ -37,6 +37,7 @@
 //! - The vault stays open while a meeting is worked on (`Vault::recording`), never while a worker only waits for the end pass.
 //!   Nothing of a meeting reaches a log or a notification: events carry text only to the window, and a failure is a code.
 
+pub mod decided;
 pub mod people;
 pub mod prompt;
 
@@ -1101,7 +1102,8 @@ impl Summaries {
             if state.generation != generation || state.gone {
                 return Ok(false);
             }
-            summary.settle(|id| state.segments.get(&id), &roster, language_of(style.language));
+            let language = language_of(style.language, &summary);
+            summary.settle(|id| state.segments.get(&id), &roster, language);
             // Under the track's lock, so the pass cannot start and land between the check and the write.
             self.vault.put_summary(meeting, since, &summary.to_value())?;
             state.summarized.extend(new.iter().map(|(id, _)| *id));
@@ -1242,7 +1244,8 @@ pub(super) fn final_summary(
         ask(engine, &prompt::merge(style, &parts, names), &known, false, progress)
     })?;
     let by_id: HashMap<_, _> = segments.iter().map(|line| (line.id, line)).collect();
-    summary.settle(|id| by_id.get(&id).copied(), names, language_of(style.language));
+    let language = language_of(style.language, &summary);
+    summary.settle(|id| by_id.get(&id).copied(), names, language);
     Ok(summary)
 }
 
@@ -1251,9 +1254,18 @@ fn is_daily(kind: Option<&str>) -> bool {
     kind == Some(super::organize::kinds::DAILY)
 }
 
-/// The language that the names of people that the program writes (an export, the sections of version 1) use.
-fn language_of(language: SummaryLanguage) -> Language {
-    if language == SummaryLanguage::Es { Language::Es } else { Language::En }
+/// The language of the names of people that the program writes in a summary (a task, the sections of version 1): the one of
+/// the setting, or the one that the summary came in when it follows what the people speak.
+fn language_of(language: SummaryLanguage, summary: &Summary) -> Language {
+    let spanish = match language {
+        SummaryLanguage::Es => true,
+        SummaryLanguage::En => false,
+        SummaryLanguage::AsSpoken => {
+            let texts = summary.overview.iter().chain(summary.tasks.iter().map(|task| &task.text)).chain(summary.topics.iter().flat_map(|topic| topic.points.iter().map(|point| &point.text)));
+            people::reads_spanish(&texts.map(String::as_str).collect::<Vec<_>>().join(" "))
+        }
+    };
+    if spanish { Language::Es } else { Language::En }
 }
 
 /// Runs `work` with a window budget. A model with a smaller window than the engine's budget answers "too long", and an

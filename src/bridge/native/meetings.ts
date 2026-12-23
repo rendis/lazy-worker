@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Language } from "../../i18n/messages";
 import type {
+  MeetingCopy,
   MeetingOrganization, MeetingOrganizeOp, MeetingEstimate, MeetingProposal, MeetingReorganizeStep,
   MeetingChange, MeetingDocument, MeetingEngine, MeetingFilter, MeetingFolder, MeetingLibrary, MeetingModel, MeetingBalance,
   SpeechEngine, MeetingModelKind, MeetingPlan, MeetingPlanFlow, MeetingRole, MeetingsPlans, MeetingsSettings, MeetingsState,
@@ -131,6 +132,15 @@ export const meetingsBridge = {
   async stopMeetingRecording(): Promise<void> {
     if (native) return call("stopMeetingRecording");
     return preview.meetings.stopMeetingRecording();
+  },
+  /** Goes back to a recording that waits; the one that runs waits instead. */
+  async resumeMeetingRecording(id: string): Promise<void> {
+    if (native) return call("resumeMeetingRecording", { id });
+    return preview.meetings.resumeMeetingRecording(id);
+  },
+  /** Answers the question about a call that the card asks. */
+  async answerMeetingPrompt(record: boolean): Promise<void> {
+    if (native) return call("answerMeetingPrompt", { record });
   },
   async showMeetingWindow(): Promise<void> {
     if (native) return call("showMeetingWindow");
@@ -289,6 +299,16 @@ export const meetingsBridge = {
     if (native) return call("deleteMeeting", { id });
     return preview.meetings.deleteMeeting(id);
   },
+  /** Cuts a meeting in two at one of its lines, which starts the new one. Answers the id of the new meeting. */
+  async splitMeeting(id: string, segment: number): Promise<string> {
+    if (native) return call("splitMeeting", { id, segment });
+    return preview.meetings.splitMeeting(id, segment);
+  },
+  /** Puts the meeting `other` into `id` at the time it happened. The other one is gone. */
+  async joinMeetings(id: string, other: string): Promise<void> {
+    if (native) return call("joinMeetings", { id, other });
+    return preview.meetings.joinMeetings(id, other);
+  },
   async keepOnlyMeetingSummary(id: string): Promise<void> {
     if (native) return call("keepOnlyMeetingSummary", { id });
     return preview.meetings.keepOnlyMeetingSummary(id);
@@ -299,8 +319,8 @@ export const meetingsBridge = {
     return preview.meetings.saveMeetingFolders(folders);
   },
   /** Puts the summary of a meeting on the pasteboard as text that clipboard managers skip. The app builds the text. */
-  async copyMeeting(id: string, language: Language): Promise<void> {
-    if (native) return call("copyMeeting", { id, language });
+  async copyMeeting(id: string, language: Language, part: MeetingCopy = "summary"): Promise<void> {
+    if (native) return call("copyMeeting", { id, language, part });
     return preview.meetings.copyMeeting();
   },
   /** Asks where to save in the system's dialog, then writes the meeting there as Markdown. Answers whether a file was written. */

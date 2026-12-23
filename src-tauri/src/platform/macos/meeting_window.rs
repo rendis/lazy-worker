@@ -197,6 +197,12 @@ impl FloatingWindow for Appkit {
         }))
     }
 
+    fn dragging(&self) -> bool {
+        // SAFETY: a class method of AppKit with no argument, on the thread that owns windows.
+        let pressed: usize = unsafe { msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
+        pressed & 1 != 0
+    }
+
     fn restore(&self, native: Native) -> Result<(), Code> {
         guarded(std::panic::AssertUnwindSafe(|| {
             // SAFETY: as in `dress`.

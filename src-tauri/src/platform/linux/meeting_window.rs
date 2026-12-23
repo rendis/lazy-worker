@@ -56,4 +56,10 @@ impl FloatingWindow for Floating {
     fn restore(&self, _: Native) -> Result<(), Code> {
         Ok(())
     }
+
+    /// The desktop moves the window, and the app hears of the button once the pointer is back over one of its windows.
+    fn dragging(&self) -> bool {
+        let pointer = gdk::Display::default().and_then(|display| display.default_seat()).and_then(|seat| seat.pointer());
+        pointer.is_some_and(|pointer| gdk::Window::default_root_window().device_position(&pointer).3.contains(gdk::ModifierType::BUTTON1_MASK))
+    }
 }

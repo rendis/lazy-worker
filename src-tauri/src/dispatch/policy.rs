@@ -260,11 +260,14 @@ impl Request {
             | Self::StartMeetingRecording { .. }
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
+            | Self::ResumeMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
             | Self::OpenFloatingMenu { .. }
             | Self::UpdateFloatingMenu { .. }
             | Self::CloseFloatingMenu { .. }
+            | Self::GetMeetingCard
+            | Self::FitMeetingCard { .. }
             | Self::GetFloatingMenu
             | Self::FitFloatingMenu { .. }
             | Self::FloatingMenuAction { .. }
@@ -316,6 +319,8 @@ impl Request {
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
+            | Self::SplitMeeting { .. }
+            | Self::JoinMeetings { .. }
             | Self::SaveMeetingFolders { .. }
             | Self::CopyMeeting { .. }
             | Self::ExportMeeting { .. }
@@ -605,11 +610,14 @@ impl Request {
             | Self::StartMeetingRecording { .. }
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
+            | Self::ResumeMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
             | Self::OpenFloatingMenu { .. }
             | Self::UpdateFloatingMenu { .. }
             | Self::CloseFloatingMenu { .. }
+            | Self::GetMeetingCard
+            | Self::FitMeetingCard { .. }
             | Self::GetFloatingMenu
             | Self::FitFloatingMenu { .. }
             | Self::FloatingMenuAction { .. }
@@ -660,6 +668,8 @@ impl Request {
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
+            | Self::SplitMeeting { .. }
+            | Self::JoinMeetings { .. }
             | Self::SaveMeetingFolders { .. }
             | Self::CopyMeeting { .. }
             | Self::ExportMeeting { .. }
@@ -962,11 +972,14 @@ impl Request {
             | Self::StartMeetingRecording { .. }
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
+            | Self::ResumeMeetingRecording { .. }
             | Self::GetMeetingLive
             | Self::SetMeetingWindow { .. }
             | Self::OpenFloatingMenu { .. }
             | Self::UpdateFloatingMenu { .. }
             | Self::CloseFloatingMenu { .. }
+            | Self::GetMeetingCard
+            | Self::FitMeetingCard { .. }
             | Self::GetFloatingMenu
             | Self::FitFloatingMenu { .. }
             | Self::FloatingMenuAction { .. }
@@ -1021,6 +1034,8 @@ impl Request {
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
+            | Self::SplitMeeting { .. }
+            | Self::JoinMeetings { .. }
             | Self::SaveMeetingFolders { .. }
             | Self::CopyMeeting { .. }
             | Self::ExportMeeting { .. }

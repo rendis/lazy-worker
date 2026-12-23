@@ -69,8 +69,9 @@ fn run(quit: pw::channel::Receiver<()>, report: &mut Report) -> Result<(), pw::E
         .add_listener_local()
         .error({
             let over = over.clone();
-            move |id, _, _, _| {
-                if id == PW_ID_CORE {
+            // Only a broken connection ends it: the server also answers here about things that are gone.
+            move |id, _, code, _| {
+                if id == PW_ID_CORE && code == -libc::EPIPE {
                     *over.borrow_mut() = true;
                 }
             }

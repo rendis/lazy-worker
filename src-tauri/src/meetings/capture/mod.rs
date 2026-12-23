@@ -52,6 +52,8 @@ pub enum Signal {
     Gap { speaker: Speaker, start_ms: u64, ms: u64 },
     Paused { at_ms: u64 },
     Resumed { at_ms: u64 },
+    /// After `Paused`: another call is recorded meanwhile, which may take long. Audio may still come after it.
+    Held,
     Ended { at_ms: u64 },
 }
 

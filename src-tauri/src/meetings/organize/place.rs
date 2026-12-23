@@ -1,7 +1,7 @@
 //! What the app decides for a meeting once a classifier has answered: its series, its type, its tags, the folder it lands in,
 //! and the title it proposes. Pure code over the state of the library, so every rule is a test.
 
-use super::{kinds, normalize, one_line, series_key, series_name, short_date, tags::clean, Organization};
+use super::{kinds, normalize, one_line, series_key, series_name, short_moment, tags::clean, Organization};
 use crate::meetings::{
     export::Language,
     model::Folder,
@@ -70,7 +70,8 @@ pub fn title(window: Option<&str>, content: Option<&str>, recurring: bool, start
     let window = window.and_then(|text| one_line(text, 80)).filter(|text| !super::is_generic(text));
     let Some(window) = window else { return content };
     if recurring {
-        return one_line(&format!("{window} · {}", short_date(started_at, language)), 90);
+        // The date stays whole when the call name is long.
+        return Some(format!("{} · {}", one_line(&window, 70)?, short_moment(started_at, language)));
     }
     match content {
         Some(content) if !normalize(&content).contains(&normalize(&window)) => one_line(&format!("{window}: {content}"), 90),
@@ -140,6 +141,8 @@ pub fn decide(ctx: &Context, verdict: &Verdict) -> Decision {
     }
     let placement = place(ctx, kind.as_deref(), series.as_deref());
     let recurring = series.as_deref().is_some_and(|key| ctx.others.iter().any(|(_, other)| same_series(other, key)) || ctx.org.series.get(key).is_some_and(|learned| learned.kind.is_some()));
+    // A daily or a retrospective comes back even when this is the first one that was recorded.
+    let recurring = recurring || kind.as_deref().and_then(|key| ctx.org.kind(key)).is_some_and(|kind| kind.group.as_deref() == Some(kinds::RITUALS));
     let title = meta.title_auto.then(|| title(meta.window_title.as_deref(), verdict.title.as_deref(), recurring, meta.started_at, ctx.language)).flatten();
     Decision { kind, series, tags, placement, title }
 }

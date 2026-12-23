@@ -36,7 +36,7 @@ fn desktop() -> Graph {
 
 #[test]
 fn says_which_programs_listen_and_play_and_never_itself() {
-    let process = |pid, app: &str, input, output| AudioProcess { pid, app: app.into(), input, output, call: false };
+    let process = |pid, app: &str, input, output| AudioProcess { pid, app: app.into(), input, output, call: false, call_ids: Vec::new() };
     assert_eq!(desktop().processes(), [process(100, "chrome", true, true), process(200, "totem", false, false)]);
 }
 

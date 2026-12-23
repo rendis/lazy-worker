@@ -171,6 +171,8 @@
 .lib-folder[aria-expanded="true"] .lib-chevron > .lucide { transform: rotate(90deg); }
 .lib-row-tree { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--radius-m); }
 .lib-row-tree > .lib-folder { flex: 1 1 auto; }
+.lib-inbox { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.lib-inbox.tip[data-tip]::after { max-width: 215px; }
 .lib-editing { padding: 3px 8px; gap: 8px; }
 .lib-editing .lucide { width: 16px; height: 16px; color: var(--secondary); }
 .lib-name-input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--choice); border-radius: var(--radius-s); background: var(--panel); color: inherit; font-size: var(--text-m); }
@@ -407,6 +409,20 @@
   color: color-mix(in srgb, var(--folder-color) 65%, var(--text));
   font-size: 12.5px;
 }
+.lib-inbox-tag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; color: var(--secondary); font-size: 12.5px; }
+.lib-table-row .lib-inbox-tag .lucide { width: 13px; height: 13px; }
+/* "En curso": a call answered during another one, with both recordings and their state. */
+.lib-running { margin-bottom: var(--space-m); padding: 6px 14px 4px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--glass); }
+.lib-running-row { display: flex; align-items: center; gap: 8px; }
+.lib-running-row + .lib-running-row { border-top: 1px solid var(--hairline); }
+.lib-running-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 9px 0; border: 0; background: transparent; color: inherit; text-align: start; }
+.lib-running-open > .lucide { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.lib-running-open .lib-row-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.lib-running-open .lib-row-text > span { color: var(--secondary); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.lib-running-state { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 12px; background: color-mix(in srgb, #ff5a5f 16%, transparent); font-size: 12.5px; font-weight: 600; }
+.lib-running-state[data-held] { background: var(--pending-panel); color: var(--pending-color); }
+.lib-running-state .live-dot { margin-inline: 0 2px; }
+.lib-running-state .lucide { width: 12px; height: 12px; }
 .lib-favorite-star { color: var(--favorite, #b87914); }
 .lib-favorite-star .lucide { width: 12px; height: 12px; fill: currentColor; }
 .lib-table-pending { color: var(--choice); }
@@ -482,6 +498,8 @@
 
 @container meeting-library (max-width: 540px) {
   .lib-table-modes { gap: 12px; }
+  /* The tabs keep their words: the day the plan renews stays in the card of the meter. */
+  .lib-table-tools .meetings-meter-detail { display: none; }
   .lib-sheet .lib-funnel .lib-filter-label { display: none; }
 }
 @container meeting-library (max-width: 445px) {

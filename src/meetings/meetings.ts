@@ -488,7 +488,9 @@ export function mountMeetings(host: Host) {
         }
         unlisted = undefined;
         if (from) {
-          void desktop.listMeetingModels(from).then(found => {
+          void desktop.listMeetingModels(from).then(async found => {
+            // The suggestions of the app follow the list that it just read.
+            await api.refresh().catch(() => {});
             if (listedFor === key) {
               listed = found;
               retriedOutput = "";
@@ -995,6 +997,7 @@ export function mountMeetings(host: Host) {
     refreshIcons: host.refreshIcons,
     recordingChanged: () => void api.refresh().catch(() => {}),
     fail: error => host.fail(error),
+    back: () => leaveLive(),
     openJobs: from => jobs.open(from, "summary"),
     engineUnset: () => engineUnset(),
     previewRecording: async () => {
@@ -1080,8 +1083,6 @@ export function mountMeetings(host: Host) {
   const header = actions.parentElement!;
   const recordText = record.querySelector<HTMLElement>("[data-text]")!;
   const recordTip = record.closest<HTMLElement>("[data-tip-text]")!;
-  // Keep the title bar outside the clipped, independently scrolling document and transcript.
-  header.after(library.documentBar);
   const heading = header.querySelector<HTMLElement>(".module-heading")!;
   const title = heading.querySelector("h1")!;
   const description = header.querySelector<HTMLElement>(".module-description")!;
@@ -1226,8 +1227,8 @@ export function mountMeetings(host: Host) {
     }
     fadeText(title, choosingModels ? t("meetingsModelsPage") : ending ? t("meetingFinishBreadcrumb") : scratch ? t("meetingPrepNotes") : recoveringNotes ? t("meetingNotesRecover") : recording ? liveWords!.title : t(titleKey));
     fadeText(description, subpage ? "" : recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
-    const canGoBack = !host.remote && (settingsOpen || recording || subpage);
-    backIcon.setLabel(t(recording ? "meetingsLiveBack" : choosingModels ? "meetingsModelsBack" : "meetingsSettingsBack"));
+    const canGoBack = !host.remote && (settingsOpen || subpage);
+    backIcon.setLabel(t(choosingModels ? "meetingsModelsBack" : "meetingsSettingsBack"));
     // A device that cannot run Meetings has nothing to prepare, set or record: only the reason shows.
     const usable = supported !== false;
     // The library has its own Record button. This one stands in only where that page does not: the unlock screen of a vault that exists (a vault not made yet reads as locked too, but its library shows).
@@ -1298,7 +1299,6 @@ export function mountMeetings(host: Host) {
     if (tabs.selected() === "models") picker.closePage();
     else if (tabs.selected() === "settings") openSettings(false);
     else if (tabs.selected() !== "library") api.showLibrary();
-    else if (liveWords !== null) leaveLive();
   });
   // Escape leads back, unless a window, a list, or a field uses it first (they stop it or hold the focus).
   document.addEventListener("keydown", event => {

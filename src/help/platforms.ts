@@ -82,6 +82,8 @@ export const features: readonly Feature[] = [
   { topic: "start", name: "platformSharingRow", macos: "yes", windows: "part", linux: "part", note: "platformSharingNote" },
   { topic: "meetings", name: "platformRecordRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", note: "platformRecordNote", pending: "recording" },
   { topic: "meetings", name: "platformDetectRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "recording" },
+  { topic: "meetings", name: "platformAutoRecordRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "recording" },
+  { topic: "meetings", name: "platformCallsRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformCallsNote", follows: "recording" },
   { topic: "meetings", name: "platformTranscriptRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "speech" },
   { topic: "meetings", name: "platformVoicesRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "speech" },
   { topic: "meetings", name: "platformNamesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformNamesNote", pending: "callWindow" },

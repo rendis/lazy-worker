@@ -40,6 +40,8 @@ const END_WAIT: Duration = Duration::from_secs(2);
 const MAX_FACES: usize = 64;
 const MAX_TILES: usize = 64;
 const MAX_FACE_SCORES: usize = 64;
+/// The meeting windows of one program.
+const MAX_WINDOWS: usize = 16;
 const MAX_TEXTS: usize = 400;
 const MAX_TEXT_CHARS: usize = 200;
 
@@ -214,7 +216,7 @@ fn event(payload: &[u8]) -> Option<Event> {
         "ready" => Some(Event::Ready),
         "window" => Some(Event::Window(layout(value["layout"].as_str()?))),
         "nowindow" => Some(Event::NoWindow),
-        "call" => Some(Event::Call { open: value["open"].as_bool()?, title: value["title"].as_str().and_then(meeting_name) }),
+        "call" => Some(Event::Call { open: value["open"].as_bool()?, title: value["title"].as_str().and_then(meeting_name), windows: value["windows"].as_array().map(|list| list.iter().take(MAX_WINDOWS).filter_map(Value::as_str).filter_map(meeting_name).collect()).unwrap_or_default() }),
         "denied" => Some(Event::Denied),
         "dropped" => Some(Event::Dropped(value["frame"].as_u64()?)),
         "faces" => {
@@ -323,7 +325,7 @@ mod tests {
         bytes.extend(json(r#"{"event":"window","layout":"meet"}"#));
         bytes.extend(json(r#"{"event":"window","layout":"somethingNew"}"#));
         bytes.extend(json(r#"{"event":"nowindow"}"#));
-        bytes.extend(json(r#"{"event":"call","open":true,"title":" Weekly\nsync "}"#));
+        bytes.extend(json(r#"{"event":"call","open":true,"title":" Weekly\nsync ","windows":["Weekly sync",3,"abc-defg-hij"]}"#));
         bytes.extend(json(r#"{"event":"call","open":false,"title":""}"#));
         bytes.extend(json(r#"{"event":"call"}"#));
         bytes.extend(json(r#"{"event":"denied"}"#));
@@ -337,7 +339,7 @@ mod tests {
         while let Some(Message::Event(event)) = read_message(&mut input).unwrap() {
             events.push(event);
         }
-        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Call { open: true, title: Some("Weeklysync".into()) }, Event::Call { open: false, title: None }, Event::Denied, Event::Dropped(7), Event::Faces { frame: 6, scores: Some(vec![0.9, 1.0]) }, Event::Faces { frame: 7, scores: None }, Event::Failed(FAILED)]);
+        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Call { open: true, title: Some("Weeklysync".into()), windows: vec!["Weekly sync".into(), "abc-defg-hij".into()] }, Event::Call { open: false, title: None, windows: vec![] }, Event::Denied, Event::Dropped(7), Event::Faces { frame: 6, scores: Some(vec![0.9, 1.0]) }, Event::Faces { frame: 7, scores: None }, Event::Failed(FAILED)]);
     }
 
     #[test]

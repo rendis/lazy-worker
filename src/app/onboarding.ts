@@ -21,13 +21,13 @@ const READ_EVERY = 1500;
 
 export function mountOnboarding({ translate, detection, permissions, onClose }: {
   translate: (message: Message) => string;
-  /** "Tell me when a meeting starts": whether this device can, and whether it is on now. Off, detection stays off. */
-  detection: { supported: () => boolean; on: () => boolean };
+  /** "Tell me when a meeting starts" and "Record it by itself": whether this device can, and whether each is on now. */
+  detection: { supported: () => boolean; on: () => boolean; records: () => boolean };
   /** What the permission rows need from the app, and a read of what the app keeps about them (Accessibility). */
   permissions: { host: PermissionsHost; read: () => Promise<void> };
-  /** `detect` is the answer of the switch: only when it is on does detection start. */
+  /** `detect` is the answer of the switch: only when it is on does detection start. `record`: a detected meeting is recorded by itself. */
   /** `awake`: Keep awake turns on now and at every launch (the switch of its step). */
-  onClose: (setup: { detect: boolean; awake: boolean }) => void;
+  onClose: (setup: { detect: boolean; record?: boolean; awake: boolean }) => void;
 }) {
   const root = document.getElementById("onboarding")!;
   const workspace = root.closest<HTMLElement>(".workspace")!;
@@ -47,6 +47,11 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
   const mirrors = [...root.querySelectorAll<HTMLInputElement>("[data-mirror]")];
   const detectRow = root.querySelector<HTMLElement>("#onboarding-detect-row")!;
   const detect = root.querySelector<HTMLInputElement>("input[data-onboarding-detect]")!;
+  const recordRow = root.querySelector<HTMLElement>("#onboarding-record-row")!;
+  const record = root.querySelector<HTMLInputElement>("input[data-onboarding-record]")!;
+  /** There is nothing to record by itself while no meeting is detected. */
+  const showRecord = () => setHidden(recordRow, detectRow.hidden || !detect.checked);
+  detect.addEventListener("change", showRecord);
   // The window that explains a permission opens over this screen, so it is neither covered nor made inert.
   const covered = () => [...workspace.children].filter(child => child !== root && !child.classList.contains("notification-stack") && child.id !== "permission-window");
   let closing = false;
@@ -90,12 +95,13 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
    * closes (`SETUP_PENDING`); this keeps the place. It is removed when the setup closes.
    */
   const PROGRESS = "lazy-worker-setup-progress";
-  type Progress = { step: Step; mirrors: Record<string, boolean>; detect: boolean; awakeOn?: boolean; awakeScreen?: boolean; awake: Record<string, string> };
+  type Progress = { step: Step; mirrors: Record<string, boolean>; detect: boolean; record?: boolean; awakeOn?: boolean; awakeScreen?: boolean; awake: Record<string, string> };
   function keep(): void {
     const progress: Progress = {
       step,
       mirrors: Object.fromEntries(mirrors.map(mirror => [mirror.dataset.mirror!, mirror.checked])),
       detect: detect.checked,
+      record: record.checked,
       awakeOn: awakeOn.checked,
       awakeScreen: awakeScreen.checked,
       awake: Object.fromEntries(["run", "power", "lid"].flatMap(name => { const value = awakeChoice(name); return value ? [[name, value]] : []; })),
@@ -154,7 +160,7 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
     covered().forEach(element => { (element as HTMLElement).inert = false; });
     // The choices reach Awake before the switch turns it on, so it starts as they say.
     applyAwake();
-    onClose({ detect: detecting, awake: awakeOn.checked });
+    onClose({ detect: detecting, record: detecting ? record.checked : undefined, awake: awakeOn.checked });
     try { localStorage.removeItem(PROGRESS); } catch { /* Nothing kept. */ }
     if (out) workspace.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
   }
@@ -210,6 +216,8 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
       // Only a device that can follow meetings offers the switch; it starts as detection is now (on for a new profile).
       detect.checked = detection.on();
       setHidden(detectRow, !detection.supported());
+      record.checked = detection.records();
+      showRecord();
       awakeOn.checked = true;
       awakeScreen.checked = false;
       // The lid row shows only on a device with a lid that macOS lets the app keep awake.
@@ -236,6 +244,8 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
           if (checked !== undefined) mirror.checked = checked;
         }
         if (!detectRow.hidden) detect.checked = progress.detect;
+        if (progress.record !== undefined) record.checked = progress.record;
+        showRecord();
         if (progress.awakeOn !== undefined) awakeOn.checked = progress.awakeOn;
         if (progress.awakeScreen !== undefined) awakeScreen.checked = progress.awakeScreen;
         for (const [name, value] of Object.entries(progress.awake)) {

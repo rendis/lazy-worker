@@ -676,17 +676,24 @@ private func application(of pid: pid_t) -> String? {
     return bundle
 }
 
-/// The processes that hold a power assertion of a call (`isCallAssertion`), by process id, with their application.
-/// Names of assertions stay here: only the application goes to the app. Reading them needs no permission.
-func callProcesses() -> [pid_t: String] {
+/// A process that holds a power assertion of a call, and the ids of those assertions: macOS gives a new one a new id.
+struct CallProcess {
+    let bundle: String
+    let ids: [UInt64]
+}
+
+/// The processes that hold a power assertion of a call (`isCallAssertion`), by process id.
+/// Names of assertions stay here: only the application and the ids go to the app. Reading them needs no permission.
+func callProcesses() -> [pid_t: CallProcess] {
     var raw: Unmanaged<CFDictionary>?
     guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess, let all = raw?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return [:] }
-    var found: [pid_t: String] = [:]
+    var found: [pid_t: CallProcess] = [:]
     for (number, assertions) in all {
         let pid = pid_t(truncating: number)
         guard let bundle = application(of: pid) else { continue }
-        let calls = assertions.contains { isCallAssertion(bundle: bundle, name: $0[kIOPMAssertionNameKey] as? String ?? "", type: $0[kIOPMAssertionTypeKey] as? String ?? "") }
-        if calls { found[pid] = bundle }
+        let calls = assertions.filter { isCallAssertion(bundle: bundle, name: $0[kIOPMAssertionNameKey] as? String ?? "", type: $0[kIOPMAssertionTypeKey] as? String ?? "") }
+        if calls.isEmpty { continue }
+        found[pid] = CallProcess(bundle: bundle, ids: calls.compactMap { ($0["AssertionId"] as? NSNumber)?.uint64Value }.sorted())
     }
     return found
 }
@@ -713,10 +720,10 @@ final class Watcher {
         // A program in a call (a power assertion) is listed too, with `call`, whether or not it has audio open now.
         var calls = callProcesses()
         var list = audioProcesses().filter { $0.input || $0.output }.map { process -> [String: Any] in
-            let call = calls.removeValue(forKey: process.pid) != nil
-            return ["pid": Int(process.pid), "bundle": process.bundle, "input": process.input, "output": process.output, "call": call]
+            let call = calls.removeValue(forKey: process.pid)
+            return ["pid": Int(process.pid), "bundle": process.bundle, "input": process.input, "output": process.output, "call": call != nil, "calls": call?.ids ?? []]
         }
-        list += calls.sorted { $0.key < $1.key }.map { ["pid": Int($0.key), "bundle": $0.value, "input": false, "output": false, "call": true] as [String: Any] }
+        list += calls.sorted { $0.key < $1.key }.map { ["pid": Int($0.key), "bundle": $0.value.bundle, "input": false, "output": false, "call": true, "calls": $0.value.ids] as [String: Any] }
         let processes: [String: Any] = ["event": "processes", "list": list]
         if let key = key(processes), key != lastProcesses { lastProcesses = key; wire.event(processes) }
         // The device recorded now, else the default input: a closed lid only cuts the built-in microphone.

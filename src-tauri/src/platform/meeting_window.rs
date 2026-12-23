@@ -52,10 +52,13 @@ pub trait FloatingWindow: Send + Sync {
     fn edit_notes(&self, window: Native, editing: bool) -> Result<(), Code>;
 
     /// Moves and sizes the window to `frame` (logical points, from the top left of the main screen) in a glide of a fixed
-    /// time, so a change of shape never jumps, and calls `done` on the same thread when it ends: a size limit that the
-    /// new shape needs goes on then, since the framework resizes a window at once to meet a new limit. Call it from the
+    /// time, so a change of shape never jumps, and calls `done` on the same thread when it ends. Call it from the
     /// thread that owns windows. `done` is not called on an error.
     fn reshape(&self, window: Native, frame: Frame, done: Box<dyn FnOnce() + Send>) -> Result<(), Code>;
+
+    /// Whether the person holds the pointer down now, so a window that stands still may still be moving. Call it from the
+    /// thread that owns windows.
+    fn dragging(&self) -> bool;
 
     /// Gives the window back to the framework as it made it, so that closing it is the ordinary close. Call it from
     /// the thread that owns windows, right before the window closes.

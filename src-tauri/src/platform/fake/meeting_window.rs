@@ -43,6 +43,10 @@ impl platform::FloatingWindow for FloatingWindow {
         Ok(())
     }
 
+    fn dragging(&self) -> bool {
+        false
+    }
+
     fn restore(&self, _: Native) -> Result<(), Code> {
         self.restored.fetch_add(1, Ordering::SeqCst);
         Ok(())

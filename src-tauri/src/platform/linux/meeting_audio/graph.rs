@@ -189,9 +189,11 @@ impl Graph {
 
     pub fn processes(&self) -> Vec<AudioProcess> {
         let mut found: BTreeMap<(u32, String), AudioProcess> = BTreeMap::new();
+        // PipeWire has streams and no calls. A program opens its streams again when its input changes, so their numbers would
+        // cut one call in two.
         for (_, node) in self.streams() {
             let (pid, app) = (self.pid(node), self.app(node));
-            let process = found.entry((pid, app.clone())).or_insert(AudioProcess { pid, app, input: false, output: false, call: false });
+            let process = found.entry((pid, app.clone())).or_insert(AudioProcess { pid, app, input: false, output: false, call: false, call_ids: Vec::new() });
             match node.class {
                 Class::Listening => process.input |= node.running,
                 _ => process.output |= node.running,
