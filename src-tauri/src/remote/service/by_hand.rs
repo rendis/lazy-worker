@@ -42,6 +42,8 @@ fn run(service: &Service, line: &Value) -> Result<Value, &'static str> {
             service.open_pairing(level).map(|opened| json!({ "code": opened.code, "account": opened.account }))
         }
         "controllers" => Ok(json!(service.controllers())),
+        // The line that a terminal here runs to open a shell there.
+        "shell" => service.shell_command(text("id")).map(Value::from),
         "log" => service.log().map(|entries| json!(entries)),
         _ => Err("badRequest"),
     }

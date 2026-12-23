@@ -12,10 +12,8 @@ const NOT_ON_WINDOWS: RegExp[] = [
   /^(meeting|prep|lib|primer|recovery|verifyUnavailable|permVault|homeLocked)/,
   // The permissions that macOS asks for.
   /^(perm(Row|Screen|Admin|Mic|Audio|Notify|Access|Network|Files|Mirror)|onboarding(Keychain|Permissions)|accessibilityRequestFailed)/,
-  // The lid, and what lets another device control this one or use its screen, its files and its apps.
+  // The lid, and what lets another device control this one or use its screen and its apps, and the folders that macOS closes.
   /^(caffeinateLid|lidChange|remoteAccess|screen|openScreen|capScreen|appMirror|smoothMirror|useApps|filesDiskWarning|filesPrivacy)/,
-  // The account of a Mac, seen from here.
-  /^addAccount$/,
   // The exceptions of a capture, which need a signal that Windows does not give.
   /^sharing(Launcher|Boards|HidesIcon)/,
 ];
@@ -23,10 +21,12 @@ const NOT_ON_WINDOWS: RegExp[] = [
 const NOT_ON_LINUX: RegExp[] = [
   // Meetings, and the reason it gives for not being there, which names the Mac it needs.
   /^(meeting|prep|lib|primer|recovery|verifyUnavailable|permVault|homeLocked)/,
+  // A folder of a Mac that is controlled from here.
+  /^helpFilesTrouble1$/,
   // The permissions that macOS asks for.
   /^(perm(Row|Screen|Admin|Mic|Audio|Notify|Access|Network|Files|Mirror)|onboarding(Keychain|Permissions)|accessibilityRequestFailed)/,
   // What lets another device control this one or use its screen, its files and its apps.
-  /^(remoteAccess|screen|openScreen|capScreen|appMirror|smoothMirror|useApps|filesDiskWarning|filesPrivacy)/,
+  /^(screen|openScreen|capScreen|appMirror|smoothMirror|useApps|filesPrivacy)/,
   // The account of a Mac, seen from here.
   /^addAccount$/,
   // What a capture does not show, which needs a signal of the system.

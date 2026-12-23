@@ -1120,7 +1120,7 @@ impl Service {
         })
     }
 
-    /// Reads each protected location that a grant reaches, one after the other, so macOS asks its
+    /// Reads each protected location that a grant reaches, one after the other, so the system asks its
     /// privacy questions now, while the person is at this device. It waits for the answers.
     pub fn files_privacy(&self, view: &FilesView) -> Vec<files::Checked> {
         let Ok(running) = self.running() else { return Vec::new() };
@@ -1136,6 +1136,10 @@ impl Service {
         let documents = crate::platform::documents();
         let volumes = if view.scope == FilesScope::Home { Vec::new() } else { documents.guarded_disks() };
         let protected = home.map(|home| documents.guarded_places(home)).unwrap_or_default();
+        // A system that asks nothing has no answer to show.
+        if volumes.is_empty() && protected.is_empty() {
+            return Vec::new();
+        }
         files::touch_locations(&files::privacy_locations(view.scope, &folders, protected, &volumes), home)
     }
 

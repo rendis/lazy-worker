@@ -16,6 +16,7 @@ const pairErrors: Record<string, Message> = {
   pairingHostMismatch: "pairHostMismatch", pairingFailed: "pairFailed", pairingSaveFailed: "pairSaveFailed", pairingSelf: "pairSelf",
   sshUnreachable: "pairUnreachable", sshRefused: "pairRemoteOff", sshDenied: "pairDenied", sshTimeout: "pairTimeout", pairingTimeout: "pairTimeout",
   sshHostKeyChanged: "pairHostKeyChanged", sshHostKeyUnknown: "pairHostKeyUnknown", destinationInvalid: "addressInvalid",
+  secretStoreFailed: "secretStoreFailed",
 };
 /** After these the window does not let the user press Pair again until the user goes back or changes a field. */
 const stopErrors = new Set(["pairingHostMismatch", "sshHostKeyChanged"]);

@@ -439,9 +439,9 @@ export function mountProviders(host: ProvidersHost) {
     setHidden(workspaceRow, !draft.template.workspace || draft.saved !== undefined);
     if (document.activeElement !== workspace) workspace.value = draft.workspace;
     // The addresses lead the form of a provider of the user's own. A template keeps them under Advanced.
-    const addressParent = other ? panel : advancedBody;
+    const addressParent = other ? form : advancedBody;
     if (addresses.parentElement !== addressParent) {
-      if (other) panel.insertBefore(addresses, keyRow);
+      if (other) form.insertBefore(addresses, keyRow);
       else advancedBody.prepend(addresses);
     }
     if (document.activeElement !== anthropicUrl) anthropicUrl.value = server.anthropicUrl ?? "";

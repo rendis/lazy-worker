@@ -79,3 +79,12 @@ What we saw on the four AMI meetings that the Mac was measured on, four people e
 
 - With automatic login there is no keyring, so the first application that asks for it gets a prompt. The machine has one with an empty password now.
 - GTK belongs to the main thread, and tao gives the main context back between turns: `MainContext::invoke` can run on the caller. `main_thread::run` queues instead.
+
+## Stages 2 to 4: the base app, and a pair with the Mac (2026-12-23)
+
+- **Keys.** Outside macOS a shortcut is held by the letter that the keyboard writes, not by its place. The suggestions are the ones that Ubuntu's GNOME leaves free, and a test asks the desktop itself. GNOME asks once before it gives a shortcut, so shortcuts start off and the setting says why.
+- **The launcher takes the focus** only when its window is presented with the time of the X server; with any other time GNOME shows "is ready" and keeps the focus where it was.
+- **Appear active** is a pointer move of nothing through the RemoteDesktop portal. GNOME asks once, and the idle time of the desktop goes back to zero each 45 s.
+- **One administrator prompt.** `pkexec` starts this same program for one fixed task, which the package names in a polkit policy. The task takes no data. A task that is not known ends the program: a first version opened the whole app as root.
+- **The server.** Ubuntu has no `openssh-server`. The first time, our settings are in place before the package is installed, so it never takes a password (11 s in the machine). `sshd -t` needs `/run/sshd`, which only the running service makes, so the task makes it.
+- **The Mac controls Ubuntu**, with the real service and `ssh` of the Mac: pairing by code, state, Keep awake on and off, applications (list, icon, open, quit), files (folder, upload, read, rename, delete; a link out of the folder is refused) and a message, which arrives as a notice of GNOME.

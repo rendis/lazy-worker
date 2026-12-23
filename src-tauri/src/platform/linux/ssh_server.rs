@@ -7,7 +7,11 @@ use crate::platform::{
     unix::sshd::{self, DropIn},
     Code, RemoteLoginFacts, SshServer,
 };
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 const FAILED: Code = "remoteAccessChangeFailed";
 /// What the script gives when the server could not be installed.
@@ -16,12 +20,48 @@ const NOT_INSTALLED: i32 = 5;
 const UNITS: &str = "ssh.socket ssh.service sshd.service";
 /// The service makes this folder when it starts, and `sshd -t` refuses any settings without it.
 const RUN_DIR: &str = "/run/sshd";
+/// How long the answer about passwords stands. The question is a connection without a login, and the server shuts out an
+/// address that makes many of them (`PerSourcePenalties`), which would make this device look off to itself.
+const ANSWER_STANDS: Duration = Duration::from_secs(30);
+
+static PASSWORDS: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 pub fn adapter() -> Arc<dyn SshServer> {
     Arc::new(OpenSsh)
 }
 
 struct OpenSsh;
+
+/// Whether something waits for connections to the port of the server, as the kernel lists it.
+fn listening() -> bool {
+    ["/proc/net/tcp", "/proc/net/tcp6"].iter().any(|table| fs::read_to_string(table).is_ok_and(|text| waits(&text)))
+}
+
+/// Port 22 (`0016`) in the state LISTEN (`0A`).
+fn waits(table: &str) -> bool {
+    table.lines().any(|line| {
+        let mut words = line.split_whitespace().skip(1);
+        words.next().is_some_and(|local| local.ends_with(":0016")) && words.nth(1) == Some("0A")
+    })
+}
+
+/// Whether the server takes a password, asked again only when the last answer is old.
+fn takes_password() -> Option<bool> {
+    let mut known = PASSWORDS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, answer)) = known.filter(|(asked, _)| asked.elapsed() < ANSWER_STANDS) {
+        return Some(answer);
+    }
+    let answer = sshd::takes_password(&safe_current_user()?);
+    *known = answer.map(|answer| (Instant::now(), answer));
+    answer
+}
+
+/// Changes the server, after which the answer about passwords is an old one.
+fn change(task: Task) -> Result<(), Code> {
+    let done = administrator::run(task, failure);
+    *PASSWORDS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    done
+}
 
 /// The server with our settings, then the firewall of Ubuntu when it is on, then the service. Every step can run again.
 pub fn enable_script() -> String {
@@ -60,11 +100,11 @@ fn failure(code: i32) -> Code {
 
 impl SshServer for OpenSsh {
     fn status(&self) -> RemoteLoginFacts {
-        let on = sshd::listening();
+        let on = listening();
         let drop_in = sshd::drop_in();
         RemoteLoginFacts {
             on,
-            password_login: safe_current_user().filter(|_| on).and_then(|user| sshd::takes_password(&user)),
+            password_login: on.then(takes_password).flatten(),
             // It lets in every user of the device that has a key.
             user_allowed: Some(true),
             managed: drop_in != DropIn::Missing,
@@ -78,11 +118,11 @@ impl SshServer for OpenSsh {
         if sshd::installed() && !sshd::includes_drop_ins() {
             return Err("sshdNoInclude");
         }
-        administrator::run(Task::RemoteAccessOn, failure)
+        change(Task::RemoteAccessOn)
     }
 
     fn disable(&self) -> Result<(), Code> {
-        administrator::run(Task::RemoteAccessOff, failure)
+        change(Task::RemoteAccessOff)
     }
 
     fn names_accepted_key(&self) -> bool {
@@ -93,6 +133,15 @@ impl SshServer for OpenSsh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_server_waits_only_when_its_own_port_is_in_the_listening_state() {
+        let table = |local: &str, state: &str| format!("  sl  local_address rem_address   st\n   0: {local} 00000000:0000 {state} 00000000:00000000");
+        assert!(waits(&table("00000000:0016", "0A")));
+        assert!(!waits(&table("00000000:0016", "01")));
+        assert!(!waits(&table("0100007F:0277", "0A")));
+        assert!(!waits("  sl  local_address rem_address   st"));
+    }
 
     #[test]
     fn a_new_server_starts_with_our_settings_and_a_failed_one_leaves_none() {

@@ -8,12 +8,7 @@ use crate::platform::{
     imp::posix::ROOT_GROUP,
     ssh_server::{settings_text, EXPOSE_AUTH_INFO, SETTINGS},
 };
-use std::{
-    net::{SocketAddr, TcpStream},
-    path::Path,
-    process::Stdio,
-    time::Duration,
-};
+use std::{path::Path, process::Stdio};
 
 pub const SSHD: &str = "/usr/sbin/sshd";
 const SSHD_CONFIG: &str = "/etc/ssh/sshd_config";
@@ -114,12 +109,6 @@ fn sshd_accepts(dir: &Path, text: &str) -> bool {
 /// Whether this device has the server at all.
 pub fn installed() -> bool {
     Path::new(SSHD).exists()
-}
-
-/// Whether the server takes connections of this device.
-pub fn listening() -> bool {
-    let address = SocketAddr::from(([127, 0, 0, 1], 22));
-    TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
 }
 
 /// Whether the server takes a password from `user`. It asks which methods the server offers, without trying any.

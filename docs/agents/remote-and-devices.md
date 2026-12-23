@@ -59,3 +59,15 @@ Rules for `src/devices/` and `src-tauri/src/remote/`, `actions/`, `apps/`, `capa
   - Applications tab (`device-apps.ts`): search + sort (pinned <= `MAX_PINNED` 24, opened from here, running, alphabetical). Quick start marks live in `mirror-quick.json` (`remote/mirror_quick.rs`, max 32 total / `MAX_MIRRORS_PER_PEER`), auto-open once on launch or within `LOOK_FOR` (10 min), never reopen after user closes.
   - Prioritize smoothness (`smoothMirror`, Local-only, `remote/smooth.rs`, `platform::LinkPriority`): holds `ifconfig awdl0 down`/`up` via sudo rule while any mirror is live; fails if command does not run.
 - **Apps & Actions (`apps.rs`, `actions.rs`):** open remote apps only by scanned bundle id -> `/usr/bin/open <scanned path>`. Store app icons in `<remote>/icons` hashed, sanitized via `clean_png` (<= 256 px, <= 256 KiB; sole Tauri asset protocol scope). Define actions locally only; run with `env_clear` + `ENV_ALLOWED`, kill process group on end, hide command text from remote reads, drop schedules when a peer loses access/Actions.
+
+## Two systems by hand
+
+`remote/service/by_hand.rs` is this device without its window: the real service in a folder of its own, told what to do by one JSON line at a time. Use it to pair with the app of another system, for example in a virtual machine, without touching the installed app. It is an ignored test:
+
+```bash
+HOME=$D LAZY_WORKER_BY_HAND=$D LAZY_WORKER_TEST_PROGRAM=<built lazy-worker> cargo test a_device_by_hand -- --ignored --nocapture
+{"do":"pair","user":"me","host":"192.168.64.4","code":"123456"}
+{"do":"call","id":"<device id>","request":{"command":"getStatuses"}}
+```
+
+Keep `$D` short: the path of a socket holds at most 104 bytes on macOS. The key lives in memory, so a new run pairs again. To let the other system connect here, run an `sshd` of your own on another port, and give `LAZY_WORKER_TEST_HELPER` a script that sets `HOME=$D` and starts the built program.

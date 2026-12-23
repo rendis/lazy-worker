@@ -32,6 +32,7 @@ mod terminal;
 pub mod tray_icon;
 mod web_page;
 mod web_process;
+mod whiteboard_host;
 mod window;
 
 pub use super::unsupported::screen;
@@ -84,6 +85,7 @@ pub fn system() -> System {
         clipboard: clipboard(),
         settings: settings(),
         web_page: web_page::adapter(),
+        whiteboard_host: whiteboard_host::adapter(),
         capabilities: Capabilities {
             processes: true,
             jobs: true,
@@ -97,8 +99,10 @@ pub fn system() -> System {
             login_item: true,
             settings: true,
             launcher: true,
+            whiteboard: true,
             discovery: true,
             remote_login: true,
+            remote_files: true,
             ..Capabilities::none()
         },
         ..unsupported::system()

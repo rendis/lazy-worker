@@ -165,7 +165,7 @@ export async function openCapturePreview(options: CapturePreviewOptions): Promis
     }
   };
 
-  footer.append(cancelBtn, shareBtn, copyBtn, saveBtn);
+  footer.append(cancelBtn, ...(desktop.sharesPictures ? [shareBtn] : []), copyBtn, saveBtn);
   dialog.append(header, frame, notice, status, footer);
   const cancel = () => dialog.close();
   options.signal?.addEventListener("abort", cancel);

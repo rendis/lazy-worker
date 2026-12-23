@@ -1,7 +1,20 @@
 //! The Linux adapter of `Documents`.
 
-use crate::platform::{zip, BackupExclusion, Code, Documents, UNSUPPORTED};
+use super::bus;
+use crate::platform::{zip, BackupExclusion, Code, Documents};
+use gtk::{
+    gio::{prelude::FileExt, AppInfo, AppLaunchContext, File},
+    glib::ToVariant,
+};
 use std::{fs, path::Path, sync::Arc};
+
+const NOT_OPENED: Code = "filesOpenFailed";
+/// The file manager of the desktop, whichever it is.
+const FILE_MANAGER: bus::Object = bus::Object {
+    service: "org.freedesktop.FileManager1",
+    path: "/org/freedesktop/FileManager1",
+    interface: "org.freedesktop.FileManager1",
+};
 
 pub fn adapter() -> Arc<dyn Documents> {
     Arc::new(Desktop)
@@ -10,12 +23,15 @@ pub fn adapter() -> Arc<dyn Documents> {
 struct Desktop;
 
 impl Documents for Desktop {
-    fn open(&self, _: &Path) -> Result<(), Code> {
-        Err(UNSUPPORTED)
+    /// The entry of an application opens as text here, so a file that arrived never starts a program.
+    fn open(&self, file: &Path) -> Result<(), Code> {
+        AppInfo::launch_default_for_uri(&File::for_path(file).uri(), AppLaunchContext::NONE).map_err(|_| NOT_OPENED)
     }
 
-    fn reveal(&self, _: &Path) -> Result<(), Code> {
-        Err(UNSUPPORTED)
+    fn reveal(&self, file: &Path) -> Result<(), Code> {
+        let files = (vec![File::for_path(file).uri().to_string()], "").to_variant();
+        let shown = bus::session().and_then(|bus| FILE_MANAGER.call(&bus, "ShowItems", Some(&files), "()"));
+        shown.map(|_| ()).map_err(|_| NOT_OPENED)
     }
 
     /// Linux checks no file for where it came from. A program that arrives cannot run until the person allows it, since a

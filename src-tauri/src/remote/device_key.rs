@@ -49,12 +49,12 @@ impl Stored {
 
 impl PassphraseStore for Stored {
     fn get(&self, device: &str) -> Result<Option<Secret>, &'static str> {
-        let Some(bytes) = self.0.get(Self::name(device)).map_err(|_| "identityKeyFailed")? else { return Ok(None) };
+        let Some(bytes) = self.0.get(Self::name(device))? else { return Ok(None) };
         let text = std::str::from_utf8(&bytes).map_err(|_| "identityKeyFailed")?;
         Ok(Some(Zeroizing::new(text.to_owned())))
     }
     fn set(&self, device: &str, passphrase: &str) -> Result<(), &'static str> {
-        self.0.set(Self::name(device), passphrase.as_bytes()).map_err(|_| "identityKeyFailed")
+        self.0.set(Self::name(device), passphrase.as_bytes())
     }
 }
 

@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { defaultWhiteboardShortcut, type LauncherShortcut } from "../desktop-types";
 import { native } from "../preview/base";
 import { call } from "./call";
+import { system } from "../system";
 
 export type WhiteboardRect = { x: number; y: number; width: number; height: number };
 export type WhiteboardPoint = { x: number; y: number };
@@ -510,6 +511,8 @@ export const whiteboardBridge = {
   async recognizeWhiteboardInk(width: number, height: number, pixelsBase64: string): Promise<string> {
     return call("recognizeWhiteboardInk", { width, height, pixelsBase64 });
   },
+  /** Whether the system has a window to share a picture with an app or a person: no desktop of Linux has one. */
+  sharesPictures: system.name !== "linux",
   async shareWhiteboardImage(pngBase64: string): Promise<void> {
     if (native) return call("shareWhiteboardImage", { pngBase64 });
     const bytes = Uint8Array.from(atob(pngBase64), c => c.charCodeAt(0));

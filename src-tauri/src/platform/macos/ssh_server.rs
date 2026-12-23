@@ -2,7 +2,11 @@
 
 use super::administrator::{self, group_allows, group_step, LAUNCHCTL};
 use crate::platform::{safe_current_user, safe_user, unix::sshd::{self, DropIn}, Code, RemoteLoginFacts, SshServer};
-use std::sync::Arc;
+use std::{
+    net::{SocketAddr, TcpStream},
+    sync::Arc,
+    time::Duration,
+};
 
 const GROUP: &str = "com.apple.access_ssh";
 const SERVICE: &str = "system/com.openssh.sshd";
@@ -37,10 +41,16 @@ fn disable_script() -> String {
     format!("{LAUNCHCTL} bootout {SERVICE} > /dev/null 2>&1; {LAUNCHCTL} disable {SERVICE}")
 }
 
+/// Whether the server takes connections of this device.
+fn listening() -> bool {
+    let address = SocketAddr::from(([127, 0, 0, 1], 22));
+    TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
+}
+
 impl SshServer for RemoteLogin {
     fn status(&self) -> RemoteLoginFacts {
         let user = safe_current_user();
-        let on = sshd::listening();
+        let on = listening();
         let drop_in = sshd::drop_in();
         RemoteLoginFacts {
             on,
@@ -57,7 +67,7 @@ impl SshServer for RemoteLogin {
             return Err("sshdNoInclude");
         }
         let script = safe_current_user().and_then(|user| enable_script(&user)).ok_or(FAILED)?;
-        let prompt = if sshd::drop_in() != DropIn::Missing && sshd::listening() {
+        let prompt = if sshd::drop_in() != DropIn::Missing && listening() {
             "Lazy Worker needs your permission to update the SSH protection of this device: keys only, ed25519 keys only, modern encryption, and a check of which paired key logs in."
         } else {
             "Lazy Worker needs your permission to turn on remote access to this device, for ed25519 keys only."

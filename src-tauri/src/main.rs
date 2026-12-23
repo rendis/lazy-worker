@@ -716,7 +716,8 @@ fn main() {
             match remote::mailbox::Mailbox::open(
                 directory.join("mailbox"),
                 app.path().home_dir().ok(),
-                app.path().download_dir().ok(),
+                // A Linux user without the folders of a desktop has no name for it.
+                app.path().download_dir().or_else(|_| app.path().home_dir().map(|home| home.join("Downloads"))).ok(),
                 remote::mailbox::AppHost(app.handle().clone()),
             ) {
                 Ok(mailbox) => {
