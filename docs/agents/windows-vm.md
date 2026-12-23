@@ -63,6 +63,23 @@ $vm stop
 
 `click` takes the pixels of the last `shot`, so do not scale the picture before you measure. Photograph again after each click: do not click twice on a guess.
 
+## Pair it with the Mac
+
+Never use the installed app of the Mac for a test. Use one of these:
+
+- **Without a window on the Mac**, which is enough for most changes: `scripts/device-by-hand.sh`, explained in [Two systems by hand](remote-and-devices.md#two-systems-by-hand).
+- **With the screens of both**: Lazy Worker Dev on the Mac, with `npm run tauri dev`. Its data is apart from the installed app.
+
+Windows opens the connection in both directions, so **the remote access that has to be on is always the one of the Mac**, and nothing is turned on at Windows.
+
+1. **The Mac controls Windows:** on Windows, **Devices → Allow control**, choose what the Mac may do, and it shows a code. On the Mac, **Connect a device**, choose the Windows device and type the code.
+2. **Windows controls the Mac:** on the Mac, **Devices → Allow control** makes the code. On Windows, **Connect a device** and type it.
+3. Try what the change touches in both directions, and compare it with [What works on each system](../platforms.md): tools, actions, terminal, mailbox, shared internet and the Hub.
+4. Turn the remote access of the Mac off and on: the page of the Windows device says that it is offline, and it comes back by itself.
+5. When you finish, **Forget** the device on both sides.
+
+Two Windows devices cannot be paired with each other yet.
+
 ## Test the installer as a person would
 
 1. Build both with `node scripts/windows-installers.mjs --out <folder>`. It needs `windowsBuilder` in `.release.local.json`. For this machine, with the address that `vm.sh status` gives:

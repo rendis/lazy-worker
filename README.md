@@ -5,8 +5,8 @@
 <h1 align="center">Lazy Worker</h1>
 
 <p align="center">
-  <strong>Control your Macs, route your AI tools, and work without limits.</strong><br>
-  Peer-to-peer Mac control with native App Mirror over SSH, multi-Mac AI gateways with Keychain-bound keys, macOS power tools, and encrypted local meeting notes — with no accounts and no cloud servers.
+  <strong>Control your devices, route your AI tools, and work without limits.</strong><br>
+  Mac, Windows and Ubuntu devices that use each other over SSH, AI apps with your own keys, power tools, boards, and encrypted local meeting notes — with no accounts and no cloud servers.
 </p>
 
 <p align="center">
@@ -25,6 +25,7 @@
   <a href="#awake">Awake</a> ·
   <a href="#meetings">Meetings</a> ·
   <a href="#boards">Boards</a> ·
+  <a href="#what-works-on-each-system">Systems</a> ·
   <a href="#privacy--architecture">Privacy</a> ·
   <a href="#install">Install</a> ·
   <a href="docs/user-guide.md">User guide</a>
@@ -219,15 +220,46 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 
 <br>
 
+## What works on each system
+
+The Mac has every feature and Ubuntu does what the Mac does. Windows has part of it, and the rest is on the list below. [Every feature, system by system](docs/platforms.md) has the whole table.
+
+<!-- platforms: written by `npm run docs:platforms` -->
+
+One device controls and the other is controlled. This is how much of what two devices do together works today:
+
+| | Mac is controlled | Windows is controlled | Ubuntu is controlled |
+| --- | :-: | :-: | :-: |
+| **A Mac controls** | 10 of 10 | 6 of 10 | 10 of 10 |
+| **A Windows device controls** | 7 of 10 | Not yet | 7 of 10 |
+| **An Ubuntu device controls** | 10 of 10 | 6 of 10 | 10 of 10 |
+
+**What is pending.** The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of its desktop. All of this can be done on Windows. The effort is an estimate, from what similar parts took on Ubuntu.
+
+| On Windows | Effort | What it takes |
+| --- | --- | --- |
+| Turn handwriting into text | Low | Bring the recognizer that Ubuntu uses in the installer. |
+| Stay awake with the lid closed | Low | Change your power plan with your permission, and put it back at the end. |
+| Glass window | Low | Windows 11 already gives this material to apps. |
+| Offer its own apps to other devices | Medium | List the installed apps, and open and quit them when another device asks. |
+| Files of another device | Medium | Send files through the connection that Windows opens, because it runs no SSH server. |
+| Two Windows devices together | High | One of the two must accept the connection, and today both only open it. |
+| Meetings, complete | High | Record only the call, look at its window and run the models with parts of Windows. The library and the summaries are already shared code. |
+| Screen and apps of another device | High | Show the picture of the other device, and share its own with its mouse and keyboard. |
+
+<!-- /platforms -->
+
+<br>
+
 ## Windows
 
 Lazy Worker for Windows 11 is in the [downloads](#windows-11), and it is still being tested.
 
 > **How far it has been tested.** Only on virtual machines so far: Windows 11 on ARM64, and the x64 version under the emulation of that same Windows. Nobody has run it on a physical PC yet, so several screens, a pen, sleep and a laptop battery are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. The installer has no Windows certificate, so Windows warns about it, and [Smart App Control](#windows-11) can block it. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
 
-The Windows device opens the connection to your Mac, also when the Mac is the one that controls it. No port stays open on Windows, and **the Mac needs its remote access on**.
+The Windows device opens the connection to your Mac or Ubuntu device, also when that one controls it. No port stays open on Windows, and **the other device needs its remote access on**.
 
-It keeps the device awake, opens Claude and Codex with your own providers, draws on the screen, and shares tools, actions, terminal, mailbox and internet with your devices. The screen, the files and the app windows of a device, and recording meetings, are not there yet. [What works on each system](docs/platforms.md) lists every feature.
+It keeps the device awake, opens Claude and Codex with your own providers, draws on the screen, and shares tools, actions, terminal, mailbox and internet with your devices. The screen, the files and the app windows of a device, and recording meetings, are [pending](#what-works-on-each-system).
 
 What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows).
 
@@ -236,8 +268,6 @@ What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-wo
 ## Ubuntu
 
 Lazy Worker for Ubuntu 26.04 is in the [downloads](#ubuntu-2604), and it is still being tested. It does what the Mac does, in both directions: an Ubuntu device and a Mac control each other, share internet, pass files, and open the screen and the applications of the other. It also records meetings, with every model on the device.
-
-Every feature, system by system, and what two devices do together: [What works on each system](docs/platforms.md).
 
 > **How far it has been tested.** Only on a virtual machine so far, on ARM64. The x64 package is built and installed automatically, and nobody has used it yet. A physical device, a graphics card, several screens, a touch screen, a pen and a real laptop lid are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
 
@@ -252,7 +282,7 @@ The rest is in [Lazy Worker on Ubuntu](docs/user-guide.md#lazy-worker-on-ubuntu)
 
 ## Shared across the whole workspace
 
-Every pillar lives inside the same calm macOS desktop shell:
+Every pillar lives inside the same calm window:
 
 <table>
   <tr>
@@ -277,7 +307,7 @@ Every pillar lives inside the same calm macOS desktop shell:
 
 ## Privacy &amp; architecture
 
-- **No account, no telemetry, no backend:** settings, vault data, and logs stay on your Macs. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
+- **No account, no telemetry, no backend:** settings, vault data, and logs stay on your devices. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
 - **Encrypted Meetings, no audio kept:** audio is encrypted with a key held only in memory and deleted once the meeting is processed; transcripts, summaries, notes, and voiceprints are sealed with **XChaCha20-Poly1305**, keyed in the macOS Keychain, unlocked with Touch ID, and recoverable via a 24-word BIP39 phrase.
 - **Peer-to-peer SSH everywhere:** all inter-device features run over key-only SSH + `yamux` after a 6-digit SPAKE2 handshake. Every app server binds to `127.0.0.1` only.
 - **Strict permission boundaries:** Accessibility is requested only for Appear active and Hide while sharing; Screen Recording only for shared-slide capture or App Mirror; remote permissions are enforced locally on the target Mac.

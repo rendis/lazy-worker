@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { previewSystem } from "../bridge/preview/facts.ts";
 import type { SystemFacts } from "../bridge/system.ts";
-import { platformsDocument } from "../../scripts/platforms-doc.mjs";
+import { platformsDocument, platformsSummary } from "../../scripts/platforms-doc.mjs";
 import { topics } from "./articles.ts";
-import { features, onDevice, platforms, shared, works } from "./platforms.ts";
+import { effortBetween, features, missing, onDevice, platforms, shared, works } from "./platforms.ts";
 
 const has = (facts: SystemFacts, need: string): boolean =>
   need.startsWith("awake.") ? facts.awake[need.slice(6) as keyof SystemFacts["awake"]] : facts.can[need as keyof SystemFacts["can"]];
@@ -42,6 +42,17 @@ test("a device that opens the connection itself controls no other like it, and a
   }
 });
 
+test("what is pending says how much work it is, and nothing else does", () => {
+  const pending = features.filter(feature => platforms.some(({ id }) => feature[id] === "todo" || feature.sides?.controls[id] === "todo" || feature.sides?.controlled[id] === "todo"));
+  assert.deepEqual(pending.filter(feature => !feature.pending).map(feature => feature.name), []);
+  // Controlling another Windows device is the limit of a feature that works.
+  assert.deepEqual(features.filter(feature => feature.pending && !pending.includes(feature)).map(feature => feature.name), ["platformPairRow"]);
+  assert.deepEqual(Object.keys(missing).filter(part => !features.some(feature => feature.pending === part)), []);
+  for (const feature of shared) for (const from of platforms) for (const to of platforms) {
+    assert.equal(effortBetween(feature, from.id, to.id) !== undefined, onDevice(feature, from.id, to.id) === "todo", feature.name);
+  }
+});
+
 test("every tool has its features in the table", () => {
   const listed = new Set(features.map(feature => feature.topic));
   // The Quick launcher is one feature, listed with the app.
@@ -51,4 +62,5 @@ test("every tool has its features in the table", () => {
 test("docs/platforms.md is the table of today", () => {
   const written = readFileSync(new URL("../../docs/platforms.md", import.meta.url), "utf8");
   assert.equal(written, platformsDocument(), "run npm run docs:platforms");
+  assert.ok(readFileSync(new URL("../../README.md", import.meta.url), "utf8").includes(platformsSummary()), "run npm run docs:platforms");
 });

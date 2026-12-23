@@ -1,7 +1,7 @@
 // The section of the landing page that says what works on each system, from the same list as Help and docs/platforms.md
 // (src/help/platforms.ts). Both languages are in the page, and the style shows the one of the reader.
 import { topics } from "../src/help/articles.ts";
-import { cells, features, onDevice, platforms, shared, works } from "../src/help/platforms.ts";
+import { cells, effortBetween, efforts, features, missing, onDevice, platforms, shared, works } from "../src/help/platforms.ts";
 import { messages } from "../src/i18n/messages.ts";
 
 const escape = text => text.replace(/[&<>"]/g, sign => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]);
@@ -16,6 +16,8 @@ const signs = {
 };
 const svg = (content, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${content}</svg>`;
 const mark = state => `<span class="fit-mark" data-state="${state}">${svg(signs[state])}<span class="sr-only">${say(cells[state].label)}</span></span>`;
+/** How much work a pending part is: one, two or three bars, and its words. */
+const effort = level => `<span class="effort" data-effort="${level}"><span aria-hidden="true"><i></i><i></i><i></i></span>${say(efforts[level])}</span>`;
 const laptop = '<rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19"/>';
 const monitor = '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8.5 20h7"/>';
 const drawings = { macos: laptop, windows: monitor, linux: laptop };
@@ -35,8 +37,9 @@ export function platformsSection() {
   const states = feature => Object.fromEntries(platforms.flatMap(a => platforms.map(b => [`${a.id}-${b.id}`, onDevice(feature, a.id, b.id)])));
   const tiles = shared.map(feature => {
     const all = states(feature);
-    return `<li class="pair-item" data-state="${all[`${from}-${to}`]}" data-pairs="${escape(JSON.stringify(all))}">
-              ${Object.keys(cells).map(state => mark(state)).join("")}<span>${say(feature.name)}</span></li>`;
+    const work = Object.fromEntries(platforms.flatMap(a => platforms.map(b => [`${a.id}-${b.id}`, effortBetween(feature, a.id, b.id)])));
+    return `<li class="pair-item" data-state="${all[`${from}-${to}`]}" data-pairs="${escape(JSON.stringify(all))}" data-work="${escape(JSON.stringify(work))}">
+              ${Object.keys(cells).map(state => mark(state)).join("")}<span>${say(feature.name)}</span>${Object.keys(efforts).map(level => effort(level)).join("")}</li>`;
   }).join("\n            ");
   const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) })).filter(({ own }) => own.length).map(({ topic, own }, index) => `<details class="fit-group"${index === 1 ? " open" : ""}>
             <summary><span class="fit-name">${say(topic.title)}</span>${platforms.map(({ id, label }) =>
@@ -44,7 +47,7 @@ export function platformsSection() {
             <table class="fit-table">
               <thead><tr><th scope="col">${say("platformFeature")}</th>${platforms.map(({ label }) => `<th scope="col">${label}</th>`).join("")}</tr></thead>
               <tbody>${own.map(feature => `
-                <tr><th scope="row">${say(feature.name)}${feature.note ? `<small>${say(feature.note)}</small>` : ""}</th>${platforms.map(({ id }) => `<td>${mark(feature[id])}</td>`).join("")}</tr>`).join("")}
+                <tr><th scope="row">${say(feature.name)}${feature.note ? `<small>${say(feature.note)}</small>` : ""}</th>${platforms.map(({ id }) => `<td>${mark(feature[id])}${feature[id] === "todo" ? `<small>${say(efforts[missing[feature.pending].effort])}</small>` : ""}</td>`).join("")}</tr>`).join("")}
               </tbody>
             </table>
           </details>`).join("\n          ");
@@ -72,6 +75,11 @@ export function platformsSection() {
         <div class="fit-groups">
           ${groups}
         </div>
+        <h3 class="fit-title">${say("platformPendingTitle")}</h3>
+        <p class="section-sub">${say("platformPendingText")}</p>
+        <ul class="todo-list">
+          ${Object.values(missing).map(({ name, takes, effort: level }) => `<li><strong>${say(name)}</strong>${effort(level)}<p>${say(takes)}</p></li>`).join("\n          ")}
+        </ul>
       </div>
     </section>`;
 }

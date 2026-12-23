@@ -5,14 +5,15 @@ import { setHidden } from "../ui/motion";
 import { segments, tip } from "../ui/ui";
 import { topics } from "./articles";
 import { system } from "../bridge/system";
-import { cells, features, onDevice, platforms, shared, works, type PlatformName, type Support } from "./platforms";
+import { cells, effortBetween, efforts, features, missing, onDevice, platforms, shared, works, type Effort, type PlatformName, type Support } from "./platforms";
 
 /** The table of `platforms.ts`: one row per feature, under its tool, with a column for each system. */
 export function platformTable(translate: (message: Message) => string): HTMLElement {
   const mark = (cell: Support): HTMLElement => h("span", { class: "platform-mark", "data-state": cell, "aria-hidden": "true" }, icon(cells[cell].icon));
-  const answer = (cell: Support): HTMLElement => {
+  const answer = (cell: Support, effort?: Effort): Node[] => {
     const said = translate(cells[cell].label);
-    return tip({ text: said }, mark(cell), h("span", { class: "visually-hidden" }, said));
+    return [tip({ text: said }, mark(cell), h("span", { class: "visually-hidden" }, said)),
+      ...cell === "todo" && effort ? [h("small", {}, translate(efforts[effort]))] : []];
   };
 
   const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) }))
@@ -22,7 +23,7 @@ export function platformTable(translate: (message: Message) => string): HTMLElem
         pending: platforms.some(platform => feature[platform.id] === "todo"),
         root: h("tr", {},
           h("th", { scope: "row" }, translate(feature.name), feature.note ? h("small", {}, translate(feature.note)) : ""),
-          ...platforms.map(platform => h("td", {}, answer(feature[platform.id])))),
+          ...platforms.map(platform => h("td", {}, ...answer(feature[platform.id], feature.pending && missing[feature.pending].effort)))),
       }));
       const root = h("tbody", {},
         h("tr", { class: "platform-group" }, h("th", { scope: "rowgroup", colspan: String(platforms.length + 1) }, translate(topic.title))),
@@ -56,11 +57,23 @@ export function platformTable(translate: (message: Message) => string): HTMLElem
         ...platforms.map(platform => h("th", { scope: "col" }, platform.label,
           h("small", {}, fill(translate("platformCount"), { count: features.filter(feature => works(feature[platform.id])).length, total: features.length })))))),
       ...groups.map(group => group.root)),
-    pairTable(translate, answer));
+    pairTable(translate, answer),
+    pendingList(translate));
+}
+
+/** What is still to do, with how much work each part is. */
+function pendingList(translate: (message: Message) => string): HTMLElement {
+  return h("section", { class: "platform-pairs", "aria-labelledby": "platform-pending-title" },
+    h("h3", { id: "platform-pending-title" }, translate("platformPendingTitle")),
+    h("p", { class: "setting-note" }, translate("platformPendingText")),
+    h("table", { class: "platform-table" },
+      h("tbody", {}, ...Object.values(missing).map(({ name, takes, effort }) => h("tr", {},
+        h("th", { scope: "row" }, translate(name), h("small", {}, translate(takes))),
+        h("td", {}, translate(efforts[effort])))))));
 }
 
 /** What two devices do together: the one that controls is chosen, and each column is one that it controls. */
-function pairTable(translate: (message: Message) => string, answer: (cell: Support) => HTMLElement): HTMLElement {
+function pairTable(translate: (message: Message) => string, answer: (cell: Support, effort?: Effort) => Node[]): HTMLElement {
   const from = segments({
     name: "platform-from", label: translate("platformFrom"), fit: true, attributes: { "data-selection": "all" },
     choices: platforms.map(({ id, label }) => ({ value: id, label })),
@@ -71,7 +84,7 @@ function pairTable(translate: (message: Message) => string, answer: (cell: Suppo
     for (const option of options) option.setAttribute("aria-pressed", String(option.dataset.platformFrom === own));
     delete from.dataset.selection;
     body.replaceChildren(...shared.map(feature => h("tr", {}, h("th", { scope: "row" }, translate(feature.name)),
-      ...platforms.map(({ id }) => h("td", {}, answer(onDevice(feature, own, id)))))));
+      ...platforms.map(({ id }) => h("td", {}, ...answer(onDevice(feature, own, id), effortBetween(feature, own, id)))))));
   };
   for (const option of options) option.addEventListener("click", () => show(option.dataset.platformFrom as PlatformName));
   show(system.name === "other" ? "macos" : system.name);

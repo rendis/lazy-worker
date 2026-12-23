@@ -909,6 +909,85 @@ a {
   color: light-dark(#a35f12, #e0a45c);
 }
 
+.effort {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.effort > [aria-hidden] {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.effort i {
+  width: 3px;
+  height: 5px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.3;
+}
+
+.effort i:nth-child(2) {
+  height: 8px;
+}
+
+.effort i:nth-child(3) {
+  height: 11px;
+}
+
+.effort i:first-child,
+.effort[data-effort="medium"] i:nth-child(2),
+.effort[data-effort="high"] i {
+  opacity: 1;
+}
+
+.pair-item > .effort {
+  display: none;
+  margin-inline-start: auto;
+}
+
+.pair-item[data-effort="low"] > .effort[data-effort="low"],
+.pair-item[data-effort="medium"] > .effort[data-effort="medium"],
+.pair-item[data-effort="high"] > .effort[data-effort="high"] {
+  display: inline-flex;
+}
+
+.todo-list {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 2.5rem;
+}
+
+.todo-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: start;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding-block: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.todo-list strong {
+  font-weight: 560;
+}
+
+.todo-list p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .fit-title {
   margin: 3.5rem 0 0.75rem;
   font-size: 1.35rem;
@@ -1288,6 +1367,7 @@ a {
     width: 100%;
   }
   .pair-stage,
+  .todo-list,
   .pair-list {
     grid-template-columns: 1fr;
   }

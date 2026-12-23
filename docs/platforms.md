@@ -16,24 +16,24 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Quick launcher from any app | ✅ | ✅ | ✅ |
 | Notices of the system | ✅ | ✅ | ✅ |
 | Updates by itself | ✅ | ✅ | ✅ |
-| Glass window<br><sub>The Ubuntu desktop gives apps no glass.</sub> | ✅ | ⏳ | — |
+| Glass window<br><sub>The Ubuntu desktop gives apps no glass.</sub> | ✅ | ⏳<br><sub>Low effort</sub> | — |
 | Stay out of a shared screen<br><sub>On Windows your drawings and boards show. On Ubuntu the Quick launcher and the drawing bar show.</sub> | ✅ | 🟡 | 🟡 |
 
 ## Meetings
 
 | Feature | Mac | Windows | Ubuntu |
 | --- | :-: | :-: | :-: |
-| Record a call without a bot, with your microphone apart<br><sub>The Mac needs an Apple chip and version 14.2 or later.</sub> | ✅ | ⏳ | ✅ |
-| Notice that a call started | ✅ | ⏳ | ✅ |
-| Turn the voice into text on the device | ✅ | ⏳ | ✅ |
-| Tell the voices apart and remember them | ✅ | ⏳ | ✅ |
-| Suggest names from the call window<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳ | 🟡 |
-| Keep the shared slides<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳ | 🟡 |
-| Floating window during the meeting | ✅ | ⏳ | ✅ |
-| Summary and tasks with your AI account | ✅ | ⏳ | ✅ |
-| Summary written on the device | ✅ | ⏳ | ✅ |
-| Encrypted library, with folders, tags and search by meaning | ✅ | ⏳ | ✅ |
-| Fingerprint or password to open Meetings | ✅ | ⏳ | ✅ |
+| Record a call without a bot, with your microphone apart<br><sub>The Mac needs an Apple chip and version 14.2 or later.</sub> | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Notice that a call started | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Turn the voice into text on the device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Tell the voices apart and remember them | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Suggest names from the call window<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>High effort</sub> | 🟡 |
+| Keep the shared slides<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>High effort</sub> | 🟡 |
+| Floating window during the meeting | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Summary and tasks with your AI account | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Summary written on the device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Encrypted library, with folders, tags and search by meaning | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Fingerprint or password to open Meetings | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 
 ## Boards
 
@@ -43,7 +43,7 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Replay a drawing step by step | ✅ | ✅ | ✅ |
 | Draw over any app | ✅ | ✅ | ✅ |
 | Capture the screen with your drawings | ✅ | ✅ | ✅ |
-| Turn handwriting into text<br><sub>The Mac needs Tesseract installed. On Ubuntu it comes with Lazy Worker.</sub> | ✅ | ⏳ | ✅ |
+| Turn handwriting into text<br><sub>The Mac needs Tesseract installed. On Ubuntu it comes with Lazy Worker.</sub> | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
 
 ## Devices
 
@@ -56,9 +56,9 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Terminal, in both directions | ✅ | ✅ | ✅ |
 | Mailbox for texts, files and secrets | ✅ | ✅ | ✅ |
 | Open and quit apps of another device<br><sub>Windows opens those of a Mac or Ubuntu, and does not offer its own yet.</sub> | ✅ | 🟡 | ✅ |
-| Files of another device | ✅ | ⏳ | ✅ |
-| Screen of another device | ✅ | ⏳ | ✅ |
-| An app of another device in a window here | ✅ | ⏳ | ✅ |
+| Files of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Screen of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| An app of another device in a window here | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Pause what cuts the Wi-Fi while you use that window<br><sub>Only the Mac has the services that cause it.</sub> | ✅ | — | — |
 
 ## AI apps
@@ -76,7 +76,7 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Feature | Mac | Windows | Ubuntu |
 | --- | :-: | :-: | :-: |
 | Keep the device and its screen awake | ✅ | ✅ | ✅ |
-| Stay awake with the lid closed<br><sub>On Windows it means changing your power plan.</sub> | ✅ | ⏳ | ✅ |
+| Stay awake with the lid closed<br><sub>On Windows it means changing your power plan.</sub> | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
 | Keep the disk awake<br><sub>Only the Mac lets an app ask for it.</sub> | ✅ | — | — |
 | Turn the screen on at start<br><sub>Windows no longer lets an app ask for it.</sub> | ✅ | — | ✅ |
 | Appear active<br><sub>Ubuntu asks for permission once.</sub> | ✅ | ✅ | ✅ |
@@ -94,10 +94,10 @@ One device controls and the other is controlled, and what they do together depen
 | Saved and scheduled actions | ✅ | ✅ | ✅ |
 | Terminal, in both directions | ✅ | ✅ | ✅ |
 | Mailbox for texts, files and secrets | ✅ | ✅ | ✅ |
-| Open and quit apps of another device | ✅ | ⏳ | ✅ |
-| Files of another device | ✅ | ⏳ | ✅ |
-| Screen of another device | ✅ | ⏳ | ✅ |
-| An app of another device in a window here | ✅ | ⏳ | ✅ |
+| Open and quit apps of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Files of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Screen of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| An app of another device in a window here | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Shared internet, in both directions | ✅ | ✅ | ✅ |
 | Lend your AI servers to your devices | ✅ | ✅ | ✅ |
 
@@ -105,16 +105,16 @@ One device controls and the other is controlled, and what they do together depen
 
 | Feature | Mac | Another Windows | Ubuntu |
 | --- | :-: | :-: | :-: |
-| Tools of another device | ✅ | ⏳ | ✅ |
-| Saved and scheduled actions | ✅ | ⏳ | ✅ |
-| Terminal, in both directions | ✅ | ⏳ | ✅ |
-| Mailbox for texts, files and secrets | ✅ | ⏳ | ✅ |
-| Open and quit apps of another device | ✅ | ⏳ | ✅ |
-| Files of another device | ⏳ | ⏳ | ⏳ |
-| Screen of another device | ⏳ | ⏳ | ⏳ |
-| An app of another device in a window here | ⏳ | ⏳ | ⏳ |
-| Shared internet, in both directions | ✅ | ⏳ | ✅ |
-| Lend your AI servers to your devices | ✅ | ⏳ | ✅ |
+| Tools of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Saved and scheduled actions | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Terminal, in both directions | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Mailbox for texts, files and secrets | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Open and quit apps of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Files of another device | ⏳<br><sub>Medium effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>Medium effort</sub> |
+| Screen of another device | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> |
+| An app of another device in a window here | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> |
+| Shared internet, in both directions | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Lend your AI servers to your devices | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 
 ### An Ubuntu device controls
 
@@ -124,11 +124,28 @@ One device controls and the other is controlled, and what they do together depen
 | Saved and scheduled actions | ✅ | ✅ | ✅ |
 | Terminal, in both directions | ✅ | ✅ | ✅ |
 | Mailbox for texts, files and secrets | ✅ | ✅ | ✅ |
-| Open and quit apps of another device | ✅ | ⏳ | ✅ |
-| Files of another device | ✅ | ⏳ | ✅ |
-| Screen of another device | ✅ | ⏳ | ✅ |
-| An app of another device in a window here | ✅ | ⏳ | ✅ |
+| Open and quit apps of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Files of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Screen of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| An app of another device in a window here | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Shared internet, in both directions | ✅ | ✅ | ✅ |
 | Lend your AI servers to your devices | ✅ | ✅ | ✅ |
+
+## What is pending on Windows
+
+The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of its desktop. All of this can be done on Windows. The effort is an estimate, from what similar parts took on Ubuntu.
+
+**Low** is one piece that Windows already offers. **Medium** is several pieces. **High** is a whole part to build and to try on real devices.
+
+| On Windows | Effort | What it takes |
+| --- | --- | --- |
+| Turn handwriting into text | Low | Bring the recognizer that Ubuntu uses in the installer. |
+| Stay awake with the lid closed | Low | Change your power plan with your permission, and put it back at the end. |
+| Glass window | Low | Windows 11 already gives this material to apps. |
+| Offer its own apps to other devices | Medium | List the installed apps, and open and quit them when another device asks. |
+| Files of another device | Medium | Send files through the connection that Windows opens, because it runs no SSH server. |
+| Two Windows devices together | High | One of the two must accept the connection, and today both only open it. |
+| Meetings, complete | High | Record only the call, look at its window and run the models with parts of Windows. The library and the summaries are already shared code. |
+| Screen and apps of another device | High | Show the picture of the other device, and share its own with its mouse and keyboard. |
 
 Windows and Ubuntu together have not been tried between two real devices yet: Ubuntu was tried with a stand-in for the Windows one.

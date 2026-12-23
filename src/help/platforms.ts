@@ -17,6 +17,23 @@ export const platforms: readonly { id: PlatformName; label: string; dials?: true
   { id: "linux", label: "Ubuntu" },
 ];
 
+/** How much work a pending part is. `low`: one piece that the system already offers. `medium`: several. `high`: a whole part to build and try on real devices. */
+export type Effort = "low" | "medium" | "high";
+export const efforts: Record<Effort, Message> = { low: "platformEffortLow", medium: "platformEffortMedium", high: "platformEffortHigh" };
+
+/** What is still to do, all of it on Windows today: each part, how much work it is and what it takes. The easiest goes first. */
+export const missing = {
+  handwriting: { effort: "low", name: "platformHandwritingRow", takes: "platformHandwritingTakes" },
+  lid: { effort: "low", name: "platformLidRow", takes: "platformLidTakes" },
+  glass: { effort: "low", name: "platformGlassRow", takes: "platformGlassTakes" },
+  applications: { effort: "medium", name: "platformOfferAppsName", takes: "platformOfferAppsTakes" },
+  files: { effort: "medium", name: "platformFilesRow", takes: "platformFilesTakes" },
+  link: { effort: "high", name: "platformLinkName", takes: "platformLinkTakes" },
+  meetings: { effort: "high", name: "platformMeetingsName", takes: "platformMeetingsTakes" },
+  display: { effort: "high", name: "platformDisplayName", takes: "platformDisplayTakes" },
+} as const satisfies Record<string, { effort: Effort; name: Message; takes: Message }>;
+export type Missing = keyof typeof missing;
+
 type Everywhere = Record<PlatformName, Support>;
 /** What two devices do together, by the side that each one takes: `controls` uses it on the other, `controlled` offers it. */
 export type Sides = { controls: Everywhere; controlled: Everywhere };
@@ -28,17 +45,19 @@ export type Feature = Everywhere & {
   needs?: SystemCapability | `awake.${keyof SystemFacts["awake"]}`;
   note?: Message;
   sides?: Sides;
+  /** The part of `missing` that brings it to the system where it is pending. */
+  pending?: Missing;
 };
 
 /** A feature between two devices. A system that does only one of the sides has it in part. */
-function between(name: Message, windows: Partial<Record<keyof Sides, Support>> = {}, more: Pick<Feature, "needs" | "note"> & { topic?: HelpTopic } = {}): Feature {
+function between(name: Message, windows: Partial<Record<keyof Sides, Support>> = {}, more: Pick<Feature, "needs" | "note" | "pending"> & { topic?: HelpTopic } = {}): Feature {
   const { controls = "yes", controlled = "yes" } = windows;
   return {
     topic: "devices", name, macos: "yes", windows: controls === controlled ? controls : "part", linux: "yes", ...more,
     sides: { controls: { macos: "yes", windows: controls, linux: "yes" }, controlled: { macos: "yes", windows: controlled, linux: "yes" } },
   };
 }
-const pending = { controls: "todo", controlled: "todo" } as const;
+const neither = { controls: "todo", controlled: "todo" } as const;
 
 export const features: readonly Feature[] = [
   { topic: "start", name: "platformTrayRow", macos: "yes", windows: "yes", linux: "yes" },
@@ -47,34 +66,34 @@ export const features: readonly Feature[] = [
   { topic: "start", name: "platformSearchRow", macos: "yes", windows: "yes", linux: "yes", needs: "launcher" },
   { topic: "start", name: "platformNoticesRow", macos: "yes", windows: "yes", linux: "yes", needs: "notifications" },
   { topic: "start", name: "platformUpdatesRow", macos: "yes", windows: "yes", linux: "yes" },
-  { topic: "start", name: "platformGlassRow", macos: "yes", windows: "todo", linux: "no", needs: "glass", note: "platformGlassNote" },
+  { topic: "start", name: "platformGlassRow", macos: "yes", windows: "todo", linux: "no", needs: "glass", note: "platformGlassNote", pending: "glass" },
   { topic: "start", name: "platformSharingRow", macos: "yes", windows: "part", linux: "part", note: "platformSharingNote" },
-  { topic: "meetings", name: "platformRecordRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", note: "platformRecordNote" },
-  { topic: "meetings", name: "platformDetectRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
-  { topic: "meetings", name: "platformTranscriptRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
-  { topic: "meetings", name: "platformVoicesRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
-  { topic: "meetings", name: "platformNamesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformNamesNote" },
-  { topic: "meetings", name: "platformSlidesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformSlidesNote" },
-  { topic: "meetings", name: "platformFloatingRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
-  { topic: "meetings", name: "platformSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
-  { topic: "meetings", name: "platformLocalSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
-  { topic: "meetings", name: "platformLibraryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
-  { topic: "meetings", name: "platformUnlockRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings" },
+  { topic: "meetings", name: "platformRecordRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", note: "platformRecordNote", pending: "meetings" },
+  { topic: "meetings", name: "platformDetectRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformTranscriptRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformVoicesRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformNamesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformNamesNote", pending: "meetings" },
+  { topic: "meetings", name: "platformSlidesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformSlidesNote", pending: "meetings" },
+  { topic: "meetings", name: "platformFloatingRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformLocalSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformLibraryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformUnlockRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
   { topic: "whiteboard", name: "platformBoardsRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
   { topic: "whiteboard", name: "platformReplayRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
   { topic: "whiteboard", name: "platformDrawRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
   { topic: "whiteboard", name: "platformCaptureRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
-  { topic: "whiteboard", name: "platformHandwritingRow", macos: "yes", windows: "todo", linux: "yes", needs: "handwriting", note: "platformHandwritingNote" },
-  { topic: "devices", name: "platformPairRow", macos: "yes", windows: "part", linux: "yes", needs: "discovery", note: "platformPairNote" },
+  { topic: "whiteboard", name: "platformHandwritingRow", macos: "yes", windows: "todo", linux: "yes", needs: "handwriting", note: "platformHandwritingNote", pending: "handwriting" },
+  { topic: "devices", name: "platformPairRow", macos: "yes", windows: "part", linux: "yes", needs: "discovery", note: "platformPairNote", pending: "link" },
   { topic: "devices", name: "platformControlledRow", macos: "yes", windows: "part", linux: "yes", needs: "controlled", note: "platformControlledNote" },
   between("platformToolsRow", {}, { needs: "controlled" }),
   between("platformActionsRow", {}, { needs: "jobs" }),
   between("platformTerminalRow", {}, { needs: "terminal" }),
   between("platformMailboxRow"),
-  between("platformOpenAppsRow", { controlled: "todo" }, { needs: "applications", note: "platformOpenAppsNote" }),
-  between("platformFilesRow", pending, { needs: "remoteFiles" }),
-  between("platformScreenRow", pending, { needs: "screenSharing" }),
-  between("platformWindowsRow", pending, { needs: "deviceWindows" }),
+  between("platformOpenAppsRow", { controlled: "todo" }, { needs: "applications", note: "platformOpenAppsNote", pending: "applications" }),
+  between("platformFilesRow", neither, { needs: "remoteFiles", pending: "files" }),
+  between("platformScreenRow", neither, { needs: "screenSharing", pending: "display" }),
+  between("platformWindowsRow", neither, { needs: "deviceWindows", pending: "display" }),
   { topic: "devices", name: "platformSmoothRow", macos: "yes", windows: "no", linux: "no", note: "platformSmoothNote" },
   { topic: "ai", name: "platformDesktopAppsRow", macos: "yes", windows: "yes", linux: "yes" },
   { topic: "ai", name: "platformTerminalAppsRow", macos: "yes", windows: "yes", linux: "yes", needs: "terminal" },
@@ -82,7 +101,7 @@ export const features: readonly Feature[] = [
   between("platformInternetRow", {}, { topic: "ai" }),
   between("platformHubRow", {}, { topic: "ai" }),
   { topic: "awake", name: "platformAwakeRow", macos: "yes", windows: "yes", linux: "yes", needs: "keepAwake" },
-  { topic: "awake", name: "platformLidRow", macos: "yes", windows: "todo", linux: "yes", needs: "lidSleep", note: "platformLidNote" },
+  { topic: "awake", name: "platformLidRow", macos: "yes", windows: "todo", linux: "yes", needs: "lidSleep", note: "platformLidNote", pending: "lid" },
   { topic: "awake", name: "platformDiskRow", macos: "yes", windows: "no", linux: "no", needs: "awake.disk", note: "platformDiskNote" },
   { topic: "awake", name: "platformWakeScreenRow", macos: "yes", windows: "no", linux: "yes", needs: "awake.userActive", note: "platformWakeScreenNote" },
   { topic: "awake", name: "platformActiveRow", macos: "yes", windows: "yes", linux: "yes", note: "platformActiveNote" },
@@ -102,10 +121,18 @@ export const works = (support: Support): boolean => support === "yes" || support
 
 /** What two devices do together, and whether a device of `from` can do it on one of `to`. */
 export const shared = features.filter((feature): feature is Feature & { sides: Sides } => feature.sides !== undefined);
+const dials = (id: PlatformName): boolean => platforms.find(platform => platform.id === id)?.dials === true;
+/** Neither of the two takes the connection of the other. */
+const apart = (from: PlatformName, to: PlatformName): boolean => dials(from) && dials(to);
 export function onDevice(feature: Feature & { sides: Sides }, from: PlatformName, to: PlatformName): Support {
-  const dials = (id: PlatformName): boolean => platforms.find(platform => platform.id === id)?.dials === true;
-  // Neither of the two takes the connection of the other.
-  if (dials(from) && dials(to)) return "todo";
+  if (apart(from, to)) return "todo";
   const order: readonly Support[] = ["yes", "part", "todo", "no"];
   return order[Math.max(order.indexOf(feature.sides.controls[from]), order.indexOf(feature.sides.controlled[to]))];
+}
+
+/** How much work it is to bring the feature between these two, when it is pending. */
+export function effortBetween(feature: Feature & { sides: Sides }, from: PlatformName, to: PlatformName): Effort | undefined {
+  if (onDevice(feature, from, to) !== "todo") return undefined;
+  // Two that cannot meet wait for that before anything else.
+  return missing[apart(from, to) || !feature.pending ? "link" : feature.pending].effort;
 }

@@ -151,4 +151,5 @@
 .platform-mark[data-state="todo"], .platform-mark[data-state="no"] { color: var(--secondary); }
 .platform-pairs { display: grid; gap: 8px; margin-top: 20px; }
 .platform-pairs h3 { margin: 0; font-size: var(--text-l); }
+.platform-table td { font-size: var(--text-s); }
 .platform-from { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: var(--text-m); }

@@ -432,7 +432,10 @@ function showPair() {
     return value;
   });
   const items = [...pair.querySelectorAll(".pair-item")];
-  for (const item of items) item.dataset.state = JSON.parse(item.dataset.pairs)[`${from}-${to}`];
+  for (const item of items) {
+    item.dataset.state = JSON.parse(item.dataset.pairs)[`${from}-${to}`];
+    item.dataset.effort = JSON.parse(item.dataset.work)[`${from}-${to}`] ?? "";
+  }
   const ready = items.filter((item) => item.dataset.state === "yes").length;
   pair.toggleAttribute("data-apart", ready === 0);
   const words = ready === 0
