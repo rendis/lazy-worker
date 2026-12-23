@@ -26,13 +26,23 @@ export const missing = {
   handwriting: { effort: "low", name: "platformHandwritingRow", takes: "platformHandwritingTakes" },
   lid: { effort: "low", name: "platformLidRow", takes: "platformLidTakes" },
   glass: { effort: "low", name: "platformGlassRow", takes: "platformGlassTakes" },
+  floating: { effort: "low", name: "platformFloatingRow", takes: "platformFloatingTakes" },
+  unlock: { effort: "low", name: "platformUnlockRow", takes: "platformUnlockTakes" },
+  recording: { effort: "medium", name: "platformRecordingName", takes: "platformRecordingTakes" },
+  callWindow: { effort: "medium", name: "platformCallWindowName", takes: "platformCallWindowTakes" },
   applications: { effort: "medium", name: "platformOfferAppsName", takes: "platformOfferAppsTakes" },
+  link: { effort: "medium", name: "platformLinkName", takes: "platformLinkTakes" },
   files: { effort: "medium", name: "platformFilesRow", takes: "platformFilesTakes" },
-  link: { effort: "high", name: "platformLinkName", takes: "platformLinkTakes" },
-  meetings: { effort: "high", name: "platformMeetingsName", takes: "platformMeetingsTakes" },
+  speech: { effort: "high", name: "platformSpeechName", takes: "platformSpeechTakes" },
   display: { effort: "high", name: "platformDisplayName", takes: "platformDisplayTakes" },
 } as const satisfies Record<string, { effort: Effort; name: Message; takes: Message }>;
 export type Missing = keyof typeof missing;
+
+/** What a pending feature waits for: its own work, or only another part that brings it along. */
+export type Wait = Effort | Extract<Missing, "link" | "recording" | "speech" | "callWindow">;
+export const waits: Record<Wait, Message> = {
+  ...efforts, link: "platformWithLink", recording: "platformWithRecording", speech: "platformWithSpeech", callWindow: "platformWithCallWindow",
+};
 
 type Everywhere = Record<PlatformName, Support>;
 /** What two devices do together, by the side that each one takes: `controls` uses it on the other, `controlled` offers it. */
@@ -47,6 +57,8 @@ export type Feature = Everywhere & {
   sides?: Sides;
   /** The part of `missing` that brings it to the system where it is pending. */
   pending?: Missing;
+  /** Set when that part is the work of another feature and this one only comes with it. */
+  follows?: Exclude<Wait, Effort>;
 };
 
 /** A feature between two devices. A system that does only one of the sides has it in part. */
@@ -68,17 +80,17 @@ export const features: readonly Feature[] = [
   { topic: "start", name: "platformUpdatesRow", macos: "yes", windows: "yes", linux: "yes" },
   { topic: "start", name: "platformGlassRow", macos: "yes", windows: "todo", linux: "no", needs: "glass", note: "platformGlassNote", pending: "glass" },
   { topic: "start", name: "platformSharingRow", macos: "yes", windows: "part", linux: "part", note: "platformSharingNote" },
-  { topic: "meetings", name: "platformRecordRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", note: "platformRecordNote", pending: "meetings" },
-  { topic: "meetings", name: "platformDetectRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
-  { topic: "meetings", name: "platformTranscriptRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
-  { topic: "meetings", name: "platformVoicesRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
-  { topic: "meetings", name: "platformNamesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformNamesNote", pending: "meetings" },
-  { topic: "meetings", name: "platformSlidesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformSlidesNote", pending: "meetings" },
-  { topic: "meetings", name: "platformFloatingRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
-  { topic: "meetings", name: "platformSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
-  { topic: "meetings", name: "platformLocalSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
-  { topic: "meetings", name: "platformLibraryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
-  { topic: "meetings", name: "platformUnlockRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "meetings" },
+  { topic: "meetings", name: "platformRecordRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", note: "platformRecordNote", pending: "recording" },
+  { topic: "meetings", name: "platformDetectRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "recording" },
+  { topic: "meetings", name: "platformTranscriptRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "speech" },
+  { topic: "meetings", name: "platformVoicesRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "speech" },
+  { topic: "meetings", name: "platformNamesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformNamesNote", pending: "callWindow" },
+  { topic: "meetings", name: "platformSlidesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformSlidesNote", follows: "callWindow" },
+  { topic: "meetings", name: "platformFloatingRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "floating" },
+  { topic: "meetings", name: "platformSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "speech" },
+  { topic: "meetings", name: "platformLocalSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "speech" },
+  { topic: "meetings", name: "platformLibraryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "recording" },
+  { topic: "meetings", name: "platformUnlockRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", pending: "unlock" },
   { topic: "whiteboard", name: "platformBoardsRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
   { topic: "whiteboard", name: "platformReplayRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
   { topic: "whiteboard", name: "platformDrawRow", macos: "yes", windows: "yes", linux: "yes", needs: "whiteboard" },
@@ -130,9 +142,11 @@ export function onDevice(feature: Feature & { sides: Sides }, from: PlatformName
   return order[Math.max(order.indexOf(feature.sides.controls[from]), order.indexOf(feature.sides.controlled[to]))];
 }
 
-/** How much work it is to bring the feature between these two, when it is pending. */
-export function effortBetween(feature: Feature & { sides: Sides }, from: PlatformName, to: PlatformName): Effort | undefined {
+/** What a pending feature waits for on its own system. */
+export const waitOf = ({ pending, follows }: Feature): Wait | undefined => follows ?? (pending && missing[pending].effort);
+
+/** What the feature waits for between these two, when it is pending. */
+export function waitBetween(feature: Feature & { sides: Sides }, from: PlatformName, to: PlatformName): Wait | undefined {
   if (onDevice(feature, from, to) !== "todo") return undefined;
-  // Two that cannot meet wait for that before anything else.
-  return missing[apart(from, to) || !feature.pending ? "link" : feature.pending].effort;
+  return waitOf(feature) ?? "link";
 }

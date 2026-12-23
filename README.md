@@ -234,17 +234,21 @@ One device controls and the other is controlled. This is how much of what two de
 | **A Windows device controls** | 7 of 10 | Not yet | 7 of 10 |
 | **An Ubuntu device controls** | 10 of 10 | 6 of 10 | 10 of 10 |
 
-**What is pending.** The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of its desktop. All of this can be done on Windows. The effort is an estimate, from what similar parts took on Ubuntu.
+**What is pending.** The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of its desktop. All of this can be done on Windows. The effort is an estimate, from what similar parts took on Ubuntu, and one part often brings several features.
 
 | On Windows | Effort | What it takes |
 | --- | --- | --- |
 | Turn handwriting into text | Low | Bring the recognizer that Ubuntu uses in the installer. |
 | Stay awake with the lid closed | Low | Change your power plan with your permission, and put it back at the end. |
 | Glass window | Low | Windows 11 already gives this material to apps. |
+| Floating window during the meeting | Low | Open on Windows the window that already exists, above the others and out of what you share. |
+| Fingerprint or password to open Meetings | Low | Ask with Windows Hello. |
+| Record a call and notice that it started | Medium | Take the sound of one app and your microphone with the audio of Windows. The encrypted library comes with it. |
+| Names and slides from the call window | Medium | Capture that window and read its text with what Windows offers. |
 | Offer its own apps to other devices | Medium | List the installed apps, and open and quit them when another device asks. |
+| Two Windows devices together | Medium | One of the two must accept the connection, with the SSH server that Windows offers. Tools, terminal, Mailbox, actions, internet and AI servers come with it. |
 | Files of another device | Medium | Send files through the connection that Windows opens, because it runs no SSH server. |
-| Two Windows devices together | High | One of the two must accept the connection, and today both only open it. |
-| Meetings, complete | High | Record only the call, look at its window and run the models with parts of Windows. The library and the summaries are already shared code. |
+| Voice to text, voices and summaries | High | Run the models in a process with no network and no access to your files, and put them in the installer. |
 | Screen and apps of another device | High | Show the picture of the other device, and share its own with its mouse and keyboard. |
 
 <!-- /platforms -->

@@ -3,11 +3,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { topics } from "../src/help/articles.ts";
-import { cells, effortBetween, efforts, features, missing, onDevice, platforms, shared } from "../src/help/platforms.ts";
+import { cells, efforts, features, missing, onDevice, platforms, shared, waitBetween, waitOf, waits } from "../src/help/platforms.ts";
 import { messages } from "../src/i18n/messages.ts";
 
 const words = messages.en;
-const cell = (support, effort) => `${cells[support].sign}${support === "todo" && effort ? `<br><sub>${words[efforts[effort]]}</sub>` : ""}`;
+const cell = (support, wait) => `${cells[support].sign}${support === "todo" && wait ? `<br><sub>${words[waits[wait]]}</sub>` : ""}`;
 const named = { macos: "A Mac", windows: "A Windows device", linux: "An Ubuntu device" };
 
 /** What is still to do, with how much work each part is. */
@@ -54,17 +54,17 @@ export function platformsDocument() {
       `| ${words.platformFeature} | ${platforms.map(platform => platform.label).join(" | ")} |`,
       `| --- |${" :-: |".repeat(platforms.length)}`,
       ...own.map(feature => `| ${words[feature.name]}${feature.note ? `<br><sub>${words[feature.note]}</sub>` : ""} | ${
-        platforms.map(platform => cell(feature[platform.id], feature.pending && missing[feature.pending].effort)).join(" | ")} |`));
+        platforms.map(platform => cell(feature[platform.id], waitOf(feature))).join(" | ")} |`));
   }
   lines.push("", `## ${words.platformBetweenTitle}`, "", `${words.platformBetweenText} A Windows device opens the connection to the one that controls it, so ${words.platformBetweenDials.split(": ")[1]}`);
   for (const from of platforms) {
     lines.push("", `### ${named[from.id]} controls`, "",
       `| ${words.platformFeature} | ${platforms.map(({ label }) => (label === from.label ? `Another ${label}` : label)).join(" | ")} |`,
       `| --- |${" :-: |".repeat(platforms.length)}`,
-      ...shared.map(feature => `| ${words[feature.name]} | ${platforms.map(({ id }) => cell(onDevice(feature, from.id, id), effortBetween(feature, from.id, id))).join(" | ")} |`));
+      ...shared.map(feature => `| ${words[feature.name]} | ${platforms.map(({ id }) => cell(onDevice(feature, from.id, id), waitBetween(feature, from.id, id))).join(" | ")} |`));
   }
   lines.push("", `## ${words.platformPendingTitle}`, "", words.platformPendingText, "",
-    "**Low** is one piece that Windows already offers. **Medium** is several pieces. **High** is a whole part to build and to try on real devices.", "", ...pending);
+    "**Low** is one piece that Windows already offers. **Medium** is several pieces. **High** is a whole part to build and to try on real devices. A feature that says *with* another part comes when that one is done.", "", ...pending);
   lines.push("", "Windows and Ubuntu together have not been tried between two real devices yet: Ubuntu was tried with a stand-in for the Windows one.");
   return `${lines.join("\n")}\n`;
 }

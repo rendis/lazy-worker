@@ -33,12 +33,21 @@ const translations = {
     stat4Title: "Bonus: Local Meetings",
     stat4Desc: "On-device Whisper/Cohere notes, floating companion & Touch ID vault.",
     pillarsKicker: "Workspace",
-    pillarsTitle: "Four capabilities. One quiet native app.",
-    pillarsSub: "Built on a single encrypted SSH layer, one Keychain boundary, and one global search (⌘K).",
+    pillarsTitle: "Five tools. One quiet native app.",
+    pillarsSub: "One encrypted SSH layer between your devices, keys that never leave their owner, and one search for everything.",
     tabMeetings: "Meetings",
     tabDevices: "Devices",
     tabAi: "AI apps & Hub",
     tabAwake: "Awake",
+    tabBoards: "Boards",
+    boardsHeading: "Think on an infinite board, or right over your screen.",
+    boardsDesc: "Draw diagrams, collect notes and images, and mark any app while you explain it. Boards save by themselves, encrypted on your device.",
+    boardsK1: "Infinite boards",
+    boardsV1: "Shapes, connectors that follow them, notes, images and handwriting, kept in folders.",
+    boardsK2: "Screen annotations",
+    boardsV2: "Mark an area or the whole screen, switch back to your apps with one shortcut, and capture what you want to keep.",
+    boardsK3: "Narration",
+    boardsV3: "Replay a drawing, or a part of it, in the order you made it.",
     watchMiga: "Watch Miga clip (15 s)",
     meetingsHeading: "Private meeting notes, built right in when you need them.",
     meetingsDesc:
@@ -169,12 +178,21 @@ const translations = {
     stat4Title: "Extra: Reuniones locales",
     stat4Desc: "Notas con Whisper/Cohere en tu dispositivo, panel flotante y bóveda con Touch ID.",
     pillarsKicker: "Espacio de trabajo",
-    pillarsTitle: "Cuatro capacidades. Una sola app nativa y silenciosa.",
-    pillarsSub: "Construidas sobre un único túnel SSH cifrado, el Keychain de macOS y una búsqueda global (⌘K).",
+    pillarsTitle: "Cinco herramientas. Una sola app nativa y silenciosa.",
+    pillarsSub: "Un único túnel SSH cifrado entre tus dispositivos, claves que nunca salen de su dueño y una sola búsqueda para todo.",
     tabMeetings: "Reuniones",
     tabDevices: "Dispositivos",
     tabAi: "Apps de IA y Hub",
     tabAwake: "Despierto",
+    tabBoards: "Pizarras",
+    boardsHeading: "Piensa en una pizarra infinita, o directo sobre tu pantalla.",
+    boardsDesc: "Dibuja diagramas, junta notas e imágenes y marca cualquier app mientras la explicas. Las pizarras se guardan solas, cifradas en tu dispositivo.",
+    boardsK1: "Pizarras infinitas",
+    boardsV1: "Figuras, conectores que las siguen, notas, imágenes y escritura a mano, ordenadas en carpetas.",
+    boardsK2: "Anotaciones en pantalla",
+    boardsV2: "Marca una zona o toda la pantalla, vuelve a tus apps con un atajo y captura lo que quieras guardar.",
+    boardsK3: "Narración",
+    boardsV3: "Reproduce un dibujo, o una parte, en el orden en que lo hiciste.",
     watchMiga: "Ver clip de Miga (15 s)",
     meetingsHeading: "Notas privadas de reuniones, incluidas cuando las necesites.",
     meetingsDesc:
@@ -470,7 +488,7 @@ function showPair() {
   for (const [index, part] of pair.querySelectorAll(".ring path").entries()) part.toggleAttribute("data-on", index < ready);
   countTo(ready);
   return ready === 0
-    ? ["Two Windows devices cannot reach each other yet", "Dos dispositivos con Windows todavía no se conectan"]
+    ? JSON.parse(pair.dataset.note)
     : [`${ready} of ${items.length} available today`, `${ready} de ${items.length} disponibles hoy`];
 }
 pair?.addEventListener("change", (event) => {

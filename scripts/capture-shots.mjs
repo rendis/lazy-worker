@@ -2,13 +2,14 @@
 // Captures Retina (2x) screenshots of the built Lazy Worker webview in WebKit
 // (the same engine macOS uses) and saves them to docs/images/screens/.
 //
-// Run: npm run build && node scripts/capture-shots.mjs
+// Run: npm run build && node scripts/capture-shots.mjs [--only boards]
 
 import { createServer } from "node:http";
 import { createReadStream, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeHost } from "./test-ui-boards.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const dist = join(root, "dist");
@@ -99,6 +100,53 @@ async function openView(page, selector, view) {
   await page.waitForTimeout(350);
 }
 
+/** A board of its own for the picture: a small diagram with notes and a mark by hand. */
+function sampleBoard() {
+  let next = 0;
+  const ink = "#272923";
+  const add = object => ({ createdSeq: ++next, ...object });
+  const shape = (id, kind, x, y, w, h, color, fill, text) => add({
+    id, type: "shape", shape: kind, x, y, w, h, angle: 0, color, fill, filled: true, fillOpacity: 1, width: 2, radius: 14, dash: "solid",
+    text, size: 20, textColor: ink, align: "center", bold: true,
+  });
+  const arrow = (id, points) => add({
+    id, type: "arrow", path: "straight", points, color: "#4a5160", width: 2.5, headStart: "none", headEnd: "filled", radius: 12, dash: "solid",
+  });
+  const note = (id, x, y, angle, fill, text) => add({ id, type: "note", x, y, w: 168, h: 132, angle, fill, text, size: 18, textColor: ink, align: "left" });
+  const wave = Array.from({ length: 40 }, (_, i) => [402 + i * 5.6, 196 + Math.sin(i / 2.2) * 3.5, 0.5]);
+  const objects = [
+    add({ id: "title", type: "text", x: 400, y: 140, w: 420, h: 48, angle: 0, text: "Release plan", size: 36, textColor: ink, fill: "none", bold: true }),
+    add({ id: "line", type: "pen", points: wave, color: "#e0603a", width: 4 }),
+    shape("idea", "round", 180, 290, 170, 84, "#3f6fd1", "#dbe7ff", "Idea"),
+    shape("build", "round", 470, 290, 170, 84, "#2f8f6b", "#d5f2e5", "Build"),
+    shape("test", "diamond", 750, 262, 190, 140, "#b97a12", "#ffeec4", "Ready?"),
+    shape("ship", "round", 750, 490, 190, 84, "#8a4bc2", "#eedfff", "Ship"),
+    arrow("a1", [[358, 332], [462, 332]]),
+    arrow("a2", [[648, 332], [744, 332]]),
+    arrow("a3", [[845, 408], [845, 482]]),
+    note("n1", 182, 452, -3, "#ffea83", "Ask the team\nbefore Friday"),
+    note("n2", 400, 460, 2, "#ffc9d6", "Try it on\neach system"),
+  ];
+  return { name: "Release plan", objects, paper: { color: "#f9f8ed", pattern: "dots" }, viewport: { x: 0, y: 0, zoom: 1 }, nextCreatedSeq: next + 1 };
+}
+
+async function captureBoard(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1160, height: 720 }, deviceScaleFactor: 2, locale: "en-US", reducedMotion: "reduce" });
+  const page = await context.newPage();
+  await page.addInitScript(fakeHost, "en");
+  await page.addInitScript(document => {
+    const { a } = window.host.records;
+    a.document = document;
+    a.summary.title = document.name;
+  }, sampleBoard());
+  await page.goto(`${base}/whiteboard-board.html`);
+  await page.locator(".wb-pill-title-btn", { hasText: "Release plan" }).waitFor();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(outDir, "boards.png") });
+  console.log("  saved docs/images/screens/boards.png");
+  await context.close();
+}
+
 async function run() {
   const pw = await loadPlaywright();
   if (!pw) {
@@ -113,6 +161,8 @@ async function run() {
   const browser = await pw.webkit.launch({ executablePath });
 
   try {
+    await captureBoard(browser, base);
+    if (process.argv.includes("--only")) return;
     const context = await browser.newContext({
       viewport: { width: 1160, height: 720 },
       deviceScaleFactor: 2,

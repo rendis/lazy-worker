@@ -23,17 +23,17 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 
 | Feature | Mac | Windows | Ubuntu |
 | --- | :-: | :-: | :-: |
-| Record a call without a bot, with your microphone apart<br><sub>The Mac needs an Apple chip and version 14.2 or later.</sub> | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Notice that a call started | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Record a call without a bot, with your microphone apart<br><sub>The Mac needs an Apple chip and version 14.2 or later.</sub> | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Notice that a call started | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |
 | Turn the voice into text on the device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Tell the voices apart and remember them | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Suggest names from the call window<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>High effort</sub> | 🟡 |
-| Keep the shared slides<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>High effort</sub> | 🟡 |
-| Floating window during the meeting | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Summary and tasks with your AI account | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Summary written on the device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Encrypted library, with folders, tags and search by meaning | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Fingerprint or password to open Meetings | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Tell the voices apart and remember them | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
+| Suggest names from the call window<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>Medium effort</sub> | 🟡 |
+| Keep the shared slides<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>With the names</sub> | 🟡 |
+| Floating window during the meeting | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
+| Summary and tasks with your AI account | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
+| Summary written on the device | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
+| Encrypted library, with folders, tags and search by meaning | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |
+| Fingerprint or password to open Meetings | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
 
 ## Boards
 
@@ -105,16 +105,16 @@ One device controls and the other is controlled, and what they do together depen
 
 | Feature | Mac | Another Windows | Ubuntu |
 | --- | :-: | :-: | :-: |
-| Tools of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Saved and scheduled actions | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Terminal, in both directions | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Mailbox for texts, files and secrets | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Open and quit apps of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Files of another device | ⏳<br><sub>Medium effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>Medium effort</sub> |
+| Tools of another device | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
+| Saved and scheduled actions | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
+| Terminal, in both directions | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
+| Mailbox for texts, files and secrets | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
+| Open and quit apps of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Files of another device | ⏳<br><sub>Medium effort</sub> | ⏳<br><sub>Medium effort</sub> | ⏳<br><sub>Medium effort</sub> |
 | Screen of another device | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> |
 | An app of another device in a window here | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> |
-| Shared internet, in both directions | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
-| Lend your AI servers to your devices | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Shared internet, in both directions | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
+| Lend your AI servers to your devices | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
 
 ### An Ubuntu device controls
 
@@ -133,19 +133,23 @@ One device controls and the other is controlled, and what they do together depen
 
 ## What is pending on Windows
 
-The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of its desktop. All of this can be done on Windows. The effort is an estimate, from what similar parts took on Ubuntu.
+The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of its desktop. All of this can be done on Windows. The effort is an estimate, from what similar parts took on Ubuntu, and one part often brings several features.
 
-**Low** is one piece that Windows already offers. **Medium** is several pieces. **High** is a whole part to build and to try on real devices.
+**Low** is one piece that Windows already offers. **Medium** is several pieces. **High** is a whole part to build and to try on real devices. A feature that says *with* another part comes when that one is done.
 
 | On Windows | Effort | What it takes |
 | --- | --- | --- |
 | Turn handwriting into text | Low | Bring the recognizer that Ubuntu uses in the installer. |
 | Stay awake with the lid closed | Low | Change your power plan with your permission, and put it back at the end. |
 | Glass window | Low | Windows 11 already gives this material to apps. |
+| Floating window during the meeting | Low | Open on Windows the window that already exists, above the others and out of what you share. |
+| Fingerprint or password to open Meetings | Low | Ask with Windows Hello. |
+| Record a call and notice that it started | Medium | Take the sound of one app and your microphone with the audio of Windows. The encrypted library comes with it. |
+| Names and slides from the call window | Medium | Capture that window and read its text with what Windows offers. |
 | Offer its own apps to other devices | Medium | List the installed apps, and open and quit them when another device asks. |
+| Two Windows devices together | Medium | One of the two must accept the connection, with the SSH server that Windows offers. Tools, terminal, Mailbox, actions, internet and AI servers come with it. |
 | Files of another device | Medium | Send files through the connection that Windows opens, because it runs no SSH server. |
-| Two Windows devices together | High | One of the two must accept the connection, and today both only open it. |
-| Meetings, complete | High | Record only the call, look at its window and run the models with parts of Windows. The library and the summaries are already shared code. |
+| Voice to text, voices and summaries | High | Run the models in a process with no network and no access to your files, and put them in the installer. |
 | Screen and apps of another device | High | Show the picture of the other device, and share its own with its mouse and keyboard. |
 
 Windows and Ubuntu together have not been tried between two real devices yet: Ubuntu was tried with a stand-in for the Windows one.

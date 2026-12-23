@@ -1101,7 +1101,8 @@ a {
 .pair-item[data-state="no"] .fit-mark[data-state="no"],
 .pair-item[data-effort="low"] .effort[data-effort="low"],
 .pair-item[data-effort="medium"] .effort[data-effort="medium"],
-.pair-item[data-effort="high"] .effort[data-effort="high"] {
+.pair-item[data-effort="high"] .effort[data-effort="high"],
+.pair-item[data-effort="link"] .effort[data-effort="link"] {
   visibility: visible;
   opacity: 1;
   scale: 1;
@@ -1376,7 +1377,7 @@ a {
 }
 
 .fit-table :is(td, thead th:not(:first-child)) {
-  width: 6.5rem;
+  width: 8.5rem;
   text-align: center;
 }
 

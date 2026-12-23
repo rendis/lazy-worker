@@ -5,15 +5,15 @@ import { setHidden } from "../ui/motion";
 import { segments, tip } from "../ui/ui";
 import { topics } from "./articles";
 import { system } from "../bridge/system";
-import { cells, effortBetween, efforts, features, missing, onDevice, platforms, shared, works, type Effort, type PlatformName, type Support } from "./platforms";
+import { cells, efforts, features, missing, onDevice, platforms, shared, waitBetween, waitOf, waits, works, type Wait, type PlatformName, type Support } from "./platforms";
 
 /** The table of `platforms.ts`: one row per feature, under its tool, with a column for each system. */
 export function platformTable(translate: (message: Message) => string): HTMLElement {
   const mark = (cell: Support): HTMLElement => h("span", { class: "platform-mark", "data-state": cell, "aria-hidden": "true" }, icon(cells[cell].icon));
-  const answer = (cell: Support, effort?: Effort): Node[] => {
+  const answer = (cell: Support, wait?: Wait): Node[] => {
     const said = translate(cells[cell].label);
     return [tip({ text: said }, mark(cell), h("span", { class: "visually-hidden" }, said)),
-      ...cell === "todo" && effort ? [h("small", {}, translate(efforts[effort]))] : []];
+      ...cell === "todo" && wait ? [h("small", {}, translate(waits[wait]))] : []];
   };
 
   const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) }))
@@ -23,7 +23,7 @@ export function platformTable(translate: (message: Message) => string): HTMLElem
         pending: platforms.some(platform => feature[platform.id] === "todo"),
         root: h("tr", {},
           h("th", { scope: "row" }, translate(feature.name), feature.note ? h("small", {}, translate(feature.note)) : ""),
-          ...platforms.map(platform => h("td", {}, ...answer(feature[platform.id], feature.pending && missing[feature.pending].effort)))),
+          ...platforms.map(platform => h("td", {}, ...answer(feature[platform.id], waitOf(feature))))),
       }));
       const root = h("tbody", {},
         h("tr", { class: "platform-group" }, h("th", { scope: "rowgroup", colspan: String(platforms.length + 1) }, translate(topic.title))),
@@ -73,7 +73,7 @@ function pendingList(translate: (message: Message) => string): HTMLElement {
 }
 
 /** What two devices do together: the one that controls is chosen, and each column is one that it controls. */
-function pairTable(translate: (message: Message) => string, answer: (cell: Support, effort?: Effort) => Node[]): HTMLElement {
+function pairTable(translate: (message: Message) => string, answer: (cell: Support, wait?: Wait) => Node[]): HTMLElement {
   const from = segments({
     name: "platform-from", label: translate("platformFrom"), fit: true, attributes: { "data-selection": "all" },
     choices: platforms.map(({ id, label }) => ({ value: id, label })),
@@ -84,7 +84,7 @@ function pairTable(translate: (message: Message) => string, answer: (cell: Suppo
     for (const option of options) option.setAttribute("aria-pressed", String(option.dataset.platformFrom === own));
     delete from.dataset.selection;
     body.replaceChildren(...shared.map(feature => h("tr", {}, h("th", { scope: "row" }, translate(feature.name)),
-      ...platforms.map(({ id }) => h("td", {}, ...answer(onDevice(feature, own, id), effortBetween(feature, own, id)))))));
+      ...platforms.map(({ id }) => h("td", {}, ...answer(onDevice(feature, own, id), waitBetween(feature, own, id)))))));
   };
   for (const option of options) option.addEventListener("click", () => show(option.dataset.platformFrom as PlatformName));
   show(system.name === "other" ? "macos" : system.name);

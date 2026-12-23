@@ -5,7 +5,7 @@ import { previewSystem } from "../bridge/preview/facts.ts";
 import type { SystemFacts } from "../bridge/system.ts";
 import { platformsDocument, platformsSummary } from "../../scripts/platforms-doc.mjs";
 import { topics } from "./articles.ts";
-import { effortBetween, features, missing, onDevice, platforms, shared, works } from "./platforms.ts";
+import { waitBetween, waitOf, features, missing, onDevice, platforms, shared, works } from "./platforms.ts";
 
 const has = (facts: SystemFacts, need: string): boolean =>
   need.startsWith("awake.") ? facts.awake[need.slice(6) as keyof SystemFacts["awake"]] : facts.can[need as keyof SystemFacts["can"]];
@@ -44,12 +44,14 @@ test("a device that opens the connection itself controls no other like it, and a
 
 test("what is pending says how much work it is, and nothing else does", () => {
   const pending = features.filter(feature => platforms.some(({ id }) => feature[id] === "todo" || feature.sides?.controls[id] === "todo" || feature.sides?.controlled[id] === "todo"));
-  assert.deepEqual(pending.filter(feature => !feature.pending).map(feature => feature.name), []);
+  assert.deepEqual(pending.filter(feature => !waitOf(feature)).map(feature => feature.name), []);
   // Controlling another Windows device is the limit of a feature that works.
   assert.deepEqual(features.filter(feature => feature.pending && !pending.includes(feature)).map(feature => feature.name), ["platformPairRow"]);
   assert.deepEqual(Object.keys(missing).filter(part => !features.some(feature => feature.pending === part)), []);
   for (const feature of shared) for (const from of platforms) for (const to of platforms) {
-    assert.equal(effortBetween(feature, from.id, to.id) !== undefined, onDevice(feature, from.id, to.id) === "todo", feature.name);
+    assert.equal(waitBetween(feature, from.id, to.id) !== undefined, onDevice(feature, from.id, to.id) === "todo", feature.name);
+    // Two that can meet never wait for the connection.
+    if (waitBetween(feature, from.id, to.id) === "link") assert.equal(`${from.id} ${to.id}`, "windows windows");
   }
 });
 
