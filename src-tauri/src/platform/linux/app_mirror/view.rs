@@ -223,9 +223,9 @@ impl Viewer {
         window.set_position(gtk::WindowPosition::Center);
         let header = gtk::HeaderBar::builder().title(title).show_close_button(true).decoration_layout("icon:minimize,maximize,close").build();
         window.set_titlebar(Some(&header));
-        if let Some(icon) = image::load_from_memory(OURS).ok().and_then(|icon| {
+        if let Some(icon) = image::load_from_memory(OURS).ok().map(|icon| {
             let (icon, side) = (icon.to_rgba8(), ICON as i32);
-            Some(Pixbuf::from_mut_slice(icon.into_raw(), gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, side, side, side * 4))
+            Pixbuf::from_mut_slice(icon.into_raw(), gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, side, side, side * 4)
         }) {
             window.set_icon(Some(&icon));
         }

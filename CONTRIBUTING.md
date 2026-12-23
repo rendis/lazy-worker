@@ -30,7 +30,7 @@ Follow [Run locally](docs/development.md#run-locally) in the development guide. 
 5. Write commit messages in [Conventional Commits](https://www.conventionalcommits.org/) form: `feat:`, `fix:`, `docs:`, `refactor:`, `build:`, `ci:`, or `chore:`, then one line in the imperative. For example, `fix: keep the scroll bar from shifting the content`.
 6. Open a pull request. Say what changed and why. Say how you tested it, with the architecture and macOS version. Add a screenshot for any visible change.
 
-The [Check workflow](.github/workflows/check.yml) checks platform boundaries, builds the webview, runs the Rust tests, checks the release verifier and audits both Rust lockfiles on macOS. Run `npm run test:web` locally. It also runs the Rust tests on Windows. The Linux job is advisory. A pull request merges when the checks pass and a maintainer approves it.
+The [Check workflow](.github/workflows/check.yml) checks platform boundaries, builds the webview, runs the Rust tests, checks the release verifier and audits both Rust lockfiles on macOS. Run `npm run test:web` locally. It also runs the Rust tests on Windows. To try a change there from a Mac, see [Testing on Windows from a Mac](docs/agents/windows-vm.md). The Linux job is advisory. A pull request merges when the checks pass and a maintainer approves it.
 
 ## Add a tool
 

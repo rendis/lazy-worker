@@ -192,7 +192,7 @@ fn open(app: &str, entry: &Path, size: MirrorSize, wire: &Wire, sender: Sender<E
 
     let news = sender.clone();
     let windows = Windows::of(app, screen, move |told| drop(news.send(Event::Windows(told))))?;
-    let mut host = Host::new(wire.clone(), session, input, capture, windows, latest, sender, size, super::runs_commands(app));
+    let mut host = Host::new(wire.clone(), Shown { session, input, capture, latest, size }, windows, sender, super::runs_commands(app));
     if !host.windows.take()? {
         launch(entry)?;
         let came = wait(events, OPENING, |event| match event {
@@ -220,6 +220,15 @@ fn open_session(permission: &Permission) -> Result<Session, End> {
         }
         End(EXIT_NOT_ALLOWED, format!("the desktop does not give a screen: {refusal:?}"))
     })
+}
+
+/// The screen that was made for the app: what it shows, and the way in.
+struct Shown {
+    session: Session,
+    input: Input,
+    capture: Screencast,
+    latest: Latest,
+    size: MirrorSize,
 }
 
 struct Host {
@@ -258,7 +267,8 @@ struct Host {
 }
 
 impl Host {
-    fn new(wire: Wire, session: Session, input: Input, capture: Screencast, windows: Windows, latest: Latest, sender: Sender<Event>, size: MirrorSize, terminal: bool) -> Self {
+    fn new(wire: Wire, shown: Shown, windows: Windows, sender: Sender<Event>, terminal: bool) -> Self {
+        let Shown { session, input, capture, latest, size } = shown;
         let now = Instant::now();
         Self {
             wire,
