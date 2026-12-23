@@ -563,6 +563,16 @@ fn own_device(layout: &Layout) -> Result<Own, &'static str> {
     })
 }
 
+/// Whether a device shows as online. A session that works says more than a check of the port. A device that
+/// dials is there only while its link is: its last session knows of a cut only when something uses it again.
+fn seen_online(device: &Controlled, session: bool, checked: Option<bool>) -> Option<bool> {
+    if session && !device.held {
+        Some(true)
+    } else {
+        checked
+    }
+}
+
 /// Managed by the app. Holds an error code when the files could not be opened, so the Devices
 /// view says why and no request is served.
 pub struct Service(Result<Running, &'static str>);
@@ -1964,13 +1974,8 @@ impl Service {
         let bridges = self.bridges();
         list.iter()
             .zip(online)
-            // A session that works says more than a check of the port.
             .map(|(device, checked)| {
-                let online = if running.clients.connected(&device.id) {
-                    Some(true)
-                } else {
-                    checked
-                };
+                let online = seen_online(device, running.clients.connected(&device.id), checked);
                 let mut remote = Remote::new(device, online);
                 remote.last_version = store.seen_version(&device.id);
                 // A check logs in anew, so its refusal is newer than a session that worked before it: that session
@@ -2364,6 +2369,15 @@ mod tests {
         for bad in [serde_json::json!(1), serde_json::json!(["100.88.1.2"]), serde_json::json!({"address": "100.88.1.2"})] {
             assert_eq!(reported_tailnet(&bad), Err("badRequest"), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_device_that_dials_is_offline_with_its_link_even_when_its_last_session_looks_open() {
+        let mut device = crate::remote::controlled::testing::device(ID_A, "Studio");
+        assert_eq!(seen_online(&device, true, Some(false)), Some(true));
+        device.held = true;
+        assert_eq!(seen_online(&device, true, Some(false)), Some(false));
+        assert_eq!(seen_online(&device, false, Some(true)), Some(true));
     }
 
     #[test]
