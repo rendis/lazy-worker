@@ -3,7 +3,7 @@
   "identifier": "meeting-floating",
   "description": "Allow the floating window of a recording or its preview to call dispatch (the few requests that dispatch lets it send), listen for the text and summary events, move the window by its header, and resize it from its corner",
   "windows": ["meeting-floating", "meeting-preview"],
-  "platforms": ["macOS"],
+  "platforms": ["macOS", "linux"],
   "permissions": [
     "allow-dispatch",
     "core:event:allow-listen",

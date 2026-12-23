@@ -6,12 +6,49 @@
 //! loaded, so open one for a whole meeting.
 
 use super::Code;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 
 pub use meetings_wire::{Heard, Language, Phrase, Tuning, Voice};
 
+/// The local model that recognizes speech in a meeting. Each system offers some of them (`SPEECH_MODELS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriptionEngine {
+    /// The most exact, for a graphics card.
+    Whisper,
+    /// Keeps up with a meeting on the processor alone.
+    Parakeet,
+    /// Light, and only through Metal.
+    CohereNano,
+}
+
+impl Default for TranscriptionEngine {
+    /// What a new device uses: the first that the system offers.
+    fn default() -> Self {
+        super::SPEECH_MODELS[0]
+    }
+}
+
+impl TranscriptionEngine {
+    /// What a line records of the model that wrote it (`Segment::model`). The webview names it for the person.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Whisper => "whisper-large-v3-turbo",
+            Self::Parakeet => "parakeet-tdt-0.6b-v3",
+            Self::CohereNano => "cohere-nano",
+        }
+    }
+}
+
 pub enum SpeechFiles {
     Whisper(File),
+    Parakeet {
+        encoder: File,
+        decoder: File,
+        joiner: File,
+        tokens: File,
+    },
     CohereNano {
         weights: File,
         tokenizer: File,

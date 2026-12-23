@@ -1269,6 +1269,8 @@ export function mountMeetings(host: Host) {
     tabs.select(open ? "settings" : "library");
     if (open) {
       refreshUsage();
+      // The library opens and locks the vault by itself, so what the settings say of it may be old.
+      void api.refresh().catch(host.fail);
       focusPage(settingsTitle, "settings");
     }
   }
@@ -1317,7 +1319,7 @@ export function mountMeetings(host: Host) {
   const records = desktop.system.can.meetings;
   const unsupportedBox = emptyState({
     icon: records ? "triangle-alert" : "audio-lines", title: bind(h("h2"), "meetingsNotSupported"), text: unsupportedReason,
-    action: records ? undefined : actionButton({ icon: "book-open", label: bind(h("span"), "meetingsWhatWorks"), attributes: { "data-help-article": "windows-use" } }),
+    action: records ? undefined : actionButton({ icon: "book-open", label: bind(h("span"), "meetingsWhatWorks"), attributes: { "data-help-article": "platforms" } }),
     class: "meetings-state", attributes: { hidden: true },
   });
   // A vault that opened read-only after damage says so, and that nothing was deleted.
@@ -1412,12 +1414,16 @@ export function mountMeetings(host: Host) {
     if (!state || !(await openVault(from, state.vault))) return;
     // macOS tells an app nothing about the permission for system audio, and asks for it on the first recording that listens
     // to the device. So the first one says what for before it starts, and the warning of a silent meeting is the way back.
-    if (source !== "microphone" && !wasExplained("systemAudio")) {
+    if (desktop.showsPermissions && source !== "microphone" && !wasExplained("systemAudio")) {
       if (!(await askKnown("systemAudio", t, from))) return;
       rememberExplained("systemAudio");
     }
-    // Shared slides and voice names follow the settings; macOS asks for the screen only once they read a window.
-    if (watched && (settings.sharedScreens || settings.proposeNames) && !state.screenRecording && !(await askKnown("screenRecording", t, from))) return;
+    // Shared slides and voice names follow the settings; the system asks for the screen only once they read a window. Where it
+    // lets the person choose the window for each recording, the first one says what for.
+    if (watched && (settings.sharedScreens || settings.proposeNames) && !(desktop.showsPermissions ? state.screenRecording : wasExplained("screenRecording"))) {
+      if (!(await askKnown("screenRecording", t, from))) return;
+      rememberExplained("screenRecording");
+    }
     if (!settings.firstUseDone) change(current => ({ ...current, firstUseDone: true }));
     await host.saveBeforeRecording?.();
     try {

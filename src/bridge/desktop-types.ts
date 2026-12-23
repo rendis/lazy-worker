@@ -256,11 +256,12 @@ export type LauncherShortcut = {
 };
 /** The keys that `launcher_shortcuts` of `platform/<system>/global_shortcut.rs` puts first. */
 export const defaultLauncherShortcut: LauncherShortcut = {
-  enabled: true,
+  // The desktop of Linux asks the person about the keys, so they turn them on first.
+  enabled: system.name !== "linux",
   alt: true,
   cmd: false,
   ctrl: false,
-  shift: system.name === "windows",
+  shift: system.name !== "macos",
   key: "space",
 };
 export const defaultWhiteboardShortcut: LauncherShortcut = { ...defaultLauncherShortcut, shift: true, key: "d" };
@@ -425,8 +426,10 @@ export type MeetingsOutput =
   | { kind: "direct" }
   | { kind: "device"; device: string }
   | { kind: "hub"; hub: string; via?: string };
+/** A speech model of this device (`TranscriptionEngine`). Each system offers some of them. */
+export type SpeechEngine = "whisper" | "parakeet" | "cohereNano";
 export type MeetingsSettings = {
-  transcriptionEngine: "whisper" | "cohereNano";
+  transcriptionEngine: SpeechEngine;
   onStart: "ask" | "record";
   /** Seconds between the updates of the running summary, from 30; 0 is off. */
   liveSummarySeconds: number;
@@ -471,7 +474,7 @@ export type MeetingsSettings = {
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
 export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
-export type MeetingModelKind = "transcription" | "cohereNano" | "voices" | "embedding" | "screens";
+export type MeetingModelKind = "transcription" | "cohereNano" | "parakeet" | "voices" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. No token reaches the view. */
@@ -484,6 +487,8 @@ export type MeetingsState = {
   detecting: boolean;
   recording: LiveRecording | null;
   models: Record<MeetingModelKind, MeetingsModelState>;
+  /** The speech models that this system offers. */
+  speechModels: SpeechEngine[];
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean; /** The system offers Touch ID now. */ biometrics: boolean };
@@ -781,8 +786,11 @@ export type RemoteTool = { id: ToolId; running: boolean };
  */
 export type RemoteAppRoute = { through: string; routed: boolean };
 export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean; badge?: string; terminal?: boolean; route?: RemoteAppRoute };
-/** What a device lets another one do with its applications in a window there: whether macOS can share them, and the two permissions it needs. */
-export type AppMirrorStatus = { supported: boolean; screenRecording: boolean; accessibility: boolean };
+/**
+ * What a device lets another one do with its applications in a window there: whether its system can share them, and the two
+ * permissions it needs. `signOut` says that what the person allowed starts with their next session there.
+ */
+export type AppMirrorStatus = { supported: boolean; screenRecording: boolean; accessibility: boolean; signOut?: boolean };
 export type AppMirrorPermission = "screenRecording" | "accessibility";
 /** An application of the device `id` that is shown in a window here. */
 export type AppMirror = { id: string; bundleId: string };
@@ -843,7 +851,8 @@ export type RemoteAccess = {
   macosMajor: number | null;
 };
 /** The state of Screen Sharing on a device. `userAllowed` is `null` when the system gave no answer. */
-export type ScreenSharing = { on: boolean; userAllowed: boolean | null };
+/** `ours` says that the switch is here and not in the settings of the system. */
+export type ScreenSharing = { on: boolean; userAllowed: boolean | null; ours?: boolean };
 /** Whether this device lets another one pair with it. `expires` is Unix seconds. */
 export type PairingState = { open: boolean; expires: number | null; attemptsLeft: number };
 /** What this device shows while it waits for another one to pair. `account` is the name the other device types. */

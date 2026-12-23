@@ -1,4 +1,6 @@
 /* Neutral page surfaces and a single action color. Keep fixed colors for Safari 15. */
+@import "./fonts.css";
+
 :root {
   --canvas-light: #f3f2ee;
   --canvas-dark: #2d3035;

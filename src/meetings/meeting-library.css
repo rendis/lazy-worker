@@ -213,14 +213,14 @@
    column slides and never switches at once. */
 .lib-sheet { --page-gutter: clamp(20px, 5%, 56px); }
 .lib-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px var(--space-m); margin-bottom: 12px; }
-/* One compact line: the title fades on the left, while detection and Record stay anchored together on the right. */
+/* One compact line: the title fades on the left, while detection and Record stay anchored on the right, also when they take a line of their own. */
 .lib-heading-title { display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
 .lib-heading-line { display: contents; }
 .lib-page-icon { display: inline-grid; flex: none; color: var(--accent); }
 .lib-page-icon .lucide { width: 26px; height: 26px; stroke-width: 1.8; }
 .lib-heading h2 { margin: 0; font-size: 26px; letter-spacing: -.04em; line-height: 1.15; overflow-wrap: anywhere; }
 .lib-heading .meetings-heading-tools { margin: 0; margin-inline-start: auto; flex: none; }
-.lib-heading .lib-heading-actions { margin-inline-start: 0; display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.lib-heading .lib-heading-actions { margin-inline-start: auto; display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .lib-heading .lib-heading-actions > .lib-record { flex: none; white-space: nowrap; }
 .lib-table-tools {
   display: flex;

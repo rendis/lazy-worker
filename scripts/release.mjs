@@ -12,13 +12,15 @@
 // exists. A dry run does every step for the current version and stops before it changes the repository or GitHub.
 // `windowsBuilder` in `.release.local.json` names the device that builds the Windows installers
 // (`scripts/windows-installers.mjs`); a release needs it, and a dry run goes on without it. Local names, such as the
-// signing identity, come from that file too.
+// signing identity, come from that file too. GitHub builds the Ubuntu packages (`scripts/linux-packages.mjs`), which a dry
+// run leaves out because it changes nothing there.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { linuxPackage, linuxTargets, startLinuxPackages } from "./linux-packages.mjs";
 import { buildWindowsInstallers, windowsInstaller, windowsTargets } from "./windows-installers.mjs";
 import { appEntitlements, meetingHelpers, signMeetingHelpers } from "./sign-helpers.mjs";
 
@@ -255,7 +257,8 @@ function publish(version) {
     fs.mkdirSync(next);
     // The manifest and the installers of this version, so the fixed download links always give the newest beta.
     const windows = windowsTargets.map(({ arch }) => windowsInstaller(arch)).filter(name => release.assets.some(asset => asset.name === name));
-    const files = ["latest.json", ...installers, ...windows];
+    const linux = linuxTargets.map(({ arch }) => linuxPackage(arch)).filter(name => release.assets.some(asset => asset.name === name));
+    const files = ["latest.json", ...installers, ...windows, ...linux];
     for (const file of files) {
       run("gh", ["release", "download", tag, "--repo", repository, "--pattern", file, "--dir", next], { quiet: true });
     }
@@ -466,6 +469,9 @@ if (resuming) {
 fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(packages, { recursive: true });
 
+// GitHub builds the Ubuntu packages of this commit meanwhile.
+const linux = dryRun ? undefined : startLinuxPackages({ root, repository });
+
 const notarizations = [];
 for (const { arch, triple } of targets) {
   step(`Build ${arch}`);
@@ -544,6 +550,16 @@ if (local.windowsBuilder) {
 } else {
   console.log("`.release.local.json` has no `windowsBuilder`, so this dry run has no Windows installers.");
 }
+if (linux) {
+  step("Wait for the Ubuntu packages");
+  try {
+    linux.take(packages);
+  } catch (error) {
+    fail(`the Ubuntu packages were not built. ${error.message}`);
+  }
+} else {
+  console.log("A dry run has no Ubuntu packages, because GitHub builds them.");
+}
 step("Wait for the notarization of the apps");
 await Promise.all(notarizations);
 
@@ -606,11 +622,14 @@ for (const { arch, platform } of targets) {
 }
 const windows = local.windowsBuilder ? windowsTargets : [];
 for (const { arch, platform } of windows) offer(platform, path.join(packages, windowsInstaller(arch)));
+const ubuntu = linux ? linuxTargets : [];
+for (const { arch, platform } of ubuntu) offer(platform, path.join(packages, linuxPackage(arch)));
 // Stapling changes a disk image, so its checksum is taken once Apple answered for both.
 await Promise.all(images);
 fs.writeFileSync(path.join(packages, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
 const checksums = targets.flatMap(({ arch }) => [diskImage(arch), artifact(arch, "zip"), artifact(arch, "app.tar.gz")])
   .concat(windows.map(({ arch }) => path.join(packages, windowsInstaller(arch))))
+  .concat(ubuntu.map(({ arch }) => path.join(packages, linuxPackage(arch))))
   .map(file => `${sha256(file)}  ${path.basename(file)}`).join("\n") + "\n";
 fs.writeFileSync(path.join(packages, "SHA256SUMS.txt"), checksums);
 console.log(fs.readdirSync(packages).sort().join("\n"));
@@ -682,7 +701,7 @@ const notes = path.join(stage, "release-notes.md");
 fs.writeFileSync(notes, `${summary}
 ${isBeta(version) ? "\nThis is a beta: new features first, before they are fully tested. Choose **Beta** in Settings › About to get betas, and go back to the stable version there at any time.\n" : ""}
 If you use an earlier Lazy Worker, choose **Restart to update** when the update appears. To install it for the first time, download **Lazy-Worker-apple-silicon.dmg** or **Lazy-Worker-intel.dmg**, open it, and drag **Lazy Worker** to Applications. The [README](https://github.com/${repository}#install) shows how to tell which Mac you have. Every Mac package is signed with Developer ID and notarized.
-${windows.length ? `\nOn Windows 11, download **${windowsInstaller("x64")}**, or **${windowsInstaller("arm64")}** for a device with an ARM processor, and open it. Windows can say that it does not know the publisher, because the installer has no Windows certificate yet: choose **More info**, then **Run anyway**. If Smart App Control is on, Windows blocks it and cannot allow a single app. This version is still being tested: the [README](https://github.com/${repository}#windows) says how far.\n` : ""}`);
+${windows.length ? `\nOn Windows 11, download **${windowsInstaller("x64")}**, or **${windowsInstaller("arm64")}** for a device with an ARM processor, and open it. Windows can say that it does not know the publisher, because the installer has no Windows certificate yet: choose **More info**, then **Run anyway**. If Smart App Control is on, Windows blocks it and cannot allow a single app. This version is still being tested: the [README](https://github.com/${repository}#windows) says how far.\n` : ""}${ubuntu.length ? `\nOn Ubuntu 26.04, download **${linuxPackage("x64")}**, or **${linuxPackage("arm64")}** for a device with an ARM processor, and open it with App Center. This version is still being tested: the [README](https://github.com/${repository}#ubuntu-2604) says how far.\n` : ""}`);
 run("git", ["tag", "-a", tag, "-m", `Lazy Worker ${version}`]);
 run("git", ["push", "--quiet", "origin", "main", tag]);
 const url = run("gh", ["release", "create", tag, "--repo", repository, "--verify-tag", "--draft",

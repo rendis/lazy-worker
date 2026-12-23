@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultLauncherShortcut, type LauncherSnapshot } from "../bridge/desktop-types.ts";
-import { formatShortcut, keyFromEventCode } from "../ui/shortcut.ts";
+import { formatShortcut, keyFromEvent, keyFromEventCode } from "../ui/shortcut.ts";
 import {
   buildItems,
   emptyUsage,
@@ -274,6 +274,19 @@ test("shortcut formatting and DOM keycode mapping match macOS expectations", () 
   assert.equal(keyFromEventCode("KeyK"), "k");
   assert.equal(keyFromEventCode("F12"), "f12");
   assert.equal(keyFromEventCode("CapsLock"), null);
+});
+
+test("a shortcut keeps the letter of the keyboard, and on macOS its place", () => {
+  // The keys of a French keyboard: the one that writes Q here writes A there, and the one of M writes a comma.
+  assert.equal(keyFromEvent({ code: "KeyQ", key: "A" }, false), "a");
+  assert.equal(keyFromEvent({ code: "Semicolon", key: "m" }, false), "m");
+  assert.equal(keyFromEvent({ code: "KeyM", key: "," }, false), "comma");
+  assert.equal(keyFromEvent({ code: "KeyM", key: "?" }, false), null);
+  // A keyboard without Latin letters, and the keys that write none.
+  assert.equal(keyFromEvent({ code: "KeyK", key: "л" }, false), "k");
+  assert.equal(keyFromEvent({ code: "Space", key: " " }, false), "space");
+  assert.equal(keyFromEvent({ code: "Digit1", key: "!" }, false), "1");
+  assert.equal(keyFromEvent({ code: "KeyQ", key: "å" }, true), "q");
 });
 
 test("the default action of a live row is never a destructive one", () => {

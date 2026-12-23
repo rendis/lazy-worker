@@ -2,6 +2,7 @@
 
 - [Get started](#get-started)
 - [Lazy Worker on Windows](#lazy-worker-on-windows)
+- [Lazy Worker on Ubuntu](#lazy-worker-on-ubuntu)
 - [Menu bar](#menu-bar)
 - [Quick launcher](#quick-launcher)
 - [Home](#home)
@@ -42,18 +43,7 @@ The Windows version is for Windows 11, and it is still being tested. [Download i
 
 **When Windows warns or blocks it.** The installer has no Windows certificate yet. If Windows says that it protected your PC, select **More info**, then **Run anyway**, only if you downloaded it from the project. If **Smart App Control** is on, Windows blocks it and gives no way to allow a single app; do not turn it off just for Lazy Worker.
 
-| | Mac | Windows |
-| --- | --- | --- |
-| Keep awake, Appear active | Yes | Yes, except staying awake with the lid closed |
-| Open Claude and Codex, providers with your own key | Yes | Yes |
-| Shared internet, in both directions | Yes | Yes, with a paired Mac |
-| Terminal, tools and actions of a paired Mac | Yes | Yes |
-| Mailbox with a paired Mac | Yes | Yes |
-| Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
-| Screen, files and app windows of another device | Yes | Not yet |
-| Being controlled from a Mac: tools, actions and terminal | Yes | Yes |
-| Its own screen, files and apps from another device | Yes | Not yet |
-| Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
+It keeps the device awake, opens Claude and Codex with your own providers, draws on the screen, and shares tools, actions, terminal, mailbox and internet with your devices. The screen, the files and the app windows of a device, and recording meetings, are not there yet. [What works on each system](platforms.md) lists every feature.
 
 Why it leaves something out, and what to do instead:
 
@@ -80,6 +70,22 @@ It feels the same as controlling another Mac. The difference is who connects: th
 3. On the Mac, select **Connect a device**, choose the Windows device and type the code. Both must be on the same network this first time.
 
 It works while Lazy Worker is open on Windows and the Mac is within reach, and it comes back by itself after a cut. If you turn off remote access on the Mac, the Windows device goes offline; its page on the Mac says so, with a button to turn it on again. In the app, **Help → Control a Windows device** has the same steps with pictures.
+
+## Lazy Worker on Ubuntu
+
+The Ubuntu version is for Ubuntu 26.04 with its own desktop, and it is still being tested. [Download it here](../README.md#ubuntu-2604): most PCs take the **x64** package, and a PC with an ARM processor takes **ARM64**. This guide describes the Mac. On Ubuntu the same tools work the same way, and an Ubuntu device and a Mac control each other in both directions. Where something differs, its own section says so under **On Ubuntu**.
+
+**How far it has been tested.** Only on a virtual machine so far, on ARM64. The x64 package is built and installed automatically, and nobody has used it yet. A physical device, a graphics card, several screens, a touch screen, a pen and a real laptop lid are unknown. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
+
+- **Updates.** Lazy Worker installs them itself, only when they carry the signature of the project, and asks for no password. Going back from a beta to an older stable version asks for it.
+- **Remote access.** **Turn on remote access** installs the SSH server of Ubuntu when it is missing, lets in only the devices that you pair, and asks for your password.
+- **Passwords and keys.** They are kept in the keyring of Ubuntu. With an account that signs in by itself, the keyring stays locked until you type its password, and Lazy Worker asks for it.
+- **A shared screen.** The desktop has no way to leave a window out of a capture, so the Quick launcher and the drawing bar show in it.
+- **Meetings** work without a graphics card. With one that supports Vulkan you can choose the most exact speech model.
+
+Shortcuts on Ubuntu: `Ctrl+K` searches in the panel, and the desktop asks once before it gives Lazy Worker the shortcut of the Quick launcher and the one that draws on the screen. **Settings** shows both.
+
+To uninstall it, first turn off **Remote access** in **Devices**, **This device**, if you turned it on: the SSH server belongs to Ubuntu and would stay on. Then quit Lazy Worker from its icon in the top bar, open **Terminal** and run `sudo apt remove lazy-worker`: App Center lists only the packages of Ubuntu's own catalog, so Lazy Worker is not under **Manage**. Your settings, boards, meetings and paired devices stay for the next time.
 
 ## Menu bar
 
@@ -130,7 +136,7 @@ Use **Paper** to choose a board background. The same drawing tools work on the b
 - Press **P** for the pen, **D** for the pencil, **H** for the highlighter or **E** for the eraser. Use **⌘Z** to undo and **⌘⇧Z** to redo.
 - Use **G** for shapes, **T** for text and **N** for notes. With **A**, drag an arrow between two edges. The anchor dots show where it will stay connected as you move the objects.
 - Drag or paste an image, or open **Image** to choose a file or enter a direct public image URL. **Elements** offers stickers, emoji and GIFs.
-- Press **V** and use a rectangular or freehand lasso to select objects. Right-click for actions on that selection. To convert handwriting, select the strokes and review the recognized text before replacing them. This requires local Tesseract.
+- Press **V** and use a rectangular or freehand lasso to select objects. Right-click for actions on that selection. To convert handwriting, select the strokes and review the recognized text before replacing them. On the Mac this requires Tesseract installed; the Ubuntu package brings it.
 - To replay a diagram, open the clapperboard and choose everything, a selection or an area. Playback draws the remaining objects in creation order and skips deleted objects. Use **+** to add areas. Separate areas play together and overlapping ones merge. Drag an area's number to move it or a corner to resize it. Adjust the speed, pause or turn off **Loop** to finish the current cycle. **Esc** exits without editing or recording anything.
 
 ### Annotate the screen
@@ -324,6 +330,8 @@ A meeting opens as a document. Edit the title, the properties, and the summary l
 
 With **Shared screens** on, Meetings keeps a picture of what is shared, cut to its area, each time it changes. To find the shared area, it sends a small copy of the window (at most 512 pixels on a side) to the model you chose **For the slides**, with every face and person it finds covered on this device first; it sends one only when the window really changed. It never keeps the people: it drops camera tiles, the speaker view, the gallery, a share that shows the meeting app, and any frame it is unsure of, and a face check on this device looks at every picture again before it is kept. It works in calls of Microsoft Teams and Zoom (in their app or in a browser) and of Google Meet (in a browser): Chrome, Safari, Firefox, Edge, Brave, Arc, Opera or Vivaldi. In a call of any other program (Slack, Discord, Webex, FaceTime, Skype) the meeting is recorded, transcribed and summarized the same, with no pictures. In Teams it keeps only the stage and drops any frame that shows the chat or the people list. The kept pictures are encrypted with the meeting. This needs Screen Recording and a model that reads images.
 
+**On Ubuntu**, the desktop asks which window Lazy Worker may see each time a recording starts: choose the one of the call and press **Share**. With no window the meeting is recorded with no pictures and no names, and **Choose the window**, under the live transcript, asks again. A browser in full screen shows no address, so its pictures wait until you leave the full screen.
+
 In the main window, use **Participants** during a meeting or in a saved one. The list is available from both **Summary** and **Transcript**. Each person includes an example of what it said. In the transcript, the first line of a voice whose name is only suggested shows ✓ and ✕: ✓ confirms the name and ✕ rejects it, right there. Select a voice to confirm a suggestion, search saved voices, or enter a new name and choose **Assign**. **That’s me** moves the lines to **You** in this meeting only, without changing your microphone voiceprint. You can also select the speaker’s name directly in the transcript.
 
 If one person appears twice, confirm their name on one voice first. On the other voice, select the confirmed name marked **Merge**. Review the names before confirming. This combines their lines in this meeting and cannot be undone. When voiceprints are available, the app learns from both samples on this device. Future matches depend on the audio and may need confirmation.
@@ -471,7 +479,7 @@ On a slow connection the picture skips frames to stay current, so it never falls
 
 Minimize the window to keep the application at hand in the Dock; the other device stops sending the picture until you bring the window back. The Dock icon is named after the application and the device, such as **Mail - iMac**, and shows the count that the application shows there. The window opens centered and whole on the screen, smaller when the application is larger than the screen.
 
-The window gives way to the person at the other device. When they move or click there, the window shows **In use on** that device with **Resume**, and nothing is sent or moved until you resume. It also ends by itself, saying why, after 30 minutes without input or 10 minutes minimized or covered.
+The window gives way to the person at the other device. When they move or click there, the window shows **In use on** that device with **Resume**, and nothing is sent or moved until you resume. With **Close unused app windows** on, it also ends by itself after the time you chose, and says why.
 
 The window ends by itself when the application quits on the other device or closes its last window. An application that keeps running with no window, as some do after their window is closed, is asked for a window first. An application that does not answer Accessibility cannot be moved to a display of its own, so it is shown where it is on the other device, and it comes to the front there while you use it.
 
@@ -484,6 +492,13 @@ A terminal runs commands on the other device, so its **Use here** is off until *
 The device that shares needs two macOS permissions: **Screen Recording** and **Accessibility**. The person there allows them in **Devices**, **This device**, **Access**, on the **Use applications** row. Lazy Worker explains each one before macOS asks. Until then, **Use here** says which permission is missing and on which device. It needs macOS 12.3 or later there.
 
 **Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control while such a window is open, and brings them back when it closes. Their radio interrupts Wi-Fi for an instant about twice a second, which shows as small pauses. It is off by default, it works when both devices have it on, and macOS asks for an administrator password the first time on each one. On the device that shares, its switch is in **Devices**, **This device**, **Access**.
+
+**On Ubuntu**, a few things are different:
+
+- To share, select **Request access** on the same **Use applications** row. The desktop asks once in its **Remote Desktop** window: turn on **Allow Remote Interaction**, keep **Remember This Selection**, and press **Share**. Lazy Worker also turns on its own small extension of GNOME, which moves the application to a screen of its own. After the first installation you sign out and back in once, and the row says so.
+- The other device sees only that application, and the top bar shows the mark of a shared screen meanwhile. Someone at Ubuntu who moves the pointer or types gets the application back at once.
+- Between a Mac and Ubuntu the keys follow the device in front of you: Command C on the Mac copies in an application of Ubuntu, and Ctrl C on Ubuntu copies in an application of the Mac. In a terminal, Ctrl C still stops what runs.
+- Prioritize smoothness is only for a Mac.
 
 Both this and **Close unused app windows** are your own settings and apply to the applications of every device. In the **Applications** tab of a device you control, they sit behind the **Application settings** button at the end of the search line.
 
@@ -556,6 +571,13 @@ To share a screen, do this on the device that is shared:
 The row then says **Open to your network, protected by this account's password**. It also offers the next step. With one device that controls this one, select **Allow <name> to open it** to turn on its **Screen** permission. With more, select **Choose who may open it** to see them in **Permissions**, and turn on **Screen** for each one you want. If macOS does not let Lazy Worker turn it on, a guide opens with the steps: select **Open Sharing settings**, turn on **Screen Sharing**, and make sure your user is allowed. macOS may ask for your password there. The guide has no picture yet.
 
 To open the screen of a device you control, once it allowed **Screen**, open it in **Devices** and select **Screen** in its header, or **Open screen** on the **Screen** row of its **Tools** tab. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own device (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
+
+**On Ubuntu**, the screen that is shared works a little differently:
+
+- **Turn on screen sharing** makes the desktop ask once, in a window called **Remote Desktop**. Turn on **Allow Remote Interaction**, keep **Remember This Selection**, and press **Share**. **Turn off** in the same row takes it back.
+- Lazy Worker shows the screen itself, only inside the encrypted connection, so no port opens on your network and the other device asks for no password. The top bar shows a mark while a screen is open, and you can stop it there.
+- The screen opens only while the device is unlocked, and it closes when it locks. With more than one screen, the other device sees the one you chose.
+- A screen you open from Ubuntu shows in Remmina, which comes with Ubuntu. For the screen of a Mac, it asks for the password of the account there.
 
 ### Mailbox
 
@@ -674,6 +696,8 @@ What you ask for keeps working. Each of the two **Exceptions** is on by default,
 
 - **Quick launcher:** opens with its shortcut, and opens your remote apps and screens. Lazy Worker asks macOS to keep it out of the capture, which some recorders ignore.
 - **Drawing and boards:** your marks and boards show in the capture, and a board that was open stays open. The annotation bar is kept out of it, with the same limit.
+
+**On Ubuntu** it needs no permission. The desktop has no way to leave a window out of a capture, so the launcher and the annotation bar show in it while you use them, and so does everything in a still picture that the desktop takes.
 
 A result that needs the main window does not open while it is hidden. The launcher says so, and **Turn off and open** turns **Hide Lazy Worker** off and opens it. With the switch off, the whole app stays visible.
 

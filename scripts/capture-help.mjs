@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { previewSystem } from "../src/bridge/preview/facts.ts";
 import { articlesFor, shotName } from "../src/help/articles.ts";
 import { messages } from "../src/i18n/messages.ts";
-import { windowsMessages } from "../src/i18n/windows.ts";
+import { systemMessages } from "../src/i18n/systems.ts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const outDir = join(root, "src", "assets", "help");
@@ -56,7 +56,7 @@ function findWebkit() {
 /** `{key}` in a selector becomes the words of that message in the language of the picture. */
 function words(selector, language, system) {
   return selector.replace(/\{([A-Za-z0-9]+)\}/g, (_, key) => {
-    const text = (system === "windows" ? windowsMessages[language][key] : undefined) ?? messages[language][key];
+    const text = systemMessages[system]?.[language][key] ?? messages[language][key];
     if (text === undefined) throw new Error(`unknown message ${key} in ${selector}`);
     return text.replace(/"/g, '\\"');
   });
@@ -76,7 +76,7 @@ async function capture(page, base, language, theme, article, index, system) {
   const { scene } = article.steps[index].shot;
   const say = selector => words(selector, language, system);
   const address = new URL(`${scene.page ?? ""}${scene.query ?? ""}`, base);
-  if (system === "windows") address.search += `${address.search ? "&" : "?"}system=windows`;
+  if (system !== "macos") address.search += `${address.search ? "&" : "?"}system=${system}`;
   await page.goto(address.href);
   if (!scene.page) {
     await page.waitForFunction(() => !document.querySelector(".workspace")?.hasAttribute("data-booting"), null, { timeout: 20000 });
@@ -265,19 +265,22 @@ function save({ png, width }, name) {
 }
 
 const articles = articlesFor(previewSystem("macos"));
-const windowsArticles = articlesFor(previewSystem("windows"));
+/** The systems whose pictures can differ from the ones of macOS, with their articles. */
+const others = Object.keys(systemMessages).map(name => ({ name, articles: articlesFor(previewSystem(name)) }));
 
-/** The step of Windows with the title of this one, when its picture can differ. */
-function onWindows(article, index) {
-  const twin = windowsArticles.find(other => other.id === article.id);
+/** The step of another system with the title of this one, when its picture can differ. */
+function twinOf(system, article, index) {
+  const twin = system.articles.find(other => other.id === article.id);
   const at = twin?.steps.findIndex(step => step.title === article.steps[index].title) ?? -1;
   return at >= 0 && twin.steps[at].shot && !twin.steps[at].shot.there ? { article: twin, index: at } : undefined;
 }
 
 async function run() {
   const only = process.argv.slice(2);
-  const ownArticles = windowsArticles.filter(article => !articles.some(({ id }) => id === article.id));
-  const unknown = only.filter(id => ![...articles, ...ownArticles].some(article => article.id === id));
+  // The articles that only another system has.
+  const own = others.flatMap(({ name, articles: list }) => list.filter(article => !articles.some(({ id }) => id === article.id)).map(article => ({ system: name, article })));
+  const all = [...articles.map(article => ({ system: "macos", article })), ...own];
+  const unknown = only.filter(id => !all.some(({ article }) => article.id === id));
   if (unknown.length) throw new Error(`no article ${unknown.join(", ")}`);
   try {
     execFileSync("cwebp", ["-version"], { stdio: "ignore" });
@@ -290,11 +293,8 @@ async function run() {
   mkdirSync(work, { recursive: true });
   const { server, base } = await serve();
   const browser = await pw.webkit.launch({ executablePath: findWebkit() });
-  const jobs = articles.filter(article => !only.length || only.includes(article.id))
-    .flatMap(article => article.steps.map((step, index) => step.shot ? { article, index, system: "macos" } : null).filter(Boolean));
-  // An article that only Windows has.
-  jobs.push(...ownArticles.filter(article => !only.length || only.includes(article.id))
-    .flatMap(article => article.steps.map((step, index) => step.shot ? { article, index, system: "windows" } : null).filter(Boolean)));
+  const jobs = all.filter(({ article }) => !only.length || only.includes(article.id))
+    .flatMap(({ system, article }) => article.steps.flatMap((step, index) => step.shot ? [{ article, index, system }] : []));
   const made = new Set();
   const failed = [];
   try {
@@ -315,11 +315,12 @@ async function run() {
           try {
             const picture = await capture(page, base, language, theme, article, index, system);
             made.add(save(picture, `${shotName(article, index, system)}-${language}-${theme}`));
-            const other = system === "macos" ? onWindows(article, index) : undefined;
-            if (other) {
-              const own = await capture(page, base, language, theme, other.article, other.index, "windows");
-              const name = `${shotName(other.article, other.index, "windows")}-${language}-${theme}`;
-              // The same picture under the same number serves both: Help then shows the one of macOS.
+            for (const twin of system === "macos" ? others : []) {
+              const other = twinOf(twin, article, index);
+              if (!other) continue;
+              const own = await capture(page, base, language, theme, other.article, other.index, twin.name);
+              const name = `${shotName(other.article, other.index, twin.name)}-${language}-${theme}`;
+              // The same picture under the same number serves every system: Help then shows the one of macOS.
               if (other.index === index && readFileSync(own.png).equals(readFileSync(picture.png))) rmSync(join(outDir, `${name}.webp`), { force: true });
               else made.add(save(own, name));
             }

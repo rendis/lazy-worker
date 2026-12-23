@@ -164,7 +164,7 @@ export async function changeRemote(ctx: ProxyContext, device: string, item: stri
     window.clearTimeout(waiting);
     // A long wait is no sign that the device went away: it answered its checks.
     if (isLinkError(error) && error !== "sshTimeout") s.deviceOnline.set(device, false);
-    s.remoteNotes.set(key, ctx.host.translate(errorKey(error, fallback)));
+    s.remoteNotes.set(key, ctx.host.translate(errorKey(error, fallback)).replace("{name}", () => deviceName(ctx, device)));
   }
   await readShared(ctx, device);
   s.remotePending.delete(key);

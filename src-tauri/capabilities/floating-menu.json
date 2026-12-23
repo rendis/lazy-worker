@@ -3,7 +3,7 @@
   "identifier": "meeting-floating-menu",
   "description": "Allow the menu window of the floating panel (or of its preview) to call dispatch (only its own few requests) and listen for what it shows",
   "windows": ["meeting-floating-menu", "meeting-preview-menu"],
-  "platforms": ["macOS"],
+  "platforms": ["macOS", "linux"],
   "permissions": [
     "allow-dispatch",
     "core:event:allow-listen",

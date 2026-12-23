@@ -84,6 +84,8 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     const screenNote = h("p", { class: "setting-note access-note" }, screenWarn, screenOk, screenMessage);
     const screenEnableLabel = h("span", {}, t("screenSharingEnable"));
     const screenEnable = actionButton({ tone: "primary", attributes: { "data-attention": "" }, icon: "power", label: screenEnableLabel });
+    // Where the switch is ours, the row turns it off too. A system that has its own leads to its settings.
+    const screenDisable = actionButton({ icon: "power", label: bind(h("span"), "screenSharingDisable") });
     const screenSettings = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
     // Right after Screen Sharing turns on, one button lets the device that controls this one open it.
     // With more than one such device, it leads to their list, where the person picks.
@@ -94,7 +96,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     const screenText = h("div", { class: "access-text" }, screenLabel, screenNote);
     const screenRow = settingRowOf({
       icon: "monitor", label: screenText, plain: true, class: "device-access",
-      control: h("div", { class: "device-end" }, screenEnable, screenAllowTip, screenSettings.root),
+      control: h("div", { class: "device-end" }, screenEnable, screenAllowTip, screenDisable, screenSettings.root),
     });
     screenEnable.addEventListener("click", () => { void ctx.enableScreen(screenEnable); });
     screenAllow.addEventListener("click", () => {
@@ -105,6 +107,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         tabs.select("who", true);
       }
     });
+    screenDisable.addEventListener("click", () => { void ctx.disableScreen(); });
     screenSettings.button.addEventListener("click", () => { void ctx.openScreenSettings(); });
     // Using an application here needs two permissions of this device. The row only shows while a controller may do it.
     const mirrorInfo = infoTip();
@@ -180,7 +183,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     const dialsRow = settingRowOf({ icon: "shield-check", label: dialsText, plain: true, class: "device-access" });
     const limit = bind(h("p", { class: "setting-note ways-limit" }), "thisControlLimit");
     const accessBody = remoteLogin
-      ? tabBody(access.root, screenRow, mirrorBox.root, smoothBox.root, pairingRow, cut)
+      ? tabBody(access.root, desktop.system.can.screenSharing && screenRow, mirrorBox.root, smoothBox.root, pairingRow, cut)
       : tabBody(dialsRow, pairingRow, cut, limit);
     // Allow control without remote access leads here: the Access tab opens and its Turn on button takes the focus.
     ctx.revealAccess = () => {
@@ -275,7 +278,8 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       if (screenEnable.disabled !== ctx.enablingScreen) screenEnable.disabled = ctx.enablingScreen;
       screenEnable.toggleAttribute("data-attention", !ctx.enablingScreen);
       screenEnable.setAttribute("aria-busy", String(ctx.enablingScreen));
-      setHidden(screenSettings.root, !(screenOff || screenNoUser));
+      setHidden(screenDisable, isolated || !(screen?.ours && screen.on));
+      setHidden(screenSettings.root, screen?.ours || !(screenOff || screenNoUser));
       const waiting = data.controllers.filter(controller => !controller.permissions.screen);
       if (ctx.offerScreen && (screen?.on !== true || screenNoUser || waiting.length === 0)) ctx.offerScreen = false;
       screenFor = data.controllers.length === 1 ? waiting[0] : undefined;
@@ -291,14 +295,14 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       smoothBox.update({ shown: lets });
       const mirror = ctx.localMirror();
       const mirrorReady = mirror?.supported === true && mirror.screenRecording && mirror.accessibility;
-      const mirrorKey: Message | undefined = !mirror ? undefined : !mirror.supported ? "useAppsUnsupported" : mirrorReady ? "useAppsReady"
+      const mirrorKey: Message | undefined = !mirror ? undefined : !mirror.supported ? "useAppsUnsupported" : mirrorReady ? "useAppsReady" : mirror.signOut ? "useAppsSignOut"
         : !mirror.screenRecording && !mirror.accessibility ? "useAppsMissingBoth" : !mirror.screenRecording ? "useAppsMissingScreen" : "useAppsMissingAccess";
       fadeText(mirrorMessage, mirrorKey ? t(mirrorKey) : "");
       only([mirrorWarn, mirrorOk], !mirror ? [] : mirrorReady ? [mirrorOk] : [mirrorWarn]);
       mirrorNote.toggleAttribute("data-warning", mirror !== undefined && !mirrorReady);
       setTip(mirrorInfo, t("useAppsHelp"));
       setAttribute(mirrorInfo, "aria-label", t("useAppsHelp"));
-      setHidden(mirrorRequest, !(mirror?.supported === true && !mirrorReady));
+      setHidden(mirrorRequest, !(mirror?.supported === true && !mirrorReady && !mirror.signOut));
       ctx.syncGuide();
     }
 

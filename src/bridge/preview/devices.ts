@@ -14,6 +14,7 @@ import { type ToolId } from "../tools";
 import { previewQuery, previewVersion } from "./base";
 import { previewGate, previewHeldFacts, previewHeldId, previewPermissions, previewStates, remoteId } from "./gate";
 import { loadPreviewPreferences } from "./preferences";
+import { previewSystem } from "./facts";
 import { copyText } from "./system";
 
 /** The controllers and the log of a preview. A change lasts until the page reloads. */
@@ -167,6 +168,7 @@ if (previewQuery.has("macos")) previewAccess.macosMajor = Number(previewQuery.ge
 /** A preview shows Screen Sharing on this device with `?screen=off|nouser`, and on the sample device with `?remote-screen=off|nouser|denied`. */
 const previewScreen: ScreenSharing = {
   on: previewQuery.get("screen") !== "off", userAllowed: previewQuery.get("screen") === "nouser" ? false : true,
+  ours: previewSystem().name === "linux",
 };
 function previewRemoteScreen(): ScreenSharing {
   const mode = previewQuery.get("remote-screen");
@@ -688,6 +690,11 @@ export async function enableScreenSharing(): Promise<ScreenSharing> {
   await new Promise(resolve => setTimeout(resolve, 900));
   if (previewQuery.has("screen-fails") && !previewScreen.on) throw "screenStillOff";
   Object.assign(previewScreen, { on: true, userAllowed: true });
+  return { ...previewScreen };
+}
+
+export async function disableScreenSharing(): Promise<ScreenSharing> {
+  previewScreen.on = false;
   return { ...previewScreen };
 }
 

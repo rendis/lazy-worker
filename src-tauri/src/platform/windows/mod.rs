@@ -45,6 +45,7 @@ pub use secrets::released;
 
 #[cfg(test)]
 pub use files::symlink;
+pub use super::unsupported::{run_part_if_requested, prepare_windows, memory_profile, DIALOGS_STAY_BEHIND, screen, ssh_server};
 
 use super::{unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Jobs, SecretStore, ShellHost, System, SystemSettings, Terminal, UserSession};
 use std::sync::Arc;
@@ -53,6 +54,8 @@ use std::sync::Arc;
 pub const IDENTIFIER: &str = env!("LAZY_WORKER_IDENTIFIER");
 
 pub const NAME: &str = "windows";
+pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Whisper, super::TranscriptionEngine::CohereNano];
+pub const SPEAKER_ENGINE: super::SpeakerEngine = super::SpeakerEngine::FluidAudio;
 /// Secrets are files that the sign-in of the person already opens (DPAPI), also in a session without a desktop.
 pub const UNLOCK_LINE: Option<&str> = None;
 

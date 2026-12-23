@@ -218,11 +218,9 @@ impl Appkit {
     }
 }
 
-mod handwriting;
-
 impl WhiteboardHost for Appkit {
     fn recognize_ink(&self, width: u32, height: u32, pixels: &[u8]) -> Result<String, Code> {
-        handwriting::recognize(width, height, pixels)
+        crate::platform::unix::handwriting::recognize(width, height, pixels)
     }
 
     fn is_main_thread(&self) -> bool {

@@ -1,4 +1,4 @@
-import type { SystemCapability, SystemFacts } from "../bridge/system";
+import type { SystemCapability, SystemFacts, SystemName } from "../bridge/system";
 import type { Message } from "../i18n/messages";
 
 // The articles of Help: one per task a person comes to do, grouped by tool. Their words are keys of src/i18n/messages.ts
@@ -47,7 +47,7 @@ export type HelpScene = {
  * Where a piece of Help belongs: `needs` leaves it out of a system without that capability, `on` keeps it for one system.
  * A system reads only what it can do; `articlesFor` takes out the rest.
  */
-export type HelpWhere = { needs?: SystemCapability; on?: "macos" | "windows" };
+export type HelpWhere = { needs?: SystemCapability; on?: SystemName };
 
 /** `there`: the picture shows the other device, a Mac, so every system shows the same one. */
 export type HelpShot = HelpWhere & { alt: Message; scene: HelpScene; there?: true };
@@ -57,7 +57,7 @@ export type HelpStep = HelpWhere & { title: Message; text: Message; shot?: HelpS
 /** A line of "If something fails", alone when every system can need it. */
 export type HelpTrouble = Message | (HelpWhere & { line: Message });
 
-export type HelpId = "what-is" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "control-windows";
+export type HelpId = "what-is" | "platforms" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "linux-use" | "control-windows";
 
 export type HelpArticle = HelpWhere & {
   id: HelpId;
@@ -67,6 +67,8 @@ export type HelpArticle = HelpWhere & {
   /** One sentence: what it is for. */
   summary: Message;
   steps: readonly HelpStep[];
+  /** Shows the table of `platforms.ts` in the place of the steps. */
+  table?: true;
   tip: Message;
   /** "If something fails": one line for each thing that goes wrong, with what to do. */
   trouble: readonly HelpTrouble[];
@@ -111,7 +113,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpWhatIsTip",
     trouble: ["helpWhatIsTrouble1", { needs: "meetings", line: "helpWhatIsTrouble2" }, { on: "macos", line: "helpWhatIsTrouble3" }],
-    related: ["home","menu-bar","launcher","windows-use","windows-limits"],
+    related: ["home","menu-bar","launcher","platforms","windows-use","windows-limits","linux-use"],
     go: {"label":"home","place":{"view":"tools"}},
   },
   {
@@ -140,6 +142,15 @@ export const articles: readonly HelpArticle[] = [
     trouble: ["helpMenuBarTrouble1", "helpMenuBarTrouble2"],
     related: ["launcher","what-is"],
     go: {"label":"settings","place":{"view":"settings","press":"#settings-tab-general","spot":"#launcher-shortcut-setting"}},
+  },
+  {
+    id: "platforms", topic: "start", icon: "table-2",
+    title: "helpPlatformsTitle", summary: "helpPlatformsSummary",
+    steps: [], table: true,
+    tip: "helpPlatformsTip",
+    trouble: [],
+    related: ["what-is","windows-limits","control-windows"],
+    go: {"label":"home","place":{"view":"tools"}},
   },
   {
     id: "permissions-macos", topic: "start", icon: "shield-check", on: "macos",
@@ -173,6 +184,21 @@ export const articles: readonly HelpArticle[] = [
     go: {"label":"settings","place":{"view":"settings"}},
   },
   {
+    id: "linux-use", topic: "start", icon: "app-window", on: "linux",
+    title: "helpLinuxUseTitle", summary: "helpLinuxUseSummary",
+    steps: [
+      { title: "helpLinuxUseStep1", text: "helpLinuxUseStep1Text" },
+      { title: "helpLinuxUseStep2", text: "helpLinuxUseStep2Text", shot: { alt: "helpWindowsUseStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-general"}],"target":"#launcher-shortcut-setting"} } },
+      { title: "helpLinuxUseStep3", text: "helpLinuxUseStep3Text", shot: { alt: "helpWindowsUseStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"#allow-control","also":"#add-device"} } },
+      { title: "helpLinuxUseStep4", text: "helpLinuxUseStep4Text" },
+      { title: "helpLinuxUseStep5", text: "helpLinuxUseStep5Text" },
+    ],
+    tip: "helpLinuxUseTip",
+    trouble: ["helpLinuxUseTrouble1"],
+    related: ["platforms","menu-bar","control","launcher"],
+    go: {"label":"settings","place":{"view":"settings"}},
+  },
+  {
     id: "windows-limits", topic: "start", icon: "list-x", on: "windows",
     title: "helpWindowsTitle", summary: "helpWindowsSummary",
     steps: [
@@ -184,7 +210,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpWindowsTip",
     trouble: [],
-    related: ["windows-use","control-windows","mailbox","keep-awake"],
+    related: ["platforms","windows-use","control-windows","mailbox","keep-awake"],
     go: {"label":"devices","place":{"view":"devices","spot":"#add-device"}},
   },
   {
@@ -272,10 +298,10 @@ export const articles: readonly HelpArticle[] = [
     id: "control-windows", topic: "devices", icon: "arrow-left-right",
     title: "helpControlWindowsTitle", summary: "helpControlWindowsSummary",
     steps: [
-      { on: "macos", title: "helpControlWindowsStep1", text: "helpControlWindowsStep1Text", shot: { alt: "helpControlWindowsStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"access\"]"}],"target":".device-pane[data-open] [data-tab=\"access\"]","frame":".device-pane[data-open]","height":300} } },
-      { on: "macos", title: "helpControlWindowsStep2", text: "helpControlWindowsStep2Text", shot: { alt: "helpControlWindowsStep2Alt", scene: {"query":"?system=windows","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":2600}],"target":"#pair-device-window .pair-code-line","context":"#pair-device-window .pair-open","frame":"#pair-device-window .log-window","width":900,"height":360} } },
-      { on: "macos", title: "helpControlWindowsStep3", text: "helpControlWindowsStep3Text", shot: { alt: "helpControlWindowsStep3Alt", scene: {"query":"?held","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#add-device","wait":2000},{"click":".found-row >> text=PC del taller"}],"target":".pair-code-field","frame":"#add-device-window .log-window","height":300} } },
-      { on: "macos", title: "helpControlWindowsStep4", text: "helpControlWindowsStep4Text", shot: { alt: "helpControlWindowsStep4Alt", scene: {"query":"?held=paired","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device:has-text(\"PC del taller\") .device-toggle","wait":900}],"target":".device-pane[data-open] [data-tab=\"tools\"]","frame":".device-pane[data-open]","height":320} } },
+      { needs: "remoteLogin", title: "helpControlWindowsStep1", text: "helpControlWindowsStep1Text", shot: { alt: "helpControlWindowsStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"access\"]"}],"target":".device-pane[data-open] [data-tab=\"access\"]","frame":".device-pane[data-open]","height":300} } },
+      { needs: "remoteLogin", title: "helpControlWindowsStep2", text: "helpControlWindowsStep2Text", shot: { alt: "helpControlWindowsStep2Alt", scene: {"query":"?system=windows","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":2600}],"target":"#pair-device-window .pair-code-line","context":"#pair-device-window .pair-open","frame":"#pair-device-window .log-window","width":900,"height":360} } },
+      { needs: "remoteLogin", title: "helpControlWindowsStep3", text: "helpControlWindowsStep3Text", shot: { alt: "helpControlWindowsStep3Alt", scene: {"query":"?held","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#add-device","wait":2000},{"click":".found-row >> text=PC del taller"}],"target":".pair-code-field","frame":"#add-device-window .log-window","height":300} } },
+      { needs: "remoteLogin", title: "helpControlWindowsStep4", text: "helpControlWindowsStep4Text", shot: { alt: "helpControlWindowsStep4Alt", scene: {"query":"?held=paired","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device:has-text(\"PC del taller\") .device-toggle","wait":900}],"target":".device-pane[data-open] [data-tab=\"tools\"]","frame":".device-pane[data-open]","height":320} } },
       { on: "windows", title: "helpControlWindowsStep1", text: "helpControlWindowsStep1Text", shot: { alt: "helpControlWindowsStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":2600}],"target":"#pair-device-window .pair-code-line","context":"#pair-device-window .pair-open","frame":"#pair-device-window .log-window","width":900,"height":360} } },
       { on: "windows", title: "helpControlWindowsStep2", text: "helpControlWindowsStep2Text" },
       { on: "windows", title: "helpControlWindowsStep3", text: "helpControlWindowsStep3Text" },
@@ -308,7 +334,7 @@ export const articles: readonly HelpArticle[] = [
       { needs: "deviceWindows", title: "helpControlStep3", text: "helpControlStep3Text", shot: { alt: "helpControlStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"}],"target":".device-pane[data-open] .device-open"} } },
     ],
     tip: "helpControlTip",
-    trouble: ["helpControlTrouble1", { needs: "screenSharing", line: "helpControlTrouble2" }, { on: "macos", line: "helpControlTrouble3" }],
+    trouble: ["helpControlTrouble1", { needs: "screenSharing", line: "helpControlTrouble2" }, { needs: "remoteLogin", line: "helpControlTrouble3" }],
     related: ["apps","permissions","terminal","windows-limits"],
     go: {"label":"devices","place":{"view":"devices"}},
   },
@@ -447,11 +473,12 @@ export const articles: readonly HelpArticle[] = [
     title: "helpAppearActiveTitle", summary: "helpAppearActiveSummary",
     steps: [
       { on: "macos", title: "helpAppearActiveStep1", text: "helpAppearActiveStep1Text", shot: { alt: "helpAppearActiveStep1Alt", scene: {"query":"?accessibility=required","open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-permissions"},{"click":"[aria-controls=\"settings-permissions-activity\"]"}],"target":"[data-permission-row=\"accessibility\"]"} } },
+      { on: "linux", title: "helpAppearActiveStep1", text: "helpAppearActiveStep1Text" },
       { title: "helpAppearActiveStep2", text: "helpAppearActiveStep2Text", shot: { alt: "helpAppearActiveStep2Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"activity\"] [data-tool-power=\"activity\"]","frame":"[data-tool-card=\"activity\"]"} } },
       { title: "helpAppearActiveStep3", text: "helpAppearActiveStep3Text", shot: { alt: "helpAppearActiveStep3Alt", scene: {"open":[{"click":".sidebar [data-section=\"awake\"]"}],"target":"[data-tool-card=\"activity\"] .segments:has([id^=\"activity-run-mode\"])","frame":"[data-tool-card=\"activity\"]"} } },
     ],
     tip: "helpAppearActiveTip",
-    trouble: [{ on: "macos", line: "helpAppearActiveTrouble1" }],
+    trouble: [{ on: "macos", line: "helpAppearActiveTrouble1" }, { on: "linux", line: "helpAppearActiveTrouble1" }],
     related: ["keep-awake","what-is"],
     go: {"label":"awake","place":{"view":"activity","spot":"[data-tool-card=\"activity\"]"}},
   },

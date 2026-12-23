@@ -48,8 +48,9 @@ let leaving = false;
 /** Asks the app for a window of the menu's size at the button, then shows it the first time. */
 async function fit(): Promise<void> {
   if (leaving) return;
-  const placed = await call<{ above: boolean; height: number }>("fitFloatingMenu", { width: menu.root.offsetWidth, height: Math.ceil(menu.root.scrollHeight) });
+  const placed = await call<{ above: boolean; height: number; plain: boolean }>("fitFloatingMenu", { width: menu.root.offsetWidth, height: Math.ceil(menu.root.scrollHeight) });
   menu.root.toggleAttribute("data-above", placed.above);
+  menu.root.toggleAttribute("data-plain", placed.plain);
   if (shown) return;
   shown = true;
   requestAnimationFrame(() => {
@@ -71,6 +72,8 @@ async function start(): Promise<void> {
     event.preventDefault();
     void call("closeFloatingMenu", { escape: true }).catch(() => undefined);
   });
+  // A hidden page hears no change of size on Linux, so the first size is told and not waited for.
+  await fit();
   // A row that shows or hides (the speech model) changes the height: the window follows.
   new ResizeObserver(() => void fit().catch(() => undefined)).observe(menu.root);
 }

@@ -1,0 +1,8 @@
+# The bundler names its entry after the product, and the desktop needs one named after the app
+# (`com.rendis.lazyworker.desktop`), so this one stays hidden.
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Exec={{exec}}
+Icon={{icon}}
+NoDisplay=true

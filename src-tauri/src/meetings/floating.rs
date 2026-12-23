@@ -677,11 +677,13 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
         .focusable(OPTIONS.focusable)
         .focused(false)
         .accept_first_mouse(true)
-        .incognito(OPTIONS.incognito)
         .content_protected(protected)
         .visible(false)
         // The glass material is the canvas, so the first frame is clear.
         .background_color(Color(0, 0, 0, 0));
+    if OPTIONS.incognito {
+        builder = platform::private_page(builder);
+    }
     if let Some(theme) = theme {
         builder = builder.theme(Some(theme));
     }

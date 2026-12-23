@@ -11,6 +11,8 @@ use std::{
 };
 
 pub const NAME: &str = "other";
+pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Whisper, super::TranscriptionEngine::CohereNano];
+pub const SPEAKER_ENGINE: super::SpeakerEngine = super::SpeakerEngine::FluidAudio;
 
 /// Answers for every intent.
 pub struct Unsupported;
@@ -64,6 +66,19 @@ pub use super::unix::symlink;
 /// No folder waits for a backup here.
 #[cfg(test)]
 pub fn mark_out_of_backup(_: &Path) {}
+
+/// No part of the app is this same program here.
+pub fn run_part_if_requested() -> Option<i32> {
+    None
+}
+
+pub fn prepare_windows() {}
+
+pub const DIALOGS_STAY_BEHIND: bool = false;
+
+pub fn memory_profile() -> Option<PathBuf> {
+    None
+}
 
 pub fn watch_web_processes(
     builder: tauri::Builder<tauri::Wry>,
@@ -203,6 +218,9 @@ impl Processes for Unsupported {
     fn watch_exit(&self, _: ProcessId) -> Result<Box<dyn ExitWatch>, Code> {
         Err(UNSUPPORTED)
     }
+    fn ssh_servers(&self, _: ProcessId) -> Vec<UserId> {
+        Vec::new()
+    }
     fn own_session(&self) -> Option<ProcessId> {
         None
     }
@@ -254,8 +272,8 @@ impl Applications for Unsupported {
     fn installed(&self, _: &AppId) -> bool {
         false
     }
-    fn scan(&self) -> Vec<InstalledApp> {
-        Vec::new()
+    fn scan(&self) -> Result<Vec<InstalledApp>, Code> {
+        Err(UNSUPPORTED)
     }
     fn running(&self) -> HashSet<AppId> {
         HashSet::new()
@@ -307,9 +325,6 @@ impl Documents for Unsupported {
     fn exclude_from_backup(&self, _: &Path) -> BackupExclusion {
         BackupExclusion::Unsupported
     }
-    fn startup_places(&self, _: &Path) -> Vec<PathBuf> {
-        Vec::new()
-    }
 }
 
 /// A system without a secret store keeps no secret.
@@ -332,20 +347,14 @@ impl SshServer for Unsupported {
     fn status(&self) -> RemoteLoginFacts {
         RemoteLoginFacts::default()
     }
-    fn enable(&self) -> Result<RemoteLoginFacts, Code> {
+    fn enable(&self) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
-    fn allow_password_login(&self) -> Result<RemoteLoginFacts, Code> {
+    fn disable(&self) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
-    fn keys_file(&self) -> Result<PathBuf, Code> {
-        Err(UNSUPPORTED)
-    }
-    fn keys_file_trusted(&self, _: &Path) -> Result<(), Code> {
-        Err(UNSUPPORTED)
-    }
-    fn helper_command(&self, _: &Path, _: &[&str]) -> Result<String, Code> {
-        Err(UNSUPPORTED)
+    fn names_accepted_key(&self) -> bool {
+        false
     }
 }
 
@@ -353,10 +362,13 @@ impl ScreenSharing for Unsupported {
     fn status(&self) -> ScreenState {
         ScreenState::default()
     }
-    fn enable(&self) -> Result<ScreenState, Code> {
+    fn enable(&self) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
-    fn open_viewer(&self, _: &str, _: u16) -> Result<(), Code> {
+    fn host(&self) -> Result<crate::platform::ScreenHost, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn open_viewer(&self, _: &crate::platform::SeenScreen<'_>) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
 }
@@ -520,7 +532,7 @@ impl GlobalShortcut for Unsupported {
     fn check_conflict(&self, _: &Shortcut) -> Option<ShortcutConflict> {
         None
     }
-    fn register(&self, _: &Shortcut, _: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn ShortcutRegistration>, Code> {
+    fn register(&self, _: crate::platform::Purpose, _: &Shortcut, _: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn ShortcutRegistration>, Code> {
         Err(UNSUPPORTED)
     }
 }
@@ -616,17 +628,7 @@ impl SystemSettings for Unsupported {
     }
 }
 
-impl Install for Unsupported {
-    fn own_program(&self) -> Option<PathBuf> {
-        None
-    }
-    fn identifier(&self) -> String {
-        String::new()
-    }
-    fn install_root(&self) -> Option<PathBuf> {
-        None
-    }
-}
+impl Install for Unsupported {}
 
 /// The local channel facts of a system without an adapter: no peer is ever named, so the domain
 /// refuses every connection.
@@ -664,6 +666,11 @@ pub mod panel_window {
 
     pub fn keeps_size(_: &WebviewWindow) -> bool {
         true
+    }
+
+    pub fn show_with_focus(window: &WebviewWindow) -> tauri::Result<()> {
+        window.show()?;
+        window.set_focus()
     }
 
     pub fn show_without_focus(window: &WebviewWindow) -> tauri::Result<()> {

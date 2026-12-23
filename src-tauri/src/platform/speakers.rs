@@ -1,5 +1,5 @@
 //! Who speaks when in the meeting channel. The adapter hears the channel as one continuous stream for a whole meeting,
-//! keeps it where the system keeps it safe (on macOS a sandboxed program with no network, which gets the model files as
+//! keeps it where the system keeps it safe (a sandboxed program with no network, which gets the model files as
 //! open descriptors), and diarizes all of it on demand. It answers in these domain terms. Nothing here names a helper,
 //! a pipe, or a framework.
 //!
@@ -8,8 +8,15 @@
 use super::Code;
 use std::fs::File;
 
+/// The library that tells the speakers apart. Each system has one (`SPEAKER_ENGINE`), and each takes files of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeakerEngine {
+    FluidAudio,
+    Speakrs,
+}
+
 /// The files of the speaker models, already opened and checked by the caller, in the order the adapter documents
-/// (`meetings_wire::speakers::MODEL_FILES`). The adapter hands them on and never opens a file by name.
+/// (`meetings_wire::speakers`: `MODEL_FILES`, `SPEAKRS_FILES`). The adapter hands them on and never opens a file by name.
 pub struct SpeakerModels {
     pub files: Vec<File>,
 }

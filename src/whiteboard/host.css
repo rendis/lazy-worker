@@ -1,4 +1,5 @@
 /* Shared native host styling for Whiteboard overlay, controls strip, and expanded/floating Board. */
+@import "../ui/fonts.css";
 
 * {
   box-sizing: border-box;
@@ -12,7 +13,7 @@ body.wb-body {
   height: 100%;
   overflow: hidden;
   background: transparent;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-family: var(--font-text);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -26,7 +27,7 @@ body.wb-body {
 .wb-overlay-frame[data-border="true"]::after {
   content: "";
   position: fixed;
-  inset: 0;
+  inset: var(--wb-bars, 0);
   border: 3px solid #00a69b;
   border-radius: 11px;
   box-shadow: inset 0 0 7px #00a69b30;
@@ -130,7 +131,7 @@ body.wb-body {
   border-radius: 9px;
   background: transparent;
   color: #1f2328;
-  font: 500 13.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font: 500 13.5px/1 var(--font-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -167,7 +168,7 @@ body.wb-body {
   border-radius: 10px;
   background: transparent;
   color: #2b2f33;
-  font: 500 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font: 500 13px/1 var(--font-text);
   cursor: pointer;
 }
 
@@ -264,7 +265,7 @@ body.wb-body {
   border: 0;
   background: transparent;
   color: #1f2328;
-  font: 600 13.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font: 600 13.5px/1.2 var(--font-text);
   padding: 4px 6px;
   border-radius: 6px;
   max-width: 240px;
@@ -288,7 +289,7 @@ body.wb-body {
   border-radius: 7px;
   background: transparent;
   color: #2b2f33;
-  font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font: 500 12.5px/1 var(--font-text);
   cursor: pointer;
 }
 
@@ -375,7 +376,7 @@ body.wb-body {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     0 24px 64px rgba(4, 10, 18, 0.52);
-  font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font: 13px var(--font-text);
 }
 
 .wb-error-dialog::backdrop {
@@ -478,6 +479,7 @@ body.wb-body {
   gap: 6px;
   padding: 0 8px;
   font-size: 12.5px;
+  white-space: nowrap;
   opacity: 0.9;
 }
 
@@ -589,7 +591,7 @@ body.wb-body {
   border-radius: 10px;
   background: transparent;
   color: rgba(244, 247, 248, 0.92);
-  font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font: 500 12.5px/1 var(--font-text);
   padding: 0 9px;
   white-space: nowrap;
   cursor: pointer;
@@ -649,7 +651,7 @@ body.wb-body {
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.13);
   color: rgba(244, 247, 248, 0.82);
-  font: 600 10.5px/18px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font: 600 10.5px/18px var(--font-text);
   letter-spacing: 0.02em;
 }
 
@@ -790,7 +792,7 @@ body.wb-body {
   border-radius: 10px;
   background: transparent;
   color: #f4f7f8;
-  font: 400 14px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font: 400 14px/1 var(--font-text);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
@@ -872,7 +874,7 @@ body.wb-body {
 }
 .wb-sub-heading {
   margin: 0;
-  font: 500 12.5px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font: 500 12.5px/1.35 var(--font-text);
   color: rgba(244, 247, 248, 0.92);
   white-space: nowrap;
 }
@@ -906,7 +908,7 @@ body.wb-body {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.14);
   color: #f4f7f8;
-  font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font: 500 12.5px/1 var(--font-text);
   cursor: pointer;
 }
 
@@ -956,7 +958,7 @@ body.wb-body {
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid rgba(29, 44, 53, 0.16);
   color: #1d2c35;
-  font: 600 10.5px/16px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font: 600 10.5px/16px var(--font-text);
   text-align: center;
   letter-spacing: 0.01em;
   pointer-events: none;

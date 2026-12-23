@@ -4,6 +4,7 @@
 //! (`created_closed`) paints and stays closed until somebody opens it. The meeting preview has its own
 //! deadline and reports failure to the person instead of showing a blank window.
 
+use crate::platform::panel_window::show_with_focus;
 use std::{collections::HashMap, sync::Mutex, thread, time::Duration};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -117,8 +118,7 @@ fn reveal(app: &AppHandle, label: &str, creation: Option<u64>) {
         return;
     }
     if let Some(window) = app.get_webview_window(label) {
-        let _ = window.show();
-        let _ = window.set_focus();
+        let _ = show_with_focus(&window);
     }
 }
 
@@ -150,8 +150,7 @@ pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
     if window.is_minimized().unwrap_or(false) {
         window.unminimize()?;
     }
-    window.show()?;
-    window.set_focus()
+    show_with_focus(window)
 }
 
 #[cfg(test)]

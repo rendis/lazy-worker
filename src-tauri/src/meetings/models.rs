@@ -2,7 +2,8 @@
 //! repositories, pinned by address and SHA-256, into the app's config folder. They are public files, not meeting data.
 //!
 //! - Speech: Whisper large-v3-turbo (ggml), from `ggerganov/whisper.cpp` at a pinned commit (`poc/meetings/p1-models`).
-//!   Cohere Transcribe 2.0 Nano is an optional local model from Cohere Labs.
+//!   Cohere Transcribe 2.0 Nano is an optional local model from Cohere Labs. Parakeet TDT 0.6B v3 keeps up with a meeting on
+//!   the processor alone, so Linux starts with it.
 //! - Search: EmbeddingGemma 300M (Q8_0), from `ggml-org/embeddinggemma-300M-GGUF` at a pinned commit. It comes when the
 //!   person turns on search by meaning.
 //! - Voices: the pyannote segmentation model and the WeSpeaker ResNet34 embedding model, from the official
@@ -21,7 +22,7 @@
 //! descriptor that it hands to the helper (`open_for`), and a file that does not match is deleted.
 
 use super::{model::{ModelKind, ModelState, ModelStatus, Models}, settings::TranscriptionEngine};
-use crate::platform::{meeting_screen::ScreenModels, Code, Language, ModelFiles, SpeakerModels, SpeechFiles};
+use crate::platform::{meeting_screen::ScreenModels, Code, Language, ModelFiles, SpeakerEngine, SpeakerModels, SpeechFiles};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
@@ -30,7 +31,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, AtomicU8, Ordering},
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
     },
     thread,
     time::{Duration, Instant, SystemTime},
@@ -125,6 +126,36 @@ pub const COHERE_ALIGNMENT: Item = Item {
     archive: None,
 };
 
+// NVIDIA's Parakeet TDT 0.6B v3 (CC-BY-4.0) as the maintainer of sherpa-onnx converted it, at a pinned commit.
+pub const PARAKEET_ENCODER: Item = Item {
+    file: "speech/parakeet/encoder.int8.onnx",
+    url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/encoder.int8.onnx",
+    sha256: "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8",
+    size: 653_312_901,
+    archive: None,
+};
+pub const PARAKEET_DECODER: Item = Item {
+    file: "speech/parakeet/decoder.int8.onnx",
+    url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/decoder.int8.onnx",
+    sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+    size: 11_845_274,
+    archive: None,
+};
+pub const PARAKEET_JOINER: Item = Item {
+    file: "speech/parakeet/joiner.int8.onnx",
+    url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/joiner.int8.onnx",
+    sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+    size: 6_355_277,
+    archive: None,
+};
+pub const PARAKEET_TOKENS: Item = Item {
+    file: "speech/parakeet/tokens.txt",
+    url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/tokens.txt",
+    sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+    size: 93_939,
+    archive: None,
+};
+
 pub const VOICE_SEGMENTATION: Item = Item {
     file: "voices/segmentation.onnx",
     url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
@@ -182,7 +213,7 @@ pub const SCREEN_FILES: [&Item; 1] = [&SCREEN_FACES];
 /// community-1 segmentation, a filter bank, WeSpeaker ResNet34 and PLDA, from the commit that FluidAudio v0.18.5 reads.
 /// They are files of the folders that Core ML compiled, in the order of `meetings_wire::speakers::MODEL_FILES`.
 /// Read 2026-12-07.
-pub const SPEAKER_MODELS: [Item; 21] = [
+const FLUIDAUDIO: [Item; 21] = [
     Item { file: "speakers/Segmentation.mlmodelc/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/coremldata.bin", sha256: "ea51481b8bd3e496ad3cf16f066ddaa37f20e8772eaac76b3393c28de20e06bc", size: 812, archive: None },
     Item { file: "speakers/Segmentation.mlmodelc/metadata.json", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/metadata.json", sha256: "88dbf0b07208fe142e1729c2b4c974ad3599fcb2ae5d5f18fce782b225384124", size: 3410, archive: None },
     Item { file: "speakers/Segmentation.mlmodelc/model.mil", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/model.mil", sha256: "d37e4ce30b406a6b34f765f769b9baed3178cc0c2b2e299c641daa43a052dd3f", size: 43063, archive: None },
@@ -205,13 +236,30 @@ pub const SPEAKER_MODELS: [Item; 21] = [
     Item { file: "speakers/PldaRho.mlmodelc/analytics/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/PldaRho.mlmodelc/analytics/coremldata.bin", sha256: "8940ea6044dbcbefa22da8cc41e0b485e1fb5ed89aecaf37c6e0c483a97ddcd7", size: 243, archive: None },
     Item { file: "speakers/plda-parameters.json", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/plda-parameters.json", sha256: "38ee28d4269c076cef254ee760bbd811f0738a92e0f01f9699ad372828c5de8f", size: 89416, archive: None },
 ];
-pub const SPEAKERS: [&Item; 21] = [&SPEAKER_MODELS[0], &SPEAKER_MODELS[1], &SPEAKER_MODELS[2], &SPEAKER_MODELS[3], &SPEAKER_MODELS[4], &SPEAKER_MODELS[5], &SPEAKER_MODELS[6], &SPEAKER_MODELS[7], &SPEAKER_MODELS[8], &SPEAKER_MODELS[9], &SPEAKER_MODELS[10], &SPEAKER_MODELS[11], &SPEAKER_MODELS[12], &SPEAKER_MODELS[13], &SPEAKER_MODELS[14], &SPEAKER_MODELS[15], &SPEAKER_MODELS[16], &SPEAKER_MODELS[17], &SPEAKER_MODELS[18], &SPEAKER_MODELS[19], &SPEAKER_MODELS[20]];
+/// The same models for speakrs, which reads who speaks when on Linux, in the order of
+/// `meetings_wire::speakers::SPEAKRS_FILES`. Read 2026-12-23.
+const SPEAKRS: [Item; 9] = [
+    Item { file: "speakers/segmentation-3.0.safetensors", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/segmentation-3.0.safetensors", sha256: "88e7883cf56f679170e162419efddf970f929915281ebce80e351c42b5a7115d", size: 5897576, archive: None },
+    Item { file: "speakers/wespeaker-multimask-tail.safetensors", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/wespeaker-multimask-tail.safetensors", sha256: "b97b090ceebcf10924732ad4552a2d867d76d38dcc1409a13687a6ba71ff1ef3", size: 26527656, archive: None },
+    Item { file: "speakers/wespeaker-voxceleb-resnet34.min_num_samples.txt", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/wespeaker-voxceleb-resnet34.min_num_samples.txt", sha256: "e4df891c484d7abb985dadf539fa1883a646dab6337af5cae4159c587b7050cc", size: 4, archive: None },
+    Item { file: "speakers/plda_mean1.npy", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/plda_mean1.npy", sha256: "e424c0c352182aa8e0f555dec1f3b30e29a20b9ed6b25d339f112af92e51e36f", size: 2176, archive: None },
+    Item { file: "speakers/plda_mean2.npy", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/plda_mean2.npy", sha256: "6f6fb708a2037197b5b84ffeaa8f140cb878088fbecd6ab042ad26a7691bd2cf", size: 640, archive: None },
+    Item { file: "speakers/plda_lda.npy", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/plda_lda.npy", sha256: "e20c9b012bebd1aabda5a38a127e63a43cf35debdc502715fc143e2fb6bc3c4b", size: 131200, archive: None },
+    Item { file: "speakers/plda_mu.npy", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/plda_mu.npy", sha256: "d286d48acf99bbc1ed1502fed0a3e361ae5626ce1870c8be9f7397c5e47886c6", size: 1152, archive: None },
+    Item { file: "speakers/plda_tr.npy", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/plda_tr.npy", sha256: "e700b68cb319de3fafb5fa093eb9222c23c447084741f8d3a533640d425510ee", size: 131200, archive: None },
+    Item { file: "speakers/plda_psi.npy", url: "https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/plda_psi.npy", sha256: "d7128c9ed2f28a9781971805131129f077c04f948e2df12e52dcdb99f2b4e5f5", size: 1152, archive: None },
+];
+pub const SPEAKERS: &[Item] = match crate::platform::SPEAKER_ENGINE {
+    SpeakerEngine::FluidAudio => &FLUIDAUDIO,
+    SpeakerEngine::Speakrs => &SPEAKRS,
+};
 
 /// The names of the models behind each row, one source for every place that shows them.
 pub fn name(kind: ModelKind) -> &'static str {
     match kind {
         ModelKind::Transcription => "Whisper large-v3 turbo",
         ModelKind::CohereNano => "Cohere Transcribe 2.0 Nano",
+        ModelKind::Parakeet => "Parakeet TDT 0.6B v3",
         ModelKind::Voices => "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD",
         ModelKind::Embedding => "EmbeddingGemma 300M (Gemma 3)",
         ModelKind::Screens => "YuNet",
@@ -222,17 +270,31 @@ fn items(kind: ModelKind) -> &'static [&'static Item] {
     match kind {
         ModelKind::Transcription => &TRANSCRIPTION,
         ModelKind::CohereNano => &COHERE,
+        ModelKind::Parakeet => &PARAKEET,
         ModelKind::Voices => &VOICE_FILES,
         ModelKind::Embedding => &EMBEDDING_FILES,
         ModelKind::Screens => &SCREEN_FILES,
     }
 }
 
-/// The two transcription engines share the same voice models.
+/// The transcription engines share the same voice models.
 pub const TRANSCRIPTION: [&Item; 1] = [&SPEECH];
 const COHERE: [&Item; 3] = [&COHERE_WEIGHTS, &COHERE_TOKENIZER, &COHERE_ALIGNMENT];
+const PARAKEET: [&Item; 4] = [&PARAKEET_ENCODER, &PARAKEET_DECODER, &PARAKEET_JOINER, &PARAKEET_TOKENS];
 /// Every file of the Voices row: the voices of the transcriber, then the speakers of the meeting.
-const VOICE_FILES: [&Item; 24] = [&VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY, &SPEAKER_MODELS[0], &SPEAKER_MODELS[1], &SPEAKER_MODELS[2], &SPEAKER_MODELS[3], &SPEAKER_MODELS[4], &SPEAKER_MODELS[5], &SPEAKER_MODELS[6], &SPEAKER_MODELS[7], &SPEAKER_MODELS[8], &SPEAKER_MODELS[9], &SPEAKER_MODELS[10], &SPEAKER_MODELS[11], &SPEAKER_MODELS[12], &SPEAKER_MODELS[13], &SPEAKER_MODELS[14], &SPEAKER_MODELS[15], &SPEAKER_MODELS[16], &SPEAKER_MODELS[17], &SPEAKER_MODELS[18], &SPEAKER_MODELS[19], &SPEAKER_MODELS[20]];
+static VOICE_FILES: LazyLock<Vec<&'static Item>> = LazyLock::new(|| [&VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY].into_iter().chain(SPEAKERS).collect());
+
+/// The models that `engine` reads a meeting in `language` with.
+pub fn needed(engine: TranscriptionEngine, language: Language) -> &'static [ModelKind] {
+    let allowed = language.allowed();
+    match engine {
+        TranscriptionEngine::Whisper => &[ModelKind::Transcription],
+        TranscriptionEngine::Parakeet => &[ModelKind::Parakeet],
+        // Cohere accepts one fixed language or unrestricted auto. Whisper keeps our allowed-language guard.
+        TranscriptionEngine::CohereNano if allowed.len() != 1 || matches!(allowed[0].as_str(), "ca" | "ru") => &[ModelKind::CohereNano, ModelKind::Transcription],
+        TranscriptionEngine::CohereNano => &[ModelKind::CohereNano],
+    }
+}
 
 /// What a download moves over the network: the archive when there is one.
 fn transfer_size(item: &Item) -> u64 {
@@ -333,11 +395,16 @@ impl ModelStore {
         ModelState { name: name(kind), status, bytes, done, disk, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
     }
 
+    pub fn status(&self, kind: ModelKind) -> ModelStatus {
+        self.model_state(&self.shared.lock().unwrap(), kind).status
+    }
+
     pub fn state(&self) -> Models {
         let shared = self.shared.lock().unwrap();
         Models {
             transcription: self.model_state(&shared, ModelKind::Transcription),
             cohere_nano: self.model_state(&shared, ModelKind::CohereNano),
+            parakeet: self.model_state(&shared, ModelKind::Parakeet),
             voices: self.model_state(&shared, ModelKind::Voices),
             embedding: self.model_state(&shared, ModelKind::Embedding),
             screens: self.model_state(&shared, ModelKind::Screens),
@@ -508,17 +575,21 @@ impl ModelStore {
     /// Opens the Whisper files for the real-model tests.
     #[cfg(test)]
     pub fn open(&self) -> Result<ModelFiles, Code> {
-        self.open_for(TranscriptionEngine::Whisper, Language::Auto)
+        self.open_for(TranscriptionEngine::default(), Language::Auto)
     }
 
     /// Checks each file through the descriptor it sends to the helper. An invalid file is removed.
     pub fn open_for(&self, engine: TranscriptionEngine, language: Language) -> Result<ModelFiles, Code> {
         let speech = match engine {
             TranscriptionEngine::Whisper => SpeechFiles::Whisper(self.open_checked(&SPEECH)?),
+            TranscriptionEngine::Parakeet => SpeechFiles::Parakeet {
+                encoder: self.open_checked(&PARAKEET_ENCODER)?,
+                decoder: self.open_checked(&PARAKEET_DECODER)?,
+                joiner: self.open_checked(&PARAKEET_JOINER)?,
+                tokens: self.open_checked(&PARAKEET_TOKENS)?,
+            },
             TranscriptionEngine::CohereNano => {
-                let allowed = language.allowed();
-                // Cohere accepts one fixed language or unrestricted auto. Whisper keeps our allowed-language guard.
-                let detect = allowed.len() != 1 || matches!(allowed[0].as_str(), "ca" | "ru");
+                let detect = needed(engine, language).contains(&ModelKind::Transcription);
                 SpeechFiles::CohereNano {
                     weights: self.open_checked(&COHERE_WEIGHTS)?,
                     tokenizer: self.open_checked(&COHERE_TOKENIZER)?,
@@ -787,12 +858,14 @@ mod tests {
         assert_eq!(VOICE_EMBEDDING.sha256, "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012");
         let activity = by_file("silero_vad.onnx");
         assert_eq!((activity["url"].as_str(), activity["sha256"].as_str(), activity["size"].as_u64()), (Some(VOICE_ACTIVITY.url), Some(VOICE_ACTIVITY.sha256), Some(VOICE_ACTIVITY.size)));
-        for item in TRANSCRIPTION.iter().chain(&COHERE).chain(&VOICE_FILES) {
+        for item in TRANSCRIPTION.iter().chain(&COHERE).chain(&PARAKEET).chain(VOICE_FILES.iter()) {
             assert!(item.url.starts_with("https://"));
         }
         assert_eq!(total(ModelKind::Transcription), 1_624_555_275);
         assert_eq!(total(ModelKind::Voices), 6_958_444 + 26_530_550 + 643_854 + SPEAKERS.iter().map(|item| item.size).sum::<u64>());
-        for (item, file) in SPEAKERS.iter().zip(meetings_wire::speakers::MODEL_FILES) {
+        use meetings_wire::speakers::{MODEL_FILES, SPEAKRS_FILES};
+        assert_eq!((FLUIDAUDIO.len(), SPEAKRS.len()), (MODEL_FILES.len(), SPEAKRS_FILES.len()));
+        for (item, file) in FLUIDAUDIO.iter().zip(MODEL_FILES).chain(SPEAKRS.iter().zip(SPEAKRS_FILES)) {
             assert_eq!(item.file.strip_prefix("speakers/"), Some(file), "the helper takes the files in this order");
             assert!(item.url.ends_with(file));
         }
@@ -1036,7 +1109,7 @@ mod tests {
         let dir = folder("finished");
         let store = ModelStore::new(dir.clone());
         // Every file of the voices is there with its pinned size, so the download fetches nothing and ends at once.
-        for item in VOICE_FILES {
+        for item in VOICE_FILES.iter() {
             let path = store.path(item);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             File::create(&path).unwrap().set_len(item.size).unwrap();

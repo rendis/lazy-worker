@@ -238,24 +238,7 @@ pub enum Retention {
     Days7,
 }
 
-/// The local model that recognizes speech in a meeting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TranscriptionEngine {
-    #[default]
-    Whisper,
-    CohereNano,
-}
-
-impl TranscriptionEngine {
-    /// What a line records of the model that wrote it (`Segment::model`). The webview names it for the person.
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Whisper => "whisper-large-v3-turbo",
-            Self::CohereNano => "cohere-nano",
-        }
-    }
-}
+pub use crate::platform::TranscriptionEngine;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]

@@ -10,6 +10,7 @@ import { engineOf, SPEECH_MODELS, speechModelName, type SpeechEngine } from "./s
 import { actionButton, iconButton, suggestionBar } from "../ui/ui";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { desktop } from "../bridge/desktop";
+import { readySpeech } from "../bridge/meeting-asr";
 import { meetingParticipants } from "./meeting-participants";
 import { formatWords } from "./summary-words";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
@@ -92,10 +93,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   const windowTip = windowControl.root;
   windowTip.dataset.tipText = "liveShowWindow";
   // The speech model: with two on this device it changes while recording, and the audio goes on while the other loads.
-  const speechReady: Record<SpeechEngine, boolean> = { whisper: false, cohereNano: false };
+  let speechReady: SpeechEngine[] = [];
   const speechMenu = moreMenu({
     icon: "audio-lines", label: t("liveSpeechModel"), fail: host.fail, refreshIcons: host.refreshIcons,
-    choices: () => (Object.keys(SPEECH_MODELS) as SpeechEngine[]).filter(engine => speechReady[engine]).map((engine): MenuChoice => ({
+    choices: () => speechReady.map((engine): MenuChoice => ({
       glyph: engineOf(model.recording?.speechModel) === engine ? "check" : "audio-lines",
       label: speechModelName(SPEECH_MODELS[engine]),
       run: () => desktop.setMeetingSpeechModel(engine).then(() => poll()),
@@ -105,10 +106,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   setHidden(speechMenu.root, true);
   /** Reads which speech models are on this device; the menu shows only when there are two to choose from. */
   async function readSpeech(): Promise<void> {
-    const { models } = await desktop.getMeetingsState();
-    speechReady.whisper = models.transcription.status === "ready";
-    speechReady.cohereNano = models.cohereNano.status === "ready";
-    if (shown) setHidden(speechMenu.root, !(speechReady.whisper && speechReady.cohereNano));
+    speechReady = readySpeech(await desktop.getMeetingsState());
+    if (shown) setHidden(speechMenu.root, speechReady.length < 2);
   }
   const capsule = h("div", { class: "meeting-live-controls" }, title, source,
     h("span", { class: "live-actions" }, pauseButton, stop, speechMenu.root, windowTip));
@@ -169,10 +168,11 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   audioSettings.addEventListener("click", () => {
     (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch((error: unknown) => host.fail(error));
   });
-  // Why shared screens and names are read or not: the state of the watcher, with System Settings when its permission is missing.
+  // Why shared screens and names are read or not: the state of the watcher, with the way to allow it: System Settings, or
+  // the window of the call again where the person chooses it.
   const screenText = h("span", {});
   const screenSettings = actionButton({ icon: "external-link", label: "", class: "live-audio-settings", attributes: { hidden: true } });
-  bind(screenSettings.querySelector("span")!, "meetingsAudioSettings");
+  bind(screenSettings.querySelector("span")!, "meetingScreenAllow");
   screenSettings.addEventListener("click", () => {
     bridge.openPrivacy("screenRecording").catch((error: unknown) => host.fail(error));
   });

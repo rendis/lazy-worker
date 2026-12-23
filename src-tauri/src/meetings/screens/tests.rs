@@ -179,7 +179,7 @@ fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_o
     assert_eq!((picture.id, picture.width, picture.height, picture.mime.as_str()), (1, 4, 2, "image/webp"));
     // The commands: the watch, the analysis of the changed frame, the face gate on the model's box, and the cut of that box.
     let commands = f.screen.commands.all();
-    assert!(matches!(&commands[0], Command::Watch { apps, browsers, pictures: true } if apps == &["us.zoom.xos"] && browsers.is_empty()), "{commands:?}");
+    assert!(matches!(&commands[0], Command::Watch { apps, browsers, pictures: true } if apps.iter().any(|app| app == "us.zoom.xos") && browsers.is_empty()), "{commands:?}");
     assert_eq!(commands[1], Command::Analyze { frame: 1 });
     assert_eq!(commands[2], Command::Screen { frame: 1, rect: STAGE });
     assert_eq!(commands[3], Command::Keep { frame: 1, rect: STAGE });
@@ -279,6 +279,27 @@ fn a_missing_permission_is_said_once_and_nothing_is_read() {
     assert!(f.statuses.lock().unwrap().contains(&Status::Denied));
     assert_eq!(f.screens.status(&f.meeting), Status::Denied);
     f.recorder.stop();
+}
+
+#[test]
+fn a_window_that_the_person_chose_is_forgotten_with_the_recording_or_when_they_choose_again() {
+    let f = fixture(false, true, Vec::new());
+    let screens = |f: &Fixture| f.screens.status(&f.meeting);
+    wait_for("the first watch", || !f.screen.commands.all().is_empty());
+    assert!(!f.screens.choose_window(), "this system finds the window by itself");
+    f.screen.asks.store(true, std::sync::atomic::Ordering::SeqCst);
+    f.screen.then(vec![Message::Event(ScreenEvent::Denied)]);
+    assert!(f.screens.choose_window());
+    wait_for("the refusal", || screens(&f) == Status::Denied);
+    wait_for("the warning", || *f.warnings.lock().unwrap() == [NOT_CHOSEN]);
+    let before = f.screen.forgotten.all().len();
+    f.screen.then(vec![Message::Event(ScreenEvent::Window(Layout::Meet))]);
+    assert!(f.screens.choose_window());
+    // At once, and not after the wait of a session that failed.
+    wait_for("the window", || screens(&f) == Status::Following { app: Some("meet") });
+    assert_eq!(f.screen.forgotten.all().len(), before + 1);
+    f.recorder.stop();
+    wait_for("the end", || f.screen.forgotten.all().len() == before + 2);
 }
 
 #[test]

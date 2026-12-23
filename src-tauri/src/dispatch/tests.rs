@@ -697,6 +697,7 @@ fn every_device_management_request_is_local_only() {
         json!({"command": "installSshClient"}),
         json!({"command": "openSharingSettings"}),
         json!({"command": "enableScreenSharing"}),
+        json!({"command": "disableScreenSharing"}),
         json!({"command": "openScreenSharingSettings"}),
         json!({"command": "openScreen", "args": {"id": id}}),
         json!({"command": "requestAppMirrorAccess", "args": {"permission": "screenRecording"}}),
@@ -1398,6 +1399,7 @@ fn screen_sharing_is_read_with_the_screen_permission_and_turned_on_only_at_the_d
     assert_eq!(plan(&Route::Device(id.to_owned()), &read), Plan::Forward(id.to_owned()));
     for value in [
         json!({"command": "enableScreenSharing"}),
+        json!({"command": "disableScreenSharing"}),
         json!({"command": "openScreenSharingSettings"}),
         json!({"command": "openScreen", "args": {"id": id}}),
     ] {

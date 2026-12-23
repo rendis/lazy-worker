@@ -110,6 +110,8 @@ pub struct State {
     pub detecting: bool,
     pub recording: Option<Recording>,
     pub models: model::Models,
+    /// The speech models that this system offers, the first as what a new device uses.
+    pub speech_models: &'static [settings::TranscriptionEngine],
     /// The plans that sign in inside the app, and the sign-in that waits for the person.
     pub plans: engine::plans::PlansState,
     /// Whether the vault exists, is locked, and has a recovery phrase.
@@ -274,19 +276,9 @@ impl Meetings {
         if !self.support.support().is_supported() {
             return;
         }
-        let state = self.models.state();
-        // The same files as `ModelStore::open_for`: Cohere keeps Whisper beside it unless one language is fixed.
-        let allowed = settings.language().allowed();
-        let alone = allowed.len() == 1 && !matches!(allowed[0].as_str(), "ca" | "ru");
-        let cohere = settings.transcription_engine == settings::TranscriptionEngine::CohereNano;
-        let wanted = [
-            (!cohere || !alone).then_some((model::ModelKind::Transcription, state.transcription)),
-            cohere.then_some((model::ModelKind::CohereNano, state.cohere_nano)),
-            Some((model::ModelKind::Voices, state.voices)),
-            Some((model::ModelKind::Embedding, state.embedding)),
-        ];
-        for (kind, model) in wanted.into_iter().flatten() {
-            if model.status == model::ModelStatus::Missing {
+        let speech = models::needed(settings.transcription_engine, settings.language());
+        for &kind in speech.iter().chain(&[model::ModelKind::Voices, model::ModelKind::Embedding]) {
+            if self.models.status(kind) == model::ModelStatus::Missing {
                 let _ = self.models.download(kind);
             }
         }
@@ -336,12 +328,8 @@ impl Meetings {
     /// the next recording starts with the model of the settings.
     pub fn switch_speech_model(&self, engine: settings::TranscriptionEngine) -> Result<(), &'static str> {
         let recording = self.recorder.recording().ok_or("meetingNoRecording")?;
-        let models = self.models.state();
-        let model = match engine {
-            settings::TranscriptionEngine::Whisper => models.transcription,
-            settings::TranscriptionEngine::CohereNano => models.cohere_nano,
-        };
-        if model.status != model::ModelStatus::Ready {
+        // Its own files: Cohere also reads one language without Whisper.
+        if self.models.status(models::needed(engine, platform::Language::Es)[0]) != model::ModelStatus::Ready {
             return Err("meetingsModelsMissing");
         }
         self.transcription.switch(&recording.id, engine)
@@ -365,7 +353,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested(), microphone: microphone(self.audio.microphone_access()), screen_recording: self.screen.screen_allowed() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), speech_models: platform::SPEECH_MODELS, plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested(), microphone: microphone(self.audio.microphone_access()), screen_recording: self.screen.screen_allowed() }
     }
 }
 
@@ -854,7 +842,8 @@ pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str,
     let folder = meeting.item.folder.as_ref().and_then(|folder| vault.list(&model::Filter::default()).ok()?.folders.into_iter().find(|known| &known.id == folder)).map(|folder| folder.name);
     let name: String = meeting.item.title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(80).collect();
     let name = if name.trim().is_empty() { "meeting".to_owned() } else { name.trim().to_owned() };
-    let Some(path) = app.dialog().file().set_file_name(format!("{name}.md")).add_filter("Markdown", &["md"]).blocking_save_file() else {
+    let dialog = app.dialog().file().set_file_name(format!("{name}.md")).add_filter("Markdown", &["md"]);
+    let Some(path) = crate::platform::over_its_window(app, dialog).blocking_save_file() else {
         return Ok(Value::Null);
     };
     let path = path.into_path().map_err(|_| "badRequest")?;

@@ -1,35 +1,28 @@
-//! Screen Sharing, the screen service that macOS has. We use it as it is: macOS asks for the
-//! password of the account and decides who gets in. Lazy Worker adds one permission, Screen, that
-//! the person at the exposed device sets. This module reads the state of the service, turns it on
-//! through one administrator prompt, and carries the screen of another device over SSH.
+//! The screen of a device (`platform::ScreenSharing`): the service of its system, used as it is, or a host of ours where
+//! the system has none. Lazy Worker adds one permission, Screen, that the person at the exposed device sets. This module
+//! says what is still wrong with it, and carries the screen of another device over SSH.
 //!
 //! # The path of a screen
 //!
-//! The screen never goes over the network on its own. The controller listens on `127.0.0.1`, on a
-//! port the system gives out (`Relay`), and opens `vnc://<user>@127.0.0.1:<port>` in Screen Sharing.
-//! Each connection that Screen Sharing makes there is one stream on the link
-//! `mux:screen` (`super::stream::SshStreams`). The device checks Control and Screen at the link and on
-//! every stream, and relays each stream to its own Screen Sharing on `127.0.0.1:5900`
-//! (`serve_stream`). The listener ends when it held no connection for `IDLE`, when the device
-//! refuses the screen, when the device is removed, and when the app quits. Nothing logs what a
-//! screen carries.
+//! The screen never goes over the network on its own. The controller listens on `127.0.0.1`, on a port the system gives
+//! out (`Relay`), and opens the viewer of the system there. Each connection that the viewer makes is one stream on the
+//! link `mux:screen` (`super::stream::SshStreams`). The device checks Control and Screen at the link and on every stream,
+//! and relays each stream to the service of its system on the loopback, or answers it itself (`serve_stream`). The listener ends when it held no
+//! connection for `IDLE`, when the device refuses the screen, when the device is removed, and when the app quits. Nothing
+//! logs what a screen carries.
 
 use super::{
-    access::{current_user, group_allows, group_step, run_as_administrator},
     destination::Destination,
-    server::StreamServe,
+    server::{ScreenServe, StreamServe},
 };
 use crate::{
-    platform::safe_user,
-    platform::Duplex,
+    platform::{self, Code, Duplex, Pane, ScreenHost, ScreenState},
     providers::{DeviceStream, StreamEnd},
 };
-use serde::Serialize;
 use std::{
     collections::HashMap,
     io::{Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -38,73 +31,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Where macOS Screen Sharing listens on the device. Only the relay of a stream reaches it here.
-const SCREEN_PORT: u16 = 5900;
-/// How long the device has to reach its Screen Sharing for a new stream.
+/// How long the device has to reach its service for a new stream.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a screen listener stays with no connection: from its start, and after its last one closed.
 pub const IDLE: Duration = Duration::from_secs(30);
 /// How long the device has to answer a new stream. The first one may log in over SSH.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ANSWER: usize = 256;
-/// Connections of one screen at once. Screen Sharing opens a few.
+/// Connections of one screen at once. The viewer opens a few.
 const MAX_OPEN: usize = 16;
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(100);
 
-const GROUP: &str = "com.apple.access_screensharing";
-const SERVICE: &str = "system/com.apple.screensharing";
-const SERVICE_PLIST: &str = "/System/Library/LaunchDaemons/com.apple.screensharing.plist";
-const SHARING_URL: &str = "x-apple.systempreferences:com.apple.preferences.sharing?Services_ScreenSharing";
-
-/// The state of Screen Sharing on a device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScreenSharing {
-    /// True while the service listens for connections.
-    pub on: bool,
-    /// Whether the system lets this user in. Nothing when it could not be read.
-    pub user_allowed: Option<bool>,
+/// Reads the state. It can start a process, so call it off the main thread.
+pub fn status() -> ScreenState {
+    platform::screen().status()
 }
 
-/// Reads the state. It starts a process, so call it off the main thread.
-pub fn status() -> ScreenSharing {
-    ScreenSharing {
-        on: listening(),
-        user_allowed: current_user().and_then(|user| group_allows(&user, GROUP)),
-    }
-}
-
-/// The service listens on port 5900 only while it is on, and the system starts it on the first connection.
-fn listening() -> bool {
-    let address = SocketAddr::from(([127, 0, 0, 1], 5900));
-    TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
-}
-
-/// Turns the service on, then lets this user in when the system keeps an access list.
-/// The text holds no double quote and no backslash, so it needs no AppleScript escaping. The user
-/// name is the one value that comes from outside, and `safe_user` has checked it. Every step can
-/// run again, and a service that is already started is no error.
-fn enable_script(user: &str) -> Option<String> {
-    if !safe_user(user) {
-        return None;
-    }
-    Some(format!(
-        "/bin/launchctl enable {SERVICE}; \
-         /bin/launchctl bootstrap system {SERVICE_PLIST} > /dev/null 2>&1; \
-         {}; exit 0",
-        group_step(user, GROUP)
-    ))
-}
-
-/// Turns on Screen Sharing with one administrator prompt. Returns the new state, or the first
-/// thing that is still wrong. A system that wants the switch in Settings leaves it off, and the
-/// view then shows the guide.
-pub fn enable() -> Result<ScreenSharing, &'static str> {
-    let script = current_user()
-        .and_then(|user| enable_script(&user))
-        .ok_or("screenChangeFailed")?;
-    let prompt = "Lazy Worker needs your permission to turn on screen sharing on this device.";
-    run_as_administrator(&script, prompt, "screenChangeFailed")?;
+/// Turns on the screen sharing of the system. Returns the new state, or the first thing that is still wrong. A system
+/// that wants the switch in its settings leaves it off, and the view then shows the guide.
+pub fn enable() -> Result<ScreenState, Code> {
+    platform::screen().enable()?;
     // The service needs a moment to listen after it starts.
     let mut state = status();
     for _ in 0..6 {
@@ -117,7 +63,7 @@ pub fn enable() -> Result<ScreenSharing, &'static str> {
     verdict(state).map(|()| state)
 }
 
-fn verdict(state: ScreenSharing) -> Result<(), &'static str> {
+fn verdict(state: ScreenState) -> Result<(), Code> {
     if !state.on {
         Err("screenStillOff")
     } else if state.user_allowed == Some(false) {
@@ -127,38 +73,30 @@ fn verdict(state: ScreenSharing) -> Result<(), &'static str> {
     }
 }
 
-/// Opens Sharing in System Settings at Screen Sharing.
-pub fn open_settings() -> Result<(), &'static str> {
-    let opened = crate::spawn::command("/usr/bin/open")
-        .arg(SHARING_URL)
-        .stdin(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if opened { Ok(()) } else { Err("sharingSettingsFailed") }
+/// Turns it off, where the switch is ours, and says the state after.
+pub fn disable() -> Result<ScreenState, Code> {
+    platform::screen().disable()?;
+    Ok(status())
 }
 
-/// The address that opens the screen of a device through its listener here: the user of the
-/// device, and this Mac's loopback with the port of the listener, nothing else. The destination
-/// holds only a safe user, so no part of it can end the address or start a path.
-fn vnc_url(destination: &Destination, port: u16) -> String {
-    format!("vnc://{}@127.0.0.1:{port}", destination.user())
+/// Opens the settings of the system at its screen sharing.
+pub fn open_settings() -> Result<(), Code> {
+    platform::settings().open(Pane::ScreenSharing).map_err(|_| "sharingSettingsFailed")
 }
 
-/// Opens Screen Sharing on the listener of the device's screen. It starts a program, so call it off
-/// the main thread.
-pub fn open(destination: &Destination, port: u16) -> Result<(), &'static str> {
-    let opened = crate::spawn::command("/usr/bin/open")
-        .arg(vnc_url(destination, port))
-        .stdin(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if opened { Ok(()) } else { Err("screenOpenFailed") }
+/// Opens the viewer of the system on the listener of the device's screen. The host of the device is never in it: the
+/// screen goes through the listener here. It starts a program, so call it off the main thread.
+pub fn open(name: &str, destination: &Destination, password: Option<&str>, port: u16) -> Result<(), Code> {
+    platform::screen().open_viewer(&platform::SeenScreen { name, user: destination.user(), password, port })
 }
 
-/// Readies a stream of a device to Screen Sharing here: a connection to it on loopback, made before
-/// the stream hears `ok`, so a screen that is off is refused (`screenOff`).
-pub fn serve_stream() -> Result<StreamServe, &'static str> {
-    serve_stream_to(SocketAddr::from((Ipv4Addr::LOCALHOST, SCREEN_PORT)))
+/// Readies a stream of a device to the screen here, before the stream hears `ok`, so a screen that is off is refused
+/// (`screenOff`): a connection to the service on loopback, or the host of ours.
+pub fn serve_stream() -> Result<ScreenServe, &'static str> {
+    Ok(match platform::screen().host()? {
+        ScreenHost::Service(address) => ScreenServe { password: None, serve: serve_stream_to(address)? },
+        ScreenHost::Own { password, serve } => ScreenServe { password: Some(password), serve },
+    })
 }
 
 fn serve_stream_to(address: SocketAddr) -> Result<StreamServe, &'static str> {
@@ -314,13 +252,13 @@ impl Relay {
     }
 
     /// Opens one stream and closes it, so a device that refuses the screen says why before Screen
-    /// Sharing opens. A refusal for access ends the listener.
-    pub fn probe(&self) -> Result<(), &'static str> {
+    /// Sharing opens, and tells the password of a screen that has one of ours. A refusal for access ends the listener.
+    pub fn probe(&self) -> Result<Option<String>, &'static str> {
         let answered = (self.shared.opener)().and_then(answer);
         match answered {
-            Ok(stream) => {
+            Ok((stream, password)) => {
                 stream.end.close();
-                Ok(())
+                Ok(password)
             }
             Err(code) => {
                 if lost_access(code) {
@@ -374,7 +312,7 @@ fn serve(client: TcpStream, shared: &Shared) {
         open.insert(id, listed);
     }
     match (shared.opener)().and_then(answer) {
-        Ok(stream) => splice(client, stream),
+        Ok((stream, _)) => splice(client, stream),
         Err(code) => {
             crate::platform::end_tcp(&client);
             if lost_access(code) {
@@ -391,8 +329,8 @@ fn serve(client: TcpStream, shared: &Shared) {
 }
 
 /// Reads the status line of a new stream, byte by byte, so nothing of the screen after it is taken.
-/// A device that never answers is cut after `ANSWER_TIMEOUT`.
-fn answer(mut stream: DeviceStream) -> Result<DeviceStream, &'static str> {
+/// A device that never answers is cut after `ANSWER_TIMEOUT`. The password comes with a screen that needs one.
+fn answer(mut stream: DeviceStream) -> Result<(DeviceStream, Option<String>), &'static str> {
     let (answered, waiting) = mpsc::channel::<()>();
     let watched = stream.end.clone();
     thread::spawn(move || {
@@ -416,7 +354,7 @@ fn answer(mut stream: DeviceStream) -> Result<DeviceStream, &'static str> {
         return Err(reason);
     }
     match stream_status(&line) {
-        Ok(()) => Ok(stream),
+        Ok(password) => Ok((stream, password)),
         Err(code) => {
             stream.end.close();
             Err(code)
@@ -424,64 +362,29 @@ fn answer(mut stream: DeviceStream) -> Result<DeviceStream, &'static str> {
     }
 }
 
-/// `{"ok":"stream"}`, or the word of a refusal that this app knows. Nothing else of its text.
-fn stream_status(line: &[u8]) -> Result<(), &'static str> {
-    const KNOWN: &[&str] = &["notPermitted", "notPaired", "screenNotAllowed", "screenOff", "busy", "streamsFull", "streamInvalid"];
+/// `{"ok":"stream"}`, with the password when there is one, or the word of a refusal that this app knows. Nothing else of
+/// its text.
+fn stream_status(line: &[u8]) -> Result<Option<String>, &'static str> {
+    const KNOWN: &[&str] = &["notPermitted", "notPaired", "screenNotAllowed", "screenOff", "screenLocked", "busy", "streamsFull", "streamInvalid"];
     let value: serde_json::Value = serde_json::from_slice(line).map_err(|_| "screenOpenFailed")?;
     if value.get("ok").and_then(|ok| ok.as_str()) == Some("stream") {
-        return Ok(());
+        return Ok(value.get("password").and_then(|password| password.as_str()).map(str::to_owned));
     }
     let code = value.get("error").and_then(|code| code.as_str()).unwrap_or_default();
     Err(KNOWN.iter().find(|known| **known == code).copied().unwrap_or("screenOpenFailed"))
 }
 
-// The scripts turn on the screen sharing of macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_enable_script_is_fixed_and_safe_for_applescript() {
-        let script = enable_script("first.last-2").unwrap();
-        assert!(!script.contains('"') && !script.contains('\\'));
-        let order = [
-            "/bin/launchctl enable system/com.apple.screensharing",
-            "/bin/launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist",
-            "dseditgroup -o read com.apple.access_screensharing",
-            "dseditgroup -o edit -a first.last-2 -t user com.apple.access_screensharing",
-        ];
-        let at: Vec<usize> = order.iter().map(|part| script.find(part).unwrap()).collect();
-        assert!(at.windows(2).all(|pair| pair[0] < pair[1]));
-        // Nothing else: no ARD agent, no other group, no settings tool.
-        for banned in ["kickstart", "systemsetup", "sudo", "access_ssh"] {
-            assert!(!script.contains(banned), "{banned}");
-        }
-        assert_eq!(script.matches("-a ").count(), 1);
-        // Without the user name the script is the same for any user.
-        assert_eq!(script.replace("first.last-2", "x"), enable_script("x").unwrap());
-        assert!(enable_script("a; reboot").is_none());
-        assert!(enable_script("a\"b").is_none());
-        assert!(enable_script("").is_none());
-        let check = crate::spawn::command("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
-        assert!(check.success());
-    }
-
-    #[test]
     fn the_verdict_names_what_is_still_wrong() {
-        let good = ScreenSharing { on: true, user_allowed: Some(true) };
+        let good = ScreenState { on: true, user_allowed: Some(true), ours: false };
         assert_eq!(verdict(good), Ok(()));
-        assert_eq!(verdict(ScreenSharing { user_allowed: None, ..good }), Ok(()));
-        assert_eq!(verdict(ScreenSharing { on: false, ..good }), Err("screenStillOff"));
-        assert_eq!(verdict(ScreenSharing { user_allowed: Some(false), ..good }), Err("userStillNotAllowed"));
-    }
-
-    #[test]
-    fn the_address_is_the_loopback_listener_with_the_user_only() {
-        let url = |user, host, port| vnc_url(&Destination::new(user, host, port).unwrap(), 50123);
-        // The host of the device is never in it: the screen goes through the listener here.
-        assert_eq!(url("alex", "studio.local", None), "vnc://alex@127.0.0.1:50123");
-        assert_eq!(url("alex", "192.168.1.20", Some(2222)), "vnc://alex@127.0.0.1:50123");
-        assert_eq!(url("first.last-2", "fe80::1%en0", None), "vnc://first.last-2@127.0.0.1:50123");
+        assert_eq!(verdict(ScreenState { user_allowed: None, ..good }), Ok(()));
+        assert_eq!(verdict(ScreenState { on: false, ..good }), Err("screenStillOff"));
+        assert_eq!(verdict(ScreenState { user_allowed: Some(false), ..good }), Err("userStillNotAllowed"));
     }
 
     #[test]
@@ -506,17 +409,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_address_has_no_character_that_ends_or_changes_it() {
-        for (user, host) in [("alex", "studio.local"), ("a_b.c-d", "10.0.0.2"), ("alex", "fe80::1%en0")] {
-            let url = vnc_url(&Destination::new(user, host, None).unwrap(), 5901);
-            let rest = url.strip_prefix("vnc://").unwrap();
-            assert_eq!(rest.matches('@').count(), 1);
-            assert!(!rest.contains(['/', '?', '#', ' ', '\\', '"', '\'', '\n']));
-        }
-    }
-
-    /// A Screen Sharing stand-in on loopback: it greets as a VNC server does, then echoes.
+    /// A stand-in of the service on loopback: it greets as a VNC server does, then echoes.
     fn fake_vnc() -> SocketAddr {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -586,7 +479,7 @@ mod tests {
         client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut greeting = [0u8; 12];
         client.read_exact(&mut greeting).unwrap();
-        // Nothing of the status line reaches Screen Sharing: it hears the server first.
+        // Nothing of the status line reaches the viewer: it hears the server first.
         assert_eq!(&greeting, b"RFB 003.008\n");
         client.write_all(b"pointer").unwrap();
         let mut back = [0u8; 7];
@@ -647,7 +540,8 @@ mod tests {
 
     #[test]
     fn only_known_words_of_a_refusal_come_through() {
-        assert_eq!(stream_status(br#"{"ok":"stream"}"#), Ok(()));
+        assert_eq!(stream_status(br#"{"ok":"stream"}"#), Ok(None));
+        assert_eq!(stream_status(br#"{"ok":"stream","password":"aB3dE6gH"}"#), Ok(Some("aB3dE6gH".into())));
         assert_eq!(stream_status(br#"{"ok":"shell"}"#), Err("screenOpenFailed"));
         assert_eq!(stream_status(br#"{"error":"screenOff","x":"<b>"}"#), Err("screenOff"));
         assert_eq!(stream_status(br#"{"error":"<script>"}"#), Err("screenOpenFailed"));

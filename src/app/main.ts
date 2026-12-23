@@ -81,11 +81,11 @@ const home = mountHome({
   },
   followStart: step => {
     if (step === "tour") return guide?.tour();
-    const places: Record<Exclude<typeof step, "tour">, Omit<GuideStep, "text">> = {
+    if (step === "accessibility") return showAccessibility();
+    const places: Record<Exclude<typeof step, "tour" | "accessibility">, Omit<GuideStep, "text">> = {
       summaries: { view: "meetings", route: "meetings:downloads" },
       record: { view: "meetings", spot: ".lib-record, [data-meetings-record]" },
       quick: { view: "tools", spot: ".home-tools-columns .home-column-label" },
-      accessibility: accessibilityPlace,
       pair: { view: "devices", spot: "#add-device" },
     };
     followGuide(places[step]);
@@ -187,7 +187,7 @@ const startFailures: Record<ToolId, Message> = {
   activity: "workerUnavailable", caffeinate: "caffeinateStartFailed", proxy: "proxyStartFailed", meetings: "workerUnavailable",
 };
 const unsupportedTools: Record<ToolId, Message> = {
-  activity: "unsupported", caffeinate: "caffeinateUnsupported", proxy: "proxyUnsupported", meetings: "meetingsUnsupported",
+  activity: "activityUnsupported", caffeinate: "caffeinateUnsupported", proxy: "proxyUnsupported", meetings: "meetingsUnsupported",
 };
 let workerAction: { target: FeedbackTarget; running: boolean; keepQuickStartLayout: boolean } | undefined;
 let ready = false;
@@ -265,6 +265,12 @@ function toolError(tool: ToolId): Message | undefined {
   if (ready && !supported) return unsupportedTools[tool];
 }
 
+/** The row of the permission in Settings. A system without that list asks for it here. */
+function showAccessibility(): void {
+  if (desktop.showsPermissions) followGuide(accessibilityPlace);
+  else void openAccessibility("activity");
+}
+
 function needsAccessibility(): boolean {
   return desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable");
 }
@@ -278,7 +284,7 @@ function renderPermissionMissing(): void {
 
 document.addEventListener("click", event => {
   if (event.target instanceof Element && event.target.closest('[data-permission-details="activity"]')) {
-    followGuide(accessibilityPlace);
+    showAccessibility();
     return;
   }
   const allow = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-permission-allow="activity"]') : null;

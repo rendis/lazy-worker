@@ -248,6 +248,10 @@ impl Processes for Table {
         Ok(Box::new(Watch(process)))
     }
 
+    fn ssh_servers(&self, _: ProcessId) -> Vec<UserId> {
+        Vec::new()
+    }
+
     fn own_session(&self) -> Option<ProcessId> {
         None
     }

@@ -6,6 +6,8 @@ import { actionButton, searchField, textLink } from "../ui/ui";
 import { mountViewHeader } from "../app/modules";
 import { system } from "../bridge/system";
 import { articles } from "./here";
+import { features } from "./platforms";
+import { platformTable } from "./platform-table";
 import { shotName, topics, troubleLine, type HelpArticle, type HelpPlace } from "./articles";
 
 // The pictures of the steps, made by scripts/capture-help.mjs. Vite gives each file its address in the app.
@@ -132,7 +134,7 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
       h("p", { class: "help-crumbs" }, h("span", {}, translate("help")), icon("chevron-right"), h("span", {}, translate(topic.title))),
       h("h2", { class: "help-title", id: "help-article-title", tabindex: "-1" }, translate(owner.title)),
       h("p", { class: "help-summary" }, translate(owner.summary)),
-      h("ol", { class: "help-steps", "aria-label": translate("helpSteps") }, ...steps),
+      owner.table ? platformTable(translate) : h("ol", { class: "help-steps", "aria-label": translate("helpSteps") }, ...steps),
       h("p", { class: "help-tip" }, icon("lightbulb"), h("span", {}, h("strong", {}, translate("helpTip")), " ", ...rich(owner.tip))),
       owner.trouble.length ? h("section", { class: "help-trouble", "aria-labelledby": "help-trouble-title" },
         ...section("trouble", "helpTrouble", h("ul", {}, ...owner.trouble.map(line => h("li", {}, ...rich(troubleLine(line))))))) : "",
@@ -175,7 +177,7 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
     for (const group of groups) {
       let inGroup = 0;
       for (const owned of group.own) {
-        const text = plain([owned.title, owned.summary, ...owned.steps.map(step => step.title)].map(key => translate(key)).join(" "));
+        const text = plain([owned.title, owned.summary, ...owned.steps.map(step => step.title), ...(owned.table ? features.map(feature => feature.name) : [])].map(key => translate(key)).join(" "));
         const match = wanted.every(word => text.includes(word));
         setHidden(items.get(owned.id)!.parentElement!, !match);
         if (match) inGroup += 1;
@@ -238,8 +240,8 @@ export function mountHelp({ translate, refreshIcons, openView, follow }: {
 
   /** Opens Help, at this article, or where the person left it. */
   function open(id?: string): void {
-    // The "?" of a tool that Windows does not have opens the article that says so.
-    const wanted = helpArticle(id) ?? (id ? helpArticle("windows-limits") : undefined);
+    // The "?" of a tool that this system does not have opens the article that says so.
+    const wanted = helpArticle(id) ?? (id ? helpArticle("windows-limits") ?? helpArticle("platforms") : undefined);
     if (wanted) {
       search.input.value = "";
       filter();

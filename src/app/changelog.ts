@@ -4,7 +4,7 @@ import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { desktop } from "../bridge/desktop";
-import { system } from "../bridge/system";
+import { system, type SystemName } from "../bridge/system";
 import { h, icon } from "../ui/dom";
 import { isNews, runningBeta } from "./versions";
 
@@ -12,10 +12,10 @@ import { isNews, runningBeta } from "./versions";
 // Settings opens the one of the running version, with a link to every version on GitHub, and the panel shows the new
 // ones once after an update.
 
-type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard"; /** The only system it is for. Without it, every one. */ on?: "macos" | "windows" };
+type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard"; /** The only system it is for. Without it, every one. */ on?: SystemName };
 export type Release = { version: string; date: string; changes: readonly Change[] };
 
-/** The changes from before Lazy Worker ran on Windows, or of a tool that Windows does not have. */
+/** The changes from before Lazy Worker ran on other systems, or of a tool that Windows does not have. */
 const macos = (changes: readonly Change[]): Change[] => changes.map(change => ({ ...change, on: "macos" }));
 
 export const releases: readonly Release[] = [
@@ -31,6 +31,26 @@ export const releases: readonly Release[] = [
         on: "windows" },
       { en: "Control a Windows device from this one: pair it with the code that it shows, and use its tools, its saved actions and its PowerShell terminal. Windows opens the connection, so it needs no SSH server and no open port, and this device needs Remote access on.",
         es: "Controla un dispositivo con Windows desde este: emparéjalo con el código que muestra y usa sus herramientas, sus acciones guardadas y su terminal de PowerShell. Windows abre la conexión, así que no necesita un servidor SSH ni un puerto abierto, y este dispositivo necesita el Acceso remoto encendido.",
+        on: "macos" },
+      { en: "Lazy Worker is on Ubuntu 26.04, with every tool: Boards and Annotate screen, Meetings with live text and voices, keep the device awake, Claude and Codex with your own providers, and Quick launcher from any app.",
+        es: "Lazy Worker está en Ubuntu 26.04, con todas las herramientas: Pizarras y Anotar pantalla, Reuniones con texto en vivo y voces, mantener el dispositivo despierto, Claude y Codex con tus propios proveedores y el Buscador rápido desde cualquier app.",
+        on: "linux" },
+      { en: "Use this device and your Mac from each other: tools, terminal, files, messages, the screen and single apps in their own window. Turn on remote access in Devices › This device, and pair them with a code.",
+        es: "Usa este dispositivo y tu Mac el uno desde el otro: herramientas, terminal, archivos, mensajes, la pantalla y apps sueltas en su propia ventana. Enciende el acceso remoto en Dispositivos › Este dispositivo y emparéjalos con un código.",
+        on: "linux" },
+      { en: "Pair a device with Ubuntu 26.04 and use it as you use another Mac: its tools, terminal, files, messages, screen and apps, in both directions.",
+        es: "Empareja un dispositivo con Ubuntu 26.04 y úsalo como usas otro Mac: sus herramientas, terminal, archivos, mensajes, pantalla y apps, en los dos sentidos.",
+        on: "macos" },
+      { en: "In AI apps, the form of Another compatible provider opens again.",
+        es: "En Apps de IA, el formulario de Otro proveedor compatible vuelve a abrirse.",
+        on: "macos" },
+      { en: "In Connect a device, the code field takes what you type at once. So do the name of a file that you rename and the command of an app in AI apps.",
+        es: "En Conectar un dispositivo, el campo del código recibe de inmediato lo que escribes. También el nombre de un archivo que cambias y el comando de una app en Apps de IA.",
+        on: "macos" },
+      { en: "Lazy Worker uses much less of the processor while its window is open and nothing happens.",
+        es: "Lazy Worker usa mucho menos procesador cuando su ventana está abierta y no pasa nada." },
+      { en: "Meetings shows its title again after you unlock it, and its settings no longer say that it is locked when it is open.",
+        es: "Reuniones muestra otra vez su título después de desbloquearlas, y sus ajustes ya no dicen que están bloqueadas cuando están abiertas.",
         on: "macos" },
       ...macos([
       { en: "Open Boards from Home to sketch on an infinite canvas, connect notes and shapes, and replay a diagram in drawing order. Boards save automatically in an encrypted library on this device, and you can export and import them as .lwboard files or turn handwriting into text.",

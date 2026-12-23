@@ -1,0 +1,41 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lazy Worker",
+        "width": 1040,
+        "height": 640,
+        "minWidth": 1040,
+        "minHeight": 600,
+        "center": true,
+        "resizable": true,
+        "maximizable": true,
+        "visible": false
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["deb"],
+    "category": "Utility",
+    "shortDescription": "Your devices, AI apps and meetings in one place",
+    "longDescription": "Control your own devices from each other over SSH, open Claude and Codex with your providers, record meetings with models that run on this device, draw on the screen, and keep the device awake. No account and no server in between.",
+    "icon": ["icons/linux/32.png", "icons/linux/64.png", "icons/linux/128.png", "icons/linux/256.png", "icons/linux/512.png"],
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": ["libsecret-1-0", "libstdc++6", "libvulkan1", "libpipewire-0.3-0t64", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-gtk3", "openssh-client", "pipewire-bin", "pkexec", "remmina", "remmina-plugin-vnc", "tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-spa", "xdg-desktop-portal", "xdg-terminal-exec", "zenity"],
+        "desktopTemplate": "linux/bundler.desktop",
+        "files": {
+          "/usr/lib/lazy-worker/meetings-llm": "binaries/linux/meetings-llm",
+          "/usr/lib/lazy-worker/meetings-models": "binaries/linux/meetings-models",
+          "/usr/lib/lazy-worker/meetings-speakers": "binaries/linux/meetings-speakers",
+          "/usr/share/gnome-shell/extensions/lazy-worker@rendis.com/extension.js": "linux/extension/extension.js",
+          "/usr/share/gnome-shell/extensions/lazy-worker@rendis.com/metadata.json": "linux/extension/metadata.json",
+          "/usr/share/applications/com.rendis.lazyworker.desktop": "linux/com.rendis.lazyworker.desktop",
+          "/usr/share/polkit-1/actions/com.rendis.lazyworker.policy": "linux/com.rendis.lazyworker.policy"
+        }
+      }
+    }
+  }
+}

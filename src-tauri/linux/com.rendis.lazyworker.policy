@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Lazy Worker</vendor>
+  <vendor_url>https://github.com/rendis/lazy-worker</vendor_url>
+  <icon_name>lazy-worker</icon_name>
+
+  <action id="com.rendis.lazyworker.remote-access-on">
+    <description>Turn on remote access</description>
+    <description xml:lang="es">Encender el acceso remoto</description>
+    <message>Lazy Worker needs your permission to turn on remote access to this device, only for the devices you pair.</message>
+    <message xml:lang="es">Lazy Worker necesita tu permiso para encender el acceso remoto a este dispositivo, solo para los dispositivos que emparejes.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/lazy-worker</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--administer=remote-access-on</annotate>
+  </action>
+
+  <action id="com.rendis.lazyworker.remote-access-off">
+    <description>Turn off remote access</description>
+    <description xml:lang="es">Apagar el acceso remoto</description>
+    <message>Lazy Worker needs your permission to turn off remote access to this device.</message>
+    <message xml:lang="es">Lazy Worker necesita tu permiso para apagar el acceso remoto a este dispositivo.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/lazy-worker</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--administer=remote-access-off</annotate>
+  </action>
+
+  <!-- The program checks as root that the package has the signature of our releases and that it is newer. -->
+  <action id="com.rendis.lazyworker.update">
+    <description>Update Lazy Worker</description>
+    <description xml:lang="es">Actualizar Lazy Worker</description>
+    <message>Lazy Worker needs your permission to install its new version.</message>
+    <message xml:lang="es">Lazy Worker necesita tu permiso para instalar su nueva versión.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/lazy-worker</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--administer=update</annotate>
+  </action>
+
+  <action id="com.rendis.lazyworker.update-back">
+    <description>Go back to an older Lazy Worker</description>
+    <description xml:lang="es">Volver a una versión anterior de Lazy Worker</description>
+    <message>Lazy Worker needs your permission to go back to the stable version, which is older than this one.</message>
+    <message xml:lang="es">Lazy Worker necesita tu permiso para volver a la versión estable, que es anterior a esta.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/lazy-worker</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--administer=update-back</annotate>
+  </action>
+
+  <action id="com.rendis.lazyworker.open-meetings">
+    <description>Open Meetings</description>
+    <description xml:lang="es">Abrir Reuniones</description>
+    <message>Lazy Worker needs to know that it is you to open Meetings.</message>
+    <message xml:lang="es">Lazy Worker necesita saber que eres tú para abrir Reuniones.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

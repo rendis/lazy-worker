@@ -144,7 +144,7 @@ pub trait Handler: Send + Sync + 'static {
 
     /// Readies a stream of a peer to Screen Sharing here, which serves it while macOS listens. The
     /// default refuses.
-    fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+    fn screen_stream(&self, _peer: &str) -> Result<ScreenServe, &'static str> {
         Err("screenOff")
     }
 
@@ -165,6 +165,12 @@ pub trait Handler: Send + Sync + 'static {
 
 /// Serves one stream on its app socket connection until the answer ends.
 pub type StreamServe = Box<dyn FnOnce(Duplex) + Send>;
+
+/// What serves the screen, with the password that its viewer needs when the screen is ours (`platform::ScreenHost`).
+pub struct ScreenServe {
+    pub password: Option<String>,
+    pub serve: StreamServe,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -816,10 +822,16 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
     if let Err(code) = granted_for(shared, id, service, false) {
         return refuse_stream(shared, &mut stream, id, refused, server, code);
     }
+    let mut ok = serde_json::json!({ "ok": "stream" });
     let serve = match service {
         Service::Provider(server) => shared.handler.provider_stream(id, server),
         Service::PassThrough => shared.handler.pass_through_stream(id),
-        Service::Screen => shared.handler.screen_stream(id),
+        Service::Screen => shared.handler.screen_stream(id).map(|screen| {
+            if let Some(password) = screen.password {
+                ok["password"] = password.into();
+            }
+            screen.serve
+        }),
         Service::UseApplication => shared.handler.mirror_stream(id),
         // Names of a hub link only, which `StreamName::parse` keeps.
         Service::Control | Service::Bridged { .. } => Err("streamInvalid"),
@@ -829,7 +841,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
         Err(code) => return refuse_stream(shared, &mut stream, id, refused, server, code),
     };
     let _ = stream.set_write_timeout(Some(STREAM_WRITE));
-    if stream.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
+    if stream.write_all(format!("{ok}\n").as_bytes()).is_err() {
         return;
     }
     let name = shared.peers.get(id).map(|peer| peer.name);

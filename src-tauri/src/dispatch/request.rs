@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// A permission of Meetings that has a place in System Settings.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MeetingPermission {
     Microphone,
@@ -142,6 +142,7 @@ pub enum Request {
     GetScreenSharing,
     /// Turns on Screen Sharing with one administrator prompt. Only the person at this device does it.
     EnableScreenSharing,
+    DisableScreenSharing,
     OpenScreenSharingSettings,
     /// Opens Privacy & Security at Full Disk Access, so the person can allow Lazy Worker to read protected folders. Only the person at this device does it.
     OpenFullDiskAccess,

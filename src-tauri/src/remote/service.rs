@@ -19,7 +19,7 @@ use super::{
     peers::{clean_name, Peer, PeerPermissions, Peers},
     route::Route,
     now,
-    server::{Handler, Server, StreamServe},
+    server::{Handler, ScreenServe, Server, StreamServe},
     screen,
     smooth::Smooth,
     shell::{self, Watch},
@@ -96,8 +96,8 @@ impl Handler for Dispatcher {
         pass_through_serve(&self.0, peer)
     }
 
-    /// Screen Sharing of this Mac on loopback, while macOS listens. The server checked Screen.
-    fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+    /// The screen of this device, while it is on. The server checked Screen.
+    fn screen_stream(&self, _peer: &str) -> Result<ScreenServe, &'static str> {
         screen::serve_stream()
     }
 
@@ -587,7 +587,7 @@ impl Service {
         let helper = if cfg!(feature = "local-preview") {
             None
         } else {
-            std::env::current_exe().and_then(std::fs::canonicalize).ok()
+            crate::platform::own_program().and_then(std::fs::canonicalize).ok()
         };
         let layout = Layout::open(config_dir, &std::env::temp_dir());
         let processes = app.state::<crate::platform::System>().processes.clone();
@@ -863,7 +863,7 @@ impl Service {
     /// Where an already-cached icon sits on disk, without making a network request.
     pub fn cached_icon_local(&self, id: &str, bundle_id: &str, version: &str) -> Option<String> {
         DeviceId::parse(id).ok()?;
-        if !apps::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
+        if !crate::platform::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
             return None;
         }
         let running = self.running().ok()?;
@@ -883,7 +883,7 @@ impl Service {
         version: &str,
     ) -> Result<String, &'static str> {
         DeviceId::parse(id)?;
-        if !apps::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
+        if !crate::platform::valid_bundle_id(bundle_id) || version.len() > MAX_VERSION {
             return Err("badRequest");
         }
         let running = self.running()?;
@@ -1193,7 +1193,7 @@ impl Service {
         })
     }
 
-    /// Reads each protected location that a grant reaches, one after the other, so macOS asks its
+    /// Reads each protected location that a grant reaches, one after the other, so the system asks its
     /// privacy questions now, while the person is at this device. It waits for the answers.
     pub fn files_privacy(&self, view: &FilesView) -> Vec<files::Checked> {
         let Ok(running) = self.running() else { return Vec::new() };
@@ -1206,8 +1206,14 @@ impl Service {
                 _ => folder.clone(),
             })
             .collect();
-        let volumes = if view.scope == FilesScope::Folders || view.scope == FilesScope::Disk { files::mounted_volumes() } else { Vec::new() };
-        files::touch_locations(&files::privacy_locations(view.scope, &folders, home, &volumes), home)
+        let documents = crate::platform::documents();
+        let volumes = if view.scope == FilesScope::Home { Vec::new() } else { documents.guarded_disks() };
+        let protected = home.map(|home| documents.guarded_places(home)).unwrap_or_default();
+        // A system that asks nothing has no answer to show.
+        if volumes.is_empty() && protected.is_empty() {
+            return Vec::new();
+        }
+        files::touch_locations(&files::privacy_locations(view.scope, &folders, protected, &volumes), home)
     }
 
     /// Ends the files that a device may reach, and the uploads it has in progress, now.
@@ -1227,7 +1233,7 @@ impl Service {
     }
 
     fn protected(&self, running: &Running) -> Vec<PathBuf> {
-        let program = std::env::current_exe().ok();
+        let program = crate::platform::own_program().ok();
         files::protected_paths(running.layout.remote_dir().parent(), running.home.as_deref(), program.as_deref())
     }
 
@@ -1688,9 +1694,9 @@ impl Service {
         Ok(Box::new(move |socket| opened.serve(socket)))
     }
 
-    /// Opens the screen of a device that this one controls, in Screen Sharing, through a listener
-    /// here whose connections go over the device's `mux:screen` link (`screen::Relay`). macOS asks
-    /// for the password of the account. It opens a link and starts a program, so call it off the
+    /// Opens the screen of a device that this one controls, in the viewer of this system, through a listener
+    /// here whose connections go over the device's `mux:screen` link (`screen::Relay`). A Mac asks
+    /// for the password of its account. It opens a link and starts a program, so call it off the
     /// main thread.
     pub fn open_screen(&self, id: &str) -> Result<(), &'static str> {
         let device = self.device(id).ok_or("notPermitted")?;
@@ -1716,8 +1722,8 @@ impl Service {
                 }
             }
         };
-        relay.probe()?;
-        screen::open(&destination, relay.port())
+        let password = relay.probe()?;
+        screen::open(&device.name, &destination, password.as_deref(), relay.port())
     }
 
     /// Uses one application of a device that this one controls in a window here (`mirror`). A window of that
@@ -1735,7 +1741,7 @@ impl Service {
         changed: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<(), &'static str> {
         DeviceId::parse(id)?;
-        if !apps::valid_bundle_id(bundle_id) || !crate::platform::valid_bundle_id(bundle_id) {
+        if !crate::platform::valid_bundle_id(bundle_id) {
             return Err("badRequest");
         }
         let device = self.device(id).ok_or("notPermitted")?;
@@ -2329,6 +2335,9 @@ pub struct LinkStreams {
     /// On this device: the link of each hub that controls it.
     pub hubs: std::collections::BTreeMap<String, usize>,
 }
+
+#[cfg(test)]
+mod by_hand;
 
 #[cfg(test)]
 mod tests {

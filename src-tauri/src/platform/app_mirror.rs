@@ -48,6 +48,9 @@ pub struct MirrorStatus {
     pub screen_recording: bool,
     /// The person allowed this program to move the pointer and press keys.
     pub accessibility: bool,
+    /// What the person allowed starts with their next session: they sign out and in once.
+    #[serde(default)]
+    pub sign_out: bool,
 }
 
 impl MirrorStatus {
@@ -98,13 +101,14 @@ impl MirrorSize {
     }
 }
 
-/// Whether `id` is shaped like an application identifier: letters, digits, dots and hyphens, at most 255 bytes.
+/// Whether `id` is shaped like an application identifier: letters, digits, dots, hyphens and underscores, at
+/// most 255 bytes.
 /// The caller still takes the application only from the scanned list of the device.
 pub fn valid_bundle_id(id: &str) -> bool {
     // It starts with a letter or a digit, so it can never read as an option of the program that takes it.
     id.len() <= 255
         && id.bytes().next().is_some_and(|first| first.is_ascii_alphanumeric())
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }
 
 /// A running end of a mirror.
@@ -168,8 +172,8 @@ mod tests {
 
     #[test]
     fn a_bundle_id_is_one_plain_word() {
-        assert!(valid_bundle_id("com.microsoft.teams2") && valid_bundle_id("a-b.C9"));
-        for bad in ["", "com.a b", "../x", "com.a/b", "-x", "--bundle", ".hidden", "a\n", "é.app"] {
+        assert!(valid_bundle_id("com.microsoft.teams2") && valid_bundle_id("a-b.C9") && valid_bundle_id("firefox_firefox"));
+        for bad in ["", "com.a b", "../x", "com.a/b", "-x", "--bundle", ".hidden", "a\n", "é.app", "a;ls", "$(id)", "a\0b", "com.apple.Safari "] {
             assert!(!valid_bundle_id(bad), "{bad}");
         }
         assert!(!valid_bundle_id(&"a".repeat(256)));
@@ -183,8 +187,8 @@ mod tests {
 
     #[test]
     fn ready_needs_all_three() {
-        assert!(MirrorStatus { supported: true, screen_recording: true, accessibility: true }.ready());
-        assert!(!MirrorStatus { supported: true, screen_recording: true, accessibility: false }.ready());
+        assert!(MirrorStatus { supported: true, screen_recording: true, accessibility: true, ..MirrorStatus::default() }.ready());
+        assert!(!MirrorStatus { supported: true, screen_recording: true, accessibility: false, ..MirrorStatus::default() }.ready());
         assert!(!MirrorStatus::default().ready());
     }
 }

@@ -208,6 +208,16 @@ async function visitAllViews(page, lang) {
       assert(rows > 0, `${lang}/${target.name}: no app row is in view`);
       const chips = await page.locator(".proxy-app-card .route-chip:visible").count();
       assert(chips > 0, `${lang}/${target.name}: no row says its connection`);
+      // A provider of the person's own has a form of its own, with its addresses at the top.
+      await page.getByRole("tab").filter({ hasText: /^(Providers|Proveedores)/ }).click();
+      // The tab that leaves has a button of the same name.
+      await page.waitForTimeout(260);
+      await page.getByRole("button", { name: /^(Add a provider|Añadir un proveedor)$/ }).filter({ visible: true }).first().click();
+      await page.locator(".provider-group-other .provider-row").click();
+      await page.waitForTimeout(400);
+      assert(await page.locator(".provider-form:visible").count() === 1, `${lang}/${target.name}: another provider opens no form`);
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(260);
     }
   }
 }

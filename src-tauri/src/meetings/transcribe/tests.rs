@@ -800,6 +800,7 @@ fn both_models() -> Files {
         let none = || crate::test_support::empty_file();
         let speech = match settings.transcription_engine {
             TranscriptionEngine::Whisper => SpeechFiles::Whisper(none()),
+            TranscriptionEngine::Parakeet => SpeechFiles::Parakeet { encoder: none(), decoder: none(), joiner: none(), tokens: none() },
             TranscriptionEngine::CohereNano => SpeechFiles::CohereNano { weights: none(), tokenizer: none(), alignment: none(), whisper: None },
         };
         Ok(ModelFiles { speech, voice_segmentation: none(), voice_embedding: none(), voice_activity: none() })
@@ -824,6 +825,7 @@ fn the_speech_model_changes_mid_recording_and_no_audio_is_lost_or_heard_twice() 
         move |_, _, _| Heard { phrases: vec![phrase(0, 900, &format!("Frase número {} del grupo", turn.fetch_add(1, Ordering::SeqCst) + 1), None)], voices: vec![] },
         both_models(),
     );
+    f.transcription.set_settings(Arc::new(|| Settings { transcription_engine: TranscriptionEngine::Whisper, ..Settings::default() }));
     let id = meeting(&f.vault);
     let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
     // The first phrase is written by Whisper.
@@ -874,6 +876,7 @@ fn a_model_that_cannot_load_leaves_the_recording_with_the_one_it_had() {
         Ok(ModelFiles { speech: SpeechFiles::Whisper(none()), voice_segmentation: none(), voice_embedding: none(), voice_activity: none() })
     });
     let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 900, "Una frase del grupo", None)], voices: vec![] }, files);
+    f.transcription.set_settings(Arc::new(|| Settings { transcription_engine: TranscriptionEngine::Whisper, ..Settings::default() }));
     let id = meeting(&f.vault);
     let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
     talk(&sink, Speaker::You, 0, 1.5, 2.5);

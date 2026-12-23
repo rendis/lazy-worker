@@ -8,7 +8,6 @@ mod device_info;
 mod discovery;
 mod documents;
 mod global_shortcut;
-mod install;
 mod jobs;
 mod launcher_window;
 mod link_priority;
@@ -45,7 +44,6 @@ pub use device_info::DeviceInfo;
 pub use discovery::Discovery;
 pub use documents::{Document, Documents};
 pub use global_shortcut::FakeGlobalShortcut;
-pub use install::Install;
 pub use jobs::Jobs;
 pub use launcher_window::LauncherWindow;
 pub use link_priority::LinkPriority;
@@ -116,7 +114,7 @@ pub fn system() -> System {
         model_servers: Arc::new(ModelServers::default()),
         verification: Arc::new(Verification::default()),
         session_activity: Arc::new(SessionActivity::default()),
-        install: Arc::new(Install::default()),
+        install: super::unsupported::install(),
         whiteboard_host: Arc::new(WhiteboardHostFake::default()),
         capabilities: Capabilities {
             processes: true,
@@ -129,6 +127,7 @@ pub fn system() -> System {
             remote_login: true,
             screen_sharing: true,
             device_windows: true,
+            link_priority: true,
             discovery: true,
             keep_awake: true,
             lid_sleep: true,

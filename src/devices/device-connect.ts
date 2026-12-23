@@ -1,7 +1,7 @@
 import { type DiscoveredDevice, desktop } from "../bridge/desktop";
 import { type Message } from "../i18n/messages";
 import { note, h, disclosure, icon, collapse, setCollapse, fill, setText, setAttribute } from "../ui/dom";
-import { fadeText, only, setHidden } from "../ui/motion";
+import { fadeText, focusShown, only, setHidden } from "../ui/motion";
 import { textField, settingRow as settingRowOf, infoTip, tip, actionButton, emptyState } from "../ui/ui";
 import { askKnown, rememberExplained, wasExplained } from "../ui/permission";
 import { mountWindow } from "../ui/windows";
@@ -16,6 +16,7 @@ const pairErrors: Record<string, Message> = {
   pairingHostMismatch: "pairHostMismatch", pairingFailed: "pairFailed", pairingSaveFailed: "pairSaveFailed", pairingSelf: "pairSelf",
   sshUnreachable: "pairUnreachable", sshRefused: "pairRemoteOff", sshDenied: "pairDenied", sshTimeout: "pairTimeout", pairingTimeout: "pairTimeout",
   sshHostKeyChanged: "pairHostKeyChanged", sshHostKeyUnknown: "pairHostKeyUnknown", destinationInvalid: "addressInvalid",
+  secretStoreFailed: "secretStoreFailed",
 };
 /** After these the window does not let the user press Pair again until the user goes back or changes a field. */
 const stopErrors = new Set(["pairingHostMismatch", "sshHostKeyChanged"]);
@@ -199,7 +200,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     if (step !== "client" || clientErrorKey || ctx.overview?.thisDevice.sshClient === false) return;
     showStep("choose");
     if (!addOverlay.isOpen()) return;
-    addressField.focus();
+    focusShown(addressField);
     void scan();
   }
   clientInstall.addEventListener("click", () => { void installClient(); });
@@ -402,11 +403,11 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     accountField.value = dials ? "" : device.pairing?.account ?? "";
     if (dials && (!remoteLogin || ctx.accessMissing())) {
       showStep("access");
-      (remoteLogin ? accessEnable : addBack).focus();
+      focusShown(remoteLogin ? accessEnable : addBack);
       return;
     }
     showStep("pair");
-    (accountField.value || dials ? codeField : accountField).focus();
+    focusShown(accountField.value || dials ? codeField : accountField);
   }
 
   function goBack(): void {
@@ -417,7 +418,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     pairErrorKey = undefined;
     accountField.value = "";
     showStep("choose");
-    addressField.focus();
+    focusShown(addressField);
     void scan(true);
   }
 
@@ -478,7 +479,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
         setText(addOpen.querySelector("span")!, fill(t("pairOpenDevice"), { name: device.name }));
         setText(addReverseTitle, fill(t("pairReverseHereTitle"), { name: device.name }));
         setText(addReverseNote, fill(t("pairReverseHere"), { name: device.name }));
-        addOpen.focus();
+        focusShown(addOpen);
       }
       await ctx.refresh();
       return;

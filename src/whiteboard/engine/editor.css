@@ -6,11 +6,7 @@
 
 :root {
   font:
-    14px -apple-system,
-    BlinkMacSystemFont,
-    "SF Pro Text",
-    "Segoe UI",
-    sans-serif;
+    14px var(--font-text);
   color: #292923;
   /* A local gradient avoids sampling partially repainted canvas tiles. */
   --panel-surface: linear-gradient(155deg, #60686f, #505960 46%, #535d65);
@@ -218,6 +214,16 @@ body {
   accent-color: #7ce0cf;
 }
 
+/* The list that WebKitGTK draws cuts its words at this size. */
+:root[data-system="linux"] :is(.wb-glass, .question, .wb-write-dock) select {
+  appearance: none;
+  padding: 0 18px 0 7px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: right 10px center, right 6px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+
 /* Match the demo: in a compound field only the outer frame owns focus. */
 :is(#options, .wx-dialog) .lw-icon-field {
   --focus: #91e5da;
@@ -409,7 +415,7 @@ body {
 
 .wb-glass :is(small, kbd) {
   color: #e2ebef;
-  font: 12px system-ui;
+  font: 12px var(--font-text);
   margin-left: auto;
   padding-left: 6px;
 }
@@ -496,7 +502,7 @@ body {
 }
 
 #options .shortcut {
-  font: 12px system-ui;
+  font: 12px var(--font-text);
   width: 40px;
   text-align: center;
 }
@@ -796,7 +802,7 @@ dialog:is(.question, .wx-dialog) h2 {
   align-items: center;
   gap: 8px;
   text-align: center;
-  font: 600 16px/1.4 system-ui;
+  font: 600 16px/1.4 var(--font-text);
   letter-spacing: -0.025em;
 }
 
@@ -1518,7 +1524,7 @@ button:has(> .wb-choice-marker):not(.swatch) {
   border: 1px solid #ffffff42;
   border-radius: 8px;
   box-shadow: 0 3px 10px #18212a24;
-  font: 500 12px/1.35 system-ui;
+  font: 500 12px/1.35 var(--font-text);
 }
 
 #options[data-panel="font-size"] input::placeholder {
@@ -1548,7 +1554,7 @@ dialog:is(.wb-capture-dialog, .wb-error-dialog) {
   -webkit-backdrop-filter: none;
   color: #f8fcff;
   box-shadow: 0 0 0 1px #15252d29, 0 6px 20px #12243728, inset 0 1px 0 #ffffff25;
-  font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font: 13px var(--font-text);
 }
 
 .wb-capture-dialog {
@@ -1708,7 +1714,7 @@ dialog:is(.wb-capture-dialog, .wb-error-dialog)::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 500 13px -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 500 13px var(--font-text);
   cursor: pointer;
   transition:
     background 120ms ease,
@@ -1829,7 +1835,7 @@ dialog:is(.wb-capture-dialog, .wb-error-dialog)::backdrop {
   border: 1px solid var(--teal);
   background: rgba(255, 255, 255, 0.92);
   color: #1f2328;
-  font: 500 13px -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 500 13px var(--font-text);
   outline: none;
 }
 
@@ -1855,7 +1861,7 @@ dialog:is(.wb-capture-dialog, .wb-error-dialog)::backdrop {
   height: 22px;
   background: #185e5b;
   color: white;
-  font: 600 13px system-ui;
+  font: 600 13px var(--font-text);
   opacity: .58;
   transition: opacity 150ms ease;
 }

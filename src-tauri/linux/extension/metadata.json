@@ -1,0 +1,7 @@
+{
+  "uuid": "lazy-worker@rendis.com",
+  "name": "Lazy Worker",
+  "description": "Lets a paired device use one app of this one in a window of its own.",
+  "shell-version": ["50"],
+  "url": "https://github.com/rendis/lazy-worker"
+}

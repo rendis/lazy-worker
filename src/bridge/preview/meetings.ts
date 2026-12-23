@@ -2,7 +2,7 @@
 import {
   type MeetingEstimate, type MeetingOrganization, type MeetingOrganizeOp, type MeetingProposal, type MeetingReorganizeStep,
   type MeetingChange, type MeetingDocument, type MeetingFilter, type MeetingFolder, type MeetingLibrary, type MeetingModel, type MeetingBalance, type MeetingEffort,
-  type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingVoice, type MeetingVoices, type MeetingsModelState,
+  type SpeechEngine, type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingVoice, type MeetingVoices, type MeetingsModelState,
   type MeetingsPlans, type MeetingsSettings, type MeetingsState, type SearchAnswer, type VoiceInput, type VoiceReading,
   type MeetingEngine, type MeetingTrial,
 } from "../desktop-types";
@@ -46,6 +46,7 @@ const previewModelsMissing = previewQuery.get("meetings") === "models-missing";
 const previewStart = previewModelsMissing ? Date.now() : undefined;
 const previewModels: Record<MeetingModelKind, PreviewModel> = {
   cohereNano: { name: "Cohere Transcribe 2.0 Nano", bytes: 915_603_715, seconds: previewModelsMissing ? 24 : 3, ready: previewModelsReady, moved: 0, running: undefined },
+  parakeet: { name: "Parakeet TDT 0.6B v3", bytes: 671_607_391, seconds: 3, ready: false, moved: 0, running: undefined },
   transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: previewStart },
   voices: { name: "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD", bytes: 55_732_265, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: previewStart },
   embedding: { name: "EmbeddingGemma 300M (Gemma 3)", bytes: 333_590_944, seconds: previewModelsMissing ? 20 : 2, ready: previewModelsReady, moved: 0, running: previewStart },
@@ -152,7 +153,7 @@ export async function reorganizeMeetings(step: MeetingReorganizeStep): Promise<M
   return reorganize(previewLibraryOpen(), step);
 }
 
-export async function setMeetingSpeechModel(_engine: "whisper" | "cohereNano"): Promise<void> {
+export async function setMeetingSpeechModel(_engine: SpeechEngine): Promise<void> {
   previewGate("setMeetingSpeechModel");
 }
 
@@ -175,10 +176,12 @@ export async function getMeetingsState(): Promise<MeetingsState> {
     models: {
       transcription: previewModel("transcription"),
       cohereNano: previewModel("cohereNano"),
+      parakeet: previewModel("parakeet"),
       voices: previewModel("voices"),
       embedding: previewModel("embedding"),
       screens: previewModel("screens"),
     },
+    speechModels: ["whisper", "cohereNano"],
     suggested: {
       format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" }, slides: { chatgpt: "gpt-6.2-sol", copilot: "claude-haiku-5.5" },
       effort: { format: { chatgpt: "low", copilot: "low" }, summary: { chatgpt: "low", copilot: "medium" }, slides: { chatgpt: "low", copilot: "low" } },

@@ -328,6 +328,10 @@ export const devicesBridge = {
     if (native) return call("enableScreenSharing");
     return preview.devices.enableScreenSharing();
   },
+  async disableScreenSharing(): Promise<ScreenSharing> {
+    if (native) return call("disableScreenSharing");
+    return preview.devices.disableScreenSharing();
+  },
   async openScreenSharingSettings(): Promise<void> {
     if (native) return call("openScreenSharingSettings");
     return preview.devices.openScreenSharingSettings();

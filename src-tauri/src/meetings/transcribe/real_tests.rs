@@ -10,21 +10,25 @@ use super::{
 };
 use crate::{
     meetings::{
-        models::{Item, ModelStore, SPEECH, VOICE_ACTIVITY, VOICE_EMBEDDING, VOICE_SEGMENTATION},
+        models::{Item, ModelStore, PARAKEET_DECODER, PARAKEET_ENCODER, PARAKEET_JOINER, PARAKEET_TOKENS, SPEECH, VOICE_ACTIVITY, VOICE_EMBEDDING, VOICE_SEGMENTATION},
         settings::SpokenLanguage,
     },
     platform::{fake, SAMPLE_RATE},
 };
 use std::{os::unix::fs::symlink, path::Path, path::PathBuf, time::Duration, time::Instant};
 
-const CACHE: [(&Item, &str); 4] = [
+const CACHE: [(&Item, &str); 8] = [
     (&SPEECH, "whisper-large-v3-turbo/ggml-large-v3-turbo.bin"),
+    (&PARAKEET_ENCODER, "parakeet/encoder.int8.onnx"),
+    (&PARAKEET_DECODER, "parakeet/decoder.int8.onnx"),
+    (&PARAKEET_JOINER, "parakeet/joiner.int8.onnx"),
+    (&PARAKEET_TOKENS, "parakeet/tokens.txt"),
     (&VOICE_SEGMENTATION, "p8/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
     (&VOICE_EMBEDDING, "embeddings/wespeaker_en_voxceleb_resnet34_LM.onnx"),
     (&VOICE_ACTIVITY, "p8/silero_vad.onnx"),
 ];
 
-/// A models folder that links to the cached files, or none when one is missing.
+/// A models folder that links to the cached files, or none when one that this system starts with is missing.
 pub(super) fn models(folder: &Path) -> Option<Arc<ModelStore>> {
     if !audio().join("smoke-mix.wav").is_file() {
         eprintln!("skipped: the test clips are not in {}", audio().display());
@@ -34,6 +38,13 @@ pub(super) fn models(folder: &Path) -> Option<Arc<ModelStore>> {
     for (item, cached) in CACHE {
         let from = cache.join(cached);
         if !from.is_file() {
+            let other = match crate::platform::SPEECH_MODELS[0] {
+                TranscriptionEngine::Parakeet => item.file.starts_with(SPEECH.file),
+                _ => item.file.starts_with("speech/parakeet/"),
+            };
+            if other {
+                continue;
+            }
             eprintln!("skipped: {} is not in the cache of the proofs of concept", from.display());
             return None;
         }

@@ -636,7 +636,7 @@
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.45;
   resize: vertical;
@@ -674,7 +674,7 @@ select.field { padding-inline: 4px 2px; }
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--track);
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -741,7 +741,7 @@ select.field { padding-inline: 4px 2px; }
 .files-folders { display: grid; margin: 0; padding: 0; list-style: none; }
 .files-folder { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 42px; padding: 2px 8px 2px 12px; border-bottom: 1px solid var(--hairline); }
 .files-folder .lucide { width: 18px; height: 18px; color: var(--secondary); }
-.files-folder-path { overflow: hidden; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.files-folder-path { overflow: hidden; font-family: var(--font-mono); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .files-add { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 2px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: start; cursor: pointer; transition: background-color var(--selection-duration) ease; }
 .files-add .lucide { width: 18px; height: 18px; color: var(--secondary); }
 .files-add:hover:enabled { background: var(--track); }
@@ -754,7 +754,7 @@ select.field { padding-inline: 4px 2px; }
 .files-disk-warning strong { color: var(--warning); font-weight: 700; }
 .files-home-path { display: flex; align-items: center; gap: 8px; padding-block: 4px 2px; }
 .files-home-path .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
-.files-home-path-text { min-width: 0; overflow: hidden; color: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.files-home-path-text { min-width: 0; overflow: hidden; color: var(--text); font-family: var(--font-mono); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .files-allows { min-height: 3em; }
 /* The provider servers that a device may use: one row per server of this Mac, with its mark, its name, and a switch. */
 /* The grant window has two steps that swap: the questions, then what macOS answered. */
@@ -770,7 +770,7 @@ select.field { padding-inline: 4px 2px; }
 .files-privacy-row[data-touch="readable"] .lucide { color: var(--online); }
 .files-privacy-row[data-touch="denied"] .lucide, .files-privacy-row[data-touch="failed"] .lucide { color: var(--pending-color); }
 .files-privacy-place { overflow: hidden; font-weight: 640; text-overflow: ellipsis; white-space: nowrap; }
-.files-privacy-path { overflow: hidden; color: var(--secondary); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.files-privacy-path { overflow: hidden; color: var(--secondary); font-family: var(--font-mono); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .files-privacy-state { color: var(--secondary); font-size: 13px; text-align: end; white-space: nowrap; }
 .files-fda-row { display: flex; padding: 2px 2px 8px; }
 
@@ -798,11 +798,11 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-root[aria-pressed="true"] { background: var(--choice); color: var(--choice-ink); }
 .files-root .lucide { flex: none; width: 17px; height: 17px; }
 .files-root-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.files-list { position: relative; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); min-height: 0; }
+.files-list { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); min-height: 0; }
 /* What can be done with the selection. The bar keeps its height, and its words fade, so selecting a row never moves the list. */
 .files-selection { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 0 8px; border-bottom: 1px solid var(--hairline); }
 .files-selection-text { min-width: 0; overflow: hidden; font-size: 13.5px; font-weight: 640; text-overflow: ellipsis; white-space: nowrap; }
-.files-selection-text[data-empty] { color: var(--secondary); font-weight: 520; }
+.files-selection-text[data-empty] { color: var(--secondary); font-weight: 520; line-height: 1.3; white-space: normal; }
 .files-selection-text[data-warning] { color: var(--pending-color); }
 .files-selection-actions { flex: none; }
 .files-rename-field { flex: 1; min-width: 0; height: 28px; padding-block: 2px; background: var(--panel); color: var(--text); font-weight: 520; user-select: text; }

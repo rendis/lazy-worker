@@ -19,7 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-normalization = "0.1"
 tauri = { version = "~2.12.7", features = ["protocol-asset", "tray-icon"] }
-tauri-plugin-dialog = "2.8.4"
+tauri-plugin-dialog = { version = "2.8.4", default-features = false }
 tauri-plugin-updater = "2.14.1"
 png = "0.18"
 base64 = "0.22"
@@ -58,17 +58,13 @@ bip39 = { version = "2", default-features = false, features = ["std", "zeroize"]
 # `bzip2` 0.6 is pure Rust by default, and `tar` reads only that one archive, without extended attributes.
 bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
-# The frames that the app and the model helper (`src/platform/macos/transcriber/helper`) exchange.
+# The frames that the app and the model helper (`src/platform/unix/helpers/models`) exchange.
 meetings-wire = { path = "helpers/wire" }
 image-webp = { version = "0.2.4", default-features = false }
 image_hasher = { version = "3.1.1", default-features = false }
 image = { version = "0.25", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Echo cancellation of the meeting audio (`platform::echo`): WebRTC's AEC3. `bundled` builds it from the crate's own
-# sources with meson and ninja and links it statically (see AGENTS.md for the abseil setting).
-webrtc-audio-processing = { version = "~2.1", features = ["bundled"] }
-webrtc-audio-processing-config = "~2.1"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["block2", "libc", "NSAccessibility", "NSAnimation", "NSAnimationContext", "NSAppearance", "NSBezierPath", "NSBitmapImageRep", "NSColor", "NSGraphics", "NSImage", "NSImageRep", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "NSSharingService", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSSet", "NSString", "NSURL"] }
@@ -80,6 +76,43 @@ security-framework = "3.7.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Echo cancellation of the meeting audio (`platform::echo`): WebRTC's AEC3. `bundled` builds it from the crate's own
+# sources with meson and ninja and links it statically (see AGENTS.md for the abseil setting).
+webrtc-audio-processing = { version = "~2.1", features = ["bundled"] }
+webrtc-audio-processing-config = "~2.1"
+
+# The adapters of `platform/linux`: the windows, the message bus and the pictures of the desktop. The version that Tauri
+# already uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The versions that the updater already uses. The administrator's side checks the signature of an update again.
+minisign-verify = "0.3"
+semver = "1"
+# The file picker of the desktop, through its portal.
+tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = ["xdg-portal"] }
+gtk = "0.18"
+# The keyring of the person. The version that goes with this `gtk`; the web view already needs its library.
+libsecret = { version = "0.4", features = ["v0_19"] }
+# What WebKitGTK tells of its processes, which Tauri does not pass on. The version that Tauri already uses.
+webkit2gtk = "2.0"
+# The clock of the X server, without which the desktop refuses the focus to a window. GTK already uses it.
+gdkx11 = "0.18"
+# The audio of the device and of its programs.
+pipewire = "0.10"
+# The screen for the viewers of other systems (`platform/linux/screen`): what compresses it, and the cipher that their
+# password answers with. Versions that the tree already has.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+des = "0.9"
+# The video of an app in the window of another device. The versions that go with this `gtk`.
+gstreamer = "0.21"
+gstreamer-app = "0.21"
+# The pointer and the keys on a screen of its own (libei).
+reis = "0.7"
+# The picture of the screen that the desktop leaves as a file.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Folders that go to another device (`platform::zip`). The version that the updater of Tauri already uses.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # The adapters of `platform/windows`. The version that Tauri already uses.
 [target.'cfg(windows)'.dependencies]
@@ -90,8 +123,6 @@ windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Data
 webview2-com = "0.39"
 # Pictures of the screen for Boards. The version that Tauri already uses.
 png = "0.18"
-# Folders that go to another device, as Explorer compresses them. The version that the updater of Tauri already uses.
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # A check of a 1.6 GB model file runs in a test build too, so the hash is built with optimizations there.
 [profile.dev.package.sha2]

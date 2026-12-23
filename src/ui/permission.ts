@@ -1,3 +1,4 @@
+import { system } from "../bridge/system";
 import type { Message } from "../i18n/messages";
 import { drawIcons, h, icon, setText } from "./dom";
 import { actionButton, windowShell } from "./ui";
@@ -74,9 +75,10 @@ const asks = {
   systemAudio: { glyph: "audio-lines", title: "permAudioTitle", why: "permAudioWhy", next: "permAudioNext" },
   screenRecording: { glyph: "monitor", title: "permScreenTitle", why: "permScreenWhy", next: "permScreenNext" },
   notifications: { glyph: "bell", title: "permNotifyTitle", why: "permNotifyWhy", next: "permNotifyNext" },
-  accessibility: { glyph: "accessibility", title: "permAccessTitle", why: "permAccessWhy", next: "permAccessNext" },
+  // Only a Mac calls it Accessibility. The others let an app move the pointer.
+  accessibility: { glyph: system.name === "macos" ? "accessibility" : "mouse-pointer-2", title: "permAccessTitle", why: "permAccessWhy", next: "permAccessNext" },
   localNetwork: { glyph: "wifi", title: "permNetworkTitle", why: "permNetworkWhy", next: "permNetworkNext" },
-  screenSharing: { glyph: "monitor-up", title: "permScreenShareTitle", why: "permScreenShareWhy", next: "permAdminNext" },
+  screenSharing: { glyph: "monitor-up", title: "permScreenShareTitle", why: "permScreenShareWhy", next: "permScreenShareNext" },
   files: { glyph: "folder-open", title: "permFilesTitle", why: "permFilesWhy", next: "permFilesNext" },
 } as const satisfies Record<string, { glyph: string; title: Message; why: Message; next: Message }>;
 

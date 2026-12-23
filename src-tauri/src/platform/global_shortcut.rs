@@ -105,6 +105,40 @@ pub enum ShortcutConflict {
 /// An active system shortcut registration. Dropping it unregisters the shortcut.
 pub trait ShortcutRegistration: Send {}
 
+/// What a shortcut opens, for a system that names it to the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Launcher,
+    Boards,
+    /// Hides or shows what the person drew on the screen.
+    HideMarks,
+    ClearMarks,
+}
+
+impl Purpose {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Launcher => "launcher",
+            Self::Boards => "boards",
+            Self::HideMarks => "hide-marks",
+            Self::ClearMarks => "clear-marks",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match (self, crate::preferences::speaks_spanish(crate::preferences::language_now())) {
+            (Self::Launcher, false) => "Open the Quick launcher",
+            (Self::Launcher, true) => "Abrir el Buscador rápido",
+            (Self::Boards, false) => "Annotate the screen",
+            (Self::Boards, true) => "Anotar la pantalla",
+            (Self::HideMarks, false) => "Hide or show the marks on the screen",
+            (Self::HideMarks, true) => "Ocultar o mostrar las marcas de la pantalla",
+            (Self::ClearMarks, false) => "Clear the marks on the screen",
+            (Self::ClearMarks, true) => "Vaciar las marcas de la pantalla",
+        }
+    }
+}
+
 pub trait GlobalShortcut: Send + Sync {
     /// Checks whether `shortcut` conflicts with an active OS system shortcut without registering it.
     fn check_conflict(&self, shortcut: &Shortcut) -> Option<ShortcutConflict>;
@@ -113,6 +147,7 @@ pub trait GlobalShortcut: Send + Sync {
     /// Must be called on the main thread.
     fn register(
         &self,
+        purpose: Purpose,
         shortcut: &Shortcut,
         on_press: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn ShortcutRegistration>, Code>;

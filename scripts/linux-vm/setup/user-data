@@ -1,0 +1,45 @@
+#cloud-config
+# Installs Ubuntu with no questions for vm.sh: the account `lw` signs in by itself, has no password and answers only to the
+# key of this machine, and the screen never turns off.
+autoinstall:
+  version: 1
+  refresh-installer: {update: false}
+  source: {id: ubuntu-desktop, search_drivers: false}
+  locale: en_US.UTF-8
+  keyboard: {layout: us}
+  timezone: Etc/UTC
+  identity: {realname: Lazy Worker, hostname: lw-ubuntu, username: lw, password: '!'}
+  ssh: {install-server: true, allow-pw: false, authorized-keys: ['@KEY@']}
+  storage: {layout: {name: direct}}
+  updates: security
+  packages: [qemu-guest-agent, spice-vdagent, openssh-server, curl, git]
+  late-commands:
+    - |
+      cat > /target/etc/sudoers.d/90-lw <<'S'
+      lw ALL=(ALL) NOPASSWD:ALL
+      S
+      chmod 0440 /target/etc/sudoers.d/90-lw
+    - |
+      mkdir -p /target/etc/gdm3
+      cat > /target/etc/gdm3/custom.conf <<'S'
+      [daemon]
+      AutomaticLoginEnable=true
+      AutomaticLogin=lw
+      S
+    - |
+      mkdir -p /target/etc/dconf/profile /target/etc/dconf/db/local.d
+      printf 'user-db:user\nsystem-db:local\n' > /target/etc/dconf/profile/user
+      cat > /target/etc/dconf/db/local.d/00-lw <<'S'
+      [org/gnome/desktop/session]
+      idle-delay=uint32 0
+      [org/gnome/desktop/screensaver]
+      lock-enabled=false
+      [org/gnome/settings-daemon/plugins/power]
+      sleep-inactive-ac-type='nothing'
+      S
+    - curtin in-target -- dconf update
+    # What would open a window of its own over the app: the welcome, the updates and the next version of Ubuntu.
+    - curtin in-target -- apt-get purge -y gnome-initial-setup update-notifier
+    - sed -i 's/^Prompt=.*/Prompt=never/' /target/etc/update-manager/release-upgrades
+    - curtin in-target -- passwd -l lw
+  shutdown: poweroff

@@ -18,7 +18,7 @@ This guide covers running, building, and releasing Lazy Worker. See [System desi
 
 Install Node.js 22.12 or newer, Rust stable and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On macOS, install Xcode with its command-line tools. The Swift package for speaker recognition requires Swift 6.2. Install the native build tools with `brew install cmake meson ninja`. CMake builds whisper.cpp. Meson and Ninja build the WebRTC echo canceller.
 
-Allow time and network access for the first build. The echo canceller fetches Abseil and links it statically. On Apple silicon, [build.rs](../src-tauri/build.rs) also fetches pinned dependencies for the Meetings helpers, including sherpa-onnx, cohere-asr.c and FluidAudio. The app targets macOS 12. The build script sets `MACOSX_DEPLOYMENT_TARGET=14.2` for the Rust model helpers because Cargo reads the repository's `.cargo/config.toml` when launched from `src-tauri`.
+Allow time and network access for the first build. The echo canceller fetches Abseil and links it statically. On Apple silicon, [build.rs](../src-tauri/build.rs) also fetches pinned dependencies for the Meetings helpers, including sherpa-onnx, cohere-asr.c and FluidAudio (on Ubuntu, `speakrs` tells the voices apart instead). The app targets macOS 12. The build script sets `MACOSX_DEPLOYMENT_TARGET=14.2` for the Rust model helpers because Cargo reads the repository's `.cargo/config.toml` when launched from `src-tauri`.
 
 ```sh
 npm ci
@@ -197,6 +197,23 @@ Install a test build on another Mac without copying files by hand. The build run
 The server uses plain HTTP. Use it only on a network you trust, and never to ship the app to users.
 
 The in-process tests need no second device. `cargo test --manifest-path src-tauri/Cargo.toml` runs the dispatcher routing and access tests, the pairing exchange, the socket server with a fake helper, the client with a fake transport, and the managed `authorized_keys` lines.
+
+## Work on the Ubuntu version
+
+Its adapters are in `src-tauri/src/platform/linux/`, one file per intent, and what it shares with macOS is in `src-tauri/src/platform/unix/`. [Lazy Worker on Ubuntu](user-guide.md#lazy-worker-on-ubuntu) says what differs for the person.
+
+You need Ubuntu 26.04 with Rust, Node and the packages that [check.yml](../.github/workflows/check.yml) installs. `src-tauri/.cargo/config.toml` hides the libraries of the system, so set them back in each terminal:
+
+```bash
+export PKG_CONFIG_LIBDIR=$(pkg-config --variable pc_path pkg-config)
+```
+
+- Run it: `npm run tauri dev`. The shortcuts, the shared applications and the updates need the installed package.
+- Test it: `cargo test --manifest-path src-tauri/Cargo.toml`.
+- Build the package for this device: `node scripts/linux-package.mjs`. Add `--debug` for a faster one.
+- See its interface from another system: open the browser preview with `?system=linux`.
+
+To run and test on Ubuntu from a Mac, follow [Testing on Ubuntu from a Mac](agents/linux-vm.md).
 
 ## Work on the Windows version
 

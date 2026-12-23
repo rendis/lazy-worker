@@ -55,6 +55,8 @@
 }
 
 html {
+  /* What opens and closes moves the page by itself (app.js). */
+  overflow-anchor: none;
   scroll-behavior: auto;
   @media (prefers-reduced-motion: no-preference) {
     scroll-behavior: smooth;
@@ -556,7 +558,7 @@ a {
   font-size: 0.9rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
 }
 
 .pill-tablist [role="tab"]:hover {
@@ -580,7 +582,7 @@ a {
   pointer-events: none;
 }
 
-/* Shared grid cell; spacing/surface live on inner wrappers so hidden="until-found" renders no strips */
+/* The panels share one cell and all keep their room in it, so its height is the one of the tallest and never changes. */
 .tab-panels {
   display: grid;
 }
@@ -588,6 +590,56 @@ a {
 .tab-panels > [role="tabpanel"] {
   grid-area: 1 / 1;
   min-width: 0;
+  z-index: 1;
+}
+
+.tab-panels > [role="tabpanel"][hidden] {
+  display: block;
+  visibility: hidden;
+  z-index: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The words leave before the new ones arrive. A picture covers the one before it, so its frame stays still. */
+  .tab-panels > [role="tabpanel"] {
+    transition: visibility 0s;
+
+    & > * > * {
+      transition: opacity 0.32s ease 0.14s, translate 0.45s cubic-bezier(0.22, 0.9, 0.28, 1) 0.14s;
+    }
+
+    & > * > .studio-mat {
+      transition: opacity 0.4s ease;
+    }
+
+    & .shot {
+      transition: scale 0.7s cubic-bezier(0.22, 0.9, 0.28, 1);
+    }
+  }
+
+  .tab-panels > [role="tabpanel"][hidden] {
+    transition: visibility 0s 0.4s;
+
+    & > * > * {
+      opacity: 0;
+      translate: 0 10px;
+      transition: opacity 0.14s ease, translate 0s 0.14s;
+    }
+
+    & > * > .studio-mat {
+      translate: none;
+      transition: opacity 0s 0.4s;
+    }
+
+    & .shot {
+      scale: 1.03;
+      transition: scale 0s 0.4s;
+    }
+  }
+
+  ::view-transition-group(root) {
+    animation-duration: 0.3s;
+  }
 }
 
 .pillar-layout {
@@ -725,6 +777,686 @@ a {
   font-size: 0.86rem;
   color: var(--muted);
   line-height: 1.45;
+}
+
+/* What works on each system (scripts/site-platforms.mjs) */
+:root[lang="en"] [data-lang="es"],
+:root[lang="es"] [data-lang="en"] {
+  display: none;
+}
+
+@property --from {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #7b8cff;
+}
+
+@property --to {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f0652f;
+}
+
+.pair {
+  --glide: cubic-bezier(0.22, 0.9, 0.28, 1);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 28px;
+  background:
+    radial-gradient(46% 62% at 16% 22%, color-mix(in oklab, var(--from) 20%, transparent), transparent),
+    radial-gradient(46% 62% at 84% 22%, color-mix(in oklab, var(--to) 20%, transparent), transparent),
+    linear-gradient(light-dark(#fafaf8, #171b23), light-dark(#f0f0ec, #11141a));
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 1px 0 light-dark(#ffffff, rgba(255, 255, 255, 0.1)),
+    0 24px 60px -28px light-dark(rgba(17, 19, 21, 0.22), rgba(0, 0, 0, 0.8));
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+.pair:has([name="pair-from"][value="macos"]:checked) { --from: #7b8cff; }
+.pair:has([name="pair-from"][value="windows"]:checked) { --from: #1a9bf0; }
+.pair:has([name="pair-from"][value="linux"]:checked) { --from: #f0652f; }
+.pair:has([name="pair-to"][value="macos"]:checked) { --to: #7b8cff; }
+.pair:has([name="pair-to"][value="windows"]:checked) { --to: #1a9bf0; }
+.pair:has([name="pair-to"][value="linux"]:checked) { --to: #f0652f; }
+
+.pair-stage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  max-width: 860px;
+  margin-inline: auto;
+}
+
+.pair-side {
+  --w: clamp(92px, 19vw, 208px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  text-align: center;
+  perspective: 900px;
+}
+
+.pair-side legend {
+  width: 100%;
+  padding: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* A laptop that turns a little to the other one. Its screen carries the system. */
+.pc {
+  width: var(--w);
+  margin: 1.1rem auto 1.5rem;
+  transform: rotateX(4deg) rotateY(var(--turn));
+  filter: drop-shadow(0 18px 18px light-dark(rgba(17, 19, 21, 0.2), rgba(0, 0, 0, 0.6)));
+}
+
+.pair-side[data-side="from"] {
+  --turn: 15deg;
+}
+
+.pair-side[data-side="to"] {
+  --turn: -15deg;
+}
+
+.pc-lid {
+  width: 86%;
+  margin-inline: auto;
+  padding: calc(var(--w) * 0.024);
+  border-radius: calc(var(--w) * 0.055) calc(var(--w) * 0.055) 0 0;
+  background: linear-gradient(160deg, #3c4048, #15171b 55%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.pc-screen {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  border-radius: calc(var(--w) * 0.032);
+  background: #0c0e12;
+}
+
+/* The light that falls on the glass. */
+.pc-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.05) 34%, transparent 34.5%);
+}
+
+.pc-os {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  opacity: 0;
+}
+
+.pc-os[data-system="macos"] {
+  background: radial-gradient(90% 110% at 12% 0%, #9fc4ff, transparent 62%), radial-gradient(90% 120% at 100% 100%, #c46bd8, transparent 60%), #4a57c9;
+}
+
+.pc-os[data-system="windows"] {
+  background: radial-gradient(80% 110% at 50% 115%, #7fe0ff, transparent 66%), linear-gradient(160deg, #0a3f9e, #0a78e0);
+}
+
+.pc-os[data-system="linux"] {
+  background: radial-gradient(100% 120% at 0% 0%, #ff9a5c, transparent 60%), linear-gradient(140deg, #e95420, #77216f 82%);
+}
+
+.pc-os .os {
+  width: 36%;
+  scale: 0.6;
+  filter: blur(8px);
+}
+
+.pair-side:has([value="macos"]:checked) .pc-os[data-system="macos"],
+.pair-side:has([value="windows"]:checked) .pc-os[data-system="windows"],
+.pair-side:has([value="linux"]:checked) .pc-os[data-system="linux"] {
+  opacity: 1;
+
+  .os {
+    scale: 1;
+    filter: blur(0) drop-shadow(0 3px 8px rgba(0, 0, 0, 0.28));
+  }
+}
+
+.pc-base {
+  position: relative;
+  height: calc(var(--w) * 0.05);
+  border-radius: 2px 2px calc(var(--w) * 0.06) calc(var(--w) * 0.06);
+  background: linear-gradient(light-dark(#f4f5f7, #aab0ba), light-dark(#b4b8c0, #5c626d));
+}
+
+.pc-base::before {
+  content: "";
+  position: absolute;
+  inset: 0 41% 55%;
+  border-radius: 0 0 5px 5px;
+  background: rgba(17, 19, 21, 0.24);
+}
+
+.pair-choices {
+  --i: 0;
+  --cell: clamp(32px, 9vw, 46px);
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  padding: 4px;
+  border-radius: 999px;
+  background: light-dark(rgba(17, 19, 21, 0.06), rgba(255, 255, 255, 0.08));
+  box-shadow: inset 0 1px 2px light-dark(rgba(17, 19, 21, 0.1), rgba(0, 0, 0, 0.4));
+}
+
+.pair-choices:has(label:nth-of-type(2) input:checked) { --i: 1; }
+.pair-choices:has(label:nth-of-type(3) input:checked) { --i: 2; }
+
+.pair-thumb {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: var(--cell);
+  border-radius: 999px;
+  background: light-dark(#ffffff, #4b5364);
+  box-shadow: 0 1px 1px rgba(17, 19, 21, 0.08), 0 4px 12px rgba(17, 19, 21, 0.16);
+  transform: translateX(calc(var(--i) * 100%));
+}
+
+.pair-choices label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--cell);
+  height: 36px;
+  border-radius: 999px;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.pair-choices label:hover {
+  color: var(--ink-soft);
+}
+
+.pair-choices label:has(:checked) {
+  color: var(--ink);
+}
+
+.pair-choices label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pair-choices input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pair-choices .os {
+  width: 19px;
+}
+
+/* Light travels from the one that controls to the other. It goes out where they cannot reach each other. */
+.pair-link {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+
+.beam {
+  position: absolute;
+  inset-inline: 0;
+  height: 26px;
+  container-type: inline-size;
+  overflow: hidden;
+  mask: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+}
+
+.beam::before,
+.beam::after {
+  content: "";
+  position: absolute;
+  inset: 11px 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--from), var(--to));
+  opacity: 0.32;
+}
+
+.beam::after {
+  inset-block: 5px;
+  filter: blur(7px);
+  opacity: 0.4;
+}
+
+.beam i {
+  position: absolute;
+  z-index: 1;
+  inset-block: 10.5px;
+  inset-inline-start: 0;
+  width: 84px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, transparent, var(--from) 45%, var(--to) 84%, #fff);
+  filter: drop-shadow(0 0 6px var(--to));
+  transform: translateX(-90px);
+}
+
+.ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(62px, 12vw, 104px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(light-dark(#ffffff, #252b36), light-dark(#f3f3f0, #171b23));
+  box-shadow:
+    inset 0 1px 0 light-dark(#ffffff, rgba(255, 255, 255, 0.14)),
+    0 0 0 1px var(--line),
+    0 14px 30px -10px light-dark(rgba(17, 19, 21, 0.26), rgba(0, 0, 0, 0.7));
+}
+
+.ring svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.ring path {
+  stroke: light-dark(rgba(17, 19, 21, 0.11), rgba(255, 255, 255, 0.13));
+}
+
+.ring path[data-on] {
+  stroke: color-mix(in oklab, var(--from), var(--to) calc(var(--n) * 11%));
+}
+
+.ring strong {
+  font-size: clamp(1.25rem, 3vw, 1.95rem);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pair[data-apart] .beam {
+  opacity: 0.16;
+  filter: grayscale(1);
+}
+
+.pair-note {
+  margin: 1.5rem 0 1.25rem;
+  text-align: center;
+  font-size: 0.95rem;
+  font-weight: 560;
+}
+
+/* On a narrow screen the longest note takes two lines, and the others keep that room. */
+@media (max-width: 700px) {
+  .pair-note {
+    min-height: 2lh;
+  }
+}
+
+.pair-count {
+  display: inline-block;
+}
+
+.pair-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.pair-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 14px;
+  background: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.065));
+  box-shadow: inset 0 0 0 1px var(--line), 0 6px 16px -10px light-dark(rgba(17, 19, 21, 0.2), rgba(0, 0, 0, 0.6));
+  font-size: 0.9rem;
+}
+
+.pair-item:not([data-state="yes"]) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line), 0 0 0 transparent;
+  color: var(--muted);
+}
+
+/* Everything that can be in one place is there, and only one shows. */
+.swap {
+  display: grid;
+  align-items: center;
+}
+
+.swap > * {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  opacity: 0;
+  scale: 0.6;
+  filter: blur(4px);
+}
+
+.swap > .effort {
+  justify-self: end;
+  scale: 1;
+  translate: 10px 0;
+}
+
+.pair-item[data-state="yes"] .fit-mark[data-state="yes"],
+.pair-item[data-state="part"] .fit-mark[data-state="part"],
+.pair-item[data-state="todo"] .fit-mark[data-state="todo"],
+.pair-item[data-state="no"] .fit-mark[data-state="no"],
+.pair-item[data-effort="low"] .effort[data-effort="low"],
+.pair-item[data-effort="medium"] .effort[data-effort="medium"],
+.pair-item[data-effort="high"] .effort[data-effort="high"],
+.pair-item[data-effort="link"] .effort[data-effort="link"] {
+  visibility: visible;
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  filter: blur(0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pair {
+    transition: --from 0.7s ease, --to 0.7s ease;
+  }
+
+  .pc-os {
+    transition: opacity 0.55s ease;
+  }
+
+  .pc-os .os {
+    transition: scale 0.6s var(--glide), filter 0.5s ease;
+  }
+
+  .pair-thumb {
+    transition: transform 0.5s var(--glide);
+  }
+
+  .pair-choices label {
+    transition: color 0.3s ease;
+  }
+
+  .beam {
+    transition: opacity 0.6s ease, filter 0.6s ease;
+  }
+
+  .beam i {
+    animation: pair-travel 2.7s cubic-bezier(0.45, 0.1, 0.55, 0.9) infinite;
+  }
+
+  .beam i:nth-child(2) {
+    animation-delay: -0.9s;
+  }
+
+  .beam i:nth-child(3) {
+    animation-delay: -1.8s;
+  }
+
+  .ring path {
+    transition: stroke 0.4s ease calc(var(--n) * 35ms);
+  }
+
+  .pair-item {
+    transition: background 0.45s ease, box-shadow 0.45s ease, color 0.45s ease;
+  }
+
+  .swap > * {
+    transition: opacity 0.35s ease, scale 0.45s var(--glide), translate 0.45s var(--glide), filter 0.35s ease, visibility 0.35s;
+  }
+
+  .pair-item,
+  .swap > * {
+    transition-delay: calc(var(--n) * 28ms);
+  }
+
+  .fit-group summary::after {
+    transition: transform 0.3s ease;
+  }
+}
+
+@keyframes pair-travel {
+  to {
+    transform: translateX(calc(100cqw + 10px));
+  }
+}
+
+.os {
+  display: block;
+  aspect-ratio: 1;
+}
+
+.os-name {
+  display: inline-flex;
+  vertical-align: -0.18em;
+}
+
+.os-name .os {
+  width: 1.1em;
+}
+
+.fit-mark {
+  display: none;
+}
+
+.pair-item[data-state="yes"] > .fit-mark[data-state="yes"],
+.pair-item[data-state="part"] > .fit-mark[data-state="part"],
+.pair-item[data-state="todo"] > .fit-mark[data-state="todo"],
+.pair-item[data-state="no"] > .fit-mark[data-state="no"] {
+  display: inline-flex;
+}
+
+.fit-mark {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.fit-mark[data-state="yes"] {
+  color: var(--accent);
+}
+
+.fit-mark[data-state="part"] {
+  color: light-dark(#a35f12, #e0a45c);
+}
+
+.effort {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.effort > [aria-hidden] {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.effort i {
+  width: 3px;
+  height: 5px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.3;
+}
+
+.effort i:nth-child(2) {
+  height: 8px;
+}
+
+.effort i:nth-child(3) {
+  height: 11px;
+}
+
+.effort i:first-child,
+.effort[data-effort="medium"] i:nth-child(2),
+.effort[data-effort="high"] i {
+  opacity: 1;
+}
+
+.todo-list {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 2.5rem;
+}
+
+.todo-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: start;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding-block: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.todo-list strong {
+  font-weight: 560;
+}
+
+.todo-list p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.fit-title {
+  margin: 3.5rem 0 0.75rem;
+  font-size: 1.35rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+
+.fit-legend {
+  list-style: none;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.fit-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.fit-group {
+  border-top: 1px solid var(--line);
+}
+
+.fit-group:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.fit-groups {
+  /* The columns of the scores, and of the tables under them. */
+  --fit-column: 8.5rem;
+  --fit-arrow: 1.5rem;
+}
+
+.fit-group summary {
+  display: grid;
+  grid-template-columns: 1fr repeat(3, var(--fit-column)) var(--fit-arrow);
+  align-items: center;
+  padding-block: 1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.fit-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.fit-group summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  justify-self: center;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.fit-group[open]:not([data-closing]) summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.fit-name {
+  font-weight: 560;
+}
+
+.fit-count {
+  display: grid;
+  grid-template-columns: auto 5ch;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fit-table {
+  width: calc(100% - var(--fit-arrow));
+  margin-bottom: 1.25rem;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.fit-table th {
+  text-align: start;
+  font-weight: 450;
+}
+
+.fit-table thead th {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.fit-table small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.fit-table :is(td, thead th:not(:first-child)) {
+  width: var(--fit-column);
+  text-align: center;
+}
+
+.fit-table :is(th, td) {
+  padding: 0.6rem 0.4rem;
+  vertical-align: top;
+}
+
+.fit-table tbody :is(th, td) {
+  border-top: 1px solid var(--line);
 }
 
 /* Architecture hairline grid */
@@ -911,6 +1643,7 @@ a {
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   font-size: 0.82rem;
   line-height: 1.6;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   overflow-x: auto;
   color: var(--ink);
@@ -968,6 +1701,10 @@ a {
   .split-feature {
     grid-template-columns: 1fr;
   }
+  /* First, so it stays in its place whatever the length of the words. */
+  .pillar-layout > .studio-mat {
+    order: -1;
+  }
   .arch-grid {
     grid-template-columns: 1fr;
   }
@@ -996,5 +1733,25 @@ a {
   }
   .download-actions .pill-lg {
     width: 100%;
+  }
+  .todo-list,
+  .pair-list {
+    grid-template-columns: 1fr;
+  }
+  .fit-groups {
+    --fit-column: 4.6rem;
+    --fit-arrow: 1rem;
+  }
+  .fit-group summary {
+    row-gap: 0.35rem;
+  }
+  .fit-name {
+    grid-column: 1 / 5;
+  }
+  .fit-group summary::after {
+    grid-area: 1 / 5;
+  }
+  .fit-name + .fit-count {
+    grid-column-start: 2;
   }
 }

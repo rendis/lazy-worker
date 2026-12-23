@@ -57,6 +57,10 @@ pub trait Processes: Send + Sync {
     /// Watches a process of this system, without signaling it. `runForProcessUnavailable` when it
     /// cannot be watched, such as one that is gone.
     fn watch_exit(&self, pid: ProcessId) -> Result<Box<dyn ExitWatch>, Code>;
+    /// The users that run the SSH servers whose login this process runs in, as the system says: the system user for its
+    /// own sshd, and this user for one of theirs, as a test runs it. Empty outside a login. No process of this user can
+    /// add the system user to its own answer.
+    fn ssh_servers(&self, pid: ProcessId) -> Vec<UserId>;
     /// The session of this process, only when this process leads it.
     fn own_session(&self) -> Option<ProcessId>;
 }

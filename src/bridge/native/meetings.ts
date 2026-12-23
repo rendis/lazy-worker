@@ -4,7 +4,7 @@ import type { Language } from "../../i18n/messages";
 import type {
   MeetingOrganization, MeetingOrganizeOp, MeetingEstimate, MeetingProposal, MeetingReorganizeStep,
   MeetingChange, MeetingDocument, MeetingEngine, MeetingFilter, MeetingFolder, MeetingLibrary, MeetingModel, MeetingBalance,
-  MeetingModelKind, MeetingPlan, MeetingPlanFlow, MeetingRole, MeetingsPlans, MeetingsSettings, MeetingsState,
+  SpeechEngine, MeetingModelKind, MeetingPlan, MeetingPlanFlow, MeetingRole, MeetingsPlans, MeetingsSettings, MeetingsState,
   MeetingVoice, MeetingVoices, SearchAnswer, VoiceInput, VoiceReading, MeetingTrial,
 } from "../desktop-types";
 import { previewPicture } from "../meeting-library-sample";
@@ -70,7 +70,7 @@ export const meetingsBridge = {
     await reorganize({ step: "undo" });
   },
   /** Changes the speech model of the recording that runs (it does not change the saved setting). Audio goes on while the model loads. */
-  async setMeetingSpeechModel(engine: "whisper" | "cohereNano"): Promise<void> {
+  async setMeetingSpeechModel(engine: SpeechEngine): Promise<void> {
     if (native) return call("setMeetingSpeechModel", { engine });
     return preview.meetings.setMeetingSpeechModel(engine);
   },

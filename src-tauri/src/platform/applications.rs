@@ -30,7 +30,8 @@ pub enum KnownApp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledApp {
     pub id: AppId,
-    pub name: String,
+    /// The names it gives itself, the best one first, as its files write them.
+    pub names: Vec<String>,
     pub version: String,
     /// Where the scan found it. An app opens only from this path.
     pub path: PathBuf,
@@ -56,7 +57,9 @@ pub struct RunningApp {
 pub trait Applications: Send + Sync {
     /// Whether this device has the app.
     fn installed(&self, app: &AppId) -> bool;
-    fn scan(&self) -> Vec<InstalledApp>;
+    /// Every application that a person opens. The same one can come twice, the copy that opens first.
+    fn scan(&self) -> Result<Vec<InstalledApp>, Code>;
+    /// The open applications that have a window or an icon of their own.
     fn running(&self) -> HashSet<AppId>;
     /// The open applications with their names and processes, by name. Empty where the system gives no list.
     fn running_apps(&self) -> Vec<RunningApp>;

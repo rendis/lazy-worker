@@ -2,7 +2,7 @@
 //! request it sends goes to that device. Its label says which device, and Rust decides by the
 //! label alone.
 
-use tauri::{AppHandle, Manager};
+use tauri::{utils::config::Color, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// The label of the window of a device.
 pub fn label(id: &str) -> String {
@@ -23,12 +23,13 @@ fn percent_encode(text: &str) -> String {
 }
 
 /// Opens the window of a device that this one controls, or brings the open one forward.
-#[cfg(target_os = "macos")]
 pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     use super::{identity::DeviceId, service::Service};
-    use tauri::{LogicalPosition, LogicalSize, TitleBarStyle, WebviewUrl, WebviewWindowBuilder};
 
     DeviceId::parse(id)?;
+    if !app.state::<crate::platform::System>().capabilities.device_windows {
+        return Err("unsupported");
+    }
     let device = app
         .state::<Service>()
         .device(id)
@@ -37,37 +38,22 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     if let Some(window) = app.get_webview_window(&label) {
         return crate::reveal::show(&window).map_err(|_| "remoteWindowFailed");
     }
-    // The smallest size of `main` in `tauri.conf.json`, and its title bar. `panel::adopt` does the rest: it
-    // resizes and zooms as the panel does, and the devices share one saved size.
-    let size = LogicalSize::new(1040.0, 640.0);
+    // The panel as each system has it, with its size, its smallest size and its title bar. `panel::adopt` does the rest:
+    // it resizes and zooms as the panel does, and the devices share one saved size.
+    let mut config = app.config().app.windows.iter().find(|window| window.label == "main").ok_or("remoteWindowFailed")?.clone();
+    config.url = WebviewUrl::App(format!("index.html?remote={id}&name={}", percent_encode(&device.name)).into());
+    config.title = format!("{} — Lazy Worker", device.name);
+    config.label.clone_from(&label);
+    if config.transparent {
+        config.background_color = Some(Color(0, 0, 0, 0));
+    }
     // The window is made hidden and shows once its page has painted.
     crate::reveal::created(app, &label);
-    let window = WebviewWindowBuilder::new(
-        app,
-        &label,
-        WebviewUrl::App(format!("index.html?remote={id}&name={}", percent_encode(&device.name)).into()),
-    )
-    .title(format!("{} — Lazy Worker", device.name))
-    .inner_size(size.width, size.height)
-    .min_inner_size(size.width, size.height)
-    .title_bar_style(TitleBarStyle::Overlay)
-    .hidden_title(true)
-    .traffic_light_position(LogicalPosition::new(14.0, 23.0))
-    .visible(false)
-    // Transparent, as the panel: `panel::adopt` gives it the same glass.
-    .transparent(true)
-    .background_color(tauri::window::Color(0, 0, 0, 0))
-    .build()
-    .map_err(|_| "remoteWindowFailed")?;
+    let window = WebviewWindowBuilder::from_config(app, &config).and_then(WebviewWindowBuilder::build).map_err(|_| "remoteWindowFailed")?;
     crate::panel::adopt(&window, crate::panel::size_path(app, "device-window.json"), false)
         .map_err(|_| "remoteWindowFailed")?;
     // After the saved size, so the window is centered at its own size.
     window.center().map_err(|_| "remoteWindowFailed")
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn open(_: &AppHandle, _: &str) -> Result<(), &'static str> {
-    Err("unsupported")
 }
 
 /// Closes the window of a device, when there is one.

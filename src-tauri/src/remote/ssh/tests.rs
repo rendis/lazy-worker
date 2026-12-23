@@ -762,7 +762,7 @@ fn server_with(dir: &Path, host_key: &Path, client_public: &str, command: &str) 
         &config,
         format!(
             "{}Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nUsePAM no\nStrictModes no\nPidFile {}\nLogLevel VERBOSE\n",
-            crate::remote::access::drop_in_text(),
+            crate::platform::ssh_server_settings(),
             host_key.display(),
             keys.display(),
             dir.join("pid").display(),
@@ -852,7 +852,8 @@ fn a_pairing_sends_lw_and_its_first_line_and_its_host_file_goes_after() {
     let mut call = command(&layout, &destination, &temporary, RemoteCommand::Pair).unwrap();
     let path = call._host.path.clone();
     assert!(path.exists());
-    assert!(call.args().iter().all(|arg| !arg.contains(&user) && !arg.contains("127.0.0.1") && !arg.contains(&sshd.port.to_string())));
+    // A person can have the name of the command itself, `lw`.
+    assert!(call.args().iter().all(|arg| (arg == "lw" || arg != &user) && !arg.contains(&format!("{user}@")) && !arg.contains("127.0.0.1") && !arg.contains(&sshd.port.to_string())));
     let mut child = call.spawn().unwrap();
     drop(child.stdin.take());
     let output = child.wait_with_output().unwrap();

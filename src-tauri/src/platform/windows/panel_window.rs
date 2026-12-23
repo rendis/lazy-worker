@@ -21,6 +21,12 @@ pub fn keeps_size(window: &WebviewWindow) -> bool {
     !window.is_maximized().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
 }
 
+/// Shows the window in front of the rest, with the keyboard.
+pub fn show_with_focus(window: &WebviewWindow) -> tauri::Result<()> {
+    window.show()?;
+    window.set_focus()
+}
+
 /// Shows the window where it was, with the focus left as it is.
 pub fn show_without_focus(window: &WebviewWindow) -> tauri::Result<()> {
     // SAFETY: the handle belongs to a window that the caller keeps alive.

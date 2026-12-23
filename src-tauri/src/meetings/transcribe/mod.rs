@@ -1684,10 +1684,10 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
 
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, unix))]
 pub(crate) mod real_tests;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, unix))]
 mod speech_bench;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, unix))]
 #[path = "cohere_tests.rs"]
 mod cohere_real_tests;

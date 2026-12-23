@@ -9,7 +9,7 @@
 //!   `Service` is dropped before the cell its callback points to, so no callback runs on freed memory.
 //! - A callback only copies text out. A string that is not UTF-8 is skipped.
 
-use crate::platform::{Announced, Announcement, Code, Discovery, ServiceKind, DISCOVERY_FAILED, MAX_ANNOUNCED};
+use crate::platform::{discovery::SSH_PORT, Announced, Announcement, Code, Discovery, ServiceKind, DISCOVERY_FAILED, MAX_ANNOUNCED};
 use std::{
     cell::RefCell,
     ffi::{c_char, c_int, c_uint, c_void, CStr, CString},
@@ -262,7 +262,6 @@ fn browse(regtype: &str, timeout: Duration) -> Result<Vec<Announced>, Code> {
     Ok(done)
 }
 
-const SSH_PORT: u16 = 22;
 
 /// A registration that lives until it drops.
 struct Registered(Service);

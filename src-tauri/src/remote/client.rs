@@ -58,7 +58,7 @@ const KNOWN_CODES: &[&str] = &[
     "responseTooLarge", "responseTooLong", "saveFailed", "sharingSettingsFailed",
     "socketBindFailed", "socketPathBusy", "socketPathTooLong", "sshDenied", "sshFailed",
     "sshHostKeyChanged", "sshHostKeyUnknown", "sshInputTooLarge", "sshOutputTooLarge",
-    "sshRefused", "sshTimeout", "sshUnreachable", "unsupported", "updateChanged", "updateCheckFailed",
+    "sshRefused", "sshServerInstallFailed", "sshTimeout", "sshUnreachable", "unsupported", "updateChanged", "updateCheckFailed",
     "updateFailed", "userAuthMissing", "userAuthUnreadable", "appRouteOff", "appRouteFailed", "appQuitSelf", "appNotOpen", "appQuitFailed", "workerExited", "workerUnavailable",
     "providerClientFailed", "providerInvalid", "providerKeyFailed", "providerKeyRejected", "providerNoList",
     "providerNotShared", "providerOff", "providerPortInUse", "providerStartFailed", "providerTestFailed",

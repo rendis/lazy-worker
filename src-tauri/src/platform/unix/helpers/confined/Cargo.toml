@@ -1,0 +1,13 @@
+[package]
+name = "confined"
+version = "0.1.0"
+edition = "2021"
+description = "How a model helper of Meetings gives up the network, the files and other programs before it reads anything"
+license = "MIT"
+
+[dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+seccompiler = "0.5"

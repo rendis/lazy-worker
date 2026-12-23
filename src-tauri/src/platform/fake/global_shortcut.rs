@@ -19,7 +19,7 @@ impl GlobalShortcut for FakeGlobalShortcut {
 
     fn register(
         &self,
-        shortcut: &Shortcut,
+        _: crate::platform::Purpose, shortcut: &Shortcut,
         _on_press: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn ShortcutRegistration>, Code> {
         let normalized = shortcut.normalized()?;

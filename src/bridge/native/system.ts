@@ -4,8 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Language } from "../../i18n/messages";
 import type {
-  ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LauncherShortcut, LauncherShortcutStatus, LauncherSnapshot, LidMode, LidStatus,
-  MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
+  ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LauncherPresetStatus, LauncherShortcut, LauncherShortcutStatus, LauncherSnapshot, LidMode,
+  LidStatus, MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
   Theme, UpdateChannel, UpdateProgress, UpdateStatus,
 } from "../desktop-types";
 import { defaultLauncherShortcut, defaultWhiteboardShortcut } from "../desktop-types";
@@ -19,11 +19,35 @@ import { call } from "./call";
 /** The listeners of the preview's update download. */
 const updateProgressListeners = new Set<(progress: UpdateProgress) => void>();
 
+/** The theme that the window of Linux was given last. It opens with the one of the desktop. */
+let givenTheme: Theme = "system";
+
+/**
+ * Gives the window its theme. The window library of Linux takes "no theme" as the light one, so there the window gets the
+ * one of the desktop by its name. Every later change of the desktop also reaches the window, whatever the person chose.
+ */
+async function showTheme(theme: Theme): Promise<void> {
+  const page = getCurrentWindow();
+  if (system.name !== "linux") return page.setTheme(theme === "system" ? null : theme);
+  if (theme === givenTheme) return;
+  if (givenTheme === "system") {
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    dark.onchange = () => {
+      if (givenTheme !== "system" && dark.matches !== (givenTheme === "dark")) void page.setTheme(givenTheme).catch(() => {});
+    };
+  }
+  givenTheme = theme;
+  await page.setTheme(theme === "system" ? null : theme);
+  if (theme === "system") await page.setTheme(await page.theme());
+}
+
 export const systemBridge = {
   /** The system of this device and what it lets the app do. */
   system,
-  /** The states of the Accessibility permission show on macOS, and in a browser preview with `?accessibility=<state>`. */
-  showsAccessibility: native ? system.name === "macos" : previewQuery.has("accessibility"),
+  /** Whether moving the pointer needs a permission. In a browser preview, with `?accessibility=<state>`. */
+  /** Only macOS tells who captures the screen to an app with this permission alone. */
+  hidingNeedsAccessibility: native ? system.name === "macos" : previewQuery.has("accessibility"),
+  showsAccessibility: native ? system.name === "macos" || system.name === "linux" : previewQuery.has("accessibility"),
   /** True when the Devices view shows sample data, because no native app answers. */
   sampleDevices: !native,
   /** Opening at login needs an installed app, so a browser preview does not offer it. */
@@ -150,17 +174,18 @@ export const systemBridge = {
     const conflict = previewQuery.has("shortcut-conflict") && s.alt && !s.cmd && !s.ctrl && s.shift === first.shift && s.key === first.key
       ? "system"
       : undefined;
-    const windows = system.name === "windows";
+    const { name } = system;
+    const keys = (alt: boolean, ctrl: boolean, shift: boolean, cmd: boolean, key: string): LauncherShortcut => ({ enabled: true, alt, ctrl, shift, cmd, key });
+    const others: LauncherPresetStatus[] = name === "linux"
+      ? [{ shortcut: keys(true, false, false, true, "space") }, { shortcut: keys(true, false, true, false, "k") }, { shortcut: keys(true, false, false, true, "k") }]
+      : name === "windows"
+        ? [{ shortcut: keys(false, true, true, false, "space") }, { shortcut: keys(true, false, true, false, "k") }, { shortcut: keys(false, true, true, false, "k") }]
+        : [{ shortcut: keys(false, false, true, true, "space") }, { shortcut: keys(false, true, false, false, "space"), conflict: "system" }, { shortcut: keys(true, false, false, false, "k") }];
     return {
       shortcut: s,
       registered: s.enabled && s.key.trim().length > 0 && !conflict,
       conflict,
-      presets: [
-        { shortcut: first, conflict },
-        { shortcut: { ...first, alt: false, cmd: !windows, ctrl: windows, shift: true } },
-        windows ? { shortcut: { ...first, key: "k" } } : { shortcut: { ...first, alt: false, ctrl: true }, conflict: "system" },
-        { shortcut: { ...first, alt: !windows, ctrl: windows, key: "k" } },
-      ],
+      presets: [{ shortcut: first, conflict }, ...others],
     };
   },
   async onLauncherHotkeyFired(onFire: () => void): Promise<void> {
@@ -400,6 +425,6 @@ export const systemBridge = {
     return preview.awake.startCaffeinateFor(seconds);
   },
   setTheme(theme: Theme): void {
-    if (native) void getCurrentWindow().setTheme(theme === "system" ? null : theme).catch(() => {});
+    if (native) void showTheme(theme).catch(() => {});
   },
 };

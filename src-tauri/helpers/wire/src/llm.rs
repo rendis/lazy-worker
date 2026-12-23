@@ -1,4 +1,4 @@
-//! The frames of the model helper (`src/platform/macos/llm/helper`), over the same `write_frame` and `read_frame`: it
+//! The frames of the model helper (`src/platform/unix/helpers/llm`), over the same `write_frame` and `read_frame`: it
 //! embeds text for the search. It gets one model file as descriptor 3 (`FIRST_MODEL_FD`). Kind `REQUEST` carries the
 //! JSON of `LlmRequest`, kind `ANSWER` the JSON of `LlmAnswer`.
 

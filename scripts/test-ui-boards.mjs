@@ -116,7 +116,7 @@ async function checkLibrary({ context, base, assert, waitForBoot, attachErrorGua
 }
 
 /** The host of a board window, as far as the page asks it: what is stored, what was called, and `emit`. */
-function fakeHost(language) {
+export function fakeHost(language) {
   const callbacks = new Map();
   const listeners = new Map();
   const board = (id, title) => ({

@@ -72,6 +72,13 @@ pub(super) async fn run(
                     .map_err(|_| "screenChangeFailed")??,
             );
         }
+        Request::DisableScreenSharing => {
+            return json(
+                tauri::async_runtime::spawn_blocking(crate::remote::screen::disable)
+                    .await
+                    .map_err(|_| "screenChangeFailed")??,
+            );
+        }
         Request::OpenFullDiskAccess => {
             return tauri::async_runtime::spawn_blocking(crate::remote::files::open_full_disk_access)
                 .await
@@ -157,6 +164,9 @@ pub(super) async fn run(
                     app.state::<crate::remote::service::Service>().set_app_quick_start(&id, &bundle_id, on).map(|()| Value::Null)
                 }
                 Request::GetSmoothMirror => {
+                    if !app.state::<crate::platform::System>().capabilities.link_priority {
+                        return Err("unsupported");
+                    }
                     let on = locked("workerUnavailable")?.activity.preferences().smooth_mirror;
                     json(smooth_view(app, on))
                 }

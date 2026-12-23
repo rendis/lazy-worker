@@ -6,6 +6,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FloatingSize, Level, LiveSegment, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
+import type { MeetingsState } from "../bridge/desktop-types";
+import { readySpeech } from "../bridge/meeting-asr";
 import { SPEECH_MODELS, type SpeechEngine } from "./speech-model";
 import type { MenuAction, MenuBridge } from "./float-menu";
 import { sampleFormatted, sampleVoices, samplePartial, sampleSegments, sampleSummary } from "../bridge/meeting-sample";
@@ -126,8 +128,7 @@ function nativeBridge(): Bridge {
 
 /** The speech models that are downloaded: the menu offers only these. */
 async function readySpeechModels(): Promise<SpeechEngine[]> {
-  const { models } = await call<{ models: { transcription: { status: string }; cohereNano: { status: string } } }>("getMeetingsState");
-  return [...(models.transcription.status === "ready" ? ["whisper" as const] : []), ...(models.cohereNano.status === "ready" ? ["cohereNano" as const] : [])];
+  return readySpeech(await call<MeetingsState>("getMeetingsState"));
 }
 
 /** What the preview needs from the page that hosts it. */

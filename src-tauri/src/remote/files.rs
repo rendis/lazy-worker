@@ -742,7 +742,7 @@ fn holds(listed: &[PathBuf], path: &Path) -> bool {
     }
 }
 
-/// The places in the home folder whose contents the system runs as the user: shell startup files,
+/// The places in the home folder whose contents a system runs as the user, for every system at once: shell startup files,
 /// login items, and git settings (a hook or `core.fsmonitor` runs a command). Another device may
 /// read them but never change them, so Files cannot become a shell. Not every such place can be
 /// listed, so a read-and-write grant on the home folder still warns that it can run programs.
@@ -752,8 +752,13 @@ pub fn startup_paths(home: Option<&Path>) -> Vec<PathBuf> {
         ".bash_profile", ".bashrc", ".bash_login", ".bash_logout", ".profile",
         ".login", ".logout", ".cshrc", ".tcshrc", ".kshrc",
         ".config/fish", ".config/autostart", ".config/git", ".gitconfig",
+        // macOS.
         "Library/LaunchAgents",
         "Library/Application Support/com.apple.backgroundtaskmanagementagent",
+        // Linux. An entry of an application runs a command too, and a folder of programs comes first in the path.
+        ".bash_aliases", ".pam_environment", ".xprofile", ".xsession", ".xsessionrc", ".xinitrc",
+        ".config/environment.d", ".config/systemd", ".config/mimeapps.list",
+        ".local/bin", "bin", ".local/share/applications", ".local/share/dbus-1", ".local/share/systemd", ".local/share/gnome-shell",
     ];
     let Some(home) = home else { return Vec::new() };
     let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
@@ -863,28 +868,10 @@ pub struct Checked {
     pub touch: Touch,
 }
 
-/// The places that macOS closes behind a privacy question the first time an app reads them.
-fn home_protected(home: &Path) -> Vec<PathBuf> {
-    ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].iter().map(|name| home.join(name)).collect()
-}
-
-/// The disks mounted under `/Volumes`, not counting the one that holds the system.
-pub fn mounted_volumes() -> Vec<PathBuf> {
-    let Ok(read) = fs::read_dir("/Volumes") else { return Vec::new() };
-    let mut volumes: Vec<PathBuf> = read
-        .filter_map(Result::ok)
-        .map(|item| item.path())
-        .filter(|path| fs::canonicalize(path).is_ok_and(|real| real != Path::new("/")))
-        .collect();
-    volumes.sort();
-    volumes
-}
-
 /// The protected locations inside what a grant reaches, in the order they are asked. With chosen
-/// folders these are the folders and the protected places they hold. For the home folder they are
-/// Desktop, Documents, Downloads, and iCloud Drive, and the whole disk adds each mounted volume.
-pub fn privacy_locations(scope: FilesScope, folders: &[String], home: Option<&Path>, volumes: &[PathBuf]) -> Vec<PathBuf> {
-    let protected: Vec<PathBuf> = home.map(home_protected).unwrap_or_default();
+/// folders these are the folders and the protected places they hold. For the home folder they are the
+/// protected places alone, and the whole disk adds each mounted volume.
+pub fn privacy_locations(scope: FilesScope, folders: &[String], protected: Vec<PathBuf>, volumes: &[PathBuf]) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     match scope {
         FilesScope::Home => found.extend(protected),
@@ -1557,12 +1544,12 @@ mod tests {
     #[test]
     fn the_protected_locations_follow_the_scope() {
         let home = Path::new("/Users/alex");
+        let places = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map(|name| home.join(name));
         let volumes = vec![PathBuf::from("/Volumes/Backup"), PathBuf::from("/Volumes/Nas")];
         let ask = |scope, folders: &[&str]| {
             let folders: Vec<String> = folders.iter().map(|folder| (*folder).to_owned()).collect();
-            privacy_locations(scope, &folders, Some(home), &volumes)
+            privacy_locations(scope, &folders, places.to_vec(), &volumes)
         };
-        let places = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map(|name| home.join(name));
         assert_eq!(ask(FilesScope::Home, &["/Users/alex"]), places);
         let mut disk = places.to_vec();
         disk.extend(volumes.clone());
@@ -1575,7 +1562,7 @@ mod tests {
             [volumes[0].clone(), volumes[1].clone(), PathBuf::from("/Volumes")]
         );
         assert_eq!(ask(FilesScope::Folders, &["/opt/tools"]), [PathBuf::from("/opt/tools")]);
-        assert!(privacy_locations(FilesScope::Home, &[], None, &[]).is_empty());
+        assert!(privacy_locations(FilesScope::Home, &[], Vec::new(), &[]).is_empty());
     }
 
     #[test]

@@ -346,6 +346,7 @@ async fn run(
             | Request::DropForgetDevice { .. }
             | Request::EnableRemoteAccess
             | Request::EnableScreenSharing
+            | Request::DisableScreenSharing
             | Request::ForgetDevice { .. }
             | Request::GetAppIcon { .. }
             | Request::GetCachedIcon { .. }

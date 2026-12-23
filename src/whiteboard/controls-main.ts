@@ -180,7 +180,7 @@ function makeGrip(): HTMLSpanElement {
       openSubmenu = "none";
       render();
     }
-    void desktop.startWindowDrag();
+    void desktop.requestWhiteboardScreenAction("moveBar");
   });
   return grip;
 }
@@ -286,6 +286,8 @@ function moreRows(): { icon: LucideNode; label: string; ctrlKey: string; onClick
   return rows;
 }
 
+let reported: Promise<unknown> = Promise.resolve();
+
 function reportSize(width: number, height: number): void {
   const left = strip.getBoundingClientRect().left;
   const anchors: Record<string, number> = {};
@@ -299,7 +301,8 @@ function reportSize(width: number, height: number): void {
   if (width === lastWindowSize[0] && height === lastWindowSize[1] && words === lastAnchors) return;
   lastWindowSize = [width, height];
   lastAnchors = words;
-  void desktop.resizeWhiteboardControls(width, height, undefined, anchors);
+  // One at a time: the app may finish them in another order, and an old size would stay.
+  reported = reported.then(() => desktop.resizeWhiteboardControls(width, height, undefined, anchors)).catch(() => undefined);
 }
 
 function syncWindowBounds(): void {

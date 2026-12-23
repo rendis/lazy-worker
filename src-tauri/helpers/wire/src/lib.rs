@@ -1,4 +1,4 @@
-//! What the app and a model helper (`src/platform/macos/transcriber/helper`) say to each other. Both sides link this crate, so the
+//! What the app and a model helper (`src/platform/unix/helpers/models`) say to each other. Both sides link this crate, so the
 //! bytes cannot drift apart. Later helpers (the local engine of S5) reuse the frames.
 //!
 //! The helper has no network, no socket and no file name it may open. It reads requests from its standard input and
@@ -50,6 +50,8 @@ pub const MODEL_FILES: usize = 4;
 /// With Whisper language detection, descriptor 9 holds Whisper.
 pub const COHERE_MODE: &str = "cohere-nano";
 pub const COHERE_WHISPER_MODE: &str = "cohere-nano-with-whisper";
+/// Parakeet mode uses descriptors 3–6 for its encoder and the voices, then 7–9 for its decoder, joiner and tokens.
+pub const PARAKEET_MODE: &str = "parakeet";
 
 /// The languages that a meeting may be in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,14 +164,22 @@ pub struct Heard {
     pub voices: Vec<Voice>,
 }
 
+/// A face in a picture: how sure the detector is, `0.0..=1.0`, and where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Face {
+    pub score: f32,
+    /// Left, top, width and height as fractions of the picture. It may reach past the edges.
+    pub place: [f32; 4],
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "camelCase")]
 pub enum Answer {
     /// The models are loaded. `sandboxed` says that the helper tried to open a network socket and the system refused.
     Ready { sandboxed: bool },
     Heard(Heard),
-    /// The score of each face found in a picture (`PIXELS` frame), `0.0..=1.0`. Only the scores leave the helper.
-    Faces { scores: Vec<f32> },
+    /// Each face found in a picture (`PIXELS` frame). Nothing of the picture leaves the helper.
+    Faces { faces: Vec<Face> },
     /// A request failed. `code` is a message key of the webview.
     Failed { code: String },
 }
@@ -220,7 +230,8 @@ pub fn encode_request(request: &Request, samples: &[f32]) -> io::Result<Vec<u8>>
     Ok(bytes)
 }
 
-pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
+/// The JSON of a request and the samples after it.
+fn split_request<T: serde::de::DeserializeOwned>(payload: &[u8]) -> io::Result<(T, Vec<f32>)> {
     let length = payload.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(|| bad("request"))?;
     let json = payload.get(4..).and_then(|rest| rest.get(..length)).ok_or_else(|| bad("request"))?;
     let request = serde_json::from_slice(json).map_err(|_| bad("request"))?;
@@ -228,6 +239,12 @@ pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
     if !audio.len().is_multiple_of(4) || audio.len() / 4 > MAX_SAMPLES {
         return Err(bad("audio"));
     }
+    let samples = audio.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    Ok((request, samples))
+}
+
+pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
+    let (request, samples) = split_request(payload)?;
     let prompt = match &request {
         Request::Transcribe { prompt, .. } | Request::Provisional { prompt, .. } => prompt.len(),
         _ => 0,
@@ -235,7 +252,6 @@ pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
     if prompt > MAX_PROMPT {
         return Err(bad("prompt"));
     }
-    let samples = audio.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     Ok((request, samples))
 }
 
@@ -281,8 +297,8 @@ fn pixels_fit(width: u32, height: u32, bytes: usize) -> bool {
 
 /// Checks the limits of an answer that came from the helper, so the app never keeps more than it expects.
 pub fn check_answer(answer: &Answer) -> io::Result<()> {
-    if let Answer::Faces { scores } = answer {
-        if scores.len() > MAX_FACES || scores.iter().any(|score| !score.is_finite()) {
+    if let Answer::Faces { faces } = answer {
+        if faces.len() > MAX_FACES || faces.iter().any(|face| !face.score.is_finite() || face.place.iter().any(|side| !side.is_finite())) {
             return Err(bad("answer"));
         }
     }
@@ -354,9 +370,11 @@ mod tests {
         assert!(encode_pixels(0, 1, &[]).is_err());
         let wide = MAX_IMAGE_PIXELS as u32 + 1;
         assert!(encode_pixels(wide, 1, &vec![0; wide as usize * 3]).is_err());
-        assert!(check_answer(&Answer::Faces { scores: vec![0.5, f32::NAN] }).is_err());
-        assert!(check_answer(&Answer::Faces { scores: vec![0.5; MAX_FACES + 1] }).is_err());
-        assert!(check_answer(&Answer::Faces { scores: vec![0.5, 0.9] }).is_ok());
+        let face = |score: f32, left: f32| Face { score, place: [left, 0.1, 0.2, 0.2] };
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, 0.1), face(f32::NAN, 0.1)] }).is_err());
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, f32::INFINITY)] }).is_err());
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, 0.1); MAX_FACES + 1] }).is_err());
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, 0.1), face(0.9, -0.1)] }).is_ok());
     }
 
     #[test]

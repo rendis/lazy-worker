@@ -1,13 +1,13 @@
 //! The macOS adapters, one file per intent. A step that moves an intent here replaces its stub
 //! and turns on its flag in `capabilities`.
 
+mod administrator;
 mod applications;
 pub mod child;
 mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
-mod echo;
 mod global_shortcut;
 mod install;
 mod jobs;
@@ -22,6 +22,7 @@ pub mod meeting_window;
 mod meetings;
 mod notifier;
 pub mod panel_window;
+pub mod posix;
 mod power;
 mod presence;
 mod processes;
@@ -29,16 +30,11 @@ mod screen;
 mod screen_cover;
 mod secrets;
 mod session_activity;
-pub mod activity_helper;
+mod activity_helper;
 mod app_mirror;
 mod settings;
 mod ssh_server;
 mod terminal;
-mod helper_link;
-mod language_model;
-mod model_servers;
-mod speakers;
-mod transcriber;
 pub mod tray_icon;
 mod user_session;
 mod verification;
@@ -50,10 +46,13 @@ pub use install::installed_identifier;
 #[cfg(test)]
 pub use super::unix::symlink;
 
-use super::{Capabilities, SecretStore, System};
+use super::{
+    unix,Capabilities, SecretStore, System};
 use std::sync::Arc;
 
 pub const NAME: &str = "macos";
+pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Whisper, super::TranscriptionEngine::CohereNano];
+pub const SPEAKER_ENGINE: super::SpeakerEngine = super::SpeakerEngine::FluidAudio;
 
 pub fn system() -> System {
     let meeting_support = meetings::adapter();
@@ -66,9 +65,9 @@ pub fn system() -> System {
         applications: applications(),
         documents: documents(),
         secrets: secrets(),
-        ssh_server: ssh_server::adapter(),
+        ssh_server: ssh_server(),
         shell_host: shell_host(),
-        screen: screen::adapter(),
+        screen: screen(),
         discovery: discovery(),
         device: device(),
         power: power::adapter(),
@@ -87,13 +86,13 @@ pub fn system() -> System {
         launcher_window: launcher_window::adapter(),
         global_shortcut: global_shortcut::adapter(),
         screen_cover: screen_cover::adapter(),
-        transcriber: transcriber::adapter(),
-        speakers: speakers::adapter(),
-        language_model: language_model::adapter(),
-        model_servers: model_servers::adapter(),
+        transcriber: unix::transcriber::adapter(),
+        speakers: unix::speakers::adapter(),
+        language_model: unix::language_model::adapter(),
+        model_servers: unix::model_servers::adapter(),
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),
-        install: install::adapter(),
+        install: super::unsupported::install(),
         whiteboard_host: whiteboard_host::adapter(),
         capabilities: Capabilities {
             processes: true,
@@ -106,6 +105,7 @@ pub fn system() -> System {
             remote_login: true,
             screen_sharing: true,
             device_windows: true,
+            link_priority: true,
             discovery: true,
             keep_awake: true,
             lid_sleep: true,
@@ -128,8 +128,32 @@ pub fn applications() -> Arc<dyn super::Applications> {
     applications::adapter()
 }
 
+pub fn ssh_server() -> Arc<dyn super::SshServer> {
+    ssh_server::adapter()
+}
+
+pub fn screen() -> Arc<dyn super::ScreenSharing> {
+    screen::adapter()
+}
+
 pub fn documents() -> Arc<dyn super::Documents> {
     documents::adapter()
+}
+
+/// No part of the app is this same program here.
+pub fn run_part_if_requested() -> Option<i32> {
+    None
+}
+
+/// AppKit needs nothing before its first window.
+pub fn prepare_windows() {}
+
+/// AppKit puts a dialog of the app over its other windows.
+pub const DIALOGS_STAY_BEHIND: bool = false;
+
+/// WebKit keeps a private page in memory with no more help.
+pub fn memory_profile() -> Option<std::path::PathBuf> {
+    None
 }
 
 /// WebKit starts its other processes again by itself.

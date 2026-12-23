@@ -14,7 +14,7 @@
 //! Limit: the file-based keychain guards an item with an access list of apps, not with Touch ID. The Touch ID check of
 //! Meetings (`UserVerification`) guards the app: it gates when the app reads the vault key, not the key at rest.
 
-use crate::platform::{Code, Secret, SecretName, SecretStore};
+use crate::platform::{secrets::service_of, Code, Secret, SecretName, SecretStore};
 use security_framework::{
     base::Error,
     os::macos::code_signing::{Flags, SecCode, SecRequirement},
@@ -54,7 +54,7 @@ pub const UNLOCK_LINE: Option<&str> =
 /// The one store of this process: the signature is checked once.
 pub fn adapter() -> Arc<dyn SecretStore> {
     static STORE: std::sync::OnceLock<Arc<dyn SecretStore>> = std::sync::OnceLock::new();
-    STORE.get_or_init(|| Arc::new(Keychain { own: !released() })).clone()
+    STORE.get_or_init(|| Arc::new(Keychain { released: released() })).clone()
 }
 
 /// Whether this copy is a release: its identifier and a Developer ID signature. Any doubt counts as another copy.
@@ -64,27 +64,16 @@ pub fn released() -> bool {
 }
 
 struct Keychain {
-    /// A copy that is not a release keeps its items under names of its own.
-    own: bool,
+    released: bool,
 }
 
 impl Keychain {
     fn service<'a>(&self, name: SecretName<'a>) -> Cow<'a, str> {
-        service(name.service, self.own)
+        service_of(name.service, self.released)
     }
 
     fn options(&self, name: SecretName) -> PasswordOptions {
         PasswordOptions::new_generic_password(&self.service(name), name.account)
-    }
-}
-
-fn service(service: &str, own: bool) -> Cow<'_, str> {
-    if own && cfg!(feature = "local-preview") {
-        Cow::Owned(format!("{service}.preview"))
-    } else if own {
-        Cow::Owned(format!("{service}.dev"))
-    } else {
-        Cow::Borrowed(service)
     }
 }
 
@@ -155,9 +144,9 @@ mod tests {
 
     #[test]
     fn a_copy_that_is_not_a_release_has_names_of_its_own() {
-        assert_eq!(service("com.rendis.lazyworker.meetings", false), "com.rendis.lazyworker.meetings");
+        assert_eq!(service_of("com.rendis.lazyworker.meetings", true), "com.rendis.lazyworker.meetings");
         let suffix = if cfg!(feature = "local-preview") { "preview" } else { "dev" };
-        assert_eq!(service("com.rendis.lazyworker.meetings", true), format!("com.rendis.lazyworker.meetings.{suffix}"));
+        assert_eq!(service_of("com.rendis.lazyworker.meetings", false), format!("com.rendis.lazyworker.meetings.{suffix}"));
         // The requirement parses, and a test binary, signed ad hoc by the linker, is not a release.
         assert!(SecRequirement::from_str(&release_requirement()).is_ok());
         assert!(!released());

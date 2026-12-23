@@ -71,11 +71,11 @@ impl Handler for Fake {
 
     /// A Screen Sharing stand-in: it greets as a VNC server does, then sends a frame every 50 ms
     /// until it is cut.
-    fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+    fn screen_stream(&self, _peer: &str) -> Result<ScreenServe, &'static str> {
         if self.screen_off.load(Ordering::SeqCst) {
             return Err("screenOff");
         }
-        Ok(Box::new(|mut stream: crate::platform::Duplex| {
+        let serve: StreamServe = Box::new(|mut stream: crate::platform::Duplex| {
             let _ = stream.write_all(b"RFB 003.008\n");
             for _ in 0..200 {
                 if stream.write_all(b"frame ").is_err() {
@@ -83,7 +83,8 @@ impl Handler for Fake {
                 }
                 thread::sleep(Duration::from_millis(50));
             }
-        }))
+        });
+        Ok(ScreenServe { password: None, serve })
     }
 
     /// An application stand-in: it sends a chunk every 50 ms until it is cut.

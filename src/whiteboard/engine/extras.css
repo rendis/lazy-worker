@@ -5,8 +5,7 @@
   --wx-ink: #253934;
   color: var(--wx-ink);
   font:
-    14px/1.45 system-ui,
-    sans-serif;
+    14px/1.45 var(--font-text);
   color-scheme: light;
   box-sizing: border-box;
 }
@@ -44,7 +43,7 @@
 .wx-heading h2 {
   grid-column: 2;
   margin: 0;
-  font: 600 17px/1.25 system-ui;
+  font: 600 17px/1.25 var(--font-text);
   letter-spacing: -0.025em;
 }
 .wx-heading strong {
@@ -274,7 +273,7 @@
   z-index: 1200;
   border-radius: 10px;
   padding: 5px 9px;
-  font: 600 13px system-ui;
+  font: 600 13px var(--font-text);
   font-variant-numeric: tabular-nums;
 }
 .wx-grid.icons {

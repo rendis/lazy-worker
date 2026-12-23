@@ -1,22 +1,30 @@
 //! The macOS adapter of `Applications`: Launch Services through `/usr/bin/open`, and the workspace for the open ones. An
-//! app is named by its bundle identifier. The scan of `crate::apps` is not moved here yet, so what it does answers as
-//! the unsupported adapter.
+//! app is named by its bundle identifier.
 
-use crate::platform::{unsupported, AppId, AppLaunch, Applications, Code, InstalledApp, Io, KnownApp, ProcessId, Run, RunningApp};
-use super::user_session;
+mod scan;
+
+use crate::platform::{AppId, AppLaunch, Applications, Code, InstalledApp, Io, KnownApp, ProcessId, Run, RunningApp};
+use super::{activity_helper, user_session};
 use block2::RcBlock;
 use objc2::{msg_send, rc::autoreleasepool, runtime::AnyObject, ClassType};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_foundation::NSString;
 use std::{
     collections::HashSet,
+    io::Read,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Command, Stdio},
     ptr::NonNull,
     sync::Arc,
+    thread,
+    time::{Duration, Instant},
 };
 
 const FAILED: Code = "appOpenFailed";
+const ICON_FAILED: Code = "appIconFailed";
+/// The helper has this long to draw one icon, and may write this much.
+const ICON_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_ICON: usize = 512 * 1024;
 
 pub fn known_app(app: KnownApp) -> &'static str {
     match app {
@@ -66,11 +74,59 @@ impl Drop for LaunchWatch {
 }
 
 pub fn adapter() -> Arc<dyn Applications> {
-    Arc::new(Workspace { rest: unsupported::applications() })
+    Arc::new(Workspace)
 }
 
-struct Workspace {
-    rest: Arc<dyn Applications>,
+struct Workspace;
+
+/// The line that asks the helper for the icon of a bundle.
+fn icon_command(mut helper: Command, bundle: &Path) -> Command {
+    helper.arg("--app-icon").arg(bundle);
+    helper
+}
+
+/// Starts a program with nothing to read or write, and tells whether it went well.
+fn succeeds(command: &mut Command) -> bool {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+}
+
+/// Runs a program and returns what it writes to standard output. The program has `timeout` to end,
+/// and more than `cap` bytes of output, or a failure status, is an error.
+fn run_limited(
+    mut command: Command,
+    timeout: Duration,
+    cap: usize,
+) -> Result<Vec<u8>, &'static str> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| ICON_FAILED)?;
+    let stdout = child.stdout.take().ok_or(ICON_FAILED)?;
+    let reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.take(cap as u64 + 1).read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let bytes = reader.join().map_err(|_| ICON_FAILED)?;
+    match (status, bytes) {
+        (Some(status), Ok(bytes)) if status.success() && !bytes.is_empty() && bytes.len() <= cap => {
+            Ok(bytes)
+        }
+        _ => Err(ICON_FAILED),
+    }
 }
 
 impl Applications for Workspace {
@@ -84,11 +140,16 @@ impl Applications for Workspace {
             })
         })
     }
-    fn scan(&self) -> Vec<InstalledApp> {
-        self.rest.scan()
+    fn scan(&self) -> Result<Vec<InstalledApp>, Code> {
+        Ok(scan::scan(user_session::adapter().home().as_deref()))
     }
     fn running(&self) -> HashSet<AppId> {
-        self.rest.running()
+        NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
+            .filter_map(|app| Some(AppId::new(app.bundleIdentifier()?.to_string())))
+            .collect()
     }
     fn running_apps(&self) -> Vec<RunningApp> {
         let own = std::process::id();
@@ -115,16 +176,12 @@ impl Applications for Workspace {
             .map(ProcessId)
     }
     fn open(&self, path: &Path) -> Result<(), Code> {
-        self.rest.open(path)
+        // `open` could read a path that is not absolute as an option.
+        let opened = path.is_absolute() && succeeds(crate::spawn::command("/usr/bin/open").arg(path));
+        opened.then_some(()).ok_or(FAILED)
     }
     fn launch(&self, launch: &AppLaunch) -> Result<(), Code> {
-        let opened = crate::spawn::command("/usr/bin/open")
-            .args(open_arguments(launch))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        opened.is_ok_and(|status| status.success()).then_some(()).ok_or(FAILED)
+        succeeds(crate::spawn::command("/usr/bin/open").args(open_arguments(launch))).then_some(()).ok_or(FAILED)
     }
     fn line(&self, launch: &AppLaunch) -> Result<String, Code> {
         let args = open_arguments(launch).into_iter().map(Into::into).collect();
@@ -138,8 +195,9 @@ impl Applications for Workspace {
         }
         running.terminate().then_some(()).ok_or("reopenQuitFailed")
     }
-    fn icon_png(&self, path: &Path, max_px: u32) -> Result<Vec<u8>, Code> {
-        self.rest.icon_png(path, max_px)
+    /// The helper always draws 128 x 128.
+    fn icon_png(&self, path: &Path, _: u32) -> Result<Vec<u8>, Code> {
+        run_limited(icon_command(activity_helper::command().map_err(|_| ICON_FAILED)?, path), ICON_TIMEOUT, MAX_ICON)
     }
     fn watch_launches(
         &self,
@@ -211,5 +269,52 @@ mod tests {
         let full = AppLaunch { env: vec![("A".into(), "b c".into()), ("B".into(), "1".into())], args: vec!["--x=1".into(), "--y=1;2".into()], ..plain };
         assert_eq!(adapter().line(&full).unwrap(), "open -b com.openai.codex --env 'A=b c' --env B=1 --args --x=1 '--y=1;2'");
         assert!(!adapter().installed(&AppId::new("com.example.not-installed")));
+    }
+
+    #[test]
+    fn a_program_that_is_slow_or_noisy_or_fails_gives_no_icon() {
+        let sh = |script: &str| {
+            let mut command = crate::spawn::command("/bin/sh");
+            command.args(["-c", script]);
+            command
+        };
+        let quick = Duration::from_secs(5);
+        assert_eq!(run_limited(sh("printf abc"), quick, 10), Ok(b"abc".to_vec()));
+        assert_eq!(run_limited(sh("printf abcdefghijkl"), quick, 10), Err(ICON_FAILED));
+        assert_eq!(run_limited(sh("printf abc; exit 1"), quick, 10), Err(ICON_FAILED));
+        assert_eq!(run_limited(sh("exit 0"), quick, 10), Err(ICON_FAILED));
+        let started = Instant::now();
+        assert_eq!(
+            run_limited(sh("sleep 5"), Duration::from_millis(200), 10),
+            Err(ICON_FAILED)
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+        // A program that fills the pipe and never ends is cut at the time limit too.
+        assert_eq!(
+            run_limited(sh("yes"), Duration::from_millis(300), 1024),
+            Err(ICON_FAILED)
+        );
+    }
+
+    #[test]
+    fn a_path_that_open_could_read_as_an_option_is_refused() {
+        assert_eq!(adapter().open(Path::new("-a")), Err(FAILED));
+        assert_eq!(adapter().open(Path::new("Safari.app")), Err(FAILED));
+    }
+
+    /// Reads this Mac only. It opens nothing.
+    #[test]
+    fn this_mac_lists_its_applications_reads_the_open_state_and_draws_an_icon() {
+        assert!(!adapter().scan().unwrap().is_empty());
+        let _ = adapter().running();
+        let calculator = Path::new("/System/Applications/Calculator.app");
+        if !calculator.exists() {
+            return;
+        }
+        let architecture = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
+        let helper = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("binaries/activity-helper-{architecture}-apple-darwin"));
+        let png = run_limited(icon_command(crate::spawn::command(helper), calculator), ICON_TIMEOUT, MAX_ICON).expect("the helper draws an icon");
+        let decoder = png::Decoder::new(std::io::Cursor::new(&png)).read_info().unwrap();
+        assert_eq!((decoder.info().width, decoder.info().height), (128, 128));
     }
 }

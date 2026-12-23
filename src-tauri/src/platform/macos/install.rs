@@ -1,11 +1,4 @@
-//! The macOS adapter of `Install`. Not done yet: it answers as the unsupported adapter.
-
-use crate::platform::{unsupported, Install};
-use std::sync::Arc;
-
-pub fn adapter() -> Arc<dyn Install> {
-    unsupported::install()
-}
+//! What the installed macOS app says about itself.
 
 /// The identifier in the `Info.plist` of the bundle this program runs from. sshd starts the helper outside Tauri, so it is
 /// read here.

@@ -100,8 +100,9 @@ fn update(app: &AppHandle) {
         return;
     };
     presentation.want = want;
-    presentation.protects = app.state::<platform::System>().screen_cover.protects_windows();
-    if !want.hide || presentation.protects {
+    let system = app.state::<platform::System>();
+    presentation.protects = system.screen_cover.protects_windows();
+    if !want.hide || presentation.protects || !system.capabilities.capture_signal {
         presentation.watch.take();
         presentation.hidden = false;
     } else if presentation.watch.is_none() {

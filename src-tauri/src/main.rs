@@ -302,6 +302,11 @@ fn system_facts(system: &platform::System) -> tauri::plugin::TauriPlugin<tauri::
 fn main() {
     // No core file of this process can hold a key or a transcript, and no helper below needs one either.
     meetings::vault::harden();
+    let _ = platform::own_program();
+    // Started by the app as a part of it: one fixed task of an administrator, or one end of a mirror.
+    if let Some(code) = platform::run_part_if_requested() {
+        std::process::exit(code);
+    }
     // Started by an `ssh` of this app as its askpass: ask the app for the passphrase of the device key and exit.
     if let Some(code) = remote::askpass::run_if_requested() {
         std::process::exit(code);
@@ -322,6 +327,7 @@ fn main() {
     }
     // The adapters of this system, built once. Domain types take the fields they need.
     let system = platform::system();
+    platform::prepare_windows();
     // The pictures of shared screens come from the vault through a scheme of their own, with no copy kept by the web view.
     let builder = tauri::Builder::default()
         .plugin(system_facts(&system))
@@ -637,8 +643,11 @@ fn main() {
             app.manage(whiteboard::screen_assets::ScreenAssets::default());
             // The panel is made hidden and shows once its page has painted, when this launch opens it.
             if let Some(panel) = app.get_webview_window("main") {
-                // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame.
-                let _ = panel.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame. Without a glass
+                // there is nothing behind it but black.
+                if app.state::<platform::System>().capabilities.glass {
+                    let _ = panel.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                }
                 if opens_panel {
                     reveal::created(app.handle(), "main");
                 } else {
@@ -710,7 +719,8 @@ fn main() {
             match remote::mailbox::Mailbox::open(
                 directory.join("mailbox"),
                 app.path().home_dir().ok(),
-                app.path().download_dir().ok(),
+                // A Linux user without the folders of a desktop has no name for it.
+                app.path().download_dir().or_else(|_| app.path().home_dir().map(|home| home.join("Downloads"))).ok(),
                 remote::mailbox::AppHost(app.handle().clone()),
             ) {
                 Ok(mailbox) => {

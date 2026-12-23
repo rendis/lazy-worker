@@ -3,7 +3,7 @@ import type { FilesMode, FilesScope, PrivacyCheck, PrivacyTouch } from "../bridg
 import type { FilesConfig } from "./device-sensitive";
 import type { Language, Message } from "../i18n/messages";
 import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
-import { fadeText, only } from "../ui/motion";
+import { fadeText, focusShown, only, setHidden } from "../ui/motion";
 import { askKnown } from "../ui/permission";
 import { mountWindow } from "../ui/windows";
 import { actionButton, iconButton, infoTip, notice, segments } from "../ui/ui";
@@ -155,6 +155,7 @@ export function mountFilesGrantWindow(host: Host) {
 
   const logNote = bind(h("p", { class: "setting-note shell-log-note" }), "filesLogNote");
   const ahead = bind(h("p", { class: "setting-note shell-log-note" }), "filesPrivacyAhead");
+  setHidden(ahead, !desktop.showsPermissions);
   const allow = actionButton({ type: "submit", tone: "primary", icon: "folder-key", label: bind(h("span"), "filesAllow") });
   const formStep = h("div", { class: "files-step" }, scopeRow, foldersBox.root, homeBox.root, wideBox.root, modeRow, allowsBox.root, logNote, ahead,
     h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), allow));
@@ -324,7 +325,7 @@ export function mountFilesGrantWindow(host: Host) {
       return;
     }
     // A grant over the home folder or the disk makes macOS ask about each protected folder, so the window says so first.
-    if (scope !== "folders" && !explained) {
+    if (desktop.showsPermissions && scope !== "folders" && !explained) {
       void askKnown("files", t, allow).then(go => {
         if (!go) return;
         explained = true;
@@ -340,7 +341,7 @@ export function mountFilesGrantWindow(host: Host) {
     const send = deliver;
     // Saving the grant also reads the protected places, which holds the answer while macOS asks its questions.
     const slow = window.setTimeout(() => {
-      if (mine !== session) return;
+      if (mine !== session || !desktop.showsPermissions) return;
       saved = chosenScope;
       step = "wait";
       render();
@@ -362,7 +363,7 @@ export function mountFilesGrantWindow(host: Host) {
       step = "result";
       render();
       body.scrollTop = 0;
-      done.focus();
+      focusShown(done);
     }, (error: unknown) => {
       window.clearTimeout(slow);
       if (mine !== session) return;

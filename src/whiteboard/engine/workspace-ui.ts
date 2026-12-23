@@ -76,6 +76,7 @@ import { clamp } from "./geometry";
 import type { RecognizeInk } from "./handwriting";
 import { bindInput } from "./input";
 import { readBoardFile } from "./media";
+import { BOARD_FILES } from "../keys";
 import { NarrationSession } from "./narration";
 import { narrationControls } from "./narration-bar";
 import { button, divider, el, makeIcon, openQuestionDialog } from "./panel-parts";
@@ -1809,7 +1810,7 @@ export function mountWhiteboardWorkspace(
         if (!load || transparent) break;
         const picker = el("input");
         picker.type = "file";
-        picker.accept = ".lwboard";
+        picker.accept = BOARD_FILES;
         picker.onchange = async () => {
           const file = picker.files?.[0];
           if (!file) return;

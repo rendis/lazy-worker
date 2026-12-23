@@ -14,7 +14,7 @@ body {
   height: 100%;
   overflow: hidden;
   background: transparent;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-text);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   user-select: none;
@@ -62,6 +62,11 @@ html[data-preview] #launcher {
   /* Windows draws the frame and rounds the corners. */
   border: 0;
   border-radius: 0;
+}
+
+:root[data-system="linux"] #launcher {
+  /* No desktop blurs what is behind a window, so nothing of it shows. */
+  background: var(--panel);
 }
 
 :root[data-look="glass"] #launcher,

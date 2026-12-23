@@ -5,16 +5,17 @@
 <h1 align="center">Lazy Worker</h1>
 
 <p align="center">
-  <strong>Control your Macs, route your AI tools, and work without limits.</strong><br>
-  Peer-to-peer Mac control with native App Mirror over SSH, multi-Mac AI gateways with Keychain-bound keys, macOS power tools, and encrypted local meeting notes — with no accounts and no cloud servers.
+  <strong>Control your devices, route your AI tools, and work without limits.</strong><br>
+  Mac, Windows and Ubuntu devices that use each other over SSH, AI apps with your own keys, power tools, boards, and encrypted local meeting notes — with no accounts and no cloud servers.
 </p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/Download_for_macOS-111315?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS"></a>
   <a href="#windows-11"><img src="https://img.shields.io/badge/Download_for_Windows_11-0067C0?style=for-the-badge" height="44" alt="Download for Windows 11"></a>
+  <a href="#ubuntu-2604"><img src="https://img.shields.io/badge/Download_for_Ubuntu_26.04-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" height="44" alt="Download for Ubuntu 26.04"></a>
 </p>
 
-<p align="center"><sub>Free &amp; open source (MIT) · macOS 12+ (Apple silicon &amp; Intel), signed &amp; notarized · Windows 11 (x64 &amp; ARM64), in testing · Meetings requires Apple silicon &amp; macOS 14.2+</sub></p>
+<p align="center"><sub>Free &amp; open source (MIT) · macOS 12+ (Apple silicon &amp; Intel), signed &amp; notarized · Windows 11 and Ubuntu 26.04 (x64 &amp; ARM64), in testing · Meetings requires Ubuntu, or Apple silicon &amp; macOS 14.2+</sub></p>
 
 <p align="center">
   <a href="https://rendis.github.io/lazy-worker/">Website</a> ·
@@ -24,6 +25,7 @@
   <a href="#awake">Awake</a> ·
   <a href="#meetings">Meetings</a> ·
   <a href="#boards">Boards</a> ·
+  <a href="#what-works-on-each-system">Systems</a> ·
   <a href="#privacy--architecture">Privacy</a> ·
   <a href="#install">Install</a> ·
   <a href="docs/user-guide.md">User guide</a>
@@ -58,7 +60,7 @@ Lazy Worker brings all four into **one calm, native macOS workspace** — sharin
   <tr>
     <td width="50%" valign="top">
       <a href="#devices"><img src="docs/images/screens/devices.png" width="100%" alt="Devices view controlling a paired Mac with remote tools, applications, actions, screen, files, and mailbox"></a>
-      <h3>Devices — Peer-to-peer Mac control &amp; App Mirror</h3>
+      <h3>Devices — Peer-to-peer control &amp; App Mirror</h3>
       <p>Pair your Macs with a 6-digit SPAKE2 code over SSH (LAN or Tailscale). Run a single app from another Mac inside its own native window here, open its screen or scoped files, send ephemeral secrets via Mailbox, schedule actions, or grant a timed shell.</p>
       <p><a href="#devices">Details</a> · <a href="docs/user-guide.md#devices">Watch Miga clip →</a></p>
     </td>
@@ -218,34 +220,73 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 
 <br>
 
+## What works on each system
+
+The Mac has every feature and Ubuntu does what the Mac does. Windows has part of it, and the rest is on the list below. [Every feature, system by system](docs/platforms.md) has the whole table.
+
+<!-- platforms: written by `npm run docs:platforms` -->
+
+One device controls and the other is controlled. This is how much of what two devices do together works today:
+
+| | Mac is controlled | Windows is controlled | Ubuntu is controlled |
+| --- | :-: | :-: | :-: |
+| **A Mac controls** | 10 of 10 | 6 of 10 | 10 of 10 |
+| **A Windows device controls** | 7 of 10 | Not yet | 7 of 10 |
+| **An Ubuntu device controls** | 10 of 10 | 6 of 10 | 10 of 10 |
+
+**What is pending.** The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of its desktop. All of this can be done on Windows. The effort is an estimate, from what similar parts took on Ubuntu, and one part often brings several features.
+
+| On Windows | Effort | What it takes |
+| --- | --- | --- |
+| Turn handwriting into text | Low | Read it with the text recognizer of Windows. |
+| Stay awake with the lid closed | Low | Change your power plan with your permission, and put it back at the end. |
+| Glass window | Low | Windows 11 already gives this material to apps. |
+| Floating window during the meeting | Low | Open on Windows the window that already exists, above the others and out of what you share. |
+| Fingerprint or password to open Meetings | Low | Ask with Windows Hello. |
+| Files of another device | Low | Set which names and folders of Windows are never shared. The Mailbox already sends files over the same connection. |
+| Record a call and notice that it started | Medium | Take the sound of one app and your microphone with the audio of Windows. The encrypted library comes with it. |
+| Names and slides from the call window | Medium | Capture that window and read its text with what Windows offers. |
+| Offer its own apps to other devices | Medium | List the installed apps, and open and quit them when another device asks. |
+| Two Windows devices together | Medium | One of the two must accept the connection, with the SSH server that Windows offers. Tools, terminal, Mailbox, actions, internet and AI servers come with it. |
+| Voice to text, voices and summaries | High | Run the models in a process with no network and no access to your files, and put them in the installer. |
+| Screen and apps of another device | High | Show the picture of the other device, and share its own with its mouse and keyboard. |
+
+<!-- /platforms -->
+
+<br>
+
 ## Windows
 
 Lazy Worker for Windows 11 is in the [downloads](#windows-11), and it is still being tested.
 
 > **How far it has been tested.** Only on virtual machines so far: Windows 11 on ARM64, and the x64 version under the emulation of that same Windows. Nobody has run it on a physical PC yet, so several screens, a pen, sleep and a laptop battery are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. The installer has no Windows certificate, so Windows warns about it, and [Smart App Control](#windows-11) can block it. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
 
-The Windows device opens the connection to your Mac, also when the Mac is the one that controls it. No port stays open on Windows, and **the Mac needs its remote access on**. What the first version does:
+The Windows device opens the connection to your Mac or Ubuntu device, also when that one controls it. No port stays open on Windows, and **the other device needs its remote access on**.
 
-| | Mac | Windows |
-| --- | --- | --- |
-| Keep awake, Appear active | Yes | Yes, except staying awake with the lid closed |
-| Open Claude and Codex, providers with your own key | Yes | Yes |
-| Shared internet, in both directions | Yes | Yes, with a paired Mac |
-| Terminal, tools and actions of a paired Mac | Yes | Yes |
-| Mailbox with a paired Mac | Yes | Yes |
-| Boards, drawing on the screen, Quick launcher | Yes | Yes, except turning handwriting into text |
-| Screen, files and app windows of another device | Yes | Not yet |
-| Being controlled from a Mac: tools, actions and terminal | Yes | Yes |
-| Its own screen, files and apps from another device | Yes | Not yet |
-| Recording meetings | Apple silicon, macOS 14.2+ | Not yet |
+It keeps the device awake, opens Claude and Codex with your own providers, draws on the screen, and shares tools, actions, terminal, mailbox and internet with your devices. The screen, the files and the app windows of a device, and recording meetings, are [pending](#what-works-on-each-system).
 
 What it leaves out, and why: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows).
 
 <br>
 
+## Ubuntu
+
+Lazy Worker for Ubuntu 26.04 is in the [downloads](#ubuntu-2604), and it is still being tested. It does what the Mac does, in both directions: an Ubuntu device and a Mac control each other, share internet, pass files, and open the screen and the applications of the other. It also records meetings, with every model on the device.
+
+> **How far it has been tested.** Only on a virtual machine so far, on ARM64. The x64 package is built and installed automatically, and nobody has used it yet. A physical device, a graphics card, several screens, a touch screen, a pen and a real laptop lid are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
+
+What is different there, because of the desktop:
+
+- GNOME asks once before a shortcut, a screen or an application is shared, and each time a meeting looks at a window.
+- Nothing can hide a window from someone else's capture, so the Quick launcher and the drawing bar show in a shared screen.
+
+The rest is in [Lazy Worker on Ubuntu](docs/user-guide.md#lazy-worker-on-ubuntu).
+
+<br>
+
 ## Shared across the whole workspace
 
-Every pillar lives inside the same calm macOS desktop shell:
+Every pillar lives inside the same calm window:
 
 <table>
   <tr>
@@ -270,7 +311,7 @@ Every pillar lives inside the same calm macOS desktop shell:
 
 ## Privacy &amp; architecture
 
-- **No account, no telemetry, no backend:** settings, vault data, and logs stay on your Macs. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
+- **No account, no telemetry, no backend:** settings, vault data, and logs stay on your devices. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
 - **Encrypted Meetings, no audio kept:** audio is encrypted with a key held only in memory and deleted once the meeting is processed; transcripts, summaries, notes, and voiceprints are sealed with **XChaCha20-Poly1305**, keyed in the macOS Keychain, unlocked with Touch ID, and recoverable via a 24-word BIP39 phrase.
 - **Peer-to-peer SSH everywhere:** all inter-device features run over key-only SSH + `yamux` after a 6-digit SPAKE2 handshake. Every app server binds to `127.0.0.1` only.
 - **Strict permission boundaries:** Accessibility is requested only for Appear active and Hide while sharing; Screen Recording only for shared-slide capture or App Mirror; remote permissions are enforced locally on the target Mac.
@@ -287,6 +328,8 @@ No technical knowledge needed. Lazy Worker is in beta: there is no stable versio
 | Mac with Intel | [Lazy-Worker-intel.dmg](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg) |
 | Windows 11, most PCs (x64) | [Lazy-Worker-windows-x64-setup.exe](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-windows-x64-setup.exe) |
 | Windows 11 with an ARM processor | [Lazy-Worker-windows-arm64-setup.exe](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-windows-arm64-setup.exe) |
+| Ubuntu 26.04, most PCs (x64) | [Lazy-Worker-linux-x64.deb](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-x64.deb) |
+| Ubuntu 26.04 with an ARM processor | [Lazy-Worker-linux-arm64.deb](https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-arm64.deb) |
 
 ### macOS
 
@@ -304,13 +347,15 @@ No technical knowledge needed. Lazy Worker is in beta: there is no stable versio
 
 If **Smart App Control** is on, Windows blocks the installer and gives no way to allow a single app. Look in **Windows Security → App & browser control**. Do not turn it off just for Lazy Worker: wait for a version with a certificate.
 
-To check the file, compare the answer of this command with `SHA256SUMS.txt` in the [newest release](https://github.com/rendis/lazy-worker/releases):
-
-```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\Lazy-Worker-windows-x64-setup.exe"
-```
-
 What it does and does not do there: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows). To uninstall it: **Settings → Apps → Installed apps**.
+
+### Ubuntu 26.04
+
+1. **Check your processor:** **Settings → System → About → System Details**. Take **ARM64** only if it names an ARM processor; every other PC takes **x64**.
+2. **Download the package** for it from the table. In **Files**, right-click it, choose **Open With… → App Center** and press **Install**: it asks for your password, and warns that the package comes from outside its catalog. A double click opens it as an archive instead.
+3. **Open** Lazy Worker from the applications. It stays as an icon in the top bar and updates itself, with no password.
+
+How it differs from the Mac, and how to uninstall it: [Lazy Worker on Ubuntu](docs/user-guide.md#lazy-worker-on-ubuntu).
 
 ### Install or update a Mac from Terminal
 
@@ -322,29 +367,27 @@ curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/ins
 
 Once a stable version exists, leave out `-s -- --beta` to install only stable versions.
 
-<details>
-<summary>Or let an AI coding agent (Claude Code, Codex, etc.) install it on a Mac</summary>
+To check a download or install it from a terminal on any system: [Installation guide](docs/install.md).
+
+### Let your AI agent install it
+
+Paste this into your favorite AI agent, on a Mac, Windows or Ubuntu:
 
 ```text
-Install Lazy Worker on this Mac.
+Install Lazy Worker on this device.
 
-1. Run `uname -m`. `arm64` means Apple silicon. `x86_64` means Intel.
-2. Download the installer for that Mac to a temporary folder:
-   - Apple silicon: https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg
-   - Intel: https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg
-3. Run `spctl -a -t open --context context:primary-signature -vv <file>`. Go on only if the answer says "Notarized Developer ID".
-4. Mount the file with `hdiutil attach`, copy "Lazy Worker.app" to /Applications with `ditto`, and unmount it with `hdiutil detach`.
-5. Open the app with `open -a "Lazy Worker"`.
+Read the installation guide and follow the steps for the system you are on (macOS, Windows or Ubuntu):
+https://raw.githubusercontent.com/rendis/lazy-worker/main/docs/install.md
 
-Tell me when the setup guide is on screen. Do not grant any permission for me.
+Check the download as the guide says before you open it. If a check fails, stop and tell me.
+Leave every password and permission to me. Tell me when Lazy Worker is open.
 ```
-
-</details>
 
 <br>
 
 ## Contributing &amp; docs
 
+- [Installation guide](docs/install.md) — Install, check, update and remove it on each system, for people and AI agents.
 - [User guide](docs/user-guide.md) — Walkthroughs with Miga clips for every feature, permissions, and updates.
 - [System design](docs/design/README.md) — Device boundaries, meeting pipeline, voice matching, and vault design.
 - [Development guide](docs/development.md) — Repo layout, local runs, builds, and releases.

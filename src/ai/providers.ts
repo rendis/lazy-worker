@@ -128,6 +128,7 @@ export function mountProviders(host: ProvidersHost) {
   const plans = (entry: ProviderTemplate) => entry.family ? templates.filter(other => other.family === entry.family) : [entry];
   /** A plan shows as "Qwen · Token Plan", so a card names it in full. */
   const templateName = (id: string) => {
+    if (id === "other") return t("providerOther");
     const entry = template(id);
     return entry?.family && entry.plan ? `${entry.family} · ${entry.plan}` : entry?.name ?? id;
   };
@@ -376,10 +377,11 @@ export function mountProviders(host: ProvidersHost) {
     if (result === "testing") return { text: t("providerTesting"), tone: "idle" };
     if (result?.ok) {
       const both = result.anthropicModels.length && result.responsesModels.length;
+      const count = result.anthropicModels.length || result.responsesModels.length;
       return {
         text: both ? t("providerTestOkBoth").replace("{claude}", String(result.anthropicModels.length))
           .replace("{codex}", String(result.responsesModels.length))
-          : t("providerTestOk").replace("{count}", String(result.anthropicModels.length || result.responsesModels.length)),
+          : t(count === 1 ? "providerTestOkOne" : "providerTestOk").replace("{count}", String(count)),
         tone: "ok",
       };
     }
@@ -439,9 +441,9 @@ export function mountProviders(host: ProvidersHost) {
     setHidden(workspaceRow, !draft.template.workspace || draft.saved !== undefined);
     if (document.activeElement !== workspace) workspace.value = draft.workspace;
     // The addresses lead the form of a provider of the user's own. A template keeps them under Advanced.
-    const addressParent = other ? panel : advancedBody;
+    const addressParent = other ? form : advancedBody;
     if (addresses.parentElement !== addressParent) {
-      if (other) panel.insertBefore(addresses, keyRow);
+      if (other) form.insertBefore(addresses, keyRow);
       else advancedBody.prepend(addresses);
     }
     if (document.activeElement !== anthropicUrl) anthropicUrl.value = server.anthropicUrl ?? "";
@@ -1286,7 +1288,7 @@ export function mountProviders(host: ProvidersHost) {
       return lastHeading = {
         title: draft.saved ? draft.saved.name : other ? t("providerNewOther")
           : t("providerNew").replace("{name}", draft.template.family ?? draft.template.name),
-        note: draft.saved ? (draft.saved.name === draft.template.name ? "" : draft.template.name) : other ? t("providerOwn") : "",
+        note: draft.saved ? (draft.saved.name === draft.template.name ? "" : templateName(draft.template.id)) : other ? t("providerOwn") : "",
         icon: draft.server.icon,
       };
     },

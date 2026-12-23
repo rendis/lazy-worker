@@ -12,10 +12,10 @@
       }
     } catch {}
   </script>
-  <title>Lazy Worker — Private local-first workspace for your Macs and AI tools</title>
-  <meta name="description" content="Peer-to-peer Mac control and native App Mirror over SSH, multi-Mac AI routing and Keychain gateways, power tools, and encrypted local meeting notes. No accounts. No cloud servers.">
-  <meta property="og:title" content="Lazy Worker — Control your Macs, route your AI tools, work without limits">
-  <meta property="og:description" content="Peer-to-peer Mac control & App Mirror over SSH, AI apps & Hub, Awake power tools, and private local meeting notes — in one calm open-source app for macOS and Windows.">
+  <title>Lazy Worker — Private local-first workspace for your devices and AI tools</title>
+  <meta name="description" content="Mac, Windows and Ubuntu devices that use each other over SSH, AI apps with your own keys, power tools, boards, and encrypted local meeting notes. No accounts. No cloud servers.">
+  <meta property="og:title" content="Lazy Worker — Control your devices, route your AI tools, work without limits">
+  <meta property="og:description" content="Peer-to-peer device control & App Mirror over SSH, AI apps & Hub, Awake power tools, and private local meeting notes — in one calm open-source app for macOS, Windows and Ubuntu.">
   <meta property="og:image" content="assets/screens/home.png">
   <meta property="og:type" content="website">
   <link rel="canonical" href="https://rendis.github.io/lazy-worker/">
@@ -33,6 +33,7 @@
       <nav class="topnav" aria-label="Primary">
         <a href="#pillars" data-i18n="navPillars">Workspace</a>
         <a href="#clips" data-i18n="navClips">Clips</a>
+        <a href="#systems" data-i18n="navSystems">Systems</a>
         <a href="#privacy" data-i18n="navPrivacy">Privacy</a>
         <a href="#download" data-i18n="navDownload">Download</a>
       </nav>
@@ -69,13 +70,13 @@
         <div class="hero-meta">
           <span class="ver-badge">{{VERSION}}</span>
           <span class="meta-dot" aria-hidden="true">·</span>
-          <span data-i18n="heroBadge">Open source for macOS and Windows</span>
+          <span data-i18n="heroBadge">Open source for macOS, Windows and Ubuntu</span>
         </div>
 
-        <h1 data-i18n="heroTitle">Control your Macs, route your AI tools, and work without limits.</h1>
+        <h1 data-i18n="heroTitle">Control your devices, route your AI tools, and work without limits.</h1>
 
         <p class="hero-lead" data-i18n="heroLead">
-          Peer-to-peer Mac control with native App Mirror over SSH, multi-Mac AI gateways with Keychain-bound keys, power tools, plus encrypted local meeting notes — with no accounts and no cloud servers.
+          Mac, Windows and Ubuntu devices that use each other over SSH, AI apps with your own keys, power tools, boards, and encrypted local meeting notes — with no accounts and no cloud servers.
         </p>
 
         <div class="hero-cta">
@@ -86,6 +87,10 @@
           <a class="pill-btn pill-primary" href="#download" data-pick="dl-tab-windows">
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>
             <span data-i18n="heroDownloadWindows">Download for Windows</span>
+          </a>
+          <a class="pill-btn pill-primary" href="#download" data-pick="dl-tab-ubuntu">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6"/><circle cx="4.6" cy="12" r="1.6" fill="currentColor"/><circle cx="15.7" cy="5.6" r="1.6" fill="currentColor"/><circle cx="15.7" cy="18.4" r="1.6" fill="currentColor"/></svg>
+            <span data-i18n="heroDownloadUbuntu">Download for Ubuntu</span>
           </a>
           <a class="pill-btn pill-outline" href="https://github.com/rendis/lazy-worker" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
@@ -101,7 +106,7 @@
               width="1160"
               height="720"
               fetchpriority="high"
-              alt="Lazy Worker Home dashboard in light mode showing active tools, paired online Macs, tasks, and recent meetings"
+              alt="Lazy Worker Home dashboard in light mode showing active tools, paired online devices, tasks, and recent meetings"
             >
             <img
               class="shot shot-dark"
@@ -109,7 +114,7 @@
               width="1160"
               height="720"
               fetchpriority="high"
-              alt="Lazy Worker Home dashboard in dark mode showing active tools, paired online Macs, tasks, and recent meetings"
+              alt="Lazy Worker Home dashboard in dark mode showing active tools, paired online devices, tasks, and recent meetings"
             >
           </figure>
         </div>
@@ -159,14 +164,14 @@
       </div>
     </section>
 
-    <!-- Interactive 4-Pillar Showcase (Devices first!) -->
+    <!-- Interactive showcase of the five tools (Devices first!) -->
     <section class="section" id="pillars">
       <div class="container">
         <div class="section-head">
           <p class="eyebrow-text" data-i18n="pillarsKicker">Workspace</p>
-          <h2 data-i18n="pillarsTitle">Four capabilities. One quiet native app.</h2>
+          <h2 data-i18n="pillarsTitle">Five tools. One quiet native app.</h2>
           <p class="section-sub" data-i18n="pillarsSub">
-            Built on a single encrypted SSH layer, one Keychain boundary, and one global search (⌘K).
+            One encrypted SSH layer between your devices, keys that never leave their owner, and one search for everything.
           </p>
         </div>
 
@@ -188,6 +193,10 @@
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
               <span data-i18n="tabMeetings">Meetings</span>
             </button>
+            <button type="button" role="tab" id="tab-boards" aria-selected="false" data-panel="panel-boards">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z"/><path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18"/><path d="m2.3 2.3 7.286 7.286"/><circle cx="11" cy="11" r="2"/></svg>
+              <span data-i18n="tabBoards">Boards</span>
+            </button>
           </div>
 
           <div class="tab-panels">
@@ -195,9 +204,9 @@
             <div role="tabpanel" id="panel-devices" aria-labelledby="tab-devices" tabindex="0">
               <div class="pillar-layout">
                 <div class="pillar-copy">
-                  <h3 data-i18n="devicesHeading">Control your other Macs over zero-server SSH.</h3>
+                  <h3 data-i18n="devicesHeading">Control your other devices over zero-server SSH.</h3>
                   <p class="pillar-lead" data-i18n="devicesDesc">
-                    Pair Macs with a one-time 6-digit SPAKE2 code over LAN or Tailscale. No relays, no password logins, and every permission is enforced locally by the host Mac.
+                    Pair devices with a one-time 6-digit SPAKE2 code over LAN or Tailscale. No relays, no password logins, and every permission is enforced locally by the host device.
                   </p>
                   <dl class="spec-list">
                     <div class="spec-row">
@@ -238,10 +247,10 @@
             </div>
 
             <!-- AI apps & Hub -->
-            <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden="until-found">
+            <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
               <div class="pillar-layout">
                 <div class="pillar-copy">
-                  <h3 data-i18n="aiHeading">Route Claude Code, Codex, and API keys across your Macs.</h3>
+                  <h3 data-i18n="aiHeading">Route Claude Code, Codex, and API keys across your devices.</h3>
                   <p class="pillar-lead" data-i18n="aiDesc">
                     Launch AI desktop and CLI apps locally or through another paired Mac's connection and provider gateways — keys stay sealed in their owner's Keychain.
                   </p>
@@ -270,7 +279,7 @@
                       </span>
                       <div>
                         <dt data-i18n="aiK3">Provider gateways &amp; Hub bridge</dt>
-                        <dd data-i18n="aiV3">Share Kimi, OpenRouter, or other providers from a hub Mac — or bridge across controlled Macs without dialing back.</dd>
+                        <dd data-i18n="aiV3">Share Kimi, OpenRouter, or other providers from a hub device — or bridge across controlled devices without dialing back.</dd>
                       </div>
                     </div>
                   </dl>
@@ -284,7 +293,7 @@
             </div>
 
             <!-- Awake -->
-            <div role="tabpanel" id="panel-awake" aria-labelledby="tab-awake" hidden="until-found">
+            <div role="tabpanel" id="panel-awake" aria-labelledby="tab-awake" hidden>
               <div class="pillar-layout">
                 <div class="pillar-copy">
                   <h3 data-i18n="awakeHeading">Stay awake and active on your own schedule.</h3>
@@ -307,7 +316,7 @@
                       </span>
                       <div>
                         <dt data-i18n="awakeK2">Tied to processes &amp; timers</dt>
-                        <dd data-i18n="awakeV2">Run indefinitely, for a set time, or until a chosen app or PID exits via macOS kqueue.</dd>
+                        <dd data-i18n="awakeV2">Run indefinitely, for a set time, or until a chosen app or PID exits.</dd>
                       </div>
                     </div>
                     <div class="spec-row">
@@ -330,7 +339,7 @@
             </div>
 
             <!-- Meetings (Built-in extra) -->
-            <div role="tabpanel" id="panel-meetings" aria-labelledby="tab-meetings" hidden="until-found">
+            <div role="tabpanel" id="panel-meetings" aria-labelledby="tab-meetings" hidden>
               <div class="pillar-layout">
                 <div class="pillar-copy">
                   <h3 data-i18n="meetingsHeading">Private meeting notes, built right in when you need them.</h3>
@@ -374,6 +383,50 @@
                 </div>
               </div>
             </div>
+            <div role="tabpanel" id="panel-boards" aria-labelledby="tab-boards" hidden>
+              <div class="pillar-layout">
+                <div class="pillar-copy">
+                  <h3 data-i18n="boardsHeading">Think on an infinite board, or right over your screen.</h3>
+                  <p class="pillar-lead" data-i18n="boardsDesc">
+                    Draw diagrams, collect notes and images, and mark any app while you explain it. Boards save by themselves, encrypted on your device.
+                  </p>
+                  <dl class="spec-list">
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><path d="M9 6h5a3 3 0 0 1 3 3v5"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="boardsK1">Infinite boards</dt>
+                        <dd data-i18n="boardsV1">Shapes, connectors that follow them, notes, images and handwriting, kept in folders.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m7 12 3-4 3 3 4-5"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="boardsK2">Screen annotations</dt>
+                        <dd data-i18n="boardsV2">Mark an area or the whole screen, switch back to your apps with one shortcut, and capture what you want to keep.</dd>
+                      </div>
+                    </div>
+                    <div class="spec-row">
+                      <span class="spec-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9M12.4 3.4l3.1 4M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                      </span>
+                      <div>
+                        <dt data-i18n="boardsK3">Narration</dt>
+                        <dd data-i18n="boardsV3">Replay a drawing, or a part of it, in the order you made it.</dd>
+                      </div>
+                    </div>
+                  </dl>
+                </div>
+                <div class="studio-mat">
+                  <figure class="stage">
+                    <img class="shot" src="assets/screens/boards.png" width="1160" height="720" loading="lazy" fetchpriority="low" alt="A board with a small diagram, two notes and a mark drawn by hand, and the drawing tools below">
+                  </figure>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -403,7 +456,7 @@
               </span>
               <div>
                 <h3 data-i18n="tabDevices">Devices</h3>
-                <p data-i18n="clipDevicesDesc">Apps, files, screen, and secrets across Macs over SSH.</p>
+                <p data-i18n="clipDevicesDesc">Apps, files, screen, and secrets across devices over SSH.</p>
               </div>
             </div>
           </article>
@@ -420,7 +473,7 @@
               </span>
               <div>
                 <h3 data-i18n="tabAi">AI apps &amp; Hub</h3>
-                <p data-i18n="clipAiDesc">Reach Claude Code, Codex &amp; providers through your own Mac.</p>
+                <p data-i18n="clipAiDesc">Reach Claude Code, Codex &amp; providers through your own device.</p>
               </div>
             </div>
           </article>
@@ -496,6 +549,9 @@
       </div>
     </section>
 
+    <!-- What works on each system: scripts/site-platforms.mjs -->
+    {{SYSTEMS}}
+
     <!-- Architecture & Privacy -->
     <section class="section" id="privacy">
       <div class="container">
@@ -515,7 +571,7 @@
               </span>
               <span class="arch-code">SSH · SPAKE2 · yamux</span>
             </div>
-            <h3 data-i18n="privC2Title">Direct Mac-to-Mac transport</h3>
+            <h3 data-i18n="privC2Title">Direct device-to-device transport</h3>
             <p data-i18n="privC2">One-time 6-digit SPAKE2 verification never crosses the network. Every remote tool, file transfer, mailbox message, and mirrored window runs over key-only SSH.</p>
           </article>
 
@@ -573,6 +629,10 @@
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>
               <span>Windows</span>
             </button>
+            <button type="button" role="tab" id="dl-tab-ubuntu" aria-selected="false" data-panel="dl-panel-ubuntu">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6"/><circle cx="4.6" cy="12" r="1.6" fill="currentColor"/><circle cx="15.7" cy="5.6" r="1.6" fill="currentColor"/><circle cx="15.7" cy="18.4" r="1.6" fill="currentColor"/></svg>
+              <span>Ubuntu</span>
+            </button>
             <button type="button" role="tab" id="dl-tab-cli" aria-selected="false" data-panel="dl-panel-cli">
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
               <span data-i18n="dlTabCli">Terminal</span>
@@ -612,7 +672,7 @@
             </div>
 
             <!-- Windows panel -->
-            <div role="tabpanel" id="dl-panel-windows" aria-labelledby="dl-tab-windows" hidden="until-found">
+            <div role="tabpanel" id="dl-panel-windows" aria-labelledby="dl-tab-windows" hidden>
               <div class="download-panel-inner">
                 <div class="app-row">
                   <h3 class="app-row-title">Lazy Worker App</h3>
@@ -642,17 +702,43 @@
               </div>
             </div>
 
-            <!-- Terminal panel -->
-            <div role="tabpanel" id="dl-panel-cli" aria-labelledby="dl-tab-cli" hidden="until-found">
+            <!-- Ubuntu panel -->
+            <div role="tabpanel" id="dl-panel-ubuntu" aria-labelledby="dl-tab-ubuntu" hidden>
               <div class="download-panel-inner">
                 <div class="app-row">
-                  <h3 class="app-row-title" data-i18n="cliTitle">Install or update via Terminal</h3>
+                  <h3 class="app-row-title">Lazy Worker App</h3>
+                  <span class="ver-badge">{{VERSION}}</span>
+                </div>
+
+                <div class="download-actions">
+                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-x64.deb" data-i18n="ctaX64">Download for most PCs (x64)</a>
+                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-linux-arm64.deb" data-i18n="ctaArm64">Download for ARM</a>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="winPickTitle">Which one is mine?</strong>
+                  <p data-i18n="ubuntuPickText">Almost every PC takes x64. Take ARM64 only if Settings → System → About → System Details names an ARM processor. It needs Ubuntu 26.04. In Files, right-click the package, choose Open With… → App Center and press Install: it asks for your password. After that Lazy Worker updates itself.</p>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="winTestedTitle">How far it has been tested</strong>
+                  <p data-i18n="ubuntuTestedText">This version is in testing. It does what the Mac does, meetings included, but so far it has only run on a virtual machine (ARM64), never on a physical PC, and without a real Claude or Codex account.</p>
+                  <p><a href="https://github.com/rendis/lazy-worker/blob/main/docs/user-guide.md#lazy-worker-on-ubuntu" target="_blank" rel="noopener" data-i18n="ubuntuLink">What is different on Ubuntu</a></p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Terminal panel -->
+            <div role="tabpanel" id="dl-panel-cli" aria-labelledby="dl-tab-cli" hidden>
+              <div class="download-panel-inner">
+                <div class="app-row">
+                  <h3 class="app-row-title" data-i18n="cliTitle">Install or update from a terminal</h3>
                   <span class="ver-badge">{{VERSION}}</span>
                 </div>
 
                 <div class="cmd-stack">
                   <div class="cmd-row">
-                    <span class="cmd-label">Beta</span>
+                    <span class="cmd-label">Mac</span>
                     <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta</code>
                     <button type="button" class="pill-btn pill-subtle pill-xs" data-copy="curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta">
                       <span data-i18n="copy">Copy</span>
@@ -663,30 +749,33 @@
                 <div class="req-block">
                   <strong data-i18n="cliVerifyTitle">Automatic verification</strong>
                   <p data-i18n="cliVerifyText">Detects Apple Silicon or Intel, verifies release SHA-256 checksums and Apple Developer ID notarization, and keeps all existing settings and data. Pass <code>--dry-run</code> to inspect without installing.</p>
+                  <p><span data-i18n="cliOthers">On Windows and Ubuntu:</span> <a href="https://github.com/rendis/lazy-worker/blob/main/docs/install.md" target="_blank" rel="noopener" data-i18n="installGuide">Installation guide</a></p>
                 </div>
               </div>
             </div>
 
             <!-- AI Agent panel -->
-            <div role="tabpanel" id="dl-panel-agent" aria-labelledby="dl-tab-agent" hidden="until-found">
+            <div role="tabpanel" id="dl-panel-agent" aria-labelledby="dl-tab-agent" hidden>
               <div class="download-panel-inner">
                 <div class="app-row">
-                  <h3 class="app-row-title" data-i18n="agentTitle">Let Claude Code or Codex install it</h3>
+                  <h3 class="app-row-title" data-i18n="agentTitle">Paste this into your favorite AI agent</h3>
                   <button type="button" class="pill-btn pill-primary pill-xs" id="copy-agent-prompt">
                     <span data-i18n="copyPrompt">Copy prompt</span>
                   </button>
                 </div>
 
-                <pre class="agent-prompt" id="agent-prompt">Install Lazy Worker on this Mac.
-1. Run `uname -m` (`arm64` = Apple Silicon, `x86_64` = Intel).
-2. Download the matching `.dmg` from `https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg` (or `Lazy-Worker-intel.dmg`).
-3. Verify with `spctl -a -t open --context context:primary-signature -vv &lt;file&gt;` and continue only if notarized.
-4. Mount with `hdiutil attach`, copy `Lazy Worker.app` to `/Applications` with `ditto`, unmount, and run `open -a "Lazy Worker"`.
-Do not grant any macOS permission for me.</pre>
+                <pre class="agent-prompt" id="agent-prompt">Install Lazy Worker on this device.
+
+Read the installation guide and follow the steps for the system you are on (macOS, Windows or Ubuntu):
+https://raw.githubusercontent.com/rendis/lazy-worker/main/docs/install.md
+
+Check the download as the guide says before you open it. If a check fails, stop and tell me.
+Leave every password and permission to me. Tell me when Lazy Worker is open.</pre>
 
                 <div class="req-block">
                   <strong data-i18n="agentNoteTitle">Safe by default</strong>
-                  <p data-i18n="agentNoteText">Checks notarization before copying to /Applications and leaves all macOS privacy permissions for you to approve interactively.</p>
+                  <p data-i18n="agentNoteText">The same prompt works on Mac, Windows and Ubuntu. The agent follows the installation guide, checks the download before it opens it, and leaves every password and permission to you.</p>
+                  <p><a href="https://github.com/rendis/lazy-worker/blob/main/docs/install.md" target="_blank" rel="noopener" data-i18n="installGuide">Installation guide</a></p>
                 </div>
               </div>
             </div>

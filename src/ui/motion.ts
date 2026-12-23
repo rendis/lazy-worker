@@ -116,6 +116,14 @@ export function flowText(node: HTMLElement, text: string, apply?: () => void): v
 const hiddenTarget = new WeakMap<HTMLElement, boolean>();
 const targetOf = (node: HTMLElement): boolean => hiddenTarget.get(node) ?? node.hidden;
 
+let waiting: HTMLElement | undefined;
+
+/** Gives the keyboard to a node that may still wait for `swap` to show it: a hidden node cannot take it. */
+export function focusShown(node: HTMLElement): void {
+  node.focus();
+  waiting = document.activeElement === node ? undefined : node;
+}
+
 /** Hides the nodes in `hide` and then shows the nodes in `show`, each with a fade. A node that is already so stays as it is. */
 export function swap(show: readonly HTMLElement[], hide: readonly HTMLElement[], onShow?: () => void): void {
   const leaving = hide.filter(node => !targetOf(node));
@@ -129,6 +137,7 @@ export function swap(show: readonly HTMLElement[], hide: readonly HTMLElement[],
       node.hidden = false;
       if (wasHidden && !still(node)) fadeIn(node);
     }
+    if (waiting && entering.some(node => node.contains(waiting!))) focusShown(waiting);
     if (onShow && show.every(node => !node.hidden && !targetOf(node))) onShow();
   };
   const leavingNow = leaving.filter(node => !still(node));

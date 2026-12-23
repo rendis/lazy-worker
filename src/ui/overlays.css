@@ -123,7 +123,7 @@
   padding: 6px 8px;
   overflow: hidden;
   border-radius: 6px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 18px;
   text-overflow: ellipsis;
@@ -135,7 +135,7 @@
 .model-loading { padding: 6px 8px; color: var(--secondary); font-size: 13px; --pulse-dim: .45; animation: pulse 1.2s ease-in-out infinite; }
 .model-option.model-type-own { margin-top: 4px; border-top: 1px solid var(--hairline); border-radius: 0 0 6px 6px; color: var(--secondary); font-family: inherit; font-size: 13px; }
 .model-option.model-type-own[aria-selected="true"] { color: var(--selected-ink); }
-.model-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.model-field { font-family: var(--font-mono); font-size: 13px; }
 
 /* Add a server: one chip per template. With no provider server yet, the chips are the way in. */
 .provider-empty { padding: 4px 2px 2px; }
@@ -218,7 +218,7 @@
 .provider-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .provider-label > span:not(.tip) { display: grid; }
 .provider-field { width: 100%; }
-.provider-url { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.provider-url { font-family: var(--font-mono); font-size: 13px; }
 .provider-icons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .provider-icons .icon-button { border: 1px solid var(--hairline); color: var(--text); }
 .provider-icons .icon-button[aria-pressed="true"] { border-color: var(--choice); background: var(--choice); color: var(--choice-ink); }
@@ -272,7 +272,7 @@
 .provider-pairs-entry { display: grid; justify-items: end; gap: 4px; }
 .provider-pairs { display: grid; gap: 2px; width: 100%; }
 .provider-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; align-items: center; gap: 6px; }
-.provider-pair .field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.provider-pair .field { font-family: var(--font-mono); font-size: 12px; }
 /* The plan choice, with one line under it that says what the chosen plan is. */
 .provider-panel .provider-plan-row { grid-template-columns: 20px auto minmax(0, 1fr); row-gap: 6px; }
 .provider-panel .provider-plan-row > .provider-plans-wrap { justify-self: end; }
@@ -382,7 +382,7 @@
 .client-variables ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
 .client-variables li { padding-bottom: 3px; border-bottom: 1px solid var(--hairline); }
 .client-variables li:last-child { border-bottom: 0; }
-.client-variables code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.client-variables code { font-family: var(--font-mono); font-size: 12px; }
 .client-variables .setting-note { margin: 0; font-size: 12px; }
 .provider-key-row > div:nth-child(2) { display: grid; gap: 2px; }
 
@@ -598,7 +598,7 @@
 .copy-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .copy-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 30px; border-top: 1px solid var(--hairline); }
 .copy-list time { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.copy-line { overflow: hidden; color: var(--secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.copy-line { overflow: hidden; color: var(--secondary); font-family: var(--font-mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .proxy-command-main > code[data-muted] { color: var(--secondary); }
 
 .route-models-row { grid-template-columns: 20px minmax(0, 1fr); align-items: start; }

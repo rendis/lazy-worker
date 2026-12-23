@@ -254,17 +254,17 @@ export function mountSettings(host: SettingsHost) {
   }
 
   function renderTheme(animate: boolean): void {
+    // Until the preferences arrive, the theme of the boot script stays: the ones here are only the defaults.
+    if (!host.loaded()) return;
     const preferences = host.preferences();
     const theme = preferences.theme === "system"
       ? (systemAppearance.matches ? "dark" : "light")
       : preferences.theme;
     // The boot script reads this before the first paint of the next launch.
-    if (host.loaded()) {
-      try {
-        localStorage.setItem("lazy-worker-theme", preferences.theme);
-      } catch {
-        // Without storage, the next launch starts with the system theme.
-      }
+    try {
+      localStorage.setItem("lazy-worker-theme", preferences.theme);
+    } catch {
+      // Without storage, the next launch starts with the system theme.
     }
     if (document.documentElement.dataset.theme === theme) return;
     if (animate) document.documentElement.setAttribute("data-theme-transition", "");
@@ -367,7 +367,7 @@ export function mountSettings(host: SettingsHost) {
       runningVersion = version;
       setText(element("app-version"), version);
       setHidden(element("settings-version"), false);
-      setHidden(element("windows-tested"), desktop.system.name !== "windows");
+      setHidden(element("version-tested"), desktop.system.name === "macos");
       renderChannelNote();
     },
     /** Reads what only the system knows, when the view opens or the window comes back. */
@@ -445,7 +445,8 @@ export function mountSettings(host: SettingsHost) {
     renderPermission(): void {
       const accessibility = host.accessibility();
       const unsupported = accessibility === "unsupported";
-      const permissionPending = desktop.showsAccessibility && accessibility === "required";
+      // A system without the list asks from the tool, so Settings has nothing to point at.
+      const permissionPending = desktop.showsPermissions && desktop.showsAccessibility && accessibility === "required";
       settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
       settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
       setHidden(settingsPermissionDot, !permissionPending);
@@ -453,9 +454,9 @@ export function mountSettings(host: SettingsHost) {
       if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
       else settingsButton.removeAttribute("aria-describedby");
       // Hiding while sharing needs Accessibility: without it the switch is off, says why beside its name, and the fix is one click away.
-      const needs = desktop.showsAccessibility;
+      const needs = desktop.hidingNeedsAccessibility;
       renderSharing(!needs || accessibility === "granted");
-      setHidden(sharingMissing.root, !(desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable")));
+      setHidden(sharingMissing.root, !(needs && (accessibility === "required" || accessibility === "unavailable")));
       sharingMissing.allow.disabled = host.accessibilityOpening() || unsupported;
       permissions.render();
     },

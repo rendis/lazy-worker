@@ -1,5 +1,5 @@
 use super::Calls;
-use crate::platform::{self, Code, ScreenState};
+use crate::platform::{self, Code, ScreenHost, ScreenState};
 use std::sync::Mutex;
 
 /// A service that `enable` turns on. Records each viewer it would open.
@@ -14,14 +14,17 @@ impl platform::ScreenSharing for ScreenSharing {
         *self.state.lock().unwrap()
     }
 
-    fn enable(&self) -> Result<ScreenState, Code> {
-        let mut state = self.state.lock().unwrap();
-        state.on = true;
-        Ok(*state)
+    fn enable(&self) -> Result<(), Code> {
+        self.state.lock().unwrap().on = true;
+        Ok(())
     }
 
-    fn open_viewer(&self, host: &str, port: u16) -> Result<(), Code> {
-        self.viewed.push((host.to_owned(), port));
+    fn host(&self) -> Result<ScreenHost, Code> {
+        Err("screenOff")
+    }
+
+    fn open_viewer(&self, seen: &platform::SeenScreen<'_>) -> Result<(), Code> {
+        self.viewed.push((seen.user.to_owned(), seen.port));
         Ok(())
     }
 }

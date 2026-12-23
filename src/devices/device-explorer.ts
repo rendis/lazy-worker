@@ -3,7 +3,7 @@ import {
   formatBytes, joinPath, pathParts, type FileEntry, type FileShare, type SharedRoot, type Transfer,
 } from "../bridge/files";
 import { messages, type Language, type Message } from "../i18n/messages";
-import { fadeText, only, reducedMotion } from "../ui/motion";
+import { fadeText, focusShown, only, reducedMotion } from "../ui/motion";
 import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
 import { isLinkError } from "../bridge/remote";
 import { formatModified } from "../ui/time";
@@ -284,7 +284,7 @@ export function mountFilesExplorer(host: Host) {
         row.root.toggleAttribute("data-renaming", editing);
         if (editing) {
           row.nameInput.value = entry.name;
-          row.nameInput.focus();
+          focusShown(row.nameInput);
           row.nameInput.setSelectionRange(0, entry.name.lastIndexOf(".") > 0 && entry.kind === "file" ? entry.name.lastIndexOf(".") : entry.name.length);
           row.root.scrollIntoView({ block: "nearest" });
         }
@@ -661,7 +661,7 @@ export function mountFilesExplorer(host: Host) {
     creating = true;
     newName.value = "";
     render();
-    newName.focus();
+    focusShown(newName);
   }
   newCancel.button.addEventListener("click", () => {
     creating = false;

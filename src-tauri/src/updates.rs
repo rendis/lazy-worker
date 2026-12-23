@@ -389,11 +389,11 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     // Without an answer, for example with no network, the update the app already found is installed.
     let _ = check(&app).await;
     let state = app.state::<Mutex<Updates>>();
-    let (mut update, download) = {
+    let (mut update, back, download) = {
         let mut state = state.lock().map_err(|_| "updateFailed")?;
         let update = state.available.as_ref().ok_or("updateChanged")?.clone();
         let download = state.claim(&update.version)?;
-        (update, download)
+        (update, state.back, download)
     };
 
     update.timeout = Some(Duration::from_secs(5 * 60));
@@ -419,15 +419,23 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
                 state.lock().map_err(|_| "updateFailed")?.installing = false;
                 return Ok(());
             }
-            Ok(package) => update.install(package).is_ok(),
-            Err(_) => false,
+            // It can wait for a password or for another installation, so it never holds the other work of the app.
+            Ok(package) => {
+                let (app, update) = (app.clone(), update.clone());
+                async_runtime::spawn_blocking(move || {
+                    let new = crate::platform::NewVersion { package: &package, signature: &update.signature, back };
+                    let own = app.state::<crate::platform::System>().install.install(new);
+                    own.unwrap_or_else(|| update.install(&package).map_err(|_| "updateFailed"))
+                })
+                .await
+                .unwrap_or(Err("updateFailed"))
+            }
+            Err(_) => Err("updateFailed"),
         };
         let mut state = state.lock().map_err(|_| "updateFailed")?;
         // Done either way: a board that cannot be saved holds the restart below, and the next request tries it again.
         state.installing = false;
-        if !installed {
-            return Err("updateFailed");
-        }
+        installed?;
         state.installed = Some(update.version.clone());
     }
 
