@@ -27,6 +27,9 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     use super::{identity::DeviceId, service::Service};
 
     DeviceId::parse(id)?;
+    if !app.state::<crate::platform::System>().capabilities.device_windows {
+        return Err("unsupported");
+    }
     let device = app
         .state::<Service>()
         .device(id)
