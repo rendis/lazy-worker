@@ -11,6 +11,8 @@ pub const MAX_ANNOUNCED: usize = 64;
 pub enum ServiceKind {
     /// A Lazy Worker with an open pairing window.
     Pairing,
+    /// A Lazy Worker that waits for a device whose code was typed there, and that dials it.
+    Waiting,
     /// Any SSH server.
     SshServers,
 }
@@ -20,6 +22,7 @@ impl ServiceKind {
     pub fn dns_type(self) -> &'static str {
         match self {
             Self::Pairing => "_lazyworker-pair._tcp",
+            Self::Waiting => "_lazyworker-wait._tcp",
             Self::SshServers => "_ssh._tcp",
         }
     }
@@ -43,7 +46,7 @@ pub type Announcement = Box<dyn Send>;
 pub trait Discovery: Send + Sync {
     /// Searches the local network for `wait`. It blocks.
     fn browse(&self, kind: ServiceKind, wait: Duration) -> Result<Vec<Announced>, Code>;
-    /// Announces the open pairing window, the only service this device announces. Nothing when
-    /// that failed: the announcement only helps.
-    fn announce_pairing(&self, name: &str, txt: &[u8]) -> Option<Announcement>;
+    /// Announces a step of a pairing that is open here, at the port of the SSH server: `Pairing` or `Waiting`, the
+    /// only services this device announces. Nothing when that failed: the person can type the address.
+    fn announce(&self, kind: ServiceKind, name: &str, txt: &[u8]) -> Option<Announcement>;
 }

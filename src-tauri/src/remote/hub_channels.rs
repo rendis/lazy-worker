@@ -144,11 +144,11 @@ impl HubShares {
             Service::PassThrough => self.pass_through,
             Service::Provider(id) => self.providers.iter().any(|server| server.id == *id),
             // A hub shares no screen and no application.
-            Service::Screen | Service::UseApplication => false,
+            Service::Screen | Service::UseApplication | Service::Control => false,
             Service::Bridged { device, service } => self.bridged_from(device).is_some_and(|bridged| match &**service {
                 Service::PassThrough => bridged.pass_through,
                 Service::Provider(id) => bridged.providers.iter().any(|server| server.id == *id),
-                Service::Screen | Service::UseApplication | Service::Bridged { .. } => false,
+                Service::Screen | Service::UseApplication | Service::Control | Service::Bridged { .. } => false,
             }),
         }
     }
@@ -246,6 +246,26 @@ impl HubChannels {
     /// Streams open now on the link of a hub for a service.
     pub fn streams(&self, hub: &str, service: &Service) -> usize {
         self.lock().links.get(&(hub.to_owned(), service.clone())).map_or(0, |link| link.streams())
+    }
+
+    /// Opens one stream on the link that the device `device`, which this one controls, keeps open here
+    /// (`super::control_link`), past its status line. It never waits for a link that is down: the screens
+    /// say that the device is out of reach, and look again.
+    pub fn open_control(&self, device: &str) -> Result<DeviceStream, &'static str> {
+        if !self.ready(device, &Service::Control) {
+            return Err("sshUnreachable");
+        }
+        let mut stream = self.open(device, &Service::Control)?;
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while matches!(stream.reader.read(&mut byte), Ok(1)) && byte[0] != b'\n' && line.len() < MAX_ANSWER {
+            line.push(byte[0]);
+        }
+        if line == b"{\"ok\":\"stream\"}" {
+            return Ok(stream);
+        }
+        stream.end.close();
+        Err("notPermitted")
     }
 
     /// Opens one stream on the link of a hub for a service, and reads the status line of the hub.

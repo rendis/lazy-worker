@@ -65,8 +65,9 @@ pub type Serve = Box<dyn FnOnce(Duplex) + Send>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wanted {
     pub services: Vec<Service>,
-    /// What `setHubShares` sends to that device. Data only.
-    pub shares: Value,
+    /// What `setHubShares` sends to that device. Data only. Nothing for a device that this one does not control:
+    /// it has only the link that it controls this one with.
+    pub shares: Option<Value>,
 }
 
 /// The app around the links: what it shares, how it serves, how it tells the device, and its log.
@@ -135,7 +136,7 @@ impl Bridge {
         match service {
             Service::PassThrough => self.pass_through,
             Service::Provider(id) => self.on().any(|server| server.id == *id),
-            Service::Screen | Service::UseApplication | Service::Bridged { .. } => false,
+            Service::Screen | Service::UseApplication | Service::Control | Service::Bridged { .. } => false,
         }
     }
 
@@ -508,7 +509,7 @@ fn pass(inner: &Arc<Inner>) {
         }
         for (id, want) in &wanted {
             let device = devices.entry(id.clone()).or_default();
-            device.services = want.services.len();
+            device.services = want.services.iter().filter(|service| **service != Service::Control).count();
             device.links.retain(|service, state| {
                 let keep = want.services.contains(service);
                 if !keep {
@@ -522,13 +523,15 @@ fn pass(inner: &Arc<Inner>) {
                     to_close.push(Closing { link: None, end: state.end.take() });
                 }
             }
-            if device.pushed.as_ref() != Some(&want.shares)
+            let shares = want.shares.clone().unwrap_or_else(nothing_shared);
+            let told = device.pushed.as_ref().map_or(want.shares.is_none(), |pushed| *pushed == shares);
+            if !told
                 && !device.pushing
                 && device.up() > 0
                 && device.push_retry_at.is_none_or(|at| at <= now)
             {
                 device.pushing = true;
-                to_push.push((id.clone(), want.shares.clone()));
+                to_push.push((id.clone(), shares));
             }
             for service in &want.services {
                 let state = device.links.entry(service.clone()).or_default();
@@ -792,7 +795,7 @@ pub(crate) mod tests {
                 return HashMap::new();
             }
             let shares = serde_json::json!({ "passThrough": services.contains(&Service::PassThrough), "passThroughOn": true, "providers": [] });
-            HashMap::from([(DEVICE.to_owned(), Wanted { services, shares })])
+            HashMap::from([(DEVICE.to_owned(), Wanted { services, shares: Some(shares) })])
         }
 
         fn ready(&self, _device: &str, _service: &Service) -> Result<Serve, &'static str> {
@@ -1133,7 +1136,7 @@ pub(crate) mod tests {
                 let (services, bridged) = bridged_for(device, &self.devices, &bridges);
                 if !services.is_empty() {
                     let shares = serde_json::json!({ "passThrough": false, "providers": [], "bridged": bridged });
-                    wanted.insert(device.id.clone(), Wanted { services, shares });
+                    wanted.insert(device.id.clone(), Wanted { services, shares: Some(shares) });
                 }
             }
             wanted

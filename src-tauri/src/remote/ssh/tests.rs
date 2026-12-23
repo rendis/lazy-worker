@@ -1253,7 +1253,7 @@ impl crate::remote::hub::HubServices for TestHub {
             "passThroughOn": services.contains(&Service::PassThrough),
             "providers": providers.shared(&chosen, true),
         });
-        std::collections::HashMap::from([(self.device.clone(), crate::remote::hub::Wanted { services, shares })])
+        std::collections::HashMap::from([(self.device.clone(), crate::remote::hub::Wanted { services, shares: Some(shares) })])
     }
 
     fn ready(&self, device: &str, service: &crate::remote::stream::Service) -> Result<crate::remote::hub::Serve, &'static str> {
@@ -1273,7 +1273,10 @@ impl crate::remote::hub::HubServices for TestHub {
                 let device = device.to_owned();
                 Ok(Box::new(move |stream| providers.serve_stream(&server, &device, stream)))
             }
-            crate::remote::stream::Service::Screen | crate::remote::stream::Service::UseApplication | crate::remote::stream::Service::Bridged { .. } => {
+            crate::remote::stream::Service::Screen
+            | crate::remote::stream::Service::UseApplication
+            | crate::remote::stream::Service::Control
+            | crate::remote::stream::Service::Bridged { .. } => {
                 Err("hubUnavailable")
             }
         }

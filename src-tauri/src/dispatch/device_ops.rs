@@ -507,13 +507,16 @@ pub(super) async fn run(
             .map_err(|_| "workerUnavailable")?
             .map(|()| Value::Null);
         }
-        Request::PairDevice { user, host, port, code } => {
+        Request::PairDevice { user, host, port, code, dials } => {
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
                     move || {
-                        app.state::<crate::remote::service::Service>()
-                            .pair_device(&user, &host, port, &code)
+                        let service = app.state::<crate::remote::service::Service>();
+                        match dials {
+                            Some(id) => service.pair_held(&id, &host, &code),
+                            None => service.pair_device(&user, &host, port, &code),
+                        }
                     }
                 })
                 .await

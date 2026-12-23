@@ -28,6 +28,7 @@ mod secrets;
 mod session_activity;
 mod app_mirror;
 mod settings;
+mod shell_host;
 mod ssh_server;
 mod terminal;
 mod language_model;
@@ -64,6 +65,7 @@ pub use secrets::Secrets;
 pub use session_activity::SessionActivity;
 pub use app_mirror::{AppMirror, TERMINAL};
 pub use settings::SystemSettings;
+pub use shell_host::ShellHost;
 pub use ssh_server::SshServer;
 pub use terminal::Terminal;
 pub use language_model::LanguageModel;
@@ -88,6 +90,7 @@ pub fn system() -> System {
         documents: Arc::new(Documents::default()),
         secrets: Arc::new(Secrets::default()),
         ssh_server: Arc::new(SshServer::default()),
+        shell_host: Arc::new(ShellHost::default()),
         screen: Arc::new(ScreenSharing::default()),
         discovery: Arc::new(Discovery::default()),
         device: Arc::new(DeviceInfo::default()),

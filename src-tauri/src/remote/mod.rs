@@ -11,6 +11,7 @@ pub mod askpass;
 pub mod attach;
 pub mod authorized_keys;
 pub mod client;
+pub mod control_link;
 pub mod controlled;
 pub mod destination;
 pub mod device_key;
@@ -31,6 +32,7 @@ pub mod mirror;
 pub mod mirror_quick;
 pub mod mux;
 pub mod pair_client;
+pub mod pair_held;
 pub mod pake;
 pub mod pairing;
 pub mod pairing_key;
@@ -128,6 +130,11 @@ impl Layout {
     /// The devices that this one controls.
     pub fn devices_file(&self) -> PathBuf {
         self.remote.join("devices.json")
+    }
+
+    /// The devices that this one keeps a link open to, so that they control it (`control_link`).
+    pub fn homes_file(&self) -> PathBuf {
+        self.remote.join("homes.json")
     }
 
     /// The devices this Mac stopped controlling that it still asks to take its key out.

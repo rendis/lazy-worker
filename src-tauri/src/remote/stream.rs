@@ -56,6 +56,7 @@ const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
 const SCREEN: &str = "screen";
 const APP: &str = "app";
+const CONTROL: &str = "control";
 /// A multiplexed link to a service of the device that runs the command.
 const LINK: &str = "mux:";
 /// A multiplexed link of the hub that controls this device, which serves its own service to apps here.
@@ -78,8 +79,13 @@ const MAX_LINE: usize = 256;
 /// which the hub bridges to a device it controls (`via:<device id>:<service>`). It is a name of a
 /// hub link only (`mux:hub:via:…`): the hub opens the link to the device that uses it, and its own
 /// link to the device that serves it (`super::hub`).
+///
+/// `Control` is a name of a hub link only too (`mux:hub:control`), and it shares nothing: a device that no
+/// other one can dial opens it to a device that controls it, which sends its requests in it
+/// (`super::control_link`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Service {
+    Control,
     PassThrough,
     Provider(String),
     Screen,
@@ -124,6 +130,7 @@ impl Service {
             Self::PassThrough => PASS_THROUGH.to_owned(),
             Self::Screen => SCREEN.to_owned(),
             Self::UseApplication => APP.to_owned(),
+            Self::Control => CONTROL.to_owned(),
             Self::Bridged { device, service } => format!("{VIA}{device}:{}", service.argument()),
         }
     }
@@ -156,6 +163,7 @@ impl StreamName {
     pub fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix(LINK)?;
         match rest.strip_prefix(HUB) {
+            Some(CONTROL) => Some(Self::HubLink(Service::Control)),
             Some(service) => Service::parse_shared(service).map(Self::HubLink),
             None => Service::parse(rest).map(Self::Link),
         }

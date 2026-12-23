@@ -8,9 +8,13 @@
 //! when the window ends, for any reason, because the `Registration` is dropped.
 
 use super::{destination::valid_user, identity::DeviceId};
+use crate::platform::ServiceKind;
 
 /// The version of the record. A record of another version is not read.
 const VERSION: &str = "1";
+/// The version of the record of a device that dials the one where its code is typed. An app that only knows how
+/// to dial does not read it, so it never offers a device that it cannot reach.
+const VERSION_DIALS: &str = "2";
 /// The longest name of a Bonjour service, in bytes.
 const MAX_NAME: usize = 63;
 
@@ -19,6 +23,8 @@ const MAX_NAME: usize = 63;
 pub struct Advert {
     pub account: String,
     pub id: String,
+    /// No other device can dial this one (`super::pair_held`).
+    pub dials: bool,
 }
 
 /// The TXT record: `v=1`, `acct=<account>`, `id=<device id>`, each as one length-prefixed string.
@@ -28,7 +34,7 @@ pub fn encode_txt(advert: &Advert) -> Result<Vec<u8>, &'static str> {
     }
     let mut out = Vec::new();
     for entry in [
-        format!("v={VERSION}"),
+        format!("v={}", if advert.dials { VERSION_DIALS } else { VERSION }),
         format!("acct={}", advert.account),
         format!("id={}", advert.id),
     ] {
@@ -59,11 +65,16 @@ pub fn decode_txt(bytes: &[u8]) -> Option<Advert> {
         }
     }
     let (account, id) = (account?, id?);
-    if version.as_deref() != Some(VERSION) || !valid_user(&account) {
+    let dials = match version.as_deref() {
+        Some(VERSION) => false,
+        Some(VERSION_DIALS) => true,
+        _ => return None,
+    };
+    if !valid_user(&account) {
         return None;
     }
     DeviceId::parse(&id).ok()?;
-    Some(Advert { account, id })
+    Some(Advert { account, id, dials })
 }
 
 /// A live registration. Dropping it deregisters the service.
@@ -82,8 +93,15 @@ pub struct System;
 impl Advertiser for System {
     fn register(&self, name: &str, advert: &Advert) -> Option<Registration> {
         let txt = encode_txt(advert).ok()?;
-        crate::platform::discovery().announce_pairing(&instance_name(name), &txt)
+        crate::platform::discovery().announce(ServiceKind::Pairing, &instance_name(name), &txt)
     }
+}
+
+/// Announces that this device waits for the device `target`, whose code was typed here, and the account that it
+/// connects as (`super::pair_held`). It ends when the registration drops.
+pub fn wait_for(name: &str, account: &str, target: &DeviceId) -> Option<Registration> {
+    let txt = encode_txt(&Advert { account: account.to_owned(), id: target.as_str().to_owned(), dials: false }).ok()?;
+    crate::platform::discovery().announce(ServiceKind::Waiting, &instance_name(name), &txt)
 }
 
 /// An advertiser that announces nothing.
@@ -113,7 +131,7 @@ mod tests {
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
     fn advert(account: &str) -> Advert {
-        Advert { account: account.into(), id: ID.into() }
+        Advert { account: account.into(), id: ID.into(), dials: false }
     }
 
     #[test]
@@ -133,7 +151,7 @@ mod tests {
         assert!(encode_txt(&advert("")).is_err());
         assert!(encode_txt(&advert("a b")).is_err());
         assert!(encode_txt(&advert("-oProxyCommand")).is_err());
-        assert!(encode_txt(&Advert { account: "rey".into(), id: "abc".into() }).is_err());
+        assert!(encode_txt(&Advert { account: "rey".into(), id: "abc".into(), dials: false }).is_err());
     }
 
     fn record(entries: &[&str]) -> Vec<u8> {
@@ -148,7 +166,8 @@ mod tests {
         assert_eq!(decode_txt(&record(&[&id, "x=1", "acct=rey", "v=1", "flag"])), Some(advert("rey")));
         // Version, account and id must be there and valid.
         assert_eq!(decode_txt(&record(&["acct=rey", &id])), None);
-        assert_eq!(decode_txt(&record(&["v=2", "acct=rey", &id])), None);
+        assert_eq!(decode_txt(&record(&["v=2", "acct=rey", &id])), Some(Advert { dials: true, ..advert("rey") }));
+        assert_eq!(decode_txt(&record(&["v=3", "acct=rey", &id])), None);
         assert_eq!(decode_txt(&record(&["v=1", &id])), None);
         assert_eq!(decode_txt(&record(&["v=1", "acct=rey"])), None);
         assert_eq!(decode_txt(&record(&["v=1", "acct=re y", &id])), None);

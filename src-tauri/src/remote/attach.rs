@@ -16,6 +16,7 @@
 //! process list, but only this user reaches the app socket, and it works once.
 
 use super::{
+    client::{End, Pipes},
     destination::Destination,
     identity::DeviceId,
     terminal::{self, Frame, Pacer},
@@ -28,7 +29,6 @@ use std::{
     ffi::OsString,
     io::{BufReader, Read, Write},
     path::Path,
-    process::{Child, ChildStdin, ChildStdout},
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc, Arc, Mutex,
@@ -77,8 +77,6 @@ const MAX_TOKENS: usize = 16;
 const OPEN_WAIT: Duration = Duration::from_secs(90);
 /// For every write of the app to the program.
 const WRITE_WAIT: Duration = Duration::from_secs(60);
-/// The most of ssh's error text that is kept, to name why a shell did not open.
-const MAX_STDERR: usize = 8 * 1024;
 /// The answer of the app and of the helper when the shell is open. The frames follow it.
 pub const OPENED: &str = "{\"ok\":\"shell\"}";
 
@@ -135,64 +133,17 @@ fn known_code(answer: &[u8]) -> &'static str {
     code.and_then(|code| CODES.iter().find(|known| **known == code).copied()).unwrap_or("shellUnavailable")
 }
 
-/// A shell that the helper of a device opened, on the ssh connection of this app that carries it.
+/// A shell that a device opened for this app, on the session that carries it.
 pub struct Opened {
-    child: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-    _call: super::ssh::Call,
+    input: Box<dyn Write + Send>,
+    output: BufReader<Box<dyn Read + Send>>,
+    end: Arc<dyn End>,
 }
 
-/// Opens a shell on `destination`: ssh on a connection of its own, the shell line first, and then
-/// the answer of the helper there, which says `ok` only while the grant lasts. It waits for the
-/// login, so call it off the main thread.
+/// Opens a shell on `destination`, with ssh on a connection of its own. It waits for the login, so call
+/// it off the main thread.
 pub fn open(layout: &Layout, destination: &Destination, peer: &DeviceId) -> Result<Opened, &'static str> {
-    let mut call = super::ssh::shell_command(layout, destination, peer)?;
-    let mut child = call.spawn()?;
-    let (Some(input), Some(output), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("sshFailed");
-    };
-    // ssh's error text says why a login failed. It is read apart, so a full pipe never stops ssh.
-    let errors = Arc::new(Mutex::new(Vec::new()));
-    {
-        let errors = errors.clone();
-        thread::spawn(move || {
-            let mut chunk = [0u8; 1024];
-            while let Ok(count) = stderr.read(&mut chunk) {
-                if count == 0 {
-                    break;
-                }
-                let mut kept = errors.lock().unwrap_or_else(|error| error.into_inner());
-                let room = MAX_STDERR.saturating_sub(kept.len());
-                kept.extend_from_slice(&chunk[..count.min(room)]);
-            }
-        });
-    }
-    let (answered, answer) = mpsc::channel();
-    thread::spawn(move || {
-        let mut output = BufReader::new(output);
-        let line = read_line(&mut output, MAX_RESPONSE_LINE).ok().flatten();
-        let _ = answered.send((line, output));
-    });
-    let fail = |child: &mut Child, code: &'static str| {
-        let _ = child.kill();
-        let _ = child.wait();
-        Err(code)
-    };
-    match answer.recv_timeout(OPEN_WAIT) {
-        Ok((Some(line), output)) if line == OPENED.as_bytes() => Ok(Opened { child, input, output, _call: call }),
-        Ok((Some(line), _)) => fail(&mut child, known_code(&line)),
-        Ok((None, _)) => {
-            // ssh ended before the helper answered: 255 is ssh itself, with its reason in stderr.
-            let status = child.wait().ok().and_then(|status| status.code());
-            thread::sleep(Duration::from_millis(50));
-            let text = String::from_utf8_lossy(&errors.lock().unwrap_or_else(|error| error.into_inner())).into_owned();
-            Err(if status == Some(255) { super::ssh::classify_stderr(&text) } else { "shellUnavailable" })
-        }
-        Err(_) => fail(&mut child, "sshTimeout"),
-    }
+    Opened::on(super::client::spawn(super::ssh::shell_command(layout, destination, peer)?)?)
 }
 
 /// What the program sends that the app passes on, paced.
@@ -202,19 +153,32 @@ enum Input {
 }
 
 impl Opened {
+    /// Waits for the answer of the device on a session that began with the shell line. The device says
+    /// `ok` only while the grant lasts.
+    pub fn on(Pipes { reader, writer, end }: Pipes) -> Result<Self, &'static str> {
+        let (answered, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let mut output = BufReader::new(reader);
+            let line = read_line(&mut output, MAX_RESPONSE_LINE).ok().flatten();
+            let _ = answered.send((line, output));
+        });
+        let code = match answer.recv_timeout(OPEN_WAIT) {
+            Ok((Some(line), output)) if line == OPENED.as_bytes() => return Ok(Self { input: writer, output, end }),
+            Ok((Some(line), _)) => known_code(&line),
+            // The session ended before the device answered, and its end knows why.
+            Ok((None, _)) => end.reason(),
+            Err(_) => "sshTimeout",
+        };
+        end.close();
+        Err(code)
+    }
+
     /// Relays between the program of the terminal on `socket` and the helper, until either ends.
     /// The end of the socket ends ssh, and so the shell.
     pub fn serve(self, socket: crate::platform::Duplex) {
         let _relay = Relay::start();
-        let Self { child, input, output, _call } = self;
-        let child = Arc::new(Mutex::new(child));
-        let end = {
-            let child = child.clone();
-            move || {
-                let mut child = child.lock().unwrap_or_else(|error| error.into_inner());
-                let _ = child.kill();
-            }
-        };
+        let Self { input, output, end } = self;
+        let end = move || end.close();
         let (Ok(reader), Ok(mut writer)) = (socket.try_clone(), socket.try_clone()) else {
             end();
             return;
@@ -268,7 +232,6 @@ impl Opened {
         }
         end();
         let _ = socket.shutdown(std::net::Shutdown::Both);
-        let _ = child.lock().unwrap_or_else(|error| error.into_inner()).wait();
     }
 }
 

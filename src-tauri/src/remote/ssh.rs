@@ -140,6 +140,8 @@ pub fn pins() -> Result<Pins, &'static str> {
 pub enum RemoteCommand {
     Dispatch,
     Pair,
+    /// A pairing with a device that waits for this one (`super::pair_held`).
+    PairHeld,
     /// A full shell, on a connection of its own (`shell_command`). The target honours it only while
     /// the user there has granted it, in a terminal that its helper opens: no call of ours asks sshd
     /// for one.
@@ -179,7 +181,7 @@ enum Mode {
 impl Mode {
     fn profile(self) -> Profile {
         match self {
-            Self::Remote(RemoteCommand::Pair) => Profile::Pairing,
+            Self::Remote(RemoteCommand::Pair | RemoteCommand::PairHeld) => Profile::Pairing,
             Self::PrintConfig(profile) => profile,
             Self::Remote(RemoteCommand::Dispatch | RemoteCommand::Shell | RemoteCommand::Stream)
             | Self::ControlExit
@@ -666,6 +668,7 @@ pub fn command(
     let (host, opening) = match remote {
         RemoteCommand::Dispatch => (HostFile::device(layout, destination, peer, mode)?, Opening::Dispatch),
         RemoteCommand::Pair => (HostFile::temporary(layout, destination, peer, mode)?, Opening::Pair),
+        RemoteCommand::PairHeld => (HostFile::temporary(layout, destination, peer, mode)?, Opening::PairHeld),
         RemoteCommand::Stream | RemoteCommand::Shell => return Err("commandNotAllowed"),
     };
     let command = build(layout, &host, peer, mode)?;

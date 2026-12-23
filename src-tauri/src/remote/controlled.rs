@@ -15,6 +15,7 @@ use super::{
     check_private_file,
     destination::Destination,
     discovery,
+    hub_channels::HubChannels,
     identity::DeviceId,
     peers::{clean_name, MAX_PEERS},
     read_small, ssh, write_atomic, Layout,
@@ -69,7 +70,14 @@ pub struct Controlled {
     /// What this Mac keeps back from the device, as the hub. Only the person here sets it.
     #[serde(default, skip_serializing_if = "Share::is_default", deserialize_with = "stored_share")]
     pub share: Share,
+    /// Nobody can dial this device: it keeps a link open to this one (`super::control_link`). Its address is only
+    /// what the person sees. Such devices are in a file of their own, because an older version would dial them.
+    #[serde(skip)]
+    pub held: bool,
 }
+
+/// The account in the address of a held device, where nobody logs in.
+const HELD_USER: &str = "device";
 
 /// The most bridged services that one device keeps back: a provider server for each place of every
 /// other device, and their Pass-throughs.
@@ -123,7 +131,7 @@ impl Share {
             super::stream::Service::PassThrough => !self.no_pass_through,
             super::stream::Service::Provider(id) => self.covers_provider(id),
             // A hub shares no screen and no application.
-            super::stream::Service::Screen | super::stream::Service::UseApplication => false,
+            super::stream::Service::Screen | super::stream::Service::UseApplication | super::stream::Service::Control => false,
             super::stream::Service::Bridged { .. } => !self.no_bridged.iter().any(|kept| *kept == service.argument()),
         }
     }
@@ -233,9 +241,16 @@ impl Controlled {
             added,
             pinned: Vec::new(),
             share: Share::default(),
+            held: false,
         };
         device.validate()?;
         Ok(device)
+    }
+
+    /// A device that keeps a link open to this one. `host` is the name that it announced.
+    pub fn held(id: &DeviceId, name: &str, kind: Kind, host: &str, added: u64) -> Result<Self, &'static str> {
+        let device = Self::new(id, name, kind, &Destination::new(HELD_USER, host, None)?, added)?;
+        Ok(Self { held: true, last_address: None, ..device })
     }
 
     /// What a stored device must satisfy, so a file edited by hand cannot reach another place.
@@ -259,14 +274,20 @@ impl Controlled {
         self.share.validate().map_err(|_| "devicesFileInvalid")
     }
 
-    /// The first address: the Bonjour name when one is known.
+    /// The first address: the Bonjour name when one is known. A held device has none to dial.
     pub fn destination(&self) -> Result<Destination, &'static str> {
+        if self.held {
+            return Err("sshUnreachable");
+        }
         Destination::new(&self.user, &self.host, Some(self.port))
     }
 
     /// The addresses in the order they are tried: `host`, then `last_address`, then
     /// `tailnet_address`, each once.
     pub fn destinations(&self) -> Result<Vec<Destination>, &'static str> {
+        if self.held {
+            return Err("sshUnreachable");
+        }
         let mut list = vec![self.destination()?];
         for address in self.last_address.iter().chain(&self.tailnet_address) {
             if list.iter().all(|known| known.host() != address) {
@@ -277,7 +298,7 @@ impl Controlled {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Data {
     version: u32,
@@ -286,6 +307,22 @@ struct Data {
 }
 
 impl Data {
+    /// Reads one file of devices. A missing file is an empty list.
+    fn read(path: &std::path::Path) -> Result<Self, &'static str> {
+        match read_small(path)? {
+            None => Ok(Self { version: VERSION, ..Self::default() }),
+            Some(text) => {
+                check_private_file(path)?;
+                Self::parse(&text)
+            }
+        }
+    }
+
+    /// The devices of one of the two files.
+    fn part(&self, held: bool) -> Self {
+        Self { version: self.version, devices: self.devices.iter().filter(|device| device.held == held).cloned().collect() }
+    }
+
     fn parse(text: &str) -> Result<Self, &'static str> {
         let data: Self = serde_json::from_str(text).map_err(|_| "devicesFileInvalid")?;
         if data.version != VERSION || data.devices.len() > MAX_PEERS {
@@ -325,19 +362,25 @@ pub trait Probe: Send + Sync + 'static {
     fn resolve(&self, host: &str, port: u16) -> Option<String>;
     /// Whether a name takes long to resolve, so the last address goes before it.
     fn names_are_slow(&self) -> bool;
+    /// Whether the held device `id` has its link open here now.
+    fn holds(&self, _id: &str) -> bool {
+        false
+    }
 }
 
 /// The probe of the app: our ssh config and the system resolver.
 pub struct SshProbe {
     layout: Layout,
     configured: AtomicBool,
+    channels: Arc<HubChannels>,
 }
 
 impl SshProbe {
-    pub fn new(layout: Layout) -> Self {
+    pub fn new(layout: Layout, channels: Arc<HubChannels>) -> Self {
         Self {
             layout,
             configured: AtomicBool::new(false),
+            channels,
         }
     }
 }
@@ -368,6 +411,10 @@ impl Probe for SshProbe {
     fn names_are_slow(&self) -> bool {
         ssh_tools::NAMES_ARE_SLOW
     }
+
+    fn holds(&self, id: &str) -> bool {
+        self.channels.ready(id, &super::stream::Service::Control)
+    }
 }
 
 /// True for an error that comes after the host key matched: this is the device, and another
@@ -391,9 +438,20 @@ pub struct Store {
     probe: Arc<dyn Probe>,
 }
 
+/// A file beside a list of devices, with the name of the list and `what`.
+fn beside(list: &std::path::Path, what: &str) -> PathBuf {
+    let name = list.file_stem().unwrap_or_default().to_string_lossy();
+    list.with_file_name(format!("{name}-{what}.json"))
+}
+
+/// The file of the devices that dial this one, beside the list of the others.
+fn held_file(devices: &std::path::Path) -> PathBuf {
+    beside(devices, "held")
+}
+
 /// The file of last seen versions, beside the list of devices.
 fn seen_file(devices: &std::path::Path) -> PathBuf {
-    devices.with_file_name("devices-seen.json")
+    beside(devices, "seen")
 }
 
 /// True for a version as a release writes it (`1.0.0-beta.47`): short, and plain characters only.
@@ -425,21 +483,16 @@ fn may_search(last: Option<Instant>, now: Instant) -> bool {
 impl Store {
     /// Reads the file. A missing file is an empty list.
     pub fn open(path: PathBuf, probe: Arc<dyn Probe>) -> Result<Self, &'static str> {
-        let data = match read_small(&path)? {
-            None => Data {
-                version: VERSION,
-                ..Data::default()
-            },
-            Some(text) => {
-                check_private_file(&path)?;
-                let mut data = Data::parse(&text)?;
-                if data.migrate() {
-                    let bytes = serde_json::to_vec_pretty(&data).map_err(|_| "remoteIo")?;
-                    write_atomic(&path, &bytes)?;
-                }
-                data
+        let mut data = Data::read(&path)?;
+        if data.migrate() {
+            let bytes = serde_json::to_vec_pretty(&data).map_err(|_| "remoteIo")?;
+            write_atomic(&path, &bytes)?;
+        }
+        for device in Data::read(&held_file(&path))?.devices {
+            if !data.devices.iter().any(|known| known.id == device.id) {
+                data.devices.push(Controlled { held: true, ..device });
             }
-        };
+        }
         Ok(Self {
             data: Arc::new(Mutex::new(data)),
             reach: Arc::default(),
@@ -468,8 +521,14 @@ impl Store {
         let mut data = self.lock();
         let mut next = data.clone();
         let result = edit(&mut next)?;
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|_| "remoteIo")?;
-        write_atomic(&self.path, &bytes)?;
+        for (held, path) in [(true, held_file(&self.path)), (false, self.path.clone())] {
+            let part = next.part(held);
+            // The list that did not change stays as it is, but a change of nothing still writes the form of today.
+            if part != data.part(held) || (!held && next == *data) {
+                let bytes = serde_json::to_vec_pretty(&part).map_err(|_| "remoteIo")?;
+                write_atomic(&path, &bytes)?;
+            }
+        }
         *data = next;
         Ok(result)
     }
@@ -572,6 +631,9 @@ impl Store {
 
     /// True when the last check of the device found that it answers. It starts no check.
     pub fn known_online(&self, id: &str) -> bool {
+        if self.get(id).is_some_and(|device| device.held) {
+            return self.probe.holds(id);
+        }
         self.reach
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -765,6 +827,10 @@ impl Store {
         devices
             .iter()
             .map(|device| {
+                // The link itself says it, with nothing to check.
+                if device.held {
+                    return Some(self.probe.holds(&device.id));
+                }
                 let known = table.get(&device.id).copied();
                 if known.is_none_or(|reach| !reach.running && due(Some(reach.checked), now)) {
                     table.insert(
@@ -786,6 +852,9 @@ impl Store {
     /// Checks the device now and keeps the answer, so the next list shows it. It can wait for
     /// several tries of ssh, so call it off the main thread.
     pub fn check_now(&self, device: &Controlled) -> bool {
+        if device.held {
+            return self.probe.holds(&device.id);
+        }
         let (online, refusal) = self.answer(device);
         // A device that was removed meanwhile stays out of the table.
         if self.get(&device.id).is_some() {

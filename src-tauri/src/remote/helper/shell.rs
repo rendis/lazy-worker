@@ -7,9 +7,9 @@ use super::{
         identity::DeviceId,
         procs,
         terminal::{self, Frame},
-        wire::{error_line, read_line, Opening, MAX_RESPONSE_LINE},
+        wire::{error_line, read_line, Opening, Output, MAX_RESPONSE_LINE},
     },
-    check_command, parse_args, read_opening, stream_session, Output, Role, ANSWER, EXIT_REFUSED,
+    check_command, parse_args, read_opening, stream_session, Role, ANSWER, EXIT_REFUSED,
 };
 use crate::platform::{Duplex, ProcessId, Processes};
 use std::{
@@ -57,6 +57,7 @@ pub fn run_if_requested() -> Option<i32> {
             let system = crate::platform::system();
             shell_session(&socket, &peer, input, login_shell(), &output, &*system.processes)
         }
+        (Ok((Role::Pair, Opening::PairHeld)), Some(socket)) => super::session(&socket, &Role::PairHeld, input, output),
         (Ok((role, _)), Some(socket)) => super::session(&socket, &role, input, output),
         (Ok(_), None) => {
             output.line(&error_line("remoteUnavailable"));
