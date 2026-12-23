@@ -10,17 +10,19 @@
 //! - A proposal is only a question: nothing is named without the person's yes (`name`). A no stops that name for that
 //!   voice (`reject`). Two voices given one name become one (`merge`): the phrases of the second are written again with
 //!   the first, and the voice that is still being heard speaks as the first from then on (`alias`).
-//! - A named voice is learned: its voiceprint goes to the known voices of the library under that name, and a later
-//!   voice that sounds like it gets the name by itself (`voice_heard`). The numbers never leave the device, and no
-//!   request answers them.
+//! - A named voice is learned: how it sounded goes to the known voices of the library under that name, and a later voice
+//!   that sounds like it gets the name by itself (`voices_heard`, `known`), to confirm. Those names are decided again for
+//!   the whole meeting each time its voices are measured, so an early guess never stays. A correction takes back what was
+//!   learned from the voice. The numbers never leave the device, and no request answers them.
 //! - The names go to the people of the meeting, to the lines that the summary engine reads, and to the owner of the
 //!   pending items. The text of a name is content: it reaches no log, title or notification.
 
+mod known;
 pub mod vote;
 
 use super::{
     transcribe::{self, YOU},
-    vault::{random_id, Meeting, Proposal, Segment, Vault, Voiceprint, Voices, VoicesView},
+    vault::{random_id, Meeting, Proposal, Segment, Vault, VoiceSample, Voiceprint, Voices, VoicesView},
 };
 use crate::platform::Code;
 use serde::Serialize;
@@ -28,15 +30,13 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
 };
+use known::normalized;
 use vote::{Sighting, Turn};
 
-/// How alike a voice and a known voice must be. Stricter than the match inside one meeting (0.5): a wrong name is worse
-/// than no name, and the person can name the voice at any time.
-pub const KNOWN_MATCH: f32 = 0.6;
-/// The known voice must beat the second best by this much.
-pub const KNOWN_MARGIN: f32 = 0.05;
-/// A voice is measured against the known voices only after it spoke this long, so a short sound does not name it.
+/// A voice is measured against the known voices, and learned, only after it spoke this long: a short sound says too little.
 pub const KNOWN_AFTER_MS: u64 = 6_000;
+/// The newest meetings that a known voice is kept from.
+const MAX_SAMPLES: usize = 5;
 /// A voice with this many phrases and no name waits for the person.
 pub const WORTH_NAMING: usize = 3;
 /// The longest name.
@@ -110,16 +110,20 @@ fn same_person(a: &str, b: &str) -> bool {
     key(a) == key(b)
 }
 
-fn normalized(embedding: &[f32]) -> Option<Vec<f32>> {
-    let length = embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
-    (length > 1e-6 && embedding.iter().all(|x| x.is_finite())).then(|| embedding.iter().map(|x| x / length).collect())
+/// How a known voice sounded each time it was learned, as unit vectors.
+fn heard_as(print: &Voiceprint) -> Vec<Vec<f32>> {
+    let whole = print.samples.is_empty().then_some(&print.embedding);
+    print.samples.iter().map(|sample| &sample.embedding).chain(whole).filter_map(|embedding| normalized(embedding)).collect()
 }
 
-fn cosine(a: &[f32], b: &[f32]) -> f32 {
-    if a.len() != b.len() {
-        return 0.0;
+/// The known voice with these samples, and their mean as its embedding.
+fn with_samples(print: Voiceprint, samples: Vec<VoiceSample>) -> Voiceprint {
+    let length = samples.last().map_or(0, |sample| sample.embedding.len());
+    let mut sum = vec![0.0; length];
+    for sample in samples.iter().filter(|sample| sample.embedding.len() == length) {
+        sum.iter_mut().zip(&sample.embedding).for_each(|(a, b)| *a += b);
     }
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    Voiceprint { embedding: normalized(&sum).unwrap_or(sum), samples, ..print }
 }
 
 /// The voices of a meeting that have something to say and no name: the count that the library shows.
@@ -161,15 +165,17 @@ impl Naming {
     }
 
     /// Writes the voices, and the people and the count of the meeting that follow them.
-    fn save(&self, meeting: &str, voices: &Voices, segments: Option<&[Segment]>, replaced: Option<&str>) -> Result<(), Code> {
+    fn save(&self, meeting: &str, voices: &Voices, segments: Option<&[Segment]>, replaced: &[String]) -> Result<(), Code> {
         self.vault.put_voices(meeting, voices)?;
+        // Keep manually added participants and the names of any other speakers.
+        let gone = |person: &String| replaced.contains(person) && !voices.names.values().any(|name| name == person);
+        if segments.is_none() && !replaced.is_empty() {
+            self.vault.edit_meta(meeting, |meta| meta.people.retain(|person| !gone(person)))?;
+        }
         if let Some(segments) = segments {
             let count = unnamed(voices, segments);
             self.vault.edit_meta(meeting, |meta| {
-                // Keep manually added participants and the names of any other speakers.
-                if let Some(old) = replaced.filter(|old| !voices.names.values().any(|name| name == old)) {
-                    meta.people.retain(|person| person != old);
-                }
+                meta.people.retain(|person| !gone(person));
                 meta.unnamed = count;
                 meta.waiting = count > 0;
                 for (voice, name) in &voices.names {
@@ -184,6 +190,11 @@ impl Naming {
         }
         self.emit(meeting, voices);
         Ok(())
+    }
+
+    /// The people and the count of a document whose lines changed place (`Vault::split`, `Vault::join`).
+    pub fn recount(&self, meeting: &str) -> Result<(), Code> {
+        self.save(meeting, &self.vault.voices(meeting)?, Some(&self.read(meeting)?.segments), &[])
     }
 
     // ---- while the meeting runs ----
@@ -245,11 +256,13 @@ impl Naming {
             let turns: Vec<Turn> = live.turns.values().map(|turn| Turn { voice: voices.resolve(&turn.voice).to_owned(), ..turn.clone() }).collect();
             let mut proposals: BTreeMap<String, Proposal> = BTreeMap::new();
             for (voice, tally) in vote::tally(&live.sightings, &turns) {
-                if voice == YOU || voices.names.contains_key(&voice) {
+                if voices.confirmed(&voice) {
                     continue;
                 }
                 let rejected: BTreeSet<String> = voices.rejected.get(&voice).into_iter().flatten().cloned().collect();
-                if let Some(proposal) = vote::propose(&tally, &rejected) {
+                // A name that the voice took by its sound is a guess too: the window only adds the name it disagrees with.
+                let guess = voices.names.get(&voice);
+                if let Some(proposal) = vote::propose(&tally, &rejected).filter(|proposal| guess.is_none_or(|name| !vote::same(&proposal.name, name))) {
                     proposals.insert(voice, Proposal { program: live.program.clone(), ..proposal });
                 }
             }
@@ -259,7 +272,7 @@ impl Naming {
             })
         });
         if let Some(voices) = changed {
-            let _ = self.save(meeting, &voices, None, None);
+            let _ = self.save(meeting, &voices, None, &[]);
         }
     }
 
@@ -276,40 +289,54 @@ impl Naming {
         self.live(meeting, |live| live.voices.as_ref().map_or(voice, |voices| voices.resolve(voice)).to_owned())
     }
 
-    /// A voice that the meeting still hears, measured now. When it sounds like a known voice, it takes that name.
-    pub fn voice_heard(&self, meeting: &str, voice: &str, embedding: &[f32], speech_ms: u64) {
-        if voice == YOU || speech_ms < KNOWN_AFTER_MS {
-            return;
-        }
-        let Some(heard) = normalized(embedding) else { return };
+    /// How every voice of the meeting sounds now: `(voice, embedding, milliseconds of speech)`. Each one that sounds like a
+    /// known voice takes that name, and one that no longer does loses it (`known::pair`). What the person named is never
+    /// touched, nor given to another voice.
+    pub fn voices_heard(&self, meeting: &str, heard: &[(String, Vec<f32>, u64)]) {
         let named = self.live(meeting, |live| {
             if live.known.is_none() {
-                live.known = Some(self.vault.voiceprints(None).unwrap_or_default());
+                live.known = self.vault.voiceprints(None).ok();
             }
-            let known = live.known.clone().unwrap_or_default();
+            let people: Vec<&Voiceprint> = live.known.iter().flatten().filter(|print| print.name.is_some()).collect();
             let voices = live.voices.as_mut()?;
-            if voices.names.contains_key(voice) || voices.merged.contains_key(voice) {
+            let (open, sounds): (Vec<&String>, Vec<Vec<f32>>) = heard
+                .iter()
+                .filter(|(voice, _, speech_ms)| *speech_ms >= KNOWN_AFTER_MS && !voices.merged.contains_key(voice) && !voices.confirmed(voice))
+                .filter_map(|(voice, embedding, _)| Some((voice, normalized(embedding)?)))
+                .unzip();
+            let samples: Vec<Vec<Vec<f32>>> = people.iter().map(|print| heard_as(print)).collect();
+            let mut found: BTreeMap<String, (String, String)> = BTreeMap::new();
+            for (voice, person) in open.into_iter().zip(known::pair(&sounds, &samples)) {
+                let Some((id, name)) = person.and_then(|at| Some((people[at].id.clone(), people[at].name.clone()?))) else { continue };
+                // The person already said which voice is this one, or that this voice is not.
+                let taken = voices.names.iter().any(|(other, label)| voices.confirmed(other) && voices.assigned.get(other).map_or_else(|| same_person(label, &name), |other| *other == id));
+                let refused = voices.rejected.get(voice).is_some_and(|names| names.contains(&vote::key(&name)));
+                if !taken && !refused {
+                    found.insert(voice.clone(), (id, name));
+                }
+            }
+            let same = voices.known.len() == found.len() && found.iter().all(|(voice, (id, name))| voices.known.get(voice) == Some(id) && voices.names.get(voice) == Some(name));
+            if same {
                 return None;
             }
-            let mut scored: Vec<(f32, &Voiceprint)> = known.iter().filter_map(|print| Some((cosine(&heard, &normalized(&print.embedding)?), print))).collect();
-            scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let (best, print) = *scored.first()?;
-            let second = scored.get(1).map_or(0.0, |next| next.0);
-            if best < KNOWN_MATCH || best - second < KNOWN_MARGIN {
-                return None;
+            let mut gone = Vec::new();
+            for voice in std::mem::take(&mut voices.known).into_keys() {
+                gone.extend(voices.names.remove(&voice));
             }
-            let name = print.name.clone()?;
-            voices.names.insert(voice.to_owned(), name);
-            voices.known.insert(voice.to_owned(), print.id.clone());
-            voices.proposals.remove(voice);
-            Some(voices.clone())
+            for (voice, (id, name)) in found {
+                voices.names.insert(voice.clone(), name);
+                voices.known.insert(voice, id);
+            }
+            Some((voices.clone(), gone))
         });
-        if let Some(voices) = named {
-            let _ = self.save(meeting, &voices, None, None);
+        if let Some((voices, gone)) = named {
+            let _ = self.save(meeting, &voices, None, &gone);
+            // A voice that lost its name may have one from the window, and one that took it may not need it.
+            self.refresh(meeting);
         }
     }
 
-    /// Whether some voice with something to say still has no name, so reading the window is still worth its cost.
+    /// Whether some voice with something to say still has no name that the person gave, so reading the window is still worth its cost.
     pub fn wants_names(&self, meeting: &str) -> bool {
         self.live(meeting, |live| {
             let Some(voices) = live.voices.as_ref() else { return true };
@@ -320,7 +347,7 @@ impl Naming {
                     *said.entry(voice).or_default() += 1;
                 }
             }
-            said.is_empty() || said.iter().any(|(voice, count)| *count < WORTH_NAMING || !voices.names.contains_key(*voice))
+            said.is_empty() || said.iter().any(|(voice, count)| *count < WORTH_NAMING || !voices.confirmed(voice))
         })
     }
 
@@ -330,10 +357,10 @@ impl Naming {
         self.refresh(meeting);
         let Ok(read) = self.vault.read(meeting) else { return };
         let voices = self.live(meeting, |live| live.voices.clone().unwrap_or_default());
-        let _ = self.save(meeting, &voices, Some(&read.segments), None);
+        let _ = self.save(meeting, &voices, Some(&read.segments), &[]);
         let named: Vec<(String, String)> = voices.names.iter().filter(|(voice, _)| !voices.known.contains_key(*voice)).map(|(voice, name)| (voice.clone(), name.clone())).collect();
         for (voice, name) in named {
-            let _ = self.learn(meeting, &voices, &voice, &name);
+            let _ = self.learn(meeting, &voices, &voice, Some(&name));
         }
         self.live.lock().unwrap().remove(meeting);
     }
@@ -434,71 +461,74 @@ impl Naming {
             })?;
         }
         let fresh = self.read(meeting)?;
-        self.save(meeting, &voices, Some(&fresh.segments), replaced.as_deref())?;
-        if let Some(name) = voices.names.get(&target) {
-            self.learn(meeting, &voices, &target, name)?;
-        }
+        self.save(meeting, &voices, Some(&fresh.segments), replaced.as_slice())?;
+        self.learn(meeting, &voices, &target, voices.names.get(&target).map(String::as_str))?;
         Ok(voices.view())
     }
 
-    /// "No": the window's name stops being proposed for this voice.
+    /// "No": the name that waits for this voice, from a known voice or from the window, is not proposed for it again.
     pub fn reject(&self, meeting: &str, voice: &str) -> Result<VoicesView, Code> {
         self.read(meeting)?;
+        let mut gone = Vec::new();
         let voices = self.live(meeting, |live| {
             let voices = live.voices.get_or_insert_with(Voices::default);
-            if let Some(proposal) = voices.proposals.remove(voice) {
-                voices.rejected.entry(voice.to_owned()).or_default().push(vote::key(&proposal.name));
+            // The known voice's name is the one that shows, so it is the one that the person said no to.
+            let refused = if voices.known.remove(voice).is_some() {
+                gone.extend(voices.names.remove(voice));
+                gone.first().cloned()
+            } else {
+                voices.proposals.remove(voice).map(|proposal| proposal.name)
+            };
+            if let Some(name) = refused {
+                voices.rejected.entry(voice.to_owned()).or_default().push(vote::key(&name));
             }
             voices.clone()
         });
         self.refresh(meeting);
         let voices = self.live(meeting, |live| live.voices.clone().unwrap_or(voices));
-        self.save(meeting, &voices, None, None)?;
+        self.save(meeting, &voices, None, &gone)?;
         Ok(voices.view())
     }
 
-    /// Learns the voice of a named person: its voiceprint (with the ones that were merged into it) goes to the known
-    /// voices under the name, averaged with what was known of that name.
-    fn learn(&self, meeting: &str, voices: &Voices, voice: &str, name: &str) -> Result<(), Code> {
-        let prints = self.vault.voiceprints(Some(meeting))?;
-        let variants: Vec<_> = prints.iter()
-            .filter(|print| voices.resolve(&print.id) == voice)
-            .filter_map(|print| normalized(&print.embedding))
-            .collect();
-        let Some(mut sum) = variants.first().cloned() else { return Ok(()) };
-        for next in variants.iter().skip(1) {
-            if sum.len() == next.len() {
-                sum.iter_mut().zip(next).for_each(|(a, b)| *a += b);
+    /// Learns the voice of a named person: how it sounded in this meeting (with the voices that were merged into it) becomes
+    /// a sample of the known voice of that name. Any other known voice loses what it had learned from it, because the person
+    /// corrected the name; with no `name` (the voice is the person at this device) that is all.
+    fn learn(&self, meeting: &str, voices: &Voices, voice: &str, name: Option<&str>) -> Result<(), Code> {
+        let prints: Vec<Voiceprint> = self.vault.voiceprints(Some(meeting))?.into_iter().filter(|print| voices.resolve(&print.id) == voice).collect();
+        let known = self.vault.voiceprints(None)?;
+        let assigned = voices.assigned.get(voice);
+        let mut matches = known.iter().filter(|print| match assigned {
+            Some(id) => print.id == *id,
+            None => name.is_some_and(|name| print.name.as_deref().is_some_and(|known| same_person(known, name))),
+        });
+        let person = matches.next();
+        // Two people with this name and no choice between them: nobody learns it.
+        let person = person.filter(|_| matches.next().is_none());
+        let unclear = person.is_none() && known.iter().any(|print| name.is_some_and(|name| print.name.as_deref().is_some_and(|known| same_person(known, name))));
+        let from_here = |sample: &VoiceSample| sample.meeting == meeting && prints.iter().any(|print| print.id == sample.voice);
+        for other in known.iter().filter(|print| Some(&print.id) != person.map(|person| &person.id) && print.samples.iter().any(from_here)) {
+            let left: Vec<VoiceSample> = other.samples.iter().filter(|sample| !from_here(sample)).cloned().collect();
+            if left.is_empty() {
+                self.vault.delete_known_voice(&other.id)?;
+            } else {
+                self.vault.put_voiceprint(None, &with_samples(other.clone(), left))?;
             }
         }
-        let Some(embedding) = normalized(&sum) else { return Ok(()) };
-        let known = self.vault.voiceprints(None)?;
-        let existing = if let Some(id) = voices.assigned.get(voice) {
-            // A rename or deletion while recording must not get undone by final learning.
-            let Some(print) = known.into_iter().find(|print| print.id == *id) else { return Ok(()) };
-            Some(print)
-        } else {
-            let mut matches = known.into_iter().filter(|print| print.name.as_deref().is_some_and(|known| same_person(known, name)));
-            let first = matches.next();
-            if matches.next().is_some() {
-                return Ok(());
+        let fresh: Vec<VoiceSample> = prints
+            .iter()
+            .filter(|print| print.speech_ms >= KNOWN_AFTER_MS)
+            .filter_map(|print| Some(VoiceSample { meeting: meeting.to_owned(), voice: print.id.clone(), embedding: normalized(&print.embedding)? }))
+            .collect();
+        // A rename or deletion while recording must not get undone by final learning.
+        let gone = assigned.is_some() && person.is_none();
+        if let Some(name) = name.filter(|_| !fresh.is_empty() && !gone && !unclear) {
+            let before = person.cloned().unwrap_or_else(|| Voiceprint { id: random_id(), name: Some(name.to_owned()), ..Voiceprint::default() });
+            let mut samples: Vec<VoiceSample> = before.samples.iter().filter(|sample| !from_here(sample)).cloned().chain(fresh).collect();
+            samples.drain(..samples.len().saturating_sub(MAX_SAMPLES));
+            if samples != before.samples {
+                self.vault.put_voiceprint(None, &with_samples(before, samples))?;
             }
-            first
-        };
-        let name = existing.as_ref().and_then(|print| print.name.as_deref()).unwrap_or(name).to_owned();
-        let print = match existing {
-            // Confirming a name learns the first variant before the user can merge the second.
-            // A one-variant mean already in this group must not vote again as historical evidence.
-            Some(print) if print.embedding.len() == embedding.len()
-                && !variants.iter().any(|variant| normalized(variant).as_ref() == Some(&print.embedding)) => {
-                let before = normalized(&print.embedding).unwrap_or_else(|| embedding.clone());
-                let merged: Vec<f32> = before.iter().zip(&embedding).map(|(a, b)| a + b).collect();
-                Voiceprint { embedding: normalized(&merged).unwrap_or(embedding), name: Some(name.to_owned()), ..print }
-            }
-            Some(print) => Voiceprint { embedding, name: Some(name.to_owned()), ..print },
-            None => Voiceprint { id: random_id(), name: Some(name.to_owned()), embedding },
-        };
-        self.vault.put_voiceprint(None, &print)?;
+        }
         self.live.lock().unwrap().values_mut().for_each(|live| live.known = None);
         Ok(())
     }
@@ -526,5 +556,7 @@ impl Naming {
     }
 }
 
+#[cfg(test)]
+mod real_tests;
 #[cfg(test)]
 mod tests;

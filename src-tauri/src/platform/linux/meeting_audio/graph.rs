@@ -191,7 +191,7 @@ impl Graph {
         let mut found: BTreeMap<(u32, String), AudioProcess> = BTreeMap::new();
         for (_, node) in self.streams() {
             let (pid, app) = (self.pid(node), self.app(node));
-            let process = found.entry((pid, app.clone())).or_insert(AudioProcess { pid, app, input: false, output: false, call: false });
+            let process = found.entry((pid, app.clone())).or_insert(AudioProcess { pid, app, input: false, output: false, call: false, call_ids: Vec::new() });
             match node.class {
                 Class::Listening => process.input |= node.running,
                 _ => process.output |= node.running,

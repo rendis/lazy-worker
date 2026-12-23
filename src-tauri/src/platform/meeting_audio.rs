@@ -38,6 +38,9 @@ pub struct AudioProcess {
     /// call and ends with it, while the microphone of some programs stays open after it. A process may be listed for
     /// this alone, with no audio open.
     pub call: bool,
+    /// The ids that the system gave to that sign, each new for a new call, in the order of their numbers. Empty where the
+    /// system has none.
+    pub call_ids: Vec<u64>,
 }
 
 /// How this device is set up to hear and play audio.

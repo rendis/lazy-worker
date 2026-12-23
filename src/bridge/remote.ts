@@ -57,10 +57,10 @@ const localOnly = new Set([
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
   "deleteProviderKey", "testProvider", "getProviderLog", "launchWithProvider", "setAutoUpdate",
   // Recording, the vault, the settings, and every change to a meeting belong to the person at the device.
-  "getMeetingsState", "getMeetingSources", "createMeetingNotes", "retryMeetingTranscription", "startMeetingRecording", "stopMeetingRecording", "pauseMeetingRecording",
+  "getMeetingsState", "getMeetingSources", "createMeetingNotes", "retryMeetingTranscription", "startMeetingRecording", "stopMeetingRecording", "pauseMeetingRecording", "resumeMeetingRecording",
   "getMeetingLive", "setMeetingWindow", "showMeetingWindow", "hideMeetingWindow", "openMeetingInApp", "openMeetingAudioSettings",
   "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "setMeetingLiveFormat", "setMeetingAutoOrganize", "getMeetingOrganization", "organizeMeetings", "reorganizeMeetings", "setMeetingSpeechModel", "testMeetingEngine", "startMeetingPlanSignIn", "cancelMeetingPlanSignIn", "pollMeetingPlanSignIn", "refreshMeetingPlanUsage", "signOutMeetingPlan", "updateMeetingSummary", "regenerateMeetingSummary", "tryMeetingSummary", "getMeetingTrial", "keepMeetingTrial", "dropMeetingTrial", "processMeetingAgain", "listMeetingModels", "getMeetingBalance", "downloadMeetingModel", "pauseMeetingModel", "cancelMeetingModel", "deleteMeetingModel",
-  "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "saveMeetingFolders", "copyMeeting", "exportMeeting",
+  "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "splitMeeting", "joinMeetings", "saveMeetingFolders", "copyMeeting", "exportMeeting",
   "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker", "assignMeetingSpeaker", "rejectMeetingName",
   // Using an application of another device in a window here, and every choice about it, belong to the person at this device.
   "requestAppMirrorAccess", "useApplication", "getAppMirrors", "endAppMirror", "getAppMirrorQuickStart", "setAppMirrorQuickStart", "setSmoothMirror", "setMirrorAutoClose",

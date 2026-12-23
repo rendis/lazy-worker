@@ -3,7 +3,7 @@
 
 use crate::{
     inbox::{self, Entry, Inbox},
-    meetings::{detect::KnownApp, recorder::Host},
+    meetings::recorder::{Host, Kind, Offer},
     panel,
     platform::{Answer, Button, Code, Notice, Notifier, Permission, Sound, System},
     preferences::{speaks_spanish, NotificationMode, SoundName},
@@ -200,8 +200,24 @@ fn spanish(app: &AppHandle) -> bool {
 pub struct MeetingHost(pub AppHandle);
 
 /// The words of the question for a program: title and body.
-fn prompt_text(app: &KnownApp, spanish: bool) -> (String, String) {
+fn prompt_text(offer: &Offer, spanish: bool) -> (String, String) {
+    let app = offer.app;
     let browser = app.browser;
+    let name = app.name;
+    if offer.kind == Kind::Separate {
+        return if spanish {
+            (format!("¿Otra reunión en {name}?"), "Sepárala para guardarla aparte. Si no contestas, sigue en la misma.".into())
+        } else {
+            (format!("Another meeting in {name}?"), "Separate it to keep it on its own. With no answer it stays in the same one.".into())
+        };
+    }
+    if offer.kind == Kind::Count {
+        return if spanish {
+            (format!("Reunión detectada en {name}"), "Empieza a grabar en unos segundos.".into())
+        } else {
+            (format!("Meeting detected in {name}"), "Recording starts in a few seconds.".into())
+        };
+    }
     match (spanish, browser) {
         (true, false) => (format!("{} está usando el micrófono", app.name), "¿Grabar esta reunión?".into()),
         (true, true) => (format!("{} está usando el micrófono", app.name), format!("¿Grabar esta reunión? Se escuchará todo el audio de {}.", app.name)),
@@ -253,16 +269,35 @@ fn warning_text(code: &str, spanish: bool) -> (&'static str, &'static str) {
     }
 }
 
+/// The question in a banner, when its card cannot open.
+fn ask_in_banner(app: &AppHandle, offer: &Offer) {
+    let spanish = spanish(app);
+    let (title, body) = prompt_text(offer, spanish);
+    let (record, decline) = match (offer.kind, spanish) {
+        (Kind::Separate, true) => ("Separar", "Es la misma"),
+        (Kind::Separate, false) => ("Separate", "It's the same"),
+        (Kind::Count, true) => ("Grabar ahora", "Cancelar"),
+        (Kind::Count, false) => ("Record now", "Cancel"),
+        (Kind::Ask, true) => ("● Grabar", "Ahora no"),
+        (Kind::Ask, false) => ("● Record", "Not now"),
+    };
+    let buttons = [Button { id: RECORD_ACTION, label: record }, Button { id: DECLINE_ACTION, label: decline }];
+    notifier(app).post(&Notice { id: PROMPT_ID, title: &title, body: &body, route: "meetings", buttons: &buttons });
+}
+
 impl Host for MeetingHost {
-    fn ask(&self, app: &KnownApp) {
-        let spanish = spanish(&self.0);
-        let (title, body) = prompt_text(app, spanish);
-        let (record, decline) = if spanish { ("● Grabar", "Ahora no") } else { ("● Record", "Not now") };
-        let buttons = [Button { id: RECORD_ACTION, label: record }, Button { id: DECLINE_ACTION, label: decline }];
-        notifier(&self.0).post(&Notice { id: PROMPT_ID, title: &title, body: &body, route: "meetings", buttons: &buttons });
+    fn ask(&self, offer: &Offer) {
+        // Building a window waits for the thread that owns windows, and the engine never waits for a view.
+        let (app, offer) = (self.0.clone(), *offer);
+        std::thread::spawn(move || {
+            if crate::meetings::floating::card::open(&app).is_err() {
+                ask_in_banner(&app, &offer);
+            }
+        });
     }
 
     fn withdraw(&self) {
+        crate::meetings::floating::card::close(&self.0);
         notifier(&self.0).withdraw(PROMPT_ID);
     }
 

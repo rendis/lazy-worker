@@ -139,6 +139,7 @@ impl Folder {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Filter {
+    /// The id of a folder. An empty one is the inbox: the meetings that are in none.
     pub folder: Option<String>,
     pub tag: Option<String>,
     pub person: Option<String>,

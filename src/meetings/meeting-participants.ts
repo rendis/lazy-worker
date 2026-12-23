@@ -19,8 +19,24 @@ type Participants = {
   meeting: string;
   turns: readonly Turn[];
   voices: LiveVoices;
+  /** The names in the header of the meeting, and the name of the person at the device. */
+  people?: readonly string[];
+  owner?: string | null;
   applied(voices: MeetingVoices): void;
 };
+
+const sameName = (name: string): string => name.trim().toLocaleLowerCase();
+
+/**
+ * Everybody of a meeting: the id of each voice that was heard, in order, and then the names that the person added and no
+ * voice has. Every count of participants is the length of this list.
+ */
+export function participantsOf(turns: readonly Pick<Turn, "speaker">[], voices: Pick<LiveVoices, "names" | "proposals" | "merged">, people: readonly string[], owner?: string | null): string[] {
+  const heard = new Set<string>();
+  for (const turn of turns) if (turn.speaker) heard.add(voices.merged?.[turn.speaker] ?? turn.speaker);
+  const taken = new Set([...heard].flatMap(id => [voices.names[id], voices.proposals[id]?.name, id === "you" ? owner : undefined]).filter(name => !!name).map(name => sameName(name!)));
+  return [...heard, ...people.filter(name => !taken.has(sameName(name)))];
+}
 
 /** One dialog for the list, naming and merging. Only settled turns have voices the vault can name. */
 export function meetingParticipants(host: Host, frame: HTMLElement) {
@@ -41,6 +57,8 @@ export function meetingParticipants(host: Host, frame: HTMLElement) {
   frame.append(panel);
   let data: Participants | null = null;
   let people = new Map<string, Turn>();
+  /** The people that the person added and no voice has. */
+  let others: string[] = [];
   let editing: string | null = null;
   const resize = new ResizeObserver(place);
   const popover = mountPopover(root, panel, {
@@ -94,10 +112,13 @@ export function meetingParticipants(host: Host, frame: HTMLElement) {
       if (!data || !popover.isOpen() || editing) return;
       if (immediate) hideNow(back.root, true);
       else setHidden(back.root, true);
-      const rows = Array.from(people.keys(), id => id === "you"
+      const silent = others.map(name => h("div", { class: "participant-row" }, h("span", { class: "participant-description" },
+        h("span", { class: "participant-dot", "data-silent": "" }), h("strong", { title: name }, name), h("span", {}, t("voiceSilent")))));
+      const rows: HTMLElement[] = Array.from(people.keys(), id => id === "you"
         ? h("div", { class: "participant-row" }, description(id))
         : textLink({ class: "participant-row", label: [description(id), icon("pencil")],
           attributes: { "data-voice": id }, onClick: () => edit(id) }));
+      rows.push(...silent);
       body.replaceChildren(...(rows.length ? rows : [h("p", { class: "setting-note" }, t("voiceParticipantsEmpty"))]));
       host.refreshIcons();
       const chosen = rows.find(row => row.dataset.voice === focus) ?? body.querySelector("button") ?? dismiss.button;
@@ -145,8 +166,11 @@ export function meetingParticipants(host: Host, frame: HTMLElement) {
       if (!people.has(id)) people.set(id, turn);
     }
     setText(label, t(host.buttonLabelKey ?? "docParticipants"));
-    setText(count, String(people.size));
-    setAttribute(root, "aria-label", label.textContent + " " + people.size);
+    const before = others.join("\n");
+    others = participantsOf(data.turns, data.voices, data.people ?? [], data.owner).slice(people.size);
+    const size = people.size + others.length;
+    setText(count, String(size));
+    setAttribute(root, "aria-label", label.textContent + " " + size);
     setText(title, t("docParticipants"));
     setAttribute(panel, "aria-label", t("docParticipants"));
     back.setLabel(t("back"));
@@ -158,7 +182,7 @@ export function meetingParticipants(host: Host, frame: HTMLElement) {
       if (!people.has(editing)) list(data.voices.merged?.[editing] ?? null);
       return;
     }
-    if (old.size !== people.size || [...people.keys()].some(id => !old.has(id) ||
+    if (old.size !== people.size || before !== others.join("\n") || [...people.keys()].some(id => !old.has(id) ||
       previous?.voices.names[id] !== next?.voices.names[id] || previous?.voices.known.includes(id) !== next?.voices.known.includes(id) ||
       previous?.voices.proposals[id]?.name !== next?.voices.proposals[id]?.name)) {
       list((document.activeElement as HTMLElement | null)?.dataset.voice ?? null);

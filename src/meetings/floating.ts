@@ -3,7 +3,7 @@ import "../ui/layout.css";
 import "./meeting-live.css";
 import "./floating.css";
 import {
-  ALargeSmall, AlignLeft, AppWindow, ArrowDown, AudioLines, Bold, Highlighter, List, Check, Clock, Columns2, Ellipsis, ExternalLink, EyeOff, Minus, Monitor, Pause, Pencil, Play, RotateCcw, Sparkles, SpellCheck, Square, SunMedium, Type, TriangleAlert, X, createIcons,
+  ALargeSmall, AlignLeft, AppWindow, ArrowDown, AudioLines, Bold, Highlighter, Hourglass, List, Check, Circle, CircleCheck, CircleHelp, Clock, Columns2, Ellipsis, ExternalLink, EyeOff, Minus, Monitor, Pause, Pencil, Play, RotateCcw, Sparkles, SpellCheck, Square, SunMedium, TriangleAlert, X, createIcons,
 } from "lucide";
 import { createBridge, nativeApp, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, setIconRenderer, setText } from "../ui/dom";
@@ -17,7 +17,7 @@ import { engineOf, pendingChoice, type SpeechChoice, type SpeechEngine } from ".
 import { failureKey, formatWords } from "./summary-words";
 import { stepOfStage, type Step } from "./summary-steps";
 import {
-  ago, clock, followEnd, LiveModel, markedIds, originalToggle, screenWords, stageWords, summaryDrawer, transcriptDrawer, type FloatingSize, type TranscriptState, type Turn, type WindowState,
+  ago, appName, clock, followEnd, formatSwitch, LiveModel, markedIds, meetingTitle, picturesWords, screenWords, stageWords, summaryDrawer, transcriptDrawer, type FloatingSize, type LiveRecording, type TranscriptState, type Turn, type WindowState,
 } from "./meeting-live";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { durations, fadeText, only, reducedMotion, setHidden } from "../ui/motion";
@@ -25,14 +25,16 @@ import { durations, fadeText, only, reducedMotion, setHidden } from "../ui/motio
 const STEP_WORDS: Record<Step, Message> = { sent: "stepSent", thinking: "stepThinking", writing: "stepWriting", classifying: "stepClassifying", done: "stepDone" };
 
 /**
- * The floating panel shows the live transcript, and the summary once it is wide enough. The bar is the same in its three
- * sizes (the pill, the standard size and the expanded one): the recording dot and the time, one indicator of what the
- * summary work does, Pause, Stop and the menu. It keeps nothing in web storage: the text lives in `LiveModel` and in the
+ * The floating panel shows the live transcript, and the summary once it is wide enough. Its three sizes (the pill, the
+ * standard size and the expanded one) share one bar: the recording dot and the time, the tabs of the text and the notes,
+ * the words as heard or corrected, Pause, Stop and the menu. The pill keeps the time, the buttons, one indicator of what
+ * the summary work does and how many meetings wait. A double press on the bar goes to the next size, and so does an edge
+ * dragged past the least or the most of a size (`Slot` of `floating.rs`). It keeps nothing in web storage: the text lives in `LiveModel` and in the
  * vault, and the window shows from an incognito web view. A browser opens it with `floating.html?preview` and plays a sample
  * meeting.
  */
 
-const ICONS = { ALargeSmall, AlignLeft, AppWindow, ArrowDown, AudioLines, Bold, Highlighter, List, Check, Clock, Columns2, Ellipsis, ExternalLink, EyeOff, Minus, Monitor, Pause, Pencil, Play, RotateCcw, Sparkles, SpellCheck, Square, SunMedium, Type, TriangleAlert, X };
+const ICONS = { ALargeSmall, AlignLeft, AppWindow, ArrowDown, AudioLines, Bold, Highlighter, Hourglass, List, Check, Circle, CircleCheck, CircleHelp, Clock, Columns2, Ellipsis, ExternalLink, EyeOff, Minus, Monitor, Pause, Pencil, Play, RotateCcw, Sparkles, SpellCheck, Square, SunMedium, TriangleAlert, X };
 const ICON_ATTRS = { "aria-hidden": "true", "stroke-width": 1.75 };
 /** Draws the icons that are new. A drawn icon drops `data-lucide`, so the next call leaves it (and a press on it) alone. */
 function drawIcons(): void {
@@ -52,17 +54,27 @@ const INDICATOR_WORDS: Record<Indicator, Message> = { failed: "floatFailed", wor
 const POLL_MS = 2000;
 /** The window of each size as it first opens (`Slot::standard` of `floating.rs`): a browser preview with `stage` draws
  * the panel at it, so its menu shows outside the panel as in the app. */
-const STAGE: Record<FloatingSize, [number, number]> = { minimal: [200, 46], compact: [340, 400], expanded: [660, 420] };
+const STAGE: Record<FloatingSize, [number, number]> = { minimal: [232, 46], compact: [340, 400], expanded: [660, 420] };
+
+/** The size after each one, for a double press on the bar. */
+const NEXT_SIZE: Record<FloatingSize, FloatingSize> = { minimal: "compact", compact: "expanded", expanded: "minimal" };
+/** How long "Llamada con Carlos guardada" shows after the recording goes back to the meeting that waited. */
+const OTHER_SAVED_MS = 6000;
 
 export function mountFloating(root: HTMLElement, bridge: Bridge, language: Language, demo = false, staged = false) {
   const t = (key: Message): string => messages[language][key] ?? messages.en[key];
   const model = new LiveModel();
 
-  let layout: WindowState = { look: null, size: "expanded", opacity: 100 };
+  let layout: WindowState = { look: null, size: "expanded", opacity: 40 };
   /** When this page read the recording, to tick the clock between reads. */
   let readAt = Date.now();
   let ended = false;
   let lastMeeting: string | null = null;
+  /** The recordings that wait while this one runs, the last one left first. */
+  let held: LiveRecording[] = [];
+  /** The title of the meeting that ended when the recording went back to one that waited. */
+  let otherSaved: string | null = null;
+  let otherTimer: number | undefined;
   let actionError = false;
   let liveFormat = false;
   let engines: SpeechEngine[] = [];
@@ -157,8 +169,21 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   stopButton.classList.add("float-stop");
   const moreButton = control("ellipsis", "floatMenu", () => undefined);
   moreButton.classList.add("float-more");
-  const actions = h("div", { class: "float-actions" }, pauseButton, stopButton, moreButton);
-  const bar = h("header", { class: "float-bar" }, rec, indicatorBox, actions);
+  // "Transcripción | Notas": the same column shows the live text or the notes of the meeting (not in the pill).
+  const paneGroup = segmentsGroup({ name: "pane", label: t("liveTranscript"), icons: true, fit: true, class: "float-pane-segments" });
+  fillSegments(paneGroup, { name: "pane" }, [{ value: "text", label: t("liveTranscript"), icon: "align-left" }, { value: "notes", label: t("liveNotes"), icon: "pencil" }]);
+  for (const button of paneGroup.querySelectorAll<HTMLElement>("[data-pane]")) button.dataset.tipKey = button.dataset.pane === "notes" ? "liveNotes" : "liveTranscript";
+  paneGroup.addEventListener("click", event => {
+    const button = (event.target as Element).closest<HTMLElement>("[data-pane]");
+    if (button) changePane(button.dataset.pane === "notes" ? "notes" : "text");
+  });
+  // "aa | Aa": the words as heard, or corrected, for the lines that the formatting changed.
+  const format = formatSwitch(model, t);
+  // The pill says how many meetings wait; the larger sizes list them.
+  const heldCount = h("span", {});
+  const heldBadge = h("span", { class: "float-held-badge", hidden: true }, icon("pause"), heldCount);
+  const actions = h("div", { class: "float-actions" }, format.root, pauseButton, stopButton, moreButton);
+  const bar = h("header", { class: "float-bar" }, rec, paneGroup, indicatorBox, heldBadge, actions);
   // The cross of the question is the library's, which words it in English: this page says it in its language.
   askStop.no.setAttribute("aria-label", t("cancel"));
   askStop.no.parentElement?.setAttribute("data-tip", t("cancel"));
@@ -166,9 +191,6 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   // --- The transcript ----------------------------------------------------------------------------------------------
 
   const transcript = h("div", { class: "float-transcript", role: "log", "aria-live": "off" });
-  // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
-  const original = originalToggle(model, t);
-  original.root.title = t("liveOriginalTip");
   const transcriptScroll = h("div", { class: "float-scroll" }, transcript);
   // "To the newest": shown while the person reads back, so new lines never pull them down.
   const endButton = h("button", { type: "button", class: "live-end", "aria-label": t("liveToEnd") }, icon("arrow-down"));
@@ -179,29 +201,20 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   audioSettings.addEventListener("click", () => {
     (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch(() => undefined);
   });
-  // "Transcripción | Notas": the same column shows the live text or the notes of the meeting (not in the pill).
   const writing = floatWriting(t, bridge, demo, drawIcons);
   writing.root.removeAttribute("aria-labelledby");
   writing.root.setAttribute("aria-label", t("liveNotes"));
-  const paneGroup = segmentsGroup({ name: "pane", label: t("liveTranscript"), icons: true, fit: true, class: "float-pane-segments" });
-  fillSegments(paneGroup, { name: "pane" }, [{ value: "text", label: t("liveTranscript"), icon: "align-left" }, { value: "notes", label: t("liveNotes"), icon: "pencil" }]);
-  paneGroup.addEventListener("click", event => {
-    const button = (event.target as Element).closest<HTMLElement>("[data-pane]");
-    if (button) changePane(button.dataset.pane === "notes" ? "notes" : "text");
-  });
   const textPane = h("div", { class: "float-text-pane", id: "float-pane-text" },
     h("div", { class: "float-scroll-wrap" }, transcriptScroll, endButton), status, audioSettings);
   const transcriptColumn = h("section", { class: "float-column", "aria-label": t("liveTranscript") },
-    h("div", { class: "float-heading-row" }, paneGroup, original.root),
     h("div", { class: "float-panes" }, textPane, writing.root));
 
   // --- The summary: its button, in the strip of the standard size and in the column of the expanded one ---------------
 
   type SummaryControl = { root: HTMLButtonElement; draw(state: SummaryButton): void };
   function summaryControl(): SummaryControl {
-    const word = h("span", { class: "float-sum-word" });
     const button = h("button", { type: "button", class: "float-sum", "data-state": "idle" },
-      icon("sparkles"), h("span", { class: "float-ring", "aria-hidden": "true" }), icon("check"), icon("rotate-ccw"), word);
+      icon("sparkles"), h("span", { class: "float-ring", "aria-hidden": "true" }), icon("check"), icon("rotate-ccw"));
     button.addEventListener("click", async () => {
       const state = button.dataset.state;
       if (state === "working" || state === "queued") return;
@@ -222,7 +235,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
         };
         button.dataset.state = state;
         button.setAttribute("aria-disabled", String(state === "working" || state === "queued"));
-        fadeText(word, words[state]);
+        button.setAttribute("aria-label", words[state]);
+        button.dataset.tip = words[state];
       },
     };
   }
@@ -244,7 +258,6 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     h("div", { class: "float-heading-row" }, age, columnButton.root),
     stageBox.root, failBox.root,
     h("div", { class: "float-scroll" }, summaryBody));
-  summaryColumn.inert = true;
 
   const body = h("div", { class: "float-body" }, transcriptColumn, summaryColumn);
 
@@ -277,7 +290,15 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const alertText = h("span", { class: "float-suggest-text" });
   const alert = h("div", { class: "float-suggest float-warning", role: "status" },
     h("div", { class: "float-suggest-inner" }, alertText, control("external-link", "liveOpen", open)));
-  const notes = h("div", { class: "float-notes" }, alert, suggest, screenNote);
+  // Which meeting this is, once it has a name of its own or others wait, and the ones that wait.
+  const titleText = h("strong", {});
+  const titleApp = h("span", {});
+  const titleRow = h("p", { class: "float-title", hidden: true }, titleText, titleApp);
+  const heldRows = h("div", { class: "float-held", hidden: true });
+  const notes = h("div", { class: "float-notes" }, titleRow, heldRows, alert, suggest, screenNote);
+  /** Another meeting ended and this one goes on: said at the bottom for a few seconds. */
+  const otherText = h("span", {});
+  const otherNote = h("p", { class: "float-other", role: "status", "data-open": "false" }, icon("check"), otherText);
 
   // --- The menu ----------------------------------------------------------------------------------------------------
 
@@ -349,8 +370,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   viewButton.addEventListener("click", () => open().catch(() => {}));
   const saved = h("div", { class: "float-saved", role: "status", hidden: true }, savedText, viewButton);
 
-  const grip = h("span", { class: "float-grip", "aria-hidden": "true" });
-  const frame = h("div", { class: "float", "data-size": "expanded", "data-look": "plain", "data-confirm-bounds": "" }, bar, notes, body, strip, saved, grip);
+  const frame = h("div", { class: "float", "data-size": "expanded", "data-look": "plain", "data-confirm-bounds": "" }, bar, notes, body, strip, saved, otherNote);
   frame.setAttribute("aria-label", t(demo ? "floatDemoAbout" : "liveWindow"));
   frame.toggleAttribute("data-demo", demo);
   root.replaceChildren(frame);
@@ -403,6 +423,32 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     menuHost.refresh();
   }
 
+  const nameOf = (recording: LiveRecording): string => meetingTitle({ title: recording.title ?? "", titleAuto: !recording.title, app: recording.app ?? null }, t);
+
+  let drawnHeld = "";
+  /** The meetings that wait: each one says its name and its time, opens in the app, and takes the recording back. */
+  function drawHeld(): void {
+    const shown = ended ? [] : held;
+    setHidden(heldRows, shown.length === 0);
+    setHidden(heldBadge, shown.length === 0);
+    setText(heldCount, String(shown.length));
+    heldBadge.setAttribute("aria-label", fill(t("floatHeldCount"), { n: shown.length }));
+    const now = JSON.stringify(shown.map(other => [other.id, other.title, other.seconds]));
+    if (now === drawnHeld) return;
+    drawnHeld = now;
+    heldRows.replaceChildren(...shown.map(other => {
+      const title = nameOf(other);
+      const show = h("button", { type: "button", class: "float-held-open", title }, h("strong", {}, title), h("span", {}, t("livePausedListening")));
+      show.addEventListener("click", () => bridge.openInApp(other.id).catch(failed));
+      return h("div", { class: "float-held-row" }, icon("pause"), show, h("time", {}, clock(other.seconds)),
+        control("play", "floatResumeThis", async () => {
+          await writing.flush();
+          await bridge.resume(other.id);
+          await poll();
+        }));
+    }));
+  }
+
   function render(): void {
     const recording = model.recording;
     const paused = !!recording?.paused;
@@ -415,6 +461,17 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     frame.dataset.paused = String(paused);
     frame.dataset.ended = String(ended);
     frame.style.setProperty("--float-glass", String(layout.opacity / 100));
+    drawHeld();
+    setHidden(titleRow, ended || !recording || (!recording.title && held.length === 0));
+    if (recording) {
+      const title = nameOf(recording);
+      const app = appName(recording.app) ?? "";
+      setText(titleText, title);
+      titleText.title = title;
+      setText(titleApp, title.includes(app) ? "" : app);
+    }
+    otherNote.dataset.open = String(otherSaved !== null);
+    if (otherSaved !== null) setText(otherText, fill(t("floatOtherSaved"), { title: otherSaved }));
     const firstLoss = recording?.firstLossMs;
     const interrupted = model.transcription === "unavailable";
     const partial = recording?.partial || model.transcription === "incomplete";
@@ -437,9 +494,12 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     suggest.dataset.open = String(suggestion !== null);
     suggest.inert = !suggestion;
     const screenState = model.screen.state;
-    const screenShown = !ended && !paused && (screenState === "searching" || screenState === "denied" || screenState === "failed");
+    const screenShown = !ended && !paused && (screenState === "searching" || screenState === "denied" || screenState === "failed"
+      // Something stops the pictures of a shared screen, or there are some to say.
+      || (model.screen.state === "following" && (model.pictures.length > 0 || (!!model.screen.why && model.screen.why !== "nobody" && model.screen.why !== "noFrames"))));
     if (screenShown) {
-      setText(screenText, screenWords(model.screen, t));
+      // The panel is narrow: what became of the captures, without the window that is followed.
+      setText(screenText, model.screen.state === "following" ? picturesWords(model.pictures.length, model.screen.why, t) : screenWords(model.screen, model.pictures.length, t));
       screenText.title = screenText.textContent ?? "";
     }
     screenNote.dataset.open = String(screenShown);
@@ -447,12 +507,10 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     // The marked lines keep their highlight; a line is marked from the button that its hover shows.
     const marked = markedIds(model.segments.values(), model.marks, model.marked);
     drawTranscript(model.turns, {
-      translate: t, names: model.names, marked, onMark: ended ? undefined : markLine,
+      translate: t, names: model.names, marked, pauses: recording?.pauses, onMark: ended ? undefined : markLine,
       // The names that wait for a yes show with their answers; the names are not buttons here.
       proposals: model.proposals, pending: model.peopleData.pending, identifying: t("floatIdentifying"), onAnswer: ended ? undefined : answer,
     });
-    original.draw();
-    setHidden(original.root, pane === "notes");
     const note = warning();
     if (note) fadeText(status, note);
     setHidden(status, note === "");
@@ -465,6 +523,11 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     const working = model.working.running || model.working.final;
     const summaryFailed = model.summaryFailed && !working && !model.queued;
     const formatFailed = model.formatCode !== null && !model.working.format;
+    const formatWhy = formatFailed ? formatWords({ working: false, code: model.formatCode }, t) : "";
+    format.draw(formatWhy || (model.working.format ? t("liveFormatting") : model.formatted ? undefined : t("floatFormatNone")));
+    format.root.toggleAttribute("data-working", model.working.format && !ended);
+    format.root.toggleAttribute("data-failed", formatFailed);
+    // The pill has no other place for it: the larger sizes say it beside the summary and in the format switch.
     const kind = ended ? null : indicatorOf({ failed: summaryFailed || formatFailed, summarizing: working, correcting: model.working.format, queued: model.queued && !working });
     if (kind) {
       const reason = reasonOf(kind);
@@ -484,10 +547,11 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     const since = model.summaryAt === null ? t("floatSummaryNone") : fill(t("floatSummaryAge"), { age: ago((Date.now() - model.summaryAt) / 1000) });
     const why = summaryFailed ? t(failureKey(model.summaryCode)) : "";
     const stage = working ? (model.stage ? stageWords(model.stage, t) : t("liveStageSending")) : "";
-    setText(age, since);
+    setText(age, formatWhy || since);
+    age.dataset.failed = String(!!formatWhy);
     // The strip says the same in one line: the age, the stage that works, or why it failed.
-    setText(stripText, summaryFailed ? why : working ? stage : since);
-    stripText.dataset.failed = String(summaryFailed);
+    setText(stripText, summaryFailed ? why : working ? stage : formatWhy || since);
+    stripText.dataset.failed = String(summaryFailed || !!formatWhy);
     if (working) {
       setText(stageText, stage);
       setText(stagePercent, step);
@@ -496,7 +560,6 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     if (summaryFailed) setText(failText, why);
     failBox.set(summaryFailed);
     summaryColumn.dataset.working = String(working || model.queued);
-    original.root.dataset.size = layout.size;
     for (const button of paneGroup.querySelectorAll<HTMLElement>("[data-pane]")) button.setAttribute("aria-pressed", String(button.dataset.pane === pane));
     if (ended && !finished) {
       finished = true;
@@ -524,6 +587,13 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   // --- Controls ----------------------------------------------------------------------------------------------------
 
+  /** The notes are not in the pill: the editor lets go there, and takes the window back when a larger size returns. */
+  function resized(before: FloatingSize): void {
+    if (pane !== "notes" || ended || before === layout.size) return;
+    if (layout.size === "minimal") writing.leave();
+    else if (before === "minimal") void writing.enter();
+  }
+
   /** Moves to a size. The columns fade out, the window glides to its new size (the system's animation, about a fifth of a
    * second), and the columns of the new size fade in. In the app the menu closes with the resize. */
   async function choose(size: FloatingSize): Promise<void> {
@@ -539,11 +609,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       layout = { ...layout, size };
       render();
       layout = { ...(await bridge.setWindow({ size })), look: layout.look };
-      // The notes are not in the pill: the editor lets go there, and takes the window back when a larger size returns.
-      if (pane === "notes" && !ended) {
-        if (size === "minimal") writing.leave();
-        else if (before.size === "minimal") void writing.enter();
-      }
+      resized(before.size);
       if (glide) await wait(RESHAPE_MS + SETTLE_MS);
     } catch (error) {
       layout = before;
@@ -620,10 +686,17 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   // --- State -------------------------------------------------------------------------------------------------------
 
   async function poll(): Promise<void> {
-    const recording = await bridge.recording();
+    const now = await bridge.current();
+    const recording = now.recording;
     readAt = Date.now();
     if (recording) {
       const changed = lastMeeting !== recording.id;
+      // The recording went back to this meeting because another one ended: that one is saved.
+      if (changed && !ended && model.recording && held.some(other => other.id === recording.id) && !now.held.some(other => other.id === lastMeeting)) {
+        otherSaved = nameOf(model.recording);
+        window.clearTimeout(otherTimer);
+        otherTimer = window.setTimeout(() => { otherSaved = null; render(); }, OTHER_SAVED_MS);
+      }
       lastMeeting = recording.id;
       if (ended || changed) {
         // A new recording while the old one's end still shows: start over.
@@ -636,21 +709,22 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     } else if (lastMeeting) {
       ended = true;
     }
+    held = now.held;
     choosing = pendingChoice(choosing, recording, Date.now());
     model.setRecording(recording ?? (ended && model.recording ? { ...model.recording, paused: false } : null));
     render();
   }
 
-  // The corner resizes the window (`startResizeDragging`), with the resize cursor over it.
-  grip.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    void bridge.resize().catch(() => {});
-  });
-  // The whole window is a drag handle, except its buttons and the list (Tauri: `startDragging` from a primary press).
-  frame.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest("button, a, input, .float-scroll, .float-grip, .float-menu, .float-indicator")) return;
-    void bridge.drag().catch(() => {});
+  // The whole window is a drag handle, except its buttons and the list (Tauri: `startDragging` from a primary press). The
+  // system takes the pointer for the move, so the second press of a double one is read here, and it changes the size.
+  frame.addEventListener("mousedown", event => {
+    if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest("button, a, input, .segments, .float-scroll, .float-menu, .float-indicator, .confirm-card")) return;
+    if (event.detail === 2 && event.target.closest(".float-bar")) {
+      event.preventDefault();
+      choose(NEXT_SIZE[layout.size]).catch(failed);
+    } else if (event.detail < 2) {
+      void bridge.drag().catch(() => {});
+    }
   });
   frame.addEventListener("pointerenter", () => frame.setAttribute("data-hover", ""));
   frame.addEventListener("pointerleave", () => frame.removeAttribute("data-hover"));
@@ -658,7 +732,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   // The glass of the panel follows the slider at once; the app keeps the number for the next recording. Moves that come
   // while one is on its way are folded into the last.
-  let applied = 100;
+  let applied = 40;
   let sending = false;
   async function applyOpacity(opacity: number): Promise<void> {
     layout = { ...layout, opacity };
@@ -684,7 +758,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   async function start(): Promise<void> {
     mountSegments();
-    const state = await bridge.live();
+    const [state, now] = await Promise.all([bridge.live(), bridge.current()]);
+    held = now.held;
     layout = { ...state.window };
     applied = layout.opacity;
     liveFormat = state.liveFormat ?? false;
@@ -696,7 +771,10 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       // The floating window shows the names that the person gave and the ones that wait for a yes. It never shows a popover or a picture.
       voices: event => model.voicesEvent(event),
       window: next => {
-        layout = { ...layout, look: next.look, opacity: next.opacity };
+        const before = layout.size;
+        // A dragged edge went into another size. While the page moves to one that it chose, only it says the size.
+        layout = { ...layout, look: next.look, opacity: next.opacity, size: reshaping ? before : next.size };
+        resized(before);
         render();
       },
     });

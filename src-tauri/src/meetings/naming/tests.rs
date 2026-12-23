@@ -165,35 +165,134 @@ fn a_merge_after_the_end_pass_moves_only_the_speaker_of_the_lines_that_stand() {
 fn a_named_voice_is_known_in_later_meetings_and_only_a_voice_that_sounds_like_it_takes_the_name() {
     let f = fixture();
     let first = meeting(&f);
-    f.vault.put_voiceprint(Some(&first), &Voiceprint { id: "v1".into(), name: None, embedding: direction(0, 0.1) }).unwrap();
-    f.vault.put_voiceprint(Some(&first), &Voiceprint { id: "v2".into(), name: None, embedding: direction(1, 0.1) }).unwrap();
+    f.vault.put_voiceprint(Some(&first), &Voiceprint { id: "v1".into(), name: None, embedding: direction(0, 0.1), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
+    f.vault.put_voiceprint(Some(&first), &Voiceprint { id: "v2".into(), name: None, embedding: direction(1, 0.1), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     f.naming.name(&first, "v1", "Laura Méndez").unwrap();
     f.naming.name(&first, "v2", "Carlos Vega").unwrap();
     assert_eq!(f.naming.known().unwrap().iter().map(|voice| voice.name.as_str()).collect::<Vec<_>>(), vec!["Carlos Vega", "Laura Méndez"]);
 
     // The next meeting hears a voice like Laura's and one like nobody's.
     let second = meeting(&f);
-    f.naming.voice_heard(&second, "v1", &direction(0, 0.3), 9_000);
-    f.naming.voice_heard(&second, "v2", &direction(3, 0.0), 9_000);
+    f.naming.voices_heard(&second, &[("v1".into(), direction(0, 0.3), 9_000), ("v2".into(), direction(3, 0.0), 9_000)]);
     let voices = f.vault.voices(&second).unwrap();
     assert_eq!(voices.names.get("v1").map(String::as_str), Some("Laura Méndez"));
     assert!(voices.known.contains_key("v1"), "the view says the name came from a known voice");
     assert!(!voices.names.contains_key("v2"));
     // Too little speech does not name a voice, and a name the person gave is never replaced.
     let third = meeting(&f);
-    f.naming.voice_heard(&third, "v1", &direction(0, 0.0), 2_000);
+    f.naming.voices_heard(&third, &[("v1".into(), direction(0, 0.0), 2_000)]);
     assert!(f.vault.voices(&third).unwrap().names.is_empty());
     f.naming.name(&third, "v1", "Otra Persona").unwrap();
-    f.naming.voice_heard(&third, "v1", &direction(0, 0.0), 9_000);
+    f.naming.voices_heard(&third, &[("v1".into(), direction(0, 0.0), 9_000)]);
     assert_eq!(f.vault.voices(&third).unwrap().names["v1"], "Otra Persona");
+}
+
+/// Two people known from an earlier meeting: Laura (axis 0) and Carlos (axis 1).
+fn two_known(f: &Fixture) -> String {
+    let id = meeting(f);
+    for (voice, axis, name) in [("v1", 0, "Laura Méndez"), ("v2", 1, "Carlos Vega")] {
+        f.vault.put_voiceprint(Some(&id), &Voiceprint { id: voice.into(), embedding: direction(axis, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
+        f.naming.name(&id, voice, name).unwrap();
+    }
+    id
+}
+
+fn sound(voice: &str, embedding: Vec<f32>) -> (String, Vec<f32>, u64) {
+    (voice.into(), embedding, 9_000)
+}
+
+#[test]
+fn a_person_names_one_voice_and_an_early_guess_does_not_stay() {
+    let f = fixture();
+    two_known(&f);
+    let id = meeting(&f);
+    let names = || f.vault.voices(&id).unwrap().names;
+    f.naming.voices_heard(&id, &[sound("v1", direction(0, 0.6))]);
+    assert_eq!(names()["v1"], "Laura Méndez");
+    // A voice that is clearly nearer to Laura takes the name, and the first loses it.
+    f.naming.voices_heard(&id, &[sound("v1", direction(0, 0.6)), sound("v2", direction(0, 0.0))]);
+    assert_eq!(names(), BTreeMap::from([("v2".to_owned(), "Laura Méndez".to_owned())]));
+    // Two voices as near as each other: in doubt nobody takes it.
+    f.naming.voices_heard(&id, &[sound("v1", direction(0, 0.1)), sound("v2", direction(0, 0.0))]);
+    assert!(names().is_empty());
+    assert!(f.vault.voices(&id).unwrap().known.is_empty());
+    // Once the person said who Laura is, no other voice is called Laura.
+    f.naming.name(&id, "v1", "Laura Méndez").unwrap();
+    f.naming.voices_heard(&id, &[sound("v1", direction(0, 0.6)), sound("v2", direction(0, 0.0))]);
+    assert_eq!(names(), BTreeMap::from([("v1".to_owned(), "Laura Méndez".to_owned())]));
+}
+
+#[test]
+fn a_no_to_the_name_of_a_known_voice_holds_for_the_rest_of_the_meeting() {
+    let f = fixture();
+    two_known(&f);
+    let id = meeting(&f);
+    f.naming.voices_heard(&id, &[sound("v1", direction(0, 0.0))]);
+    f.vault.edit_meta(&id, |meta| meta.people = vec!["Laura Méndez".into(), "Soporte".into()]).unwrap();
+    let view = f.naming.reject(&id, "v1").unwrap();
+    assert!(view.names.is_empty() && view.known.is_empty());
+    assert_eq!(f.vault.read(&id).unwrap().item.people, ["Soporte"], "the name leaves the people of the meeting too");
+    f.naming.voices_heard(&id, &[sound("v1", direction(0, 0.0))]);
+    assert!(f.vault.voices(&id).unwrap().names.is_empty());
+}
+
+#[test]
+fn a_name_on_the_window_that_disagrees_with_the_sound_is_offered_and_one_that_agrees_is_not() {
+    let f = fixture();
+    two_known(&f);
+    let id = meeting(&f);
+    f.naming.voices_heard(&id, &[sound("v1", direction(0, 0.0)), sound("v2", direction(1, 0.0))]);
+    for at in [1_000, 11_000, 21_000] {
+        f.naming.sighted(&id, at, "Olga Prado", "teams");
+        f.naming.sighted(&id, at + 5_000, "Carlos Vega", "teams");
+    }
+    let voices = f.vault.voices(&id).unwrap();
+    assert_eq!((voices.names["v1"].as_str(), voices.names["v2"].as_str()), ("Laura Méndez", "Carlos Vega"));
+    assert_eq!(voices.proposals.keys().collect::<Vec<_>>(), ["v1"]);
+    assert_eq!(voices.view().proposals["v1"].name, "Olga Prado");
+    assert!(f.naming.wants_names(&id), "a guess still needs the window");
+}
+
+#[test]
+fn a_corrected_name_takes_back_what_was_learned() {
+    let f = fixture();
+    let first = two_known(&f);
+    // A second meeting: the person says that Carlos's voice is Laura, and then corrects it.
+    let id = meeting(&f);
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), embedding: direction(1, 0.2), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
+    let samples = |name: &str| f.vault.voiceprints(None).unwrap().into_iter().find(|print| print.name.as_deref() == Some(name)).map(|print| print.samples.into_iter().map(|sample| sample.meeting).collect::<Vec<_>>());
+    f.naming.name(&id, "v1", "Laura Méndez").unwrap();
+    assert_eq!(samples("Laura Méndez").unwrap(), [first.clone(), id.clone()]);
+    f.naming.name(&id, "v1", "Carlos Vega").unwrap();
+    assert_eq!(samples("Laura Méndez").unwrap(), std::slice::from_ref(&first));
+    assert_eq!(samples("Carlos Vega").unwrap(), [first.clone(), id.clone()]);
+    // A known voice that was only ever this mistake goes, and naming again does not add a second sample.
+    f.naming.name(&id, "v1", "Lara").unwrap();
+    assert_eq!(samples("Lara").unwrap(), std::slice::from_ref(&id));
+    f.naming.assign(&id, "v1", Target::Owner {}).unwrap();
+    assert_eq!(samples("Lara"), None);
+    assert_eq!(samples("Carlos Vega").unwrap(), [first]);
+}
+
+#[test]
+fn a_short_voice_teaches_nothing_and_a_known_voice_keeps_its_newest_meetings() {
+    let f = fixture();
+    for n in 0..MAX_SAMPLES + 2 {
+        let id = meeting(&f);
+        let speech_ms = if n == 0 { KNOWN_AFTER_MS - 1 } else { KNOWN_AFTER_MS };
+        f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), embedding: direction(0, n as f32 / 10.0), speech_ms, ..Voiceprint::default() }).unwrap();
+        f.naming.name(&id, "v1", "Laura").unwrap();
+        let known = f.vault.voiceprints(None).unwrap();
+        assert_eq!(known.iter().map(|print| print.samples.len()).collect::<Vec<_>>(), if n == 0 { vec![] } else { vec![n.min(MAX_SAMPLES)] });
+    }
 }
 
 #[test]
 fn known_voices_are_listed_by_name_renamed_and_deleted_and_nothing_of_how_they_sound_is_listed() {
     let f = fixture();
     let id = meeting(&f);
-    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(0, 0.0) }).unwrap();
-    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v2".into(), name: None, embedding: direction(1, 0.0) }).unwrap();
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(0, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v2".into(), name: None, embedding: direction(1, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     f.naming.name(&id, "v1", "Laura Méndez").unwrap();
     f.naming.name(&id, "v2", "Carlos Vega").unwrap();
     let known = f.naming.known().unwrap();
@@ -245,7 +344,7 @@ fn similar_confirmed_names_stay_distinct_until_a_deliberate_full_name_correction
     let f = fixture();
     let id = meeting(&f);
     for (speaker, axis, name) in [("v1", 0, "Laura Méndez"), ("v2", 1, "Laura")] {
-        f.vault.put_voiceprint(Some(&id), &Voiceprint { id: speaker.into(), name: None, embedding: direction(axis, 0.1) }).unwrap();
+        f.vault.put_voiceprint(Some(&id), &Voiceprint { id: speaker.into(), name: None, embedding: direction(axis, 0.1), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
         f.naming.name(&id, speaker, name).unwrap();
     }
     let distinct = f.vault.read(&id).unwrap();
@@ -270,7 +369,7 @@ fn merging_two_variants_survives_reopening_and_recognizes_either_in_a_new_meetin
         let f = fixture();
         let id = meeting(&f);
         for (voice, axis) in [("v1", 0), ("v2", 1)] {
-            f.vault.put_voiceprint(Some(&id), &Voiceprint { id: voice.into(), name: None, embedding: direction(axis, 0.0) }).unwrap();
+            f.vault.put_voiceprint(Some(&id), &Voiceprint { id: voice.into(), name: None, embedding: direction(axis, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
         }
         if !during_recording {
             f.naming.finish(&id);
@@ -289,7 +388,7 @@ fn merging_two_variants_survives_reopening_and_recognizes_either_in_a_new_meetin
         assert!(saved.segments.iter().all(|line| line.speaker.as_deref() == Some("v1")));
         for axis in [0, 1] {
             let next = meeting(&f);
-            reopened.voice_heard(&next, "v1", &direction(axis, 0.0), KNOWN_AFTER_MS);
+            reopened.voices_heard(&next, &[("v1".into(), direction(axis, 0.0), KNOWN_AFTER_MS)]);
             let voices = f.vault.voices(&next).unwrap();
             assert_eq!(voices.names.get("v1").map(String::as_str), Some("Laura Méndez"),
                 "variant {axis}, during recording: {during_recording}");
@@ -304,7 +403,7 @@ fn assigning_myself_is_local_to_the_meeting_and_does_not_enroll_a_voice() {
     let id = meeting(&f);
     let owner = direction(3, 0.2);
     f.vault.put_owner_voice(&owner).unwrap();
-    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(1, 0.0) }).unwrap();
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(1, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     let view = f.naming.assign(&id, "v1", Target::Owner {}).unwrap();
     assert_eq!(view.merged["v1"], YOU);
     assert!(view.names.is_empty());
@@ -336,13 +435,13 @@ fn a_known_identity_is_selected_by_id_and_learned_separately_from_namesakes() {
     let first = "aaaaaaaaaaaaaaaa";
     let second = "bbbbbbbbbbbbbbbb";
     for (voice, axis) in [(first, 0), (second, 1)] {
-        f.vault.put_voiceprint(None, &Voiceprint { id: voice.into(), name: Some("Laura".into()), embedding: direction(axis, 0.0) }).unwrap();
+        f.vault.put_voiceprint(None, &Voiceprint { id: voice.into(), name: Some("Laura".into()), embedding: direction(axis, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     }
     let choose = |voice: &str, known: &str| f.naming.assign(&id, voice, Target::Known { id: known.into() });
     assert_eq!(choose("v1", "bad id"), Err(BAD_NAME));
     assert_eq!(choose("v1", "cccccccccccccccc"), Err(crate::meetings::NOT_FOUND));
     assert!(f.vault.voices(&id).unwrap().names.is_empty());
-    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(1, 0.3) }).unwrap();
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: direction(1, 0.3), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     let view = choose("v1", second).unwrap();
     assert_eq!(view.names["v1"], "Laura");
     assert!(view.known.is_empty());
@@ -373,9 +472,9 @@ fn a_known_voice_deleted_before_the_end_is_not_recreated_at_finish() {
     let f = fixture();
     let meeting = meeting(&f);
     let id = random_id();
-    f.vault.put_voiceprint(None, &Voiceprint { id: id.clone(), name: Some("Pedro".into()), embedding: direction(0, 0.0) }).unwrap();
+    f.vault.put_voiceprint(None, &Voiceprint { id: id.clone(), name: Some("Pedro".into()), embedding: direction(0, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     f.naming.assign(&meeting, "v1", Target::Known { id: id.clone() }).unwrap();
-    f.vault.put_voiceprint(Some(&meeting), &Voiceprint { id: "v1".into(), name: None, embedding: direction(0, 0.1) }).unwrap();
+    f.vault.put_voiceprint(Some(&meeting), &Voiceprint { id: "v1".into(), name: None, embedding: direction(0, 0.1), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     f.naming.delete_known(&id).unwrap();
     f.naming.finish(&meeting);
     assert!(f.naming.known().unwrap().is_empty());
@@ -387,7 +486,7 @@ fn a_renamed_known_voice_does_not_merge_into_a_different_visible_name() {
     let f = fixture();
     let meeting = meeting(&f);
     let id = random_id();
-    f.vault.put_voiceprint(None, &Voiceprint { id: id.clone(), name: Some("Laura".into()), embedding: direction(0, 0.0) }).unwrap();
+    f.vault.put_voiceprint(None, &Voiceprint { id: id.clone(), name: Some("Laura".into()), embedding: direction(0, 0.0), speech_ms: 9_000, ..Voiceprint::default() }).unwrap();
     let choose = |voice| f.naming.assign(&meeting, voice, Target::Known { id: id.clone() }).unwrap();
     choose("v1");
     f.naming.rename_known(&id, "Laura López").unwrap();

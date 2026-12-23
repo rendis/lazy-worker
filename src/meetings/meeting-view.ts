@@ -2,12 +2,12 @@ import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import {
-  ago, appName, clock, followEnd, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording
+  ago, appName, clock, followEnd, LiveModel, markedIds, meetingTitle, formatSwitch, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording
 } from "./meeting-live";
 import { tabset } from "../ui/tabs";
 import { moreMenu, type MenuChoice } from "../ui/menus";
 import { engineOf, SPEECH_MODELS, speechModelName, type SpeechEngine } from "./speech-model";
-import { actionButton, iconButton, suggestionBar } from "../ui/ui";
+import { actionButton, iconButton, suggestionBar, tip } from "../ui/ui";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { desktop } from "../bridge/desktop";
 import { readySpeech } from "../bridge/meeting-asr";
@@ -30,6 +30,8 @@ type Host = {
   previewRecording?: () => Promise<LiveRecording | null>;
   /** The words of the view header while a recording shows: the title of the meeting, and the program and microphone under it. `null` when it stops showing. */
   headline?(words: { title: string; source: string } | null): void;
+  /** Leaves this page for the library; the recording goes on. */
+  back(): void;
   /** Opens the table of the jobs, where the model of this device is downloaded. */
   openJobs?(from: HTMLElement): void;
   /** The summary or the live text is set to the model of this device, which is not downloaded yet. */
@@ -186,7 +188,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   formatOpen.addEventListener("click", () => host.openJobs?.(formatOpen));
   const formatBox = collapse(h("div", { class: "live-screen-row" }, formatLine, formatOpen));
   // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
-  const original = originalToggle(model, t);
+  const original = formatSwitch(model, t);
   // The first time an unnamed voice shows, one line says how to name it. It goes once the person opens a name.
   const hintControl = iconButton({ icon: "x", label: t("liveHintDismiss"), class: "live-hint-dismiss" });
   track(() => hintControl.setLabel(t("liveHintDismiss")));
@@ -307,8 +309,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
       titleInput.blur();
     }
   });
+  // The way back, over the title, as in a saved meeting.
+  const back = tip({ class: "live-back", textKey: "meetingsLiveBack" }, actionButton({ icon: "arrow-left", label: bind(h("span"), "docBack"), onClick: () => host.back() }));
   const root = h("div", { class: "live meeting-paper-scroll", hidden: true },
-    h("div", { class: "meeting-paper meeting-live-paper" }, meetingHeading, capsule, suggestBox.root, gap.root, partial.root,
+    h("div", { class: "meeting-paper meeting-live-paper" }, back, meetingHeading, capsule, suggestBox.root, gap.root, partial.root,
       notesPanel, h("div", { class: "live-heading-row" }, tabs.bar, original.root, age, refreshTip), tabs.panels));
   bind(root, "liveInProgress", "aria-label");
   const participants = meetingParticipants(host, root);
@@ -366,7 +370,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
       applied: next => model.voicesEvent({ kind: "voices", meeting: id, voices: next }),
     } : null);
     drawTranscript(model.turns, {
-      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks, model.marked), onMark: markLine, proposals: model.proposals, pending: model.peopleData.pending,
+      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks, model.marked), onMark: markLine, pauses: recording?.pauses, proposals: model.proposals, pending: model.peopleData.pending,
       onVoice: (turn, head) => nameVoice(turn.speaker, head),
       pictures: {
         list: model.pictures, url: picture => desktop.meetingPictureUrl(model.meeting ?? "", picture.id), caption: picture => pictureCaption(t, picture),
@@ -387,7 +391,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
     audioPane = code === "meetingsMicrophoneDenied" ? "microphone" : "audio";
     setHidden(audioSettings, (code !== "meetingsAudioSilent" && code !== "meetingsMicrophoneDenied") || paused);
     // The screen watcher: why shared screens and names are read, or not. Nothing but the state and a program's name.
-    const screen = screenWords(model.screen, t);
+    const screen = screenWords(model.screen, model.pictures.length, t);
     if (screen !== "") setText(screenText, screen);
     screenBox.set(screen !== "");
     screenLine.dataset.state = model.screen.state;

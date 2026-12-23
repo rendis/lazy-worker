@@ -103,6 +103,8 @@ enum Job {
     Final(Speaker, Chunk, Instant),
     Glance(Glance),
     Closed(Speaker),
+    /// Another call is recorded meanwhile: the model goes until audio comes again.
+    Rest,
 }
 
 /// The audio of a phrase that is still being said.
@@ -529,7 +531,13 @@ impl Transcription {
         // What each channel shows as provisional text now, so a repeat is not sent twice.
         let mut shown: [String; 2] = Default::default();
         let mut pacing = Pacing::default();
-        // The session that stands when the audio ends, for the end-of-meeting pass; none when the helper is gone.
+        // Held while the audio of this recording comes. A recording on hold lets it go with its model, so the call that is
+        // answered, and the end passes, have the GPU.
+        let mut turn = Some(turn);
+        // The job that ended a rest.
+        let mut next: Option<Job> = None;
+        // The session that stands when the audio ends, for the end-of-meeting pass (which opens its own after a rest); none
+        // when the helper is gone.
         let session = loop {
             // A change of speech model waits for the job in hand to end, and takes place before the next one.
             let wanted = model.wanted.lock().unwrap().take();
@@ -538,10 +546,10 @@ impl Transcription {
                 session = again;
                 pacing.reopened();
             }
-            let job = match waiting.recv_timeout(SWITCH_POLL) {
+            let job = match next.take().map_or_else(|| waiting.recv_timeout(SWITCH_POLL), Ok) {
                 Ok(job) => job,
                 Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break Some(session),
+                Err(RecvTimeoutError::Disconnected) => break Some(Some(session)),
             };
             let (speaker, chunk, queued) = match job {
                 Job::Final(speaker, chunk, queued) => (speaker, chunk, queued),
@@ -569,6 +577,33 @@ impl Transcription {
                     // Rest as long as the reading took, so glances use at most half of the model's time.
                     pace.rest_until.store(pace.since.elapsed().as_millis() as u64 + started.elapsed().as_millis() as u64, Ordering::Release);
                     pace.waiting.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
+                Job::Rest => {
+                    pace.waiting.fetch_sub(1, Ordering::AcqRel);
+                    // What was said is whole before the wait: nothing else comes to end the last phrase.
+                    let rest = ledger.flush();
+                    self.keep(meeting, &mut ledger, rest, events, &warn);
+                    drop(session);
+                    turn = None;
+                    let Ok(job) = waiting.recv() else { break Some(None) };
+                    turn = Some(self.turns.begin());
+                    next = Some(job);
+                    events(Event::State { meeting: meeting.to_owned(), state: "loading" });
+                    session = match self.open(settings) {
+                        Ok(again) => again,
+                        Err(code) => {
+                            // `recover` hears the queue out as lost, so the job in hand goes the same way.
+                            if let Some(Job::Final(_, chunk, _)) = next.take() {
+                                lost(&pace.losses, Reason::Model, &chunk);
+                            }
+                            pace.waiting.fetch_sub(1, Ordering::AcqRel);
+                            let Some(again) = self.recover(meeting, settings, &waiting, events, pace, code) else { break None };
+                            again
+                        }
+                    };
+                    pacing.reopened();
+                    events(Event::State { meeting: meeting.to_owned(), state: "ready" });
                     continue;
                 }
                 Job::Closed(speaker) => {
@@ -688,7 +723,7 @@ impl Transcription {
     /// vault go (`guard`): waiting for its turn and reading, it never keeps the vault from locking. A vault that locks
     /// stops it (`Rereader::window`), and its audio goes as for any pass that fails.
     #[allow(clippy::too_many_arguments)]
-    fn improve(&self, meeting: &str, session: Box<dyn Listening>, read: &Pass, ledger: &mut Ledger, turns: Option<&[Turn]>, events: &Events, losses: &Losses, guard: &mut Option<RecordingGuard>) {
+    fn improve(&self, meeting: &str, session: Option<Box<dyn Listening>>, read: &Pass, ledger: &mut Ledger, turns: Option<&[Turn]>, events: &Events, losses: &Losses, guard: &mut Option<RecordingGuard>) {
         let Some(store) = self.audio.lock().unwrap().clone() else { return };
         let audio = match store.finish(meeting) {
             Ok(audio) => audio,
@@ -733,10 +768,10 @@ impl Transcription {
     /// The pass itself: what the audio says, realigned to the live lines and sealed in their place. `Ok(None)` when the
     /// pass keeps the live text (it heard too little, or the meeting let its transcript go).
     #[allow(clippy::too_many_arguments)]
-    fn hear_again(&self, meeting: &str, session: Box<dyn Listening>, read: &Pass, audio: &audio::Audio, ledger: &mut Ledger, turns: Option<&[Turn]>, since: u64) -> Result<Option<Vec<Segment>>, Code> {
+    fn hear_again(&self, meeting: &str, session: Option<Box<dyn Listening>>, read: &Pass, audio: &audio::Audio, ledger: &mut Ledger, turns: Option<&[Turn]>, since: u64) -> Result<Option<Vec<Segment>>, Code> {
         // One pass at a time, in the order the recordings ended. A pass that waits for another lets its helper go first, and
         // stops waiting when its meeting lets the transcript go or the vault locks.
-        let mut session = Some(session);
+        let mut session = session;
         let turn = self.turns.line_up();
         if !self.turns.first(&turn) {
             session = None;
@@ -909,11 +944,17 @@ impl Transcription {
             events(Event::Segments { meeting: meeting.to_owned(), segments: changed });
         }
         diagnostics::note(format_args!("speakers applied={} speakers={} phrases={}", refresh.generation, speakers.len(), targets.len()));
-        for (id, (print, speech_ms)) in ledger.prints() {
-            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: id.clone(), name: None, embedding: print.clone() });
-            if let Some(naming) = &naming {
-                naming.voice_heard(meeting, &id, &print, speech_ms);
-            }
+        self.keep_prints(meeting, ledger.sounding());
+    }
+
+    /// Every voice of the meeting as it sounds now: the vault keeps the prints, and the known voices name them.
+    fn keep_prints(&self, meeting: &str, voices: Vec<(String, Vec<f32>, u64)>) {
+        for (id, embedding, speech_ms) in &voices {
+            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: id.clone(), embedding: embedding.clone(), speech_ms: *speech_ms, ..Voiceprint::default() });
+        }
+        let naming = self.naming.lock().unwrap().clone();
+        if let Some(naming) = naming {
+            naming.voices_heard(meeting, &voices);
         }
     }
 
@@ -1034,7 +1075,7 @@ impl Transcription {
         }
         for index in std::mem::take(&mut ledger.new_voices) {
             let voice = ledger.book.voice(index);
-            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: voice.id.clone(), name: None, embedding: voice.centroid.clone() });
+            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: voice.id.clone(), embedding: voice.centroid.clone(), speech_ms: voice.speech_ms(), ..Voiceprint::default() });
         }
         if !kept.is_empty() {
             events(Event::Segments { meeting: meeting.to_owned(), segments: kept });
@@ -1060,12 +1101,11 @@ impl Transcription {
         }
         // A voice that has spoken long enough is measured against the known voices.
         if let Some(naming) = &naming {
-            for index in std::mem::take(&mut ledger.touched) {
-                let voice = ledger.book.voice(ledger.book.resolve(index));
-                naming.voice_heard(meeting, &voice.id, &voice.centroid, voice.speech_ms());
+            if ledger.touched {
+                naming.voices_heard(meeting, &ledger.sounding());
             }
         }
-        ledger.touched.clear();
+        ledger.touched = false;
     }
 
     /// The final pass, when the recording ends: pyannote's clustering over every embedding of the meeting decides who
@@ -1090,9 +1130,7 @@ impl Transcription {
         if !changed.is_empty() {
             events(Event::Segments { meeting: meeting.to_owned(), segments: changed });
         }
-        for (id, embedding, _) in &done.voices {
-            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: id.clone(), name: None, embedding: embedding.clone() });
-        }
+        self.keep_prints(meeting, done.voices);
     }
 }
 
@@ -1198,8 +1236,8 @@ struct Ledger {
     book: voices::Book,
     /// Voices made by the last chunk, for the writer to store.
     new_voices: Vec<usize>,
-    /// Voices that the last chunk measured, for the writer to compare with the known voices.
-    touched: Vec<usize>,
+    /// The last chunk measured a voice, so the writer compares the voices of the meeting with the known ones.
+    touched: bool,
     /// The vault refused a segment and the person was told.
     warned: bool,
     /// What the meeting said lately, to tell a microphone that only hears the speakers from a person who talks.
@@ -1337,6 +1375,18 @@ impl Ledger {
         sums.into_iter().filter_map(|(label, (sum, ms))| Some((label, (unit(&sum)?, ms)))).collect()
     }
 
+    /// Every voice that some phrase has now, how it sounds and how long it spoke: by its phrases in the meeting channel once
+    /// that is diarized, and by the transcriber's voices in the rest (a room that shares the microphone). A voice that
+    /// joined another has no phrase left, so it is not one of them.
+    fn sounding(&self) -> Vec<(String, Vec<f32>, u64)> {
+        let mut prints = if self.diarized { self.prints() } else { HashMap::new() };
+        let said: HashSet<&str> = self.written.values().filter_map(|written| written.label.as_deref()).collect();
+        for voice in self.book.standing().filter(|voice| said.contains(voice.id.as_str())) {
+            prints.entry(voice.id.clone()).or_insert_with(|| (voice.centroid.clone(), voice.speech_ms()));
+        }
+        prints.into_iter().map(|(id, (print, speech_ms))| (id, print, speech_ms)).collect()
+    }
+
     /// The voice of the meeting channel whose print is nearest a sound, if it is near enough to be that voice
     /// (`SAME_VOICE`).
     fn nearest(&self, sound: &[f32]) -> Option<String> {
@@ -1438,11 +1488,7 @@ impl Ledger {
                 if pick.is_some_and(|pick| pick.new) {
                     self.new_voices.extend(pick.map(|pick| pick.index));
                 }
-                if let Some(pick) = pick {
-                    if !self.touched.contains(&pick.index) {
-                        self.touched.push(pick.index);
-                    }
-                }
+                self.touched |= pick.is_some();
                 local.insert(voice.id, pick);
             }
         }
@@ -1673,6 +1719,7 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, event
                     chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk, Instant::now())));
                 }
             }
+            Signal::Held => hand(Job::Rest),
             Signal::Ended { .. } => break,
             Signal::Gap { .. } | Signal::Resumed { .. } => {}
         }

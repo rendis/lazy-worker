@@ -17,7 +17,7 @@
 //   {"cmd":"screen","frame":N,"x":..,"y":..,"w":..,"h":..}             the face gate on the cut of frame N: the cut goes to the app as kind 7
 //   {"cmd":"stop"}  {"cmd":"quit"}
 // Helper to app:
-//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"call"(open, title or none)|"denied"|"failed"|"dropped"(frame), "faces"(frame, scores or none)}. "dropped" answers a
+//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"call"(open, title or none, windows)|"denied"|"failed"|"dropped"(frame), "faces"(frame, scores or none)}. "dropped" answers a
 //           `keep` or an `analyze` that sends no picture, so the app does not wait for it.
 //   kind 5: a small frame (like a picture, at most thumbWidth wide), sent for each frame that changed, to be hashed.
 //   kind 3: a look (JSON) of a reading for a name (frame 0): frame, layout, w, h, faces, tiles, texts [{t, r}], highlight. Rectangles are
@@ -252,6 +252,7 @@ final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate {
 struct CallState: Equatable {
     let open: Bool
     let title: String?
+    let windows: [String]
 }
 
 /// The watcher: finds the window, streams it while it changes, describes frames, cuts what the app asks, reads names.
@@ -349,13 +350,15 @@ final class ScreenWatcher {
                         self.bundles.contains { app.bundleIdentifier == $0 || app.bundleIdentifier.hasPrefix($0 + ".") }
                     } == true
                 }
-                let found = candidates.compactMap { window in classifyWindow(bundle: window.owningApplication?.bundleIdentifier ?? "", title: window.title ?? "", width: window.frame.width, height: window.frame.height, browsers: self.browsers).map { (window, $0) } }
-                    .max { $0.0.frame.width * $0.0.frame.height < $1.0.frame.width * $1.0.frame.height }
+                let seen = candidates.compactMap { window in classifyWindow(bundle: window.owningApplication?.bundleIdentifier ?? "", title: window.title ?? "", width: window.frame.width, height: window.frame.height, browsers: self.browsers).map { (window, $0) } }
+                let found = seen.max { $0.0.frame.width * $0.0.frame.height < $1.0.frame.width * $1.0.frame.height }
                 let named = (calls.first ?? found).flatMap { meetingName(layout: $0.1, title: $0.0.title ?? "") }
-                let call = CallState(open: !calls.isEmpty, title: named)
+                // Every window that shows a meeting, on screen or not: a call on hold keeps its own.
+                let shown = calls.isEmpty ? seen : calls
+                let call = CallState(open: !calls.isEmpty, title: named, windows: Set(shown.compactMap { meetingKey(layout: $0.1, title: $0.0.title ?? "") }).sorted())
                 if call != self.call {
                     self.call = call
-                    var event: [String: Any] = ["event": "call", "open": call.open]
+                    var event: [String: Any] = ["event": "call", "open": call.open, "windows": call.windows]
                     if let title = call.title { event["title"] = title }
                     wire.event(event)
                 }

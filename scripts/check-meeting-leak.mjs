@@ -173,7 +173,7 @@ async function drive(browserType, base, profile, marker, { control }) {
   await page.locator("#float-pane-summary").waitFor({ state: "visible" });
   // The narrowest native shapes must still let the person pause, stop, open the menu, and get back to the expanded view.
 
-  for (const [size, width, height] of [["compact", 280, 220], ["expanded", 660, 420], ["compact", 280, 220], ["minimal", 200, 46], ["expanded", 660, 420]]) {
+  for (const [size, width, height] of [["compact", 332, 220], ["expanded", 660, 420], ["compact", 332, 220], ["minimal", 228, 46], ["expanded", 500, 280]]) {
     await page.setViewportSize({ width: Math.max(width, 660), height: Math.max(height, 420) });
     await openMenu();
     await menu.locator(`[data-view="${size}"]`).click();
@@ -184,7 +184,7 @@ async function drive(browserType, base, profile, marker, { control }) {
       const button = page.locator(`.float-actions [data-tip-key^="${control}"]`);
       const rect = await button.boundingBox();
       if (!rect || rect.x < 0 || rect.y < 0 || rect.x + rect.width > width || rect.y + rect.height > height) {
-        throw new Error(`${control} is not fully visible in ${size} at ${width}×${height}.`);
+        throw new Error(`${control} is not fully visible in ${size} at ${width}×${height}: ${JSON.stringify(rect)}.`);
       }
     }
     if (shots) {

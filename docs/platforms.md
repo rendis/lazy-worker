@@ -25,6 +25,8 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | --- | :-: | :-: | :-: |
 | Record a call without a bot, with your microphone apart<br><sub>The Mac needs an Apple chip and version 14.2 or later.</sub> | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
 | Notice that a call started | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |
+| Record a call by itself, with a count that you can cancel<br><sub>Its card is not tested on Ubuntu yet.</sub> | ✅ | ⏳<br><sub>With the recording</sub> | 🟡 |
+| Go from one call to another, each in its own meeting<br><sub>On Ubuntu, two calls of one app may stay in the same meeting for now.</sub> | ✅ | ⏳<br><sub>With the recording</sub> | 🟡 |
 | Turn the voice into text on the device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Tell the voices apart and remember them | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
 | Suggest names from the call window<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>Medium effort</sub> | 🟡 |

@@ -497,6 +497,10 @@ impl FloatingWindow for Unsupported {
         Err(UNSUPPORTED)
     }
 
+    fn dragging(&self) -> bool {
+        false
+    }
+
     fn restore(&self, _: Native) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }

@@ -232,12 +232,15 @@ impl Search {
         }
         let corpus = self.vault.search_corpus()?;
         let family = match &filter.folder {
-            Some(folder) => Some(self.vault.folder_family(folder)?),
-            None => None,
+            Some(folder) if !folder.is_empty() => Some(self.vault.folder_family(folder)?),
+            _ => None,
         };
+        // An empty folder is the inbox: what is not filed.
+        let inbox = filter.folder.as_deref() == Some("");
         let allow = |doc: &Docs| {
             let item = &doc.item;
-            family.as_ref().is_none_or(|family| item.folder.as_ref().is_some_and(|folder| family.contains(folder)))
+            (!inbox || item.folder.is_none())
+                && family.as_ref().is_none_or(|family| item.folder.as_ref().is_some_and(|folder| family.contains(folder)))
                 && filter.tag.as_ref().is_none_or(|tag| item.tags.contains(tag))
                 && filter.person.as_ref().is_none_or(|person| item.people.contains(person))
                 && filter.from.is_none_or(|from| item.started_at >= from)

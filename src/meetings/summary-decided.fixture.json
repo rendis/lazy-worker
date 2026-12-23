@@ -1,0 +1,45 @@
+{
+  "about": "One summary and what its box says, for the two readers of it: the document (src/meetings/summary-blocks.ts) and the exports (src-tauri/src/meetings/summary/decided.rs).",
+  "summary": {
+    "version": 2,
+    "overview": "The season opened early.",
+    "topics": [
+      { "title": "Station", "startMs": 1000, "endMs": 61000, "people": ["@{v1}"], "points": [
+        { "kind": "point", "text": "The locks close well.", "sources": [1], "unsourced": false, "people": [], "outcome": { "kind": "open", "text": "Whether the locks change again.", "owner": "@{v1}", "sources": [2] } },
+        { "kind": "blocker", "text": "The GPS does not reach the map, although the bikes answer.", "sources": [3, 4], "unsourced": false, "people": [] },
+        { "kind": "decision", "text": "Check every brake.", "sources": [5], "unsourced": false, "people": [] }
+      ] },
+      { "title": "Route", "startMs": null, "endMs": null, "people": [], "points": [
+        { "kind": "question", "text": "Whether the new route opens today with Petra.", "sources": [6], "unsourced": false, "people": [] },
+        { "kind": "blocker", "text": "Los talleres están bloqueados por la nevada para repartir las 30 bicicletas.", "sources": [11], "unsourced": false, "people": [] }
+      ] }
+    ],
+    "byPerson": [
+      { "person": "@{v1}", "items": [
+        { "kind": "done", "text": "Changed the locks.", "sources": [1], "unsourced": false, "people": [], "outcome": { "kind": "agreed", "text": "Write the guide of the locks.", "sources": [7] } },
+        { "kind": "blocker", "text": "The GPS and the map.", "sources": [4], "unsourced": false, "people": [], "boxed": true, "outcome": { "kind": "agreed", "text": "Check every brake", "owner": "@{you}", "sources": [5] } },
+        { "kind": "next", "text": "Write the guide.", "sources": [7], "unsourced": false, "people": [], "boxed": true }
+      ] },
+      { "person": "@{you}", "items": [
+        { "kind": "waiting", "text": "Carlos sends the keys.", "sources": [8], "unsourced": false, "people": [] },
+        { "kind": "blocker", "text": "The snow stops every delivery.", "sources": [9], "unsourced": false, "people": [] }
+      ] }
+    ],
+    "team": [
+      { "kind": "question", "text": "The new route opens today with Petra or not.", "sources": [6], "unsourced": false, "people": [] },
+      { "kind": "blocker", "text": "El reparto en el centro está bloqueado por la nevada hasta que pare.", "sources": [11], "unsourced": false, "people": [] },
+      { "kind": "point", "text": "The office closes on Friday.", "sources": [10], "unsourced": false, "people": [] }
+    ],
+    "decisions": [], "questions": [], "keyPoints": [], "tasks": []
+  },
+  "box": [
+    { "kind": "decision", "text": "Check every brake.", "owner": "@{you}", "people": [] },
+    { "kind": "decision", "text": "Write the guide of the locks.", "owner": null, "people": [] },
+    { "kind": "blocker", "text": "The GPS does not reach the map, although the bikes answer.", "owner": null, "people": ["@{v1}"] },
+    { "kind": "blocker", "text": "Los talleres están bloqueados por la nevada para repartir las 30 bicicletas.", "owner": null, "people": [] },
+    { "kind": "blocker", "text": "The snow stops every delivery.", "owner": null, "people": ["@{you}"] },
+    { "kind": "question", "text": "Whether the new route opens today with Petra.", "owner": null, "people": [] },
+    { "kind": "question", "text": "Whether the locks change again.", "owner": "@{v1}", "people": [] },
+    { "kind": "point", "text": "The office closes on Friday.", "owner": null, "people": [] }
+  ]
+}

@@ -16,6 +16,7 @@
 //! notification holds the content of a meeting: ids only.
 
 pub mod capture;
+pub mod calls;
 pub mod detect;
 pub mod diagnostics;
 pub mod engine;
@@ -75,6 +76,10 @@ pub struct Recording {
     pub id: String,
     pub seconds: u64,
     pub paused: bool,
+    /// Another call paused it: it goes on by itself when its own call does.
+    pub held: bool,
+    /// The times when it waited so far.
+    pub pauses: Vec<vault::Pause>,
     pub microphone_only: bool,
     pub partial: bool,
     /// The helper is unavailable now. Earlier gaps stay in partial after it recovers.
@@ -109,6 +114,10 @@ pub struct State {
     pub reason: Option<platform::Reason>,
     pub detecting: bool,
     pub recording: Option<Recording>,
+    /// The recordings that wait while another call is recorded, the last one left first.
+    pub held: Vec<Recording>,
+    /// The question about a call that waits for the person.
+    pub prompt: Option<recorder::Prompt>,
     pub models: model::Models,
     /// The speech models that this system offers, the first as what a new device uses.
     pub speech_models: &'static [settings::TranscriptionEngine],
@@ -342,18 +351,28 @@ impl Meetings {
 
     /// The recording that runs, with the title that its summary proposed.
     pub fn recording(&self) -> Option<Recording> {
-        self.recorder.recording().map(|recording| Recording {
+        self.recorder.recording().map(|recording| self.complete(recording))
+    }
+
+    /// The recordings that wait while another call is recorded.
+    pub fn held(&self) -> Vec<Recording> {
+        self.recorder.held().into_iter().map(|recording| self.complete(recording)).collect()
+    }
+
+    /// What the recorder does not know of its own recording.
+    fn complete(&self, recording: Recording) -> Recording {
+        Recording {
             transcription_interrupted: self.transcription.interrupted(&recording.id),
             suggested_title: self.vault.suggested_title(&recording.id),
             title: self.vault.own_title(&recording.id),
             speech_model: self.transcription.engine_of(&recording.id).map(settings::TranscriptionEngine::id),
             ..recording
-        })
+        }
     }
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), speech_models: platform::SPEECH_MODELS, plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested(), microphone: microphone(self.audio.microphone_access()), screen_recording: self.screen.screen_allowed() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), held: self.held(), prompt: self.recorder.prompt(), models: self.models.state(), speech_models: platform::SPEECH_MODELS, plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: self.engines.suggested(), microphone: microphone(self.audio.microphone_access()), screen_recording: self.screen.screen_allowed() }
     }
 }
 
@@ -425,6 +444,16 @@ fn id(id: &str) -> Result<(), &'static str> {
 /// the window that sent it. A stage that is not built answers `NOT_YET`.
 pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Value, &'static str> {
     use Request::*;
+    {
+        let (vault, settings) = vault_of(controller)?;
+        if vault.shut() && !settings.require_touch_id {
+            vault.unlock(false)?;
+        }
+        let recorder = controller.lock().map_err(|_| "workerUnavailable")?.meetings.recorder();
+        if vault.shut() && !passes_shut(&request, recorder.recording().map(|recording| recording.id).as_deref()) {
+            return Err(vault::LOCKED);
+        }
+    }
     match request {
         GetMeetingsState => json(controller.lock().map_err(|_| "workerUnavailable")?.meetings.state()),
         SaveMeetingsSettings { mut settings } => {
@@ -478,6 +507,11 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         PauseMeetingRecording { paused } => {
             recorder_of(controller)?.pause(paused)?;
+            Ok(Value::Null)
+        }
+        ResumeMeetingRecording { id: meeting } => {
+            id(&meeting)?;
+            recorder_of(controller)?.take(&meeting)?;
             Ok(Value::Null)
         }
         AnswerMeetingPrompt { record } => {
@@ -638,9 +672,8 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         // The library.
         ListMeetings { filter } => {
             let mut library = readable(controller)?.list(&filter)?;
-            if let Some(live) = hidden_from(remote, controller)? {
-                library.meetings.retain(|item| item.id != live);
-            }
+            let live = hidden_from(remote, controller)?;
+            library.meetings.retain(|item| !live.contains(&item.id));
             json(library)
         }
         // Words and meaning together (`search`). The model of meaning is optional: without it the answer is words only.
@@ -649,14 +682,13 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             let search = controller.lock().map_err(|_| "workerUnavailable")?.meetings.search();
             readable(controller)?;
             let mut answer = search.search(&query, &filter)?;
-            if let Some(live) = hidden_from(remote, controller)? {
-                answer.hits.retain(|hit| hit.item.id != live);
-            }
+            let live = hidden_from(remote, controller)?;
+            answer.hits.retain(|hit| !live.contains(&hit.item.id));
             json(answer)
         }
         GetMeeting { id: meeting } => {
             id(&meeting)?;
-            refuse_live(hidden_from(remote, controller)?.as_deref(), &meeting)?;
+            refuse_live(&hidden_from(remote, controller)?, &meeting)?;
             json(readable(controller)?.read(&meeting)?)
         }
         UpdateMeeting { id: meeting, change } => {
@@ -675,16 +707,43 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             keep_only_summary(&*readable(controller)?, &meeting)?;
             Ok(Value::Null)
         }
+        SplitMeeting { id: meeting, segment } => {
+            id(&meeting)?;
+            let vault = readable(controller)?;
+            let second = vault.split(&meeting, segment)?;
+            settle_parts(controller, &[&meeting, &second])?;
+            json(second)
+        }
+        JoinMeetings { id: meeting, other } => {
+            id(&meeting)?;
+            id(&other)?;
+            let vault = readable(controller)?;
+            // With no engine nothing writes the summary of the whole again: what the other one said goes to the notes.
+            let (language, unset) = {
+                let preferences = controller.lock().map_err(|_| "workerUnavailable")?.activity.preferences();
+                let spanish = crate::preferences::speaks_spanish(preferences.language);
+                (if spanish { export::Language::Es } else { export::Language::En }, preferences.meetings.summary.engine == settings::Engine::Unset)
+            };
+            let theirs = vault.read(&other)?;
+            let kept = (unset && theirs.summary.is_some()).then(|| export::summary_markdown(&theirs, language, owner_name(controller).as_deref()));
+            vault.join(&meeting, &other, kept.as_deref())?;
+            settle_parts(controller, &[&meeting])?;
+            Ok(Value::Null)
+        }
         SaveMeetingFolders { folders } => {
             model::Folder::validate_tree(&folders)?;
             readable(controller)?.put_folders(folders)?;
             Ok(Value::Null)
         }
-        CopyMeeting { id: meeting, language } => {
+        CopyMeeting { id: meeting, language, part } => {
             id(&meeting)?;
             let vault = readable(controller)?;
             let meeting = vault.read(&meeting)?;
-            crate::clipboard::write_concealed(&export::summary_markdown(&meeting, language, owner_name(controller).as_deref()))?;
+            let me = owner_name(controller);
+            crate::clipboard::write_concealed(&match part {
+                export::Part::Summary => export::summary_markdown(&meeting, language, me.as_deref()),
+                export::Part::Transcript => export::transcript_markdown(&meeting, language, me.as_deref()),
+            })?;
             Ok(Value::Null)
         }
         // Voices: the known ones that later meetings recognize, and the names of one meeting.
@@ -838,6 +897,9 @@ pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str,
         return Err(UNSUPPORTED);
     }
     let vault = readable(controller)?;
+    if vault.shut() {
+        return Err(vault::LOCKED);
+    }
     let meeting = vault.read(id)?;
     let folder = meeting.item.folder.as_ref().and_then(|folder| vault.list(&model::Filter::default()).ok()?.folders.into_iter().find(|known| &known.id == folder)).map(|folder| folder.name);
     let name: String = meeting.item.title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(80).collect();
@@ -894,23 +956,49 @@ fn recorder_of(controller: &Controller) -> Result<Arc<Recorder>, &'static str> {
 }
 
 /// The vault and the settings, read under the lock of the app, which is released before the caller works.
-/// The meeting that a remote reader must not see: the one that records now. The person at this device sees it.
-fn hidden_from(remote: bool, controller: &Controller) -> Result<Option<String>, &'static str> {
+/// The meetings that a remote reader must not see: the one that records now and the ones that wait. The person at this
+/// device sees them.
+fn hidden_from(remote: bool, controller: &Controller) -> Result<Vec<String>, &'static str> {
     if !remote {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let recorder = controller.lock().map_err(|_| "workerUnavailable")?.meetings.recorder();
-    Ok(hidden(remote, recorder.recording().map(|recording| recording.id)))
+    Ok(hidden(remote, recorder.recording().into_iter().chain(recorder.held()).map(|recording| recording.id).collect()))
 }
 
-/// The meeting to keep from a reader: the live one, for a remote origin only.
-fn hidden(remote: bool, live: Option<String>) -> Option<String> {
-    live.filter(|_| remote)
+/// The meetings to keep from a reader: the live ones, for a remote origin only.
+fn hidden(remote: bool, live: Vec<String>) -> Vec<String> {
+    if remote { live } else { Vec::new() }
 }
 
 /// A remote reader is refused the live meeting.
-fn refuse_live(hidden: Option<&str>, meeting: &str) -> Result<(), &'static str> {
-    if hidden == Some(meeting) { Err(RECORDING) } else { Ok(()) }
+fn refuse_live(hidden: &[String], meeting: &str) -> Result<(), &'static str> {
+    if hidden.iter().any(|live| live == meeting) { Err(RECORDING) } else { Ok(()) }
+}
+
+/// After a document was cut or joined: its people are counted again, and its summary is written again when an engine can.
+fn settle_parts(controller: &Controller, meetings: &[&str]) -> Result<(), &'static str> {
+    let naming = naming_of(controller)?;
+    let (summaries, set) = {
+        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        let settings = tools.activity.preferences().meetings;
+        (tools.meetings.summaries(), settings.summaries_enabled && settings.summary.engine != settings::Engine::Unset)
+    };
+    for meeting in meetings {
+        naming.recount(meeting)?;
+        if set {
+            // The parts are saved already: a summary that cannot start says so in its own document.
+            let _ = summaries.update(meeting);
+        }
+    }
+    Ok(())
+}
+
+/// The title that a recording has until the person or its call gives it one: the program and the time.
+pub fn title_at(app: Option<&str>, started_at: u64) -> String {
+    let at = i64::try_from(started_at).ok().and_then(|at| chrono::DateTime::from_timestamp(at, 0)).unwrap_or_default().with_timezone(&chrono::Local);
+    let program = app.and_then(|key| detect::KNOWN.iter().find(|app| app.key == key)).map(|app| format!("{} ", app.name)).unwrap_or_default();
+    format!("{program}{}", at.format("%Y-%m-%d %H:%M"))
 }
 
 fn vault_of(controller: &Controller) -> Result<(Arc<Vault>, Settings), &'static str> {
@@ -926,6 +1014,25 @@ fn readable(controller: &Controller) -> Result<Arc<Vault>, &'static str> {
         vault.unlock(false)?;
     }
     Ok(vault)
+}
+
+/// What a view may still ask while the vault is open for a recording only (`Vault::shut`): the recorder, the settings, the
+/// models and the unlock, which read nothing of a meeting, and the recording that runs, which the floating window shows.
+/// Everything else finds a locked vault, also a request that does not exist yet.
+fn passes_shut(request: &Request, running: Option<&str>) -> bool {
+    use Request::*;
+    match request {
+        GetMeetingsState | OpenMeetingAudioSettings | GetMeetingSources | StartMeetingRecording { .. } | StopMeetingRecording | PauseMeetingRecording { .. }
+        | ResumeMeetingRecording { .. } | AnswerMeetingPrompt { .. } | SaveMeetingsSettings { .. } | SetMeetingEngine { .. } | SetMeetingLiveFormat { .. }
+        | SetMeetingAutoOrganize { .. } | SetMeetingSpeechModel { .. } | TestMeetingEngine { .. } | StartMeetingPlanSignIn { .. } | CancelMeetingPlanSignIn
+        | PollMeetingPlanSignIn | RefreshMeetingPlanUsage | SignOutMeetingPlan { .. } | ListMeetingModels { .. } | GetMeetingBalance { .. }
+        | DownloadMeetingModel { .. } | PauseMeetingModel { .. } | CancelMeetingModel { .. } | DeleteMeetingModel { .. } | UnlockMeetings | LockMeetings
+        // These two prove the person themselves, or hold the recovery phrase.
+        | CreateMeetingRecoveryPhrase | RecoverMeetings { .. } => true,
+        UpdateMeeting { id, .. } | UpdateMeetingSummary { id } | RegenerateMeetingSummary { id, .. } | RetryMeetingTranscription { id } => running == Some(id),
+        NameMeetingSpeaker { meeting, .. } | RejectMeetingName { meeting, .. } => running == Some(meeting),
+        _ => false,
+    }
 }
 
 /// Saves one change to the settings, with the rest of the preferences as they are.
@@ -978,6 +1085,26 @@ mod tests {
     }
 
     #[test]
+    fn a_vault_that_is_open_for_a_recording_only_answers_nothing_about_other_meetings() {
+        let (running, other) = ("00000000000000aa", "00000000000000bb");
+        let request = |command: &str, args: Value| serde_json::from_value::<Request>(serde_json::json!({ "command": command, "args": args })).unwrap();
+        let passes = |command: &str, args: Value| passes_shut(&request(command, args), Some(running));
+        for command in ["getMeetingsState", "stopMeetingRecording", "unlockMeetings"] {
+            assert!(passes_shut(&serde_json::from_value(serde_json::json!({ "command": command })).unwrap(), Some(running)), "{command}");
+        }
+        assert!(passes("updateMeeting", serde_json::json!({ "id": running, "change": { "title": "x" } })));
+        assert!(!passes("updateMeeting", serde_json::json!({ "id": other, "change": { "title": "x" } })));
+        assert!(!passes("getMeeting", serde_json::json!({ "id": other })));
+        assert!(!passes("listMeetings", serde_json::json!({ "filter": {} })));
+        assert!(!passes("searchMeetings", serde_json::json!({ "query": "x", "filter": {} })));
+        assert!(!passes("deleteMeeting", serde_json::json!({ "id": running })));
+        assert!(!passes("splitMeeting", serde_json::json!({ "id": other, "segment": 1 })));
+        for command in ["listMeetingVoices", "getMeetingOrganization", "getMeetingGlossary"] {
+            assert!(!passes_shut(&serde_json::from_value(serde_json::json!({ "command": command })).unwrap(), Some(running)), "{command}");
+        }
+    }
+
+    #[test]
     fn detection_is_the_power_of_the_tool_and_a_device_without_support_stays_off() {
         let mut tool = meetings(Support::Supported);
         assert_eq!(tool.status().mode, "off");
@@ -997,13 +1124,15 @@ mod tests {
 
     #[test]
     fn only_a_remote_origin_is_kept_from_the_meeting_that_records() {
-        let live = || Some("m1".to_owned());
+        // The one that records, and one that waits on hold.
+        let live = || vec!["m1".to_owned(), "m3".to_owned()];
         assert_eq!(hidden(true, live()), live());
-        assert_eq!(hidden(false, live()), None);
-        assert_eq!(hidden(true, None), None);
-        assert_eq!(refuse_live(hidden(true, live()).as_deref(), "m1"), Err(RECORDING));
-        assert_eq!(refuse_live(hidden(true, live()).as_deref(), "m2"), Ok(()));
-        assert_eq!(refuse_live(hidden(false, live()).as_deref(), "m1"), Ok(()));
+        assert!(hidden(false, live()).is_empty());
+        assert!(hidden(true, Vec::new()).is_empty());
+        assert_eq!(refuse_live(&hidden(true, live()), "m1"), Err(RECORDING));
+        assert_eq!(refuse_live(&hidden(true, live()), "m3"), Err(RECORDING));
+        assert_eq!(refuse_live(&hidden(true, live()), "m2"), Ok(()));
+        assert_eq!(refuse_live(&hidden(false, live()), "m1"), Ok(()));
     }
 
     #[test]

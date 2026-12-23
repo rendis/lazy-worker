@@ -56,4 +56,9 @@ impl FloatingWindow for Floating {
     fn restore(&self, _: Native) -> Result<(), Code> {
         Ok(())
     }
+
+    /// Not read yet, so a window that stands still counts as let go.
+    fn dragging(&self) -> bool {
+        false
+    }
 }

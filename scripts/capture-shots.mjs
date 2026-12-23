@@ -257,12 +257,6 @@ async function run() {
     });
     const floatPage = await floatCtx.newPage();
     await floatPage.goto(`${base}/floating.html?preview&lang=en&names&mode=both&size=expanded&theme=light`);
-    const splitBtn = floatPage.locator('[aria-label="Show transcript and summary together"]').first();
-    await splitBtn.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
-    if (await splitBtn.isVisible().catch(() => false)) {
-      await splitBtn.click();
-      await floatPage.mouse.move(10, 10);
-    }
     await floatPage.waitForFunction(() => {
       const text = (document.body.textContent ?? "").trim();
       return !text.includes("The summary appears here as the meeting goes on.") && text.length > 500;

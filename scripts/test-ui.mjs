@@ -347,9 +347,11 @@ async function run() {
         assert((await p.locator("#onboarding-launcher [data-launcher-status]").innerText()).includes("works"), "pressing the shortcut makes the block say it works");
         // Each step fits the window: nothing to scroll.
         assert(await p.evaluate(() => { const s = document.querySelector(".onboarding-steps"); return s.scrollHeight <= s.clientHeight; }), "the first step fits without scrolling");
-        // One row asks whether to tell about meetings: on by default, and it says it only asks.
+        // Two rows say what happens with a meeting: it is noticed, and recorded after a count that can be cancelled. Both on.
         assert(await p.locator("input[data-onboarding-detect]").isChecked(), "Tell me when a meeting starts is on by default where it is supported");
-        assert((await p.locator("#onboarding-detect-row").innerText()).includes("It only asks. It never records by itself."), "the detection row says it only asks");
+        assert((await p.locator("#onboarding-detect-row").innerText()).includes("opens the microphone"), "the detection row says when");
+        assert(await p.locator("input[data-onboarding-record]").isChecked(), "Record it automatically is on by default");
+        assert((await p.locator("#onboarding-record-row").innerText()).includes("counts down first, and you can cancel"), "the record row says that it counts down and can be cancelled");
         // Step two: the permissions, each asked from its own button after its window; Continue is always there.
         // The preview runs a beta version: the foot of the first step says it also gets the test versions.
         await p.locator("#onboarding-beta").waitFor({ state: "visible", timeout: 5000 });
@@ -748,13 +750,35 @@ async function run() {
       });
       await open("", async p => {
         await p.locator('[data-meeting-row="0000000000000001"]').click();
-        await p.locator(".doc-section-tasks").waitFor({ state: "visible", timeout: 5000 });
-        const order = await p.evaluate(() => {
-          const tasks = document.querySelector(".doc-section-tasks");
-          const summary = document.querySelector(".doc-section-summary");
-          return !!tasks && !!summary && !!(tasks.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING);
-        });
-        assert(order, "the tasks card comes before the summary");
+        const you = p.locator('.summary-card[data-card="you"]').filter({ visible: true });
+        await you.waitFor({ state: "visible", timeout: 5000 });
+        const parts = () => p.evaluate(() => [...document.querySelectorAll(".summary-page")].find(page => page.offsetParent !== null)
+          && [...[...document.querySelectorAll(".summary-page")].find(page => page.offsetParent !== null).children].filter(part => part.offsetParent !== null).map(part => part.className.split(" ").pop()));
+        // This meeting is a planning: what was decided goes before the people.
+        assert((await parts()).join() === "summary-lead,summary-you,summary-decided,summary-others,summary-topics", `the parts of the summary, in order: ${await parts()}`);
+        assert(await p.locator(".summary-topics-trigger:visible").getAttribute("aria-expanded") === "false", "the detail by topic starts folded");
+        assert(!/@\{/.test(await p.locator(".summary-page:visible").first().innerText()), "no token of a person shows");
+        // A task is written in the card of the person, Enter leaves it on one line, and a new owner takes it to their card.
+        const tasksOf = card => card.locator(".doc-task-text textarea").evaluateAll(fields => fields.map(field => field.value));
+        await you.locator(".doc-add-task").click();
+        await p.keyboard.type("Send the report");
+        await p.keyboard.press("Enter");
+        assert((await tasksOf(you)).at(-1) === "Send the report", "the new task is in the card of the person");
+        await you.locator(".doc-task-owner").last().focus();
+        await p.keyboard.press("Enter");
+        await p.locator(".doc-owner-panel:visible .menu-item").filter({ hasText: "Pedro" }).first().click();
+        await p.waitForFunction(() => [...document.querySelectorAll('.summary-card[data-card="person"]')].some(card => card.innerText.includes("Pedro") && [...card.querySelectorAll("textarea")].some(field => field.value === "Send the report")), null, { timeout: 3000 });
+        assert(!(await tasksOf(you)).includes("Send the report"), "a task is in one card only");
+        // One copy button beside the tabs: it copies what the open tab shows, and nothing on the notes.
+        const copies = p.locator(".doc-copy");
+        assert(await copies.getAttribute("aria-label") === "Copy summary", "the copy button of the summary says what it copies");
+        await copies.click();
+        await p.waitForFunction(() => document.querySelector(".doc-copy")?.hasAttribute("data-copied"), null, { timeout: 3000 });
+        await p.locator(".doc-tabs button").nth(1).click();
+        await p.waitForFunction(() => !!document.querySelector(".doc-copy")?.closest("[inert]"), null, { timeout: 3000 });
+        await p.locator(".doc-tabs button").nth(2).click();
+        await p.waitForFunction(() => { const copy = document.querySelector(".doc-copy"); return copy?.getAttribute("aria-label") === "Copy transcript" && !copy.closest("[inert]"); }, null, { timeout: 4000 });
+        await p.locator(".doc-tabs button").nth(0).click();
         const folded = p.locator(".doc-details-trigger");
         assert(await folded.getAttribute("aria-expanded") === "false", "the document details start folded");
         await folded.click();

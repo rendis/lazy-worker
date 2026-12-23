@@ -21,6 +21,8 @@ pub struct MeetingAudio {
     pub hold: Arc<std::sync::atomic::AtomicBool>,
     /// How many audio messages still come while held: the first sound of an input, which makes it ready.
     pub pass: Arc<std::sync::atomic::AtomicUsize>,
+    /// What the test says while the session runs, after the script: calls that begin and end, and their audio.
+    pub later: Arc<Mutex<VecDeque<Message>>>,
 }
 
 impl Default for MeetingAudio {
@@ -31,7 +33,7 @@ impl Default for MeetingAudio {
 
 impl MeetingAudio {
     pub fn scripted(messages: Vec<Message>) -> Self {
-        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default(), microphone: Mutex::new(MicrophoneAccess::Allowed), asked: Default::default(), hold: Arc::default(), pass: Arc::default() }
+        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default(), microphone: Mutex::new(MicrophoneAccess::Allowed), asked: Default::default(), hold: Arc::default(), pass: Arc::default(), later: Arc::default() }
     }
 
     /// Replays two recordings as one session: `chunk_ms` of each channel in turn, on one clock that starts at
@@ -72,7 +74,7 @@ impl Intent for MeetingAudio {
 
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
         let script = self.script.lock().unwrap().take().ok_or("meetingAudioFailed")?;
-        Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone(), hold: self.hold.clone(), pass: self.pass.clone() }))
+        Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone(), hold: self.hold.clone(), pass: self.pass.clone(), later: self.later.clone() }))
     }
 }
 
@@ -81,6 +83,7 @@ struct Session {
     commands: Arc<Calls<Command>>,
     hold: Arc<std::sync::atomic::AtomicBool>,
     pass: Arc<std::sync::atomic::AtomicUsize>,
+    later: Arc<Mutex<VecDeque<Message>>>,
 }
 
 impl AudioSession for Session {
@@ -96,7 +99,7 @@ impl AudioSession for Session {
             // Held audio waits; the events before it still come.
             let audio = matches!(script.front(), Some(Message::Audio { .. }));
             let passes = audio && self.pass.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
-            if held && audio && !passes { None } else { script.pop_front() }
+            if held && audio && !passes { None } else { script.pop_front().or_else(|| self.later.lock().unwrap().pop_front()) }
         };
         if next.is_none() {
             std::thread::sleep(wait.min(Duration::from_millis(5)));

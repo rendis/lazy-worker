@@ -9,7 +9,7 @@ const MAC = /macOS|Keychain|Llavero|Finder|Touch ID|menu bar|barra de menús|Sys
 /** Messages of what Windows does not offer, so nobody reads them there. */
 const NOT_ON_WINDOWS: RegExp[] = [
   // Meetings, and the reason it gives for not being there, which names the Mac it needs.
-  /^(meeting|live|jobs|prep|lib|primer|recovery|verifyUnavailable|permVault|homeLocked)/,
+  /^(meeting|live|jobs|pictures|prep|lib|primer|recovery|verifyUnavailable|permVault|homeLocked)/,
   // The permissions that macOS asks for.
   /^(perm(Row|Screen|Admin|Mic|Audio|Notify|Access|Network|Files|Mirror)|onboarding(Keychain|Permissions)|accessibilityRequestFailed)/,
   // The lid, and what lets another device control this one or use its screen and its apps, and the folders that macOS closes.

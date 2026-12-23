@@ -337,6 +337,25 @@ fn floating_edits_are_local_to_their_own_window() {
 }
 
 #[test]
+fn the_card_of_a_call_question_reads_it_and_answers_it_and_nothing_else() {
+    assert_eq!(Route::of_window(meetings::floating::card::LABEL, |_| false), Ok(Route::MeetingCard));
+    let read = request(json!({"command": "getMeetingCard"}));
+    let fit = request(json!({"command": "fitMeetingCard", "args": {"width": 340, "height": 150}}));
+    let answer = request(json!({"command": "answerMeetingPrompt", "args": {"record": true}}));
+    for request in [&read, &fit, &answer] {
+        assert_eq!(plan(&Route::MeetingCard, request), Plan::Here);
+    }
+    for value in [json!({"command": "getMeetingLive"}), json!({"command": "getMeetingsState"}), json!({"command": "startMeetingRecording", "args": {"source": "microphone"}}), json!({"command": "stopMeetingRecording"})] {
+        assert_eq!(plan(&Route::MeetingCard, &request(value.clone())), Plan::Refuse, "{value}");
+    }
+    for request in [&read, &fit] {
+        for route in [Route::Local, Route::Floating, Route::FloatingMenu, Route::Launcher, Route::Preview, Route::Device(DEVICE.into())] {
+            assert_eq!(plan(&route, request), Plan::Refuse);
+        }
+    }
+}
+
+#[test]
 fn floating_writes_name_the_meeting_they_touch_so_only_the_shown_one_passes() {
     let named = Request::NameMeetingSpeaker { meeting: "m1".into(), voice: "v1".into(), name: "Ana".into() };
     let rejected = Request::RejectMeetingName { meeting: "m2".into(), voice: "v1".into() };
@@ -366,6 +385,7 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
         json!({"command": "getMeetingLive"}),
         json!({"command": "retryMeetingTranscription", "args": {"id": "m1"}}),
         json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
+        json!({"command": "resumeMeetingRecording", "args": {"id": "m1"}}),
         json!({"command": "stopMeetingRecording"}),
         json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
         json!({"command": "setMeetingLiveFormat", "args": {"on": true}}),
@@ -495,6 +515,9 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "hideMeetingWindow"}),
         json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
         json!({"command": "answerMeetingPrompt", "args": {"record": true}}),
+        json!({"command": "resumeMeetingRecording", "args": {"id": "m1"}}),
+        json!({"command": "splitMeeting", "args": {"id": "m1", "segment": 3}}),
+        json!({"command": "joinMeetings", "args": {"id": "m1", "other": "m2"}}),
         json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
         json!({"command": "setMeetingEngine", "args": {"role": "format", "profile": {"engine": {"kind": "unset"}}}}),
         json!({"command": "testMeetingEngine", "args": {"role": "summary"}}),

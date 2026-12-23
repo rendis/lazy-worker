@@ -57,6 +57,11 @@ const words: LauncherWords = {
   recordMeeting: "Grabar una reunión",
   recordingLive: "Grabando",
   recordingPaused: "En pausa",
+  meetingDetected: "Reunión detectada en {app}",
+  sameMeeting: "Es la misma",
+  separateMeeting: "Separar",
+  notNow: "Ahora no",
+  recordNow: "Grabar ahora",
   thisDevice: "Este dispositivo",
   providerServer: "Proveedor",
   aiProvider: "Proveedor de IA",
@@ -526,4 +531,17 @@ test("A guessed verb never makes a destructive action the one that Enter runs", 
     assert.deepEqual(found.corrected, [corrected]);
     for (const match of found.matches) assert.notEqual(match.actions[match.defaultActionIndex].tone, "danger", `${query}: ${match.item.id}`);
   }
+});
+
+test("a recording that waits goes on from the launcher, and the question of a detected meeting is answered there", () => {
+  const snapshot = sampleSnapshot();
+  snapshot.meetings.recording = { id: "b", paused: false, seconds: 10, title: "Second", app: "zoom" };
+  snapshot.meetings.held = [{ id: "a", paused: true, seconds: 60, title: "First", app: "teams" }];
+  snapshot.meetings.prompt = { key: "zoom", app: "Zoom", browser: false, kind: "ask", holds: true, leftMs: 1000, totalMs: 5000 };
+  const items = buildItems(snapshot, words);
+  const held = items.find(item => item.id === "live:held:a");
+  assert.deepEqual(held?.actions[0]?.exec, { kind: "resumeRecording", id: "a" });
+  const prompt = items.find(item => item.id === "live:prompt");
+  assert.equal(prompt?.title, "Reunión detectada en Zoom");
+  assert.deepEqual(prompt?.actions.map(action => action.exec), [{ kind: "answerMeeting", record: true }, { kind: "answerMeeting", record: false }]);
 });

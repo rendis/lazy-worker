@@ -88,6 +88,7 @@ pub(super) async fn run(
         | Request::StartMeetingRecording { .. }
         | Request::StopMeetingRecording
         | Request::PauseMeetingRecording { .. }
+            | Request::ResumeMeetingRecording { .. }
         | Request::AnswerMeetingPrompt { .. }
         | Request::SaveMeetingsSettings { .. }
         | Request::SetMeetingEngine { .. }
@@ -119,6 +120,8 @@ pub(super) async fn run(
         | Request::UpdateMeeting { .. }
         | Request::DeleteMeeting { .. }
         | Request::KeepOnlyMeetingSummary { .. }
+            | Request::SplitMeeting { .. }
+            | Request::JoinMeetings { .. }
         | Request::SaveMeetingFolders { .. }
         | Request::CopyMeeting { .. }
         | Request::ListMeetingVoices

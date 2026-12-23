@@ -747,9 +747,12 @@
               <div data-ui="settingRow" data-ui-as="label" data-ui-icon="power" data-ui-words="loginLaunch">
                 <span data-ui="switch" data-mirror="login-launch"></span>
               </div>
-              <!-- Detect meetings: it only asks, so it is on by default where the device supports it (`onboarding.ts`). -->
+              <!-- Detect meetings, and record them by itself after a count: both on by default where the device supports it (`onboarding.ts`). -->
               <div data-ui="settingRow" data-ui-as="label" data-ui-icon="audio-lines" data-ui-words="onboardingDetect" data-ui-note="onboardingDetectNote" id="onboarding-detect-row">
                 <span data-ui="switch" data-onboarding-detect></span>
+              </div>
+              <div data-ui="settingRow" data-ui-as="label" data-ui-icon="circle-dot" data-ui-words="onboardingRecord" data-ui-note="onboardingRecordNote" id="onboarding-record-row">
+                <span data-ui="switch" data-onboarding-record></span>
               </div>
               <!-- The shortcut of the Quick launcher: the same field, suggestions and status line as Settings (`settings.ts` drives every
                    `data-launcher-*`), so a taken shortcut is flagged here too and a new one can be recorded. -->
@@ -945,6 +948,10 @@
       </template>
       <template data-ui="window" id="meetings-organize-window" class="meetings-organize-window" data-ui-icon="tags" data-ui-title="orgManage">
         <div class="org-manage" id="meetings-organize-body"></div>
+      </template>
+      <template data-ui="window" id="meetings-join-window" class="meetings-join-window" data-ui-icon="merge" data-ui-title="docJoinTitle">
+        <p class="setting-note" data-text="docJoinLead"></p>
+        <div class="doc-join" id="meetings-join-body"></div>
       </template>
       <template data-ui="window" id="meetings-reorganize-window" class="meetings-reorganize-window" data-ui-icon="wand-sparkles" data-ui-title="orgReorgTitle">
         <div class="org-reorg" id="meetings-reorganize-body"></div>

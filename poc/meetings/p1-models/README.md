@@ -86,6 +86,7 @@ Not tested yet. What should work:
 ```sh
 ./data.py fetch    # AMI ES2004a (CC BY 4.0) and the VoxPopuli es test split (CC0)
 ./data.py build    # en-ami, es-voxpopuli, mix: .wav, .txt and the turns, segments or pieces as JSON
+./data.py voices   # voices/: each person of the VoxPopuli split, day by day, through the codec of a call
 D=~/.cache/lazy-worker-poc/data
 ./run.sh $D/en-ami.wav $D/en-ami.txt --name real-en-ami --lang en
 ./run.sh $D/es-voxpopuli.wav $D/es-voxpopuli.txt --name real-es-voxpopuli --lang es

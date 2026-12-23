@@ -77,6 +77,11 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
         }
         // The ⋯ menu of the floating panel and its window: each answer depends on the window that asks (`floating::menu`).
         Plan::Here | Plan::Preview if parsed.is_floating_menu() => floating_menu(app, window.label(), parsed).await,
+        Plan::Here if matches!(parsed, Request::GetMeetingCard) => meetings::floating::card::state(app),
+        Plan::Here if matches!(parsed, Request::FitMeetingCard { .. }) => {
+            let Request::FitMeetingCard { width, height } = parsed else { return Err("badRequest") };
+            meetings::floating::card::fit(app, width, height).await
+        }
         Plan::Preview => match parsed {
             Request::SetMeetingWindow { size } => json(meetings::floating::set_layout(app, meetings::floating::PREVIEW, size)),
             Request::EditFloatingNotes { editing } => meetings::floating::edit_notes(app, meetings::floating::PREVIEW, editing).await.map(|()| Value::Null),
@@ -480,6 +485,8 @@ async fn run(
             | Request::GetMyMeetingVoice
             | Request::HideMeetingWindow
             | Request::KeepOnlyMeetingSummary { .. }
+            | Request::SplitMeeting { .. }
+            | Request::JoinMeetings { .. }
             | Request::ListMeetingModels { .. }
             | Request::GetMeetingBalance { .. }
             | Request::ListMeetingVoices
@@ -495,6 +502,7 @@ async fn run(
             | Request::OpenMyMeetingVoice { .. }
             | Request::PauseMeetingModel { .. }
             | Request::PauseMeetingRecording { .. }
+            | Request::ResumeMeetingRecording { .. }
             | Request::PollMeetingPlanSignIn
             | Request::RefreshMeetingPlanUsage
             | Request::RecoverMeetings { .. }
@@ -521,6 +529,8 @@ async fn run(
             | Request::OpenFloatingMenu { .. }
             | Request::UpdateFloatingMenu { .. }
             | Request::CloseFloatingMenu { .. }
+            | Request::GetMeetingCard
+            | Request::FitMeetingCard { .. }
             | Request::GetFloatingMenu
             | Request::FitFloatingMenu { .. }
             | Request::FloatingMenuAction { .. }

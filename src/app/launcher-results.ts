@@ -116,6 +116,11 @@ export function launcherWords(t: (key: Message) => string): LauncherWords {
     recordMeeting: t("homeRecord"),
     recordingLive: t("meetingLiveRecording"),
     recordingPaused: t("homeRecordingPaused"),
+    meetingDetected: t("cardDetected"),
+    sameMeeting: t("cardSame"),
+    separateMeeting: t("cardSeparate"),
+    notNow: t("cardNotNow"),
+    recordNow: t("cardNow"),
     thisDevice: t("thisDevice"),
     providerServer: t("launcherProvider"),
     aiProvider: t("launcherAiProvider"),
@@ -590,6 +595,12 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       case "pauseRecording":
         await desktop.pauseMeetingRecording(exec.paused);
         return exec.paused ? t("homeRecordingPaused") : t("meetingLiveRecording");
+      case "resumeRecording":
+        await desktop.resumeMeetingRecording(exec.id);
+        return t("meetingLiveRecording");
+      case "answerMeeting":
+        await desktop.answerMeetingPrompt(exec.record);
+        return t("launcherDone");
       case "stopRecording":
         await desktop.stopMeetingRecording();
         return t("launcherDone");

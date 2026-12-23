@@ -17,13 +17,15 @@ use super::{
         losses::{Losses, Reason},
         Pipeline, Signal, Sink,
     },
-    detect::{self, Detector, KnownApp, Step},
+    calls::{self, Book, Turn, Waiting},
+    detect::{self, KnownApp},
     settings::{OnStart, Settings},
-    vault::{Meta, RecordingGuard, Vault},
+    vault::{Meta, Pause, RecordingGuard, Vault},
     Recording,
 };
 use crate::platform::{echo::{EchoCanceller, Passthrough}, AudioSession, Channel, Code, Command, Event, MeetingAudio, Message, Route, Source};
 use std::{
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{channel, sync_channel, Receiver, Sender, TrySendError},
@@ -33,8 +35,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A recording that a detected program started ends when that program has not listened for this long.
-const END_GRACE: Duration = Duration::from_secs(30);
+/// A recording ends when the window of its call has been closed for this long.
+const END_GRACE: Duration = calls::AUDIO_GRACE;
+/// The call and its window are both gone: the recording ends this soon.
+const END_SOON: Duration = Duration::from_secs(3);
+/// How long the question stays before it counts as "Ahora no".
+const PROMPT: Duration = Duration::from_secs(20);
+/// How long the count before an automatic recording lasts. What is heard meanwhile waits in memory only.
+#[cfg(not(test))]
+pub const COUNTDOWN: Duration = Duration::from_secs(5);
+#[cfg(test)]
+pub const COUNTDOWN: Duration = Duration::from_millis(300);
 /// How often the thread looks at its controls and its timers when the helper says nothing.
 const TICK: Duration = Duration::from_millis(100);
 /// A failed meeting channel is built again by the helper itself (its tap retries every half second, and never touches
@@ -59,8 +70,9 @@ const SILENT_AFTER: Duration = Duration::from_secs(20);
 
 /// What the recorder needs from the app around it. The words and the windows are the app's.
 pub trait Host: Send + Sync {
-    /// Asks the person whether to record. The question shows no content of the meeting.
-    fn ask(&self, app: &KnownApp);
+    /// Asks the person about a call: whether to record it, or lets them stop the count before it records by itself. The
+    /// question shows no content of the meeting.
+    fn ask(&self, offer: &Offer);
     /// Takes the question away.
     fn withdraw(&self) {}
     /// Tells the person something that stops the recording from hearing them or the meeting (a message key).
@@ -125,7 +137,55 @@ impl Meter {
 pub struct Quiet;
 
 impl Host for Quiet {
-    fn ask(&self, _app: &KnownApp) {}
+    fn ask(&self, _offer: &Offer) {}
+}
+
+/// What a card about a call says and does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    /// "Grabar" or "Ahora no".
+    Ask,
+    /// It records when the time is over, unless the person says no.
+    Count,
+    /// The recording may have gone into another meeting: "Separar" or "Es la misma".
+    Separate,
+}
+
+/// The question about a call that waits for the person.
+#[derive(Clone, Copy, Debug)]
+pub struct Offer {
+    pub app: &'static KnownApp,
+    pub kind: Kind,
+    /// A recording waits on hold while this call goes on.
+    pub holds: bool,
+    since: Instant,
+    call: Waiting,
+}
+
+impl Offer {
+    fn time(&self) -> Duration {
+        if self.kind == Kind::Count { COUNTDOWN } else { PROMPT }
+    }
+
+    fn over(&self) -> bool {
+        self.since.elapsed() >= self.time()
+    }
+}
+
+/// The same question for a view.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    /// The key of the program, by which the views name it, and its full name.
+    pub key: &'static str,
+    pub app: &'static str,
+    /// All of a browser's audio is heard, not only the call.
+    pub browser: bool,
+    pub kind: Kind,
+    pub holds: bool,
+    pub left_ms: u64,
+    pub total_ms: u64,
 }
 
 /// Gives the sink of a recording. Stage S3 sets the one that its transcriber reads. It gets the id of the meeting.
@@ -139,6 +199,10 @@ pub struct Microphone(Arc<AtomicBool>);
 pub struct MicrophoneGuard(Microphone);
 
 impl Microphone {
+    fn busy(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
     pub fn acquire(&self) -> Result<MicrophoneGuard, Code> {
         self.0.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).map_err(|_| BUSY)?;
         Ok(MicrophoneGuard(self.clone()))
@@ -174,19 +238,31 @@ pub struct Watching {
     pub browsers: Vec<String>,
     /// The meeting clock now, as the marks and the pictures count it.
     pub at_ms: u64,
+    /// Nothing is recorded yet: only the names of the call windows are read, to know a call that waited on hold.
+    pub names_only: bool,
 }
+
+/// What the watcher of a call that is only offered calls its meeting.
+pub const OFFERED: &str = "offered";
 
 struct Active {
     source: Source,
     losses: Arc<Losses>,
     missing_microphone: bool,
-    _microphone: MicrophoneGuard,
+    /// None while the recording waits on hold: the call that is answered has it.
+    microphone: Option<MicrophoneGuard>,
     id: String,
     started: Instant,
     paused: Option<Instant>,
     paused_before: Duration,
     /// The program that started it, so the recording ends with its call.
     app: Option<&'static KnownApp>,
+    /// The times when it waited, on the meeting clock.
+    pauses: Vec<Pause>,
+    /// Its call in the book.
+    call: Option<calls::Key>,
+    /// The call that paused it, when it was not the person: it goes on by itself when that call is over.
+    held_by: Option<calls::Key>,
     warning: Option<Code>,
     /// The input device of the microphone, by name, as the capture helper last said.
     input: Option<(String, bool)>,
@@ -203,12 +279,42 @@ impl Active {
         let paused = self.paused_before + self.paused.map_or(Duration::ZERO, |since| since.elapsed());
         self.started.elapsed().saturating_sub(paused).as_secs()
     }
+
+    fn view(&self) -> Recording {
+        let first_loss_ms = self.losses.first_ms();
+        Recording {
+            id: self.id.clone(),
+            seconds: self.seconds(),
+            microphone_only: matches!(self.source, Source::Microphone(_)),
+            partial: first_loss_ms.is_some(),
+            // Meetings::recording adds the current writer state to this capture snapshot.
+            transcription_interrupted: false,
+            first_loss_ms,
+            paused: self.paused.is_some(),
+            held: self.held_by.is_some(),
+            pauses: self.pauses.clone(),
+            warning: self.warning,
+            input: self.input.as_ref().map(|(name, _)| name.clone()),
+            app: self.app.map(|app| app.name),
+            browser: self.app.is_some_and(|app| app.browser),
+            suggested_title: None,
+            title: None,
+            speech_model: None,
+        }
+    }
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[derive(Default)]
 struct Shared {
     detecting: bool,
     recording: Option<Active>,
+    /// The recordings whose call waits while another one is recorded, in the order they were left.
+    held: Vec<Active>,
+    offer: Option<Offer>,
     error: Option<Code>,
     /// The programs with audio open, as the thread saw them last. `None` until the first list.
     processes: Option<Vec<crate::platform::AudioProcess>>,
@@ -218,14 +324,20 @@ struct Shared {
     keep_until: Option<Instant>,
     /// The programs seen in a call since the app started, which outlives the thread.
     calls: detect::Calls,
+    /// The names of the call windows that were read last, and the recording they were read for.
+    windows: Option<(String, Vec<String>)>,
 }
 
 enum Control {
     Detecting(bool),
     Capture,
     Stop,
+    /// The app closes: the recordings on hold end too.
+    StopAll,
     Pause(bool),
     Answer(bool),
+    /// Goes back to a recording on hold; the one that runs waits instead.
+    Take(String),
     /// Only brings the thread up, so it reads the programs that have audio.
     Probe,
 }
@@ -289,34 +401,34 @@ impl Recorder {
     }
 
     pub fn recording(&self) -> Option<Recording> {
-        let shared = self.shared.lock().unwrap();
-        shared.recording.as_ref().map(|active| {
-            let first_loss_ms = active.losses.first_ms();
-            Recording {
-                id: active.id.clone(),
-                seconds: active.seconds(),
-                microphone_only: matches!(active.source, Source::Microphone(_)),
-                partial: first_loss_ms.is_some(),
-                // Meetings::recording adds the current writer state to this capture snapshot.
-                transcription_interrupted: false,
-                first_loss_ms,
-                paused: active.paused.is_some(),
-                warning: active.warning,
-                input: active.input.as_ref().map(|(name, _)| name.clone()),
-                app: active.app.map(|app| app.name),
-                browser: active.app.is_some_and(|app| app.browser),
-                suggested_title: None,
-                title: None,
-                speech_model: None,
-            }
+        self.shared.lock().unwrap().recording.as_ref().map(Active::view)
+    }
+
+    /// The recordings that wait while another call is recorded, the last one left first.
+    pub fn held(&self) -> Vec<Recording> {
+        self.shared.lock().unwrap().held.iter().rev().map(Active::view).collect()
+    }
+
+    /// The question that waits for the person, for a view.
+    pub fn prompt(&self) -> Option<Prompt> {
+        self.shared.lock().unwrap().offer.as_ref().map(|offer| Prompt {
+            key: offer.app.key,
+            app: offer.app.name,
+            browser: offer.app.browser,
+            kind: offer.kind,
+            holds: offer.holds,
+            left_ms: millis(offer.time().saturating_sub(offer.since.elapsed())),
+            total_ms: millis(offer.time()),
         })
     }
 
     /// Whether a call window of a program is open now, as the watcher of the meeting window sees it. A program may keep
     /// its microphone after the call (Teams does), so the audio alone cannot tell the end: once a call window was seen,
     /// its absence for `END_GRACE` ends the recording (`Engine::timers`).
-    pub fn call_window(&self, meeting: &str, open: bool) {
+    /// `names` are what its call windows say, or none when they cannot be read: they tell a call on hold from one that ended.
+    pub fn call_window(&self, meeting: &str, open: bool, names: Vec<String>) {
         let mut shared = self.shared.lock().unwrap();
+        shared.windows = Some((meeting.to_owned(), names));
         let Some(active) = shared.recording.as_mut().filter(|active| active.id == meeting) else { return };
         if open {
             active.call_seen = true;
@@ -330,14 +442,15 @@ impl Recorder {
     /// or the microphone never authorizes reading windows, even with saved screen settings.
     pub fn watching(&self) -> Option<Watching> {
         let shared = self.shared.lock().unwrap();
+        let ids = |app: &KnownApp| (app.ids(), if app.browser { app.ids() } else { Vec::new() });
+        if let Some(offer) = shared.offer.as_ref().filter(|offer| offer.holds && offer.app.shares) {
+            let (apps, browsers) = ids(offer.app);
+            return Some(Watching { id: OFFERED.into(), apps, browsers, at_ms: 0, names_only: true });
+        }
         let active = shared.recording.as_ref().filter(|active| active.paused.is_none() && matches!(active.source, Source::Apps(_)))?;
         let app = active.app.filter(|app| app.shares)?;
-        Some(Watching {
-            id: active.id.clone(),
-            apps: app.ids(),
-            browsers: if app.browser { app.ids() } else { Vec::new() },
-            at_ms: u64::try_from(active.started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        })
+        let (apps, browsers) = ids(app);
+        Some(Watching { id: active.id.clone(), apps, browsers, at_ms: millis(active.started.elapsed()), names_only: false })
     }
 
     pub fn detecting(&self) -> bool {
@@ -367,7 +480,7 @@ impl Recorder {
     /// Starts a recording of the meeting that `source` names. Only the person at this device may ask: the caller
     /// checks that (`Access::LocalOnly`). The vault opens first, which may ask for Touch ID.
     pub fn start(self: &Arc<Self>, source: Source, app: Option<&'static KnownApp>) -> Result<Recording, Code> {
-        self.prepare(&source, app)?;
+        self.prepare(&source, app, None)?;
         // The recording as it began, read before the capture starts: a capture that fails at once ends it on the thread
         // of the engine, which may run first, and the start that worked must not answer that the recorder is busy.
         let recording = self.recording().ok_or(BUSY)?;
@@ -431,10 +544,10 @@ impl Recorder {
 
     pub fn create_notes(&self) -> Result<String, Code> {
         self.vault.unlock(self.settings().require_touch_id)?;
-        let now = chrono::Local::now();
+        let started_at = u64::try_from(chrono::Local::now().timestamp()).unwrap_or(0);
         self.vault.create_meeting(Meta {
-            title: now.format("%Y-%m-%d %H:%M").to_string(),
-            started_at: u64::try_from(now.timestamp()).unwrap_or(0),
+            title: super::title_at(None, started_at),
+            started_at,
             title_auto: true,
             ..Meta::default()
         })
@@ -448,7 +561,9 @@ impl Recorder {
 
     /// Give capture and its writers the quit grace period to seal the meeting.
     pub fn stop_and_wait(self: &Arc<Self>, wait: Duration) {
-        self.stop();
+        if self.recording().is_some() {
+            self.send(Control::StopAll);
+        }
         let until = Instant::now() + wait;
         while self.vault.busy() && Instant::now() < until {
             thread::sleep(Duration::from_millis(10));
@@ -461,13 +576,23 @@ impl Recorder {
         Ok(())
     }
 
-    /// The answer to the question of the detector.
+    /// The answer to the question about a call.
     pub fn answer(self: &Arc<Self>, record: bool) {
         self.send(Control::Answer(record));
     }
 
-    /// Opens the vault, creates the meeting, and makes it the recording. Nothing is captured yet.
-    fn prepare(&self, source: &Source, app: Option<&'static KnownApp>) -> Result<(), Code> {
+    /// Goes back to a recording that waits on hold.
+    pub fn take(self: &Arc<Self>, meeting: &str) -> Result<(), Code> {
+        if !self.shared.lock().unwrap().held.iter().any(|active| active.id == meeting) {
+            return Err("meetingNoRecording");
+        }
+        self.send(Control::Take(meeting.to_owned()));
+        Ok(())
+    }
+
+    /// Opens the vault, creates the meeting, and makes it the recording. Nothing is captured yet, unless a count heard it
+    /// from `since` on.
+    fn prepare(&self, source: &Source, app: Option<&'static KnownApp>, since: Option<Instant>) -> Result<(), Code> {
         let microphone = self.microphone.acquire()?;
         let settings = self.settings();
         let check = self.preflight.lock().unwrap().clone();
@@ -480,17 +605,14 @@ impl Recorder {
         if !allowed && matches!(source, Source::Microphone(_)) {
             return Err("meetingsMicrophoneDenied");
         }
-        // A prompt for Touch ID can take a while, so no lock is held here.
-        self.vault.unlock(settings.require_touch_id)?;
+        // The guard first: a vault that opens for this recording only would lock on the next tick without it.
         let guard = self.vault.recording();
-        let now = chrono::Local::now();
-        let title = match app {
-            Some(app) => format!("{} {}", app.name, now.format("%Y-%m-%d %H:%M")),
-            None => now.format("%Y-%m-%d %H:%M").to_string(),
-        };
+        self.vault.unlock_to_record(settings.require_touch_id)?;
+        let now = chrono::Local::now() - chrono::Duration::from_std(since.map_or(Duration::ZERO, |since| since.elapsed())).unwrap_or_default();
+        let started_at = u64::try_from(now.timestamp()).unwrap_or(0);
         let meta = Meta {
-            title,
-            started_at: u64::try_from(now.timestamp()).unwrap_or(0),
+            title: super::title_at(app.map(|app| app.key), started_at),
+            started_at,
             seconds: 0,
             app: app.map(|app| app.key.to_owned()),
             folder: None,
@@ -506,8 +628,8 @@ impl Recorder {
         shared.error = None;
         let losses = Arc::new(Losses::default());
         shared.recording = Some(Active {
-            id, source: source.clone(), losses, missing_microphone: !allowed, _microphone: microphone, started: Instant::now(),
-            paused: None, paused_before: Duration::ZERO, app, warning: None, input: None,
+            id, source: source.clone(), losses, missing_microphone: !allowed, microphone: Some(microphone), started: since.unwrap_or_else(Instant::now), call: None, held_by: None,
+            paused: None, paused_before: Duration::ZERO, pauses: Vec::new(), app, warning: None, input: None,
             call_seen: false, call_closed: None, _guard: guard,
         });
         drop(shared);
@@ -550,7 +672,8 @@ struct Live {
     sink: Sink,
     /// A chunk after a pause says where the clock is, once.
     resuming: bool,
-    quiet_since: Option<Instant>,
+    /// Where the meeting clock was when the pause began.
+    paused_at: Option<u64>,
     /// The person was told that the echo canceller does not work.
     echo_warned: bool,
     hearing: Hearing,
@@ -588,10 +711,22 @@ impl Hearing {
     }
 }
 
+/// What the count before an automatic recording heard: memory only, and gone if the person says no.
+struct Counting {
+    call: calls::Key,
+    since: Instant,
+    pipeline: Pipeline,
+    echo_broken: bool,
+    signals: Vec<Signal>,
+}
+
 struct Engine {
     recorder: Arc<Recorder>,
     session: Box<dyn AudioSession>,
-    detector: Detector,
+    book: Book,
+    counting: Option<Counting>,
+    /// The writers of the recordings on hold, by meeting (`Shared::held`).
+    held: HashMap<String, Live>,
     processes: Vec<crate::platform::AudioProcess>,
     route: Route,
     live: Option<Live>,
@@ -603,7 +738,7 @@ impl Engine {
             Ok(session) => session,
             Err(code) => return Self::failed(&recorder, code, &controls),
         };
-        let mut engine = Engine { recorder, session, detector: Detector::default(), processes: Vec::new(), route: Route::default(), live: None };
+        let mut engine = Engine { recorder, session, book: Book::default(), counting: None, held: HashMap::new(), processes: Vec::new(), route: Route::default(), live: None };
         loop {
             while let Ok(control) = controls.try_recv() {
                 engine.control(control);
@@ -641,6 +776,7 @@ impl Engine {
             let mut shared = recorder.shared.lock().unwrap();
             shared.error = Some(code);
             shared.detecting = false;
+            shared.offer = None;
             shared.recording.take()
         };
         // A meeting that never heard anything is not kept.
@@ -655,7 +791,7 @@ impl Engine {
 
     fn idle(&self) -> bool {
         let shared = self.recorder.shared.lock().unwrap();
-        !shared.detecting && shared.recording.is_none() && shared.probing == 0 && shared.keep_until.is_none_or(|until| Instant::now() >= until)
+        !shared.detecting && shared.recording.is_none() && shared.held.is_empty() && shared.probing == 0 && shared.keep_until.is_none_or(|until| Instant::now() >= until)
     }
 
     fn fail(&mut self, code: Code) {
@@ -664,7 +800,11 @@ impl Engine {
             shared.error = Some(code);
             shared.detecting = false;
         }
+        self.withdraw();
         self.end();
+        while self.unhold(None) {
+            self.end();
+        }
         *self.recorder.control.lock().unwrap() = None;
         self.recorder.host().warn(code);
         self.recorder.host().changed();
@@ -673,37 +813,116 @@ impl Engine {
     fn control(&mut self, control: Control) {
         match control {
             Control::Detecting(on) => {
+                self.book.forget_answers();
                 if on {
                     // A call that already runs is in the last list, and the helper sends a list again only when it
                     // changes: look at it now, or that call waits for another program to come or go.
                     self.detect();
                 } else {
-                    self.detector = Detector::default();
-                    self.recorder.host().withdraw();
+                    self.withdraw();
                 }
             }
             Control::Probe => {}
-            Control::Capture => self.capture(),
-            Control::Stop => self.end(),
+            Control::Capture => {
+                self.withdraw();
+                self.capture(None);
+            }
+            Control::Stop => {
+                self.end();
+                self.follow();
+            }
+            Control::StopAll => {
+                self.withdraw();
+                self.end();
+                while self.unhold(None) {
+                    self.end();
+                }
+            }
             Control::Pause(paused) => self.pause(paused),
-            Control::Answer(record) => {
-                if let Some(app) = self.detector.answer(record) {
-                    self.recorder.host().withdraw();
-                    self.record(app);
-                } else {
-                    self.recorder.host().withdraw();
+            Control::Answer(yes) => self.answer(yes),
+            Control::Take(meeting) => {
+                if self.recorder.shared.lock().unwrap().held.iter().any(|active| active.id == meeting) {
+                    self.withdraw();
+                    let call = self.recorder.shared.lock().unwrap().held.iter().find(|active| active.id == meeting).and_then(|active| active.call);
+                    self.leave(call);
+                    self.hold();
+                    self.unhold(Some(&meeting));
+                    self.pause(false);
                 }
             }
         }
     }
 
-    /// Begins the capture of a recording that `prepare` made.
-    fn capture(&mut self) {
-        // The session owns its source even if stop and start requests cross in flight.
-        let (id, losses, source, missing) = match self.recorder.shared.lock().unwrap().recording.as_ref() {
-            Some(active) if self.live.is_none() => (active.id.clone(), active.losses.clone(), active.source.clone(), active.missing_microphone),
-            _ => return,
-        };
+    /// The person answered the question about a call.
+    fn answer(&mut self, yes: bool) {
+        let offer = self.recorder.shared.lock().unwrap().offer.take();
+        let Some(offer) = offer else { return self.recorder.host().withdraw() };
+        self.recorder.host().withdraw();
+        let Waiting { key, app, doubt } = offer.call;
+        if yes {
+            self.book.settle(key);
+            return self.record(app, key);
+        }
+        self.discard();
+        match doubt {
+            // "Es la misma": the recording goes on with it.
+            Some(is) => self.book.join(key, is),
+            None => self.book.settle(key),
+        }
+        self.recorder.host().changed();
+        self.follow();
+    }
+
+    /// Takes the question away with no answer to it.
+    fn withdraw(&mut self) {
+        self.discard();
+        if self.recorder.shared.lock().unwrap().offer.take().is_some() {
+            self.recorder.host().withdraw();
+            self.recorder.host().changed();
+        }
+    }
+
+    /// Forgets what a count heard.
+    fn discard(&mut self) {
+        if self.counting.take().is_some() {
+            let _ = self.session.send(Command::Stop);
+        }
+    }
+
+    /// Asks about a call, or counts down to its recording.
+    fn offer(&mut self, call: Waiting, now: Instant) {
+        // The settings come from the app, which holds its own lock: never ask for them under ours.
+        let auto = self.recorder.settings().on_start == OnStart::Record;
+        let kind = if call.doubt.is_some() { Kind::Separate } else if auto { Kind::Count } else { Kind::Ask };
+        if call.doubt.is_none() {
+            // The recording that runs gives way: its call is over, or waits on hold.
+            self.leave(Some(call.key));
+        }
+        let holds = self.recorder.recording().is_some_and(|recording| recording.held);
+        let offer = Offer { app: call.app, kind, holds, since: now, call };
+        self.recorder.shared.lock().unwrap().offer = Some(offer);
+        if kind == Kind::Count {
+            self.count(call);
+        }
+        self.recorder.host().ask(&offer);
+        self.recorder.host().changed();
+    }
+
+    /// Hears the call while the count runs, so its first words are not lost if it is recorded. Nothing asks for the
+    /// microphone here, and while something else uses it (the voice of the person) the count hears nothing.
+    fn count(&mut self, call: Waiting) {
+        // A recording that waits keeps the microphone until this call takes its place.
+        let taken = self.recorder.recording().map_or_else(|| self.recorder.microphone.busy(), |recording| !recording.paused);
+        if taken || self.recorder.audio.microphone_access() != crate::platform::MicrophoneAccess::Allowed {
+            return;
+        }
+        let (pipeline, echo_broken) = self.pipeline();
+        if self.session.send(Command::Capture(Source::Apps(call.app.ids()))).is_ok() {
+            self.counting = Some(Counting { call: call.key, since: Instant::now(), pipeline, echo_broken, signals: Vec::new() });
+        }
+    }
+
+    fn pipeline(&self) -> (Pipeline, bool) {
         let (canceller, echo_broken): (Box<dyn EchoCanceller>, bool) = match self.recorder.audio.echo_canceller() {
             Ok(canceller) => (canceller, false),
             // A device where the engine cannot start still records. A little echo is better than no recording.
@@ -711,32 +930,270 @@ impl Engine {
         };
         let mut pipeline = Pipeline::new(canceller);
         pipeline.set_route(self.route);
+        (pipeline, echo_broken)
+    }
+
+    /// The call of the recording that runs, and whether it is there now.
+    fn current(&self) -> Option<(calls::Key, bool)> {
+        let key = self.recorder.shared.lock().unwrap().recording.as_ref().and_then(|active| active.call)?;
+        Some((key, self.book.sounds(key)))
+    }
+
+    /// The call `by` takes the place of the recording that runs: it ends when its own call did, and waits otherwise.
+    fn leave(&mut self, by: Option<calls::Key>) {
+        if self.current().is_some_and(|(_, sounds)| !sounds) {
+            return self.end();
+        }
+        // One that the person paused stays paused: it never goes on by itself.
+        let runs = {
+            let mut shared = self.recorder.shared.lock().unwrap();
+            shared.recording.as_mut().filter(|active| active.paused.is_none()).map(|active| active.held_by = by).is_some()
+        };
+        if runs {
+            self.set_paused(true);
+        }
+    }
+
+    /// Puts the recording that runs away with its writer, so another one can take its place.
+    fn hold(&mut self) {
+        let Some(live) = self.live.take() else { return self.end() };
+        // Its model may go: nothing comes for a while.
+        Self::emit(&live.sink, &live.losses, vec![Signal::Held]);
+        let mut shared = self.recorder.shared.lock().unwrap();
+        if let Some(mut active) = shared.recording.take() {
+            active.microphone = None;
+            self.held.insert(active.id.clone(), live);
+            shared.held.push(active);
+        }
+    }
+
+    /// Brings a recording on hold back as the current one, still paused: `meeting`, or the last one left. False when none
+    /// waits, or another one runs.
+    fn unhold(&mut self, meeting: Option<&str>) -> bool {
+        let mut shared = self.recorder.shared.lock().unwrap();
+        if shared.recording.is_some() {
+            return false;
+        }
+        let at = match meeting {
+            Some(meeting) => shared.held.iter().position(|active| active.id == meeting),
+            None => shared.held.len().checked_sub(1),
+        };
+        let Some(at) = at else { return false };
+        let mut active = shared.held.remove(at);
+        active.microphone = self.recorder.microphone.acquire().ok();
+        self.live = self.held.remove(&active.id);
+        shared.recording = Some(active);
+        drop(shared);
+        self.recorder.host().changed();
+        true
+    }
+
+    /// The recording that another call paused goes on once that call is gone and its own is there.
+    fn follow(&mut self) {
+        let back = {
+            let shared = self.recorder.shared.lock().unwrap();
+            let runs = shared.recording.as_ref().is_some_and(|active| active.held_by.is_none());
+            if shared.offer.is_some() || runs {
+                return;
+            }
+            let ready = |active: &&Active| active.held_by.is_some_and(|by| !self.book.sounds(by)) && active.call.is_some_and(|key| self.book.sounds(key));
+            shared.recording.iter().chain(shared.held.iter().rev()).find(ready).map(|active| active.id.clone())
+        };
+        let current = self.recorder.recording().map(|recording| recording.id);
+        match back {
+            Some(back) => {
+                if current.as_ref() != Some(&back) {
+                    if current.is_some() {
+                        self.hold();
+                    }
+                    self.unhold(Some(&back));
+                }
+                self.pause(false);
+            }
+            // Nothing sounds yet: the last one left is shown, paused.
+            None if current.is_none() => {
+                self.unhold(None);
+            }
+            None => {}
+        }
+    }
+
+    /// What the names of the call windows, the time, and the question that waits change now.
+    fn step(&mut self) {
+        let now = Instant::now();
+        let (read, watched) = {
+            let mut shared = self.recorder.shared.lock().unwrap();
+            let offered = shared.offer.as_ref().filter(|offer| offer.holds).map(|offer| (OFFERED.to_owned(), offer.call.key));
+            let watched = offered.or_else(|| shared.recording.as_ref().filter(|active| active.paused.is_none()).and_then(|active| Some((active.id.clone(), active.call?))));
+            (shared.windows.take(), watched)
+        };
+        let mut turns = Vec::new();
+        match (read, watched) {
+            (Some((meeting, names)), Some((id, key))) if meeting == id => turns.extend(self.book.windows(now, key, names)),
+            (_, None) => self.book.unread(),
+            _ => {}
+        }
+        turns.extend(self.book.expire(now, &self.recorder.shared.lock().unwrap().calls));
+        for turn in turns {
+            match turn {
+                Turn::Same { key, is } => {
+                    // The call that was being offered is the one that waited.
+                    if self.offered() == Some(key) {
+                        self.withdraw();
+                    }
+                    let mut shared = self.recorder.shared.lock().unwrap();
+                    let shared = &mut *shared;
+                    for active in shared.recording.iter_mut().chain(&mut shared.held) {
+                        if active.call == Some(is) && active.held_by.is_some() {
+                            active.held_by = Some(key);
+                        }
+                    }
+                }
+                Turn::Over { key } => self.over(key),
+            }
+        }
+        // The call and its window went: there is nothing to wait for.
+        let closed = self.recorder.shared.lock().unwrap().recording.as_ref().is_some_and(|active| {
+            active.paused.is_none() && active.call_closed.is_some_and(|since| {
+                let quiet = active.call.and_then(|key| self.book.quiet_for(key, now)).unwrap_or_default();
+                since.elapsed() >= END_GRACE || (since.elapsed() >= END_SOON && quiet >= END_SOON)
+            })
+        });
+        if closed {
+            self.end();
+        }
+        self.settle_offer(now);
+        self.follow();
+    }
+
+    fn offered(&self) -> Option<calls::Key> {
+        self.recorder.shared.lock().unwrap().offer.as_ref().map(|offer| offer.call.key)
+    }
+
+    /// Ends the recording of a call that is over.
+    fn over(&mut self, key: calls::Key) {
+        if self.offered() == Some(key) {
+            self.withdraw();
+        }
+        let (current, held) = {
+            let shared = self.recorder.shared.lock().unwrap();
+            let is = |active: &Active| active.call == Some(key);
+            (shared.recording.as_ref().is_some_and(is), shared.held.iter().filter(|active| is(active)).map(|active| active.id.clone()).collect::<Vec<_>>())
+        };
+        if current {
+            self.end();
+        }
+        for meeting in held {
+            self.end_held(&meeting);
+        }
+    }
+
+    /// Looks after the question that waits, or asks the next one.
+    fn settle_offer(&mut self, now: Instant) {
+        let offer = self.recorder.shared.lock().unwrap().offer;
+        if let Some(offer) = offer {
+            if !self.book.sounds(offer.call.key) {
+                self.withdraw();
+            } else if offer.over() {
+                self.answer(offer.kind == Kind::Count);
+            }
+            return;
+        }
+        let Some(call) = self.book.waiting(now) else { return };
+        let (detecting, follows) = {
+            let shared = self.recorder.shared.lock().unwrap();
+            // A recording that follows no call (all the audio, or the microphone alone) is the person's own: nothing cuts it.
+            (shared.detecting, shared.recording.as_ref().is_none_or(|active| active.call.is_some()))
+        };
+        match (detecting, follows) {
+            (true, true) => self.offer(call, now),
+            (_, false) => self.book.settle(call.key),
+            // Nobody asks, but the recording of one call never goes on into another.
+            (false, true) => {
+                if call.doubt.is_none() && self.recorder.recording().is_some_and(|recording| recording.app == Some(call.app.name)) {
+                    self.leave(Some(call.key));
+                    self.book.settle(call.key);
+                }
+            }
+        }
+    }
+
+    /// Begins the capture of a recording that `prepare` made. `counted` is what the count before it heard.
+    fn capture(&mut self, counted: Option<Counting>) {
+        // The session owns its source even if stop and start requests cross in flight.
+        let (id, losses, source, missing) = match self.recorder.shared.lock().unwrap().recording.as_ref() {
+            Some(active) if self.live.is_none() => (active.id.clone(), active.losses.clone(), active.source.clone(), active.missing_microphone),
+            _ => return,
+        };
+        let heard = counted.is_some();
+        let (pipeline, echo_broken, signals) = match counted {
+            Some(counted) => (counted.pipeline, counted.echo_broken, counted.signals),
+            None => {
+                let (pipeline, echo_broken) = self.pipeline();
+                (pipeline, echo_broken, Vec::new())
+            }
+        };
         let consumer = self.recorder.consumer.lock().unwrap().clone();
         let sink = match consumer(&id, losses.clone()) {
             Ok(sink) => sink,
             Err(code) => return self.fail(code),
         };
-        if self.session.send(Command::Capture(source)).is_err() {
+        // The count hears the same source already.
+        if !heard && self.session.send(Command::Capture(source)).is_err() {
             return self.fail("meetingAudioFailed");
         }
-        self.live = Some(Live { losses, failed: None, warned: None, missing_at_pause: [false; 2], notified: false, missing: [missing.then_some(0), None], pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()), meter: Meter::new(Instant::now()) });
+        Self::emit(&sink, &losses, signals);
+        self.live = Some(Live { losses, failed: None, warned: None, missing_at_pause: [false; 2], notified: false, missing: [missing.then_some(0), None], pipeline, sink, resuming: false, paused_at: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()), meter: Meter::new(Instant::now()) });
         if echo_broken {
             self.warn(WARN_ECHO);
         }
         if self.route.microphone_is_cut() {
             self.warn(WARN_MICROPHONE_CUT);
         }
+        self.recognize();
     }
 
-    /// Starts a recording for the program that the detector found.
-    fn record(&mut self, app: &'static KnownApp) {
-        match self.recorder.prepare(&Source::Apps(app.ids()), Some(app)) {
-            Ok(()) => self.capture(),
-            Err(code) => self.recorder.host().warn(code),
+    /// Starts a recording of a call of a program. The one that runs waits on hold, or ends if its call did.
+    fn record(&mut self, app: &'static KnownApp, call: calls::Key) {
+        let since = self.counting.as_ref().filter(|counting| counting.call == call).map(|counting| counting.since);
+        self.leave(Some(call));
+        if self.recorder.recording().is_some() {
+            self.hold();
+        }
+        match self.recorder.prepare(&Source::Apps(app.ids()), Some(app), since) {
+            Ok(()) => {
+                if let Some(active) = self.recorder.shared.lock().unwrap().recording.as_mut() {
+                    active.call = Some(call);
+                }
+                let counted = self.counting.take();
+                self.capture(counted);
+            }
+            Err(code) => {
+                self.discard();
+                self.recorder.host().warn(code);
+                self.unhold(None);
+            }
+        }
+    }
+
+    /// Ties the recording that the person started to the call of its program.
+    fn recognize(&mut self) {
+        let mut shared = self.recorder.shared.lock().unwrap();
+        if let Some(active) = shared.recording.as_mut().filter(|active| active.call.is_none()) {
+            active.call = active.app.map(|app| self.book.follow(Instant::now(), app));
         }
     }
 
     fn pause(&mut self, paused: bool) {
+        // From here on the pause is the person's, and going on is what they asked for.
+        if let Some(active) = self.recorder.shared.lock().unwrap().recording.as_mut() {
+            active.held_by = None;
+        }
+        self.set_paused(paused);
+        self.recorder.host().changed();
+    }
+
+    fn set_paused(&mut self, paused: bool) {
         let Some(live) = self.live.as_mut() else { return };
         {
             let mut shared = self.recorder.shared.lock().unwrap();
@@ -752,6 +1209,8 @@ impl Engine {
         }
         if paused {
             let at_ms = live.pipeline.heard_ms();
+            // A pause taken back before anything was heard goes on as one.
+            live.paused_at.get_or_insert(at_ms);
             // The meeting clock goes on through the pause: a channel that is missing now loses until here, and again from
             // the resume until it is heard, never the paused time.
             for (which, missing) in live.missing.iter_mut().enumerate() {
@@ -789,6 +1248,9 @@ impl Engine {
     fn message(&mut self, message: Message) {
         match message {
             Message::Audio { channel, at_ns, samples } => {
+                if let Some(counting) = self.counting.as_mut() {
+                    return counting.signals.extend(counting.pipeline.push(channel, at_ns, &samples));
+                }
                 let Some(live) = self.live.as_mut() else { return };
                 if self.recorder.shared.lock().unwrap().recording.as_ref().is_some_and(|active| active.paused.is_some()) {
                     return;
@@ -797,6 +1259,11 @@ impl Engine {
                 if std::mem::take(&mut live.resuming) {
                     let at_ms = live.pipeline.clock_ms(at_ns);
                     signals.push(Signal::Resumed { at_ms });
+                    if let Some(start_ms) = live.paused_at.take().filter(|start| at_ms > *start) {
+                        if let Some(active) = self.recorder.shared.lock().unwrap().recording.as_mut() {
+                            active.pauses.push(Pause { start_ms, end_ms: at_ms });
+                        }
+                    }
                     for (which, was) in std::mem::take(&mut live.missing_at_pause).into_iter().enumerate() {
                         if was {
                             live.missing[which].get_or_insert(at_ms);
@@ -842,6 +1309,9 @@ impl Engine {
             }
             Event::Route(route) => {
                 self.route = route;
+                if let Some(counting) = self.counting.as_mut() {
+                    counting.pipeline.set_route(route);
+                }
                 if let Some(live) = self.live.as_mut() {
                     live.pipeline.set_route(route);
                     // The route at the start may be the default input, before the recording opened its own (an iPhone):
@@ -854,6 +1324,7 @@ impl Engine {
                 }
             }
             Event::Failed(channel, code) => {
+                let quiet = self.quiet();
                 // The end of a call closes its channels: that is no gap in the meeting. A call that only went quiet may not have
                 // ended (someone muted, a long silence), so its channel is heard again like any other.
                 let ending = {
@@ -875,7 +1346,7 @@ impl Engine {
                         return;
                     }
                     // A call that went quiet may be over: the end that follows says it, and no banner comes first.
-                    if live.quiet_since.is_none() {
+                    if !quiet {
                         self.warn(code);
                     }
                 } else if channel == Channel::Microphone {
@@ -891,56 +1362,24 @@ impl Engine {
         }
     }
 
-    /// The detector sees the list again, and the recording that a program started sees whether it still listens.
+    /// The book reads the list again.
     fn detect(&mut self) {
-        let (found, called) = {
-            let mut shared = self.recorder.shared.lock().unwrap();
-            shared.calls.learn(&self.processes);
-            let found = detect::meeting_in(&self.processes, &shared.calls);
-            let called = shared.recording.as_ref().and_then(|active| active.app).is_some_and(|app| shared.calls.knows(app));
-            (found, called)
-        };
-        // The settings come from the app, which holds its own lock: never ask for them under ours.
-        let auto = self.recorder.settings().on_start == OnStart::Record;
-        let (detecting, recording, started_by) = {
-            let shared = self.recorder.shared.lock().unwrap();
-            (shared.detecting, shared.recording.is_some(), shared.recording.as_ref().and_then(|active| active.app))
-        };
-        if let Some(live) = self.live.as_mut() {
-            if let Some(app) = started_by {
-                // A person who is muted may close the microphone of the program, so only a program with no audio at
-                // all (input or output), or one that is gone, ends the recording. A program that says when it is in a
-                // call (Teams, Zoom, Webex) ends it when the call ends, since its microphone may stay open after it.
-                let on = if called { detect::in_call(&self.processes, app) } else { detect::has_audio(&self.processes, app) };
-                match (on, live.quiet_since) {
-                    (true, _) => live.quiet_since = None,
-                    (false, None) => live.quiet_since = Some(Instant::now()),
-                    (false, Some(_)) => {}
-                }
-            }
-        }
-        if !detecting {
-            return;
-        }
-        match self.detector.observe(Instant::now(), found, auto, recording) {
-            Some(Step::Ask(app)) => self.recorder.host().ask(app),
-            Some(Step::Withdraw) => self.recorder.host().withdraw(),
-            Some(Step::Record(app)) => self.record(app),
-            None => {}
+        let mut shared = self.recorder.shared.lock().unwrap();
+        shared.calls.learn(&self.processes);
+        self.book.look(Instant::now(), &self.processes, &shared.calls);
+        drop(shared);
+        if self.live.is_some() {
+            self.recognize();
         }
     }
 
+    /// The call that is recorded is not there now: it may be over.
+    fn quiet(&self) -> bool {
+        self.current().is_some_and(|(_, sounds)| !sounds)
+    }
+
     fn timers(&mut self) {
-        if self.detector.expire(Instant::now()) {
-            self.recorder.host().withdraw();
-        }
-        let call_over = {
-            let shared = self.recorder.shared.lock().unwrap();
-            shared.recording.as_ref().is_some_and(|active| active.paused.is_none() && active.call_closed.is_some_and(|since| since.elapsed() >= END_GRACE))
-        };
-        if call_over || self.live.as_ref().and_then(|live| live.quiet_since).is_some_and(|since| since.elapsed() >= END_GRACE) {
-            self.end();
-        }
+        self.step();
         self.warn_unrecovered();
         if let Some(live) = &mut self.live {
             if !live.notified && live.losses.partial() {
@@ -955,6 +1394,7 @@ impl Engine {
     /// The meeting channel has not come back within its grace: the person is told, unless the recording paused, the
     /// call closed, or it went quiet (the end that follows says it).
     fn warn_unrecovered(&mut self) {
+        let quiet = self.quiet();
         let Some(live) = self.live.as_mut() else { return };
         if live.failed.is_none_or(|(since, _)| since.elapsed() < RECOVER_GRACE) {
             return;
@@ -964,7 +1404,7 @@ impl Engine {
             return;
         }
         let Some((_, code)) = live.failed.take() else { return };
-        if live.quiet_since.is_none() {
+        if !quiet {
             live.warned = Some(code);
             self.warn(code);
         }
@@ -1018,7 +1458,7 @@ impl Engine {
 
     /// Ends the recording that runs: the last frames go out, the meeting keeps its length, and the capture stops.
     fn end(&mut self) {
-        let Some(mut live) = self.live.take() else {
+        let Some(live) = self.live.take() else {
             // A recording that never started its capture heard nothing, so its meeting is not kept.
             let abandoned = self.recorder.shared.lock().unwrap().recording.take();
             if let Some(active) = abandoned {
@@ -1027,6 +1467,29 @@ impl Engine {
             }
             return;
         };
+        // A count has the capture already: it is for the next call.
+        if self.counting.is_none() {
+            let _ = self.session.send(Command::Stop);
+        }
+        // Publish idle only once the metadata is sealed and the microphone can be acquired again.
+        if let Some(active) = self.recorder.recording() {
+            self.seal(live, &active);
+            self.recorder.shared.lock().unwrap().recording = None;
+        }
+        self.recorder.host().changed();
+    }
+
+    /// Ends a recording on hold: its call is over.
+    fn end_held(&mut self, meeting: &str) {
+        let Some(live) = self.held.remove(meeting) else { return };
+        let Some(active) = self.recorder.held().into_iter().find(|active| active.id == meeting) else { return };
+        self.seal(live, &active);
+        self.recorder.shared.lock().unwrap().held.retain(|active| active.id != meeting);
+        self.recorder.host().changed();
+    }
+
+    /// The last frames of a recording go to its writer, and the meeting keeps its length.
+    fn seal(&self, mut live: Live, active: &Recording) {
         let mut signals = live.pipeline.finish();
         for start in live.missing.into_iter().flatten() {
             // A channel that failed as the recording ended leaves no span: nothing was missed after it.
@@ -1036,19 +1499,14 @@ impl Engine {
         }
         signals.push(Signal::Ended { at_ms: live.pipeline.heard_ms() });
         Self::emit(&live.sink, &live.losses, signals);
-        let _ = self.session.send(Command::Stop);
-        // Publish idle only once the metadata is sealed and the microphone can be acquired again.
-        if let Some(active) = self.recorder.recording() {
-            if let Err(code) = self.recorder.vault.edit_meta(&active.id, |meta| {
-                meta.seconds = active.seconds;
-                // Covers even a reader or writer that failed to start. The writer adds any later gaps.
-                meta.losses = live.losses.snapshot();
-            }) {
-                self.recorder.host().warn(code);
-            }
-            self.recorder.shared.lock().unwrap().recording = None;
+        if let Err(code) = self.recorder.vault.edit_meta(&active.id, |meta| {
+            meta.seconds = active.seconds;
+            meta.pauses = active.pauses.clone();
+            // Covers even a reader or writer that failed to start. The writer adds any later gaps.
+            meta.losses = live.losses.snapshot();
+        }) {
+            self.recorder.host().warn(code);
         }
-        self.recorder.host().changed();
     }
 
     /// Never wait for the reader. A gap belongs to the recording even if the signal itself is dropped.

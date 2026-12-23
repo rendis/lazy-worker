@@ -413,6 +413,8 @@ pub enum Request {
     StartMeetingRecording { source: String },
     StopMeetingRecording,
     PauseMeetingRecording { paused: bool },
+    /// Goes back to a recording that waits on hold; the one that runs waits instead.
+    ResumeMeetingRecording { id: String },
     /// What the live views open with: the recording, its lines and summary so far, the marks, the notes, and the window.
     GetMeetingLive,
     /// The floating window: the size that its page chose.
@@ -427,6 +429,10 @@ pub enum Request {
     GetFloatingMenu,
     /// The menu window measured itself: it stands at the button and shows.
     FitFloatingMenu { width: f64, height: f64 },
+    /// The card of a call question reads what it asks.
+    GetMeetingCard,
+    /// The card measured itself: its window takes that size and shows.
+    FitMeetingCard { width: f64, height: f64 },
     /// A choice in the menu window, which the panel carries out.
     FloatingMenuAction { action: meetings::floating::MenuAction },
     EditFloatingNotes { editing: bool },
@@ -530,10 +536,20 @@ pub enum Request {
     DeleteMeeting { id: String },
     /// Deletes the transcript and the pictures of a meeting and keeps its summary.
     KeepOnlyMeetingSummary { id: String },
+    /// Makes a second document of what comes from a line on, and answers its id.
+    SplitMeeting { id: String, segment: u64 },
+    /// Puts another document into this one, at the time it happened. The other one goes.
+    JoinMeetings { id: String, other: String },
     /// Replaces the user's tree of folders. A folder that goes takes its meetings back to Recientes.
     SaveMeetingFolders { folders: Vec<meetings::model::Folder> },
     /// Puts a meeting as text on the pasteboard, marked so that clipboard managers keep it out of their history.
-    CopyMeeting { id: String, language: meetings::export::Language },
+    /// `part` came later: a request without it copies the summary.
+    CopyMeeting {
+        id: String,
+        language: meetings::export::Language,
+        #[serde(default)]
+        part: meetings::export::Part,
+    },
     /// Writes a meeting as a Markdown file in a place that the person chooses in the system's save dialog.
     ExportMeeting { id: String, language: meetings::export::Language },
     ListMeetingVoices,

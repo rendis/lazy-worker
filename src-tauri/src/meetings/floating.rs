@@ -43,6 +43,7 @@ use tauri::{
 
 use tokio::sync::oneshot;
 
+pub mod card;
 pub mod menu;
 pub use menu::{Anchor, MenuAction, MenuState};
 
@@ -62,10 +63,18 @@ const EVENT: &str = "meeting-window";
 const END_SHOW: Duration = Duration::from_secs(3);
 /// After "Abrir", the panel needs this long to take the focus, before the window may come back when the panel loses it.
 const APP_GRACE: Duration = Duration::from_millis(2500);
+/// How long a small window (the menu, the card) fades before it goes: `durations.fadeOut` of `src/ui/motion.ts` and a frame.
+const LEAVE_TIME: Duration = Duration::from_millis(160);
 /// How long the window must stay where it is before it is saved and snapped.
 const SETTLE: Duration = Duration::from_millis(400);
 /// The panel never shows less glass than this, so its words keep a ground to read on.
 const LEAST_GLASS: u8 = 20;
+/// The glass of a panel whose slider the person never moved.
+const GLASS: u8 = 40;
+/// Where a drag of the edge goes from one size to the next: under `PILL` points of height it is the pill, and from `BOTH`
+/// points of width it shows both columns.
+const PILL: f64 = 130.0;
+const BOTH: f64 = 480.0;
 /// A corner closer than this many points pulls the window in, and the margin it keeps from the edges.
 const SNAP: f64 = 48.0;
 const MARGIN: f64 = 14.0;
@@ -97,7 +106,7 @@ pub const OPTIONS: Options = Options {
     title: TITLE,
 };
 
-/// The three sizes of the window.
+/// The three sizes of the window. Each has a least and a most (`Slot`), and dragging an edge past them goes to the next.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Size {
@@ -138,7 +147,7 @@ impl Slot {
         match self {
             Self::Wide => Dims { width: 660.0, height: 420.0 },
             Self::Compact => Dims { width: 340.0, height: 400.0 },
-            Self::Minimal => Dims { width: 200.0, height: 46.0 },
+            Self::Minimal => Dims { width: 232.0, height: 46.0 },
         }
     }
 
@@ -146,10 +155,39 @@ impl Slot {
     fn least(self) -> Dims {
         match self {
             Self::Wide => Dims { width: 500.0, height: 280.0 },
-            Self::Compact => Dims { width: 280.0, height: 220.0 },
+            // Its bar at its widest: the dot and an "1:59:59" timer, the two tabs, the format switch and three buttons.
+            Self::Compact => Dims { width: 332.0, height: 220.0 },
             // The pill's bar at its widest (floating.css): 17 of padding, the dot and an "1:59:59" timer (69), the
-            // indicator (28) and its three buttons (76). Its one row is 46 high.
-            Self::Minimal => Dims { width: 192.0, height: 46.0 },
+            // indicator (28), the meetings on hold (36) and its three buttons (76). Its one row is 46 high.
+            Self::Minimal => Dims { width: 228.0, height: 46.0 },
+        }
+    }
+
+    /// The most the window grows in this size: it reads a call, it is no document.
+    fn most(self) -> Dims {
+        match self {
+            Self::Wide => Dims { width: 920.0, height: 680.0 },
+            Self::Compact => Dims { width: 460.0, height: 640.0 },
+            Self::Minimal => Dims { width: 280.0, height: 46.0 },
+        }
+    }
+
+    /// The size that a window of these dimensions has, while the person drags its edge.
+    fn at(dims: Dims) -> Self {
+        if dims.height < PILL {
+            Self::Minimal
+        } else if dims.width >= BOTH {
+            Self::Wide
+        } else {
+            Self::Compact
+        }
+    }
+
+    fn size(self) -> Size {
+        match self {
+            Self::Wide => Size::Expanded,
+            Self::Compact => Size::Compact,
+            Self::Minimal => Size::Minimal,
         }
     }
 }
@@ -208,11 +246,14 @@ fn write(path: &Path, saved: &Saved) {
     }
 }
 
-/// The saved dimensions of a shape, between its least and the screen.
+/// The dimensions of a shape, between its least and its most, inside the screen.
 fn fit(slot: Slot, saved: Option<Dims>, area: Area) -> Dims {
     let wanted = saved.unwrap_or_else(|| slot.standard());
-    let least = slot.least();
-    Dims { width: wanted.width.min(area.width).max(least.width), height: wanted.height.min(area.height).max(least.height) }
+    let (least, most) = (slot.least(), slot.most());
+    Dims {
+        width: wanted.width.min(most.width).min(area.width).max(least.width),
+        height: wanted.height.min(most.height).min(area.height).max(least.height),
+    }
 }
 
 /// Moves a window back inside the area, then pulls it into a corner that it is close to.
@@ -274,11 +315,13 @@ struct Inner {
     saved: Saved,
     covered: bool,
     protected: bool,
+    /// The window glides to a size that the app chose: its dimensions on the way say nothing.
+    gliding: bool,
 }
 
 impl Default for Inner {
     fn default() -> Self {
-        Self { notes_for: None, hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), saved: Saved::default(), covered: false, protected: true }
+        Self { notes_for: None, hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), saved: Saved::default(), covered: false, protected: true, gliding: false }
     }
 }
 
@@ -287,6 +330,7 @@ impl Inner {
     fn forget_window(&mut self) {
         self.look = None;
         self.covered = false;
+        self.gliding = false;
     }
 }
 
@@ -348,7 +392,7 @@ pub fn shows(app: &AppHandle, id: &str) -> bool {
 fn window_state(app: &AppHandle, label: &str) -> WindowState {
     let floating = panel(app, label);
     let inner = floating.inner.lock().unwrap();
-    WindowState { look: inner.look, size: inner.size, opacity: inner.saved.glass.unwrap_or(100) }
+    WindowState { look: inner.look, size: inner.size, opacity: inner.saved.glass.unwrap_or(GLASS) }
 }
 
 /// Runs `run` with the native window, on the thread that owns windows.
@@ -518,6 +562,7 @@ pub fn protect(app: &AppHandle, protect: bool) {
         let _ = window.set_content_protected(protect);
     }
     menu::protect(app, protect);
+    card::protect(app, protect);
 }
 
 /// Closes the window, and its menu first.
@@ -632,6 +677,30 @@ pub async fn preview(app: &AppHandle) -> Result<(), &'static str> {
     apply(app, PREVIEW, |system, native| system.present(native, true)).await
 }
 
+/// The window that the panel, its menu and the card share: borderless, clear, over every Space, out of the disk and hidden
+/// until its page has painted.
+fn bare<'a>(app: &'a AppHandle, label: &str, page: String, dims: Dims, (x, y): (f64, f64), protected: bool, theme: Option<Theme>) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .title(OPTIONS.title)
+        .inner_size(dims.width, dims.height)
+        .position(x, y)
+        .decorations(OPTIONS.decorations)
+        .transparent(OPTIONS.transparent)
+        .always_on_top(OPTIONS.always_on_top)
+        .visible_on_all_workspaces(OPTIONS.all_workspaces)
+        .skip_taskbar(OPTIONS.skip_taskbar)
+        // It takes the keyboard only as a non-activating panel, so the app never comes forward.
+        .focusable(OPTIONS.focusable)
+        .focused(false)
+        .accept_first_mouse(true)
+        .content_protected(protected)
+        .visible(false)
+        // The glass material is the canvas, so the first frame is clear.
+        .background_color(Color(0, 0, 0, 0));
+    let builder = if OPTIONS.incognito { platform::private_page(builder) } else { builder };
+    if theme.is_some() { builder.theme(theme) } else { builder }
+}
+
 /// Builds the window, hidden, and dresses it. It shows when its page has painted (`reveal`).
 fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
     let preferences = app.state::<Controller>().lock().map(|tools| tools.activity.preferences()).unwrap_or_default();
@@ -651,7 +720,7 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
         (Some(x), Some(y)) => place((x, y), dims, area),
         _ => first_position(dims, area),
     };
-    let least = slot.least();
+    let (least, most) = (Slot::Minimal.least(), Slot::Wide.most());
     let language = if crate::preferences::speaks_spanish(preferences.language) { "es" } else { "en" };
     // The window shows when its page has painted. It is built before anything can report.
     if label != PREVIEW {
@@ -662,32 +731,12 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
     } else {
         format!("{PAGE}?lang={language}")
     };
-    let theme = theme(preferences.theme);
-    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title(OPTIONS.title)
-        .inner_size(dims.width, dims.height)
+    let window = bare(app, label, page, dims, (x, y), protected, theme(preferences.theme))
         .min_inner_size(least.width, least.height)
-        .position(x, y)
-        .decorations(OPTIONS.decorations)
+        .max_inner_size(most.width, most.height)
         .resizable(OPTIONS.resizable)
-        .transparent(OPTIONS.transparent)
-        .always_on_top(OPTIONS.always_on_top)
-        .visible_on_all_workspaces(OPTIONS.all_workspaces)
-        .skip_taskbar(OPTIONS.skip_taskbar)
-        .focusable(OPTIONS.focusable)
-        .focused(false)
-        .accept_first_mouse(true)
-        .content_protected(protected)
-        .visible(false)
-        // The glass material is the canvas, so the first frame is clear.
-        .background_color(Color(0, 0, 0, 0));
-    if OPTIONS.incognito {
-        builder = platform::private_page(builder);
-    }
-    if let Some(theme) = theme {
-        builder = builder.theme(Some(theme));
-    }
-    let window = builder.build().map_err(|error| error.to_string())?;
+        .build()
+        .map_err(|error| error.to_string())?;
     let (handle, floating_system) = (app.clone(), app.state::<platform::System>().floating_window.clone());
     with_native(&window, move |native| {
         // AppKit refuses these calls off the main thread; the closure runs on it.
@@ -703,50 +752,108 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
 fn follow(window: &WebviewWindow, path: Option<PathBuf>) {
     let (app, target) = (window.app_handle().clone(), window.clone());
     window.on_window_event(move |event| {
-        let settle = matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
-        if !settle {
-            return;
-        }
+        let resized = match event {
+            WindowEvent::Moved(_) => None,
+            WindowEvent::Resized(size) => Some(*size),
+            _ => return,
+        };
         // The menu stands at the ⋯ button: a panel that moves or changes shape closes it.
         menu::close(&app, target.label(), false);
-        let floating = panel(&app, target.label());
-        let number = floating.settles.fetch_add(1, Ordering::SeqCst) + 1;
-        let (app, target, path) = (app.clone(), target.clone(), path.clone());
-        thread::spawn(move || {
-            thread::sleep(SETTLE);
-            if floating.settles.load(Ordering::SeqCst) != number {
-                return;
+        if let (Some(size), Ok(scale)) = (resized, target.scale_factor()) {
+            let size = size.to_logical::<f64>(scale);
+            dragged(&app, target.label(), Dims { width: size.width, height: size.height });
+        }
+        settle(&app, &target, path.clone());
+    });
+}
+
+/// An edge moved: past the least or the most of its size the panel is already the next one, and its page follows.
+fn dragged(app: &AppHandle, label: &str, dims: Dims) {
+    let floating = panel(app, label);
+    let changed = {
+        let mut inner = floating.inner.lock().unwrap();
+        let size = Slot::at(dims).size();
+        let changed = !inner.gliding && inner.size != size;
+        if changed {
+            inner.size = size;
+        }
+        changed
+    };
+    if changed {
+        let _ = app.emit_to(label, EVENT, window_state(app, label));
+    }
+}
+
+/// Waits until the window stands still, and settles it.
+fn settle(app: &AppHandle, window: &WebviewWindow, path: Option<PathBuf>) {
+    let floating = panel(app, window.label());
+    let number = floating.settles.fetch_add(1, Ordering::SeqCst) + 1;
+    let (app, target) = (app.clone(), window.clone());
+    thread::spawn(move || {
+        thread::sleep(SETTLE);
+        if floating.settles.load(Ordering::SeqCst) != number {
+            return;
+        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            // A person who holds the edge still has not finished.
+            if handle.state::<platform::System>().floating_window.dragging() {
+                settle(&handle, &target, path);
+            } else {
+                settled(&handle, &target, path.as_deref());
             }
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || settled(&handle, &target, path.as_deref()));
         });
     });
 }
 
-/// The window stopped moving: keep it inside the screen, pull it into a close corner, and save where it is.
+/// The window stopped moving: keep it between the least and the most of its size and inside the screen, pull it into a
+/// close corner, and save where it is.
 fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
     let Ok(scale) = window.scale_factor() else { return };
     let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else { return };
     let (position, size) = (position.to_logical::<f64>(scale), size.to_logical::<f64>(scale));
-    let dims = Dims { width: size.width, height: size.height };
     let area = area(app, Some(window));
+    let floating = panel(app, window.label());
+    let slot = Slot::of(floating.inner.lock().unwrap().size);
+    let now = Dims { width: size.width, height: size.height };
+    let dims = fit(slot, Some(now), area);
     let (x, y) = place((position.x, position.y), dims, area);
+    if (dims.width - now.width).abs() > 1.0 || (dims.height - now.height).abs() > 1.0 {
+        // Its last move settles again, and saves.
+        glide(app, window, dims, (x, y));
+        return;
+    }
     if (x - position.x).abs() > 0.5 || (y - position.y).abs() > 0.5 {
         let _ = window.set_position(LogicalPosition::new(x, y));
     }
-    let floating = panel(app, window.label());
     let saved = {
         let mut inner = floating.inner.lock().unwrap();
-        let (size, slot) = (inner.size, Slot::of(inner.size));
         inner.saved.x = Some(x);
         inner.saved.y = Some(y);
-        inner.saved.size = size;
+        inner.saved.size = inner.size;
         inner.saved.set_dims(slot, dims);
         inner.saved
     };
     if let Some(path) = path {
         write(path, &saved);
     }
+}
+
+/// Glides the window to a shape. Call it from the thread that owns windows.
+fn glide(app: &AppHandle, window: &WebviewWindow, dims: Dims, (x, y): (f64, f64)) {
+    let system = app.state::<platform::System>().floating_window.clone();
+    let floating = panel(app, window.label());
+    floating.inner.lock().unwrap().gliding = true;
+    let target = window.clone();
+    with_native(window, move |native| {
+        let arrived = floating.clone();
+        let done: Box<dyn FnOnce() + Send> = Box::new(move || arrived.inner.lock().unwrap().gliding = false);
+        if system.reshape(native, platform::Frame { x, y, width: dims.width, height: dims.height }, done).is_err() {
+            let _ = target.set_size(LogicalSize::new(dims.width, dims.height));
+            let _ = target.set_position(LogicalPosition::new(x, y));
+            floating.inner.lock().unwrap().gliding = false;
+        }
+    });
 }
 
 /// The page chose a size. A new shape gives the window the dimensions it had last time in that size. The ⋯ menu floats
@@ -756,42 +863,25 @@ pub fn set_layout(app: &AppHandle, label: &str, size: Option<Size>) -> WindowSta
     let window = app.get_webview_window(label);
     let changed = {
         let mut inner = floating.inner.lock().unwrap();
-        let before = Slot::of(inner.size);
-        if let Some(size) = size {
-            inner.size = size;
-        }
-        let slot = Slot::of(inner.size);
-        (slot != before).then_some((slot, inner.saved))
+        let before = inner.size;
+        inner.size = size.unwrap_or(before);
+        // From now on, not from the start of the glide: a move that is on its way would put the old size back.
+        inner.gliding |= inner.size != before && window.is_some();
+        (inner.size != before).then_some((Slot::of(inner.size), inner.saved))
     };
     if let (Some((slot, saved)), Some(window)) = (changed, window) {
         let handle = app.clone();
         let target = window.clone();
-        let system = app.state::<platform::System>().floating_window.clone();
         let _ = window.run_on_main_thread(move || {
             let area = area(&handle, Some(&target));
             let dims = fit(slot, saved.dims(slot), area);
-            let least = slot.least();
-            // The least first, so a window that is smaller than the old least can shrink.
-            let _ = target.set_min_size(Some(LogicalSize::new(least.width.min(dims.width), least.height.min(dims.height))));
             // The window keeps its top left corner, stays inside the screen, and glides to its new shape.
-            let (Ok(scale), Ok(position)) = (target.scale_factor(), target.outer_position()) else { return };
+            let (Ok(scale), Ok(position)) = (target.scale_factor(), target.outer_position()) else {
+                panel(&handle, target.label()).inner.lock().unwrap().gliding = false;
+                return;
+            };
             let position = position.to_logical::<f64>(scale);
-            let (x, y) = place((position.x, position.y), dims, area);
-            let frame = platform::Frame { x, y, width: dims.width, height: dims.height };
-            let settle = target.clone();
-            with_native(&target, move |native| {
-                // The least of the new shape goes on once the glide ends: the framework would resize the window to it
-                // at once, and the window would jump.
-                let limit = settle.clone();
-                let done: Box<dyn FnOnce() + Send> = Box::new(move || {
-                    let _ = limit.set_min_size(Some(LogicalSize::new(least.width, least.height)));
-                });
-                if system.reshape(native, frame, done).is_err() {
-                    let _ = settle.set_size(LogicalSize::new(dims.width, dims.height));
-                    let _ = settle.set_position(LogicalPosition::new(x, y));
-                    let _ = settle.set_min_size(Some(LogicalSize::new(least.width, least.height)));
-                }
-            });
+            glide(&handle, &target, dims, place((position.x, position.y), dims, area));
         });
     }
     window_state(app, label)
@@ -896,6 +986,7 @@ mod tests {
             include_str!("../../../src/meetings/meeting-live.ts"),
             include_str!("../../../src/meetings/float-menu.ts"),
             include_str!("../../../src/meetings/float-menu-window.ts"),
+            include_str!("../../../src/meetings/float-card-window.ts"),
         ] {
             for api in ["localStorage", "sessionStorage", "indexedDB", "caches.", "document.cookie", "history.pushState", "history.replaceState"] {
                 assert!(!source.contains(api), "the meeting page uses {api}");
@@ -928,10 +1019,26 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_size_stays_between_its_least_and_the_screen() {
+    fn dragging_an_edge_past_a_size_is_the_next_size_and_every_shape_knows_its_own() {
+        for slot in [Slot::Wide, Slot::Compact, Slot::Minimal] {
+            for dims in [slot.least(), slot.standard(), slot.most()] {
+                assert_eq!(Slot::at(dims), slot, "{dims:?}");
+            }
+            assert_eq!(Slot::of(slot.size()), slot);
+        }
+        let standard = Slot::Compact.standard();
+        assert_eq!(Slot::at(Dims { width: 500.0, ..standard }), Slot::Wide);
+        assert_eq!(Slot::at(Dims { height: 90.0, ..standard }), Slot::Minimal);
+        assert_eq!(Slot::at(Dims { width: 470.0, ..Slot::Wide.standard() }), Slot::Compact);
+    }
+
+    #[test]
+    fn a_saved_size_stays_between_its_least_and_its_most() {
         let huge = Some(Dims { width: 9000.0, height: 9000.0 });
         let tiny = Some(Dims { width: 10.0, height: 10.0 });
-        assert_eq!(fit(Slot::Wide, huge, SCREEN), Dims { width: 1440.0, height: 875.0 });
+        assert_eq!(fit(Slot::Wide, huge, SCREEN), Slot::Wide.most());
+        let small = Area { width: 700.0, height: 500.0, ..SCREEN };
+        assert_eq!(fit(Slot::Wide, huge, small), Dims { width: 700.0, height: 500.0 }, "never past its screen");
         assert_eq!(fit(Slot::Wide, tiny, SCREEN), Slot::Wide.least());
         assert_eq!(fit(Slot::Compact, None, SCREEN), Slot::Compact.standard());
         assert_eq!(fit(Slot::Minimal, tiny, SCREEN), Slot::Minimal.least(), "the pill never clips its buttons");

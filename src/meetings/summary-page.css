@@ -1,0 +1,103 @@
+/* The summary of a meeting in its five parts (`summary-page.ts`): the two lines that matter, the card of the person, the
+   cards of everyone else, what was decided and what is left, and the detail by topic. */
+.summary-page { display: grid; gap: 26px; }
+.summary-page > [hidden] { display: none; }
+.summary-page h2 { display: flex; align-items: center; gap: 9px; margin: 0; color: var(--text); font-size: 18px; font-weight: 670; letter-spacing: -.02em; line-height: 1.3; }
+.summary-page h2 > .lucide { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.summary-lead .ProseMirror > p[data-note="overview"] { font-size: 17px; line-height: 1.6; }
+
+/* The cards. The one of the person at the device has the tint of the app; the tasks that nobody has wait in a dashed one. */
+.summary-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 11px; }
+.summary-card { display: flex; flex-direction: column; min-width: 0; padding: 12px 14px 9px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--glass); }
+.summary-card > header { display: flex; align-items: center; gap: 9px; min-height: 26px; }
+.summary-card h3 { min-width: 0; margin: 0; overflow: hidden; color: var(--text); font-size: 15.5px; font-weight: 670; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
+.summary-card > header .speaker-avatar { flex: none; min-width: 24px; height: 24px; box-shadow: none; }
+.summary-card-count { min-width: 0; color: var(--secondary); font-size: var(--text-s); font-weight: 500; }
+.summary-card > header > :last-child:not(h2, h3, .summary-card-count) { margin-inline-start: auto; }
+.summary-card[data-card="you"] { padding: 14px 16px 11px; border-color: color-mix(in srgb, var(--speaker, var(--accent)) 38%, var(--line)); background: color-mix(in srgb, var(--speaker, var(--accent)) 9%, var(--panel)); }
+.summary-card[data-card="nobody"] { border-style: dashed; border-color: color-mix(in srgb, var(--secondary) 45%, transparent); background: none; }
+/* With nothing on the person, the card is a quiet line with its plus. */
+.summary-card[data-card="you"][data-empty] { padding-block: 8px; border-color: var(--line); background: none; }
+.summary-card > :is(.doc-editor, .doc-tasks):empty { display: none; }
+
+/* What the summary says of a person: what they did reads under the name, and the rest goes after the tasks. */
+.summary-card .doc-editor .ProseMirror { font-size: 15px; line-height: 1.5; }
+.summary-card .summary-did .ProseMirror { padding: 2px 0 4px; color: var(--secondary); font-size: 14px; }
+.summary-card .summary-row-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.summary-card[data-card="you"] .summary-rest .summary-row-label { position: static; width: auto; height: auto; margin: 7px 0 1px; clip-path: none; }
+.summary-row-word { color: var(--secondary); font-size: 13px; font-weight: 650; user-select: none; }
+.doc-editor .ProseMirror .summary-row-body > ul { margin: 0; padding: 0; list-style: none; }
+.summary-card .doc-editor .ProseMirror .summary-row-body > ul > li { position: relative; margin: 0; }
+.summary-rest .ProseMirror .summary-row-body > ul > li { padding: 5px 0 5px 27px; }
+.summary-item-mark { position: absolute; left: 1px; top: 9px; display: inline-grid; user-select: none; color: var(--secondary); }
+.summary-item-mark .lucide { width: 15px; height: 15px; }
+.summary-item-mark[data-row="waiting"] { color: var(--dot-pending); }
+.summary-item-mark[data-row="blocker"] { color: var(--danger, #c0392b); }
+
+/* The tasks of a card. A long text takes the lines it needs, and the date always shows whole. */
+.doc-tasks { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.doc-task { display: flex; align-items: flex-start; min-width: 0; padding: 2px 0; }
+.doc-task-check { flex: none; width: 17px; height: 17px; margin: 6px 7px 0 0; accent-color: var(--choice); }
+.doc-task-field { position: relative; display: grid; flex: 0 1 auto; min-width: 0; font-size: 15px; line-height: 1.45; }
+.doc-task-copy { visibility: hidden; white-space: pre-wrap; }
+.doc-task-lines { overflow-wrap: anywhere; pointer-events: none; }
+.doc-task-lines > .doc-cite-box { position: relative; z-index: 1; margin: 0 2px 0 5px; pointer-events: auto; }
+.doc-task-lines, .doc-task-field textarea { grid-area: 1 / 1; min-width: 0; padding: 3px; border: 1px solid transparent; font: inherit; line-height: inherit; letter-spacing: inherit; }
+.doc-task-field textarea { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; overflow: hidden; border-radius: var(--radius-s); background: transparent; color: inherit; resize: none; overflow-wrap: anywhere; }
+.doc-task-field textarea:not(:read-only):hover { border-color: var(--hairline); }
+.doc-task-field textarea:focus-visible { outline: none; border-color: var(--choice); }
+.doc-task-text { flex: 1 1 0; min-width: 60px; }
+.doc-task-end { position: relative; display: flex; flex: 0 0 auto; align-items: flex-start; max-width: 45%; }
+.doc-task-due { flex: 0 1 auto; color: var(--secondary); font-size: 13px; line-height: 1.67; text-align: end; }
+.doc-task-due textarea { text-align: end; }
+/* An empty date waits for the pointer or the keyboard on its row, and takes no room from the text until then. */
+.doc-task-due[data-empty] { position: absolute; right: calc(100% + 2px); border-radius: var(--radius-s); background: var(--panel); opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) ease; }
+.doc-task:is(:hover, :focus-within) .doc-task-due[data-empty] { opacity: 1; pointer-events: auto; }
+.doc-task[data-done="true"] .doc-task-text { color: var(--secondary); text-decoration: line-through; }
+.doc-task-owner-box { position: relative; display: flex; flex: none; margin-inline-start: 4px; }
+.doc-task-owner { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; margin-top: 2px; padding: 2px 3px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: 13px; white-space: nowrap; }
+.doc-task-owner:enabled:hover { border-color: var(--hairline); color: var(--text); }
+.doc-task-owner:focus-visible { outline: none; border-color: var(--choice); }
+.doc-task-owner .lucide { width: 14px; height: 14px; }
+.doc-task-owner:not([data-empty]) { opacity: 0; transition: opacity var(--motion-fast) ease; }
+.doc-task:is(:hover, :focus-within) .doc-task-owner:not([data-empty]) { opacity: 1; }
+.doc-task-owner[data-empty] { padding-inline: 7px; border-style: dashed; border-color: color-mix(in srgb, var(--secondary) 45%, transparent); }
+.doc-task-owner:disabled:not([data-empty]) { display: none; }
+
+/* What was decided and what is left: each item with its mark in a column of its own. */
+.summary-box { margin: 0; }
+.summary-box-head { user-select: none; }
+.summary-box-rows { display: grid; gap: 0; margin-top: 9px; }
+.summary-box .summary-row-label { display: none; }
+.summary-box .summary-row-body > ul > li { position: relative; margin: 0; padding: 4px 0 4px 134px; }
+.summary-tag { position: absolute; left: 0; top: 6px; margin: 0; padding: 1px 9px 1px 7px; font-size: 12.5px; }
+
+/* The detail by topic: one line with the names of the topics while it is folded. */
+.summary-topics { border-top: 1px solid var(--line); padding-top: 12px; }
+.summary-topics h2 { font-size: 16px; }
+.summary-topics-trigger { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: start; cursor: pointer; }
+.summary-topics-trigger .disclosure-chevron { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.summary-topics-title { flex: none; }
+.summary-topics-names { min-width: 0; overflow: hidden; color: var(--secondary); font-size: 14px; font-weight: 450; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; transition: opacity var(--motion-fade-in) ease; }
+.summary-topics-trigger[aria-expanded="true"] .summary-topics-names { opacity: 0; }
+.summary-topics .doc-editor .ProseMirror > h3:first-child { margin-top: 10px; }
+.summary-topics .collapse > div { padding-inline-start: 25px; }
+
+/* The type of the meeting says what carries it: an interview is its answers, so they are no closed line at the end. */
+.summary-page[data-center="topics"] .summary-topics { padding-top: 0; border-top: 0; }
+.summary-page[data-center="topics"] .summary-topics h2 { font-size: 18px; }
+
+/* One card alone takes the whole line: the other person of a 1:1. */
+.summary-cards > :only-child { grid-column: 1 / -1; }
+
+@container meeting-acta (max-width: 560px) {
+  .summary-cards { grid-template-columns: minmax(0, 1fr); }
+}
+@container meeting-acta (max-width: 420px) {
+  .summary-box .summary-row-body > ul > li { padding: 5px 0; }
+  .summary-tag { position: static; margin-inline-end: 7px; }
+}
+.doc-trial-column .summary-cards { grid-template-columns: minmax(0, 1fr); }
+@media (prefers-reduced-motion: reduce) {
+  .doc-task-due[data-empty], .doc-task-owner, .summary-topics-names { transition: none; }
+}

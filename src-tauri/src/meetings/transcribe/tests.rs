@@ -864,6 +864,36 @@ fn the_speech_model_changes_mid_recording_and_no_audio_is_lost_or_heard_twice() 
 }
 
 #[test]
+fn a_meeting_on_hold_lets_its_model_go_and_loads_it_again_when_it_goes_on() {
+    let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 900, "Una frase del grupo", None)], voices: vec![] }, both_models());
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
+    talk(&sink, Speaker::You, 0, 1.5, 0.0);
+    sink.send(Signal::Paused { at_ms: 1500 }).unwrap();
+    sink.send(Signal::Held).unwrap();
+    // What was said before the wait is whole, and nothing loads while it lasts.
+    wait_until("the last phrase was not written", || f.vault.read(&id).unwrap().segments.len() == 1);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(f.transcriber.opened.lock().unwrap().len(), 1);
+    // Another meeting is written meanwhile, from its start to its end.
+    let other = meeting(&f.vault);
+    let its = (f.transcription.consumer())(&other, Arc::default()).unwrap();
+    talk(&its, Speaker::You, 0, 1.5, 1.5);
+    its.send(Signal::Ended { at_ms: 3000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(f.vault.read(&other).unwrap().segments.len(), 1);
+
+    sink.send(Signal::Resumed { at_ms: 60_000 }).unwrap();
+    talk(&sink, Speaker::You, 60_000, 1.5, 1.5);
+    sink.send(Signal::Ended { at_ms: 63_000 }).unwrap();
+    wait_until("the meeting did not end", || !f.vault.read(&id).unwrap().transcribing && f.vault.read(&id).unwrap().segments.len() == 2);
+    let read = f.vault.read(&id).unwrap();
+    assert!(read.segments[1].start_ms >= 59_500, "the clock went on during the wait");
+    assert!(read.losses.is_empty(), "{:?}", read.losses);
+    assert_eq!(f.transcriber.opened.lock().unwrap().len(), 3);
+}
+
+#[test]
 fn a_model_that_cannot_load_leaves_the_recording_with_the_one_it_had() {
     let calls = Arc::new(AtomicUsize::new(0));
     let opened = calls.clone();

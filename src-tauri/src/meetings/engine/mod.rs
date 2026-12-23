@@ -230,14 +230,18 @@ pub struct Engines {
     #[cfg(test)]
     test: Mutex<Option<Arc<dyn Writer>>>,
     source: Mutex<Source>,
-    /// The model list of Copilot as the service gave it (with the price of each model), read once and again at each listing.
-    copilot_models: Mutex<Option<Vec<effort::ModelChoice>>>,
-    /// When a read of that list failed last: the calls ask again only after `COPILOT_RETRY`, so a passing failure is not kept.
-    copilot_failed: Mutex<Option<Instant>>,
+    /// The model lists as the services gave them last (with prices where they say them): of each plan, and of OpenRouter. Read
+    /// when a call first needs one, again at each listing, and again by a call once it is `LIST_AGE` old, so a new model of a
+    /// suggested family is taken without a new version of the app.
+    lists: Mutex<Vec<(effort::Listed, Instant, Vec<effort::ModelChoice>)>>,
+    /// When a read of a plan's list failed last: the calls ask again only after `LIST_RETRY`, so a passing failure is not kept.
+    lists_failed: Mutex<Vec<(Plan, Instant)>>,
 }
 
-/// How long the calls go without the Copilot model list after a read of it failed.
-const COPILOT_RETRY: Duration = Duration::from_secs(5 * 60);
+/// How long the calls go without the model list of a plan after a read of it failed.
+const LIST_RETRY: Duration = Duration::from_secs(5 * 60);
+/// How old the model list of a plan may be before a call reads it again.
+const LIST_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// An engine that counts what each call used, for the caller of `Engines::run_metered`.
 struct Metered<'a> {
@@ -290,8 +294,8 @@ impl Engines {
             #[cfg(test)]
             test: Mutex::new(None),
             source: Mutex::new(Source::default()),
-            copilot_models: Mutex::new(None),
-            copilot_failed: Mutex::new(None),
+            lists: Mutex::default(),
+            lists_failed: Mutex::default(),
         });
         // The sign-in and the renewals of a plan leave the same way as its calls.
         engines.plans.set_exit(engines.exit_fn());
@@ -397,29 +401,41 @@ impl Engines {
             return model.to_owned();
         }
         if plan == Plan::Copilot && role == Role::Format {
-            if let Some(model) = effort::practical(&self.copilot_list()) {
+            if let Some(model) = effort::practical(&self.plan_list(plan)) {
                 return model.id.clone();
             }
         }
-        effort::suggested_model(plan, role).to_owned()
+        effort::newest(effort::suggested_model(plan, role), &self.plan_list(plan))
     }
 
-    /// The Copilot model list with prices, read when first needed. A read that fails gives an empty list and is tried again
-    /// after `COPILOT_RETRY`.
-    fn copilot_list(&self) -> Vec<effort::ModelChoice> {
-        if let Some(list) = self.copilot_models.lock().unwrap().clone() {
-            return list;
+    /// The suggestions of the app now, from the lists that were read. It asks no service.
+    pub fn suggested(&self) -> effort::Suggested {
+        effort::suggested(&|of| self.listed(of).map(|(_, list)| list).unwrap_or_default())
+    }
+
+    fn listed(&self, of: effort::Listed) -> Option<(Instant, Vec<effort::ModelChoice>)> {
+        self.lists.lock().unwrap().iter().find(|(known, ..)| *known == of).map(|(_, at, list)| (*at, list.clone()))
+    }
+
+    /// The model list of a plan, read when first needed and again after `LIST_AGE`. A read that fails keeps the list that was
+    /// there (empty at first) and is tried again after `LIST_RETRY`.
+    fn plan_list(&self, plan: Plan) -> Vec<effort::ModelChoice> {
+        let known = self.listed(effort::Listed::Plan(plan));
+        if known.as_ref().is_some_and(|(at, _)| at.elapsed() < LIST_AGE) {
+            return known.map(|(_, list)| list).unwrap_or_default();
         }
-        if self.copilot_failed.lock().unwrap().is_some_and(|failed| failed.elapsed() < COPILOT_RETRY) {
-            return Vec::new();
-        }
-        match self.list_models(&Choice::Plan { plan: Plan::Copilot, model: None }) {
-            Ok(list) => list,
-            Err(_) => {
-                *self.copilot_failed.lock().unwrap() = Some(Instant::now());
-                Vec::new()
+        let waits = self.lists_failed.lock().unwrap().iter().any(|(failed, at)| *failed == plan && at.elapsed() < LIST_RETRY);
+        if !waits {
+            match self.list_models(&Choice::Plan { plan, model: None }) {
+                Ok(list) => return list,
+                Err(_) => {
+                    let mut failed = self.lists_failed.lock().unwrap();
+                    failed.retain(|(other, _)| *other != plan);
+                    failed.push((plan, Instant::now()));
+                }
             }
         }
+        known.map(|(_, list)| list).unwrap_or_default()
     }
 
     /// What the engine of a profile is called in the use of a meeting, its model, and the price of that model when known.
@@ -430,7 +446,7 @@ impl Engines {
             Choice::Test => ("test".into(), "fake".into(), None),
             Choice::Plan { plan, model } => {
                 let model = self.plan_model(*plan, model.as_deref(), role);
-                let cost = (*plan == Plan::Copilot).then(|| self.copilot_list().into_iter().find(|entry| entry.id == model).and_then(|entry| entry.cost)).flatten();
+                let cost = (*plan == Plan::Copilot).then(|| self.plan_list(*plan).into_iter().find(|entry| entry.id == model).and_then(|entry| entry.cost)).flatten();
                 (if *plan == Plan::Copilot { "copilot" } else { "chatgpt" }.into(), model, cost)
             }
             Choice::Provider { server, model } => {
@@ -567,11 +583,19 @@ impl Engines {
         let listed = match engine {
             // A provider names a model to be built; the list does not depend on it.
             Choice::Provider { server, .. } => Choice::Provider { server: server.clone(), model: String::new() },
+            // A plan needs a model name to be built too: the one it would suggest comes from this very list.
+            Choice::Plan { plan, .. } => Choice::Plan { plan: *plan, model: Some(effort::suggested_model(*plan, Role::Summary).to_owned()) },
             other => other.clone(),
         };
         let models = self.remote(&source, &settings, &listed, Role::Summary, None)?.list_models()?;
-        if matches!(engine, Choice::Plan { plan: Plan::Copilot, .. }) {
-            *self.copilot_models.lock().unwrap() = Some(models.clone());
+        let of = match engine {
+            Choice::Plan { plan, .. } => Some(effort::Listed::Plan(*plan)),
+            _ => models.iter().any(|model| model.router.is_some()).then_some(effort::Listed::Openrouter),
+        };
+        if let Some(of) = of {
+            let mut lists = self.lists.lock().unwrap();
+            lists.retain(|(known, ..)| *known != of);
+            lists.push((of, Instant::now(), models.clone()));
         }
         Ok(models)
     }

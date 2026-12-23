@@ -49,7 +49,6 @@ button { font: inherit; color: inherit; }
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   border-radius: var(--radius);
-  box-shadow: inset 0 1px 0 var(--float-glint), inset 0 0 0 1px var(--float-line);
 }
 /* The tint is its own layer, so the slider changes the glass and never the words. */
 .float::before {
@@ -62,10 +61,21 @@ button { font: inherit; color: inherit; }
   opacity: var(--float-glass, 1);
   pointer-events: none;
 }
-/* The native window supplies the blur. Keep the page ink on a steadier tint than the controls. */
-.float:is([data-look="glass"], [data-look="blur"])::before {
-  background: linear-gradient(180deg, var(--float-bar-tint), var(--float-page-tint) 98px);
+/* The native window supplies the blur and bends what is behind it; the page adds the tint, and the light that a pane of
+   glass catches: bright along its top edge, faint along its sides, and a soft sheen under the edge. */
+.float:is([data-look="glass"], [data-look="blur"])::before { background: var(--float-tint); }
+.float::after, .float-card::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--float-glint) 22%, transparent), transparent 26px);
+  box-shadow: inset 0 1px 0 var(--float-glint), inset 0 0 0 1px var(--float-rim), inset 0 -1px 0 color-mix(in srgb, var(--float-glint) 40%, transparent), inset 0 0 14px color-mix(in srgb, var(--float-glint) 10%, transparent);
 }
+/* Little tint is left over a bright or a busy window, so the words carry a halo of the panel's own color, and the quiet
+   ones come closer to the ink. */
+.float:is([data-look="glass"], [data-look="blur"]), .float-card {
+  --secondary: color-mix(in srgb, var(--text) 92%, transparent);
+  text-shadow: 0 0 3px color-mix(in srgb, var(--float-tint) 75%, transparent), 0 0 9px color-mix(in srgb, var(--float-tint) 60%, transparent);
+}
+.float :is(.float-menu, .confirm-card, .float-sum) { text-shadow: none; }
 @media (prefers-reduced-transparency: reduce) {
   .float:is([data-look="glass"], [data-look="blur"])::before { background: var(--panel); opacity: 1; }
 }
@@ -74,11 +84,10 @@ button { font: inherit; color: inherit; }
 /* --- The bar: the same in the three sizes ------------------------------------------------------------------------- */
 .float-bar {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px 0 14px;
-  border-bottom: 1px solid var(--float-line);
-  transition: padding var(--motion-move) var(--easing), border-color var(--motion-fast) ease, opacity var(--motion-fade-in) var(--easing);
+  transition: padding var(--motion-move) var(--easing), opacity var(--motion-fade-in) var(--easing);
 }
 .float[data-size="expanded"] .float-bar { padding-inline: 18px 14px; }
-.float[data-size="minimal"] .float-bar { padding: 0 6px 0 11px; gap: 4px; border-bottom-color: transparent; }
+.float[data-size="minimal"] .float-bar { padding: 0 6px 0 11px; gap: 4px; }
 /* The question before Stop (`confirmCard`): a card at Stop, over the panel, so the bar never changes. The pill is one
    line tall, so there the card is one tight line with the short question, and it covers the bar while it asks. */
 .float-confirm { border-color: var(--float-line); border-radius: 12px; }
@@ -91,7 +100,7 @@ button { font: inherit; color: inherit; }
 .float[data-size="minimal"] .float-confirm .confirm-yes svg { width: 12px; height: 12px; }
 .float[data-size="minimal"] .float-confirm .confirm-no { width: 24px; height: 26px; }
 .float-rec { display: inline-flex; align-items: center; gap: 7px; flex: none; font-variant-numeric: tabular-nums; font-weight: 650; }
-.float-time { min-width: 5.4ch; font-weight: 450; color: var(--secondary); transition: opacity var(--motion-fast) ease; }
+.float-time { min-width: 4.6ch; transition: opacity var(--motion-fast) ease; }
 .float-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--float-rec); animation: float-pulse 2.4s ease-in-out infinite; transition: background-color var(--motion-fast) ease; }
 @keyframes float-pulse { 50% { opacity: .45; } }
 /* Paused: an amber dot that holds still and the timer dimmed. After the end the dot is quiet. */
@@ -102,8 +111,8 @@ button { font: inherit; color: inherit; }
 :root[data-theme="dark"] .float-record-word { color: var(--float-amber); }
 .float-record-word:empty { display: none; }
 .float[data-size="minimal"] .float-record-word { display: none; }
-/* In the standard size the indicator and the word of a pause would crowd the bar: the pause shows by the dot and the dimmed time. */
-.float[data-size="compact"]:not([data-indicator=""]) .float-record-word { display: none; }
+/* In the standard size the word of a pause would crowd the bar: the pause shows by the dot and the dimmed time. */
+.float[data-size="compact"]:not([data-ended="true"]) .float-record-word { display: none; }
 .float-demo {
   padding: 2px 7px; border-radius: 6px; color: var(--pending-color); background: var(--pending-panel);
   font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
@@ -114,7 +123,27 @@ button { font: inherit; color: inherit; }
 .float[data-leaving] { animation: float-leave 700ms ease-in 2200ms forwards; }
 @keyframes float-leave { to { opacity: 0; } }
 
-/* The one indicator: it opens and closes by its width, so the bar never jumps. */
+/* The tabs of the bar: words and icon in the expanded size, the icon alone with its tip in the standard one. */
+.float :is(.float-pane-segments, .format-switch) { border-radius: 16px; }
+.float :is(.float-pane-segments, .format-switch) button { border-radius: 14px; }
+.float .segment-indicator::before { border-radius: 14px; }
+.float-pane-segments { flex: none; border-color: transparent; background: transparent; }
+.float-pane-segments button { min-height: 28px; padding-inline: 10px; font-weight: 600; }
+.float-pane-segments svg { width: 16px; height: 16px; }
+.float[data-size="compact"] .float-pane-segments button { min-width: 30px; padding-inline: 6px; }
+.float[data-size="compact"] .float-pane-segments button > :not(svg), .float[data-size="minimal"] :is(.float-pane-segments, .format-switch) { display: none; }
+.float .segments .segment-indicator::before { background: color-mix(in srgb, var(--float-glint) 34%, transparent); box-shadow: inset 0 1px 0 var(--float-glint), 0 1px 3px var(--shadow); }
+.float .format-switch { margin-inline: auto 4px; opacity: 1; visibility: visible; border-color: transparent; background: color-mix(in srgb, var(--text) 9%, transparent); transition: opacity var(--motion-fast) ease; }
+.float .format-switch button { min-height: 24px; min-width: 26px; }
+.float .format-switch[data-shown="false"] [data-format="raw"] { opacity: .45; }
+.float .format-switch[data-working] [data-format="neat"] > span { animation: float-pulse 1.3s ease-in-out infinite; }
+.float .format-switch[data-failed] [data-format="neat"] { color: var(--warning); }
+/* How many meetings wait, in the pill. */
+.float-held-badge { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px 0 5px; border-radius: 11px; background: color-mix(in srgb, var(--text) 12%, transparent); font-size: 12px; font-weight: 650; }
+.float-held-badge svg { width: 11px; height: 11px; }
+.float-held-badge[hidden], .float:not([data-size="minimal"]) :is(.float-held-badge, .float-indicator-box) { display: none; }
+
+/* The one indicator of the pill: it opens and closes by its width, so the bar never jumps. */
 .float-indicator-box { display: grid; grid-template-columns: 0fr; min-width: 0; transition: grid-template-columns var(--motion-move) var(--easing); }
 .float-indicator-box[data-shown="true"] { grid-template-columns: 1fr; }
 .float-indicator {
@@ -159,6 +188,7 @@ button { font: inherit; color: inherit; }
 /* Stop is the one red action, as the Stop of the panel. */
 .float-stop, .float-stop:hover:enabled { opacity: 1; color: var(--float-stop); background: rgba(229, 72, 77, .12); }
 .float-stop:hover:enabled { background: rgba(229, 72, 77, .2); }
+.float-actions .float-stop { border-radius: 50%; }
 .float-stop svg { fill: currentColor; width: 12px; height: 12px; }
 /* Both glyphs of Pause share their cell, so the control never jumps when its meaning changes. */
 .float-pause svg { grid-area: 1 / 1; transition: transform var(--motion-fade-in) var(--easing), opacity var(--motion-fast) ease; }
@@ -175,9 +205,40 @@ button { font: inherit; color: inherit; }
 .float-actions .float-button:is(:last-child, :nth-last-child(2))[data-tip]:is(:hover, :focus-visible)::after { transform: none; }
 .float-indicator[data-tip]::after { left: 0; transform: translate(0, -2px); width: max-content; max-width: 230px; white-space: normal; }
 .float-indicator[data-tip]:is(:hover, :focus-visible)::after { transform: none; }
-.float-heading-row [data-tip]::after, .float-suggest-inner .float-button[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
-.float-heading-row [data-tip]:hover::after { transform: none; }
+.float-strip [data-tip]::after { top: auto; bottom: calc(100% + 8px); left: auto; right: 0; transform: translate(0, 2px); }
+.float-strip [data-tip]:is(:hover, :focus-visible)::after { transform: none; }
+.float-held-row [data-tip]::after, .float-heading-row [data-tip]::after, .float-suggest-inner .float-button[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
+:is(.float-heading-row, .float-held-row) [data-tip]:is(:hover, :focus-visible)::after { transform: none; }
 .float[data-size="minimal"] [data-tip]::after { display: none; }
+
+/* --- Which meeting this is, and the ones that wait -------------------------------------------------------------------- */
+.float-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0 0 6px; }
+.float-title strong { min-width: 0; overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.float-title span { flex: none; color: var(--secondary); font-size: 12.5px; }
+.float-title span:empty, .float-title[hidden], .float-held[hidden] { display: none; }
+.float-held { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 98px; margin: 0 -6px 6px; overflow: hidden auto; }
+.float-held-row {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 6px 4px 12px; border-radius: 10px; box-sizing: border-box;
+  background: color-mix(in srgb, var(--float-glint) 22%, transparent); box-shadow: inset 0 0 0 1px var(--float-rim);
+}
+.float-held-row > svg { flex: none; width: 14px; height: 14px; }
+.float-held-open { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: start; text-shadow: inherit; cursor: pointer; }
+.float-held-open > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float-held-open strong { font-size: 13px; font-weight: 650; }
+.float-held-open span { color: var(--secondary); font-size: 12px; }
+.float-held-open:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 2px; border-radius: 4px; }
+.float-held-row time { font-size: 13px; font-variant-numeric: tabular-nums; }
+/* Another meeting ended and this one goes on. */
+.float-other {
+  position: absolute; inset: auto 12px 12px; z-index: 3; display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 12px; border-radius: 10px;
+  background: color-mix(in srgb, var(--online) 26%, var(--float-tint)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--online) 55%, transparent);
+  font-size: 13px; opacity: 0; transform: translateY(6px); pointer-events: none;
+  transition: opacity var(--motion-fade-in) var(--easing), transform var(--motion-fade-in) var(--easing);
+}
+.float-other[data-open="true"] { opacity: 1; transform: none; }
+.float-other svg { flex: none; width: 15px; height: 15px; }
+.float-other span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float[data-size="minimal"] .float-other { display: none; }
 
 /* --- Notes under the bar: the proposed title, why the screen is not read, a warning ---------------------------------- */
 .float-notes { display: grid; min-width: 0; padding-inline: 14px; }
@@ -201,21 +262,17 @@ button { font: inherit; color: inherit; }
 .float-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 8px 0 12px; }
 .float-summary-column { opacity: 0; padding-inline-start: 0; transition: opacity var(--motion-fade-in) var(--easing); }
 .float[data-size="expanded"] .float-summary-column { opacity: 1; padding-inline-start: 14px; margin-inline-start: 14px; border-inline-start: 1px solid var(--float-line); transition-delay: .12s; }
-.float[data-size="minimal"] :is(.float-body, .float-strip, .float-notes, .float-grip) { display: none; }
+.float[data-size="minimal"] :is(.float-body, .float-strip, .float-notes) { display: none; }
 .float-heading-row { display: flex; align-items: center; gap: 8px; min-height: 30px; min-width: 0; }
 .float-heading { color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.float-age[data-failed="true"] { color: var(--warning); }
 .float-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 12px; }
 .float-heading-row > :last-child { margin-inline-start: auto; }
-.float-heading-row .live-original { margin-inline-start: auto; }
 .float-panes { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .float-text-pane, .float-panes > .float-column { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .float-panes > .float-column { display: grid; grid-template-rows: minmax(0, 1fr) auto; padding: 0; }
 .float-text-pane[hidden], .float-panes > [hidden] { display: none; }
 .float-note-state { grid-row: 2; min-height: 16px; margin-top: 4px; color: var(--secondary); font-size: 12px; }
-.float-pane-segments { flex: none; min-width: 0; }
-/* "Transcripción | Notas" and "Ver original" share the row down to the narrowest standard window (280). */
-.float-pane-segments button { padding-inline: 10px; }
-.float-pane-segments svg { width: 16px; height: 16px; }
 .float-heading-row [hidden] { display: none; }
 .float-scroll-wrap { position: relative; display: grid; flex: 1; min-height: 0; }
 .float-scroll {
@@ -257,7 +314,6 @@ button { font: inherit; color: inherit; }
   display: inline; width: auto; height: auto; border: 0; margin-inline-start: -3px; color: var(--secondary); font-size: 12px; font-weight: 700;
 }
 .float-transcript .turn-pending[data-tip]::after { display: none; }
-.float-views .live-original { margin-inline-start: 0; }
 .float-summary-column .float-scroll { flex: 1; }
 .float-summary-column[data-working="true"] .float-summary { opacity: .55; }
 .float-summary { transition: opacity var(--motion-fade-in) ease; }
@@ -279,23 +335,20 @@ button { font: inherit; color: inherit; }
 .float-fail strong { display: block; font-weight: 650; }
 .float-fail span { color: var(--text); opacity: .85; }
 
-/* The button that writes the summary now, in its five states: the summary, waiting, working with its share, up to date, failed. */
+/* The button that writes the summary now, an icon in its five states: write it, waiting, working, up to date, failed. */
 .float-sum {
-  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; min-width: 96px; padding: 0 11px 0 9px;
-  border: 0; border-radius: 8px; overflow: hidden; cursor: pointer; font-size: 12.5px; font-weight: 650; white-space: nowrap;
-  background: var(--choice); color: var(--choice-ink);
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 50%; cursor: pointer; background: color-mix(in srgb, var(--text) 13%, transparent); color: var(--text); box-shadow: inset 0 1px 0 var(--float-glint);
   transition: background-color var(--motion-fade-in) ease, color var(--motion-fade-in) ease, box-shadow var(--motion-fade-in) ease, transform .12s var(--easing);
 }
 .float-sum:active { transform: scale(.96); }
 .float-sum > * { position: relative; }
-.float-sum::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 0; background: color-mix(in srgb, var(--accent) 24%, transparent); }
-.float-sum[data-state="working"]::before { width: 38%; animation: float-sweep 1.5s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .float-stage-fill, .float-sum[data-state="working"]::before { width: 100%; opacity: .5; animation: none; } }
-.float-sum svg { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) { .float-stage-fill { width: 100%; opacity: .5; animation: none; } }
+.float-sum svg { width: 15px; height: 15px; }
 .float-sum > :is(svg, .float-ring) { display: none; }
 .float-sum[data-state="idle"] > svg:nth-child(1), .float-sum[data-state="queued"] > svg:nth-child(1), .float-sum[data-state="working"] > .float-ring,
 .float-sum[data-state="current"] > svg:nth-child(3), .float-sum[data-state="failed"] > svg:nth-child(4) { display: inline-block; }
-.float-sum[data-state="idle"]:hover { background: var(--choice-hover); }
+.float-sum[data-state="idle"]:hover { background: color-mix(in srgb, var(--text) 22%, transparent); }
 .float-sum[data-state="queued"], .float-sum[data-state="working"] { cursor: default; background: var(--glass-strong); box-shadow: inset 0 1px 0 var(--float-glint), inset 0 0 0 1px var(--float-line); }
 .float-sum[data-state="queued"] { color: var(--secondary); }
 .float-sum[data-state="queued"] svg { animation: float-pulse 1s ease-in-out infinite; }
@@ -336,7 +389,8 @@ button { font: inherit; color: inherit; }
 .float-menu[data-window][data-open] { opacity: 1; transform: none; }
 .float-menu[data-plain] { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
 /* A browser preview with `stage`: the panel at its size in a larger page, where it sits on the screen. */
-:root[data-stage] body { background: color-mix(in srgb, var(--text) 18%, #7d8a96); }
+:root[data-stage] body { background: radial-gradient(circle at 18% 12%, #3b74c8, transparent 46%), radial-gradient(circle at 88% 22%, #d98a3d, transparent 40%), radial-gradient(circle at 52% 70%, #a8466b, transparent 46%), #20242b; }
+:root[data-stage] .float { -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); }
 :root[data-stage] .float { inset: 24px 24px auto auto; width: var(--stage-width); height: var(--stage-height); }
 .float-menu-row { display: grid; gap: 4px; padding-block: 4px 5px; border-bottom: 1px solid var(--float-line); }
 .float-menu-row[hidden] { display: none; }
@@ -379,12 +433,38 @@ button { font: inherit; color: inherit; }
 .float-view { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 11px; border: 0; border-radius: 8px; background: var(--choice); color: var(--choice-ink); font-weight: 650; cursor: pointer; }
 .float-view svg { width: 14px; height: 14px; }
 /* The corner resizes the window: a 20 px place with the resize cursor, the two lines drawn in its corner. */
-.float-grip {
-  position: absolute; z-index: 4; inset-inline-end: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; opacity: .4; transition: opacity var(--motion-fast) var(--easing);
-  background: linear-gradient(135deg, transparent 0 55%, currentColor 55% 60%, transparent 60% 72%, currentColor 72% 77%, transparent 77%);
-}
-.float-grip:hover { opacity: .8; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* --- The question about a call, in a window of its own (`float-card.ts`) ---------------------------------------------- */
+.float-card {
+  position: absolute; inset: 0 auto auto 0; isolation: isolate; width: 340px; box-sizing: border-box; padding: 15px 16px 18px; overflow: hidden;
+  border-radius: 16px; color: var(--text); opacity: 0; transform: translateY(-4px);
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--easing);
+}
+.float-card[data-open] { opacity: 1; transform: none; }
+/* It says one thing for a few seconds over any window, so it keeps more tint than the panel. */
+.float-card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--float-tint); opacity: .62; }
+@media (prefers-reduced-transparency: reduce) { .float-card::before { opacity: 1; } }
+.float-card h1 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 14px; font-weight: 700; line-height: 1.35; }
+.float-card h1 svg { flex: none; width: 18px; height: 18px; }
+.float-card p { margin: 3px 0 0; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.float-card-note { color: var(--secondary); }
+.float-card-actions { position: relative; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.float-card-actions button {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 14px 0 11px; border: 0; border-radius: 16px; cursor: pointer;
+  font-size: 13px; font-weight: 650; text-shadow: none; transition: background-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
+}
+.float-card-actions button:disabled { opacity: .5; cursor: default; }
+.float-card-actions button:focus-visible { outline: 1.5px solid var(--choice); outline-offset: 2px; }
+.float-card-actions svg { width: 15px; height: 15px; }
+.float-card-actions .float-card-yes { background: var(--text); color: var(--float-tint); }
+.float-card-actions .float-card-yes:hover:enabled { background: color-mix(in srgb, var(--text) 88%, var(--float-tint)); }
+.float-card-actions .float-card-no { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); box-shadow: inset 0 1px 0 var(--float-glint); }
+.float-card-actions .float-card-no:hover:enabled { background: color-mix(in srgb, var(--text) 22%, transparent); }
+/* The time that is left drains along the foot of the card. */
+.float-card-time { position: absolute; inset: auto 0 0; z-index: 2; height: 4px; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.float-card-time > span { display: block; height: 100%; background: var(--float-rec); transform-origin: left; animation: float-card-drain var(--time, 5s) linear forwards; }
+@keyframes float-card-drain { from { transform: scaleX(var(--left, 1)); } to { transform: scaleX(0); } }

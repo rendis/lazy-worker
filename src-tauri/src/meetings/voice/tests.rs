@@ -278,7 +278,7 @@ fn a_window_that_stops_asking_closes_the_microphone() {
 fn deleting_the_voice_removes_the_print_and_keeps_the_rest_of_the_library() {
     let f = fixture(SECONDS, 20_000, MicrophoneAccess::Allowed);
     f.vault.put_glossary(&["Laura".to_owned()]).unwrap();
-    f.vault.put_voiceprint(None, &crate::meetings::vault::Voiceprint { id: "k1".into(), name: Some("Ana".into()), embedding: vec![1.0, 0.0] }).unwrap();
+    f.vault.put_voiceprint(None, &crate::meetings::vault::Voiceprint { id: "k1".into(), name: Some("Ana".into()), embedding: vec![1.0, 0.0], ..Default::default() }).unwrap();
     f.open("mic");
     f.until("ready");
     f.read_all(SECONDS);

@@ -11,6 +11,8 @@
   ./data.py fetch   download the pinned source files into $P1_DATA/<corpus>/download and check them
   ./data.py build   write en-ami.wav/.txt/.turns.json, es-voxpopuli.wav/.txt/.segments.json,
                     mix.wav/.txt/.pieces.json into $P1_DATA, and record their hashes in data.lock
+  ./data.py voices  write voices/<speaker>.<day>.wav from the VoxPopuli split, as each person sounds through a call: up to
+                    40 s of each day that a person spoke (for `naming::real_tests`)
 
 All audio is 16 kHz mono 16-bit WAV. Nothing goes to any service; the only network use is `fetch`.
 """
@@ -270,11 +272,47 @@ def build() -> None:
     LOCK.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
+def call_wav(blobs: list[bytes], seconds: float) -> np.ndarray:
+    """The audio as a call carries it: Opus for voice, 20 kbit/s."""
+    codec = ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", "16000"]
+    parts, total = [], 0
+    for blob in blobs:
+        opus = subprocess.run([*codec, "-c:a", "libopus", "-b:a", "20k", "-application", "voip", "-f", "ogg", "pipe:1"], input=blob, capture_output=True, check=True).stdout
+        parts.append(np.frombuffer(subprocess.run([*codec, "-f", "s16le", "pipe:1"], input=opus, capture_output=True, check=True).stdout, np.int16))
+        total += len(parts[-1])
+        if total >= seconds * SR:
+            break
+    return np.concatenate(parts)[: int(seconds * SR)]
+
+
+def voices() -> None:
+    import pyarrow.parquet as pq
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = data_root()
+    days: dict[tuple[str, str], list[bytes]] = {}
+    for row in pq.read_table(root / "voxpopuli/download/test-00000-of-00001.parquet").to_pylist():
+        if row["speaker_id"] and row["speaker_id"] != "None":
+            days.setdefault((row["speaker_id"], row["audio_id"][:8]), []).append(row["audio"]["bytes"])
+    out = root / "voices"
+    out.mkdir(exist_ok=True)
+
+    def one(item: tuple[tuple[str, str], list[bytes]]) -> None:
+        (speaker, day), blobs = item
+        write_wav(out / f"{speaker}.{day}.wav", call_wav(blobs, 40))
+
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(one, days.items()))
+    print(f"{len(days)} recordings of {len({speaker for speaker, _ in days})} people in {out}")
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "fetch":
         fetch()
     elif cmd == "build":
         build()
+    elif cmd == "voices":
+        voices()
     else:
         sys.exit(__doc__)

@@ -340,7 +340,7 @@ p, h1, h2 { margin: 0; }
 }
 :root[data-glass] .window-titlebar > .sidebar-toggle-tip { left: calc(var(--window-buttons-end, 68px) + 16px); }
 :root[data-rail]:not([data-glass]) .window-titlebar > .sidebar-toggle-tip { left: 19px; }
-:root[data-resizing] :is(.window-titlebar > *, .sidebar-footer, #appearance-button, .nav-button, .doc-top) { transition: none; }
+:root[data-resizing] :is(.window-titlebar > *, .sidebar-footer, #appearance-button, .nav-button) { transition: none; }
 .sidebar-toggle-tip[data-tip]::after { right: auto; left: -4px; }
 .sidebar-toggle[aria-expanded="true"] .lucide:last-child,
 .sidebar-toggle[aria-expanded="false"] .lucide:first-child { display: none; }

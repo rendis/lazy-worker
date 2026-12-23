@@ -105,6 +105,8 @@ export type LiveVoices = {
 export type LivePicture = { id: number; atMs: number; mime: string; width: number; height: number };
 export type MeetingSource = { key: string; name: string; browser: boolean; shares: boolean };
 export type MeetingLoss = { startMs: number; endMs: number; reason: "capture" | "queue" | "model" | "storage" | "interrupted" };
+/** A time when the recording waited, on the meeting clock. */
+export type Pause = { startMs: number; endMs: number };
 export type LiveRecording = {
   microphoneOnly?: boolean;
   partial?: boolean;
@@ -120,11 +122,17 @@ export type LiveRecording = {
   suggestedTitle?: string | null;
   /** The title the person accepted or typed, read from the vault: it survives a reload of the view. `null` while the title is the recorder's own. */
   title?: string | null;
+  /** Another call paused it: it goes on by itself when its own call does. */
+  held?: boolean;
+  /** The times when it waited so far. */
+  pauses?: Pause[];
 };
+/** Why a meeting has no pictures of shared screens (`screens::Trace::why`). */
+export type NoPictures = "noEngine" | "denied" | "failed" | "noWindow" | "noModels" | "people" | "unclear" | "engine" | "nobody" | "noFrames";
 /** What the watcher of the meeting window does (`meetings::screens::Status`): names of programs only, never content. */
 export type LiveScreen =
   | { state: "idle" | "off" | "paused" | "unwatched" | "searching" | "denied" | "failed" }
-  | { state: "following"; app: "zoom" | "meet" | "teams" | null };
+  | { state: "following"; app: "zoom" | "meet" | "teams" | null; /** Why no picture is kept so far. */ why?: NoPictures | null };
 export type FloatingSize = "expanded" | "compact" | "minimal";
 /** What the page knows about its own window: the material that the system gave it, the size, and the mode. */
 export type WindowState = { look: "glass" | "blur" | "plain" | null; size: FloatingSize; /** How much glass the panel shows, in percent (its own slider). */ opacity: number };

@@ -8,11 +8,11 @@ import { clearMeetingFavorites, isMeetingFavorite, meetingGeneration, onMeetingF
 import { mountMeetingDocument, type MeetingDocumentTab } from "./meeting-document";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { formatHourMinute, formatMeetingLength, formatRecent, formatShortDay } from "../ui/time";
-import { meetingTitle } from "./meeting-live";
+import { appName, clock, meetingTitle } from "./meeting-live";
 import { mountOrganizeManage } from "./meeting-organize-manage";
 import { mountReorganize } from "./meeting-reorganize";
 import { moreMenu, withContextMenu, type MenuChoice } from "../ui/menus";
-import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, selectField, textField } from "../ui/ui";
+import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, selectField, textField, tip as tipped } from "../ui/ui";
 import { fadeThrough, hideNow, only, setHidden } from "../ui/motion";
 import { afterReveal } from "./meeting-navigation";
 import { mountLibraryFolders } from "./meeting-library-folders";
@@ -21,7 +21,7 @@ import { stored, store } from "./library-store";
 
 /**
  * The library of the Meetings section (storytelling section 4, mockup 05), like the explorer of Obsidian: a column with the
- * meeting that runs ("En curso"), "Recientes" (the meetings that are not filed), the person's folders, and their tags; one
+ * meeting that runs ("En curso"), the folders (the inbox first: the fixed one that holds what is not filed), and the tags; one
  * search box; and, when nothing is open, a dated table of meetings.
  * A meeting opens as a document (`meeting-document.ts`). A locked vault shows only the unlock screen, and the page keeps
  * nothing of a meeting while it is locked.
@@ -52,7 +52,7 @@ type Host = {
 
 type View =
   | { kind: "dashboard" }
-  | { kind: "recent" }
+  | { kind: "inbox" }
   | { kind: "tasks" }
   | { kind: "folder"; id: string }
   | { kind: "tag"; tag: string }
@@ -60,10 +60,12 @@ type View =
   | { kind: "meeting"; id: string }
   | { kind: "live" };
 
-const STORE = { open: "lazy-worker-meetings-open", sort: "lazy-worker-meetings-sort", column: "lazy-worker-meetings-column", width: "lazy-worker-meetings-column-width" };
+const STORE = { open: "lazy-worker-meetings-open", sort: "lazy-worker-meetings-sort", column: "lazy-worker-meetings-column", inbox: "lazy-worker-meetings-inbox", width: "lazy-worker-meetings-column-width" };
 /** Pixels of the side column: what a drag may give it, its first width, and one arrow key. The main area keeps `MAIN_ROOM`. */
 const COLUMN = { min: 220, max: 420, fallback: 260, step: 16 } as const;
 const MAIN_ROOM = 420;
+/** The inbox among the folders: it is no folder of the vault, whose meetings with no folder it holds. */
+const INBOX = "inbox";
 const POLL_MS = 3000;
 const SEARCH_DELAY = 250;
 
@@ -96,6 +98,12 @@ export function mountLibrary(host: Host) {
   /** The left column (recent, folders, tags) is open. A per-viewer convenience, like the sort key. */
   let columnOpen = stored<boolean>(STORE.column, false);
   const open = new Set<string>(stored<string[]>(STORE.open, []));
+  // The inbox starts open once, so a meeting that is not filed yet is seen without looking for it.
+  if (!stored<boolean>(STORE.inbox, false)) {
+    open.add(INBOX);
+    store(STORE.inbox, true);
+    store(STORE.open, [...open]);
+  }
   let favoritesOnly = false;
   let newestFirst = true;
   let previousScope: View = { kind: "dashboard" };
@@ -174,7 +182,7 @@ export function mountLibrary(host: Host) {
   };
   const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolderControl, "libNewFolder") : false, tip(sortControl, "libSortDate"), editable ? tip(organizeControl, "orgManage") : false, editable ? tip(reorganizeControl, "orgReorganize") : false, editable ? tip(lockControl, "libLockNow") : false);
   const liveItem = h("button", { type: "button", class: "lib-item lib-live", hidden: true }, h("span", { class: "live-dot", "aria-hidden": "true" }), bind(h("span"), "libInProgress"));
-  const recentItem = h("button", { type: "button", class: "lib-item", "data-drop": "unfiled" }, icon("clock"), bind(h("span"), "libRecent"), countBadge());
+  const allItem = h("button", { type: "button", class: "lib-item" }, icon("clock"), bind(h("span"), "docBack"), countBadge());
   const expandAllControl = iconButton({ icon: "chevrons-up-down", label: t("libExpandFolders"), class: "lib-head-action" });
   const collapseAllControl = iconButton({ icon: "chevrons-down-up", label: t("libCollapseFolders"), class: "lib-head-action" });
   const folderHeadActions = h("span", { class: "lib-head-actions" }, tip(expandAllControl, "libExpandFolders"), tip(collapseAllControl, "libCollapseFolders"));
@@ -185,11 +193,14 @@ export function mountLibrary(host: Host) {
   // What the column is told about the vault or the summaries: `meetings.ts` puts its notices here, in the pane they concern.
   const notices = h("div", { class: "lib-notices" });
   const column = h("aside", { class: "lib-column", id: "lib-column" }, tools, notices,
-    h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, recentItem, foldersHead, foldersBox, tagsHead, tagsBox));
+    h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, allItem, foldersHead, foldersBox, tagsHead, tagsBox));
   track(() => column.querySelector("nav")!.setAttribute("aria-label", t("meetings")));
 
   liveItem.addEventListener("click", () => go({ kind: "live" }));
-  recentItem.addEventListener("click", () => go({ kind: "recent" }));
+  allItem.addEventListener("click", () => {
+    favoritesOnly = false;
+    go({ kind: "dashboard" });
+  });
   newFolder.addEventListener("click", () => {
     editing = { kind: "new", parent: null };
     drawColumn();
@@ -202,7 +213,7 @@ export function mountLibrary(host: Host) {
   });
   async function lockVault(discardDrafts = false): Promise<void> {
     if (host.remote || root.inert || lock !== null) return;
-    root.inert = doc.top.inert = true;
+    root.inert = true;
     try {
       if (!await doc.canLeave()) return;
       await taskOps.flushWrites();
@@ -213,7 +224,7 @@ export function mountLibrary(host: Host) {
       await forget();
       render();
     } finally {
-      root.inert = doc.top.inert = false;
+      root.inert = false;
     }
   }
   lockNow.addEventListener("click", () => void lockVault().catch(host.fail));
@@ -309,14 +320,14 @@ export function mountLibrary(host: Host) {
     const show = sort === "folders" && data.folders.length > 0;
     setHidden(folderHeadActions, !show);
     if (!show) return;
-    const allOpen = data.folders.every(folder => open.has(folder.id));
-    const anyOpen = data.folders.some(folder => open.has(folder.id));
+    const allOpen = open.has(INBOX) && data.folders.every(folder => open.has(folder.id));
+    const anyOpen = open.has(INBOX) || data.folders.some(folder => open.has(folder.id));
     expandAllControl.button.disabled = allOpen;
     collapseAllControl.button.disabled = !anyOpen;
   }
   function setAllFolders(expand: boolean): void {
     open.clear();
-    if (expand) for (const folder of data.folders) open.add(folder.id);
+    if (expand) for (const id of [INBOX, ...data.folders.map(folder => folder.id)]) open.add(id);
     store(STORE.open, [...open]);
     for (const button of foldersBox.querySelectorAll<HTMLButtonElement>(".lib-folder[data-folder]")) {
       setAttribute(button, "aria-expanded", String(expand));
@@ -328,14 +339,18 @@ export function mountLibrary(host: Host) {
   expandAllControl.button.addEventListener("click", () => setAllFolders(true));
   collapseAllControl.button.addEventListener("click", () => setAllFolders(false));
 
+  /** A folder with what it holds. The inbox is one that nobody can rename, move or delete. */
   function folderNode(folder: MeetingFolder, depth: number): HTMLElement {
+    const inbox = folder.id === INBOX;
     const children = data.folders.filter(other => other.parent === folder.id).sort(byName);
-    const meetings = data.meetings.filter(item => item.folder === folder.id);
+    const meetings = data.meetings.filter(item => item.folder === (inbox ? null : folder.id));
     const isOpen = open.has(folder.id) || (editing?.kind === "new" && editing.parent === folder.id);
     const chevron = h("span", { class: "lib-chevron", "aria-hidden": "true" }, icon("chevron-right"));
     const toggle = h("button", { type: "button", class: "lib-folder", role: "treeitem", "aria-expanded": String(isOpen), "data-folder": folder.id },
-      chevron, icon("folder"), h("span", { class: "lib-name" }, folder.name));
-    toggle.title = folder.name;
+      chevron, ...(inbox
+        ? [tipped({ class: "lib-inbox", text: t("libInboxTip") }, icon("inbox"), h("span", { class: "lib-name" }, folder.name)), countBadge(meetings.length > 0 ? String(meetings.length) : "")]
+        : [icon("folder"), h("span", { class: "lib-name" }, folder.name)]));
+    if (!inbox) toggle.title = folder.name;
     const setOpen = (next: boolean) => {
       if (next) open.add(folder.id);
       else open.delete(folder.id);
@@ -350,7 +365,7 @@ export function mountLibrary(host: Host) {
         setOpen(!open.has(folder.id));
         return;
       }
-      go({ kind: "folder", id: folder.id });
+      go(inbox ? { kind: "inbox" } : { kind: "folder", id: folder.id });
     });
     toggle.addEventListener("dblclick", event => {
       if ((event.target as Element).closest(".lib-chevron")) return;
@@ -366,7 +381,7 @@ export function mountLibrary(host: Host) {
       }
     });
     // A folder row keeps only its name: a secondary click (or the menu key) opens its actions, as in the Finder.
-    if (editable) withContextMenu(toggle, {
+    if (editable && !inbox) withContextMenu(toggle, {
       label: () => fill(t("libFolderMore"), { folder: folder.name }), fail: error => host.fail(error), refreshIcons: () => host.refreshIcons(),
       choices: () => [
         {
@@ -391,6 +406,7 @@ export function mountLibrary(host: Host) {
     });
     const head = editing?.kind === "rename" && editing.id === folder.id
       ? nameInput(folder.name, name => renameFolder(folder.id, name))
+      : inbox ? h("div", { class: "lib-row-tree", "data-drop": "unfiled" }, toggle)
       : h("div", { class: "lib-row-tree", "data-drop": "folder", "data-folder-id": folder.id }, toggle);
     if (editable && head.dataset.folderId) dragger(head, { kind: "folder", id: folder.id }, folder.name);
     const inner: HTMLElement[] = [
@@ -419,7 +435,7 @@ export function mountLibrary(host: Host) {
   }
 
   function drawColumn(): void {
-    setText(recentItem.querySelector<HTMLElement>(".count-badge")!, String(data.meetings.filter(item => item.folder === null).length || ""));
+    setText(allItem.querySelector<HTMLElement>(".count-badge")!, String(data.meetings.length || ""));
     const pending = data.meetings.reduce((sum, item) => sum + item.tasks.filter(task => !task.done).length, 0);
     setText(taskCount, String(pending || ""));
     setHidden(liveItem, !recording);
@@ -435,8 +451,8 @@ export function mountLibrary(host: Host) {
       const top = data.folders.filter(folder => folder.parent === null).sort(byName);
       foldersBox.replaceChildren(
         ...(editing?.kind === "new" && editing.parent === null ? [nameInput("", name => createFolder(name, null))] : []),
+        folderNode({ id: INBOX, name: t("libInbox"), parent: null }, 0),
         ...top.map(folder => folderNode(folder, 0)),
-        ...(top.length === 0 && !editing ? [h("p", { class: "lib-hint" }, t("libNoFolders"))] : []),
       );
     }
     const counts = new Map<string, number>();
@@ -462,8 +478,8 @@ export function mountLibrary(host: Host) {
   function markCurrent(): void {
     const mark = (node: Element, on: boolean) => (on ? node.setAttribute("aria-current", "page") : node.removeAttribute("aria-current"));
     mark(liveItem, view.kind === "live");
-    mark(recentItem, view.kind === "recent");
-    column.querySelectorAll<HTMLElement>("[data-folder]").forEach(node => mark(node, view.kind === "folder" && view.id === node.dataset.folder));
+    mark(allItem, view.kind === "dashboard");
+    column.querySelectorAll<HTMLElement>("[data-folder]").forEach(node => mark(node, node.dataset.folder === INBOX ? view.kind === "inbox" : view.kind === "folder" && view.id === node.dataset.folder));
     column.querySelectorAll<HTMLElement>("[data-leaf]").forEach(node => mark(node, view.kind === "meeting" && view.id === node.dataset.leaf));
     column.querySelectorAll<HTMLElement>("[data-tag]").forEach(node => mark(node, view.kind === "tag" && view.tag === node.dataset.tag));
   }
@@ -484,7 +500,7 @@ export function mountLibrary(host: Host) {
     },
     clearLastShown: () => { lastShown = ""; },
     onFolderRemoved: gone => {
-      if (view.kind === "folder" && gone.has(view.id)) view = { kind: "recent" };
+      if (view.kind === "folder" && gone.has(view.id)) view = { kind: "inbox" };
     },
     drawColumn,
     reload,
@@ -542,8 +558,11 @@ export function mountLibrary(host: Host) {
     const scope = view.kind === "search" ? previousScope : view;
     return {
       ...(scope.kind === "folder" ? { folder: scope.id } : {}),
+      ...(scope.kind === "inbox" ? { folder: "" } : {}),
       ...(scope.kind === "tag" ? { tag: scope.tag } : {}),
       ...filter,
+      // The vault calls the inbox an empty folder.
+      ...(filter.folder === INBOX ? { folder: "" } : {}),
     };
   };
 
@@ -564,7 +583,7 @@ export function mountLibrary(host: Host) {
       });
       return named(key, glyph, box, current !== undefined && current !== "");
     };
-    const folderOptions: [string, string][] = [];
+    const folderOptions: [string, string][] = [[INBOX, t("libInbox")]];
     const walk = (parent: string | null, depth: number) => {
       for (const folder of data.folders.filter(other => other.parent === parent).sort(byName)) {
         folderOptions.push([folder.id, `${"\u00a0\u00a0".repeat(depth)}${folder.name}`]);
@@ -761,10 +780,39 @@ export function mountLibrary(host: Host) {
   });
   const { resetTaskFilters, taskList } = taskOps;
 
+  // "En curso": the recording and the ones that wait while another call is recorded, each with its state and its time.
+  const runningRows = h("div", { class: "lib-running-rows" });
+  const running = collapse(h("section", { class: "lib-running" }, bind(h("h3", { class: "lib-head" }), "libInProgress"), runningRows));
+  let drawnRunning = "";
+  function drawRunning(): void {
+    const list = host.remote || lock !== null ? [] : [state?.recording, ...(state?.held ?? [])].filter(item => !!item);
+    // One recording alone has its own view and "En curso" in the column: the list is for a call answered during another.
+    running.set(list.length > 1);
+    if (list.length < 2) return;
+    const now = JSON.stringify([list.map(item => [item.id, item.title, item.seconds, item.held, item.paused]), document.documentElement.lang]);
+    if (now === drawnRunning) return;
+    drawnRunning = now;
+    runningRows.replaceChildren(...list.map(item => {
+      const waits = item.held === true;
+      const title = meetingTitle({ title: item.title ?? "", titleAuto: !item.title, app: item.app ?? null }, t);
+      const show = h("button", { type: "button", class: "lib-running-open" }, icon("audio-lines"),
+        h("span", { class: "lib-row-text" }, h("strong", { class: "lib-name", title }, title), h("span", {}, [appName(item.app), clock(item.seconds)].filter(Boolean).join(" · "))),
+        h("span", { class: "lib-running-state", "data-held": waits || item.paused ? "" : undefined },
+          waits || item.paused ? icon("pause") : h("span", { class: "live-dot", "aria-hidden": "true" }), t(waits || item.paused ? "livePausedListening" : "meetingLiveRecording")));
+      show.addEventListener("click", () => void openMeeting(item.id));
+      const back = waits ? iconButton({
+        icon: "play", label: t("floatResumeThis"),
+        onClick: () => void desktop.resumeMeetingRecording(item.id).then(poll).catch(host.fail),
+      }) : undefined;
+      return h("div", { class: "lib-running-row" }, show, back?.root);
+    }));
+    host.refreshIcons();
+  }
+
   const searchModes = h("div", { class: "lib-scope-filters" });
   // What Meetings still needs before it is whole (`meeting-banner.ts`): a strip of its own that folds away when nothing is missing.
   const banner = h("div", { class: "lib-banner" });
-  const sheet = h("div", { class: "lib-sheet" }, head, notices, banner, toolsBar, searchDisclosure.root, searchModes, taskOps.filters.root, content);
+  const sheet = h("div", { class: "lib-sheet" }, head, notices, banner, running.root, toolsBar, searchDisclosure.root, searchModes, taskOps.filters.root, content);
   const listChanged = async () => {
     await reload();
     if (view.kind === "meeting") await doc.refresh();
@@ -796,6 +844,8 @@ export function mountLibrary(host: Host) {
         heading.focus({ preventScroll: true });
       });
     }),
+    library: () => data.meetings.filter(item => item.id !== state?.recording?.id && !state?.held?.some(other => other.id === item.id)),
+    openOther: id => void openMeeting(id),
     backLabel: () => cameFrom.kind === "search" ? "libBackToResults" : cameFrom.kind === "tasks" ? "libBackToTasks" : "docBack",
     changed: () => void reload().catch(() => {}),
     recording: () => state?.recording ?? null,
@@ -967,7 +1017,7 @@ export function mountLibrary(host: Host) {
         (host.remote ? item.favorite : isMeetingFavorite(item.id)) && mark("star", t("libFavoriteMeetings"), "lib-favorite-star"),
         Boolean(item.suggestedTitle) && mark("sparkles", t("libTitleSuggested"), "lib-suggested"),
         item.waiting && mark("circle", waiting, "lib-table-pending")),
-      h("span", {}, folder ? h("span", { class: "lib-folder-tag", style: `--folder-color: ${tagColor(folder.id)}`, title: folder.name }, folder.name) : "—"),
+      h("span", {}, folder ? h("span", { class: "lib-folder-tag", style: `--folder-color: ${tagColor(folder.id)}`, title: folder.name }, folder.name) : h("span", { class: "lib-inbox-tag" }, icon("inbox"), h("span", { class: "lib-name" }, t("libInbox")))),
       h("span", {}, formatRecent(item.startedAt, host.language(), { today: t("homeToday"), yesterday: t("homeYesterday") })),
       h("span", {}, formatMeetingLength(item.seconds)));
     row.addEventListener("click", () => void openMeeting(item.id, undefined, undefined, item.id));
@@ -1028,7 +1078,7 @@ export function mountLibrary(host: Host) {
   function scopeLabel(scope: View): string {
     if (scope.kind === "folder") return data.folders.find(folder => folder.id === scope.id)?.name ?? t("meetings");
     if (scope.kind === "tag") return `#${scope.tag}`;
-    return scope.kind === "recent" ? t("libRecent") : t("meetings");
+    return scope.kind === "inbox" ? t("libInbox") : t("meetings");
   }
 
   function drawSearchScope(): void {
@@ -1038,7 +1088,7 @@ export function mountLibrary(host: Host) {
       if (value === undefined || value === "") return [];
       const key = name as keyof MeetingFilter;
       const labels = { folder: "libFilterFolder", tag: "libFilterTag", person: "libFilterPerson", from: "libFilterFrom", to: "libFilterTo" } as const;
-      const text = key === "folder" ? data.folders.find(folder => folder.id === value)?.name ?? value
+      const text = key === "folder" ? value === INBOX ? t("libInbox") : data.folders.find(folder => folder.id === value)?.name ?? value
         : typeof value === "number" ? formatShortDay(value, host.language()) : value;
       const label = `${t(labels[key])} · ${text}`;
       const chip = h("button", { type: "button", class: "lib-scope-chip", "aria-label": `${t("libFilterClear")} · ${label}` }, label, icon("x"));
@@ -1050,7 +1100,7 @@ export function mountLibrary(host: Host) {
       });
       return chip;
     });
-    const scoped = inSearch && (searchScope.kind === "folder" || searchScope.kind === "tag");
+    const scoped = inSearch && (searchScope.kind === "folder" || searchScope.kind === "inbox" || searchScope.kind === "tag");
     const everywhere = scoped ? h("button", { type: "button", class: "lib-scope-chip" }, t("libSearchEverywhere"), icon("arrow-right")) : undefined;
     if (everywhere) everywhere.addEventListener("click", () => {
       previousScope = { kind: "dashboard" };
@@ -1113,6 +1163,7 @@ export function mountLibrary(host: Host) {
   /** Draws the main area for the view and the state of the vault. */
   function render(): void {
     const shown = lock !== null;
+    drawRunning();
     root.toggleAttribute("data-locked", shown);
     // The live view brings its own panes of glass, so the main area drops its own while it shows.
     root.toggleAttribute("data-live", !shown && view.kind === "live");
@@ -1135,7 +1186,7 @@ export function mountLibrary(host: Host) {
       const nothing = loaded && data.meetings.length === 0 && view.kind === "dashboard";
       const tasks = view.kind === "tasks";
       const scope = view.kind === "search" ? previousScope : view;
-      const glyph = scope.kind === "folder" ? "folder" : scope.kind === "tag" ? "tag" : "audio-lines";
+      const glyph = scope.kind === "folder" ? "folder" : scope.kind === "inbox" ? "inbox" : scope.kind === "tag" ? "tag" : "audio-lines";
       const nextTitle = scopeLabel(scope);
       const drawTitle = () => {
         if (pageIcon.dataset.icon !== glyph) {
@@ -1169,7 +1220,7 @@ export function mountLibrary(host: Host) {
       const child = tasks ? taskList()
         : view.kind === "search" ? results()
         : nothing ? [emptyState]
-        : view.kind === "recent" ? meetingTable(data.meetings.filter(item => item.folder === null))
+        : view.kind === "inbox" ? meetingTable(data.meetings.filter(item => item.folder === null))
         : view.kind === "folder" ? (() => {
           const branch = folderBranch((view as { id: string }).id);
           return meetingTable(data.meetings.filter(item => item.folder !== null && branch.has(item.folder)));
@@ -1232,7 +1283,7 @@ export function mountLibrary(host: Host) {
     if (foldersChanged && doc.id() !== null) doc.foldersChanged();
     lock = null;
     loaded = true;
-    if (view.kind === "folder" && !data.folders.some(folder => folder.id === (view as { id: string }).id)) view = { kind: "recent" };
+    if (view.kind === "folder" && !data.folders.some(folder => folder.id === (view as { id: string }).id)) view = { kind: "inbox" };
     if (view.kind === "tag" && !data.tags.includes((view as { tag: string }).tag)) view = { kind: "dashboard" };
     lastShown = JSON.stringify([data, view, document.documentElement.lang]);
     if (!host.remote) syncMeetingFavorites(next.meetings, readAt);
@@ -1297,6 +1348,7 @@ export function mountLibrary(host: Host) {
       } else if (wasLocked && lock === "locked" && !state.vault.locked) {
         await reload();
       }
+      drawRunning();
       if (view.kind === "search" && answer && !answer.meaning && state.models.embedding.status === "downloading") render();
     } catch {
       // The next poll reads again.
@@ -1331,7 +1383,6 @@ export function mountLibrary(host: Host) {
 
   const api = {
     root,
-    documentBar: doc.top,
     lockNow: lockVault,
     /** The readiness and vault notices at the top of the library. */
     notices,
@@ -1355,6 +1406,7 @@ export function mountLibrary(host: Host) {
       }
       if (lock === "locked" && !next.vault.locked && visible) await reload();
       recording = !!next.recording && !host.remote;
+      drawRunning();
       setHidden(liveItem, !recording);
       if (recording && !was) go({ kind: "live" });
       if (!recording && was) {

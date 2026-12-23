@@ -1,7 +1,7 @@
 // The types and defaults of `desktop`, for the native app and for a browser preview alike.
 import { type Language } from "../i18n/messages";
 import { type FilesGrant } from "./files";
-import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, type LiveSummary, type LiveVoices, type MeetingFolderPick, type MeetingOrganized, type MeetingSuggested } from "./meeting-types";
+import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, type LiveSummary, type LiveVoices, type MeetingFolderPick, type MeetingOrganized, type MeetingSuggested, type Pause } from "./meeting-types";
 import { system } from "./system";
 import { type ToolId } from "./tools";
 
@@ -315,6 +315,17 @@ export type LauncherProxyApp = {
   quickStart: boolean;
   route: ClientRoute;
 };
+/** The question about a call that waits for the person (`recorder::Prompt`). */
+export type MeetingPrompt = {
+  key: string;
+  app: string;
+  /** All of a browser's audio is heard, not only the call. */
+  browser: boolean;
+  kind: "ask" | "count" | "separate";
+  holds: boolean;
+  leftMs: number;
+  totalMs: number;
+};
 export type LauncherRecording = {
   id: string;
   paused: boolean;
@@ -336,6 +347,10 @@ export type LauncherSnapshot = {
   meetings: {
     supported: boolean;
     recording?: LauncherRecording;
+    /** The recordings that wait while another one runs. */
+    held?: LauncherRecording[];
+    /** The question of the meeting card. */
+    prompt?: MeetingPrompt;
     floatingHidden: boolean;
     vaultUnlocked: boolean;
   };
@@ -398,6 +413,9 @@ export type Statuses = Record<ToolId, Status>;
 
 /** The settings of Meetings, as `meetings::Settings` keeps them in the preferences. Only the person at the device changes them. */
 export type MeetingPlan = "chatgpt" | "copilot";
+/** The part of a meeting that a copy takes. */
+export type MeetingCopy = "summary" | "transcript";
+
 /** `model` of a plan is left out for the suggested one of the job. `unset`: not chosen yet, so summaries wait and nothing leaves the device. */
 export type MeetingEngine = { kind: "unset" } | { kind: "plan"; plan: MeetingPlan; model?: string } | { kind: "provider"; server: string; model: string };
 export type MeetingEffort = "low" | "medium" | "high";
@@ -486,6 +504,8 @@ export type MeetingsState = {
   reason: "processor" | "systemVersion" | "system" | null;
   detecting: boolean;
   recording: LiveRecording | null;
+  /** The recordings that wait while another call is recorded, the last one left first. */
+  held?: LiveRecording[];
   models: Record<MeetingModelKind, MeetingsModelState>;
   /** The speech models that this system offers. */
   speechModels: SpeechEngine[];
@@ -597,7 +617,7 @@ export type MeetingVoices = LiveVoices;
  * `credits` is an estimate from the price list of the plan and is absent when no price is known.
  */
 export type MeetingUsageLine = {
-  job: "format" | "summary" | "classify";
+  job: "format" | "summary" | "classify" | "slides";
   engine: string; model: string;
   calls: number; failed: number; measured: number;
   input: number; output: number; cached: number;
@@ -616,6 +636,8 @@ export type MeetingDocument = MeetingItem & {
   lossesSeen?: boolean;
   /** The losses are worth the note: more than 30 s or 5 % of the meeting, or a failure of unknown extent (the app's rule). */
   lossNote?: boolean;
+  /** The times when its recording waited. */
+  pauses?: Pause[];
   segments: LiveSegment[];
   summary: LiveSummary | null;
   summaryDoc: string | null;
@@ -623,6 +645,8 @@ export type MeetingDocument = MeetingItem & {
   edited: boolean;
   notes: string;
   pictures: MeetingPicture[];
+  /** Why there is no picture of a shared screen, when it is known. A word of a newer release may be one this one does not have. */
+  noPictures?: string;
   marks: number[];
   /** The lines that the person marked, by segment id. */
   marked: number[];
@@ -936,7 +960,7 @@ export const defaults: Preferences = {
     pid: null,
   },
   meetings: {
-    onStart: "ask",
+    onStart: "record",
     liveSummarySeconds: 600,
     sharedScreens: preparedPreview,
     proposeNames: preparedPreview,
