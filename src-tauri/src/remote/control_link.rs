@@ -114,7 +114,7 @@ pub fn run_shell(host: &dyn ShellHost, input: impl Read + Send + 'static, output
 /// Copies the paced input of the other device into the terminal. Keys go in as they are, and a fake key
 /// gets a small answer and nothing else. Returns at the end of the input or at the first frame that
 /// breaks a rule.
-fn relay_input(input: impl Read, mut keys: impl Write, output: &Output, resize: &dyn Fn(u16, u16)) {
+pub(super) fn relay_input(input: impl Read, mut keys: impl Write, output: &Output, resize: &dyn Fn(u16, u16)) {
     let mut input = BufReader::new(input);
     loop {
         match Frame::read(&mut input) {
