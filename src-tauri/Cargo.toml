@@ -124,6 +124,11 @@ webview2-com = "0.39"
 # Pictures of the screen for Boards. The version that Tauri already uses.
 png = "0.18"
 
+# macOS otherwise keeps the object files of every build in `target` for the debugger, and Cargo never removes the old
+# ones. Packed, the debug information goes to one file that each build replaces.
+[profile.dev]
+split-debuginfo = "packed"
+
 # A check of a 1.6 GB model file runs in a test build too, so the hash is built with optimizations there.
 [profile.dev.package.sha2]
 opt-level = 3
