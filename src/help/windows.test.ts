@@ -13,7 +13,7 @@ const NOT_ON_WINDOWS: RegExp[] = [
   /^(meeting|prep|lib|primer|recovery|verifyUnavailable|permVault|homeLocked)/,
   // The permissions that macOS asks for.
   /^(perm(Row|Screen|Admin|Mic|Audio|Notify|Access|Network|Files|Mirror)|onboarding(Keychain|Permissions)|accessibilityRequestFailed)/,
-  // The lid, and what lets another device control this one or use its screen, its files and its apps.
+  // The lid, the SSH server that lets another device in, and what opens the screen, the files and the apps of this one.
   /^(caffeinateLid|lidChange|remoteAccess|screen|openScreen|capScreen|appMirror|smoothMirror|useApps|filesDiskWarning|filesPrivacy)/,
   // The account of a Mac, seen from here.
   /^addAccount$/,
@@ -35,8 +35,8 @@ test("no message that Windows shows names something of macOS", () => {
 test("the Help of Windows has no article, step or link that needs what Windows lacks", () => {
   const shown = articlesFor(windows);
   const ids = new Set<string>(shown.map(article => article.id));
-  for (const gone of ["record", "permissions-macos", "permissions", "apps", "files"]) assert.ok(!ids.has(gone), gone);
-  assert.ok(ids.has("windows-limits"));
+  for (const gone of ["record", "permissions-macos", "apps", "files"]) assert.ok(!ids.has(gone), gone);
+  for (const kept of ["windows-limits", "permissions", "terminal"]) assert.ok(ids.has(kept), kept);
   assert.ok(!articlesFor(previewSystem("macos")).some(article => article.id === "windows-limits"));
   for (const article of shown) {
     assert.ok(article.steps.length > 0, article.id);

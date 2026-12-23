@@ -5,7 +5,10 @@ import { spotlight } from "../ui/motion";
 export type Place = { name: string; glyph: string; location: string; open(): void };
 
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-const words = (node: Element | null | undefined) => (node?.textContent ?? "").replace(/\s+/g, " ").trim();
+/** The words of an element as the person reads them, without a part that is hidden now. */
+const read = (node: Node): string => node instanceof Text ? node.data
+  : node instanceof HTMLElement && (node.hidden || node.dataset.missing !== undefined) ? "" : [...node.childNodes].map(read).join("");
+const words = (node: Element | null | undefined) => (node ? [...node.childNodes].map(read).join("") : "").replace(/\s+/g, " ").trim();
 
 /**
  * The rows of a view: a setting, a line of a list, a way into a folded part. The applications of a device are what a
@@ -103,6 +106,8 @@ export function findPlaces(term: string, openPlace: (view: string) => void, limi
   const found: Place[] = [];
   const seen = new Set<string>();
   const add = (anchor: HTMLElement, name: string, location: string | null, glyph: string, run: () => void, key = location): void => {
+    // What is hidden now, or what this system lacks, leads nowhere.
+    if ((anchor.hidden && !anchor.dataset.door) || anchor.closest("[data-missing]")) return;
     if (!/\p{L}/u.test(name) || name.length > 80 || location === null || seen.has(`${name}\n${key}`) || found.length >= limit) return;
     seen.add(`${name}\n${key}`);
     found.push({

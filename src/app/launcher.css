@@ -239,6 +239,11 @@ html[data-preview] #launcher {
   white-space: nowrap;
 }
 
+/* Keys written in words, as every system but macOS does, need the room of the name. The logo stays. */
+:root:not([data-system="macos"]) .ln-brand-name {
+  display: none;
+}
+
 /* Full-width feedback banner docked above the footer */
 .ln-feedback-slot {
   flex: none;

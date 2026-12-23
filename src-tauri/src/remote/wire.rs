@@ -3,7 +3,10 @@
 //! Every message is one JSON object on one line. A reader never holds more than its limit.
 
 use super::stream::StreamName;
-use std::io::{self, BufRead};
+use std::{
+    io::{self, BufRead, Write},
+    sync::{Arc, Mutex},
+};
 
 /// The longest line of a hello or of a pairing message.
 pub const MAX_REQUEST_LINE: usize = 64 * 1024;
@@ -52,6 +55,37 @@ pub fn error_line(code: &str) -> String {
     format!("{}\n", serde_json::json!({ "error": code }))
 }
 
+/// The writer that the two relay threads share, so their lines never mix.
+#[derive(Clone)]
+pub struct Output(Arc<Mutex<Box<dyn Write + Send>>>);
+
+impl Output {
+    pub fn new(writer: impl Write + Send + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Box::new(writer))))
+    }
+
+    pub fn line(&self, line: &str) {
+        let mut writer = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let _ = writer
+            .write_all(line.as_bytes())
+            .and_then(|()| writer.flush());
+    }
+
+    /// Bytes of a stream, as they came, at once.
+    pub fn raw(&self, bytes: &[u8]) -> bool {
+        let mut writer = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        writer.write_all(bytes).and_then(|()| writer.flush()).is_ok()
+    }
+
+    pub fn bytes(&self, line: &[u8]) {
+        let mut writer = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let _ = writer
+            .write_all(line)
+            .and_then(|()| writer.write_all(b"\n"))
+            .and_then(|()| writer.flush());
+    }
+}
+
 /// The remote command of every ssh call of ours, the same for each, so the process list of either
 /// Mac never shows what a session is for. What it is for comes as its first line (`Opening`).
 pub const REMOTE_WORD: &str = "lw";
@@ -64,6 +98,8 @@ pub const MAX_OPENING_LINE: usize = 256;
 pub enum Opening {
     Dispatch,
     Pair,
+    /// A pairing where the device that shows the code is the one that dials (`super::pair_held`).
+    PairHeld,
     /// One link to a named service (`super::stream`).
     Stream(StreamName),
     /// A full shell, in a terminal that the helper opens (`helper::shell_session`). The rest of the
@@ -80,6 +116,7 @@ impl Opening {
         match self {
             Self::Dispatch => "{\"op\":\"dispatch\"}\n".to_owned(),
             Self::Pair => "{\"op\":\"pair\"}\n".to_owned(),
+            Self::PairHeld => "{\"op\":\"pairHeld\"}\n".to_owned(),
             Self::Shell => "{\"op\":\"shell\"}\n".to_owned(),
             Self::Stream(name) => format!("{STREAM_START}{}{STREAM_END}\n", name.argument()),
         }
@@ -91,6 +128,7 @@ impl Opening {
         let opening = match text {
             "{\"op\":\"dispatch\"}" => Self::Dispatch,
             "{\"op\":\"pair\"}" => Self::Pair,
+            "{\"op\":\"pairHeld\"}" => Self::PairHeld,
             "{\"op\":\"shell\"}" => Self::Shell,
             _ => Self::Stream(StreamName::parse(text.strip_prefix(STREAM_START)?.strip_suffix(STREAM_END)?)?),
         };
@@ -141,6 +179,7 @@ mod tests {
         for (opening, line) in [
             (Opening::Dispatch, "{\"op\":\"dispatch\"}\n"),
             (Opening::Pair, "{\"op\":\"pair\"}\n"),
+            (Opening::PairHeld, "{\"op\":\"pairHeld\"}\n"),
             (Opening::Shell, "{\"op\":\"shell\"}\n"),
             (screen, "{\"op\":\"stream\",\"name\":\"mux:screen\"}\n"),
             (hub, "{\"op\":\"stream\",\"name\":\"mux:hub:provider:p-kimi\"}\n"),

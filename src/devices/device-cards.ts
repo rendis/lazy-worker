@@ -161,7 +161,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
         if (current.self) {
           const data = current.data as DevicesOverview["thisDevice"];
           const count = data.controllers.length;
-          const summary = !desktop.system.can.remoteLogin ? t("thisSummaryConnects") : accessMissing() ? t("thisSummaryOff")
+          const summary = accessMissing() ? t("thisSummaryOff")
             : count === 0 ? t("thisSummaryOn").replace(" · {count}", "") : fill(t("thisSummaryOn"), { count: fill(t(count === 1 ? "controllersOne" : "controllersMany"), { count }) });
           setText(sub, summary);
           setText(paneSub, summary);

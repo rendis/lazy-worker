@@ -1,11 +1,11 @@
-import { type Statuses, type RemoteTool, desktop, type RemoteDevice } from "../bridge/desktop";
+import { type CapabilityId, type Statuses, type RemoteTool, desktop, type RemoteDevice } from "../bridge/desktop";
 import { tools } from "../app/modules";
 import { fill, h, icon, setAttribute } from "../ui/dom";
 import { fadeText } from "../ui/motion";
 import { statusLabel, powerButton, tip } from "../ui/ui";
 import { refusal, isRefusal, isLinkError } from "../bridge/remote";
 import type { DevicesContext } from "./device-context";
-import { type Row } from "./device-context";
+import { type LiveDevice, type Row } from "./device-context";
 
 /** How often the app checks whether each paired device answers, while the view shows, in milliseconds. */
 const reachPoll = 5000;
@@ -24,6 +24,13 @@ export type LiveApi = {
   readTools: (id: string) => Promise<void>;
   toolRow: (device: { id: string; name: string; }, tool: RemoteTool) => Row<RemoteTool>;
 };
+
+/** The ways into a device that its system has. A device that has not answered yet, or an older one, has them all. */
+export function offered(entry: LiveDevice | undefined): { screen: boolean; files: boolean; applications: boolean } {
+  const offers = entry?.offers;
+  const has = (capability: CapabilityId): boolean => offers === undefined || offers.capabilities.includes(capability);
+  return { screen: has("screen"), files: offers?.files ?? true, applications: has("applications") };
+}
 
 export function mountDeviceLive(ctx: DevicesContext): LiveApi {
   const { live, deviceList, isOpen, host, t, setTip, reaching } = ctx;
@@ -63,7 +70,7 @@ export function mountDeviceLive(ctx: DevicesContext): LiveApi {
     readingSessions.add(id);
     try {
       const session = await desktop.remoteSession(id);
-      live.set(id, { ...live.get(id), permissions: session.permissions, shell: session.shell, version: session.version, update: session.update });
+      live.set(id, { ...live.get(id), permissions: session.permissions, offers: session.offers, shell: session.shell, version: session.version, update: session.update });
     } catch {
       // The tools and the tabs say that the link failed. The last answer stays.
     } finally {
@@ -74,7 +81,7 @@ export function mountDeviceLive(ctx: DevicesContext): LiveApi {
 
   /** Reads whether Screen Sharing is on at a device. A device that did not allow Control is not asked. */
   async function readScreen(id: string): Promise<void> {
-    if (readingScreens.has(id)) return;
+    if (readingScreens.has(id) || !offered(live.get(id)).screen) return;
     const denied = refusal("getScreenSharing", undefined, live.get(id)?.permissions);
     if (denied) {
       if (live.get(id)?.screenError !== denied) live.set(id, { ...live.get(id), screen: undefined, screenError: denied });
@@ -94,7 +101,7 @@ export function mountDeviceLive(ctx: DevicesContext): LiveApi {
 
   /** Reads what a device shares with this one. Any paired device may ask. */
   async function readFiles(id: string): Promise<void> {
-    if (readingFiles.has(id)) return;
+    if (readingFiles.has(id) || !offered(live.get(id)).files) return;
     readingFiles.add(id);
     try {
       live.set(id, { ...live.get(id), files: await desktop.remoteFileShare(id), filesError: undefined });

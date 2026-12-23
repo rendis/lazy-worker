@@ -22,9 +22,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{DNS_REQUEST_PENDING, ERROR_CANCELLED, ERROR_SUCCESS},
     NetworkManagement::Dns::{
-        DnsFree, DnsFreeRecordList, DnsServiceBrowse, DnsServiceBrowseCancel, DnsServiceFreeInstance, DnsServiceResolve,
+        DnsFree, DnsFreeRecordList, DnsServiceBrowse, DnsServiceBrowseCancel, DnsServiceConstructInstance, DnsServiceDeRegister,
+        DnsServiceFreeInstance, DnsServiceRegister, DnsServiceResolve,
         DNS_QUERY_REQUEST_VERSION1, DNS_RECORDW, DNS_SERVICE_BROWSE_REQUEST, DNS_SERVICE_BROWSE_REQUEST_0, DNS_SERVICE_CANCEL,
-        DNS_SERVICE_INSTANCE, DNS_SERVICE_RESOLVE_REQUEST, DNS_TYPE_PTR,
+        DNS_SERVICE_INSTANCE, DNS_SERVICE_REGISTER_REQUEST, DNS_SERVICE_RESOLVE_REQUEST, DNS_TYPE_PTR,
     },
 };
 
@@ -178,7 +179,7 @@ fn push_entry(txt: &mut Vec<u8>, key: &str, value: Option<&str>) {
 
 /// The name of an instance without its type and domain.
 fn instance_name(full: &str) -> &str {
-    [ServiceKind::Pairing, ServiceKind::SshServers]
+    [ServiceKind::Pairing, ServiceKind::Waiting, ServiceKind::SshServers]
         .iter()
         .find_map(|kind| full.trim_end_matches('.').strip_suffix(".local")?.strip_suffix(kind.dns_type())?.strip_suffix('.'))
         .unwrap_or(full)
@@ -218,6 +219,93 @@ fn collect(answers: &Sender<Answer>, incoming: &Receiver<Answer>, wait: Duration
     found
 }
 
+/// The port in an announcement. No other device connects here, but a record needs one.
+const SSH_PORT: u16 = 22;
+
+/// The keys and values of a TXT record.
+fn entries(txt: &[u8]) -> Vec<(Vec<u16>, Vec<u16>)> {
+    let mut list = Vec::new();
+    let mut rest = txt;
+    while let Some((&length, tail)) = rest.split_first() {
+        let Some(entry) = tail.get(..usize::from(length)) else { break };
+        rest = &tail[usize::from(length)..];
+        if let Some((key, value)) = std::str::from_utf8(entry).ok().and_then(|entry| entry.split_once('=')) {
+            list.push((wide(key), wide(value)));
+        }
+    }
+    list
+}
+
+/// A service that this device announces until it drops. The system wants the request of the registration back to end it,
+/// so both live here. The end of the process ends it too.
+struct Registered {
+    request: Box<DNS_SERVICE_REGISTER_REQUEST>,
+}
+
+// SAFETY: the request is only given to the two calls, one at a time, and they may come from any thread.
+unsafe impl Send for Registered {}
+
+unsafe extern "system" fn on_register(_: u32, _: *const c_void, instance: *const DNS_SERVICE_INSTANCE) {
+    if !instance.is_null() {
+        // SAFETY: the callback owns this copy and frees it once.
+        DnsServiceFreeInstance(instance);
+    }
+}
+
+impl Registered {
+    fn new(kind: ServiceKind, name: &str, txt: &[u8]) -> Option<Self> {
+        let host = crate::platform::device().local_hostname()?;
+        let full = wide(&format!("{name}.{}.local", kind.dns_type()));
+        let host = wide(&format!("{}.local", host.trim_end_matches(".local")));
+        let entries = entries(txt);
+        let keys: Vec<*const u16> = entries.iter().map(|(key, _)| key.as_ptr()).collect();
+        let values: Vec<*const u16> = entries.iter().map(|(_, value)| value.as_ptr()).collect();
+        // SAFETY: every text ends with zero and lives through the call, which copies them. The lists have `entries.len()`
+        // items. No address is given: the system answers with the ones it has.
+        let instance = unsafe {
+            DnsServiceConstructInstance(
+                full.as_ptr(),
+                host.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SSH_PORT,
+                0,
+                0,
+                entries.len() as u32,
+                keys.as_ptr(),
+                values.as_ptr(),
+            )
+        };
+        if instance.is_null() {
+            return None;
+        }
+        let request = Box::new(DNS_SERVICE_REGISTER_REQUEST {
+            Version: DNS_QUERY_REQUEST_VERSION1,
+            pServiceInstance: instance,
+            pRegisterCompletionCallback: Some(on_register),
+            // `unicastEnabled` stays off: this is mDNS, on the local network only.
+            ..Default::default()
+        });
+        // SAFETY: the request and its instance live until the registration ends, in `drop`.
+        if unsafe { DnsServiceRegister(&*request, std::ptr::null_mut()) } != DNS_REQUEST_PENDING as u32 {
+            // SAFETY: nothing was registered, and the instance is freed once.
+            unsafe { DnsServiceFreeInstance(instance) };
+            return None;
+        }
+        Some(Self { request })
+    }
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        // The documentation does not say when the system stops reading the request of this call, so it is never freed: a few
+        // hundred bytes for each window that the person opens.
+        let request = Box::leak(std::mem::take(&mut self.request));
+        // SAFETY: the request is the one of the registration, it stays valid for good, and the registration ends once.
+        unsafe { DnsServiceDeRegister(request, std::ptr::null_mut()) };
+    }
+}
+
 struct DnsSd;
 
 impl Discovery for DnsSd {
@@ -251,9 +339,8 @@ impl Discovery for DnsSd {
         Ok(found)
     }
 
-    /// Nothing: no other device can control Windows, so it opens no pairing window.
-    fn announce_pairing(&self, _: &str, _: &[u8]) -> Option<Announcement> {
-        None
+    fn announce(&self, kind: ServiceKind, name: &str, txt: &[u8]) -> Option<Announcement> {
+        Registered::new(kind, name, txt).map(|registered| Box::new(registered) as Announcement)
     }
 }
 

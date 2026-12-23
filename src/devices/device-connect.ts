@@ -21,7 +21,7 @@ const pairErrors: Record<string, Message> = {
 const stopErrors = new Set(["pairingHostMismatch", "sshHostKeyChanged"]);
 type Found = DiscoveredDevice & { id: string };
 type Chosen = { name: string; host: string; port: number; pairing: DiscoveredDevice["pairing"] };
-type AddStep = "client" | "choose" | "pair" | "done";
+type AddStep = "client" | "choose" | "access" | "pair" | "done";
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type ConnectApi = {
   codeFilter: (text: string) => string;
@@ -89,7 +89,6 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     settingRowOf({ icon: "network", label: addressField, plain: true, control: h("div", { class: "device-end" }, addressNext.root) }),
     addressError.root,
     bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
-  const { remoteLogin } = desktop.system.can;
   const chooseStep = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
     foundNote.root, foundRows, othersToggleRow, others.root,
@@ -116,9 +115,11 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const pairButton = actionButton({ type: "submit", tone: "primary", icon: "link", label: pairLabel });
   const pairError = note(true);
   pairError.root.setAttribute("aria-live", "polite");
+  // Who opens the connection decides which of the two needs remote access, so the step says it where it is this one.
+  const keepHint = h("p", { class: "setting-note pair-hint", hidden: true });
   const pairStep = h("form", { class: "pair-step pair-form", novalidate: true },
     h("div", { class: "device-row" }, icon("monitor"), h("div", { class: "device-row-text" }, summaryName, summaryWhere)),
-    account.root, accountError.root, code.root,
+    account.root, accountError.root, code.root, keepHint,
     bind(h("p", { class: "setting-note pair-hint", id: "pair-code-hint" }), "addCodeHint"),
     pairError.root,
     h("div", { class: "guide-actions" }, pairButton));
@@ -128,10 +129,10 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const addDone = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
   const addReverseTitle = h("strong");
   const addReverseNote = h("span", { class: "setting-note" });
-  // A device that takes no connections cannot be controlled, so it has no other direction to offer.
+  // A system that no device can control has no other direction to offer.
   const addResult = resultPanel({
     visual: connectVisual(), actions: [addOpen, addDone],
-    next: remoteLogin ? { icon: "arrow-left-right", title: addReverseTitle, text: addReverseNote, action: addReverse } : undefined,
+    next: desktop.system.can.controlled ? { icon: "arrow-left-right", title: addReverseTitle, text: addReverseNote, action: addReverse } : undefined,
   });
   const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
   // Windows can come without its SSH client. Nothing here works without it, so it goes first, with what it is and what Windows asks.
@@ -144,7 +145,36 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   }));
   let installing = false;
   let clientErrorKey: Message | undefined;
-  addBody.append(clientStep, chooseStep, pairStep, doneStep);
+  // A device that dials opens its link to this one, so this one must take connections. The step says so before the code,
+  // with the button that turns remote access on. A system without an SSH server cannot control such a device.
+  const { remoteLogin } = desktop.system.can;
+  const accessTitle = h("h2");
+  const accessWhy = h("p", { class: "setting-note" });
+  const accessLabel = h("span");
+  const accessEnable = actionButton({ tone: "primary", icon: "shield-check", label: accessLabel });
+  const accessStep = h("div", { class: "pair-step pair-result" }, emptyState({
+    icon: remoteLogin ? "shield-check" : "monitor", title: accessTitle, text: accessWhy, action: remoteLogin ? accessEnable : undefined,
+  }));
+  addBody.append(clientStep, chooseStep, accessStep, pairStep, doneStep);
+
+  function renderAccess(): void {
+    const name = selected?.name ?? "";
+    setText(accessTitle, fill(t(remoteLogin ? "addDialsTitle" : "addDialsUnsupported"), { name }));
+    setText(accessWhy, fill(t(remoteLogin ? "addDialsWhy" : "addDialsUnsupportedWhy"), { name }));
+    fadeText(accessLabel, t(ctx.enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
+    accessEnable.disabled = ctx.enabling;
+    accessEnable.setAttribute("aria-busy", String(ctx.enabling));
+  }
+  accessEnable.addEventListener("click", () => {
+    const target = selected;
+    const attempt = addAttempt;
+    void ctx.enableAccess(accessEnable).then(() => {
+      if (attempt !== addAttempt || step !== "access" || !target) return;
+      if (ctx.accessMissing()) renderAccess();
+      else choose(target);
+    });
+    renderAccess();
+  });
 
   function renderClient(): void {
     fadeText(clientLabel, t(installing ? "sshClientInstalling" : "sshClientInstall"));
@@ -330,7 +360,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     accountError.set(bad ? t("addAccountInvalid") : "");
     pairError.set(pairErrorKey ? t(pairErrorKey) : "");
     fadeText(pairLabel, t(pairBusy ? "addPairing" : "addPair"));
-    const ready = addAccountValid(user) && digitsOf(codeField.value).length === 6 && !pairBusy && !pairLocked;
+    const dials = selected?.pairing?.dials === true;
+    const ready = (dials || addAccountValid(user)) && digitsOf(codeField.value).length === 6 && !pairBusy && !pairLocked;
     if (pairButton.disabled !== !ready) pairButton.disabled = !ready;
     pairButton.setAttribute("aria-busy", String(pairBusy));
     for (const field of [accountField, codeField]) field.readOnly = pairBusy;
@@ -341,16 +372,20 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     }
     only([accountField, accountFixed], fixed !== undefined ? [accountFixed] : [accountField]);
     setHidden(accountInfo, fixed !== undefined);
+    setHidden(account.root, dials);
+    setHidden(keepHint, !dials);
+    if (dials) setText(keepHint, fill(t("addDialsKeep"), { name: selected?.name ?? "" }));
     setText(summaryName, selected?.name ?? "");
     setText(summaryWhere, selected ? (selected.port === 22 ? selected.host : `${selected.host}:${selected.port}`) : "");
   }
 
   function showStep(next: AddStep): void {
     step = next;
-    const shown = { client: clientStep, choose: chooseStep, pair: pairStep, done: doneStep }[next];
-    only([clientStep, chooseStep, pairStep, doneStep], [shown]);
-    setHidden(addBack, next !== "pair");
+    const shown = { client: clientStep, choose: chooseStep, access: accessStep, pair: pairStep, done: doneStep }[next];
+    only([clientStep, chooseStep, accessStep, pairStep, doneStep], [shown]);
+    setHidden(addBack, next !== "pair" && next !== "access");
     renderPairForm();
+    renderAccess();
   }
 
   function choose(device: Chosen): void {
@@ -363,9 +398,15 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     pairErrorKey = undefined;
     codeField.value = "";
     // The account of an open pairing window fills the field. Without one, the field is empty and the user types it.
-    accountField.value = device.pairing?.account ?? "";
+    const dials = device.pairing?.dials === true;
+    accountField.value = dials ? "" : device.pairing?.account ?? "";
+    if (dials && (!remoteLogin || ctx.accessMissing())) {
+      showStep("access");
+      (remoteLogin ? accessEnable : addBack).focus();
+      return;
+    }
     showStep("pair");
-    (accountField.value ? codeField : accountField).focus();
+    (accountField.value || dials ? codeField : accountField).focus();
   }
 
   function goBack(): void {
@@ -426,7 +467,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     pairErrorKey = undefined;
     renderPairForm();
     try {
-      const device = await desktop.pairDevice(accountField.value, target.host, target.port === 22 ? null : target.port, digitsOf(codeField.value));
+      const device = await desktop.pairDevice(accountField.value, target.host, target.port === 22 ? null : target.port, digitsOf(codeField.value),
+        target.pairing?.dials ? target.pairing.id : undefined);
       // The new device opens its row when it appears.
       setOpen(`r:${device.id}`, true);
       pairBusy = false;
@@ -444,6 +486,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
       pairBusy = false;
       if (attempt !== addAttempt) return;
       pairErrorKey = typeof error === "string" && Object.prototype.hasOwnProperty.call(pairErrors, error) ? pairErrors[error] : "pairGeneric";
+      // A device that dials has nothing to reach from here: it did not find this one, or its window closed.
+      if (target.pairing?.dials && pairErrorKey === "pairTimeout") pairErrorKey = "pairDialsTimeout";
       // A device that cannot prove who it is ends the attempt here. Going back is the way to start again.
       pairLocked = typeof error === "string" && stopErrors.has(error);
       renderPairForm();

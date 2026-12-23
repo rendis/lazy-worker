@@ -271,8 +271,8 @@ struct Registered(Service);
 // `drop`, which runs on one thread at a time.
 unsafe impl Send for Registered {}
 
-fn register(name: &str, txt: &[u8]) -> Option<Registered> {
-    let regtype = CString::new(ServiceKind::Pairing.dns_type()).ok()?;
+fn register(kind: ServiceKind, name: &str, txt: &[u8]) -> Option<Registered> {
+    let regtype = CString::new(kind.dns_type()).ok()?;
     // A name that cannot be a C string falls back to the computer name, which the system picks.
     let name = CString::new(name).ok().filter(|name| !name.as_bytes().is_empty());
     let mut reference: Ref = ptr::null_mut();
@@ -304,8 +304,8 @@ impl Discovery for DnsSd {
         browse(kind.dns_type(), wait)
     }
 
-    fn announce_pairing(&self, name: &str, txt: &[u8]) -> Option<Announcement> {
-        register(name, txt).map(|registered| Box::new(registered) as Announcement)
+    fn announce(&self, kind: ServiceKind, name: &str, txt: &[u8]) -> Option<Announcement> {
+        register(kind, name, txt).map(|registered| Box::new(registered) as Announcement)
     }
 }
 

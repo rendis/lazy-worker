@@ -275,15 +275,24 @@ fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
-fn kind_word(kind: Kind) -> &'static str {
+pub(super) fn kind_word(kind: Kind) -> &'static str {
     match kind {
         Kind::Laptop => "laptop",
         Kind::Desktop => "desktop",
     }
 }
 
-/// The hash of everything both sides said, in a canonical form: every field has a 4-byte length
-/// before it, so two different sets of fields never give the same bytes.
+/// The hash of a list of fields, in a canonical form: every field has a 4-byte length before it, so two
+/// different lists never give the same bytes.
+pub(super) fn digest(fields: &[&[u8]]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for bytes in fields {
+        field(&mut hash, bytes);
+    }
+    hash.finalize().into()
+}
+
+/// The hash of everything both sides said.
 pub fn transcript(
     controller_pake: &[u8],
     target_pake: &[u8],
@@ -292,8 +301,7 @@ pub fn transcript(
     host_key: &str,
     account: &str,
 ) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    for bytes in [
+    digest(&[
         VERSION.as_bytes(),
         controller_pake,
         target_pake,
@@ -306,10 +314,7 @@ pub fn transcript(
         kind_word(target.kind).as_bytes(),
         host_key.as_bytes(),
         account.as_bytes(),
-    ] {
-        field(&mut hash, bytes);
-    }
-    hash.finalize().into()
+    ])
 }
 
 pub fn send(writer: &mut impl Write, message: &impl Serialize) -> Result<(), &'static str> {

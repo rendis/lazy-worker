@@ -75,6 +75,11 @@ impl PeerPermissions {
         Self { level, screen, shell: false, custom }
     }
 
+    /// Whether the level gives nothing, not even the mailbox. The list that Custom brings back does not count.
+    pub fn is_nothing(&self) -> bool {
+        self.level == Level::custom([])
+    }
+
     pub fn allows(&self, capability: Capability) -> bool {
         self.level.allows(capability)
     }

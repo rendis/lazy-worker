@@ -7,9 +7,9 @@ use super::{
         identity::DeviceId,
         procs,
         terminal::{self, Frame},
-        wire::{error_line, read_line, Opening, MAX_RESPONSE_LINE},
+        wire::{error_line, read_line, Opening, Output, MAX_RESPONSE_LINE},
     },
-    check_command, parse_args, read_opening, stream_session, Output, Role, ANSWER, EXIT_REFUSED,
+    check_command, parse_args, read_opening, stream_session, Role, ANSWER, EXIT_REFUSED,
 };
 use crate::platform::{Duplex, ProcessId, Processes};
 use std::{
@@ -57,6 +57,7 @@ pub fn run_if_requested() -> Option<i32> {
             let system = crate::platform::system();
             shell_session(&socket, &peer, input, login_shell(), &output, &*system.processes)
         }
+        (Ok((Role::Pair, Opening::PairHeld)), Some(socket)) => super::session(&socket, &Role::PairHeld, input, output),
         (Ok((role, _)), Some(socket)) => super::session(&socket, &role, input, output),
         (Ok(_), None) => {
             output.line(&error_line("remoteUnavailable"));
@@ -367,35 +368,16 @@ pub(crate) fn shell_session_with(
     code
 }
 
-/// Copies the paced input of the other device into the terminal. Keys go in as they are, a resize
-/// sets the size of the terminal, which signals the foreground job, and a fake key gets a small
-/// answer and nothing else. Returns at the end of the input or at the first frame that breaks a rule.
+/// Relays the paced input of the other device to the terminal. A resize signals the foreground job.
 fn relay_input(input: impl Read, keys: OwnedFd, output: &Output) {
-    let mut input = BufReader::new(input);
-    let mut terminal = fs::File::from(keys);
-    loop {
-        match Frame::read(&mut input) {
-            Ok(Some(Frame::Keys(bytes))) if bytes.is_empty() => {
-                if !output.raw(&Frame::Chaff.encode()) {
-                    return;
-                }
-            }
-            Ok(Some(Frame::Keys(bytes))) => {
-                if terminal.write_all(&bytes).is_err() {
-                    return;
-                }
-            }
-            Ok(Some(Frame::Resize { rows, cols })) => {
-                // SAFETY: the struct is plain data, so all zeros is a valid value.
-                let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-                (size.ws_row, size.ws_col) = (rows, cols);
-                // SAFETY: `TIOCSWINSZ` reads one `winsize`, which outlives the call.
-                unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCSWINSZ, &size) };
-            }
-            // Only paced input comes this way.
-            Ok(Some(_)) | Ok(None) | Err(_) => return,
-        }
-    }
+    let terminal = fs::File::from(keys);
+    crate::remote::control_link::relay_input(input, &terminal, output, &|rows, cols| {
+        // SAFETY: the struct is plain data, so all zeros is a valid value.
+        let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+        (size.ws_row, size.ws_col) = (rows, cols);
+        // SAFETY: `TIOCSWINSZ` reads one `winsize`, which outlives the call.
+        unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCSWINSZ, &size) };
+    });
 }
 
 #[cfg(test)]

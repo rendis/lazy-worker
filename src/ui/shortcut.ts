@@ -14,10 +14,14 @@ export const joinKeys = (...keys: string[]): string => keys.join(JOINT);
 /** Whether the key of the app shortcuts is down. */
 export const commandDown = (event: { metaKey: boolean; ctrlKey: boolean }): boolean => windows ? event.ctrlKey : event.metaKey;
 
+/** The keys that run a row and go to its buttons, as the keyboards of this system print them. */
+export const returnKey = windows ? "Enter" : "↵";
+export const tabKey = windows ? "Tab" : "⇥";
+
 const KEY_LABELS: Record<string, string> = {
   space: "Space",
-  return: "↵",
-  tab: "⇥",
+  return: returnKey,
+  tab: tabKey,
   minus: "-",
   equal: "=",
   leftbracket: "[",

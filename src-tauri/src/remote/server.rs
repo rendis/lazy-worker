@@ -11,10 +11,10 @@ use super::{
     identity::DeviceId,
     log::{Entry, Log},
     pake::SESSION_TIMEOUT,
-    pairing::Pairing,
+    pairing::{Dialed, Pairing},
     peer_is_this_user,
     peers::Peers,
-    wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_REQUEST_LINE},
+    wire::{error_line, read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_OPENING_LINE, MAX_REQUEST_LINE},
 };
 use crate::capabilities::Capability;
 use crate::platform::{Duplex, Processes};
@@ -131,6 +131,17 @@ pub trait Handler: Send + Sync + 'static {
         Err("hubUnavailable")
     }
 
+    /// Whether this device controls `peer` through a link that `peer` keeps open to it
+    /// (`super::control_link`), so that device may open it. The default says no.
+    fn controls_held(&self, _peer: &str) -> bool {
+        false
+    }
+
+    /// What runs a shell of this device for a controller that no helper serves.
+    fn shell_host(&self) -> Arc<dyn platform::ShellHost> {
+        platform::shell_host()
+    }
+
     /// Readies a stream of a peer to Screen Sharing here, which serves it while macOS listens. The
     /// default refuses.
     fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
@@ -164,10 +175,12 @@ struct Hello {
 /// A paired device names itself with `peer`. A device that is pairing says `pair: true`. A peer
 /// that wants a shell adds `shell: true`, and one that opens a stream names it in `stream`.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HelloBody {
     peer: Option<String>,
     pair: Option<bool>,
+    /// A pairing where the device that shows the code dialed this one (`super::pair_held`).
+    pair_held: Option<bool>,
     shell: Option<bool>,
     /// The prompt of an `ssh` of this app that needs the passphrase of the device key.
     askpass: Option<String>,
@@ -265,6 +278,8 @@ enum Use {
     Mirror,
     /// A terminal shell of this app on a device that it controls, named by that device.
     Terminal,
+    /// The link that a device keeps open so that this one controls it. Nothing that it may do here covers it.
+    Control,
 }
 
 /// One listed connection. A shell session and a stream are listed too, so that revoking, cutting,
@@ -452,6 +467,13 @@ impl Server {
             .collect()
     }
 
+    /// Serves one session of the device `id`, which controls this one, on a stream of the link that this
+    /// device keeps open to it (`super::control_link`). It says what it is for in its first line, as a
+    /// session over SSH does, and has the same checks, limits, log, and ends as one of the app socket.
+    pub fn serve_control(&self, id: &str, stream: Duplex) {
+        control(&self.shared, id, stream);
+    }
+
     /// Ends the connections and removes the socket.
     pub fn stop(&self) {
         self.shared.stopped.store(true, Ordering::SeqCst);
@@ -519,7 +541,7 @@ fn register(
 
 /// Runs one pairing session. It has `limits.session` in all, from the hello, and its start
 /// message must come within `limits.start`.
-fn serve_pairing(reader: BufReader<Dripped>, mut writer: LocalStream, shared: &Shared) {
+fn serve_pairing(reader: BufReader<Dripped>, mut writer: LocalStream, shared: &Shared, dialed: Dialed) {
     // The start message may have come in the same read as the hello, so keep what is buffered.
     let buffered = reader.buffer().to_vec();
     let stream = reader.into_inner().stream;
@@ -532,45 +554,62 @@ fn serve_pairing(reader: BufReader<Dripped>, mut writer: LocalStream, shared: &S
         deadline: now + limits.session,
         first_line,
     }));
-    shared.pairing.serve(&mut input, &mut writer);
+    shared.pairing.serve(&mut input, &mut writer, dialed);
 }
 
-/// Keeps a shell session open. It answers `ok` only while the grant of this peer lasts now, and it
-/// holds the connection until the helper or the app ends it. The app ends it when the grant ends,
-/// when the peer is removed, when all access is cut, or when it quits.
-fn serve_shell(
-    mut reader: BufReader<Dripped>,
-    mut writer: LocalStream,
-    registered: LocalStream,
-    slot: &mut Slot,
-    shared: &Shared,
-    id: &str,
-) {
-    let record = |name: Option<&str>, request: &str, outcome: &str| {
-        let _ = shared.log.append(&Entry::new(Some(id), name, request, outcome));
-    };
-    let granted = || shared.peers.get(id).filter(|peer| peer.permissions.shell);
-    let Some(peer) = granted() else {
-        let name = shared.peers.get(id).map(|peer| peer.name);
-        record(name.as_deref(), "shellStart", "notPermitted");
-        let _ = writer.write_all(error_line("notPermitted").as_bytes());
-        return;
-    };
-    if register(shared, slot, id, MAX_SHELLS_PER_PEER, registered, Use::Shell).is_err() {
-        record(Some(&peer.name), "shellStart", "busy");
-        let _ = writer.write_all(error_line("busy").as_bytes());
-        return;
+/// A shell session that the grant of a peer covers: listed, so that the end of the grant ends it, and
+/// logged. Its end is logged when this goes.
+struct ShellSession<'a> {
+    shared: &'a Shared,
+    id: &'a str,
+    name: String,
+}
+
+impl<'a> ShellSession<'a> {
+    /// Begins one only while the grant of the peer lasts now, or answers why not. The app ends its
+    /// connection when the grant ends, when the peer is removed, when all access is cut, or when it quits.
+    fn begin(shared: &'a Shared, slot: &mut Slot, id: &'a str, registered: LocalStream) -> Result<Self, &'static str> {
+        let granted = || shared.peers.get(id).filter(|peer| peer.permissions.shell);
+        let refused = |name: Option<&str>, code: &'static str| {
+            let _ = shared.log.append(&Entry::new(Some(id), name, "shellStart", code));
+            Err(code)
+        };
+        let Some(peer) = granted() else {
+            return refused(shared.peers.get(id).map(|peer| peer.name).as_deref(), "notPermitted");
+        };
+        if register(shared, slot, id, MAX_SHELLS_PER_PEER, registered, Use::Shell).is_err() {
+            return refused(Some(&peer.name), "busy");
+        }
+        // A grant that ended between the check and the listing would have missed the call that
+        // closes the sessions. The grant is read again now that the session is listed.
+        if granted().is_none() {
+            return refused(Some(&peer.name), "notPermitted");
+        }
+        // The start is recorded before the other side hears `ok`, so no shell runs without its line in the log.
+        let _ = shared.log.append(&Entry::new(Some(id), Some(&peer.name), "shellStart", "ok"));
+        shared.handler.shell_started(id);
+        Ok(Self { shared, id, name: peer.name })
     }
-    // A grant that ended between the check and the listing would have missed the call that
-    // closes the sessions. The grant is read again now that the session is listed.
-    if granted().is_none() {
-        record(Some(&peer.name), "shellStart", "notPermitted");
-        let _ = writer.write_all(error_line("notPermitted").as_bytes());
-        return;
+}
+
+impl Drop for ShellSession<'_> {
+    fn drop(&mut self) {
+        let name = self.shared.peers.get(self.id).map_or_else(|| self.name.clone(), |peer| peer.name);
+        self.shared.handler.shell_ended(self.id);
+        let _ = self.shared.log.append(&Entry::new(Some(self.id), Some(&name), "shellEnd", "ok"));
     }
-    // The start is recorded before the helper hears `ok`, so no shell runs without its line in the log.
-    record(Some(&peer.name), "shellStart", "ok");
-    shared.handler.shell_started(id);
+}
+
+/// Keeps a shell session of the helper open: the helper runs the shell, and holds the connection until
+/// it or the app ends it.
+fn serve_shell(mut reader: BufReader<Dripped>, mut writer: LocalStream, registered: LocalStream, slot: &mut Slot, shared: &Shared, id: &str) {
+    let _session = match ShellSession::begin(shared, slot, id, registered) {
+        Ok(session) => session,
+        Err(code) => {
+            let _ = writer.write_all(error_line(code).as_bytes());
+            return;
+        }
+    };
     let stream = &mut reader.get_mut().stream;
     if writer.write_all(b"{\"ok\":\"shell\"}\n").is_ok() {
         // The helper sends nothing during a session. The read ends when either side closes the socket.
@@ -578,9 +617,65 @@ fn serve_shell(
         let mut sink = [0u8; 256];
         while matches!(stream.read(&mut sink), Ok(count) if count > 0) {}
     }
-    let name = shared.peers.get(id).map_or(peer.name, |peer| peer.name);
-    shared.handler.shell_ended(id);
-    record(Some(&name), "shellEnd", "ok");
+}
+
+/// Serves one session of a controller on a stream of the link that this device keeps open to it. No
+/// helper stands between: the link came from this app itself, to the host whose key was bound at pairing.
+fn control(shared: &Arc<Shared>, id: &str, stream: Duplex) {
+    let (Ok(writer), Ok(registered)) = (stream.try_clone(), stream.try_clone()) else { return };
+    let (mut writer, registered) = (writer.into_inner(), registered.into_inner());
+    let limits = shared.limits;
+    let _ = writer.set_write_timeout(Some(limits.write));
+    let reply = |writer: &mut LocalStream, code: &str| {
+        let _ = writer.write_all(error_line(code).as_bytes());
+    };
+    let live = shared.live.fetch_add(1, Ordering::SeqCst);
+    let mut slot = Slot { shared: shared.clone(), id: None };
+    if live >= MAX_CONNECTIONS {
+        return reply(&mut writer, "busy");
+    }
+    if shared.stopped.load(Ordering::SeqCst) || shared.peers.get(id).is_none() {
+        return reply(&mut writer, "notPaired");
+    }
+    let mut reader = BufReader::new(Dripped { stream, idle: limits.hello, line: limits.hello, began: None });
+    let opening = match read_line(&mut reader, MAX_OPENING_LINE) {
+        Ok(Some(line)) => Opening::parse(&line),
+        Err(LineError::TooLong) => None,
+        _ => return,
+    };
+    match opening {
+        Some(Opening::Dispatch) => {
+            if register(shared, &mut slot, id, MAX_PER_PEER, registered, Use::Requests).is_err() {
+                return reply(&mut writer, "busy");
+            }
+            serve_requests(reader, writer, shared, id);
+        }
+        Some(Opening::Shell) => {
+            let _session = match ShellSession::begin(shared, &mut slot, id, registered) {
+                Ok(session) => session,
+                Err(code) => return reply(&mut writer, code),
+            };
+            let _ = writer.set_write_timeout(Some(STREAM_WRITE));
+            let buffered = reader.buffer().to_vec();
+            let stream = reader.into_inner().stream;
+            let _ = stream.set_read_timeout(None);
+            let Ok(whole) = stream.try_clone() else { return reply(&mut writer, "shellUnavailable") };
+            super::control_link::run_shell(&*shared.handler.shell_host(), Cursor::new(buffered).chain(stream), writer);
+            // The thread that reads the input holds the stream until it ends.
+            whole.end();
+        }
+        Some(Opening::Stream(name)) => serve_stream(reader, writer, registered, &mut slot, shared, id, (Some(name), Caller::Link)),
+        _ => reply(&mut writer, "commandNotAllowed"),
+    }
+}
+
+/// Who brought a session to this app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    /// The helper that sshd started, over the socket of the app. The kernel names it, and it is checked.
+    Socket,
+    /// The device at the other end of a link that this app opened itself, to the host key that pairing bound.
+    Link,
 }
 
 /// Serves one link of a peer: to a provider server or the Pass-through of this device, or the link
@@ -597,10 +692,9 @@ fn serve_stream(
     slot: &mut Slot,
     shared: &Arc<Shared>,
     id: &str,
-    name: &str,
+    (name, caller): (Option<super::stream::StreamName>, Caller),
 ) {
     use super::stream::{Service, StreamName};
-    let name = StreamName::parse(name);
     let (used, refused) = match name {
         Some(StreamName::Link(Service::PassThrough)) => ("passThroughStream", "passThroughStreamRefused"),
         Some(StreamName::Link(Service::Screen)) => ("screenStream", "screenStreamRefused"),
@@ -621,11 +715,13 @@ fn serve_stream(
     if !reader.buffer().is_empty() {
         return refuse(&mut writer, "badHello");
     }
-    let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
-    match confirms(shared, &registered, askpass::Claim::Peer { id, key: &key }) {
-        Ok(()) => {}
-        Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
-        Err(code) => return refuse(&mut writer, code),
+    if caller == Caller::Socket {
+        let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
+        match confirms(shared, &registered, askpass::Claim::Peer { id, key: &key }) {
+            Ok(()) => {}
+            Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
+            Err(code) => return refuse(&mut writer, code),
+        }
     }
     // Providers covers the provider servers of this device, Pass-through its Pass-through, and
     // Screen its screen. The link of a hub comes only from a device whose level here grants Hub.
@@ -640,6 +736,7 @@ fn serve_stream(
     let (max, kind) = match linked {
         Service::Screen => (MAX_SCREENS_PER_PEER, Use::Screen),
         Service::UseApplication => (MAX_MIRRORS_PER_PEER, Use::Mirror),
+        Service::Control => (MAX_STREAMS_PER_PEER, Use::Control),
         _ => (MAX_STREAMS_PER_PEER, Use::Stream),
     };
     if register(shared, slot, id, max, listed, kind).is_err() {
@@ -680,6 +777,8 @@ fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service, hub:
     use super::stream::Service;
     let peer = shared.peers.get(id).ok_or("notPermitted")?;
     let capability = match service {
+        Service::Control if hub && shared.handler.controls_held(id) => return Ok(()),
+        Service::Control => return Err("notPermitted"),
         _ if hub => Capability::Hub,
         Service::PassThrough => Capability::PassThrough,
         Service::Provider(_) => Capability::Providers,
@@ -712,7 +811,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
     use super::stream::Service;
     let server = match service {
         Service::Provider(server) => server.as_str(),
-        Service::PassThrough | Service::Screen | Service::UseApplication | Service::Bridged { .. } => "",
+        Service::PassThrough | Service::Screen | Service::UseApplication | Service::Control | Service::Bridged { .. } => "",
     };
     if let Err(code) = granted_for(shared, id, service, false) {
         return refuse_stream(shared, &mut stream, id, refused, server, code);
@@ -722,8 +821,8 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
         Service::PassThrough => shared.handler.pass_through_stream(id),
         Service::Screen => shared.handler.screen_stream(id),
         Service::UseApplication => shared.handler.mirror_stream(id),
-        // A bridged service is a name of a hub link only, which `StreamName::parse` keeps.
-        Service::Bridged { .. } => Err("streamInvalid"),
+        // Names of a hub link only, which `StreamName::parse` keeps.
+        Service::Control | Service::Bridged { .. } => Err("streamInvalid"),
     };
     let serve = match serve {
         Ok(serve) => serve,
@@ -830,10 +929,17 @@ fn connection(stream: LocalStream, mut slot: Slot) {
         _ => return,
     };
     let Ok(Hello {
-        hello: HelloBody { peer, pair, shell, askpass, attach, stream },
+        hello: HelloBody { peer, pair, pair_held, shell, askpass, attach, stream },
     }) = serde_json::from_slice(&hello)
     else {
         return reply(&mut writer, "badHello");
+    };
+    // Both ways to pair come with the same key, and need the same caller.
+    let pair = match (pair, pair_held) {
+        (None, None) => None,
+        (Some(true), None) => Some(Dialed::Here),
+        (None, Some(true)) => Some(Dialed::There),
+        _ => return reply(&mut writer, "badHello"),
     };
     if let Some(attach) = attach {
         if peer.is_some() || pair.is_some() || shell.is_some() || askpass.is_some() || stream.is_some() {
@@ -858,14 +964,14 @@ fn connection(stream: LocalStream, mut slot: Slot) {
                 return reply(&mut writer, "notPaired");
             }
         },
-        (None, Some(true), None) if stream.is_none() => {
+        (None, Some(dialed), None) if stream.is_none() => {
             if let Err(code) = confirms(&shared, &registered, askpass::Claim::Pair) {
                 return refuse_caller(&shared, &mut writer, code);
             }
             if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, Use::Requests).is_err() {
                 return reply(&mut writer, "pairingBusy");
             }
-            return serve_pairing(reader, writer, &shared);
+            return serve_pairing(reader, writer, &shared, dialed);
         }
         _ => return reply(&mut writer, "badHello"),
     };
@@ -873,7 +979,7 @@ fn connection(stream: LocalStream, mut slot: Slot) {
         if shell.is_some() {
             return reply(&mut writer, "badHello");
         }
-        return serve_stream(reader, writer, registered, &mut slot, &shared, &id, &name);
+        return serve_stream(reader, writer, registered, &mut slot, &shared, &id, (super::stream::StreamName::parse(&name), Caller::Socket));
     }
     // A stream answers its own refusal above, as a refused stream.
     let key = shared.peers.get(&id).map(|peer| peer.public_key).unwrap_or_default();
@@ -886,6 +992,16 @@ fn connection(stream: LocalStream, mut slot: Slot) {
     if register(&shared, &mut slot, &id, MAX_PER_PEER, registered, Use::Requests).is_err() {
         return reply(&mut writer, "busy");
     }
+    serve_requests(reader, writer, &shared, &id);
+}
+
+/// Answers the requests of a listed connection, one line each, until either side ends it. The peer is
+/// looked up again for each one.
+fn serve_requests(mut reader: BufReader<Dripped>, mut writer: LocalStream, shared: &Shared, id: &str) {
+    let limits = shared.limits;
+    let reply = |writer: &mut LocalStream, code: &str| {
+        let _ = writer.write_all(error_line(code).as_bytes());
+    };
     {
         let timed = reader.get_mut();
         timed.idle = limits.idle;
@@ -904,10 +1020,10 @@ fn connection(stream: LocalStream, mut slot: Slot) {
             .as_ref()
             .map_or_else(|_| "unknown".to_owned(), command_name);
         // The peer is read now, not when the connection opened.
-        let Some(peer) = shared.peers.get(&id) else {
+        let Some(peer) = shared.peers.get(id) else {
             let _ = shared
                 .log
-                .append_request(&Entry::new(Some(&id), None, &name, "notPaired"));
+                .append_request(&Entry::new(Some(id), None, &name, "notPaired"));
             return reply(&mut writer, "notPaired");
         };
         let mut read = false;
@@ -927,19 +1043,19 @@ fn connection(stream: LocalStream, mut slot: Slot) {
                         .as_ref()
                         .filter(|grant| grant.until.active(super::now()))
                         .map(|grant| grant.mode),
-                    peer: PeerId::parse(&id),
+                    peer: PeerId::parse(id),
                 });
                 shared.handler.handle(origin, request)
             }
             _ => Err("badRequest"),
         };
-        shared.peers.touch(&id);
+        shared.peers.touch(id);
         let outcome = result.as_ref().map(|_| "ok").unwrap_or_else(|code| code);
         // A read that worked is not worth a line. Anything else is.
         if !(read && result.is_ok()) {
             let _ = shared
                 .log
-                .append_request(&Entry::new(Some(&id), Some(&peer.name), &name, outcome));
+                .append_request(&Entry::new(Some(id), Some(&peer.name), &name, outcome));
         }
         let response = match result {
             Ok(value) => serde_json::to_string(&serde_json::json!({ "ok": value }))

@@ -1267,7 +1267,7 @@ export function buildItems(
       keywords: [
         "device",
         "dispositivo",
-        "mac",
+        ...(device.held ? ["windows", "pc"] : ["mac"]),
         "computer",
         "computadora",
         "computador",

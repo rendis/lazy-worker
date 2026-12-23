@@ -1,4 +1,4 @@
-import { commandDown, commandKey, joinKeys } from "../ui/shortcut";
+import { commandDown, commandKey, joinKeys, returnKey, tabKey } from "../ui/shortcut";
 import { defaultBoardPaper } from "../whiteboard/engine/preferences";
 import "./launcher-rows.css";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -237,7 +237,7 @@ export type ResultsHost = {
 /** The keys under the rows, the same on both surfaces. */
 export function launcherHints(t: (key: Message) => string): { root: HTMLElement; retranslate(): void } {
   const hint = (keys: string, key: Message) => ({ node: h("span", { class: "ln-hint" }, h("span", { class: "ln-key" }, keys), h("span", { "data-text": key })), key });
-  const hints = [hint("↑↓", "launcherHintMove"), hint("↵", "launcherHintRun"), hint("⇥", "launcherHintSwitch"), hint(joinKeys(commandKey, "↵"), "launcherHintOpen"), hint("Esc", "close")];
+  const hints = [hint("↑↓", "launcherHintMove"), hint(returnKey, "launcherHintRun"), hint(tabKey, "launcherHintSwitch"), hint(joinKeys(commandKey, returnKey), "launcherHintOpen"), hint("Esc", "close")];
   const root = h("div", { class: "ln-hints" }, ...hints.map(entry => entry.node));
   const retranslate = () => { for (const { node, key } of hints) node.lastElementChild!.textContent = t(key); };
   retranslate();

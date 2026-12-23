@@ -9,6 +9,7 @@
 use super::{
     advert::{decode_txt, Advert},
     destination::Destination,
+    identity::DeviceId,
     peers::clean_name,
 };
 use crate::platform::{self, Announced, ServiceKind};
@@ -73,6 +74,8 @@ pub struct Found {
 pub struct Pairing {
     pub account: String,
     pub id: String,
+    /// That device cannot be dialed: it dials the one where its code is typed (`super::pair_held`).
+    pub dials: bool,
 }
 
 /// Builds one entry from text that the network sent, or nothing when any part is not valid.
@@ -96,8 +99,8 @@ fn found_from(name: &str, host: &str, port: u16) -> Option<Found> {
 fn attach(mut found: Vec<Found>, adverts: Vec<Announced>) -> Vec<Found> {
     for raw in adverts {
         let Some(own) = found_from(&raw.name, &raw.host, raw.port.max(1)) else { continue };
-        let Some(Advert { account, id }) = decode_txt(&raw.txt) else { continue };
-        let pairing = Pairing { account, id };
+        let Some(Advert { account, id, dials }) = decode_txt(&raw.txt) else { continue };
+        let pairing = Pairing { account, id, dials };
         if found.iter().any(|item| item.host == own.host) {
             for item in found.iter_mut().filter(|item| item.host == own.host && item.pairing.is_none()) {
                 item.pairing = Some(pairing.clone());
@@ -153,6 +156,24 @@ pub fn ssh_servers() -> Result<Vec<(String, u16)>, &'static str> {
     Ok(hosts(finish(servers, own.as_deref())))
 }
 
+/// The devices that wait now to control this one, `me`, with the account that each one named
+/// (`super::pair_held`). It blocks for `TIMEOUT`.
+pub fn waiting_for(me: &DeviceId) -> Result<Vec<Destination>, &'static str> {
+    Ok(waiting(browse(ServiceKind::Waiting)?, me))
+}
+
+fn waiting(found: Vec<Announced>, me: &DeviceId) -> Vec<Destination> {
+    let mut list: Vec<Destination> = Vec::new();
+    for raw in found {
+        let (Some(at), Some(advert)) = (found_from(&raw.name, &raw.host, raw.port), decode_txt(&raw.txt)) else { continue };
+        let Ok(destination) = Destination::new(&advert.account, &at.host, Some(at.port)) else { continue };
+        if advert.id == me.as_str() && !list.iter().any(|known| known.host() == destination.host() && known.port() == destination.port()) {
+            list.push(destination);
+        }
+    }
+    list
+}
+
 /// The host and port of each server, in the order of the list.
 fn hosts(found: Vec<Found>) -> Vec<(String, u16)> {
     found.into_iter().map(|item| (item.host, item.port)).collect()
@@ -186,7 +207,7 @@ mod tests {
     }
 
     fn txt(account: &str) -> Vec<u8> {
-        crate::remote::advert::encode_txt(&Advert { account: account.into(), id: ID.into() }).unwrap()
+        crate::remote::advert::encode_txt(&Advert { account: account.into(), id: ID.into(), dials: false }).unwrap()
     }
 
     #[test]
@@ -194,9 +215,9 @@ mod tests {
         let list = vec![found("A", "a.local", 22), found("B", "b.local", 22)];
         let out = attach(list, vec![raw("B.local.", txt("rey")), raw("c.local", txt("zed"))]);
         assert_eq!(out[0].pairing, None);
-        assert_eq!(out[1].pairing, Some(Pairing { account: "rey".into(), id: ID.into() }));
+        assert_eq!(out[1].pairing, Some(Pairing { account: "rey".into(), id: ID.into(), dials: false }));
         // A pairing window of a Mac that announces no SSH server is found all the same, at its own host.
-        assert_eq!(out[2], Found { name: "Studio".into(), host: "c.local".into(), port: 22, pairing: Some(Pairing { account: "zed".into(), id: ID.into() }) });
+        assert_eq!(out[2], Found { name: "Studio".into(), host: "c.local".into(), port: 22, pairing: Some(Pairing { account: "zed".into(), id: ID.into(), dials: false }) });
         assert_eq!(out.len(), 3);
     }
 

@@ -227,6 +227,8 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     // `Tool.icon` everywhere else.
     link.querySelector("i")!.dataset.lucide = tool.section?.icon ?? tool.icon;
     label(link.querySelector("span")!, tool.section?.title ?? tool.title);
+    // Where the system cannot record, the entry says it before it is opened.
+    if (tool.id === "meetings") link.append(h("span", { class: "nav-count", "data-lacks": "meetings" }, h("span", { "data-text": "meetingsOnMac" }, messages.en.meetingsOnMac)));
     navigation.append(link);
   }
 
@@ -262,7 +264,9 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   if (tool.id === "proxy" || tool.id === "meetings") {
     const running = tool.id === "proxy" ? "homeSharing" : "homeDetecting";
     row.append(h("span", { class: "home-tool-state" },
-      h("span", { "data-text": "open" }, messages.en.open),
+      tool.id === "meetings" ? h("span", {},
+        h("span", { "data-text": "open", "data-needs": "meetings" }, messages.en.open),
+        h("span", { "data-text": "meetingsOnMac", "data-lacks": "meetings" }, messages.en.meetingsOnMac)) : h("span", { "data-text": "open" }, messages.en.open),
       h("span", { "data-text": running }, messages.en[running]), icon("chevron-right")));
   }
   list.append(row);

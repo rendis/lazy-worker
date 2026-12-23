@@ -2,12 +2,13 @@ import { type RemoteDevice, type RemoteTool, type SavedAction, desktop } from ".
 import { type FileShare } from "../bridge/files";
 import { tools } from "../app/modules";
 import { h, icon, fill, setAttribute, collapse } from "../ui/dom";
-import { fadeText, setHidden } from "../ui/motion";
+import { fadeText, only, setHidden } from "../ui/motion";
 import { mountPopover } from "../ui/menus";
 import { copyButton, notice, whileOpening } from "../ui/ui";
 import { type Message } from "../i18n/messages";
 import { isLinkError, isRefusal } from "../bridge/remote";
 import { formatClock } from "../ui/time";
+import { offered } from "./device-live";
 import type { DevicesContext } from "./device-context";
 import { type AppItem } from "./device-context";
 
@@ -96,8 +97,10 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const settings = mountPopover(gear.button, settingsPanel);
 
     const appsBody = tabBody(appHost);
+    const appsHead = h("div", { class: "tab-head" }, appSearch.root, gearBox);
     const actionsBody = tabBody(actionHost);
     const appsAsk = askControl("applications");
+    appsHead.append(appsAsk.root);
     const actionsAsk = askControl("actions");
 
     // ---- The ways into the device: Terminal, Screen and Files. Screen and Files are also buttons of the header. ----
@@ -140,10 +143,12 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
       h("div", { class: "device-row-text" }, h("strong", {}, t("connectFiles")), filesState, filesAsk.root),
       h("div", { class: "device-end shell-buttons" }, filesOpen.root));
     const { screenSharing, remoteFiles, deviceWindows } = desktop.system.can;
+    // What this system lacks to open them, or what the system of that device lacks to offer them.
+    const waysLimit = h("p", { class: "setting-note ways-limit", hidden: deviceWindows }, deviceWindows ? "" : t("deviceWaysLimit"));
     const waysIn = h("section", { class: "device-ways" },
       h("div", { class: "device-subhead" }, h("h3", {}, t("deviceWaysIn"))),
       h("div", { class: "device-rows" }, terminalRow, screenSharing && screenRow, remoteFiles && filesRow),
-      !deviceWindows && h("p", { class: "setting-note ways-limit" }, t("deviceWaysLimit")));
+      waysLimit);
 
     // The tools of the device, then the ways into it. A message about the tools takes the place of the list only.
     const toolsNote = h("p", { class: "setting-note tools-note", hidden: true });
@@ -151,7 +156,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const share = shareTab(device);
     const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
       { id: "tools", title: "tools", icon: "layout-grid", panel: toolsPanel },
-      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody, h("div", { class: "tab-head" }, appSearch.root, gearBox, appsAsk.root)) },
+      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody, appsHead) },
       { id: "actions", title: "sectionActions", icon: "square-terminal", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root, actionsAsk.root)) },
       // What this device lends to the other is saved here, so it stays editable while the other device is out of reach.
       { id: "share", title: "tabShare", icon: "share-2", panel: share.panel },
@@ -163,8 +168,11 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     check.button.addEventListener("click", () => {
       void whileOpening([{ ...check, opening: t("deviceChecking") }], () => ctx.checkReach(latest.id));
     });
+    // A device that dials needs remote access on here, so while it is off the notice says it and turns it on.
+    const access = ctx.labelButton(t("remoteAccessEnable"), "shield-check");
+    access.button.addEventListener("click", () => { void ctx.enableAccess(access.button); });
     const offlineText = h("span", {});
-    const offlineBox = collapse(notice({ text: offlineText, icon: "plug-zap", action: check.root, tone: "pending", class: "device-offline" }));
+    const offlineBox = collapse(notice({ text: offlineText, icon: "plug-zap", action: device.held ? h("div", { class: "device-end" }, access.root, check.root) : check.root, tone: "pending", class: "device-offline" }));
     const root = h("div", { class: "device-body", "data-remote": "" }, offlineBox.root, tabs.root);
 
     return {
@@ -176,7 +184,11 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         const offlineReason = t("deviceOfflineTip");
         const waits = t("deviceOfflineWaits");
         offlineBox.set(offline);
-        fadeText(offlineText, t("deviceOfflineLead"));
+        const own = ctx.overview?.thisDevice.remoteAccess;
+        const closed = current.held === true && own !== undefined && (own.remoteLogin === "off" || own.userAllowed === false);
+        if (current.held) only([access.root, check.root], closed ? [access.root] : [check.root]);
+        access.disable(ctx.enabling ? t("remoteAccessEnabling") : undefined, t("remoteAccessEnableTip"));
+        fadeText(offlineText, fill(t(closed ? "heldAccessOff" : current.held ? "heldOfflineLead" : "deviceOfflineLead"), { name: current.name }));
         const found = live.get(current.id);
         const known = (found?.tools ?? current.tools).filter(tool => tools.some(({ id }) => id === tool.id));
         toolList.sync(offline ? [] : known);
@@ -198,33 +210,44 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         tabs.summary("share", shareState.ready ? t("hubShareReady") : shareOpening ? "…" : "", shareState.ready, shareState.ready ? t("tabShareReadyTip") : shareOpening ? t("tabSharePendingTip") : "");
         const state = appsOf(current.id);
         const listed = state.apps ?? [];
-        const denied = !offline && state.permitted === false;
+        // A device that keeps its link here has none of the three until it answers what it offers.
+        const has = found?.offers || !current.held ? offered(found) : { screen: false, files: false, applications: false };
+        const denied = has.applications && !offline && state.permitted === false;
+        const lacksWays = !has.screen && !has.files;
+        if (deviceWindows) {
+          if (lacksWays) fadeText(waysLimit, fill(t("deviceWaysLacks"), { name: current.name }));
+          setHidden(waysLimit, !lacksWays);
+        }
+        for (const node of [headScreen.root, screenRow]) setHidden(node, !has.screen);
+        for (const node of [headFiles.root, filesRow]) setHidden(node, !has.files);
         const use = deviceWindows && found?.permissions?.capabilities?.includes("useApplications") === true;
         // The device says whether its shell is on. Only the person at that device turns it on. Until it has
         // answered, a terminal is not held back: the device itself refuses one that needs the shell.
         const grant = found?.shell ?? null;
         const on = grant !== null && (grant.until === "untilOff" || grant.until > seconds());
-        const shown = denied || offline ? [] : shownApps(current, listed, appSearch.query(), on || !found);
+        const shown = denied || offline || !has.applications ? [] : shownApps(current, listed, appSearch.query(), on || !found);
         appList.sync(shown);
         // The device says whether it allowed applications. Until it answers, the tab says that it is reading.
         let message = "";
-        if (offline) message = waits;
+        if (!has.applications) message = fill(t("appsNotOffered"), { name: current.name });
+        else if (offline) message = waits;
         else if (denied) message = fill(t("appsNotAllowed"), { name: current.name });
         else if (!state.apps) message = state.error ? t(isLinkError(state.error) ? "remoteLost" : "appsUnavailable") : t("appsLoading");
         if (!message && listed.length === 0) message = t("appsNone");
         if (!message && shown.length === 0) message = t("appsEmpty");
         appsBody.say(message);
         appsAsk.update(denied);
-        setHidden(appSearch.root, denied);
+        setHidden(appSearch.root, denied || !has.applications);
+        setHidden(appsHead, !has.applications);
         // The lines only show for a device that lets this one use its applications, and while its list shows.
-        const showMirrorSettings = use && !denied && !offline && state.apps !== undefined;
+        const showMirrorSettings = use && has.applications && !denied && !offline && state.apps !== undefined;
         setHidden(gearBox, !showMirrorSettings);
         if (!showMirrorSettings) settings.close();
         smooth.update({ shown: showMirrorSettings, name: current.name, remote: state.smooth });
         autoClose.update({ shown: showMirrorSettings });
         // Off says so inside the tab, so the tab name keeps its room.
         const appsOpen = listed.filter(app => app.open).length;
-        tabs.summary("apps", !denied && !offline && state.apps ? String(appsOpen) : "", false, !denied && !offline && state.apps ? fill(t("tabAppsTip"), { n: appsOpen }) : "");
+        tabs.summary("apps", has.applications && !denied && !offline && state.apps ? String(appsOpen) : "", false, has.applications && !denied && !offline && state.apps ? fill(t("tabAppsTip"), { n: appsOpen }) : "");
 
         const actionState = actionsOf(current.id);
         const actionsDenied = !offline && actionState.permitted === false;

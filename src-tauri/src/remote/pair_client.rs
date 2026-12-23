@@ -14,6 +14,7 @@ use super::{
         self, ConfirmMessage, ControllerInfo, Own, OwnDevice, ReplyMessage, Side, Start,
         StartMessage, TargetInfo,
     },
+    pair_held::{Dial, Party, Session},
     pairing_key,
     ssh::{self, RemoteCommand},
     write_atomic, Layout,
@@ -21,7 +22,7 @@ use super::{
 use crate::platform::ssh_tools;
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    process::Child,
+    process::{Child, ChildStdin, ChildStdout},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -156,6 +157,20 @@ pub fn pair(
         return Err("pairingCodeInvalid");
     }
     let me = own()?;
+    let (paired, reached, key) = connect(layout, destination, RemoteCommand::Pair, |reader, writer, key| {
+        controller_session(reader, writer, code, &me, key)
+    })?;
+    conclude(layout, store, destination, reached.as_deref(), &key, &paired)
+}
+
+/// Runs the session `session` of a pairing on the device at `destination`, with the host key that it showed.
+/// Answers also the address that was reached, when it was another one than the name, and that key.
+fn connect<T>(
+    layout: &Layout,
+    destination: &Destination,
+    remote: RemoteCommand,
+    session: impl FnOnce(&mut BufReader<ChildStdout>, &mut ChildStdin, &HostKey) -> Result<T, &'static str>,
+) -> Result<(T, Option<String>, HostKey), &'static str> {
     // A name that is slow to resolve gives way to the address that the search just saw. The key of the host is bound to
     // the device below, whichever way it was reached.
     let reached = ssh_tools::NAMES_ARE_SLOW.then(|| discovery::address_of(destination.host())).flatten();
@@ -167,28 +182,60 @@ pub fn pair(
     // The key that the host gave is pinned under a name that lasts only for this call.
     let temporary = identity::random_id()?;
     known_hosts::pin(layout, &temporary, &key)?;
-    let result = over_ssh(layout, near, &temporary, code, &me, &key)
-        .and_then(|paired| conclude(layout, store, destination, reached.as_deref(), &key, &paired));
+    let result = over_ssh(layout, near, &temporary, remote, |reader, writer| session(reader, writer, &key));
     let _ = known_hosts::unpin(layout, &temporary);
-    result
+    Ok((result?, reached, key))
 }
 
-/// Starts ssh with the pairing key and the temporary pin, and runs the protocol on its pipes.
-fn over_ssh(
+/// The way of a device that no other one can dial to the devices that wait to control it (`pair_held`). `homes` is
+/// the list of those that do, with their address.
+pub struct Dialer {
+    layout: Layout,
+    homes: Store,
+}
+
+impl Dialer {
+    pub fn new(layout: Layout, homes: Store) -> Self {
+        Self { layout, homes }
+    }
+}
+
+impl Dial for Dialer {
+    fn waiting(&self, me: &DeviceId) -> Vec<Destination> {
+        discovery::waiting_for(me).unwrap_or_default()
+    }
+
+    fn dial(&self, to: &Destination, session: &mut Session) -> Result<(), &'static str> {
+        connect(&self.layout, to, RemoteCommand::PairHeld, |reader, writer, key| session(reader, writer, key)).map(|_| ())
+    }
+
+    fn keep(&self, controller: &Party, at: &Destination, key: &HostKey) -> Result<(), &'static str> {
+        let target = TargetInfo { id: controller.id.clone(), name: controller.name.clone(), kind: controller.kind };
+        let reached = discovery::address_of(at.host());
+        let paired = Paired { target, account: at.user().to_owned() };
+        conclude(&self.layout, &self.homes, at, reached.as_deref(), key, &paired).map(|_| ())
+    }
+
+    fn forget(&self, controller: &str) {
+        let _ = self.homes.remove(controller);
+    }
+}
+
+/// Starts ssh with the pairing key and the temporary pin, and runs the protocol `session` on its pipes.
+fn over_ssh<T>(
     layout: &Layout,
     destination: &Destination,
     temporary: &DeviceId,
-    code: &str,
-    me: &Own,
-    key: &HostKey,
-) -> Result<Paired, &'static str> {
+    remote: RemoteCommand,
+    session: impl FnOnce(&mut BufReader<ChildStdout>, &mut ChildStdin) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
     ssh::write_pairing_config(layout)?;
     write_atomic(
         &layout.pairing_key_file(),
         pairing_key::PRIVATE.as_bytes(),
     )?;
     // Its host block is temporary and goes with `call` when this pairing ends.
-    let mut call = ssh::command(layout, destination, temporary, RemoteCommand::Pair)?;
+    let mut call = ssh::command(layout, destination, temporary, remote)?;
     let mut child = call.spawn()?;
     let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -232,7 +279,7 @@ fn over_ssh(
         })
     };
 
-    let outcome = controller_session(&mut BufReader::new(stdout), &mut stdin, code, me, key);
+    let outcome = session(&mut BufReader::new(stdout), &mut stdin);
     drop(stdin);
     finished.store(true, Ordering::Release);
     let _ = watchdog.join();
@@ -398,7 +445,7 @@ mod tests {
             let served = thread::spawn(move || {
                 let mut writer = target.try_clone().unwrap();
                 let mut reader = BufReader::new(target);
-                pairing.serve(&mut reader, &mut writer);
+                pairing.serve(&mut reader, &mut writer, crate::remote::pairing::Dialed::Here);
             });
             let middle = Arc::new(middle);
             let relays: Vec<_> = [
@@ -823,7 +870,7 @@ mod tests {
         let pairing = rig.pairing.clone();
         let served = thread::spawn(move || {
             let mut writer = target.try_clone().unwrap();
-            pairing.serve(&mut BufReader::new(target), &mut writer);
+            pairing.serve(&mut BufReader::new(target), &mut writer, crate::remote::pairing::Dialed::Here);
         });
         let mut writer = client.try_clone().unwrap();
         for line in lines {
@@ -859,7 +906,7 @@ mod tests {
         let pairing = rig.pairing.clone();
         let first = thread::spawn(move || {
             let mut writer = first_target.try_clone().unwrap();
-            pairing.serve(&mut BufReader::new(first_target), &mut writer);
+            pairing.serve(&mut BufReader::new(first_target), &mut writer, crate::remote::pairing::Dialed::Here);
         });
         thread::sleep(Duration::from_millis(500));
         assert_eq!(talk(&rig, &[&start_line(&code)]), "pairingBusy");

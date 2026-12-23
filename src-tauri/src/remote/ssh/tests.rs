@@ -522,6 +522,7 @@ fn stderr_is_classified_into_codes() {
         ("Offending ED25519 key in /r/known_hosts:1\nHost key verification failed.", "sshHostKeyChanged"),
         ("No ED25519 host key is known for lw-ab and you have requested strict checking.\nHost key verification failed.", "sshHostKeyUnknown"),
         ("me@imac.local: Permission denied (publickey).", "sshDenied"),
+        ("ssh: connect to host imac.local port 22: Permission denied", "sshUnreachable"),
         ("Unable to negotiate with 10.0.0.9 port 22: no matching key exchange method found. Their offer: diffie-hellman-group14-sha256", "sshAlgorithmsUnsupported"),
         ("Unable to negotiate with 10.0.0.9 port 22: no matching host key type found. Their offer: ssh-rsa", "sshAlgorithmsUnsupported"),
         ("ssh: connect to host imac.local port 22: Operation timed out", "sshTimeout"),
@@ -911,7 +912,7 @@ impl crate::remote::server::Handler for Answering {
     fn attach(&self, peer_id: &str, token: &str) -> Result<crate::remote::server::StreamServe, &'static str> {
         self.tokens.take(peer_id, token)?;
         let destination = self.destination.lock().unwrap().clone().ok_or("notPermitted")?;
-        let opened = crate::remote::attach::open(&self.layout, &destination, &peer())?;
+        let opened = crate::remote::attach::open(&crate::remote::route::Route::Dial(destination), &self.layout, &peer())?;
         Ok(Box::new(move |socket| opened.serve(socket)))
     }
 
@@ -1253,7 +1254,7 @@ impl crate::remote::hub::HubServices for TestHub {
             "passThroughOn": services.contains(&Service::PassThrough),
             "providers": providers.shared(&chosen, true),
         });
-        std::collections::HashMap::from([(self.device.clone(), crate::remote::hub::Wanted { services, shares })])
+        std::collections::HashMap::from([(self.device.clone(), crate::remote::hub::Wanted { services, shares: Some(shares) })])
     }
 
     fn ready(&self, device: &str, service: &crate::remote::stream::Service) -> Result<crate::remote::hub::Serve, &'static str> {
@@ -1273,7 +1274,10 @@ impl crate::remote::hub::HubServices for TestHub {
                 let device = device.to_owned();
                 Ok(Box::new(move |stream| providers.serve_stream(&server, &device, stream)))
             }
-            crate::remote::stream::Service::Screen | crate::remote::stream::Service::UseApplication | crate::remote::stream::Service::Bridged { .. } => {
+            crate::remote::stream::Service::Screen
+            | crate::remote::stream::Service::UseApplication
+            | crate::remote::stream::Service::Control
+            | crate::remote::stream::Service::Bridged { .. } => {
                 Err("hubUnavailable")
             }
         }
@@ -1360,7 +1364,7 @@ fn the_hub_serves_a_device_over_one_link_for_each_service_that_only_the_hub_open
     let found = destination.clone();
     let sessions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let opener = HubOpener {
-        streams: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))),
+        streams: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(crate::remote::route::Route::Dial(found.clone())))),
         seen: seen.clone(),
         opened: sessions.clone(),
     };
@@ -1651,7 +1655,7 @@ fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cu
     let seen = Arc::new(Mutex::new(Vec::new()));
     let found = destination.clone();
     let streams = Arc::new(Recording {
-        inner: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))),
+        inner: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(crate::remote::route::Route::Dial(found.clone())))),
         seen: seen.clone(),
     });
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1812,7 +1816,7 @@ fn a_tunnel_through_the_pass_through_of_another_device_carries_bytes_both_ways_a
     let seen = Arc::new(Mutex::new(Vec::new()));
     let found = destination.clone();
     let streams = Arc::new(Recording {
-        inner: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))),
+        inner: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(crate::remote::route::Route::Dial(found.clone())))),
         seen: seen.clone(),
     });
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1959,7 +1963,7 @@ fn a_link_whose_login_key_is_not_the_stored_key_is_refused_and_logged() {
     let Some(PassThroughRig { rig, sshd, destination, upstream }) = pass_through_rig("ua") else { return };
     let tunnel = || {
         let found = destination.clone();
-        let streams = crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone())));
+        let streams = crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(crate::remote::route::Route::Dial(found.clone()))));
         Tunnel::open(&streams, upstream).map(drop)
     };
     let refused = || {
@@ -2043,7 +2047,7 @@ fn thirty_tunnels_at_once_ride_one_link_on_one_login() {
     use crate::remote::stream::SshStreams;
     let Some(PassThroughRig { rig, sshd, destination, upstream }) = pass_through_rig("pool") else { return };
     let found = destination.clone();
-    let streams = SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone())));
+    let streams = SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(crate::remote::route::Route::Dial(found.clone()))));
     let tunnels: Vec<Result<Tunnel, String>> = thread::scope(|scope| {
         let handles: Vec<_> = (0..30).map(|_| scope.spawn(|| Tunnel::open(&streams, upstream))).collect();
         handles.into_iter().map(|handle| handle.join().unwrap()).collect()
@@ -2075,7 +2079,7 @@ fn a_long_stream_keeps_its_link_and_a_quiet_link_closes() {
     use crate::remote::stream::SshStreams;
     let Some(PassThroughRig { rig, sshd, destination, upstream }) = pass_through_rig("idle") else { return };
     let found = destination.clone();
-    let streams = SshStreams::with_idle(rig.layout.clone(), Box::new(move |_| Ok(found.clone())), Duration::from_secs(2));
+    let streams = SshStreams::with_idle(rig.layout.clone(), Box::new(move |_| Ok(crate::remote::route::Route::Dial(found.clone()))), Duration::from_secs(2));
     let mut long = Tunnel::open(&streams, upstream).unwrap();
     let started = Instant::now();
     let mut beats = 0;

@@ -28,7 +28,7 @@ fn run_shell(setup: &Setup, id: &str, build: impl FnOnce(&std::path::Path) -> st
             &peer,
             theirs,
             Some(PathBuf::from("/bin/sh")),
-            &helper::Output::new(output),
+            &crate::remote::wire::Output::new(output),
             &*crate::platform::system().processes,
             Duration::from_millis(500),
             build,
@@ -212,7 +212,7 @@ fn the_helper_refuses_a_shell_without_an_active_grant_and_starts_nothing() {
             &DeviceId::parse(ID_A).unwrap(),
             std::io::empty(),
             Some(PathBuf::from("/bin/sh")),
-            &helper::Output::new(sink.clone()),
+            &crate::remote::wire::Output::new(sink.clone()),
             &crate::platform::fake::Processes::default(),
             Duration::from_secs(1),
             |_| panic!("no shell may start"),
@@ -228,7 +228,7 @@ fn the_helper_refuses_a_shell_without_an_active_grant_and_starts_nothing() {
     let stranger = DeviceId::parse(ID_B).unwrap();
     let sink = Sink::default();
     let code = helper::shell::shell_session_with(
-        &setup.socket, &stranger, std::io::empty(), Some(PathBuf::from("/bin/sh")), &helper::Output::new(sink.clone()),
+        &setup.socket, &stranger, std::io::empty(), Some(PathBuf::from("/bin/sh")), &crate::remote::wire::Output::new(sink.clone()),
         &crate::platform::fake::Processes::default(), Duration::from_secs(1), |_| panic!("no shell may start"),
     );
     assert_eq!(code, helper::EXIT_REFUSED);
@@ -330,7 +330,7 @@ fn a_shell_whose_output_nobody_reads_still_ends() {
             &peer,
             theirs,
             Some(PathBuf::from("/bin/sh")),
-            &helper::Output::new(Gone::default()),
+            &crate::remote::wire::Output::new(Gone::default()),
             &*crate::platform::system().processes,
             Duration::from_millis(500),
             |_| {
