@@ -504,27 +504,46 @@ if (pair) {
   for (const [index, lang] of ["en", "es"].entries()) pair.querySelector(`.pair-count [data-lang="${lang}"]`).textContent = words[index];
 }
 
-// A group of the table opens and closes at its own pace in every browser. A second click turns it around midway.
-for (const group of document.querySelectorAll(".fit-group")) {
+// One group of the table is open at a time. It opens while the other closes, at the same pace in every browser, and the
+// title that was clicked stays under the pointer. A second click turns both around midway.
+const groups = [...document.querySelectorAll(".fit-group")];
+const moves = new Map();
+
+function moveGroup(group, opening) {
   const summary = group.querySelector("summary");
-  let moving;
+  const from = group.offsetHeight;
+  moves.get(group)?.cancel();
+  group.open = true;
+  group.toggleAttribute("data-closing", !opening);
+  const to = opening ? group.offsetHeight : summary.offsetHeight + group.offsetHeight - group.clientHeight;
+  group.style.overflow = "clip";
+  const move = group.animate({ height: [`${from}px`, `${to}px`] }, { duration: still.matches ? 0 : 380, easing: "cubic-bezier(0.22, 0.9, 0.28, 1)" });
+  moves.set(group, move);
+  move.onfinish = () => {
+    group.open = opening;
+    group.removeAttribute("data-closing");
+    group.style.overflow = "";
+    moves.delete(group);
+  };
+}
+
+/** Scrolls by what the groups above move the title, until they stop. */
+function holdInPlace(summary, top) {
+  window.scrollBy({ top: summary.getBoundingClientRect().top - top, behavior: "instant" });
+  if (moves.size) requestAnimationFrame(() => holdInPlace(summary, top));
+}
+
+for (const group of groups) {
+  // The browser closes the others of the same name at once, with no movement.
+  group.removeAttribute("name");
+  const summary = group.querySelector("summary");
   summary.addEventListener("click", (event) => {
-    if (still.matches) return;
     event.preventDefault();
+    const top = summary.getBoundingClientRect().top;
     const opening = !group.open || group.hasAttribute("data-closing");
-    const from = group.offsetHeight;
-    moving?.cancel();
-    group.open = true;
-    group.toggleAttribute("data-closing", !opening);
-    const closed = summary.offsetHeight + group.offsetHeight - group.clientHeight;
-    const to = opening ? group.offsetHeight : closed;
-    group.style.overflow = "clip";
-    moving = group.animate({ height: [`${from}px`, `${to}px`] }, { duration: 380, easing: "cubic-bezier(0.22, 0.9, 0.28, 1)" });
-    moving.onfinish = () => {
-      group.open = opening;
-      group.removeAttribute("data-closing");
-      group.style.overflow = "";
-    };
+    for (const other of groups) if (other !== group && other.open && !other.hasAttribute("data-closing")) moveGroup(other, false);
+    moveGroup(group, opening);
+    holdInPlace(summary, top);
   });
 }
 

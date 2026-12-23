@@ -1,7 +1,7 @@
 // The section of the landing page that says what works on each system, from the same list as Help and docs/platforms.md
 // (src/help/platforms.ts). Both languages are in the page, and the style shows the one of the reader.
 import { topics } from "../src/help/articles.ts";
-import { cells, efforts, features, missing, onDevice, platforms, shared, waitBetween, waitOf, waits, works } from "../src/help/platforms.ts";
+import { cells, efforts, features, missing, onDevice, platforms, shared, waitBetween, waitOf, waits } from "../src/help/platforms.ts";
 import { messages } from "../src/i18n/messages.ts";
 
 const escape = text => text.replace(/[&<>"]/g, sign => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]);
@@ -67,9 +67,9 @@ export function platformsSection() {
     return `<li class="pair-item" style="--n:${index}" data-state="${all[`${from}-${to}`]}" data-pairs="${escape(JSON.stringify(all))}" data-work="${escape(JSON.stringify(work))}">
               <span class="swap">${Object.keys(cells).map(state => mark(state)).join("")}</span><span>${say(feature.name)}</span><span class="swap">${[...Object.keys(efforts), "link"].map(wait => effort(wait)).join("")}</span></li>`;
   }).join("\n            ");
-  const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) })).filter(({ own }) => own.length).map(({ topic, own }, index) => `<details class="fit-group"${index === 1 ? " open" : ""}>
+  const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) })).filter(({ own }) => own.length).map(({ topic, own }, index) => `<details class="fit-group" name="fit"${index === 1 ? " open" : ""}>
             <summary><span class="fit-name">${say(topic.title)}</span>${platforms.map(platform =>
-              `<span class="fit-count">${system(platform)} ${own.filter(feature => works(feature[platform.id])).length}/${own.length}</span>`).join("")}</summary>
+              `<span class="fit-count">${system(platform)}<span>${own.filter(feature => feature[platform.id] === "yes").length}/${own.length}</span></span>`).join("")}</summary>
             <table class="fit-table">
               <thead><tr><th scope="col">${say("platformFeature")}</th>${platforms.map(platform => `<th scope="col">${system(platform)}</th>`).join("")}</tr></thead>
               <tbody>${own.map(feature => `

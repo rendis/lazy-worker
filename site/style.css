@@ -1314,10 +1314,17 @@ a {
   border-bottom: 1px solid var(--line);
 }
 
+.fit-groups {
+  /* The columns of the scores, and of the tables under them. */
+  --fit-column: 8.5rem;
+  --fit-arrow: 1.5rem;
+  overflow-anchor: none;
+}
+
 .fit-group summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr repeat(3, var(--fit-column)) var(--fit-arrow);
   align-items: center;
-  gap: 0.25rem 1.5rem;
   padding-block: 1rem;
   cursor: pointer;
   list-style: none;
@@ -1332,7 +1339,7 @@ a {
   flex: none;
   width: 7px;
   height: 7px;
-  margin-inline: 0.25rem;
+  justify-self: center;
   border: solid var(--muted);
   border-width: 0 1.5px 1.5px 0;
   transform: translateY(-2px) rotate(45deg);
@@ -1343,18 +1350,22 @@ a {
 }
 
 .fit-name {
-  flex: 1;
   font-weight: 560;
 }
 
 .fit-count {
+  display: grid;
+  grid-template-columns: auto 5ch;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4rem;
   font-size: 0.85rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .fit-table {
-  width: 100%;
+  width: calc(100% - var(--fit-arrow));
   margin-bottom: 1.25rem;
   border-collapse: collapse;
   font-size: 0.9rem;
@@ -1377,7 +1388,7 @@ a {
 }
 
 .fit-table :is(td, thead th:not(:first-child)) {
-  width: 8.5rem;
+  width: var(--fit-column);
   text-align: center;
 }
 
@@ -1664,19 +1675,20 @@ a {
   .pair-list {
     grid-template-columns: 1fr;
   }
+  .fit-groups {
+    --fit-column: 4.6rem;
+    --fit-arrow: 1rem;
+  }
   .fit-group summary {
-    flex-wrap: wrap;
+    row-gap: 0.35rem;
   }
   .fit-name {
-    flex-basis: 80%;
+    grid-column: 1 / 5;
   }
   .fit-group summary::after {
-    order: 1;
+    grid-area: 1 / 5;
   }
-  .fit-count {
-    order: 2;
-  }
-  .fit-table :is(td, thead th:not(:first-child)) {
-    width: 4.2rem;
+  .fit-name + .fit-count {
+    grid-column-start: 2;
   }
 }

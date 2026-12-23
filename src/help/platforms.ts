@@ -28,11 +28,11 @@ export const missing = {
   glass: { effort: "low", name: "platformGlassRow", takes: "platformGlassTakes" },
   floating: { effort: "low", name: "platformFloatingRow", takes: "platformFloatingTakes" },
   unlock: { effort: "low", name: "platformUnlockRow", takes: "platformUnlockTakes" },
+  files: { effort: "low", name: "platformFilesRow", takes: "platformFilesTakes" },
   recording: { effort: "medium", name: "platformRecordingName", takes: "platformRecordingTakes" },
   callWindow: { effort: "medium", name: "platformCallWindowName", takes: "platformCallWindowTakes" },
   applications: { effort: "medium", name: "platformOfferAppsName", takes: "platformOfferAppsTakes" },
   link: { effort: "medium", name: "platformLinkName", takes: "platformLinkTakes" },
-  files: { effort: "medium", name: "platformFilesRow", takes: "platformFilesTakes" },
   speech: { effort: "high", name: "platformSpeechName", takes: "platformSpeechTakes" },
   display: { effort: "high", name: "platformDisplayName", takes: "platformDisplayTakes" },
 } as const satisfies Record<string, { effort: Effort; name: Message; takes: Message }>;
@@ -115,7 +115,7 @@ export const features: readonly Feature[] = [
   { topic: "awake", name: "platformAwakeRow", macos: "yes", windows: "yes", linux: "yes", needs: "keepAwake" },
   { topic: "awake", name: "platformLidRow", macos: "yes", windows: "todo", linux: "yes", needs: "lidSleep", note: "platformLidNote", pending: "lid" },
   { topic: "awake", name: "platformDiskRow", macos: "yes", windows: "no", linux: "no", needs: "awake.disk", note: "platformDiskNote" },
-  { topic: "awake", name: "platformWakeScreenRow", macos: "yes", windows: "no", linux: "yes", needs: "awake.userActive", note: "platformWakeScreenNote" },
+  { topic: "awake", name: "platformWakeScreenRow", macos: "yes", windows: "no", linux: "no", needs: "awake.userActive", note: "platformDiskNote" },
   { topic: "awake", name: "platformActiveRow", macos: "yes", windows: "yes", linux: "yes", note: "platformActiveNote" },
   { topic: "awake", name: "platformTimersRow", macos: "yes", windows: "yes", linux: "yes" },
 ];

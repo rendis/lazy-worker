@@ -22,7 +22,7 @@ export function previewSystem(name: SystemName = asked()): SystemFacts {
   return {
     name,
     can: Object.fromEntries(every.map(capability => [capability, has.includes(capability)])) as SystemFacts["can"],
-    awake: { systemIdle: true, display: true, disk: name === "macos", systemOnCharger: true, userActive: name !== "windows" },
+    awake: { systemIdle: true, display: true, disk: name === "macos", systemOnCharger: true, userActive: name === "macos" },
   };
 }
 

@@ -21,6 +21,13 @@ for (const system of ["macos", "windows", "linux"] as const) {
     assert.deepEqual(Object.keys(facts.can).filter(name => facts.can[name as keyof SystemFacts["can"]]).sort(), declared.sort());
   });
 
+  test(`the preview of ${system} keeps awake what platform/${system}/power.rs does`, () => {
+    const source = readFileSync(new URL(`../../src-tauri/src/platform/${system}/power.rs`, import.meta.url), "utf8");
+    const block = /fn supports\(&self\) -> KeepAwake \{\s*KeepAwake \{([^}]*)\}/.exec(source)![1];
+    const declared = [...block.matchAll(/(\w+): true/g)].map(([, name]) => name.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase()));
+    assert.deepEqual(Object.keys(facts.awake).filter(name => facts.awake[name as keyof SystemFacts["awake"]]).sort(), declared.sort());
+  });
+
   test(`the table says of ${system} what it declares`, () => {
     const wrong = features.filter(feature => feature.needs && works((feature.sides?.controlled ?? feature)[system]) !== has(facts, feature.needs)).map(feature => feature.name);
     assert.deepEqual(wrong, []);

@@ -56,7 +56,7 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Terminal, in both directions | ✅ | ✅ | ✅ |
 | Mailbox for texts, files and secrets | ✅ | ✅ | ✅ |
 | Open and quit apps of another device<br><sub>Windows opens those of a Mac or Ubuntu, and does not offer its own yet.</sub> | ✅ | 🟡 | ✅ |
-| Files of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Files of another device | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
 | Screen of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | An app of another device in a window here | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Pause what cuts the Wi-Fi while you use that window<br><sub>Only the Mac has the services that cause it.</sub> | ✅ | — | — |
@@ -78,7 +78,7 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Keep the device and its screen awake | ✅ | ✅ | ✅ |
 | Stay awake with the lid closed<br><sub>On Windows it means changing your power plan.</sub> | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
 | Keep the disk awake<br><sub>Only the Mac lets an app ask for it.</sub> | ✅ | — | — |
-| Turn the screen on at start<br><sub>Windows no longer lets an app ask for it.</sub> | ✅ | — | ✅ |
+| Turn the screen on at start<br><sub>Only the Mac lets an app ask for it.</sub> | ✅ | — | — |
 | Appear active<br><sub>Ubuntu asks for permission once.</sub> | ✅ | ✅ | ✅ |
 | For a time, on a schedule or while an app runs | ✅ | ✅ | ✅ |
 
@@ -95,7 +95,7 @@ One device controls and the other is controlled, and what they do together depen
 | Terminal, in both directions | ✅ | ✅ | ✅ |
 | Mailbox for texts, files and secrets | ✅ | ✅ | ✅ |
 | Open and quit apps of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
-| Files of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Files of another device | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
 | Screen of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | An app of another device in a window here | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Shared internet, in both directions | ✅ | ✅ | ✅ |
@@ -110,7 +110,7 @@ One device controls and the other is controlled, and what they do together depen
 | Terminal, in both directions | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
 | Mailbox for texts, files and secrets | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
 | Open and quit apps of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
-| Files of another device | ⏳<br><sub>Medium effort</sub> | ⏳<br><sub>Medium effort</sub> | ⏳<br><sub>Medium effort</sub> |
+| Files of another device | ⏳<br><sub>Low effort</sub> | ⏳<br><sub>Low effort</sub> | ⏳<br><sub>Low effort</sub> |
 | Screen of another device | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> |
 | An app of another device in a window here | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> | ⏳<br><sub>High effort</sub> |
 | Shared internet, in both directions | ✅ | ⏳<br><sub>With the connection</sub> | ✅ |
@@ -125,7 +125,7 @@ One device controls and the other is controlled, and what they do together depen
 | Terminal, in both directions | ✅ | ✅ | ✅ |
 | Mailbox for texts, files and secrets | ✅ | ✅ | ✅ |
 | Open and quit apps of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
-| Files of another device | ✅ | ⏳<br><sub>Medium effort</sub> | ✅ |
+| Files of another device | ✅ | ⏳<br><sub>Low effort</sub> | ✅ |
 | Screen of another device | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | An app of another device in a window here | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Shared internet, in both directions | ✅ | ✅ | ✅ |
@@ -139,16 +139,16 @@ The Mac and Ubuntu have nothing pending: what Ubuntu does in part is a limit of 
 
 | On Windows | Effort | What it takes |
 | --- | --- | --- |
-| Turn handwriting into text | Low | Bring the recognizer that Ubuntu uses in the installer. |
+| Turn handwriting into text | Low | Read it with the text recognizer of Windows. |
 | Stay awake with the lid closed | Low | Change your power plan with your permission, and put it back at the end. |
 | Glass window | Low | Windows 11 already gives this material to apps. |
 | Floating window during the meeting | Low | Open on Windows the window that already exists, above the others and out of what you share. |
 | Fingerprint or password to open Meetings | Low | Ask with Windows Hello. |
+| Files of another device | Low | Set which names and folders of Windows are never shared. The Mailbox already sends files over the same connection. |
 | Record a call and notice that it started | Medium | Take the sound of one app and your microphone with the audio of Windows. The encrypted library comes with it. |
 | Names and slides from the call window | Medium | Capture that window and read its text with what Windows offers. |
 | Offer its own apps to other devices | Medium | List the installed apps, and open and quit them when another device asks. |
 | Two Windows devices together | Medium | One of the two must accept the connection, with the SSH server that Windows offers. Tools, terminal, Mailbox, actions, internet and AI servers come with it. |
-| Files of another device | Medium | Send files through the connection that Windows opens, because it runs no SSH server. |
 | Voice to text, voices and summaries | High | Run the models in a process with no network and no access to your files, and put them in the installer. |
 | Screen and apps of another device | High | Show the picture of the other device, and share its own with its mouse and keyboard. |
 

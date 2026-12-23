@@ -238,16 +238,16 @@ One device controls and the other is controlled. This is how much of what two de
 
 | On Windows | Effort | What it takes |
 | --- | --- | --- |
-| Turn handwriting into text | Low | Bring the recognizer that Ubuntu uses in the installer. |
+| Turn handwriting into text | Low | Read it with the text recognizer of Windows. |
 | Stay awake with the lid closed | Low | Change your power plan with your permission, and put it back at the end. |
 | Glass window | Low | Windows 11 already gives this material to apps. |
 | Floating window during the meeting | Low | Open on Windows the window that already exists, above the others and out of what you share. |
 | Fingerprint or password to open Meetings | Low | Ask with Windows Hello. |
+| Files of another device | Low | Set which names and folders of Windows are never shared. The Mailbox already sends files over the same connection. |
 | Record a call and notice that it started | Medium | Take the sound of one app and your microphone with the audio of Windows. The encrypted library comes with it. |
 | Names and slides from the call window | Medium | Capture that window and read its text with what Windows offers. |
 | Offer its own apps to other devices | Medium | List the installed apps, and open and quit them when another device asks. |
 | Two Windows devices together | Medium | One of the two must accept the connection, with the SSH server that Windows offers. Tools, terminal, Mailbox, actions, internet and AI servers come with it. |
-| Files of another device | Medium | Send files through the connection that Windows opens, because it runs no SSH server. |
 | Voice to text, voices and summaries | High | Run the models in a process with no network and no access to your files, and put them in the installer. |
 | Screen and apps of another device | High | Show the picture of the other device, and share its own with its mouse and keyboard. |
 
