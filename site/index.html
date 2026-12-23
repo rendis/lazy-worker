@@ -587,8 +587,13 @@
                 </div>
 
                 <div class="download-actions">
-                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg" data-i18n="ctaSilicon">Download for Apple Silicon</a>
-                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-intel.dmg" data-i18n="ctaIntel">Download for Intel</a>
+                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg" data-i18n="ctaSilicon">Download for Apple Silicon</a>
+                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg" data-i18n="ctaIntel">Download for Intel</a>
+                </div>
+
+                <div class="req-block">
+                  <strong>Beta</strong>
+                  <p data-i18n="betaText">There is no stable version yet, so these links download the newest beta, and the app keeps itself up to date with the next ones.</p>
                 </div>
 
                 <div class="req-block">
@@ -613,13 +618,6 @@
                 </div>
 
                 <div class="cmd-stack">
-                  <div class="cmd-row">
-                    <span class="cmd-label" data-i18n="cliStable">Stable</span>
-                    <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh</code>
-                    <button type="button" class="pill-btn pill-subtle pill-xs" data-copy="curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh">
-                      <span data-i18n="copy">Copy</span>
-                    </button>
-                  </div>
                   <div class="cmd-row">
                     <span class="cmd-label">Beta</span>
                     <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta</code>
@@ -648,7 +646,7 @@
 
                 <pre class="agent-prompt" id="agent-prompt">Install Lazy Worker on this Mac.
 1. Run `uname -m` (`arm64` = Apple Silicon, `x86_64` = Intel).
-2. Download the matching `.dmg` from `https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg` (or `Lazy-Worker-intel.dmg`).
+2. Download the matching `.dmg` from `https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg` (or `Lazy-Worker-intel.dmg`).
 3. Verify with `spctl -a -t open --context context:primary-signature -vv &lt;file&gt;` and continue only if notarized.
 4. Mount with `hdiutil attach`, copy `Lazy Worker.app` to `/Applications` with `ditto`, unmount, and run `open -a "Lazy Worker"`.
 Do not grant any macOS permission for me.</pre>
