@@ -63,8 +63,14 @@ pub(super) async fn run(
             }
             meetings::export_to_file(app, controller, &id, language)
         }
-        // Estimating and proposing a reorganization call the engine (long answers, a retry): never on an async worker.
-        request @ Request::ReorganizeMeetings { .. } => {
+        // These wait for a service (a reorganization, for long answers and a retry): never on an async worker.
+        request @ (Request::ReorganizeMeetings { .. }
+        | Request::TestMeetingEngine { .. }
+        | Request::StartMeetingPlanSignIn { .. }
+        | Request::PollMeetingPlanSignIn
+        | Request::RefreshMeetingPlanUsage
+        | Request::ListMeetingModels { .. }
+        | Request::GetMeetingBalance { .. }) => {
             let (app, remote) = (app.clone(), matches!(origin, Origin::Remote(_)));
             tauri::async_runtime::spawn_blocking(move || meetings::run(request, &app.state::<Controller>(), remote))
                 .await
@@ -86,11 +92,7 @@ pub(super) async fn run(
         | Request::OrganizeMeetings { .. }
         | Request::GetMeetingOrganization
         | Request::SetMeetingSpeechModel { .. }
-        | Request::TestMeetingEngine { .. }
-        | Request::StartMeetingPlanSignIn { .. }
         | Request::CancelMeetingPlanSignIn
-        | Request::PollMeetingPlanSignIn
-        | Request::RefreshMeetingPlanUsage
         | Request::SignOutMeetingPlan { .. }
         | Request::UpdateMeetingSummary { .. }
             | Request::RegenerateMeetingSummary { .. }
@@ -99,8 +101,6 @@ pub(super) async fn run(
             | Request::KeepMeetingTrial { .. }
             | Request::DropMeetingTrial { .. }
             | Request::ProcessMeetingAgain { .. }
-            | Request::ListMeetingModels { .. }
-            | Request::GetMeetingBalance { .. }
         | Request::DownloadMeetingModel { .. }
         | Request::PauseMeetingModel { .. }
         | Request::CancelMeetingModel { .. }

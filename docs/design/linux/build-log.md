@@ -98,3 +98,14 @@ What we saw on the four AMI meetings that the Mac was measured on, four people e
 - **The floating window** is a window of X11 that stays above, on every desktop, and takes the keyboard only for the notes. GNOME draws no shadow for it, so its menu draws an edge.
 - **Private pages.** Tauri registers the address of the app's pages once for each profile, and an incognito page takes it away: the second window never loaded. On Linux all private pages share one profile in the runtime folder of the person, which is memory.
 - **Opening Meetings** asks through polkit (`com.rendis.lazyworker.open-meetings`), with our words. The machine has a rule for tests (`/etc/polkit-1/rules.d/49-lazy-worker-test.rules`) that answers yes; the package has none.
+
+## Stage 6: voices, summaries and the vault
+
+- **Voices.** `src/platform/linux/speakers/helper` runs speakrs 0.8.1 (Apache-2.0) confined, with the frames of the Mac helper. A window of 10 s depends on nothing else, so a thread measures each one once, as its audio arrives, and a refresh only groups them. `stretches.patch` adds to the crate the two calls that this needs (`first`, `join`); the build downloads the crate, checks its hash and patches it.
+- **Same result.** The 17.5 minutes of ES2004a in pieces give the 262 turns and the 18.7 % of the whole file. Grouping them takes about 0.6 s. Before, the end of the meeting would have waited 4.6 minutes.
+- **Cost while recording:** about 60 % of one core of this machine, 455 MB. The helper asks for a lower priority than the call.
+- **The voice of a stretch** is measured with the 10 s around it and a mask, as the meeting is. Followed by silence it sounded like nobody (median likeness 0.16, now 0.78; 101 of 116 stretches get their own speaker).
+- **Models per system.** `SPEAKER_ENGINE` chooses the files, so Ubuntu no longer downloads those of Core ML.
+- **Seen in the app:** names while recording, the summary with its tasks and sources (with a stand-in service), copy, export with the picker of the desktop, search by meaning ("wild animals that fly" finds the vampire bat), and the 24 words after the key was deleted from the keyring.
+- **Lists with no words.** GNOME 50 tells the programs of XWayland to smooth text with the colors of the pixels, though the desktop uses greys. The virtual graphics of this machine cannot draw that, and every list opened empty. The app now asks for greys.
+- **A list of models that never came.** In a debug build, a request that waits for a service ended the thread it shared. Those requests now run apart, on every system.

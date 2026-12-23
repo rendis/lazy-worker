@@ -15,9 +15,17 @@ const FAILED: Code = "windowUnavailable";
 
 /// Chooses XWayland, before GTK starts. A desktop without it gives plain Wayland windows. The pages ask for files with
 /// the picker of the desktop, and not with the one of GTK 3.
+///
+/// The words are smoothed in greys, as in the rest of the desktop. GNOME 50 tells the programs of XWayland to use the
+/// colors of the pixels all the same, and with some graphics (virtio) the lists and menus then show no words at all.
 pub fn prepare() {
     std::env::set_var("GTK_USE_PORTAL", "1");
     gdk::set_allowed_backends("x11,*");
+    if gtk::init().is_ok() {
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_xft_rgba(Some("none"));
+        }
+    }
 }
 
 /// The dialogs for files are windows of the desktop and not of the app.
