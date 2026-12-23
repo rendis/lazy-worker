@@ -422,15 +422,44 @@ for (const btn of document.querySelectorAll("[data-set-lang]")) {
 
 applyLanguage(currentLang);
 
-// Which device controls which: the page holds the answer of each pair, from scripts/site-platforms.mjs
+// Which device controls which: the page holds the answer of each pair, from scripts/site-platforms.mjs, and the style
+// moves from one to the next.
 const pair = document.getElementById("pair");
+const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+let counting;
+
+/** The number of the ring goes from the one it shows to the new one. */
+function countTo(target) {
+  const shown = pair.querySelector(".ring strong");
+  const start = Number(shown.textContent);
+  cancelAnimationFrame(counting);
+  if (still.matches || start === target) return void (shown.textContent = target);
+  const began = performance.now();
+  const step = (now) => {
+    const part = Math.min(1, (now - began) / 450);
+    shown.textContent = Math.round(start + (target - start) * (1 - (1 - part) ** 3));
+    if (part < 1) counting = requestAnimationFrame(step);
+  };
+  counting = requestAnimationFrame(step);
+}
+
+/** The new words come in where the old ones leave. */
+async function sayCount(words) {
+  const count = pair.querySelector(".pair-count");
+  const write = () => {
+    for (const [index, lang] of ["en", "es"].entries()) count.querySelector(`[data-lang="${lang}"]`).textContent = words[index];
+  };
+  if (still.matches || !count.animate) return write();
+  for (const running of count.getAnimations()) running.cancel();
+  const out = count.animate({ opacity: [1, 0], translate: ["0 0", "0 -6px"], filter: ["blur(0)", "blur(4px)"] }, { duration: 140, easing: "ease-in" });
+  await out.finished.catch(() => {});
+  write();
+  if (out.playState !== "finished") return;
+  count.animate({ opacity: [0, 1], translate: ["0 6px", "0 0"], filter: ["blur(4px)", "blur(0)"] }, { duration: 260, easing: "ease-out" });
+}
+
 function showPair() {
-  const [from, to] = ["from", "to"].map((side) => {
-    const own = pair.querySelector(`[data-side="${side}"]`);
-    const { value } = own.querySelector("input:checked");
-    for (const device of own.querySelectorAll(".pair-device")) device.hidden = device.dataset.system !== value;
-    return value;
-  });
+  const [from, to] = ["from", "to"].map((side) => pair.querySelector(`[name="pair-${side}"]:checked`).value);
   const items = [...pair.querySelectorAll(".pair-item")];
   for (const item of items) {
     item.dataset.state = JSON.parse(item.dataset.pairs)[`${from}-${to}`];
@@ -438,13 +467,48 @@ function showPair() {
   }
   const ready = items.filter((item) => item.dataset.state === "yes").length;
   pair.toggleAttribute("data-apart", ready === 0);
-  const words = ready === 0
+  for (const [index, part] of pair.querySelectorAll(".ring path").entries()) part.toggleAttribute("data-on", index < ready);
+  countTo(ready);
+  return ready === 0
     ? ["Two Windows devices cannot reach each other yet", "Dos dispositivos con Windows todavía no se conectan"]
     : [`${ready} of ${items.length} available today`, `${ready} de ${items.length} disponibles hoy`];
+}
+pair?.addEventListener("change", (event) => {
+  void sayCount(showPair());
+  if (still.matches) return;
+  // The laptop that changed gives a small nod.
+  event.target.closest(".pair-side")?.querySelector(".pc").animate(
+    { scale: [1, 0.965, 1.012, 1] }, { duration: 520, easing: "cubic-bezier(0.3, 0.7, 0.3, 1)" });
+});
+// A browser can bring back the choice of the last visit.
+if (pair) {
+  const words = showPair();
   for (const [index, lang] of ["en", "es"].entries()) pair.querySelector(`.pair-count [data-lang="${lang}"]`).textContent = words[index];
 }
-pair?.addEventListener("change", showPair);
-if (pair) showPair();
+
+// A group of the table opens and closes at its own pace in every browser. A second click turns it around midway.
+for (const group of document.querySelectorAll(".fit-group")) {
+  const summary = group.querySelector("summary");
+  let moving;
+  summary.addEventListener("click", (event) => {
+    if (still.matches) return;
+    event.preventDefault();
+    const opening = !group.open || group.hasAttribute("data-closing");
+    const from = group.offsetHeight;
+    moving?.cancel();
+    group.open = true;
+    group.toggleAttribute("data-closing", !opening);
+    const closed = summary.offsetHeight + group.offsetHeight - group.clientHeight;
+    const to = opening ? group.offsetHeight : closed;
+    group.style.overflow = "clip";
+    moving = group.animate({ height: [`${from}px`, `${to}px`] }, { duration: 380, easing: "cubic-bezier(0.22, 0.9, 0.28, 1)" });
+    moving.onfinish = () => {
+      group.open = opening;
+      group.removeAttribute("data-closing");
+      group.style.overflow = "";
+    };
+  });
+}
 
 // 4. Copy buttons (Terminal commands & AI Agent prompt)
 async function writeClipboard(text) {

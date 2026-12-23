@@ -18,34 +18,53 @@ const svg = (content, size = 16) => `<svg width="${size}" height="${size}" viewB
 const mark = state => `<span class="fit-mark" data-state="${state}">${svg(signs[state])}<span class="sr-only">${say(cells[state].label)}</span></span>`;
 /** How much work a pending part is: one, two or three bars, and its words. */
 const effort = level => `<span class="effort" data-effort="${level}"><span aria-hidden="true"><i></i><i></i><i></i></span>${say(efforts[level])}</span>`;
-const laptop = '<rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19"/>';
-const monitor = '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8.5 20h7"/>';
-const drawings = { macos: laptop, windows: monitor, linux: laptop };
+const logos = {
+  macos: '<path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-.99 2.96 1.07.08 2.15-.52 2.81-1.33"/>',
+  windows: '<path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/>',
+  linux: '<circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="4.6" cy="12" r="1.9"/><circle cx="15.7" cy="5.6" r="1.9"/><circle cx="15.7" cy="18.4" r="1.9"/>',
+};
+const logo = id => `<svg class="os" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${logos[id]}</svg>`;
+/** The logo of a system, with its name for a screen reader and for the pointer. */
+const system = ({ id, label }) => `<span class="os-name" title="${label}">${logo(id)}<span class="sr-only">${label}</span></span>`;
 
-/** One side of the pair: its drawing and the three systems to choose from. */
+/** One side of the pair: a laptop with the logo of its system on the screen, and the three systems to choose from. */
 function side(name, label, chosen) {
   return `<fieldset class="pair-side" data-side="${name}">
             <legend>${label}</legend>
-            ${platforms.map(({ id }) => `<span class="pair-device" data-system="${id}"${id === chosen ? "" : " hidden"}>${svg(drawings[id], 88)}</span>`).join("")}
-            <div class="pair-choices">${platforms.map(({ id, label: system }) =>
-              `<label><input type="radio" name="pair-${name}" value="${id}"${id === chosen ? " checked" : ""}><span>${system}</span></label>`).join("")}</div>
+            <div class="pc" aria-hidden="true">
+              <div class="pc-lid"><div class="pc-screen">${platforms.map(({ id }) => `<span class="pc-os" data-system="${id}">${logo(id)}</span>`).join("")}</div></div>
+              <div class="pc-base"></div>
+            </div>
+            <div class="pair-choices"><span class="pair-thumb" aria-hidden="true"></span>${platforms.map(({ id, label: named }) =>
+              `<label title="${named}"><input type="radio" name="pair-${name}" value="${id}"${id === chosen ? " checked" : ""}>${logo(id)}<span class="sr-only">${named}</span></label>`).join("")}</div>
           </fieldset>`;
+}
+
+/** The link between both: light that travels to the one that is controlled, and a ring with a mark for each feature that works. */
+function link(ready) {
+  const step = 360 / shared.length;
+  const marks = shared.map((_, index) => `<path d="M42 5a37 37 0 0 1 ${(37 * Math.sin((step - 9) * Math.PI / 180)).toFixed(2)} ${(37 - 37 * Math.cos((step - 9) * Math.PI / 180)).toFixed(2)}" transform="rotate(${(index * step + 4.5).toFixed(1)} 42 42)" style="--n:${index}"${index < ready ? " data-on" : ""}/>`).join("");
+  return `<div class="pair-link" aria-hidden="true">
+            <div class="beam"><i></i><i></i><i></i></div>
+            <div class="ring"><svg viewBox="0 0 84 84">${marks}</svg><strong>${ready}</strong></div>
+          </div>`;
 }
 
 export function platformsSection() {
   const [from, to] = ["macos", "linux"];
+  const ready = shared.filter(feature => onDevice(feature, from, to) === "yes").length;
   const states = feature => Object.fromEntries(platforms.flatMap(a => platforms.map(b => [`${a.id}-${b.id}`, onDevice(feature, a.id, b.id)])));
-  const tiles = shared.map(feature => {
+  const tiles = shared.map((feature, index) => {
     const all = states(feature);
     const work = Object.fromEntries(platforms.flatMap(a => platforms.map(b => [`${a.id}-${b.id}`, effortBetween(feature, a.id, b.id)])));
-    return `<li class="pair-item" data-state="${all[`${from}-${to}`]}" data-pairs="${escape(JSON.stringify(all))}" data-work="${escape(JSON.stringify(work))}">
-              ${Object.keys(cells).map(state => mark(state)).join("")}<span>${say(feature.name)}</span>${Object.keys(efforts).map(level => effort(level)).join("")}</li>`;
+    return `<li class="pair-item" style="--n:${index}" data-state="${all[`${from}-${to}`]}" data-pairs="${escape(JSON.stringify(all))}" data-work="${escape(JSON.stringify(work))}">
+              <span class="swap">${Object.keys(cells).map(state => mark(state)).join("")}</span><span>${say(feature.name)}</span><span class="swap">${Object.keys(efforts).map(level => effort(level)).join("")}</span></li>`;
   }).join("\n            ");
   const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) })).filter(({ own }) => own.length).map(({ topic, own }, index) => `<details class="fit-group"${index === 1 ? " open" : ""}>
-            <summary><span class="fit-name">${say(topic.title)}</span>${platforms.map(({ id, label }) =>
-              `<span class="fit-count"><span>${label}</span> ${own.filter(feature => works(feature[id])).length}/${own.length}</span>`).join("")}</summary>
+            <summary><span class="fit-name">${say(topic.title)}</span>${platforms.map(platform =>
+              `<span class="fit-count">${system(platform)} ${own.filter(feature => works(feature[platform.id])).length}/${own.length}</span>`).join("")}</summary>
             <table class="fit-table">
-              <thead><tr><th scope="col">${say("platformFeature")}</th>${platforms.map(({ label }) => `<th scope="col">${label}</th>`).join("")}</tr></thead>
+              <thead><tr><th scope="col">${say("platformFeature")}</th>${platforms.map(platform => `<th scope="col">${system(platform)}</th>`).join("")}</tr></thead>
               <tbody>${own.map(feature => `
                 <tr><th scope="row">${say(feature.name)}${feature.note ? `<small>${say(feature.note)}</small>` : ""}</th>${platforms.map(({ id }) => `<td>${mark(feature[id])}${feature[id] === "todo" ? `<small>${say(efforts[missing[feature.pending].effort])}</small>` : ""}</td>`).join("")}</tr>`).join("")}
               </tbody>
@@ -61,11 +80,10 @@ export function platformsSection() {
         <div class="pair" id="pair">
           <div class="pair-stage">
           ${side("from", both("Controls", "Controla"), from)}
-          <div class="pair-link" aria-hidden="true"><span></span></div>
+          ${link(ready)}
           ${side("to", both("Is controlled", "Es controlado"), to)}
           </div>
-          <p class="pair-note" role="status"><span class="pair-count">${both(`${shared.filter(feature => onDevice(feature, from, to) === "yes").length} of ${shared.length} available today`,
-            `${shared.filter(feature => onDevice(feature, from, to) === "yes").length} de ${shared.length} disponibles hoy`)}</span></p>
+          <p class="pair-note" role="status"><span class="pair-count">${both(`${ready} of ${shared.length} available today`, `${ready} de ${shared.length} disponibles hoy`)}</span></p>
           <ul class="pair-list">
             ${tiles}
           </ul>

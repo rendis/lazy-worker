@@ -733,59 +733,209 @@ a {
   display: none;
 }
 
+@property --from {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #7b8cff;
+}
+
+@property --to {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f0652f;
+}
+
 .pair {
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--studio-mat);
+  --glide: cubic-bezier(0.22, 0.9, 0.28, 1);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 28px;
+  background:
+    radial-gradient(46% 62% at 16% 22%, color-mix(in oklab, var(--from) 20%, transparent), transparent),
+    radial-gradient(46% 62% at 84% 22%, color-mix(in oklab, var(--to) 20%, transparent), transparent),
+    linear-gradient(light-dark(#fafaf8, #171b23), light-dark(#f0f0ec, #11141a));
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 1px 0 light-dark(#ffffff, rgba(255, 255, 255, 0.1)),
+    0 24px 60px -28px light-dark(rgba(17, 19, 21, 0.22), rgba(0, 0, 0, 0.8));
   padding: clamp(1.25rem, 3vw, 2.5rem);
 }
 
+.pair:has([name="pair-from"][value="macos"]:checked) { --from: #7b8cff; }
+.pair:has([name="pair-from"][value="windows"]:checked) { --from: #1a9bf0; }
+.pair:has([name="pair-from"][value="linux"]:checked) { --from: #f0652f; }
+.pair:has([name="pair-to"][value="macos"]:checked) { --to: #7b8cff; }
+.pair:has([name="pair-to"][value="windows"]:checked) { --to: #1a9bf0; }
+.pair:has([name="pair-to"][value="linux"]:checked) { --to: #f0652f; }
+
 .pair-stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(3rem, 0.7fr) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
+  max-width: 860px;
+  margin-inline: auto;
 }
 
 .pair-side {
+  --w: clamp(92px, 19vw, 208px);
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
   text-align: center;
+  perspective: 900px;
 }
 
 .pair-side legend {
   width: 100%;
   padding: 0;
   font-size: 0.85rem;
+  font-weight: 500;
   color: var(--muted);
 }
 
-.pair-device {
-  display: block;
-  margin-block: 0.75rem;
+/* A laptop that turns a little to the other one. Its screen carries the system. */
+.pc {
+  width: var(--w);
+  margin: 1.1rem auto 1.5rem;
+  transform: rotateX(4deg) rotateY(var(--turn));
+  filter: drop-shadow(0 18px 18px light-dark(rgba(17, 19, 21, 0.2), rgba(0, 0, 0, 0.6)));
 }
 
-.pair-device[hidden] {
-  display: none;
+.pair-side[data-side="from"] {
+  --turn: 15deg;
 }
 
-.pair-device svg {
-  display: inline-block;
-  stroke-width: 0.9;
+.pair-side[data-side="to"] {
+  --turn: -15deg;
+}
+
+.pc-lid {
+  width: 86%;
+  margin-inline: auto;
+  padding: calc(var(--w) * 0.024);
+  border-radius: calc(var(--w) * 0.055) calc(var(--w) * 0.055) 0 0;
+  background: linear-gradient(160deg, #3c4048, #15171b 55%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.pc-screen {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  border-radius: calc(var(--w) * 0.032);
+  background: #0c0e12;
+}
+
+/* The light that falls on the glass. */
+.pc-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.05) 34%, transparent 34.5%);
+}
+
+.pc-os {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  opacity: 0;
+}
+
+.pc-os[data-system="macos"] {
+  background: radial-gradient(90% 110% at 12% 0%, #9fc4ff, transparent 62%), radial-gradient(90% 120% at 100% 100%, #c46bd8, transparent 60%), #4a57c9;
+}
+
+.pc-os[data-system="windows"] {
+  background: radial-gradient(80% 110% at 50% 115%, #7fe0ff, transparent 66%), linear-gradient(160deg, #0a3f9e, #0a78e0);
+}
+
+.pc-os[data-system="linux"] {
+  background: radial-gradient(100% 120% at 0% 0%, #ff9a5c, transparent 60%), linear-gradient(140deg, #e95420, #77216f 82%);
+}
+
+.pc-os .os {
+  width: 36%;
+  scale: 0.6;
+  filter: blur(8px);
+}
+
+.pair-side:has([value="macos"]:checked) .pc-os[data-system="macos"],
+.pair-side:has([value="windows"]:checked) .pc-os[data-system="windows"],
+.pair-side:has([value="linux"]:checked) .pc-os[data-system="linux"] {
+  opacity: 1;
+
+  .os {
+    scale: 1;
+    filter: blur(0) drop-shadow(0 3px 8px rgba(0, 0, 0, 0.28));
+  }
+}
+
+.pc-base {
+  position: relative;
+  height: calc(var(--w) * 0.05);
+  border-radius: 2px 2px calc(var(--w) * 0.06) calc(var(--w) * 0.06);
+  background: linear-gradient(light-dark(#f4f5f7, #aab0ba), light-dark(#b4b8c0, #5c626d));
+}
+
+.pc-base::before {
+  content: "";
+  position: absolute;
+  inset: 0 41% 55%;
+  border-radius: 0 0 5px 5px;
+  background: rgba(17, 19, 21, 0.24);
 }
 
 .pair-choices {
-  display: inline-flex;
-  padding: 3px;
+  --i: 0;
+  --cell: clamp(32px, 9vw, 46px);
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  padding: 4px;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  background: light-dark(rgba(17, 19, 21, 0.06), rgba(255, 255, 255, 0.08));
+  box-shadow: inset 0 1px 2px light-dark(rgba(17, 19, 21, 0.1), rgba(0, 0, 0, 0.4));
+}
+
+.pair-choices:has(label:nth-of-type(2) input:checked) { --i: 1; }
+.pair-choices:has(label:nth-of-type(3) input:checked) { --i: 2; }
+
+.pair-thumb {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: var(--cell);
+  border-radius: 999px;
+  background: light-dark(#ffffff, #4b5364);
+  box-shadow: 0 1px 1px rgba(17, 19, 21, 0.08), 0 4px 12px rgba(17, 19, 21, 0.16);
+  transform: translateX(calc(var(--i) * 100%));
 }
 
 .pair-choices label {
   position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--cell);
+  height: 36px;
+  border-radius: 999px;
+  color: var(--faint);
   cursor: pointer;
+}
+
+.pair-choices label:hover {
+  color: var(--ink-soft);
+}
+
+.pair-choices label:has(:checked) {
+  color: var(--ink);
+}
+
+.pair-choices label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .pair-choices input {
@@ -796,67 +946,106 @@ a {
   cursor: pointer;
 }
 
-.pair-choices span {
-  display: block;
-  padding: 0.42rem 0.95rem;
-  border-radius: 999px;
-  font-size: 0.88rem;
-  font-weight: 500;
-  color: var(--muted);
+.pair-choices .os {
+  width: 19px;
 }
 
-.pair-choices input:checked + span {
-  background: var(--ink);
-  color: var(--ink-inv);
-}
-
-.pair-choices input:focus-visible + span {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* The line runs from the one that controls to the other. It is cut where they cannot reach each other. */
+/* Light travels from the one that controls to the other. It goes out where they cannot reach each other. */
 .pair-link {
   position: relative;
-  height: 2px;
-  background: repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 16px);
-  background-size: 16px 2px;
+  display: grid;
+  place-items: center;
+  min-width: 0;
 }
 
-.pair-link::after {
+.beam {
+  position: absolute;
+  inset-inline: 0;
+  height: 26px;
+  container-type: inline-size;
+  overflow: hidden;
+  mask: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+}
+
+.beam::before,
+.beam::after {
   content: "";
   position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: 0;
-  width: 9px;
-  height: 9px;
-  border: solid var(--accent);
-  border-width: 2px 2px 0 0;
-  transform: translateY(-50%) rotate(45deg);
+  inset: 11px 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--from), var(--to));
+  opacity: 0.32;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .pair-link {
-    animation: pair-flow 0.9s linear infinite;
-  }
+.beam::after {
+  inset-block: 5px;
+  filter: blur(7px);
+  opacity: 0.4;
 }
 
-@keyframes pair-flow {
-  to {
-    background-position-x: 16px;
-  }
+.beam i {
+  position: absolute;
+  z-index: 1;
+  inset-block: 10.5px;
+  inset-inline-start: 0;
+  width: 84px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, transparent, var(--from) 45%, var(--to) 84%, #fff);
+  filter: drop-shadow(0 0 6px var(--to));
+  transform: translateX(-90px);
 }
 
-.pair[data-apart] .pair-link {
-  animation: none;
-  opacity: 0.3;
+.ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(62px, 12vw, 104px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(light-dark(#ffffff, #252b36), light-dark(#f3f3f0, #171b23));
+  box-shadow:
+    inset 0 1px 0 light-dark(#ffffff, rgba(255, 255, 255, 0.14)),
+    0 0 0 1px var(--line),
+    0 14px 30px -10px light-dark(rgba(17, 19, 21, 0.26), rgba(0, 0, 0, 0.7));
+}
+
+.ring svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.ring path {
+  stroke: light-dark(rgba(17, 19, 21, 0.11), rgba(255, 255, 255, 0.13));
+}
+
+.ring path[data-on] {
+  stroke: color-mix(in oklab, var(--from), var(--to) calc(var(--n) * 11%));
+}
+
+.ring strong {
+  font-size: clamp(1.25rem, 3vw, 1.95rem);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pair[data-apart] .beam {
+  opacity: 0.16;
+  filter: grayscale(1);
 }
 
 .pair-note {
-  margin: 1.75rem 0 1rem;
+  margin: 1.5rem 0 1.25rem;
   text-align: center;
   font-size: 0.95rem;
   font-weight: 560;
+}
+
+.pair-count {
+  display: inline-block;
 }
 
 .pair-list {
@@ -869,22 +1058,137 @@ a {
 }
 
 .pair-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.7rem;
+  gap: 0.75rem;
   padding: 0.75rem 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border-radius: 14px;
+  background: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.065));
+  box-shadow: inset 0 0 0 1px var(--line), 0 6px 16px -10px light-dark(rgba(17, 19, 21, 0.2), rgba(0, 0, 0, 0.6));
   font-size: 0.9rem;
 }
 
 .pair-item:not([data-state="yes"]) {
   background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line), 0 0 0 transparent;
   color: var(--muted);
 }
 
-.pair-item > .fit-mark {
+/* Everything that can be in one place is there, and only one shows. */
+.swap {
+  display: grid;
+  align-items: center;
+}
+
+.swap > * {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  opacity: 0;
+  scale: 0.6;
+  filter: blur(4px);
+}
+
+.swap > .effort {
+  justify-self: end;
+  scale: 1;
+  translate: 10px 0;
+}
+
+.pair-item[data-state="yes"] .fit-mark[data-state="yes"],
+.pair-item[data-state="part"] .fit-mark[data-state="part"],
+.pair-item[data-state="todo"] .fit-mark[data-state="todo"],
+.pair-item[data-state="no"] .fit-mark[data-state="no"],
+.pair-item[data-effort="low"] .effort[data-effort="low"],
+.pair-item[data-effort="medium"] .effort[data-effort="medium"],
+.pair-item[data-effort="high"] .effort[data-effort="high"] {
+  visibility: visible;
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  filter: blur(0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pair {
+    transition: --from 0.7s ease, --to 0.7s ease;
+  }
+
+  .pc-os {
+    transition: opacity 0.55s ease;
+  }
+
+  .pc-os .os {
+    transition: scale 0.6s var(--glide), filter 0.5s ease;
+  }
+
+  .pair-thumb {
+    transition: transform 0.5s var(--glide);
+  }
+
+  .pair-choices label {
+    transition: color 0.3s ease;
+  }
+
+  .beam {
+    transition: opacity 0.6s ease, filter 0.6s ease;
+  }
+
+  .beam i {
+    animation: pair-travel 2.7s cubic-bezier(0.45, 0.1, 0.55, 0.9) infinite;
+  }
+
+  .beam i:nth-child(2) {
+    animation-delay: -0.9s;
+  }
+
+  .beam i:nth-child(3) {
+    animation-delay: -1.8s;
+  }
+
+  .ring path {
+    transition: stroke 0.4s ease calc(var(--n) * 35ms);
+  }
+
+  .pair-item {
+    transition: background 0.45s ease, box-shadow 0.45s ease, color 0.45s ease;
+  }
+
+  .swap > * {
+    transition: opacity 0.35s ease, scale 0.45s var(--glide), translate 0.45s var(--glide), filter 0.35s ease, visibility 0.35s;
+  }
+
+  .pair-item,
+  .swap > * {
+    transition-delay: calc(var(--n) * 28ms);
+  }
+
+  .fit-group summary::after {
+    transition: transform 0.3s ease;
+  }
+}
+
+@keyframes pair-travel {
+  to {
+    transform: translateX(calc(100cqw + 10px));
+  }
+}
+
+.os {
+  display: block;
+  aspect-ratio: 1;
+}
+
+.os-name {
+  display: inline-flex;
+  vertical-align: -0.18em;
+}
+
+.os-name .os {
+  width: 1.1em;
+}
+
+.fit-mark {
   display: none;
 }
 
@@ -944,17 +1248,6 @@ a {
 .effort[data-effort="medium"] i:nth-child(2),
 .effort[data-effort="high"] i {
   opacity: 1;
-}
-
-.pair-item > .effort {
-  display: none;
-  margin-inline-start: auto;
-}
-
-.pair-item[data-effort="low"] > .effort[data-effort="low"],
-.pair-item[data-effort="medium"] > .effort[data-effort="medium"],
-.pair-item[data-effort="high"] > .effort[data-effort="high"] {
-  display: inline-flex;
 }
 
 .todo-list {
@@ -1044,7 +1337,7 @@ a {
   transform: translateY(-2px) rotate(45deg);
 }
 
-.fit-group[open] summary::after {
+.fit-group[open]:not([data-closing]) summary::after {
   transform: translateY(2px) rotate(225deg);
 }
 
@@ -1366,15 +1659,9 @@ a {
   .download-actions .pill-lg {
     width: 100%;
   }
-  .pair-stage,
   .todo-list,
   .pair-list {
     grid-template-columns: 1fr;
-  }
-  .pair-link {
-    width: 72px;
-    margin: 2.25rem auto;
-    rotate: 90deg;
   }
   .fit-group summary {
     flex-wrap: wrap;
