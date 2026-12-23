@@ -69,10 +69,14 @@ const MAX_FILE: u64 = 1024 * 1024;
 /// Serializes the read, change, and write of the file inside this process.
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
+/// The name of the file in `~/.ssh`.
+const FILE: &str = "authorized_keys";
+
 /// The file of one user, and the program that its lines run.
 #[derive(Clone, Debug)]
 pub struct AuthorizedKeys {
-    home: PathBuf,
+    /// Nothing on a system where no other device logs in: its file is not ours to read or write.
+    home: Option<PathBuf>,
     helper: PathBuf,
     trust: Trust,
     /// Whether a line lists `TAILNET`, read each time lines are written.
@@ -213,7 +217,12 @@ impl AuthorizedKeys {
 
     fn with_trust(home: PathBuf, helper: PathBuf, trust: Trust) -> Result<Self, &'static str> {
         check_helper(&helper)?;
-        Ok(Self { home, helper, trust, tailnet: tailnet_now })
+        Ok(Self { home: Some(home), helper, trust, tailnet: tailnet_now })
+    }
+
+    /// For a device that dials its controllers. It has no line to write, so each change is done at once.
+    pub fn unused() -> Self {
+        Self { home: None, helper: PathBuf::new(), trust: |path| Ok(path.to_path_buf()), tailnet: || false }
     }
 
     /// The same file, as on a Mac that is on a tailnet.
@@ -227,15 +236,14 @@ impl AuthorizedKeys {
         (self.trust)(&self.helper)
     }
 
-    fn ssh_dir(&self) -> PathBuf {
-        self.home.join(".ssh")
-    }
-
-    fn file(&self) -> PathBuf {
-        self.ssh_dir().join("authorized_keys")
+    fn ssh_dir(&self) -> Option<PathBuf> {
+        self.home.as_ref().map(|home| home.join(".ssh"))
     }
 
     pub fn install(&self, peer: &Peer, networks: &[String]) -> Result<(), &'static str> {
+        if self.home.is_none() {
+            return Ok(());
+        }
         let line = render(&peer.id, &peer.public_key, networks, (self.tailnet)(), &self.trusted_helper()?)?;
         self.rewrite(
             BTreeMap::from([(peer.id.clone(), Some(line))]),
@@ -250,6 +258,9 @@ impl AuthorizedKeys {
 
     /// Adds the pairing line, or replaces the one that is there.
     pub fn install_pairing(&self, networks: &[String], expiry: &str) -> Result<(), &'static str> {
+        if self.home.is_none() {
+            return Ok(());
+        }
         let line = render_pairing(networks, (self.tailnet)(), &self.trusted_helper()?, expiry)?;
         self.rewrite(
             BTreeMap::from([(PAIRING.to_owned(), Some(line))]),
@@ -271,6 +282,9 @@ impl AuthorizedKeys {
     /// gets the line of today. A managed line of an id that is not in `peers` is dropped, a line of a peer is written as this
     /// app writes it, and a peer without a line gets one. Only a pairing line of our exact text stays.
     pub fn refresh_all(&self, peers: &[Peer], networks: &[String]) -> Result<(), &'static str> {
+        if self.home.is_none() {
+            return Ok(());
+        }
         let mut wanted = BTreeMap::new();
         let tailnet = (self.tailnet)();
         for peer in peers {
@@ -311,7 +325,10 @@ impl AuthorizedKeys {
     /// with our comment counts as foreign. A missing file hashes as an empty one.
     pub fn foreign_digest(&self, peers: &[Peer], networks: &[String]) -> Result<String, &'static str> {
         use sha2::{Digest, Sha256};
-        let original = self.read()?;
+        let original = match self.ssh_dir() {
+            Some(dir) => self.read(&dir)?,
+            None => Vec::new(),
+        };
         let mut hash = Sha256::new();
         for segment in original.split_inclusive(|&byte| byte == b'\n') {
             let content = segment.strip_suffix(b"\n").unwrap_or(segment);
@@ -328,22 +345,21 @@ impl AuthorizedKeys {
     }
 
     /// Makes `~/.ssh` when it is missing, and checks that it is ours and that others cannot write it.
-    fn prepare_dir(&self) -> Result<(), &'static str> {
-        let dir = self.ssh_dir();
+    fn prepare_dir(&self, dir: &Path) -> Result<(), &'static str> {
         // One that exists keeps its access. Only a missing one is made.
-        if fs::symlink_metadata(&dir).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-            platform::create_private_dir(&dir).map_err(|_| "sshDirUnsafe")?;
+        if fs::symlink_metadata(dir).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+            platform::create_private_dir(dir).map_err(|_| "sshDirUnsafe")?;
         }
-        let meta = fs::symlink_metadata(&dir).map_err(|_| "sshDirUnsafe")?;
-        if !meta.is_dir() || platform::check_ours(&dir).is_err() {
+        let meta = fs::symlink_metadata(dir).map_err(|_| "sshDirUnsafe")?;
+        if !meta.is_dir() || platform::check_ours(dir).is_err() {
             return Err("sshDirUnsafe");
         }
         Ok(())
     }
 
     /// The bytes of the file, or nothing when it does not exist. A link or a file of someone else is refused.
-    fn read(&self) -> Result<Vec<u8>, &'static str> {
-        let path = self.file();
+    fn read(&self, dir: &Path) -> Result<Vec<u8>, &'static str> {
+        let path = dir.join(FILE);
         match fs::symlink_metadata(&path) {
             Ok(meta) => {
                 if !meta.is_file() || meta.len() > MAX_FILE || !platform::owned_by_us(&path).unwrap_or(false) {
@@ -370,15 +386,16 @@ impl AuthorizedKeys {
         others: Others,
         networks: &[String],
     ) -> Result<(), &'static str> {
+        let Some(dir) = self.ssh_dir() else { return Ok(()) };
         let _guard = FILE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         // A removal has nothing to do where there is no `~/.ssh`, and it must not make one.
         if wanted.values().all(Option::is_none)
-            && matches!(fs::symlink_metadata(self.ssh_dir()), Err(error) if error.kind() == ErrorKind::NotFound)
+            && matches!(fs::symlink_metadata(&dir), Err(error) if error.kind() == ErrorKind::NotFound)
         {
             return Ok(());
         }
-        self.prepare_dir()?;
-        let original = self.read()?;
+        self.prepare_dir(&dir)?;
+        let original = self.read(&dir)?;
         let mut output: Vec<u8> = Vec::with_capacity(original.len() + 512);
         let mut placed: Vec<String> = Vec::new();
         for segment in original.split_inclusive(|&byte| byte == b'\n') {
@@ -417,7 +434,7 @@ impl AuthorizedKeys {
         if output.is_empty() && original.is_empty() {
             return Ok(());
         }
-        let path = self.file();
+        let path = dir.join(FILE);
         write_atomic(&path, &output).map_err(|_| "authorizedKeysIo")?;
         crate::platform::make_private(&path)
             .map_err(|_| "authorizedKeysIo")
@@ -586,6 +603,18 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         keys.remove_all().unwrap();
         assert_eq!(contents(&home), foreign);
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_device_that_dials_writes_no_line_and_no_change_fails() {
+        let (keys, one) = (AuthorizedKeys::unused(), peer(ID_A, "Studio"));
+        keys.install(&one, &[]).unwrap();
+        keys.install_pairing(&[], "202601010000").unwrap();
+        keys.refresh_all(std::slice::from_ref(&one), &[]).unwrap();
+        keys.remove(ID_A).unwrap();
+        keys.remove_all().unwrap();
+        assert!(keys.trusted_helper().is_ok());
+        assert_eq!(keys.foreign_digest(&[one], &[]), keys.foreign_digest(&[], &[]));
     }
 
     #[test]

@@ -1000,6 +1000,23 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_dials_has_a_file_of_its_own_so_an_older_version_still_reads_the_other() {
+        let (base, path) = file("ctl-held");
+        let store = Store::open(path.clone(), offline()).unwrap();
+        store.insert(device(ID_A, "Studio")).unwrap();
+        let known = fs::read(&path).unwrap();
+        let id = DeviceId::parse(ID_B).unwrap();
+        store.insert(Controlled::held(&id, "Windows", Kind::Desktop, "pc.local", 1).unwrap()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), known, "the list that older versions read did not change");
+        assert_eq!(crate::platform::file_mode(&held_file(&path)).unwrap(), 0o600);
+        let again = Store::open(path.clone(), offline()).unwrap();
+        assert!(again.get(ID_B).unwrap().held && !again.get(ID_A).unwrap().held);
+        again.remove(ID_B).unwrap();
+        assert_eq!(Store::open(path, offline()).unwrap().list().len(), 1);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn a_malformed_file_is_refused_and_left_alone() {
         let valid = |extra: &str| {
             format!(

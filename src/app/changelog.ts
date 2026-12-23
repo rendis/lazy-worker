@@ -26,6 +26,12 @@ export const releases: readonly Release[] = [
       { en: "Lazy Worker is on Windows: keep the device awake, open Claude and Codex with your own providers, and use the terminal and the internet of your Mac. Help says what Windows does not do yet.",
         es: "Lazy Worker está en Windows: mantén el dispositivo despierto, abre Claude y Codex con tus propios proveedores y usa la terminal y el internet de tu Mac. Ayuda dice qué no hace Windows todavía.",
         on: "windows" },
+      { en: "Your Mac can control this device: in Devices, press Allow control and type the code on the Mac. It turns tools on and off, runs the actions that you saved here and, when you allow it, opens a PowerShell terminal. You choose here what it can do.",
+        es: "Tu Mac puede controlar este dispositivo: en Dispositivos, pulsa Permitir control y escribe el código en el Mac. Desde ahí enciende y apaga herramientas, ejecuta las acciones que guardaste aquí y, cuando lo permites, abre una terminal de PowerShell. Tú eliges aquí qué puede hacer.",
+        on: "windows" },
+      { en: "Control a Windows device from this one: pair it with the code that it shows, and use its tools, its saved actions and its PowerShell terminal. Windows opens the connection, so it needs no SSH server and no open port, and this device needs Remote access on.",
+        es: "Controla un dispositivo con Windows desde este: emparéjalo con el código que muestra y usa sus herramientas, sus acciones guardadas y su terminal de PowerShell. Windows abre la conexión, así que no necesita un servidor SSH ni un puerto abierto, y este dispositivo necesita el Acceso remoto encendido.",
+        on: "macos" },
       ...macos([
       { en: "Open Boards from Home to sketch on an infinite canvas, connect notes and shapes, and replay a diagram in drawing order. Boards save automatically in an encrypted library on this device, and you can export and import them as .lwboard files or turn handwriting into text.",
         es: "Abre Pizarras desde Inicio para dibujar en un lienzo infinito, conectar notas y figuras y reproducir un diagrama en el orden en que lo dibujaste. Las pizarras se guardan automáticamente en una biblioteca cifrada en este dispositivo, y puedes exportarlas e importarlas como archivos .lwboard o pasar tu escritura a mano a texto.",

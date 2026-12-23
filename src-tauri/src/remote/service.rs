@@ -661,6 +661,7 @@ impl Service {
         let log = Arc::new(Log::open(layout.log_file())?);
         let own_home = home.clone();
         let keys = match (home, helper) {
+            _ if dials => Ok(AuthorizedKeys::unused()),
             (Some(home), Some(helper)) => AuthorizedKeys::new(home, helper),
             (_, None) if cfg!(feature = "local-preview") => Err("previewControlDisabled"),
             _ => Err("helperPathInvalid"),
@@ -1263,7 +1264,7 @@ impl Service {
     /// Whether the peer `id` is here only to keep the link by which this device controls it: it may do nothing.
     fn only_keeps_its_link(&self, peer: &Peer) -> bool {
         self.device(&peer.id).is_some_and(|device| device.held)
-            && peer.permissions == PeerPermissions::new(Level::custom([]))
+            && peer.permissions.is_nothing()
             && !peer.shell_until.is_some_and(|until| until.active(now()))
     }
 
@@ -2107,7 +2108,7 @@ impl Service {
         // The device is gone either way. A step that fails is reported after the others ran.
         // The key of a held device leaves too, unless it controls this one.
         let unlisted = match running.peers.get(id).filter(|_| device.held) {
-            Some(peer) if peer.permissions == PeerPermissions::new(Level::custom([])) => self.remove_peer(id),
+            Some(peer) if peer.permissions.is_nothing() => self.remove_peer(id),
             _ => Ok(()),
         };
         // This device may still dial it, so that it controls this one.
@@ -2363,6 +2364,25 @@ mod tests {
         for bad in [serde_json::json!(1), serde_json::json!(["100.88.1.2"]), serde_json::json!({"address": "100.88.1.2"})] {
             assert_eq!(reported_tailnet(&bad), Err("badRequest"), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_device_that_dials_needs_no_helper_line_to_be_controlled() {
+        let short = crate::test_support::fresh_path("svc-dials");
+        let _ = fs::remove_dir_all(&short);
+        fs::create_dir(&short).unwrap();
+        crate::platform::make_private(&short).unwrap();
+        let layout = Layout::for_paths(short.clone(), None);
+        let open = |dials| {
+            Service(Service::open(&layout, None, None, Deny, Arc::new(crate::platform::fake::Processes::default()), dials))
+        };
+        let service = open(false);
+        assert_eq!(service.socket(), Socket::unavailable("helperPathInvalid"));
+        service.stop();
+        let service = open(true);
+        assert_eq!(service.socket(), Socket::listening());
+        service.stop();
+        fs::remove_dir_all(short).unwrap();
     }
 
     #[test]
@@ -2736,6 +2756,54 @@ mod tests {
             let reach = service.files_for(ID_A).unwrap();
             assert!(reach.protected.iter().any(|path| path.ends_with(".ssh")));
             assert_eq!(files::roots(&reach.grant)[0].id, "home");
+            service.stop();
+            fs::remove_dir_all(home).unwrap();
+            fs::remove_dir_all(short).unwrap();
+        }
+
+        #[test]
+        fn a_device_that_dials_keeps_its_key_until_it_is_forgotten_and_is_no_controller() {
+            let home = scratch("svc-held-home");
+            let short = crate::test_support::fresh_path("svc-held");
+            let _ = fs::remove_dir_all(&short);
+            fs::create_dir(&short).unwrap();
+            crate::platform::make_private(&short).unwrap();
+            let service = Service::for_test(&Layout::for_paths(short.clone(), None), home.clone(), Deny);
+            let running = service.running().unwrap();
+            let id = DeviceId::parse(ID_A).unwrap();
+            let pair = |level: Level| {
+                let device = Controlled::held(&id, "Windows", crate::devices::Kind::Desktop, "pc.local", 1).unwrap();
+                running.controlled.as_ref().unwrap().insert(device).unwrap();
+                let mut listed = peer(ID_A, "Windows");
+                listed.permissions = PeerPermissions::new(level);
+                running.peers.insert(listed.clone()).unwrap();
+                running.keys.as_ref().unwrap().install(&listed, &[]).unwrap();
+            };
+            let has_key = || fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap().contains(ID_A);
+            let granted = Level::custom([Capability::Tools]);
+
+            // It is here only for its link, so the person sees no controller.
+            pair(Level::custom([]));
+            assert!(service.controllers().is_empty());
+            // Once it may do something it is one, and removing it takes that away and leaves the link.
+            service.set_permissions(ID_A, granted.clone()).unwrap();
+            assert_eq!(service.controllers().len(), 1);
+            service.remove_peer(ID_A).unwrap();
+            assert!(service.controllers().is_empty() && has_key());
+            assert!(running.peers.get(ID_A).unwrap().permissions.is_nothing());
+            // So does cutting all access.
+            service.set_permissions(ID_A, granted.clone()).unwrap();
+            service.cut_all().unwrap();
+            assert!(service.controllers().is_empty() && has_key());
+            assert!(running.peers.get(ID_A).unwrap().permissions.is_nothing());
+            // Forgetting it takes the key too. It cannot be asked later, so the person removes this device there.
+            let forgotten = service.forget_device(ID_A).unwrap();
+            assert!(forgotten.remove_on_device && !forgotten.pending);
+            assert!(running.peers.get(ID_A).is_none() && !has_key());
+            // One that also controls this device stays as a controller.
+            pair(granted);
+            service.forget_device(ID_A).unwrap();
+            assert!(service.controllers().len() == 1 && has_key());
             service.stop();
             fs::remove_dir_all(home).unwrap();
             fs::remove_dir_all(short).unwrap();
