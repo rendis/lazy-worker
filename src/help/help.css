@@ -6,7 +6,7 @@
   gap: clamp(18px, 3vw, 40px);
 }
 .help-nav { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
-.help-nav-list { flex: 1; min-height: 0; overflow: hidden auto; padding: 2px 4px 12px 2px; scrollbar-width: thin; }
+.help-nav-list { flex: 1; min-height: 0; overflow: hidden auto; padding: 2px 4px 12px 2px; }
 .help-nav-group + .help-nav-group { margin-top: 16px; }
 .help-fold {
   display: flex;
@@ -58,7 +58,7 @@
 .help-empty { margin: 4px 8px; color: var(--secondary); font-size: var(--text-s); line-height: 1.45; }
 
 /* The article: one column of reading width, its pictures as wide as the words. */
-.help-article-pane { min-height: 0; overflow: hidden auto; padding: 0 6px 24px 2px; outline: none; scrollbar-width: thin; }
+.help-article-pane { min-height: 0; overflow: hidden auto; padding: 0 6px 24px 2px; outline: none; }
 .help-article { display: grid; gap: 16px; max-width: 660px; }
 .help-crumbs { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--secondary); font-size: var(--text-s); }
 .help-crumbs .lucide { width: 13px; height: 13px; }
