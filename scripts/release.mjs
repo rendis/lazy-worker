@@ -8,9 +8,11 @@
 // A version is stable (1.1.0) or a beta (1.1.0-beta.1). A beta is a GitHub prerelease, so the stable channel, which reads
 // the latest release, never sees it. `publish` makes a reviewed draft public and moves the beta channel: the release
 // `channel-beta` holds one `latest.json`, the newest of the betas and the stable releases, which the Beta choice of the
-// app reads, and that version's two installers under fixed names, which the README links while no stable release exists. A dry run does every step for the current version and stops before it changes the repository or GitHub.
-// With `windowsBuilder` in `.release.local.json`, the release carries the Windows installers too
-// (`scripts/windows-installers.mjs`). Local names, such as the signing identity, come from that file.
+// app reads, and that version's installers under fixed names, which the README and the site link while no stable release
+// exists. A dry run does every step for the current version and stops before it changes the repository or GitHub.
+// `windowsBuilder` in `.release.local.json` names the device that builds the Windows installers
+// (`scripts/windows-installers.mjs`); a release needs it, and a dry run goes on without it. Local names, such as the
+// signing identity, come from that file too.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -297,6 +299,10 @@ const local = JSON.parse(fs.readFileSync(localFile, "utf8"));
 for (const key of ["signingIdentity", "notaryProfile", "updaterKeyService"]) {
   if (!local[key]) fail(`\`.release.local.json\` has no \`${key}\`.`);
 }
+// The README and the site link the Windows installers of the beta channel, and installed copies update from its manifest.
+if (!local.windowsBuilder && !dryRun) {
+  fail("`.release.local.json` has no `windowsBuilder`, so this release would leave Windows without its installers and updates.");
+}
 
 // A release uses its own toolchain when the everyday one lacks a target.
 const rustHome = local.rustHome?.replace(/^~(?=\/)/, process.env.HOME);
@@ -536,7 +542,7 @@ if (local.windowsBuilder) {
     fail(`the Windows installers were not built. ${error.message}`);
   }
 } else {
-  console.log("`.release.local.json` has no `windowsBuilder`, so this release has no Windows installers.");
+  console.log("`.release.local.json` has no `windowsBuilder`, so this dry run has no Windows installers.");
 }
 step("Wait for the notarization of the apps");
 await Promise.all(notarizations);
@@ -676,7 +682,7 @@ const notes = path.join(stage, "release-notes.md");
 fs.writeFileSync(notes, `${summary}
 ${isBeta(version) ? "\nThis is a beta: new features first, before they are fully tested. Choose **Beta** in Settings › About to get betas, and go back to the stable version there at any time.\n" : ""}
 If you use an earlier Lazy Worker, choose **Restart to update** when the update appears. To install it for the first time, download **Lazy-Worker-apple-silicon.dmg** or **Lazy-Worker-intel.dmg**, open it, and drag **Lazy Worker** to Applications. The [README](https://github.com/${repository}#install) shows how to tell which Mac you have. Every Mac package is signed with Developer ID and notarized.
-${windows.length ? `\nOn Windows 11, download **${windowsInstaller("x64")}**, or **${windowsInstaller("arm64")}** for a device with an ARM processor, and open it. Windows can say that it does not know the publisher, because the installer has no Windows certificate yet: choose **More info**, then **Run anyway**.\n` : ""}`);
+${windows.length ? `\nOn Windows 11, download **${windowsInstaller("x64")}**, or **${windowsInstaller("arm64")}** for a device with an ARM processor, and open it. Windows can say that it does not know the publisher, because the installer has no Windows certificate yet: choose **More info**, then **Run anyway**. If Smart App Control is on, Windows blocks it and cannot allow a single app. This version is still being tested: the [README](https://github.com/${repository}#windows) says how far.\n` : ""}`);
 run("git", ["tag", "-a", tag, "-m", `Lazy Worker ${version}`]);
 run("git", ["push", "--quiet", "origin", "main", tag]);
 const url = run("gh", ["release", "create", tag, "--repo", repository, "--verify-tag", "--draft",
