@@ -556,7 +556,7 @@ impl Naming {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod real_tests;
 #[cfg(test)]
 mod tests;
