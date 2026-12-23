@@ -249,6 +249,8 @@ pub struct Capabilities {
     pub screen_sharing: bool,
     /// The panel and the applications of a paired device, each in a window here.
     pub device_windows: bool,
+    /// What shares the radio of the network can wait while an application of another device is used.
+    pub link_priority: bool,
     pub discovery: bool,
     pub keep_awake: bool,
     pub lid_sleep: bool,

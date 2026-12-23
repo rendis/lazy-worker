@@ -455,7 +455,7 @@ On a slow connection the picture skips frames to stay current, so it never falls
 
 Minimize the window to keep the application at hand in the Dock; the other device stops sending the picture until you bring the window back. The Dock icon is named after the application and the device, such as **Mail - iMac**, and shows the count that the application shows there. The window opens centered and whole on the screen, smaller when the application is larger than the screen.
 
-The window gives way to the person at the other device. When they move or click there, the window shows **In use on** that device with **Resume**, and nothing is sent or moved until you resume. It also ends by itself, saying why, after 30 minutes without input or 10 minutes minimized or covered.
+The window gives way to the person at the other device. When they move or click there, the window shows **In use on** that device with **Resume**, and nothing is sent or moved until you resume. With **Close unused app windows** on, it also ends by itself after the time you chose, and says why.
 
 The window ends by itself when the application quits on the other device or closes its last window. An application that keeps running with no window, as some do after their window is closed, is asked for a window first. An application that does not answer Accessibility cannot be moved to a display of its own, so it is shown where it is on the other device, and it comes to the front there while you use it.
 
@@ -468,6 +468,13 @@ A terminal runs commands on the other device, so its **Use here** is off until *
 The device that shares needs two macOS permissions: **Screen Recording** and **Accessibility**. The person there allows them in **Devices**, **This device**, **Access**, on the **Use applications** row. Lazy Worker explains each one before macOS asks. Until then, **Use here** says which permission is missing and on which device. It needs macOS 12.3 or later there.
 
 **Prioritize smoothness** pauses AirDrop, Handoff, and Universal Control while such a window is open, and brings them back when it closes. Their radio interrupts Wi-Fi for an instant about twice a second, which shows as small pauses. It is off by default, it works when both devices have it on, and macOS asks for an administrator password the first time on each one. On the device that shares, its switch is in **Devices**, **This device**, **Access**.
+
+**On Ubuntu**, a few things are different:
+
+- To share, select **Request access** on the same **Use applications** row. The desktop asks once in its **Remote Desktop** window: turn on **Allow Remote Interaction**, keep **Remember This Selection**, and press **Share**. Lazy Worker also turns on its own small extension of GNOME, which moves the application to a screen of its own. After the first installation you sign out and back in once, and the row says so.
+- The other device sees only that application, and the top bar shows the mark of a shared screen meanwhile. Someone at Ubuntu who moves the pointer or types gets the application back at once.
+- Between a Mac and Ubuntu the keys follow the device in front of you: Command C on the Mac copies in an application of Ubuntu, and Ctrl C on Ubuntu copies in an application of the Mac. In a terminal, Ctrl C still stops what runs.
+- Prioritize smoothness is only for a Mac.
 
 Both this and **Close unused app windows** are your own settings and apply to the applications of every device. In the **Applications** tab of a device you control, they sit behind the **Application settings** button at the end of the search line.
 

@@ -290,14 +290,14 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         smoothBox.update({ shown: lets });
         const mirror = ctx.localMirror();
         const mirrorReady = mirror?.supported === true && mirror.screenRecording && mirror.accessibility;
-        const mirrorKey: Message | undefined = !mirror ? undefined : !mirror.supported ? "useAppsUnsupported" : mirrorReady ? "useAppsReady"
+        const mirrorKey: Message | undefined = !mirror ? undefined : !mirror.supported ? "useAppsUnsupported" : mirrorReady ? "useAppsReady" : mirror.signOut ? "useAppsSignOut"
           : !mirror.screenRecording && !mirror.accessibility ? "useAppsMissingBoth" : !mirror.screenRecording ? "useAppsMissingScreen" : "useAppsMissingAccess";
         fadeText(mirrorMessage, mirrorKey ? t(mirrorKey) : "");
         only([mirrorWarn, mirrorOk], !mirror ? [] : mirrorReady ? [mirrorOk] : [mirrorWarn]);
         mirrorNote.toggleAttribute("data-warning", mirror !== undefined && !mirrorReady);
         setTip(mirrorInfo, t("useAppsHelp"));
         setAttribute(mirrorInfo, "aria-label", t("useAppsHelp"));
-        setHidden(mirrorRequest, !(mirror?.supported === true && !mirrorReady));
+        setHidden(mirrorRequest, !(mirror?.supported === true && !mirrorReady && !mirror.signOut));
         ctx.syncGuide();
         const paired = data.controllers.length;
         const pairingText = data.pairing.open && data.pairing.expires !== null

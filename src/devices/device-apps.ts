@@ -177,7 +177,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
       // The row says nothing before the first answer.
     }
     try {
-      smooth = await desktop.getSmoothMirror();
+      if (desktop.system.can.linkPriority) smooth = await desktop.getSmoothMirror();
     } catch {
       // The switch stays off until it is known.
     }
@@ -201,7 +201,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
 
   /** Explains first, then asks macOS for the first permission this device lacks. */
   async function requestMirrorAccess(trigger: HTMLElement): Promise<void> {
-    if (!localStatus || !localStatus.supported) return;
+    if (!localStatus || !localStatus.supported || localStatus.signOut) return;
     const permission = !localStatus.screenRecording ? "screenRecording" : !localStatus.accessibility ? "accessibility" : undefined;
     if (!permission) return;
     const screen = permission === "screenRecording";
@@ -234,7 +234,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     return {
       root: box.root,
       update(options: { shown: boolean; name?: string; remote?: SmoothMirror }): void {
-        box.set(options.shown);
+        box.set(options.shown && desktop.system.can.linkPriority);
         setTip(info, t("smoothMirrorHelp"));
         setAttribute(info, "aria-label", t("smoothMirrorHelp"));
         setAttribute(input.input, "aria-label", t("smoothMirror"));
@@ -345,12 +345,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     if (code === "appMirrorUnsupported") return fill(t("appMirrorUnsupportedNote"), { name });
     // The device shows four applications to one device at a time, and one application opens once.
     if (code === "busy" || code === "streamsFull") return fill(t("appMirrorBusy"), { name });
-    if (code === "appMirrorNotAllowed") {
-      const status = appsOf(deviceId).mirror;
-      const key = status && !status.screenRecording && !status.accessibility ? "appMirrorMissingBoth"
-        : status && !status.screenRecording ? "appMirrorMissingScreen" : status && !status.accessibility ? "appMirrorMissingAccess" : undefined;
-      if (key) return fill(t(key), { name });
-    }
+    if (code === "appMirrorNotAllowed") return fill(t(appsOf(deviceId).mirror?.signOut ? "appMirrorSignOut" : "appMirrorMissing"), { name });
     return fill(t("appMirrorFailed"), { app: app.name });
   }
 

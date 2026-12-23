@@ -103,6 +103,7 @@ pub fn system() -> System {
             remote_login: true,
             screen_sharing: true,
             device_windows: true,
+            link_priority: true,
             discovery: true,
             keep_awake: true,
             lid_sleep: true,

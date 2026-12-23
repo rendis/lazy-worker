@@ -146,3 +146,30 @@ The desktop gives a program the picture of a window that the person chose, and n
 ### Hiding from a capture
 
 PipeWire tells every program of the person which stream reaches which program, so a capture by another one is known at once, needs no permission, and is told apart from ours (macOS can do neither). With the recorder of GNOME, the window, the icon in the top bar and the one in the dock went away, and came back when it ended. A browser that shares the screen uses the same portal and was not tried apart. The desktop has no way to leave a window out of a capture, so what the person opens on purpose shows in it, and the words of Ubuntu say so.
+
+### An app in a window of another device
+
+Tried in the machine between two accounts that were paired for real, and with the Mac's own encoder, decoder and viewer.
+
+| Tried | Result |
+| --- | --- |
+| Open, click, type, shortcuts, wheel, file dialogs, drag of the window, two apps at once | They work, and what is typed reaches only the app of that window |
+| Someone uses Ubuntu meanwhile | Both windows pause and offer **Resume** |
+| The app closes its last window, the host or the viewer is killed, one minute without use | The other end closes, the app's windows go back, and nothing is left behind |
+| Ubuntu shown by the Mac | Its viewer opened, and its decoder read all 101 pictures of the run |
+| The Mac shown by Ubuntu | Pictures of the Mac's encoder show with the right colors, and Ctrl C arrives as Command C. The Mac's own capture was not tried: it needs its permissions |
+| Shortcuts of a Mac in the Text Editor and the terminal | Copy, paste, select all, by word, to the start and end, and Ctrl C to stop |
+
+- The portal refuses points on a virtual screen, because it checks them against a size that it does not know yet. libei does not.
+- The clock of the last input of GNOME also starts again when a screen comes or goes, and about a second after an app opens. A person never does one thing alone, so one lone input does not pause a window.
+- A second portal identity on the same bus connection is refused, and GTK registers one by itself.
+- In this machine the dock draws nothing when it has more icons than fit, with or without our windows.
+
+## Stage 5: Boards (2026-12-23)
+
+Boards, drawing over the screen, the capture and the export with the desktop's file window work on GNOME with Wayland, with no extension.
+
+- A keyring that is closed is not a lost key: the app asks to open it and leaves the encrypted boards alone.
+- The page cannot move its own window on Wayland, so the desktop moves the bar from the press.
+- WebKit draws no words in the lists of a transparent window, so the lists of the text panel are ours.
+- Handwriting to text uses a part of macOS and is not offered.

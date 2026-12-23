@@ -4,7 +4,7 @@ import { useWordsOf } from "../i18n/systems";
 import { previewSystem } from "./preview/facts";
 
 export type SystemCapability =
-  | "processes" | "jobs" | "terminal" | "applications" | "remoteFiles" | "secrets" | "remoteLogin" | "screenSharing" | "deviceWindows"
+  | "processes" | "jobs" | "terminal" | "applications" | "remoteFiles" | "secrets" | "remoteLogin" | "screenSharing" | "deviceWindows" | "linkPriority"
   | "discovery" | "keepAwake" | "lidSleep" | "notifications" | "clipboard" | "loginItem" | "settings" | "meetings" | "whiteboard"
   | "launcher" | "buttonsOverPage" | "glass" | "captureSignal" | "handwriting";
 export type SystemName = "macos" | "linux" | "windows";

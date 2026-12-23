@@ -1,7 +1,7 @@
 import type { SystemCapability, SystemFacts, SystemName } from "../system";
 
 const every: readonly SystemCapability[] = [
-  "processes", "jobs", "terminal", "applications", "remoteFiles", "secrets", "remoteLogin", "screenSharing", "deviceWindows", "discovery",
+  "processes", "jobs", "terminal", "applications", "remoteFiles", "secrets", "remoteLogin", "screenSharing", "deviceWindows", "linkPriority", "discovery",
   "keepAwake", "lidSleep", "notifications", "clipboard", "loginItem", "settings", "meetings", "whiteboard", "launcher", "buttonsOverPage", "glass", "captureSignal", "handwriting",
 ];
 /** What `platform/windows/mod.rs` declares. */

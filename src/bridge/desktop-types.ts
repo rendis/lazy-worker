@@ -784,8 +784,11 @@ export type RemoteTool = { id: ToolId; running: boolean };
  */
 export type RemoteAppRoute = { through: string; routed: boolean };
 export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean; badge?: string; terminal?: boolean; route?: RemoteAppRoute };
-/** What a device lets another one do with its applications in a window there: whether macOS can share them, and the two permissions it needs. */
-export type AppMirrorStatus = { supported: boolean; screenRecording: boolean; accessibility: boolean };
+/**
+ * What a device lets another one do with its applications in a window there: whether its system can share them, and the two
+ * permissions it needs. `signOut` says that what the person allowed starts with their next session there.
+ */
+export type AppMirrorStatus = { supported: boolean; screenRecording: boolean; accessibility: boolean; signOut?: boolean };
 export type AppMirrorPermission = "screenRecording" | "accessibility";
 /** An application of the device `id` that is shown in a window here. */
 export type AppMirror = { id: string; bundleId: string };
