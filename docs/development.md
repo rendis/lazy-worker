@@ -27,6 +27,8 @@ npm run tauri -- dev
 
 Use `npm run dev` to open the interface in a browser. Browser mode simulates module sessions and saves preferences in browser storage. The installed desktop app runs the native helper and schedule. Add `?onboarding`, `?whatsnew`, `?update=<version>`, `?accessibility=granted` or `required`, or `?lid-external` to the address to see those states.
 
+To run and test on Windows from a Mac, follow [Testing on Windows from a Mac](agents/windows-vm.md).
+
 Run the [contributor checks](../CONTRIBUTING.md#workflow) before opening a pull request. For Rust changes, run `npm run check:rust` to check the app with Clippy. For changes to tests that wait, `npm run test:stress` runs three suites at once for eight rounds. For changes to capture window titles or speaker colors, `npm run test:capture` exercises the Swift classification rules.
 
 For a change to Meetings, two leak checks guard the rule that nothing of a meeting reaches the disk in plain. The first runs in `cargo test`: it puts random markers into a meeting, and looks for them in the vault folder and the system's temporary folder, with a positive control (`nothing_of_a_meeting_reaches_the_disk_in_plain`). The second drives the floating window's page in WebKit and looks for a marker in every file of the browser profile, also with a control: `npm run build`, then `npm run check:leak`. It needs Playwright with its WebKit build, which is not a dependency. Name its package with `PLAYWRIGHT_DIR` (the folder of the `playwright` package) and, when the browser is already downloaded, `PLAYWRIGHT_WEBKIT` (its `pw_run.sh`). A skipped WebKit check means the browser profile was not tested. Look for the positive control and the final `check-meeting-leak: ok`.
