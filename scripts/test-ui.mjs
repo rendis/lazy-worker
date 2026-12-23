@@ -541,6 +541,15 @@ async function run() {
       assert(await p.locator("#pair-device-window .pair-result .guide-actions").isVisible(), "the pairing result does not close by itself");
       assert(await p.locator("#pair-device-window .pair-result .guide-actions button").count() === 2, "the result offers adjust and done");
       assert(await p.locator("#pair-device-window .pair-result .result-next button").count() === 1, "the other direction has its own row under them");
+      // A window that opens from another one shows over it: turning Files on asks for its folders in front of the permissions.
+      await p.locator("#pair-device-window .pair-result .guide-actions button").first().click();
+      await p.locator("#capability-window[data-open] .sensitive-group input[type=checkbox]").first().evaluate(node => node.click());
+      await p.locator("#files-grant-window[data-open]").waitFor({ state: "visible", timeout: 5000 });
+      const front = () => p.evaluate(() => document.elementFromPoint(innerWidth / 2 + 100, innerHeight / 2)?.closest(".log-overlay")?.id);
+      assert(await front() === "files-grant-window", `the folders of Files open in front, got ${await front()}`);
+      await p.keyboard.press("Escape");
+      await p.locator("#files-grant-window").waitFor({ state: "hidden", timeout: 5000 });
+      assert(await front() === "capability-window", "closing the folders goes back to the permissions");
       await ctx.close();
     }
     console.log("  ok  Devices: four tabs, header actions, offline page, Ask for access, owner question, open result");

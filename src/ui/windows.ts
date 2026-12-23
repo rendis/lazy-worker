@@ -80,6 +80,18 @@ function nearestFocusable(node: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+/**
+ * Puts a window over the ones that are open. Every window has the same layer, so the page draws the last one of the
+ * document on top, whichever opened last. It moves while it is still closed, and its opening then moves as always.
+ */
+function raise(shell: HTMLElement): void {
+  const over = stack.map(open => open.shell).filter(open => open.parentElement === shell.parentElement
+    && (shell.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  if (over.length === 0) return;
+  over.reduce((last, open) => last.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING ? open : last).after(shell);
+  void shell.offsetWidth;
+}
+
 export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undefined, options: Options = {}): AppWindow {
   let trigger: HTMLElement | undefined;
   let findTrigger: (() => HTMLElement | null) | undefined;
@@ -90,6 +102,7 @@ export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undef
     open(from?: HTMLElement, focus?: HTMLElement): void {
       trigger = from;
       findTrigger = from ? locator(from) : undefined;
+      if (!api.isOpen()) raise(shell);
       shell.setAttribute("data-open", "");
       shell.inert = false;
       const at = stack.indexOf(entry);
