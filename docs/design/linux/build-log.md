@@ -1,0 +1,63 @@
+# Lazy Worker on Linux: build log
+
+What was observed, newest stage last. The plan is in [plan.md](plan.md).
+
+## Stage 0: machine and risk checks (2026-12-22)
+
+Machine: Ubuntu 26.04 LTS arm64 in UTM (6 cores, 12 GB, virtual GPU), GNOME Shell 50.1 on Wayland. Source: `windows-v1` at d185e75, copied out of the repository. The checks are small programs outside the repository, not app code.
+
+### The app as it is
+
+- `cargo build` passes with 12 warnings. The app opens, shows its first screen and its tray icon.
+- The tray icon is black on GNOME's dark bar and larger than its neighbors. It needs a light, smaller one.
+- The test build fails on one missing name, `imp::symlink`. With that line added in the copy, 1364 tests pass, 80 fail and 13 are ignored. The failures are in `remote::server` (36), `providers` (16), `actions` (17) and 11 others. The stubs explain at least part of them: `local::peer` answers nobody and `UserSession` has no home and no shell. Each one still has to be checked in stage 1.
+
+### Results that fix the design
+
+| Check | Observed | Decision |
+| --- | --- | --- |
+| Global shortcut | The portal asks once, with our combination filled in. A new process and a new login get it with no question | GlobalShortcuts portal |
+| Launcher | Opened by the shortcut over a focused app, it takes the keyboard on native Wayland and on XWayland. Only XWayland puts it where we ask | XWayland for the launcher |
+| Drawing on the screen | An XWayland window of type dock covers the whole screen, stays above a full-screen app, and lets clicks through. Also right at scale 1.25. A utility window does not cover the bar and the dock of the desktop | XWayland, type dock. A GNOME extension is not needed, so it was not tried |
+| Screen and control | The portals give frames, pointer and keyboard. "Remember" survives a new process and a new login. GNOME shows its own sharing mark while it runs | Own host on the portals |
+| Mac viewer | macOS Screen Sharing opened a minimal VNC server on those frames through SSH: picture and keys arrived. It speaks RFB 3.3 to us and did not get past a server without a password; with VNC authentication it opened at once | VNC on `127.0.0.1`, with a new random password for each connection. The SSH link stays the real protection |
+| Audio of one app | Two programs played different tones; the capture of one held no trace of the other | PipeWire stream capture by target |
+| Awake | A process of the desktop session may block idle, sleep and the lid switch. A plain SSH login may not | logind inhibitors, held by the app |
+| Secrets | With automatic login and no password there is no default keyring, and storing waits for a dialog that nobody sees | A time limit, then an explanation; never a hang |
+| SSH rules | Our `sshd` rules pass `sshd -t` on OpenSSH 10.2, apply with a reload, keep key logins with a forced command and `ExposeAuthInfo`, and refuse a password login | Same rules as on the Mac |
+| Administrator prompt | `pkexec` shows GNOME's prompt and names the command, `/usr/bin/id` in the check | `pkexec` with a polkit action of our own, so the prompt says what it is for |
+
+### Voices with `speakrs` 0.8.1, CPU only
+
+`speakrs` (Apache-2.0) runs in Rust the same pipeline that FluidAudio runs on the Mac. It replaces sherpa-onnx in the plan, which the project had already measured as clearly worse (`docs/design/meetings/build-log.md`).
+
+What its authors publish (README of 0.8.1): on AMI with headsets, DER 17.0 % when the window moves every 1 s and 17.4 % every 2 s. They suggest 2 s for meetings. They publish no CPU time and nothing about longer steps.
+
+What we saw on the four AMI meetings that the Mac was measured on, four people each (DER with no collar, overlap counted):
+
+| Window moves every | ES2004a | IS1009a | TS3003a | EN2002a | All |
+| --- | --- | --- | --- | --- | --- |
+| 1 s | 18.7 % | 19.7 % | 17.6 % | 22.0 % | 20.2 % |
+| 2 s | 18.7 % | 20.7 % | not run | not run | – |
+| 3 s | 18.9 % | 19.9 % | 20.8 %, heard 2 of 4 people | 22.8 % | 21.3 % |
+| 5 s | 20.3 % | 27.2 %, heard 3 of 4 people | not run | not run | – |
+
+- **Decision: 2 s**, the step that the authors document for meetings. 3 s looked free on the first two meetings and lost two people on the third. The command line has no step for the CPU; the library does (`SegmentationModel::new`).
+- The Mac's recorded DER over these four is 24.9 %. Its scorer is not in the repository, so the two numbers are close evidence, not a proof that Linux is better.
+- Times are only a rough guide: from 2 to 13 times real time over whole meetings, at every step. The Mac that hosts the machine was busy with other work (load 49 on 12 cores when it was looked at), so they are not a clean measure. In one-minute clips, 3 s was about 3 times faster than 1 s.
+- **Waiting minutes for the voices after a meeting is too long** (owner, 2026-12-22). Stage 6 does the work while the meeting is recorded: each window is analyzed once, as its audio arrives, and the end only groups the voices. It relies on `speakrs` giving access to those two steps apart, which is not checked yet; if it does not, we change that upstream or in a fork.
+- **Alternative from the docs:** NVIDIA's streaming Sortformer v2, which `parakeet-rs` runs in Rust. A [published ONNX export](https://huggingface.co/DimQ1/sortformer-4spk-v2-onnx-int4-cpu) reports 23 to 29 times real time on a CPU with 12 threads. Its limit is four people, so it cannot be the only way.
+- **Discarded:** the cluster-size fix that lets a pyannote 3.1 pipeline use a 3 s step ([arXiv 2606.08505](https://arxiv.org/html/2606.08505)). It changes a setting of AHC clustering; `speakrs` groups with VBx and has no such setting.
+- No more measurements of voices before stage 6.
+
+### Not proven
+
+- Meetings with a GPU, closing a real lid, and x86_64 hardware: this machine cannot show them.
+- Two screens, and scales other than 1 and 1.25.
+- Speed of the screen host: the check sent raw frames of 1280×800.
+- App windows on their own, in either direction.
+
+### Traps of the machine
+
+- With MTU 1500, TLS to some servers (rust-lang.org, crates.io, GitHub downloads) timed out from the machine and not from the Mac: the post-quantum hello takes two packets. MTU 1380 fixes it.
+- Waking the portal over SSH before the desktop is ready leaves it stuck. The app starts inside the session, so this is only a trap for tests.
