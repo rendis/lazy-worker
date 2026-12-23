@@ -480,9 +480,6 @@ fn maintain(inner: Weak<Inner>) {
 /// One look at the links: ends what is no longer shared or did not open in time, opens what is
 /// missing, and tells a device what changed.
 fn pass(inner: &Arc<Inner>) {
-    if inner.stopped.load(Ordering::SeqCst) {
-        return;
-    }
     let wanted = inner.services.wanted();
     let now = Instant::now();
     let limits = inner.limits;
@@ -491,6 +488,10 @@ fn pass(inner: &Arc<Inner>) {
     let mut to_push: Vec<(String, Value)> = Vec::new();
     {
         let mut devices = inner.lock();
+        // Read with the lock held: `stop` empties the list after it says so, and nothing may fill it again.
+        if inner.stopped.load(Ordering::SeqCst) {
+            return;
+        }
         // A device that shares nothing now loses its links, and is told once.
         let gone: Vec<String> = devices.keys().filter(|id| !wanted.contains_key(*id)).cloned().collect();
         for id in gone {
@@ -572,6 +573,9 @@ fn pass(inner: &Arc<Inner>) {
 /// Opens one link and lives with it: serves every stream that the device opens in it, until it
 /// drops or is closed.
 fn run_link(inner: &Arc<Inner>, device: &str, service: &Service, attempt: u64) {
+    if inner.stopped.load(Ordering::SeqCst) {
+        return;
+    }
     let DeviceStream { mut reader, writer, end } = match inner.opener.open(device, service) {
         Ok(stream) => stream,
         Err(code) => return failed(inner, device, service, attempt, code),

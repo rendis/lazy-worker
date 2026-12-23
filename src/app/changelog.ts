@@ -47,6 +47,8 @@ export const releases: readonly Release[] = [
       { en: "In Connect a device, the code field takes what you type at once. So do the name of a file that you rename and the command of an app in AI apps.",
         es: "En Conectar un dispositivo, el campo del código recibe de inmediato lo que escribes. También el nombre de un archivo que cambias y el comando de una app en Apps de IA.",
         on: "macos" },
+      { en: "Lazy Worker uses much less of the processor while its window is open and nothing happens.",
+        es: "Lazy Worker usa mucho menos procesador cuando su ventana está abierta y no pasa nada." },
       { en: "Meetings shows its title again after you unlock it, and its settings no longer say that it is locked when it is open.",
         es: "Reuniones muestra otra vez su título después de desbloquearlas, y sus ajustes ya no dicen que están bloqueadas cuando están abiertas.",
         on: "macos" },

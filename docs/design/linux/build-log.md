@@ -173,3 +173,21 @@ Boards, drawing over the screen, the capture and the export with the desktop's f
 - The page cannot move its own window on Wayland, so the desktop moves the bar from the press.
 - WebKit draws no words in the lists of a transparent window, so the lists of the text panel are ours.
 - Handwriting to text uses a part of macOS and is not offered.
+
+## Stage 8: updates, both packages and speed (2026-12-23)
+
+Tried with three packages signed with a throwaway key and a server of updates inside the machine.
+
+| Tried | Result |
+| --- | --- |
+| Update from the notice | The bar moves, no password is asked, and the app comes back in the new version with What's new |
+| Leave it alone with an update waiting | It updated itself after six minutes and came back |
+| Go back to an older stable version | Ubuntu asks for the password; closing the question changes nothing |
+| A changed package, one with no signature, the same version again | Refused by the side that runs as root |
+| Ask for the update from an SSH session | Refused by the desktop's permissions |
+| Uninstall | Every file of the package goes, the data of the person stays, and the SSH server stays as it was |
+
+- The updater of Tauri asks for a password each time, and after a refusal it asks again in a window of its own and then with `sudo`. So the installed program puts the package in place itself (`platform/linux/install.rs`).
+- An app started as a service of systemd does not come back after its restart, because the service ends with its first process. The desktop opens apps in a scope, where it does. That was the harness, not the app.
+- **Idle with its window open:** 43 % of a processor core before, 9 % after, in a debug build. Two spinners in closed windows kept the page drawing. It helps the Mac too.
+- **Start:** half of it went to finding fonts. WebKit of Linux does not know `system-ui` and looks up every family of the list again for each size and weight, about 0.4 s for each family. With the font of Ubuntu first, the window shows in 1.7 s where it took 3.3 s (debug build).

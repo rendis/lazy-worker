@@ -18,7 +18,7 @@ This guide covers running, building, and releasing Lazy Worker. See [System desi
 
 Install Node.js 22.12 or newer, Rust stable and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On macOS, install Xcode with its command-line tools. The Swift package for speaker recognition requires Swift 6.2. Install the native build tools with `brew install cmake meson ninja`. CMake builds whisper.cpp. Meson and Ninja build the WebRTC echo canceller.
 
-Allow time and network access for the first build. The echo canceller fetches Abseil and links it statically. On Apple silicon, [build.rs](../src-tauri/build.rs) also fetches pinned dependencies for the Meetings helpers, including sherpa-onnx, cohere-asr.c and FluidAudio. The app targets macOS 12. The build script sets `MACOSX_DEPLOYMENT_TARGET=14.2` for the Rust model helpers because Cargo reads the repository's `.cargo/config.toml` when launched from `src-tauri`.
+Allow time and network access for the first build. The echo canceller fetches Abseil and links it statically. On Apple silicon, [build.rs](../src-tauri/build.rs) also fetches pinned dependencies for the Meetings helpers, including sherpa-onnx, cohere-asr.c and FluidAudio (on Ubuntu, `speakrs` tells the voices apart instead). The app targets macOS 12. The build script sets `MACOSX_DEPLOYMENT_TARGET=14.2` for the Rust model helpers because Cargo reads the repository's `.cargo/config.toml` when launched from `src-tauri`.
 
 ```sh
 npm ci

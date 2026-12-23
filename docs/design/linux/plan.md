@@ -36,6 +36,15 @@ This table is the acceptance list. Each row closes with an observed result, not 
 | Hiding our windows from captures | No standard way known | – | Stated limit |
 | Install, update, uninstall | `.deb` and the Tauri updater | 2, 8 | Full |
 
+**State on 2026-12-23:** every row was closed with the installed package on the test machine, except what follows.
+
+| Capability | State |
+| --- | --- |
+| Handwriting to text | Not offered on Ubuntu. It is a part of macOS, and the drawing itself is kept |
+| Hiding our windows from captures | Another program that captures is noticed, and the window and the icons hide. The launcher and the drawing bar show, and so does a still picture of the desktop |
+| App windows of a Mac on Ubuntu | Opened with the Mac's encoder and viewer. A real Mac as the host was not tried: it needs its permissions |
+| Speed on a graphics card, NVIDIA, a real lid, several screens, a pen, x86_64 in use | Not tried. They need a physical device |
+
 ## Stages
 
 Each stage ends with: Mac and Linux suites green, the installed `.deb` exercised, limits and Help of that stage written, and a commit series pushed.
@@ -84,7 +93,7 @@ One Linux host serves both, because GNOME no longer builds VNC by default and th
 
 ### 8. Release candidate
 
-Update from one `.deb` to the next, clean uninstall that asks about the data, x86_64 build from CI, whole parity table again on a fresh snapshot, README, guide and changelog.
+Update from one `.deb` to the next, clean uninstall that keeps the data, x86_64 build from CI, whole parity table again on a fresh snapshot, README, guide and changelog.
 
 ## What Windows taught
 
