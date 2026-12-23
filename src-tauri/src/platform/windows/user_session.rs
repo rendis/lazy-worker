@@ -133,7 +133,9 @@ impl UserSession for Session {
 
     /// PowerShell does not wait for a program with windows, which the installed app is, and both would read the keys.
     fn render_own_line(&self, run: &Run) -> Result<String, Code> {
+        // A resolved path starts with a prefix that not every program reads.
         let program = run.program.to_string_lossy();
+        let program = program.strip_prefix(r"\\?\").unwrap_or(&program);
         let args: Vec<_> = run.args.iter().map(|arg| arg.to_string_lossy()).collect();
         if !run.env.is_empty() || args.iter().any(|arg| arg.contains('"') || arg.ends_with('\\')) {
             return Err(UNSUPPORTED);
@@ -141,7 +143,7 @@ impl UserSession for Session {
         // `Start-Process` gives the arguments as one text, with no quotes of its own.
         let plain = |arg: &str| !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
         let args: Vec<String> = args.iter().map(|arg| if plain(arg) { arg.to_string() } else { format!("\"{arg}\"") }).collect();
-        Ok(format!("Start-Process -Wait -NoNewWindow -FilePath {} -ArgumentList {}", quoted(&program), quoted(&args.join(" "))))
+        Ok(format!("Start-Process -Wait -NoNewWindow -FilePath {} -ArgumentList {}", quoted(program), quoted(&args.join(" "))))
     }
 }
 
@@ -158,7 +160,7 @@ mod tests {
     #[test]
     fn the_line_of_this_program_makes_powershell_wait() {
         let run = |args: &[&str]| Run {
-            program: r"C:\Users\it's me\lazy-worker.exe".into(),
+            program: r"\\?\C:\Users\it's me\lazy-worker.exe".into(),
             args: args.iter().map(Into::into).collect(),
             env: Vec::new(),
             cwd: None,
