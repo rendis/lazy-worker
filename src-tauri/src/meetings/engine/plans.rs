@@ -260,7 +260,8 @@ impl Plans {
     fn load(&self, plan: Plan) -> Option<Stored> {
         let mut inner = self.inner.lock().unwrap();
         if !inner.stored.contains_key(account(plan)) {
-            let stored = self.secrets.get(Self::name(plan)).ok().flatten().and_then(|bytes| serde_json::from_slice::<Raw>(&bytes).ok()).map(Stored::from).filter(|stored| !stored.access.is_empty());
+            // A store that did not answer is no sign-out: the next call asks again.
+            let stored = self.secrets.get(Self::name(plan)).ok()?.and_then(|bytes| serde_json::from_slice::<Raw>(&bytes).ok()).map(Stored::from).filter(|stored| !stored.access.is_empty());
             inner.stored.insert(account(plan), stored);
         }
         inner.stored.get(account(plan)).cloned().flatten()

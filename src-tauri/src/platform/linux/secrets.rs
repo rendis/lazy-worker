@@ -15,7 +15,7 @@ use gtk::{
 };
 use libsecret::{
     password_clear_sync, password_lookup_sync, password_search_sync, password_store_sync, Schema, SchemaAttributeType, SchemaFlags,
-    SearchFlags, COLLECTION_DEFAULT,
+    SearchFlags, Service, COLLECTION_DEFAULT,
 };
 use std::{
     borrow::Cow,
@@ -41,9 +41,10 @@ struct Keyring {
     released: bool,
 }
 
+/// Its own name takes no part in a search: a closed keyring hides that name, and would seem to have none of the secrets.
 fn schema() -> Schema {
     let text = SchemaAttributeType::String;
-    Schema::new("com.rendis.lazyworker.secret", SchemaFlags::NONE, HashMap::from([("service", text), ("account", text)]))
+    Schema::new("com.rendis.lazyworker.secret", SchemaFlags::DONT_MATCH_NAME, HashMap::from([("service", text), ("account", text)]))
 }
 
 /// Ends a call that takes longer than `PATIENCE`. Dropping it lets the call be.
@@ -70,7 +71,11 @@ impl Keyring {
     fn run<T>(&self, name: SecretName, call: impl FnOnce(&Schema, HashMap<&str, &str>, &Cancellable) -> Result<T, Error>) -> Result<T, Code> {
         let service: Cow<str> = service_of(name.service, self.released);
         let limit = Limit::new();
-        call(&schema(), HashMap::from([("service", &*service), ("account", name.account)]), &limit.call).map_err(|_| FAILED)
+        call(&schema(), HashMap::from([("service", &*service), ("account", name.account)]), &limit.call).map_err(|_| {
+            // The library keeps its session with the keyring, which a keyring that started again does not know.
+            Service::disconnect();
+            FAILED
+        })
     }
 }
 
@@ -91,6 +96,11 @@ impl SecretStore for Keyring {
     /// The keyring keeps text, so a secret goes in as base64.
     fn get(&self, name: SecretName) -> Result<Option<Secret>, Code> {
         let found = self.run(name, |schema, names, call| password_lookup_sync(Some(schema), names, Some(call)))?;
+        // A keyring that the person left closed answers like one without the secret. Taken for "none", the app would say
+        // that a key is lost, or make another in its place.
+        if found.is_none() && self.has(name)? {
+            return Err(FAILED);
+        }
         found.map(|text| STANDARD.decode(text.as_bytes()).map(Secret::new).map_err(|_| FAILED)).transpose()
     }
 

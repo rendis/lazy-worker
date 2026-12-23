@@ -218,6 +218,11 @@ body {
   accent-color: #7ce0cf;
 }
 
+/* WebKitGTK already leaves room around the words of a list. */
+:root[data-system="linux"] :is(#options, .question) select {
+  padding-block: 0;
+}
+
 /* Match the demo: in a compound field only the outer frame owns focus. */
 :is(#options, .wx-dialog) .lw-icon-field {
   --focus: #91e5da;

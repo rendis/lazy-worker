@@ -13,8 +13,10 @@ use std::{path::PathBuf, ptr::null_mut};
 
 const FAILED: Code = "windowUnavailable";
 
-/// Chooses XWayland, before GTK starts. A desktop without it gives plain Wayland windows.
-pub fn choose_display() {
+/// Chooses XWayland, before GTK starts. A desktop without it gives plain Wayland windows. The pages ask for files with
+/// the picker of the desktop, and not with the one of GTK 3.
+pub fn prepare() {
+    std::env::set_var("GTK_USE_PORTAL", "1");
     gdk::set_allowed_backends("x11,*");
 }
 

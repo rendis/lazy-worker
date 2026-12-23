@@ -43,7 +43,7 @@ pub use super::{unix::symlink, unsupported::mark_out_of_backup};
 pub use applications::known_app;
 pub use global_shortcut::launcher_shortcuts;
 pub use web_process::watch as watch_web_processes;
-pub use window::{choose_display as prepare_windows, private_profile, DIALOGS_STAY_BEHIND};
+pub use window::{prepare as prepare_windows, private_profile, DIALOGS_STAY_BEHIND};
 
 /// The windows of GTK stand for the floating one of a meeting too.
 pub mod meeting_window {
