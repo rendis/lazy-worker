@@ -4,6 +4,9 @@ use super::Code;
 use std::{net::Ipv4Addr, time::Duration};
 
 pub const DISCOVERY_FAILED: Code = "discoveryFailed";
+/// The port of the SSH server that a pairing window announces.
+#[cfg_attr(windows, allow(dead_code))]
+pub const SSH_PORT: u16 = 22;
 /// The most services that one search follows, so a hostile network cannot make it grow.
 pub const MAX_ANNOUNCED: usize = 64;
 

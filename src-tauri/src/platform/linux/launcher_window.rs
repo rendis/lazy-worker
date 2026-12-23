@@ -40,8 +40,7 @@ impl LauncherWindow for Launcher {
         let (x, y, width, height) = spot(&window::work_area().ok_or(FAILED)?, width.round() as i32, height.round() as i32);
         window.resize(width, height);
         window.move_(x, y);
-        window.show_all();
-        window.present_with_time(gdk::ffi::GDK_CURRENT_TIME as u32);
+        window::present(&window);
         Ok(())
     }
 

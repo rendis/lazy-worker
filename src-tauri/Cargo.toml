@@ -89,6 +89,8 @@ gtk = "0.18"
 libsecret = { version = "0.4", features = ["v0_19"] }
 # What WebKitGTK tells of its processes, which Tauri does not pass on. The version that Tauri already uses.
 webkit2gtk = "2.0"
+# The clock of the X server, without which the desktop refuses the focus to a window. GTK already uses it.
+gdkx11 = "0.18"
 
 # Folders that go to another device (`platform::zip`). The version that the updater of Tauri already uses.
 [target.'cfg(not(target_os = "macos"))'.dependencies]

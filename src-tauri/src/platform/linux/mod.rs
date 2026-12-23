@@ -6,6 +6,7 @@ mod bus;
 pub mod child;
 mod clipboard;
 mod device_info;
+mod discovery;
 mod documents;
 mod entry;
 mod global_shortcut;
@@ -31,7 +32,7 @@ mod web_page;
 mod web_process;
 mod window;
 
-pub use super::unsupported::{discovery, screen, ssh_server};
+pub use super::unsupported::{screen, ssh_server};
 #[cfg(test)]
 pub use super::{unix::symlink, unsupported::mark_out_of_backup};
 
@@ -46,7 +47,7 @@ pub mod meeting_window {
 }
 
 use super::{
-    unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Documents, Jobs, SecretStore, System, SystemSettings, Terminal,
+    unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Documents, Jobs, SecretStore, System, SystemSettings, Terminal,
     UserSession,
 };
 use std::sync::Arc;
@@ -93,6 +94,7 @@ pub fn system() -> System {
             login_item: true,
             settings: true,
             launcher: true,
+            discovery: true,
             ..Capabilities::none()
         },
         ..unsupported::system()
@@ -142,4 +144,8 @@ pub fn settings() -> Arc<dyn SystemSettings> {
 
 pub fn terminal() -> Arc<dyn Terminal> {
     terminal::adapter()
+}
+
+pub fn discovery() -> Arc<dyn Discovery> {
+    discovery::adapter()
 }

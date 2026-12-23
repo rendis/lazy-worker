@@ -3,7 +3,7 @@ import { system } from "../bridge/system";
 
 /** Every system but macOS writes its shortcuts in words, and holds those of an app with Ctrl. */
 const mac = system.name === "macos";
-/** The modifiers as the keyboards of this system print them, in the order that it writes them. */
+/** The modifiers as the keyboards of this system print them, as `ORDER` puts them. */
 const MODIFIERS = mac
   ? { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" }
   : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: system.name === "windows" ? "Win" : "Super" };
@@ -42,14 +42,14 @@ export function isModifierKey(code: string): boolean {
   return MODIFIER_CODES.has(code);
 }
 
+type Modifier = keyof typeof MODIFIERS;
+/** macOS puts ⌘ beside the key, and the others start with the key of the system. */
+const ORDER: readonly Modifier[] = mac ? ["ctrl", "alt", "shift", "cmd"] : ["cmd", "ctrl", "alt", "shift"];
+const modifierParts = (held: Record<Modifier, boolean>): string[] => ORDER.filter(name => held[name]).map(name => MODIFIERS[name]);
+
 /** Formats currently held modifier keys as individual keycap glyphs while recording a shortcut. */
 export function heldModifierParts(event: KeyboardEvent): string[] {
-  const parts: string[] = [];
-  if (event.ctrlKey) parts.push(MODIFIERS.ctrl);
-  if (event.altKey) parts.push(MODIFIERS.alt);
-  if (event.shiftKey) parts.push(MODIFIERS.shift);
-  if (event.metaKey) parts.push(MODIFIERS.cmd);
-  return parts;
+  return modifierParts({ ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, cmd: event.metaKey });
 }
 
 /** Formats currently held modifier keys for live feedback while recording a shortcut. */
@@ -102,13 +102,7 @@ export function keyFromEvent({ code, key }: Pick<KeyboardEvent, "code" | "key">,
 export function shortcutParts(shortcut: LauncherShortcut, spaceLabel = "Space"): string[] {
   const key = shortcut.key.trim().toLowerCase();
   if (!key) return [];
-  const parts: string[] = [];
-  if (shortcut.ctrl) parts.push(MODIFIERS.ctrl);
-  if (shortcut.alt) parts.push(MODIFIERS.alt);
-  if (shortcut.shift) parts.push(MODIFIERS.shift);
-  if (shortcut.cmd) parts.push(MODIFIERS.cmd);
-  parts.push(key === "space" ? spaceLabel : KEY_LABELS[key] ?? key.toUpperCase());
-  return parts;
+  return [...modifierParts(shortcut), key === "space" ? spaceLabel : KEY_LABELS[key] ?? key.toUpperCase()];
 }
 
 /** Writes a shortcut as this system does (`⌥Space` on macOS, `Alt+Space` elsewhere). */

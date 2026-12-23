@@ -64,6 +64,11 @@ html[data-preview] #launcher {
   border-radius: 0;
 }
 
+:root[data-system="linux"] #launcher {
+  /* No desktop blurs what is behind a window, so nothing of it shows. */
+  background: var(--panel);
+}
+
 :root[data-look="glass"] #launcher,
 :root[data-look="blur"] #launcher {
   background: var(--panel-tint);

@@ -30,6 +30,17 @@ pub fn of(native: Native) -> gtk::Window {
     unsafe { gtk::Window::from_glib_none(native.window.cast()) }
 }
 
+/// Brings a window to the front with the keyboard. The desktop gives it only to a request that says when the person asked.
+pub fn present(window: &gtk::Window) {
+    window.show_all();
+    let now = window.window().and_then(|window| {
+        // The clock comes back as a change of a property, which the window must hear.
+        window.set_events(window.events() | gdk::EventMask::PROPERTY_CHANGE_MASK);
+        window.downcast::<gdkx11::X11Window>().ok().map(|window| gdkx11::functions::x11_get_server_time(&window))
+    });
+    window.present_with_time(now.unwrap_or(gdk::ffi::GDK_CURRENT_TIME as u32));
+}
+
 /// The free area of the screen where the pointer is, without the bars of the desktop.
 pub fn work_area() -> Option<gdk::Rectangle> {
     let display = gdk::Display::default()?;

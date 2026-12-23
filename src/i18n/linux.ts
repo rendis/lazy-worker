@@ -47,6 +47,9 @@ export const linuxMessages: Record<Language, Partial<Record<Message, string>>> =
     helpProvidersSummary: "Add an AI service with your own key, such as OpenRouter. The key stays in the keyring of the device that holds it.",
     helpKeepAwakeStep3Text: "Keep the screen on stops the screen from turning off. Stay awake says when the device stays awake: On charger or Always. Stay awake with the lid closed does the same with the lid.",
     shortcutInvalid: "Include Ctrl, Alt or Super with a key (or use F1–F12).",
+    launcherShortcutOffHint: "Choose a shortcut to turn it on. The desktop then asks you once whether Lazy Worker may use it.",
+    whiteboardShortcutOffHint: "Choose a shortcut to turn it on. The desktop then asks you once whether Lazy Worker may use it.",
+    onboardingLidNote: "Only while Keep awake is on.",
   },
   es: {
     homeNoDevicesBothHint: "Conecta un dispositivo para usarlo desde aquí.",
@@ -93,5 +96,8 @@ export const linuxMessages: Record<Language, Partial<Record<Message, string>>> =
     helpProvidersSummary: "Añade un servicio de IA con tu propia clave, como OpenRouter. La clave queda en el depósito de claves del dispositivo que la guarda.",
     helpKeepAwakeStep3Text: "Mantener la pantalla encendida evita que la pantalla se apague. Seguir despierto dice cuándo no se duerme el dispositivo: Con cargador o Siempre. Seguir despierto con la tapa cerrada hace lo mismo con la tapa.",
     shortcutInvalid: "Usa Ctrl, Alt o Super junto con otra tecla (o usa F1–F12).",
+    launcherShortcutOffHint: "Elige un atajo para encenderlo. El escritorio te preguntará una vez si Lazy Worker puede usarlo.",
+    whiteboardShortcutOffHint: "Elige un atajo para encenderlo. El escritorio te preguntará una vez si Lazy Worker puede usarlo.",
+    onboardingLidNote: "Solo mientras Mantener despierto está encendido.",
   },
 };

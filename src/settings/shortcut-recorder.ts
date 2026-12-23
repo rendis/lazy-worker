@@ -1,4 +1,4 @@
-import { desktop, type LauncherShortcut, type LauncherShortcutStatus } from "../bridge/desktop";
+import { defaultLauncherShortcut, desktop, type LauncherShortcut, type LauncherShortcutStatus } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { h, setAttribute, setDisabled } from "../ui/dom";
 import { setHidden } from "../ui/motion";
@@ -36,7 +36,8 @@ export function mountShortcutRecorder(host: SettingsHost, key: ShortcutKey, choo
     const parts = shortcutParts(shortcut, spaceWord);
     const formatted = formatShortcut(shortcut, spaceWord);
     const hasKey = parts.length > 0;
-    const controlsDisabled = !loaded || !shortcut.enabled;
+    // Where a shortcut starts off, a choice of keys turns it on.
+    const controlsDisabled = !loaded || (!shortcut.enabled && defaultLauncherShortcut.enabled);
     enabled.checked = shortcut.enabled;
     setDisabled(enabled, !loaded);
     for (const button of buttons) setDisabled(button, controlsDisabled);
@@ -75,7 +76,7 @@ export function mountShortcutRecorder(host: SettingsHost, key: ShortcutKey, choo
       }
 
       if (clearBtn) {
-        const canClear = showAssignedKey && !active;
+        const canClear = shortcut.enabled && showAssignedKey && !active;
         setHidden(clearBtn, !canClear);
         setDisabled(clearBtn, controlsDisabled);
         const clearLabel = host.translate("launcherShortcutClear");
@@ -96,7 +97,7 @@ export function mountShortcutRecorder(host: SettingsHost, key: ShortcutKey, choo
       const presetLabel = h("span", { class: "shortcut-presets-label" }, host.translate("launcherSuggestedLabel"));
       const presetButtons = presets.map(entry => {
         const label = formatShortcut(entry.shortcut, spaceWord);
-        const selected = showAssignedKey && sameShortcut(entry.shortcut, shortcut);
+        const selected = shortcut.enabled && showAssignedKey && sameShortcut(entry.shortcut, shortcut);
         const conflicted = entry.conflict !== undefined;
         const tag = entry.conflict === "system"
           ? host.translate("launcherConflictTag")
