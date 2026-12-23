@@ -50,6 +50,11 @@ pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
 pub const RECONNECT_WAIT: Duration = Duration::from_secs(20);
 /// How often a waiting connection looks for the link again.
 const RECONNECT_POLL: Duration = Duration::from_millis(250);
+/// How often this side asks a control link for a sign of life, and how long the answer may take. The SSH of
+/// the device that dialed notices a dead connection within about 15 s, but the server here never asks, so
+/// the device would look reachable long after it left the network. The two together keep that same time.
+const BEAT: Duration = Duration::from_secs(5);
+const BEAT_ANSWER: Duration = Duration::from_secs(10);
 /// The longest status line of the hub.
 const MAX_ANSWER: usize = 256;
 /// Tells the main window that a hub sent what it shares: when its link comes up, and on each change.
@@ -169,6 +174,8 @@ pub struct HubChannels {
     answer: Duration,
     /// How long a new connection waits for a link that is down. A test uses a shorter one.
     reconnect: Duration,
+    /// `BEAT` and `BEAT_ANSWER`. A test uses shorter ones.
+    beat: (Duration, Duration),
     log: Option<Arc<Log>>,
 }
 
@@ -178,7 +185,13 @@ impl HubChannels {
     }
 
     pub fn with(log: Option<Arc<Log>>, answer: Duration) -> Self {
-        Self { inner: Mutex::default(), answer, reconnect: RECONNECT_WAIT.min(answer), log }
+        Self { inner: Mutex::default(), answer, reconnect: RECONNECT_WAIT.min(answer), beat: (BEAT, BEAT_ANSWER), log }
+    }
+
+    #[cfg(test)]
+    pub fn beating(mut self, every: Duration, answer: Duration) -> Self {
+        self.beat = (every, answer);
+        self
     }
 
     /// The link of a hub for a service while it is up, waiting up to `reconnect` for one that is down.
@@ -223,6 +236,9 @@ impl HubChannels {
             old.close();
         }
         on_change(true);
+        if key.1 == Service::Control {
+            self.watch(&link);
+        }
         link.wait();
         let removed = {
             let mut inner = self.lock();
@@ -235,6 +251,26 @@ impl HubChannels {
         };
         if removed {
             on_change(false);
+        }
+    }
+
+    /// Asks a control link for a sign of life until it ends, and ends one that gives none: a stream that the
+    /// other side accepts and says so, like any other.
+    fn watch(&self, link: &mux::Link) {
+        let (every, answer) = self.beat;
+        while !link.wait_timeout(every) {
+            let alive = match link.open() {
+                Ok(stream) => {
+                    let answered = read_answer(&stream, answer).is_some();
+                    stream.end();
+                    answered
+                }
+                // A full link is a busy one.
+                Err(code) => code == "streamsFull",
+            };
+            if !alive {
+                link.close();
+            }
         }
     }
 

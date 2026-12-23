@@ -284,6 +284,37 @@ mod tests {
     }
 
     #[test]
+    fn a_link_whose_device_left_without_a_word_ends_and_one_that_answers_stays() {
+        let channels = Arc::new(HubChannels::new(None).beating(Duration::from_millis(20), Duration::from_millis(300)));
+        let hold = |there: LocalStream| {
+            let channels = channels.clone();
+            thread::spawn(move || channels.hold(ID_B, Service::Control, there))
+        };
+        let (here, there) = LocalStream::pair().unwrap();
+        let beats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accept: mux::Accept = {
+            let beats = beats.clone();
+            Arc::new(move |mut stream| {
+                beats.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = stream.write_all(b"{\"ok\":\"stream\"}\n");
+            })
+        };
+        let held = hold(there);
+        let link = mux::Link::start(here, Some(accept)).unwrap();
+        until("it is asked again and again", || beats.load(std::sync::atomic::Ordering::SeqCst) > 5);
+        assert!(channels.ready(ID_B, &Service::Control));
+        link.close();
+        held.join().unwrap();
+
+        // Nobody reads this end, and it stays open: a device that lost its network.
+        let (_silent, there) = LocalStream::pair().unwrap();
+        let held = hold(there);
+        until("the link is up", || channels.ready(ID_B, &Service::Control));
+        held.join().unwrap();
+        assert!(!channels.ready(ID_B, &Service::Control));
+    }
+
+    #[test]
     fn a_shell_needs_its_grant_relays_both_ways_and_ends_with_the_grant() {
         let rig = Rig::new("control-shell");
         assert_eq!(rig.shell().err(), Some("notPermitted"));
