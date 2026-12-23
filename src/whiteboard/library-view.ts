@@ -11,6 +11,7 @@
  * - One window names a folder (with its 6 colors and a live preview) or a board, and says there what went wrong.
  */
 import { readBoardFile } from "./engine/media";
+import { BOARD_FILES } from "./keys";
 import { defaultBoardPaper } from "./engine/preferences";
 import "./library.css";
 import {
@@ -383,7 +384,7 @@ export function mountWhiteboardLibrary(root: HTMLElement, host: LibraryHost): Wh
     });
   }
 
-  const importInput = h("input", { type: "file", accept: ".lwboard,application/json" });
+  const importInput = h("input", { type: "file", accept: BOARD_FILES });
   hideNow(importInput, true);
   importInput.addEventListener("change", async () => {
     const file = importInput.files?.[0];

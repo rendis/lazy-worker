@@ -96,6 +96,12 @@ pub trait WhiteboardHost: Send + Sync {
     /// Positions and shows/hides the floating controls panel without stealing focus. Main thread only.
     fn configure_controls(&self, window: Native, frame: Frame, visible: bool) -> Result<(), Code>;
 
+    /// Moves the controls with the pointer until its button is up. False where the system drags them like any window.
+    /// Main thread only.
+    fn drag_controls(&self, _window: Native) -> bool {
+        false
+    }
+
     /// Dresses a Tauri window as the movable/resizable Board window. Main thread only.
     fn dress_board(&self, window: Native) -> Result<Look, Code>;
 

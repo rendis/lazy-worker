@@ -180,7 +180,7 @@ function makeGrip(): HTMLSpanElement {
       openSubmenu = "none";
       render();
     }
-    void desktop.startWindowDrag();
+    void desktop.requestWhiteboardScreenAction("moveBar");
   });
   return grip;
 }

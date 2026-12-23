@@ -630,6 +630,15 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
     if action == "clear" {
         return clear_screen(app);
     }
+    if action == "moveBar" {
+        let bar = app.get_webview_window(LABEL_CONTROLS).ok_or("whiteboardNotActive")?;
+        let dragged = bar.clone();
+        return platform::with_native(&bar, move |native| {
+            if !dragged.state::<platform::System>().whiteboard_host.drag_controls(native) {
+                let _ = dragged.start_dragging();
+            }
+        });
+    }
     // Asked with the camera open, before the person chooses an area. The page explains the permission.
     if action == "captureAccess" {
         return screen_allowed(app);

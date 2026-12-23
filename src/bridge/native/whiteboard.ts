@@ -59,6 +59,7 @@ export type WhiteboardOverlayUiState = {
 };
 
 export type WhiteboardScreenAction =
+  | "moveBar"
   | `captureStart:${string}`
   | `captureEnd:${string}`
   | "captureAccess"

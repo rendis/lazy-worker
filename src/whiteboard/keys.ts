@@ -3,6 +3,9 @@
  * and Linux edit with Ctrl, so there Alt does it, as in any of their apps.
  */
 import { system } from "../bridge/system";
+
+/** What a picker of exported boards offers. The one of Linux knows no endings, only kinds, and a board has none there. */
+export const BOARD_FILES = system.name === "linux" ? "" : ".lwboard,application/json";
 import { commandDown, commandKey, joinKeys } from "../ui/shortcut";
 
 export { commandDown };

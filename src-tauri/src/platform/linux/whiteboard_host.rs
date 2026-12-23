@@ -18,6 +18,8 @@ use gtk::{
 use std::{cell::RefCell, fs, io::Cursor, sync::Arc, time::Duration};
 
 const CAPTURE_FAILED: Code = "captureFailed";
+/// How often the bar follows the pointer.
+const DRAG_STEP: Duration = Duration::from_millis(8);
 /// How long the desktop has for a picture of the screen, with its one question to the person.
 const CAPTURE_WAIT: Duration = Duration::from_secs(60);
 
@@ -131,6 +133,20 @@ fn note_tool(window: &gtk::Window, frame: Option<Frame>) {
     });
 }
 
+/// Follows a tool that the person drags, so the pointer keeps reaching it.
+fn follow(window: &gtk::Window) {
+    window.connect_configure_event(|window, event| {
+        let ((x, y), (width, height)) = (event.position(), event.size());
+        let frame = Frame { x: x.into(), y: y.into(), width: width.into(), height: height.into() };
+        change(|shown| {
+            if let Some((_, place)) = shown.tools.iter_mut().find(|(tool, _)| tool == window) {
+                *place = frame;
+            }
+        });
+        false
+    });
+}
+
 impl WhiteboardHost for Host {
     fn is_main_thread(&self) -> bool {
         gtk::is_initialized_main_thread()
@@ -186,6 +202,7 @@ impl WhiteboardHost for Host {
         float(&window, gdk::WindowTypeHint::Dock);
         // A click on the bar leaves the keyboard where it is.
         window.set_accept_focus(false);
+        follow(&window);
         Ok(Look::Plain)
     }
 
@@ -202,8 +219,26 @@ impl WhiteboardHost for Host {
         Ok(())
     }
 
+    /// The desktop moves no dock. The pointer is read, since GTK sends what it does over the drawing to that window.
+    fn drag_controls(&self, native: Native) -> bool {
+        let window = window::of(native);
+        let screen = gdk::Screen::default().and_then(|screen| screen.root_window());
+        let pointer = gdk::Display::default().and_then(|display| display.default_seat()).and_then(|seat| seat.pointer());
+        let (Some(screen), Some(pointer)) = (screen, pointer) else { return false };
+        let (_, start_x, start_y, _) = screen.device_position(&pointer);
+        let (left, top) = window.position();
+        glib::timeout_add_local(DRAG_STEP, move || {
+            let (_, x, y, held) = screen.device_position(&pointer);
+            window.move_(left + x - start_x, top + y - start_y);
+            glib::ControlFlow::from(held.contains(gdk::ModifierType::BUTTON1_MASK) && window.is_visible())
+        });
+        true
+    }
+
     fn dress_board(&self, native: Native) -> Result<Look, Code> {
-        float(&window::of(native), gdk::WindowTypeHint::Dialog);
+        let window = window::of(native);
+        float(&window, gdk::WindowTypeHint::Dialog);
+        follow(&window);
         Ok(Look::Plain)
     }
 
