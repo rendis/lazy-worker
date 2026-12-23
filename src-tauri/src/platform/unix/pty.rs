@@ -26,7 +26,7 @@ impl Pty {
         let (mut controller, mut side) = (-1, -1);
         let mut size = window(rows, cols);
         // SAFETY: `openpty` writes two descriptors and reads the size, all of which outlive the call.
-        if unsafe { libc::openpty(&mut controller, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) } != 0 {
+        if unsafe { libc::openpty(&mut controller, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut size) } != 0 {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: `openpty` returned two new descriptors that nothing else owns.
@@ -41,7 +41,7 @@ impl Pty {
         unsafe {
             command.pre_exec(|| {
                 reset_signals();
-                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY.into(), 0) < 0 {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(io::Error::last_os_error());
                 }
                 Ok(())

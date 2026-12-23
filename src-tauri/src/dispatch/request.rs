@@ -134,6 +134,7 @@ pub enum Request {
     GetScreenSharing,
     /// Turns on Screen Sharing with one administrator prompt. Only the person at this device does it.
     EnableScreenSharing,
+    DisableScreenSharing,
     OpenScreenSharingSettings,
     /// Opens Privacy & Security at Full Disk Access, so the person can allow Lazy Worker to read protected folders. Only the person at this device does it.
     OpenFullDiskAccess,

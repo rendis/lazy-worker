@@ -1,22 +1,22 @@
-//! The screen of a device, through the screen sharing service of its system (`platform::ScreenSharing`). We use it as it
-//! is: the system decides who gets in. Lazy Worker adds one permission, Screen, that the person at the exposed device
-//! sets. This module says what is still wrong with the service, and carries the screen of another device over SSH.
+//! The screen of a device (`platform::ScreenSharing`): the service of its system, used as it is, or a host of ours where
+//! the system has none. Lazy Worker adds one permission, Screen, that the person at the exposed device sets. This module
+//! says what is still wrong with it, and carries the screen of another device over SSH.
 //!
 //! # The path of a screen
 //!
 //! The screen never goes over the network on its own. The controller listens on `127.0.0.1`, on a port the system gives
 //! out (`Relay`), and opens the viewer of the system there. Each connection that the viewer makes is one stream on the
 //! link `mux:screen` (`super::stream::SshStreams`). The device checks Control and Screen at the link and on every stream,
-//! and relays each stream to its own service on `127.0.0.1:5900` (`serve_stream`). The listener ends when it held no
+//! and relays each stream to the service of its system on the loopback, or answers it itself (`serve_stream`). The listener ends when it held no
 //! connection for `IDLE`, when the device refuses the screen, when the device is removed, and when the app quits. Nothing
 //! logs what a screen carries.
 
 use super::{
     destination::Destination,
-    server::StreamServe,
+    server::{ScreenServe, StreamServe},
 };
 use crate::{
-    platform::{self, Code, Duplex, Pane, ScreenState, SCREEN_PORT},
+    platform::{self, Code, Duplex, Pane, ScreenHost, ScreenState},
     providers::{DeviceStream, StreamEnd},
 };
 use std::{
@@ -73,6 +73,12 @@ fn verdict(state: ScreenState) -> Result<(), Code> {
     }
 }
 
+/// Turns it off, where the switch is ours, and says the state after.
+pub fn disable() -> Result<ScreenState, Code> {
+    platform::screen().disable()?;
+    Ok(status())
+}
+
 /// Opens the settings of the system at its screen sharing.
 pub fn open_settings() -> Result<(), Code> {
     platform::settings().open(Pane::ScreenSharing).map_err(|_| "sharingSettingsFailed")
@@ -80,14 +86,17 @@ pub fn open_settings() -> Result<(), Code> {
 
 /// Opens the viewer of the system on the listener of the device's screen. The host of the device is never in it: the
 /// screen goes through the listener here. It starts a program, so call it off the main thread.
-pub fn open(destination: &Destination, port: u16) -> Result<(), Code> {
-    platform::screen().open_viewer(destination.user(), port)
+pub fn open(name: &str, destination: &Destination, password: Option<&str>, port: u16) -> Result<(), Code> {
+    platform::screen().open_viewer(&platform::SeenScreen { name, user: destination.user(), password, port })
 }
 
-/// Readies a stream of a device to the service here: a connection to it on loopback, made before
-/// the stream hears `ok`, so a screen that is off is refused (`screenOff`).
-pub fn serve_stream() -> Result<StreamServe, &'static str> {
-    serve_stream_to(SocketAddr::from((Ipv4Addr::LOCALHOST, SCREEN_PORT)))
+/// Readies a stream of a device to the screen here, before the stream hears `ok`, so a screen that is off is refused
+/// (`screenOff`): a connection to the service on loopback, or the host of ours.
+pub fn serve_stream() -> Result<ScreenServe, &'static str> {
+    Ok(match platform::screen().host()? {
+        ScreenHost::Service(address) => ScreenServe { password: None, serve: serve_stream_to(address)? },
+        ScreenHost::Own { password, serve } => ScreenServe { password: Some(password), serve },
+    })
 }
 
 fn serve_stream_to(address: SocketAddr) -> Result<StreamServe, &'static str> {
@@ -243,13 +252,13 @@ impl Relay {
     }
 
     /// Opens one stream and closes it, so a device that refuses the screen says why before Screen
-    /// Sharing opens. A refusal for access ends the listener.
-    pub fn probe(&self) -> Result<(), &'static str> {
+    /// Sharing opens, and tells the password of a screen that has one of ours. A refusal for access ends the listener.
+    pub fn probe(&self) -> Result<Option<String>, &'static str> {
         let answered = (self.shared.opener)().and_then(answer);
         match answered {
-            Ok(stream) => {
+            Ok((stream, password)) => {
                 stream.end.close();
-                Ok(())
+                Ok(password)
             }
             Err(code) => {
                 if lost_access(code) {
@@ -303,7 +312,7 @@ fn serve(client: TcpStream, shared: &Shared) {
         open.insert(id, listed);
     }
     match (shared.opener)().and_then(answer) {
-        Ok(stream) => splice(client, stream),
+        Ok((stream, _)) => splice(client, stream),
         Err(code) => {
             crate::platform::end_tcp(&client);
             if lost_access(code) {
@@ -320,8 +329,8 @@ fn serve(client: TcpStream, shared: &Shared) {
 }
 
 /// Reads the status line of a new stream, byte by byte, so nothing of the screen after it is taken.
-/// A device that never answers is cut after `ANSWER_TIMEOUT`.
-fn answer(mut stream: DeviceStream) -> Result<DeviceStream, &'static str> {
+/// A device that never answers is cut after `ANSWER_TIMEOUT`. The password comes with a screen that needs one.
+fn answer(mut stream: DeviceStream) -> Result<(DeviceStream, Option<String>), &'static str> {
     let (answered, waiting) = mpsc::channel::<()>();
     let watched = stream.end.clone();
     thread::spawn(move || {
@@ -345,7 +354,7 @@ fn answer(mut stream: DeviceStream) -> Result<DeviceStream, &'static str> {
         return Err(reason);
     }
     match stream_status(&line) {
-        Ok(()) => Ok(stream),
+        Ok(password) => Ok((stream, password)),
         Err(code) => {
             stream.end.close();
             Err(code)
@@ -353,12 +362,13 @@ fn answer(mut stream: DeviceStream) -> Result<DeviceStream, &'static str> {
     }
 }
 
-/// `{"ok":"stream"}`, or the word of a refusal that this app knows. Nothing else of its text.
-fn stream_status(line: &[u8]) -> Result<(), &'static str> {
-    const KNOWN: &[&str] = &["notPermitted", "notPaired", "screenNotAllowed", "screenOff", "busy", "streamsFull", "streamInvalid"];
+/// `{"ok":"stream"}`, with the password when there is one, or the word of a refusal that this app knows. Nothing else of
+/// its text.
+fn stream_status(line: &[u8]) -> Result<Option<String>, &'static str> {
+    const KNOWN: &[&str] = &["notPermitted", "notPaired", "screenNotAllowed", "screenOff", "screenLocked", "busy", "streamsFull", "streamInvalid"];
     let value: serde_json::Value = serde_json::from_slice(line).map_err(|_| "screenOpenFailed")?;
     if value.get("ok").and_then(|ok| ok.as_str()) == Some("stream") {
-        return Ok(());
+        return Ok(value.get("password").and_then(|password| password.as_str()).map(str::to_owned));
     }
     let code = value.get("error").and_then(|code| code.as_str()).unwrap_or_default();
     Err(KNOWN.iter().find(|known| **known == code).copied().unwrap_or("screenOpenFailed"))
@@ -370,7 +380,7 @@ mod tests {
 
     #[test]
     fn the_verdict_names_what_is_still_wrong() {
-        let good = ScreenState { on: true, user_allowed: Some(true) };
+        let good = ScreenState { on: true, user_allowed: Some(true), ours: false };
         assert_eq!(verdict(good), Ok(()));
         assert_eq!(verdict(ScreenState { user_allowed: None, ..good }), Ok(()));
         assert_eq!(verdict(ScreenState { on: false, ..good }), Err("screenStillOff"));
@@ -530,7 +540,8 @@ mod tests {
 
     #[test]
     fn only_known_words_of_a_refusal_come_through() {
-        assert_eq!(stream_status(br#"{"ok":"stream"}"#), Ok(()));
+        assert_eq!(stream_status(br#"{"ok":"stream"}"#), Ok(None));
+        assert_eq!(stream_status(br#"{"ok":"stream","password":"aB3dE6gH"}"#), Ok(Some("aB3dE6gH".into())));
         assert_eq!(stream_status(br#"{"ok":"shell"}"#), Err("screenOpenFailed"));
         assert_eq!(stream_status(br#"{"error":"screenOff","x":"<b>"}"#), Err("screenOff"));
         assert_eq!(stream_status(br#"{"error":"<script>"}"#), Err("screenOpenFailed"));

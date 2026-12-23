@@ -5,7 +5,7 @@
 //! Both commands need root. The person gives that once, as `lid.rs` does for the lid: a sudoers rule lets this user run
 //! these two `ifconfig` commands and nothing else, without a password.
 
-use crate::platform::{Code, LinkPriority, LINK_PRIORITY_CANCELED, LINK_PRIORITY_FAILED};
+use crate::platform::{link_priority::LINK_PRIORITY_FAILED, Code, LinkPriority, LINK_PRIORITY_CANCELED};
 use std::{
     path::Path,
     process::Stdio,

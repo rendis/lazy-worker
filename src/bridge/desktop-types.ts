@@ -844,7 +844,8 @@ export type RemoteAccess = {
   macosMajor: number | null;
 };
 /** The state of Screen Sharing on a device. `userAllowed` is `null` when the system gave no answer. */
-export type ScreenSharing = { on: boolean; userAllowed: boolean | null };
+/** `ours` says that the switch is here and not in the settings of the system. */
+export type ScreenSharing = { on: boolean; userAllowed: boolean | null; ours?: boolean };
 /** Whether this device lets another one pair with it. `expires` is Unix seconds. */
 export type PairingState = { open: boolean; expires: number | null; attemptsLeft: number };
 /** What this device shows while it waits for another one to pair. `account` is the name the other device types. */

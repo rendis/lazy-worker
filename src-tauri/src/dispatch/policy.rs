@@ -150,6 +150,7 @@ impl Request {
             | Self::InstallSshClient
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
+            | Self::DisableScreenSharing
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
@@ -512,6 +513,7 @@ impl Request {
             | Self::InstallSshClient
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
+            | Self::DisableScreenSharing
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
@@ -839,6 +841,7 @@ impl Request {
             | Self::OpenSharingSettings
             | Self::GetScreenSharing
             | Self::EnableScreenSharing
+            | Self::DisableScreenSharing
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }

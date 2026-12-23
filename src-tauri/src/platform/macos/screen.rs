@@ -1,14 +1,17 @@
 //! The macOS adapter of `ScreenSharing`: the Screen Sharing service of the system, and its app as the viewer.
 
 use super::administrator::{self, group_allows, group_step, LAUNCHCTL};
-use crate::platform::{safe_current_user, safe_user, screen::SCREEN_PORT, Code, ScreenSharing, ScreenState};
+use crate::platform::{safe_current_user, safe_user, Code, ScreenHost, ScreenSharing, ScreenState, SeenScreen};
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSString, NSURL};
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpStream},
-    process::Stdio,
     sync::Arc,
     time::Duration,
 };
 
+/// Where the service listens (RFB). Only the relay of a stream reaches it, on the loopback.
+const ADDRESS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 5900);
 const GROUP: &str = "com.apple.access_screensharing";
 const SERVICE: &str = "system/com.apple.screensharing";
 const SERVICE_PLIST: &str = "/System/Library/LaunchDaemons/com.apple.screensharing.plist";
@@ -36,18 +39,24 @@ fn enable_script(user: &str) -> Option<String> {
     ))
 }
 
-/// The address that opens a listener of this Mac: the user of the device, and the loopback with its port, nothing else.
-fn vnc_url(user: &str, port: u16) -> Option<String> {
-    safe_user(user).then(|| format!("vnc://{user}@127.0.0.1:{port}"))
+/// The address that opens a listener of this Mac: the user of the device, the password of a screen that is ours, and the
+/// loopback with its port, nothing else.
+fn vnc_url(user: &str, password: Option<&str>, port: u16) -> Option<String> {
+    let plain = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    if !safe_user(user) || !password.is_none_or(plain) {
+        return None;
+    }
+    let password = password.map(|word| format!(":{word}")).unwrap_or_default();
+    Some(format!("vnc://{user}{password}@127.0.0.1:{port}"))
 }
 
 impl ScreenSharing for Service {
     /// The service listens only while it is on, and the system starts it on the first connection.
     fn status(&self) -> ScreenState {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, SCREEN_PORT));
         ScreenState {
-            on: TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok(),
+            on: TcpStream::connect_timeout(&ADDRESS, Duration::from_millis(500)).is_ok(),
             user_allowed: safe_current_user().and_then(|user| group_allows(&user, GROUP)),
+            ours: false,
         }
     }
 
@@ -56,10 +65,15 @@ impl ScreenSharing for Service {
         administrator::run(&script, "Lazy Worker needs your permission to turn on screen sharing on this device.", FAILED)
     }
 
-    fn open_viewer(&self, user: &str, port: u16) -> Result<(), Code> {
+    fn host(&self) -> Result<ScreenHost, Code> {
+        Ok(ScreenHost::Service(ADDRESS))
+    }
+
+    /// The system opens the address by itself: the arguments of a program would show the password to other users.
+    fn open_viewer(&self, seen: &SeenScreen<'_>) -> Result<(), Code> {
         const NOT_OPEN: Code = "screenOpenFailed";
-        let opened = crate::spawn::command("/usr/bin/open").arg(vnc_url(user, port).ok_or(NOT_OPEN)?).stdin(Stdio::null()).status();
-        opened.is_ok_and(|status| status.success()).then_some(()).ok_or(NOT_OPEN)
+        let url = NSURL::URLWithString(&NSString::from_str(&vnc_url(seen.user, seen.password, seen.port).ok_or(NOT_OPEN)?)).ok_or(NOT_OPEN)?;
+        NSWorkspace::sharedWorkspace().openURL(&url).then_some(()).ok_or(NOT_OPEN)
     }
 }
 
@@ -94,8 +108,12 @@ mod tests {
     }
 
     #[test]
-    fn the_address_is_the_loopback_listener_with_the_user_only() {
-        assert_eq!(vnc_url("first.last-2", 50123).as_deref(), Some("vnc://first.last-2@127.0.0.1:50123"));
-        assert_eq!(vnc_url("a@evil.example/", 50123), None);
+    fn the_address_is_the_loopback_listener_with_the_user_and_the_password_of_ours() {
+        assert_eq!(vnc_url("first.last-2", None, 50123).as_deref(), Some("vnc://first.last-2@127.0.0.1:50123"));
+        assert_eq!(vnc_url("sam", Some("aB3dE6gH"), 50123).as_deref(), Some("vnc://sam:aB3dE6gH@127.0.0.1:50123"));
+        assert_eq!(vnc_url("a@evil.example/", None, 50123), None);
+        for bad in ["", "a@evil.example/", "a:b", "a b"] {
+            assert_eq!(vnc_url("sam", Some(bad), 50123), None, "{bad}");
+        }
     }
 }

@@ -30,12 +30,15 @@ const TICK: Duration = Duration::from_millis(50);
 pub enum Refusal {
     /// The person closed the question or said no.
     Person,
+    /// The person let the app look, and not use the pointer and the keys.
+    LookOnly,
     /// The desktop has no such portal, or it failed.
     Portal,
 }
 
 impl From<Error> for Refusal {
-    fn from(_: Error) -> Self {
+    fn from(error: Error) -> Self {
+        eprintln!("lazy-worker: the desktop portal refused: {error}");
         Self::Portal
     }
 }
@@ -45,18 +48,24 @@ pub fn interface(name: &str) -> bus::Object<'_> {
     bus::Object { service: SERVICE, path: PATH, interface: name }
 }
 
-/// The bus of the session, on which the portal already knows the app.
+/// The bus of the session, on which the portal already knows the app. It is kept, since a session of the portal ends with
+/// the connection that opened it.
 pub fn bus() -> Result<DBusConnection, Error> {
-    static KNOWN: OnceLock<()> = OnceLock::new();
+    static KNOWN: OnceLock<DBusConnection> = OnceLock::new();
+    if let Some(bus) = KNOWN.get() {
+        return Ok(bus.clone());
+    }
     let bus = bus::session()?;
-    KNOWN.get_or_init(|| {
-        let nothing = VariantDict::new(None).end();
-        let app = Variant::tuple_from_iter([IDENTIFIER.to_variant(), nothing]);
-        if let Err(error) = interface("org.freedesktop.host.portal.Registry").call(&bus, "Register", Some(&app), "()") {
-            eprintln!("The desktop portal does not know this app: {error}");
-        }
-    });
-    Ok(bus)
+    Ok(KNOWN
+        .get_or_init(|| {
+            let nothing = VariantDict::new(None).end();
+            let app = Variant::tuple_from_iter([IDENTIFIER.to_variant(), nothing]);
+            if let Err(error) = interface("org.freedesktop.host.portal.Registry").call(&bus, "Register", Some(&app), "()") {
+                eprintln!("The desktop portal does not know this app: {error}");
+            }
+            bus
+        })
+        .clone())
 }
 
 /// A new name for a request or a session.

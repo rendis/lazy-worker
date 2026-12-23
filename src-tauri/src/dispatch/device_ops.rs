@@ -72,6 +72,13 @@ pub(super) async fn run(
                     .map_err(|_| "screenChangeFailed")??,
             );
         }
+        Request::DisableScreenSharing => {
+            return json(
+                tauri::async_runtime::spawn_blocking(crate::remote::screen::disable)
+                    .await
+                    .map_err(|_| "screenChangeFailed")??,
+            );
+        }
         Request::OpenFullDiskAccess => {
             return tauri::async_runtime::spawn_blocking(crate::remote::files::open_full_disk_access)
                 .await

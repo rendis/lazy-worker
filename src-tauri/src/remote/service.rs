@@ -18,7 +18,7 @@ use super::{
     pairing::{Opened, Pairing},
     peers::{clean_name, PeerPermissions, Peers},
     now,
-    server::{Handler, Server, StreamServe},
+    server::{Handler, ScreenServe, Server, StreamServe},
     screen,
     smooth::Smooth,
     shell::{self, Watch},
@@ -91,8 +91,8 @@ impl Handler for Dispatcher {
         pass_through_serve(&self.0, peer)
     }
 
-    /// Screen Sharing of this Mac on loopback, while macOS listens. The server checked Screen.
-    fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+    /// The screen of this device, while it is on. The server checked Screen.
+    fn screen_stream(&self, _peer: &str) -> Result<ScreenServe, &'static str> {
         screen::serve_stream()
     }
 
@@ -1604,9 +1604,9 @@ impl Service {
         Ok(Box::new(move |socket| opened.serve(socket)))
     }
 
-    /// Opens the screen of a device that this one controls, in Screen Sharing, through a listener
-    /// here whose connections go over the device's `mux:screen` link (`screen::Relay`). macOS asks
-    /// for the password of the account. It opens a link and starts a program, so call it off the
+    /// Opens the screen of a device that this one controls, in the viewer of this system, through a listener
+    /// here whose connections go over the device's `mux:screen` link (`screen::Relay`). A Mac asks
+    /// for the password of its account. It opens a link and starts a program, so call it off the
     /// main thread.
     pub fn open_screen(&self, id: &str) -> Result<(), &'static str> {
         let device = self.device(id).ok_or("notPermitted")?;
@@ -1632,8 +1632,8 @@ impl Service {
                 }
             }
         };
-        relay.probe()?;
-        screen::open(&destination, relay.port())
+        let password = relay.probe()?;
+        screen::open(&device.name, &destination, password.as_deref(), relay.port())
     }
 
     /// Uses one application of a device that this one controls in a window here (`mirror`). A window of that

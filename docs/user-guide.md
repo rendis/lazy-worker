@@ -539,6 +539,13 @@ The row then says **Open to your network, protected by this account's password**
 
 To open the screen of a device you control, once it allowed **Screen**, open it in **Devices** and select **Screen** in its header, or **Open screen** on the **Screen** row of its **Tools** tab. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own device (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
 
+**On Ubuntu**, the screen that is shared works a little differently:
+
+- **Turn on screen sharing** makes the desktop ask once, in a window called **Remote Desktop**. Turn on **Allow Remote Interaction**, keep **Remember This Selection**, and press **Share**. **Turn off** in the same row takes it back.
+- Lazy Worker shows the screen itself, only inside the encrypted connection, so no port opens on your network and the other device asks for no password. The top bar shows a mark while a screen is open, and you can stop it there.
+- The screen opens only while the device is unlocked, and it closes when it locks. With more than one screen, the other device sees the one you chose.
+- A screen you open from Ubuntu shows in Remmina, which comes with Ubuntu. For the screen of a Mac, it asks for the password of the account there.
+
 ### Mailbox
 
 The mailbox passes texts, files, and folders between two paired devices, in both directions, like a chat. It does not open any folder of the other device. Only the device that receives turns it on.

@@ -9,7 +9,11 @@ use gtk::{
     prelude::*,
     TargetEntry, TargetFlags,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{mpsc::sync_channel, Arc},
+    time::Duration,
+};
 
 /// What KDE and the managers that follow it skip.
 const CONCEALED: &str = "x-kde-passwordManagerHint";
@@ -37,6 +41,22 @@ fn write_concealed(text: String) -> bool {
             selection.set_text(&text);
         }
     })
+}
+
+/// The text in the clipboard, for a viewer of this screen, or nothing when the app that copied it calls it a secret. For
+/// any thread but the main one, which goes on meanwhile.
+pub fn shared_text() -> Option<String> {
+    let (found, answer) = sync_channel(1);
+    glib::idle_add_once(move || {
+        clipboard().request_contents(&Atom::intern("TARGETS"), move |clipboard, targets| {
+            let targets = targets.targets().unwrap_or_default();
+            let text = targets.iter().any(|target| TEXT.contains(&target.name().as_str()));
+            if text && !targets.iter().any(|target| target.name() == CONCEALED) {
+                clipboard.request_text(move |_, text| drop(found.try_send(text.map(str::to_owned))));
+            }
+        });
+    });
+    answer.recv_timeout(Duration::from_secs(1)).ok().flatten()
 }
 
 impl Clipboard for Selection {

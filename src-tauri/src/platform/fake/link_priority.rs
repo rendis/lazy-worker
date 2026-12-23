@@ -1,4 +1,4 @@
-use crate::platform::{self, Code, LINK_PRIORITY_CANCELED, LINK_PRIORITY_FAILED};
+use crate::platform::{self, link_priority::LINK_PRIORITY_FAILED, Code, LINK_PRIORITY_CANCELED};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,

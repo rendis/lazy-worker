@@ -44,6 +44,8 @@ fn run(service: &Service, line: &Value) -> Result<Value, &'static str> {
         "controllers" => Ok(json!(service.controllers())),
         // The line that a terminal here runs to open a shell there.
         "shell" => service.shell_command(text("id")).map(Value::from),
+        // The viewer of the system opens on the screen of the device.
+        "screen" => service.open_screen(text("id")).map(|()| Value::Null),
         "log" => service.log().map(|entries| json!(entries)),
         _ => Err("badRequest"),
     }

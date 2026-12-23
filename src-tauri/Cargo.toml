@@ -95,6 +95,10 @@ webkit2gtk = "2.0"
 gdkx11 = "0.18"
 # The audio of the device and of its programs.
 pipewire = "0.10"
+# The screen for the viewers of other systems (`platform/linux/screen`): what compresses it, and the cipher that their
+# password answers with. Versions that the tree already has.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+des = "0.9"
 # The picture of the screen that the desktop leaves as a file.
 image = { version = "0.25", default-features = false, features = ["png"] }
 

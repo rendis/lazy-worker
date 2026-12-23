@@ -43,7 +43,7 @@ const localOnly = new Set([
   "setProxyRole", "setProxyPort", "setRemotePower", "saveProxyApps", "getProxyPeers", "getProxyLog",
   "requestActivityAccessibility", "createAction", "updateAction", "deleteAction",
   "grantShell", "revokeShell", "dismissKeysWarning", "openShell", "shellCommand",
-  "enableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openLocalNetworkSettings", "openScreen",
+  "enableScreenSharing", "disableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openLocalNetworkSettings", "openScreen",
   "grantFiles", "revokeFiles", "pickFiles", "pickFolder", "pickSaveFile", "queueUpload", "queueDownload", "openRemoteFile",
   "getTransfers", "stopTransfer", "clearTransfers", "listCaffeinateProcesses",
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",

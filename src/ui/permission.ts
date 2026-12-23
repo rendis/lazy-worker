@@ -76,7 +76,7 @@ const asks = {
   notifications: { glyph: "bell", title: "permNotifyTitle", why: "permNotifyWhy", next: "permNotifyNext" },
   accessibility: { glyph: "accessibility", title: "permAccessTitle", why: "permAccessWhy", next: "permAccessNext" },
   localNetwork: { glyph: "wifi", title: "permNetworkTitle", why: "permNetworkWhy", next: "permNetworkNext" },
-  screenSharing: { glyph: "monitor-up", title: "permScreenShareTitle", why: "permScreenShareWhy", next: "permAdminNext" },
+  screenSharing: { glyph: "monitor-up", title: "permScreenShareTitle", why: "permScreenShareWhy", next: "permScreenShareNext" },
   files: { glyph: "folder-open", title: "permFilesTitle", why: "permFilesWhy", next: "permFilesNext" },
 } as const satisfies Record<string, { glyph: string; title: Message; why: Message; next: Message }>;
 

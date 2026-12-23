@@ -26,6 +26,9 @@ pub mod posix;
 mod power;
 mod presence;
 mod processes;
+mod remote_desktop;
+mod screen;
+mod screencast;
 mod secrets;
 mod session_activity;
 mod settings;
@@ -38,7 +41,6 @@ mod web_process;
 mod whiteboard_host;
 mod window;
 
-pub use super::unsupported::screen;
 pub use administrator::run_if_requested as administer_if_requested;
 #[cfg(test)]
 pub use super::{unix::symlink, unsupported::mark_out_of_backup};
@@ -49,7 +51,7 @@ pub use web_process::watch as watch_web_processes;
 pub use window::{memory_profile, prepare as prepare_windows, DIALOGS_STAY_BEHIND};
 
 use super::{
-    unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Documents, Jobs, SecretStore, SshServer, System, SystemSettings, Terminal,
+    unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Documents, Jobs, ScreenSharing, SecretStore, SshServer, System, SystemSettings, Terminal,
     UserSession,
 };
 use std::sync::Arc;
@@ -113,6 +115,7 @@ pub fn system() -> System {
             discovery: true,
             remote_login: true,
             remote_files: true,
+            screen_sharing: true,
             meetings,
             ..Capabilities::none()
         },
@@ -167,6 +170,10 @@ pub fn terminal() -> Arc<dyn Terminal> {
 
 pub fn discovery() -> Arc<dyn Discovery> {
     discovery::adapter()
+}
+
+pub fn screen() -> Arc<dyn ScreenSharing> {
+    screen::adapter()
 }
 
 pub fn ssh_server() -> Arc<dyn SshServer> {

@@ -65,7 +65,7 @@ pub fn free_space(folder: &Path) -> Option<u64> {
     if unsafe { libc::statvfs(path.as_ptr(), &mut stats) } != 0 {
         return None;
     }
-    u64::from(stats.f_bavail).checked_mul(stats.f_frsize)
+    u64::try_from(u128::from(stats.f_bavail) * u128::from(stats.f_frsize)).ok()
 }
 
 /// Creates a folder and its parents with the usual access of a folder of the person: others may read it.

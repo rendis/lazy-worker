@@ -14,6 +14,7 @@ export type AccessApi = {
   enableAccess: (trigger: HTMLElement) => Promise<void>;
   openSharing: () => Promise<void>;
   enableScreen: (trigger: HTMLElement) => Promise<void>;
+  disableScreen: () => Promise<void>;
   openScreenSettings: () => Promise<void>;
   syncGuide: () => void;
   guide: AppWindow;
@@ -161,6 +162,16 @@ export function mountDeviceAccess(ctx: DevicesContext): AccessApi {
     if (guide) openGuide(trigger, "screen");
   }
 
+  async function disableScreen(): Promise<void> {
+    try {
+      ctx.localScreen = await desktop.disableScreenSharing();
+    } catch (error) {
+      host.fail(error);
+    }
+    ctx.offerScreen = false;
+    ctx.render();
+  }
+
   async function disableAccess(): Promise<void> {
     ctx.confirming = undefined;
     try {
@@ -170,5 +181,5 @@ export function mountDeviceAccess(ctx: DevicesContext): AccessApi {
     }
     await ctx.refresh();
   }
-  return { disableAccess, enableAccess, openSharing, enableScreen, openScreenSettings, syncGuide, guide, readLocalScreen };
+  return { disableAccess, enableAccess, openSharing, enableScreen, disableScreen, openScreenSettings, syncGuide, guide, readLocalScreen };
 }

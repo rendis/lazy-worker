@@ -19,18 +19,16 @@ const NOT_ON_WINDOWS: RegExp[] = [
 ];
 /** Messages of what Linux does not offer yet. */
 const NOT_ON_LINUX: RegExp[] = [
-  // Meetings, and the reason it gives for not being there, which names the Mac it needs.
-  /^(meeting|prep|lib|primer|recovery|verifyUnavailable|permVault|homeLocked)/,
   // A folder of a Mac that is controlled from here.
   /^helpFilesTrouble1$/,
-  // The permissions that macOS asks for.
-  /^(perm(Row|Screen|Admin|Mic|Audio|Notify|Access|Network|Files|Mirror)|onboarding(Keychain|Permissions)|accessibilityRequestFailed)/,
-  // What lets another device control this one or use its screen, its files and its apps.
-  /^(screen|openScreen|capScreen|appMirror|smoothMirror|useApps|filesPrivacy)/,
-  // The account of a Mac, seen from here.
-  /^addAccount$/,
+  // Using the apps of another device in a window.
+  /^(appMirror|smoothMirror|useApps|permMirror)/,
+  // The permissions that only macOS asks for, and what it needs for Meetings.
+  /^(permRow(SystemAudio|LocalNetwork|Files)Why|perm(Mic|Audio|Notify|Network|Files)|onboardingPermissions|filesPrivacy(Ahead|Title|Ask)|screenGuideOpen|meetingsReasonSystem)/,
   // What a capture does not show, which needs a signal of the system.
   /^sharing/,
+  // The account of a Mac, seen from here.
+  /^addAccount$/,
 ];
 const systems = [{ name: "windows", leavesOut: NOT_ON_WINDOWS }, { name: "linux", leavesOut: NOT_ON_LINUX }] as const;
 const wordsOf = (name: "windows" | "linux", language: Language): Record<string, string> => ({ ...messages[language], ...systemMessages[name][language] });

@@ -109,3 +109,20 @@ What we saw on the four AMI meetings that the Mac was measured on, four people e
 - **Seen in the app:** names while recording, the summary with its tasks and sources (with a stand-in service), copy, export with the picker of the desktop, search by meaning ("wild animals that fly" finds the vampire bat), and the 24 words after the key was deleted from the keyring.
 - **Lists with no words.** GNOME 50 tells the programs of XWayland to smooth text with the colors of the pixels, though the desktop uses greys. The virtual graphics of this machine cannot draw that, and every list opened empty. The app now asks for greys.
 - **A list of models that never came.** In a debug build, a request that waits for a service ended the thread it shared. Those requests now run apart, on every system.
+
+## Stage 7: the screen (2026-12-23)
+
+Ubuntu shares its screen and opens the one of another device. GNOME's own VNC is off in the packages, so the host is ours, on a session of the RemoteDesktop portal; it listens on no port. The viewer on Ubuntu is Remmina, which Ubuntu brings.
+
+| Tried | Result |
+| --- | --- |
+| Turn on, with and without "Allow Remote Interaction" | Without it, the app says what is missing and stays off. With it, the desktop does not ask again |
+| Ubuntu → Ubuntu with Remmina | Picture, pointer, wheel, keys and clipboard both ways, with no password asked |
+| Ubuntu from Screen Sharing of macOS | It opens and stays on the changes only. Its keys were not tried: nobody was at the Mac |
+| A letter that no key of the keyboard makes (ñ, á, €) | The desktop drops it, so it goes by its code. The desktop needs about 50 ms after each one |
+| Lock | The desktop ends the session, and a new try says that the device is locked |
+| Cost, debug build, 1280×800 | Still screen: about 0.4 KB/s and 2 % of a core. A page that moves everywhere: about 0.5 MB/s to the Mac |
+
+- Screen Sharing of macOS asks for pixels of depth 32 and still expects three bytes in ZRLE, against the standard. With four, it starts again every 0.6 s.
+- A session of the portal ends with the bus connection that opened it.
+- Remmina reads an encrypted password of an address wrong when it has `=`, so it gets a private connection file.

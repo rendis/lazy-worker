@@ -166,7 +166,7 @@ pub use global_shortcut::{
 pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
 pub use launcher_window::LauncherWindow;
-pub use link_priority::{LinkPriority, LINK_PRIORITY_CANCELED, LINK_PRIORITY_FAILED};
+pub use link_priority::{LinkPriority, LINK_PRIORITY_CANCELED};
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
 pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, InputDevice, MeetingAudio, Message, MicrophoneAccess, Route, Source, SAMPLE_RATE};
@@ -177,7 +177,7 @@ pub use notifier::{Answer, Button, Notice, Notifier, OnAnswer, Permission, Sound
 pub use power::{AwakeHold, KeepAwake, Power};
 pub use presence::{InputPermission, Presence, PresenceSession};
 pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
-pub use screen::{ScreenSharing, ScreenState, SCREEN_PORT};
+pub use screen::{ScreenHost, ScreenSharing, ScreenState, SeenScreen};
 pub use screen_cover::{Cover, Report as CoverReport, ScreenCover, Watching};
 pub use secrets::{Secret, SecretName, SecretStore};
 pub use session_activity::SessionActivity;

@@ -355,7 +355,10 @@ impl ScreenSharing for Unsupported {
     fn enable(&self) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
-    fn open_viewer(&self, _: &str, _: u16) -> Result<(), Code> {
+    fn host(&self) -> Result<crate::platform::ScreenHost, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn open_viewer(&self, _: &crate::platform::SeenScreen<'_>) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
 }

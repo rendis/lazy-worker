@@ -11,7 +11,7 @@ const windows: readonly SystemCapability[] = [
 
 /** What `platform/linux/mod.rs` declares. */
 const linux: readonly SystemCapability[] = [
-  "processes", "jobs", "terminal", "applications", "secrets", "keepAwake", "lidSleep", "notifications", "clipboard", "loginItem", "settings", "launcher", "discovery", "remoteLogin", "remoteFiles", "whiteboard",
+  "processes", "jobs", "terminal", "applications", "secrets", "keepAwake", "lidSleep", "notifications", "clipboard", "loginItem", "settings", "launcher", "discovery", "remoteLogin", "remoteFiles", "whiteboard", "meetings", "screenSharing",
 ];
 const lists: Record<SystemName, readonly SystemCapability[]> = { macos: every, windows, linux };
 
