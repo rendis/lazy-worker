@@ -1,6 +1,6 @@
 """A pointer of its own, as hardware, so the desktop trusts it: mouse.py 100,200 click w0.5 300,400 down 500,400 up
 
-`x,y` moves there, `click`, `down` and `up` press the button, and `w<seconds>` waits. Needs root for /dev/uinput.
+`x,y` moves there, `click`, `down` and `up` press the button, `menu` presses the other one, and `w<seconds>` waits. Needs root for /dev/uinput.
 """
 import fcntl
 import os
@@ -41,7 +41,12 @@ def press(down):
 
 at = None
 for step in sys.argv[1:]:
-    if step == "click":
+    if step == "menu":
+        send(KEY, RIGHT, 1)
+        done(0.06)
+        send(KEY, RIGHT, 0)
+        done(0.06)
+    elif step == "click":
         press(True)
         press(False)
     elif step in ("down", "up"):

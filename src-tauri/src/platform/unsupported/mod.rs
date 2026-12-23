@@ -668,6 +668,11 @@ pub mod panel_window {
         true
     }
 
+    pub fn show_with_focus(window: &WebviewWindow) -> tauri::Result<()> {
+        window.show()?;
+        window.set_focus()
+    }
+
     pub fn show_without_focus(window: &WebviewWindow) -> tauri::Result<()> {
         window.show()
     }

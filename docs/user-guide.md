@@ -85,7 +85,7 @@ The Ubuntu version is for Ubuntu 26.04 with its own desktop, and it is still bei
 
 Shortcuts on Ubuntu: `Ctrl+K` searches in the panel, and the desktop asks once before it gives Lazy Worker the shortcut of the Quick launcher and the one that draws on the screen. **Settings** shows both.
 
-To uninstall it, first turn off **Remote access** in **Devices**, **This device**, if you turned it on: the SSH server belongs to Ubuntu and would stay on. Then open **App Center**, find Lazy Worker under **Manage** and choose **Uninstall**, or run `sudo apt remove lazy-worker`. Your settings, boards, meetings and paired devices stay for the next time.
+To uninstall it, first turn off **Remote access** in **Devices**, **This device**, if you turned it on: the SSH server belongs to Ubuntu and would stay on. Then quit Lazy Worker from its icon in the top bar, open **Terminal** and run `sudo apt remove lazy-worker`: App Center lists only the packages of Ubuntu's own catalog, so Lazy Worker is not under **Manage**. Your settings, boards, meetings and paired devices stay for the next time.
 
 ## Menu bar
 

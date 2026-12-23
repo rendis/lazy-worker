@@ -50,7 +50,7 @@ Each stage ends with: Mac and Linux suites green, the installed `.deb` exercised
 
 ### 0. Machine and risk checks (no change to the repository)
 
-1. Install Ubuntu 26.04 arm64 in UTM unattended: test account, automatic login, `sudo` without password, SSH by key from this Mac only, snapshot. Scripts beside the ones of Windows: `~/.lazy-worker-linuxvm/{ssh,sync,cargo,tests,shot}.sh`.
+1. Install Ubuntu 26.04 arm64 in UTM unattended: test account, automatic login, `sudo` without password, SSH by key from this Mac only, snapshot. The way in is now [Testing on Ubuntu from a Mac](../../agents/linux-vm.md). Scripts beside the ones of Windows: `~/.lazy-worker-linuxvm/{ssh,sync,cargo,tests,shot}.sh`.
 2. Run the checks that can change the design, outside the repository:
    - **Windows on Wayland.** Global shortcut, launcher focus, place, always on top and click-through. Compare a native Wayland window, XWayland and a GNOME extension.
    - **Screen host.** ScreenCast and RemoteDesktop portals, permission kept after a restart, frames to the Mac's existing viewer.

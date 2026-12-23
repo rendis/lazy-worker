@@ -12,7 +12,7 @@ You need UTM 5, about 40 GB of free disk and 8 GB of memory to spare.
    grep 'desktop-arm64.iso' SHA256SUMS | shasum -a 256 -c -
    ```
 
-2. Install Ubuntu. It asks nothing, makes an SSH key for this machine only, and ends when the desktop answers. Allow about 15 minutes.
+2. Install Ubuntu. It asks nothing, makes an SSH key for this machine only, and ends when the desktop answers. Allow about 30 minutes, because it also downloads the updates of Ubuntu.
 
    ```sh
    scripts/linux-vm/vm.sh create ~/Downloads/ubuntu-26.04-desktop-arm64.iso
@@ -43,7 +43,7 @@ vm=scripts/linux-vm/vm.sh
 $vm start
 npm run build && $vm sync                         # this working tree, to ~/lw
 $vm cargo test platform::                         # tests, in the desktop session
-$vm cargo +stable clippy --all-targets -- -D warnings
+$vm cargo +1.96.0 clippy --all-targets -- -D warnings     # the version of the Mac: rustc --version
 $vm package --debug                               # the .deb, built there and installed
 $vm app                                           # open it as the desktop does
 $vm shot screen.png                               # the whole screen, 1280 × 800
@@ -52,7 +52,7 @@ $vm stop
 ```
 
 - Run only the tests of the part you change, then all of them once at the end. The first build takes minutes and the next ones are short, because `sync` keeps `target`.
-- **Run Clippy there too.** The one of the Mac does not read `platform/linux/`.
+- **Run Clippy there too, with the version of the Mac.** The one of the Mac does not read `platform/linux/`, and a newer one has rules that the rest of the code does not follow yet. `rustup toolchain install <version> --profile minimal -c clippy` adds it.
 - To look at a view only, the browser preview is faster: open it with `?system=linux`.
 - `app` closes the copy that is open. The data is in `~/.config/com.rendis.lazyworker`.
 
@@ -87,7 +87,7 @@ The order that works, for either:
 ## Test the package as a person would
 
 1. `vm.sh package` builds the same `.deb` that is published and installs it. Without `--debug` it takes longer and is the only one whose speed and memory mean something.
-2. Open it from the applications of the desktop with `shot` and `click`, not only with `vm.sh app`.
+2. Install it once from App Center too, as the [README](../../README.md#ubuntu-2604) says, and read what it shows. Open it from the applications of the desktop with `shot` and `click`, not only with `vm.sh app`.
 3. Check the first start, the icon in the top bar, **Open when you sign in** with `vm.sh sign-in`, an update from the previous version, and what `sudo apt remove lazy-worker` leaves behind.
 4. After a change of `linux/extension/`, run `vm.sh sign-in`: the desktop reads an extension only when the session starts.
 
@@ -99,14 +99,15 @@ The account signs in by itself and has no password, so nobody can answer when th
 - **An administrator's question** (`pkexec`): photograph it to check its words, and cancel it. To go past it, allow that action while you test, and delete the rule at the end:
 
   ```sh
-  echo 'polkit.addRule((action, subject) => { if (action.id === "<id>" && subject.user === "lw") return polkit.Result.YES; });' |
+  echo 'polkit.addRule(function (action, subject) { if (action.id === "<id>" && subject.user === "lw") return polkit.Result.YES; });' |
     scripts/linux-vm/vm.sh ssh 'sudo tee /etc/polkit-1/rules.d/49-lazy-worker-test.rules'
   ```
 
-  The actions of the app are in `src-tauri/linux/`.
+  The actions of the app are in `src-tauri/linux/`, and App Center asks for `org.freedesktop.packagekit.package-install-untrusted`. When nothing changes, `journalctl -u polkit` says why the rule was refused.
 
 ## Rules that save time
 
+- **Do not mix `package` and `package --debug` over the same data.** A debug build keeps its keys under other names, so the published one says that the key of the boards and meetings of the other is missing. Go back to the snapshot, or move `~/.config/com.rendis.lazyworker` away.
 - **Wait for a sign, not for a time:** a file, a process or a line of the log.
 - **Colours in a photograph are lighter than the real ones.** Do not judge a palette by them.
 - **Open the app with `vm.sh app`, never as a service.** A service cannot start itself again after an update.

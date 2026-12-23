@@ -38,8 +38,8 @@ autoinstall:
       sleep-inactive-ac-type='nothing'
       S
     - curtin in-target -- dconf update
-    - mkdir -p /target/home/lw/.config
-    - echo yes > /target/home/lw/.config/gnome-initial-setup-done
-    - curtin in-target -- chown -R lw:lw /home/lw/.config
+    # What would open a window of its own over the app: the welcome, the updates and the next version of Ubuntu.
+    - curtin in-target -- apt-get purge -y gnome-initial-setup update-notifier
+    - sed -i 's/^Prompt=.*/Prompt=never/' /target/etc/update-manager/release-upgrades
     - curtin in-target -- passwd -l lw
   shutdown: poweroff

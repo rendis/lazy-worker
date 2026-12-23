@@ -324,7 +324,7 @@ What it does and does not do there: [Lazy Worker on Windows](docs/user-guide.md#
 ### Ubuntu 26.04
 
 1. **Check your processor:** **Settings → System → About → System Details**. Take **ARM64** only if it names an ARM processor; every other PC takes **x64**.
-2. **Download the package** for it from the table and open it: **App Center** installs it and asks for your password. App Center warns that the package comes from outside its catalog.
+2. **Download the package** for it from the table. In **Files**, right-click it, choose **Open With… → App Center** and press **Install**: it asks for your password, and warns that the package comes from outside its catalog. A double click opens it as an archive instead.
 3. **Open** Lazy Worker from the applications. It stays as an icon in the top bar and updates itself, with no password.
 
 From a terminal, in the folder of the download:

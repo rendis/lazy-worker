@@ -18,6 +18,8 @@
   "bundle": {
     "targets": ["deb"],
     "category": "Utility",
+    "shortDescription": "Your devices, AI apps and meetings in one place",
+    "longDescription": "Control your own devices from each other over SSH, open Claude and Codex with your providers, record meetings with models that run on this device, draw on the screen, and keep the device awake. No account and no server in between.",
     "icon": ["icons/linux/32.png", "icons/linux/64.png", "icons/linux/128.png", "icons/linux/256.png", "icons/linux/512.png"],
     "linux": {
       "deb": {

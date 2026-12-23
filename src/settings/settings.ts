@@ -445,7 +445,8 @@ export function mountSettings(host: SettingsHost) {
     renderPermission(): void {
       const accessibility = host.accessibility();
       const unsupported = accessibility === "unsupported";
-      const permissionPending = desktop.showsAccessibility && accessibility === "required";
+      // A system without the list asks from the tool, so Settings has nothing to point at.
+      const permissionPending = desktop.showsPermissions && desktop.showsAccessibility && accessibility === "required";
       settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
       settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
       setHidden(settingsPermissionDot, !permissionPending);

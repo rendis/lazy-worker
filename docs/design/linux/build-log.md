@@ -191,3 +191,14 @@ Tried with three packages signed with a throwaway key and a server of updates in
 - An app started as a service of systemd does not come back after its restart, because the service ends with its first process. The desktop opens apps in a scope, where it does. That was the harness, not the app.
 - **Idle with its window open:** 43 % of a processor core before, 9 % after, in a debug build. Two spinners in closed windows kept the page drawing. It helps the Mac too.
 - **Start:** half of it went to finding fonts. WebKit of Linux does not know `system-ui` and looks up every family of the list again for each size and weight, about 0.4 s for each family. With the font of Ubuntu first, the window shows in 1.7 s where it took 3.3 s (debug build).
+
+## A clean machine, as a person installs it (2026-12-23)
+
+Made with `scripts/linux-vm/vm.sh create`, with the release package put in from App Center.
+
+- **The window opened behind the one in use.** GNOME brings a window forward only when the request says when the person asked, and the one of Tauri does not. Every window now shows through `panel_window::show_with_focus`.
+- **App Center installs the package but does not list it.** Its Manage page shows only what the catalog of Ubuntu has, so the way to uninstall is `sudo apt remove lazy-worker`. An app that is open keeps running until it quits.
+- The App Center of the first image of 26.04 never finishes loading Manage. The next version of that snap does, and Ubuntu updates it by itself.
+- A double click on a `.deb` opens File Roller, before and after that update: the way in is **Open With…**.
+- Settings showed the mark of a missing permission with no list of permissions to go to. On Ubuntu the tool asks for it in place.
+- Handwriting to text read a word written with the mouse.

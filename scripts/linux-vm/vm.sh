@@ -13,8 +13,8 @@ options=(-i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecki
   -o ServerAliveInterval=15 -o "UserKnownHostsFile=\"$home/known_hosts\"" -o "HostKeyAlias=${name// /-}")
 # Rust, and the libraries of the system, which .cargo/config.toml hides from the build of macOS.
 tools='export PATH=$HOME/.cargo/bin:$PATH PKG_CONFIG_LIBDIR=$(pkg-config --variable pc_path pkg-config);'
-# What a program needs to belong to the desktop of the person.
-session='export XDG_RUNTIME_DIR=/run/user/$(id -u); export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_TYPE=wayland; export XAUTHORITY=$(ls -t $XDG_RUNTIME_DIR/.mutter-Xwaylandauth.* 2>/dev/null | head -1);'
+# What the desktop gives to each program that it opens, so one that `ssh` starts belongs to the session of the person.
+session='export XDG_RUNTIME_DIR=/run/user/$(id -u); eval "$(systemctl --user show-environment | sed "s/^/export /")";'
 
 fail() { echo "vm.sh: $*" >&2; exit 1; }
 utm() { osascript -e "tell application \"UTM\" to $1"; }
@@ -123,7 +123,7 @@ sync() {
 
 # In a unit of the desktop session, as the app runs. A program that `ssh` started is refused by the portals.
 run_cargo() {
-  desk "$tools cd ~/lw/src-tauri && systemd-run --user --pipe --wait --quiet --collect -d -p RuntimeMaxSec=${LW_VM_SECONDS:-3600} -E PATH -E PKG_CONFIG_LIBDIR -E DISPLAY -E XAUTHORITY -E WAYLAND_DISPLAY -E XDG_CURRENT_DESKTOP -E XDG_SESSION_TYPE cargo $* 2>&1"
+  desk "$tools cd ~/lw/src-tauri && systemd-run --user --pipe --wait --quiet --collect -d -p RuntimeMaxSec=${LW_VM_SECONDS:-3600} -E PATH -E PKG_CONFIG_LIBDIR cargo $* 2>&1"
 }
 
 # The same package that a person downloads, installed as they would.
@@ -172,7 +172,7 @@ vm.sh package [--debug]           build the .deb there and install it
 vm.sh app                         open the installed app again, as the desktop does
 vm.sh shot <file.png>             photograph the whole screen
 vm.sh click <x> <y>               click a point of that photograph
-vm.sh mouse <step...>             move and drag: 100,200 down 300,400 up w0.5
+vm.sh mouse <step...>             move, drag, click or menu (right click): 100,200 down 300,400 up w0.5
 vm.sh type <text>                 type ASCII text
 vm.sh keys <scan code...>         press keys by their PC AT codes: 1 129 is Esc
 H
