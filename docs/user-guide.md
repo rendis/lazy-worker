@@ -36,10 +36,11 @@ In **Settings**, choose Light or Dark and English or Spanish, or leave either se
 
 ## Lazy Worker on Windows
 
-The Windows version is being tested, and is not in the downloads yet. This guide describes the Mac. On Windows the same tools work the same way, with the differences below.
+The Windows version is for Windows 11, and it is still being tested. [Download it here](../README.md#windows-11): most PCs take the **x64** installer, and a PC with an ARM processor takes **ARM64**. It installs for you only, with no administrator, and updates itself. This guide describes the Mac. On Windows the same tools work the same way, with the differences below.
 
-**How far it has been tested.** Only on virtual machines so far: Windows 11 on ARM64, and the x64 version under the emulation of that same Windows. Nobody has run it on a physical PC yet, so several screens, a pen, sleep and a laptop battery are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. The installer has no Windows certificate, so Windows warns about an unknown publisher. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
+**How far it has been tested.** Only on virtual machines so far: Windows 11 on ARM64, and the x64 version under the emulation of that same Windows. Nobody has run it on a physical PC yet, so several screens, a pen, sleep and a laptop battery are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
 
+**When Windows warns or blocks it.** The installer has no Windows certificate yet. If Windows says that it protected your PC, select **More info**, then **Run anyway**, only if you downloaded it from the project. If **Smart App Control** is on, Windows blocks it and gives no way to allow a single app; do not turn it off just for Lazy Worker.
 
 | | Mac | Windows |
 | --- | --- | --- |

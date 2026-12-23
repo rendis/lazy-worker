@@ -15,11 +15,12 @@ const translations = {
     navDownload: "Download",
     switchDark: "Switch to dark theme",
     switchLight: "Switch to light theme",
-    heroBadge: "Open source for macOS · Signed & notarized",
+    heroBadge: "Open source for macOS and Windows",
     heroTitle: "Control your Macs, route your AI tools, and work without limits.",
     heroLead:
       "Peer-to-peer Mac control with native App Mirror over SSH, multi-Mac AI gateways with Keychain-bound keys, power tools, plus encrypted local meeting notes — with no accounts and no cloud servers.",
     heroDownload: "Download for macOS",
+    heroDownloadWindows: "Download for Windows",
     ctaGithub: "Explore on GitHub",
     stat1Title: "Peer-to-peer Devices",
     stat1Desc: "6-digit SPAKE2 pairing, SSH + yamux, native App Mirror, Screen, Files & Mailbox.",
@@ -114,8 +115,14 @@ const translations = {
     betaText: "There is no stable version yet, so these links download the newest beta, and the app keeps itself up to date with the next ones.",
     reqTitle: "Minimum Requirements",
     reqText: "macOS 12 (Monterey) or later (Apple Silicon or Intel). Meetings requires Apple Silicon and macOS 14.2 or later.",
-    winTitle: "Windows",
-    winText: "In testing, and not in the downloads yet. So far it has only run on virtual machines (Windows 11 on ARM64, and x64 under emulation), never on a physical PC, and without a real Claude or Codex account. It has no Windows certificate yet, so Windows warns about an unknown publisher.",
+    ctaX64: "Download for most PCs (x64)",
+    ctaArm64: "Download for ARM",
+    winPickTitle: "Which one is mine?",
+    winPickText: "Almost every PC takes x64. Take ARM64 only if Settings → System → About → System type names an ARM processor. It needs Windows 11, installs for you only with no administrator, and updates itself.",
+    winWarnTitle: "If Windows warns you",
+    winWarnText: "The installer has no Windows certificate yet, so Windows can say that it protected your PC. Select More info, then Run anyway, only if you downloaded it from here. If Smart App Control is on, Windows blocks it and gives no way to allow a single app: do not turn it off just for Lazy Worker.",
+    winTestedTitle: "How far it has been tested",
+    winTestedText: "This version is in testing. So far it has only run on virtual machines (Windows 11 on ARM64, and x64 under emulation), never on a physical PC, and without a real Claude or Codex account. It does not record meetings.",
     winLink: "What it does on Windows",
     cliTitle: "Install or update via Terminal",
     cliVerifyTitle: "Automatic verification",
@@ -139,11 +146,12 @@ const translations = {
     navDownload: "Descargar",
     switchDark: "Cambiar a tema oscuro",
     switchLight: "Cambiar a tema claro",
-    heroBadge: "Open source para macOS · Firmado y notarizado",
+    heroBadge: "Open source para macOS y Windows",
     heroTitle: "Controla tus Macs, rutea tus apps de IA y trabaja sin límites.",
     heroLead:
       "Control Mac-a-Mac con App Mirror nativo sobre SSH, gateways de IA entre equipos sin sacar tus llaves del Keychain, herramientas de energía y además notas locales cifradas de reuniones — sin cuentas ni servidores en la nube.",
     heroDownload: "Descargar para macOS",
+    heroDownloadWindows: "Descargar para Windows",
     ctaGithub: "Explorar en GitHub",
     stat1Title: "Dispositivos punto a punto",
     stat1Desc: "Emparejamiento SPAKE2 de 6 dígitos, SSH + yamux, App Mirror, Pantalla, Archivos y Buzón.",
@@ -238,8 +246,14 @@ const translations = {
     betaText: "Todavía no hay una versión estable: estos enlaces descargan la beta más nueva, y la app se actualiza sola con las siguientes.",
     reqTitle: "Requisitos mínimos",
     reqText: "macOS 12 (Monterey) o posterior (Apple Silicon o Intel). Reuniones requiere Apple Silicon y macOS 14.2 o posterior.",
-    winTitle: "Windows",
-    winText: "En pruebas, y todavía no está en las descargas. Hasta ahora solo se ha usado en máquinas virtuales (Windows 11 en ARM64, y x64 por emulación), nunca en un PC físico ni con una cuenta real de Claude o Codex. Aún no tiene certificado de Windows, así que Windows avisa de un editor desconocido.",
+    ctaX64: "Descargar para casi todos los PC (x64)",
+    ctaArm64: "Descargar para ARM",
+    winPickTitle: "¿Cuál es el mío?",
+    winPickText: "Casi todos los PC usan x64. Elige ARM64 solo si Configuración → Sistema → Información → Tipo de sistema nombra un procesador ARM. Necesita Windows 11, se instala solo para ti sin pedir administrador y se actualiza sola.",
+    winWarnTitle: "Si Windows te avisa",
+    winWarnText: "El instalador aún no tiene certificado de Windows, así que Windows puede decir que protegió tu PC. Pulsa Más información y luego Ejecutar de todas formas, solo si lo descargaste de aquí. Si Smart App Control está encendido, Windows lo bloquea y no permite aceptar una sola app: no lo apagues solo por Lazy Worker.",
+    winTestedTitle: "Hasta dónde se ha probado",
+    winTestedText: "Esta versión está en pruebas. Hasta ahora solo se ha usado en máquinas virtuales (Windows 11 en ARM64, y x64 por emulación), nunca en un PC físico ni con una cuenta real de Claude o Codex. No graba reuniones.",
     winLink: "Qué hace en Windows",
     cliTitle: "Instalar o actualizar por Terminal",
     cliVerifyTitle: "Verificación automática",
@@ -303,7 +317,7 @@ for (const root of document.querySelectorAll("[data-tabs]")) {
   const tabs = [...root.querySelectorAll('[role="tab"]')];
   const panels = [...root.querySelectorAll(':scope > .tab-panels > [role="tabpanel"]')];
 
-  function selectTab(nextTab, { focus = false } = {}) {
+  function selectTab(nextTab, { focus = false, scroll = true } = {}) {
     const targetId = nextTab.dataset.panel;
     for (const tab of tabs) {
       const active = tab === nextTab;
@@ -322,14 +336,20 @@ for (const root of document.querySelectorAll("[data-tabs]")) {
         for (const vid of panel.querySelectorAll("video")) vid.pause();
       }
     }
-    nextTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (scroll) nextTab.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (focus) nextTab.focus();
   }
 
   for (const tab of tabs) {
     tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1;
     tab.addEventListener("click", () => selectTab(tab));
+    // A link to the downloads opens the tab of the system that it names.
+    for (const link of document.querySelectorAll(`[data-pick="${tab.id}"]`)) link.addEventListener("click", () => selectTab(tab));
   }
+
+  // A visitor on Windows finds the Windows download open.
+  const own = tabs.find((tab) => tab.id === "dl-tab-windows" && /Windows/.test(navigator.userAgent));
+  if (own) selectTab(own, { scroll: false });
 
   tablist?.addEventListener("keydown", (event) => {
     const index = tabs.indexOf(document.activeElement);
