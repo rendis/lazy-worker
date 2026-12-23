@@ -65,6 +65,8 @@ setIconRenderer(() => renderIcons());
 const translateSidebar = mountSidebar();
 mountSegments();
 const openView = mountTools(Boolean(remote));
+// The entries and the rows that it made also say what this system lacks.
+dropUnsupported(document);
 // Inicio leads into the other views; those are made below, and its links run only on a click.
 const accessibilityPlace = { view: "settings", press: "#settings-tab-permissions", spot: '[data-permission-row="accessibility"]' } as const;
 const home = mountHome({

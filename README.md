@@ -219,7 +219,11 @@ An optional, private meeting notebook built right in for Apple silicon (macOS 14
 
 ## Windows
 
-A Windows version is being built. It is not in the downloads yet. It opens the connection to your Macs, also to be controlled from them, and accepts none from the network, so no port stays open on the Windows device. What its first version does:
+A Windows version is being tested. It is not in the downloads yet.
+
+> **How far it has been tested.** Only on virtual machines so far: Windows 11 on ARM64, and the x64 version under the emulation of that same Windows. Nobody has run it on a physical PC yet, so several screens, a pen, sleep and a laptop battery are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. The installer has no Windows certificate, so Windows warns about an unknown publisher. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
+
+The Windows device opens the connection to your Mac, also when the Mac is the one that controls it. No port stays open on Windows, and **the Mac needs its remote access on**. What the first version does:
 
 | | Mac | Windows |
 | --- | --- | --- |

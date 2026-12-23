@@ -36,7 +36,10 @@ In **Settings**, choose Light or Dark and English or Spanish, or leave either se
 
 ## Lazy Worker on Windows
 
-The Windows version is being built, and is not in the downloads yet. This guide describes the Mac. On Windows the same tools work the same way, with these differences:
+The Windows version is being tested, and is not in the downloads yet. This guide describes the Mac. On Windows the same tools work the same way, with the differences below.
+
+**How far it has been tested.** Only on virtual machines so far: Windows 11 on ARM64, and the x64 version under the emulation of that same Windows. Nobody has run it on a physical PC yet, so several screens, a pen, sleep and a laptop battery are unknown. Opening Claude and Codex was tried without a real account, and with a stand-in for the provider. The installer has no Windows certificate, so Windows warns about an unknown publisher. If you try it, [tell us what fails](https://github.com/rendis/lazy-worker/issues).
+
 
 | | Mac | Windows |
 | --- | --- | --- |
@@ -53,7 +56,7 @@ The Windows version is being built, and is not in the downloads yet. This guide 
 
 Why it leaves something out, and what to do instead:
 
-- **Being controlled.** A Mac controls a Windows device as it does another Mac: press **Allow control** on Windows and type the code on the Mac. The difference is who connects. The Windows device opens the link to the Mac and keeps it open, so no port waits for a connection on Windows, and remote access must be on at the Mac; if it is off, **Connect a device** offers to turn it on. It works while Lazy Worker is open on Windows and the Mac is within reach, and it comes back by itself after a cut. Both must be on the same network the first time. A Windows device cannot control another Windows device yet.
+- **Being controlled.** See [Control a Windows device from a Mac](#control-a-windows-device-from-a-mac). A Windows device cannot control another Windows device yet.
 - **Actions and Terminal.** They run in PowerShell there.
 - **Screen, files and app windows.** They use parts of macOS on both sides. To send a file to a Mac, use the **Mailbox**.
 - **Meetings.** Hearing the call, telling the voices apart and the speech models are built for the Mac.
@@ -65,7 +68,17 @@ To uninstall it, open **Settings → Apps → Installed apps** in Windows, find 
 
 Shortcuts on Windows: `Alt+Shift+Space` opens the Quick launcher, `Ctrl+K` searches in the panel, and `Alt+Shift+D` draws on the screen. In the drawing bar, hold `Alt` to see the letter of each button.
 
-In the app, **Help → What Windows does not do yet** says the same.
+In the app, **Help → Lazy Worker on Windows** tells how to use it there, and **Help → What Windows does not do yet** lists the rest.
+
+### Control a Windows device from a Mac
+
+It feels the same as controlling another Mac. The difference is who connects: the Windows device opens the link to the Mac and keeps it open. So **remote access is turned on at the Mac**, and nothing is turned on at Windows.
+
+1. On the Mac, open **Devices → This device → Access** and select **Turn on remote access**. If you skip it, **Connect a device** offers it.
+2. On Windows, open **Devices**, select **Allow control**, and choose what the Mac may do. It shows a code.
+3. On the Mac, select **Connect a device**, choose the Windows device and type the code. Both must be on the same network this first time.
+
+It works while Lazy Worker is open on Windows and the Mac is within reach, and it comes back by itself after a cut. If you turn off remote access on the Mac, the Windows device goes offline; its page on the Mac says so, with a button to turn it on again. In the app, **Help → Control a Windows device** has the same steps with pictures.
 
 ## Menu bar
 
@@ -372,7 +385,7 @@ Do this on each device that others will control.
 1. Under **This device**, select **Turn on remote access**. If macOS already has remote login on without this protection, so that any password can try to log in, the button says **Protect remote access** instead, and it does the same.
 2. Enter your administrator password when macOS asks. Lazy Worker never sees it.
 
-On a Windows device there is nothing to turn on: it connects by itself to the devices that you allow.
+On a Windows device there is nothing to turn on: it connects by itself to the devices that you allow. That is why the Mac that controls it needs its own remote access on. See [Control a Windows device from a Mac](#control-a-windows-device-from-a-mac).
 
 This turns on Remote Login for your user and limits it to keys. Nobody can log in with a password. The row then shows the real state, for example **Only paired keys can log in**.
 

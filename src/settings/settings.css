@@ -70,6 +70,7 @@ label.settings-title { cursor: pointer; }
 .settings-about-app { display: flex; align-items: center; gap: 14px; }
 .settings-about-app img { flex: none; border-radius: 11px; }
 .settings-about-app strong { font-size: 17px; font-weight: 750; }
+.settings-tested { margin: 12px 0; color: var(--secondary); font-size: var(--text-s); }
 .settings-about-app p { margin-top: 1px; color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
 #update-check-status:not(:empty) + .update-automatic { display: none; }
 .settings-row .access-action[aria-disabled="true"] { opacity: .5; cursor: default; }

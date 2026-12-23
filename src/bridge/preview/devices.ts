@@ -215,6 +215,9 @@ export function previewDevices(): DevicesOverview {
   return overview;
 }
 
+/** The name of this device in the samples. */
+const previewName = system.name === "windows" ? "PORTATIL-ALEX" : "MacBook Pro";
+
 /** The devices the preview forgot while they were offline. */
 const previewLeaving: DevicesOverview["leaving"] = [];
 
@@ -223,10 +226,10 @@ function previewDeviceList(now: number): DevicesOverview {
     shared: { passThrough: 0, providers: {} },
     leaving: [...previewLeaving],
     thisDevice: {
-      name: "MacBook Pro", kind: "laptop", remoteAccess: { ...previewAccess }, pairing: { ...previewPairing },
+      name: previewName, kind: "laptop", remoteAccess: { ...previewAccess }, pairing: { ...previewPairing },
       sshClient: previewSshClient,
       account: "alex",
-      home: "/Users/alex",
+      home: system.name === "windows" ? "C:\\Users\\alex" : "/Users/alex",
       controllers: previewControllerList().map(controller => {
         // A grant that has ended is off, as on the device.
         const ended = typeof controller.shell?.until === "number" && controller.shell.until <= now;
@@ -346,7 +349,8 @@ export async function openRemoteWindow(id: string): Promise<void> {
 
 export async function remoteStatuses(id: string): Promise<Statuses> {
   if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
-  return previewRemoteStatuses(id);
+  const statuses = previewRemoteStatuses(id);
+  return id === previewHeldId ? { ...statuses, meetings: { ...statuses.meetings, supported: previewHeldFacts.can.meetings } } : statuses;
 }
 
 export async function remoteSession(id: string): Promise<Session> {
@@ -374,7 +378,7 @@ export async function remoteApplications(id: string): Promise<RemoteApp[]> {
     ...bundleId === "com.apple.Terminal" ? { terminal: true } : {},
     // Claude leaves that device through this one, as Open of Open my apps there opens it. `?route=straight` is a copy
     // that was opened without its route.
-    ...bundleId === "com.anthropic.claudefordesktop" ? { route: { through: "MacBook Pro", routed: previewQuery.get("route") !== "straight" } } : {},
+    ...bundleId === "com.anthropic.claudefordesktop" ? { route: { through: previewName, routed: previewQuery.get("route") !== "straight" } } : {},
   }));
 }
 
@@ -589,7 +593,8 @@ export async function closePairing(): Promise<void> {
 function previewHeld(id: string): RemoteDevice {
   return {
     id, name: "PC del taller", kind: "desktop", user: "device", host: "pc-del-taller.local", port: 22, added: Math.floor(Date.now() / 1000), held: true,
-    online: true, tools: [], apps: { pinned: [] }, share: {}, shareChannels: 0, shareServices: 0,
+    // It comes in through the remote access of this device, so it is away while that is off (`&remote=off`).
+    get online() { return previewAccess.remoteLogin === "on"; }, tools: [], apps: { pinned: [] }, share: {}, shareChannels: 0, shareServices: 0,
   };
 }
 if (previewQuery.get("held") === "paired") previewDeviceAdditions.push(previewHeld(previewHeldId));

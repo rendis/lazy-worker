@@ -115,9 +115,11 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const pairButton = actionButton({ type: "submit", tone: "primary", icon: "link", label: pairLabel });
   const pairError = note(true);
   pairError.root.setAttribute("aria-live", "polite");
+  // Who opens the connection decides which of the two needs remote access, so the step says it where it is this one.
+  const keepHint = h("p", { class: "setting-note pair-hint", hidden: true });
   const pairStep = h("form", { class: "pair-step pair-form", novalidate: true },
     h("div", { class: "device-row" }, icon("monitor"), h("div", { class: "device-row-text" }, summaryName, summaryWhere)),
-    account.root, accountError.root, code.root,
+    account.root, accountError.root, code.root, keepHint,
     bind(h("p", { class: "setting-note pair-hint", id: "pair-code-hint" }), "addCodeHint"),
     pairError.root,
     h("div", { class: "guide-actions" }, pairButton));
@@ -371,6 +373,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     only([accountField, accountFixed], fixed !== undefined ? [accountFixed] : [accountField]);
     setHidden(accountInfo, fixed !== undefined);
     setHidden(account.root, dials);
+    setHidden(keepHint, !dials);
+    if (dials) setText(keepHint, fill(t("addDialsKeep"), { name: selected?.name ?? "" }));
     setText(summaryName, selected?.name ?? "");
     setText(summaryWhere, selected ? (selected.port === 22 ? selected.host : `${selected.host}:${selected.port}`) : "");
   }

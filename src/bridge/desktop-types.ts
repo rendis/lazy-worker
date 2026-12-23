@@ -294,6 +294,8 @@ export type LauncherDevice = {
   kind: DeviceKind;
   online: boolean | null;
   refusal?: string;
+  /** Whether it dials this one, which only a Windows device does. */
+  held?: boolean;
   pinnedApps: string[];
   loading: boolean;
   capabilities: string[];

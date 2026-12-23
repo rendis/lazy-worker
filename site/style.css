@@ -856,6 +856,16 @@ a {
   background: var(--pill-subtle);
 }
 
+.req-block + .req-block {
+  margin-top: 1.25rem;
+}
+
+.req-block a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 /* Terminal & Agent panels inside Download */
 .cmd-stack {
   display: grid;

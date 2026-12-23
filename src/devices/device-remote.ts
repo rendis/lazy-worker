@@ -2,7 +2,7 @@ import { type RemoteDevice, type RemoteTool, type SavedAction, desktop } from ".
 import { type FileShare } from "../bridge/files";
 import { tools } from "../app/modules";
 import { h, icon, fill, setAttribute, collapse } from "../ui/dom";
-import { fadeText, setHidden } from "../ui/motion";
+import { fadeText, only, setHidden } from "../ui/motion";
 import { mountPopover } from "../ui/menus";
 import { copyButton, notice, whileOpening } from "../ui/ui";
 import { type Message } from "../i18n/messages";
@@ -97,8 +97,10 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const settings = mountPopover(gear.button, settingsPanel);
 
     const appsBody = tabBody(appHost);
+    const appsHead = h("div", { class: "tab-head" }, appSearch.root, gearBox);
     const actionsBody = tabBody(actionHost);
     const appsAsk = askControl("applications");
+    appsHead.append(appsAsk.root);
     const actionsAsk = askControl("actions");
 
     // ---- The ways into the device: Terminal, Screen and Files. Screen and Files are also buttons of the header. ----
@@ -154,7 +156,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const share = shareTab(device);
     const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
       { id: "tools", title: "tools", icon: "layout-grid", panel: toolsPanel },
-      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody, h("div", { class: "tab-head" }, appSearch.root, gearBox, appsAsk.root)) },
+      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody, appsHead) },
       { id: "actions", title: "sectionActions", icon: "square-terminal", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root, actionsAsk.root)) },
       // What this device lends to the other is saved here, so it stays editable while the other device is out of reach.
       { id: "share", title: "tabShare", icon: "share-2", panel: share.panel },
@@ -166,8 +168,11 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     check.button.addEventListener("click", () => {
       void whileOpening([{ ...check, opening: t("deviceChecking") }], () => ctx.checkReach(latest.id));
     });
+    // A device that dials needs remote access on here, so while it is off the notice says it and turns it on.
+    const access = ctx.labelButton(t("remoteAccessEnable"), "shield-check");
+    access.button.addEventListener("click", () => { void ctx.enableAccess(access.button); });
     const offlineText = h("span", {});
-    const offlineBox = collapse(notice({ text: offlineText, icon: "plug-zap", action: check.root, tone: "pending", class: "device-offline" }));
+    const offlineBox = collapse(notice({ text: offlineText, icon: "plug-zap", action: device.held ? h("div", { class: "device-end" }, access.root, check.root) : check.root, tone: "pending", class: "device-offline" }));
     const root = h("div", { class: "device-body", "data-remote": "" }, offlineBox.root, tabs.root);
 
     return {
@@ -179,7 +184,11 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         const offlineReason = t("deviceOfflineTip");
         const waits = t("deviceOfflineWaits");
         offlineBox.set(offline);
-        fadeText(offlineText, t("deviceOfflineLead"));
+        const own = ctx.overview?.thisDevice.remoteAccess;
+        const closed = current.held === true && own !== undefined && (own.remoteLogin === "off" || own.userAllowed === false);
+        if (current.held) only([access.root, check.root], closed ? [access.root] : [check.root]);
+        access.disable(ctx.enabling ? t("remoteAccessEnabling") : undefined, t("remoteAccessEnableTip"));
+        fadeText(offlineText, fill(t(closed ? "heldAccessOff" : current.held ? "heldOfflineLead" : "deviceOfflineLead"), { name: current.name }));
         const found = live.get(current.id);
         const known = (found?.tools ?? current.tools).filter(tool => tools.some(({ id }) => id === tool.id));
         toolList.sync(offline ? [] : known);
@@ -229,6 +238,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         appsBody.say(message);
         appsAsk.update(denied);
         setHidden(appSearch.root, denied || !has.applications);
+        setHidden(appsHead, !has.applications);
         // The lines only show for a device that lets this one use its applications, and while its list shows.
         const showMirrorSettings = use && has.applications && !denied && !offline && state.apps !== undefined;
         setHidden(gearBox, !showMirrorSettings);

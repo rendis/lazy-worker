@@ -44,7 +44,8 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     const accessMessage = h("span", {});
     const accessNote = h("p", { class: "setting-note access-note" }, warnIcon, okIcon, accessMessage);
     // After Cut all access, Remote Login may stay on. The note says so, and the button opens Sharing settings.
-    const cutNote = h("p", { class: "setting-note access-note", role: "status", hidden: true }, bind(h("span"), "cutAllRemoteLoginOn"));
+    const cutWords = h("span");
+    const cutNote = h("p", { class: "setting-note access-note", role: "status", hidden: true }, cutWords);
     const enableLabel = h("span", {}, t("remoteAccessEnable"));
     const enable = actionButton({ tone: "primary", attributes: { "data-attention": "" }, icon: "power", label: enableLabel });
     // Each way to change remote access says in its tip what it does.
@@ -55,11 +56,12 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     const disable = actionButton({ icon: "power", label: disableLabel });
     const passwords = { root: tip({}, disable), button: disable };
     // A Cancel clears only its own question: opening another question cancels this one after that one took `confirming`.
+    const disableDetail = h("span");
     const passwordAsk = confirmAsk(bind(h("span"), "remoteAccessDisableConfirm"), t("remoteAccessDisableAccept"), () => { void ctx.disableAccess(); }, () => {
       if (ctx.confirming !== "passwords") return;
       ctx.confirming = undefined;
       ctx.render();
-    }, { icon: "power", detail: bind(h("span"), "remoteAccessDisableDetail") });
+    }, { icon: "power", detail: disableDetail });
     const accessText = h("div", { class: "access-text" }, accessLabel, accessNote, cutNote);
     const access = {
       root: settingRowOf({
@@ -211,6 +213,10 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       const remote = data.remoteAccess;
       const isolated = data.socket.error === "previewControlDisabled";
       const off = remote.remoteLogin === "off";
+      // The devices that dial this one come in through remote access, so turning it off also ends their control from here.
+      const names = (ctx.overview?.devices ?? []).filter(device => device.held).map(device => device.name).join(", ");
+      setText(disableDetail, names ? fill(t("remoteAccessDisableHeld"), { names }) : t("remoteAccessDisableDetail"));
+      setText(cutWords, names ? fill(t("cutAllRemoteLoginHeld"), { names }) : t("cutAllRemoteLoginOn"));
       const noUser = remote.userAllowed === false;
       const needsTurnOn = off || noUser || remote.passwordLogin !== "blocked";
       // An older drop-in still keeps passwords out, so pairing stays open. The same prompt updates it.

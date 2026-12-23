@@ -276,7 +276,8 @@ function onWindows(article, index) {
 
 async function run() {
   const only = process.argv.slice(2);
-  const unknown = only.filter(id => !articles.some(article => article.id === id));
+  const ownArticles = windowsArticles.filter(article => !articles.some(({ id }) => id === article.id));
+  const unknown = only.filter(id => ![...articles, ...ownArticles].some(article => article.id === id));
   if (unknown.length) throw new Error(`no article ${unknown.join(", ")}`);
   try {
     execFileSync("cwebp", ["-version"], { stdio: "ignore" });
@@ -290,7 +291,10 @@ async function run() {
   const { server, base } = await serve();
   const browser = await pw.webkit.launch({ executablePath: findWebkit() });
   const jobs = articles.filter(article => !only.length || only.includes(article.id))
-    .flatMap(article => article.steps.map((step, index) => step.shot ? { article, index } : null).filter(Boolean));
+    .flatMap(article => article.steps.map((step, index) => step.shot ? { article, index, system: "macos" } : null).filter(Boolean));
+  // An article that only Windows has.
+  jobs.push(...ownArticles.filter(article => !only.length || only.includes(article.id))
+    .flatMap(article => article.steps.map((step, index) => step.shot ? { article, index, system: "windows" } : null).filter(Boolean)));
   const made = new Set();
   const failed = [];
   try {
@@ -301,15 +305,17 @@ async function run() {
         localStorage.setItem("lazy-worker-preview-preferences", JSON.stringify({ language, theme, seenVersion: "9.9.9" }));
         localStorage.setItem("lazy-worker-theme", theme);
         localStorage.setItem("lazy-worker-tour", "seen");
+        // The window that explains the search of the network already showed.
+        localStorage.setItem("lazy-worker-localNetwork-explained", "1");
       }, [language, theme]);
       const page = await context.newPage();
-      for (const { article, index } of jobs) {
+      for (const { article, index, system } of jobs) {
         // A busy machine can miss a step once, so each picture has a second try.
         for (let attempt = 1; ; attempt += 1) {
           try {
-            const picture = await capture(page, base, language, theme, article, index, "macos");
-            made.add(save(picture, `${shotName(article, index)}-${language}-${theme}`));
-            const other = onWindows(article, index);
+            const picture = await capture(page, base, language, theme, article, index, system);
+            made.add(save(picture, `${shotName(article, index, system)}-${language}-${theme}`));
+            const other = system === "macos" ? onWindows(article, index) : undefined;
             if (other) {
               const own = await capture(page, base, language, theme, other.article, other.index, "windows");
               const name = `${shotName(other.article, other.index, "windows")}-${language}-${theme}`;
