@@ -58,7 +58,7 @@ bip39 = { version = "2", default-features = false, features = ["std", "zeroize"]
 # `bzip2` 0.6 is pure Rust by default, and `tar` reads only that one archive, without extended attributes.
 bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
-# The frames that the app and the model helper (`src/platform/macos/transcriber/helper`) exchange.
+# The frames that the app and the model helper (`src/platform/unix/helpers/models`) exchange.
 meetings-wire = { path = "helpers/wire" }
 image-webp = { version = "0.2.4", default-features = false }
 image_hasher = { version = "3.1.1", default-features = false }
@@ -93,6 +93,8 @@ libsecret = { version = "0.4", features = ["v0_19"] }
 webkit2gtk = "2.0"
 # The clock of the X server, without which the desktop refuses the focus to a window. GTK already uses it.
 gdkx11 = "0.18"
+# The audio of the device and of its programs.
+pipewire = "0.10"
 # The picture of the screen that the desktop leaves as a file.
 image = { version = "0.25", default-features = false, features = ["png"] }
 

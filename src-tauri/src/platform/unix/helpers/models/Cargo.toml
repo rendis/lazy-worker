@@ -2,7 +2,7 @@
 name = "meetings-models"
 version = "0.1.0"
 edition = "2021"
-description = "The model helper of Meetings: Whisper and the voice models, in a sandbox with no network"
+description = "The model helper of Meetings: the speech and voice models, in a sandbox with no network"
 license = "MIT"
 
 # The helper builds on its own: the app's build script runs cargo here and signs the result with the sandbox.
@@ -10,8 +10,7 @@ license = "MIT"
 
 [dependencies]
 meetings-wire = { path = "../../../../../helpers/wire" }
-# whisper.cpp with Metal, linked statically (`GGML_METAL_EMBED_LIBRARY`: the helper loads no file after it starts).
-whisper-rs = { version = "0.16", features = ["metal"] }
+confined = { path = "../confined" }
 # sherpa-onnx with onnxruntime, linked statically. Its build script downloads the official static archive of the release
 # that the crate names and checks nothing, so the app's build script (`build.rs`, `SHERPA_ARCHIVE`) downloads that
 # archive itself, checks its SHA-256 and gives it to the crate through `SHERPA_ONNX_ARCHIVE_DIR`. Change the version
@@ -21,6 +20,15 @@ sherpa-onnx = "2.0.3"
 # the one onnxruntime of this program (`OrtGetApiBase` comes from its static archive).
 ort-sys = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "api-17", "disable-linking"] }
 libc = "0.2"
+
+# whisper.cpp, linked statically, on the graphics card of each system.
+[target.'cfg(target_os = "macos")'.dependencies]
+# Metal (`GGML_METAL_EMBED_LIBRARY`: the helper loads no file after it starts).
+whisper-rs = { version = "0.16", features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Vulkan, which every card has. With no card it runs on the processor.
+whisper-rs = { version = "0.16", features = ["vulkan"] }
 
 [profile.release]
 opt-level = 3

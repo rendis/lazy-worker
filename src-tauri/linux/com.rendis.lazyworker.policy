@@ -32,4 +32,16 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/lazy-worker</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">--administer=remote-access-off</annotate>
   </action>
+
+  <action id="com.rendis.lazyworker.open-meetings">
+    <description>Open Meetings</description>
+    <description xml:lang="es">Abrir Reuniones</description>
+    <message>Lazy Worker needs to know that it is you to open Meetings.</message>
+    <message xml:lang="es">Lazy Worker necesita saber que eres tú para abrir Reuniones.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

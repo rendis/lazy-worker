@@ -45,5 +45,5 @@ Rules for native macOS behavior, packaging, signing, update channels, and determ
   - Reset inherited signals in child processes (`platform::reset_signals`).
   - Never touch the real login Keychain, Touch ID, or real audio/screen capture devices in unit tests: build from `platform::fake::system()` and take only the specific helper under test from `platform::system()`.
   - Use `start_free` and `gateway::tests::assert_unserved` for port assertions (concurrent child forks inherit open fds until exec). Generate test certs dynamically via `openssl` (RSA leaf keys for `ring`); never commit private keys.
-- Run `npm run check:rust` (`cargo clippy --all-targets -- -D warnings`) cleanly on the app, `src-tauri/helpers/wire`, and each `platform/macos/*/helper` crate; put test-only helpers behind `#[cfg(test)]` and justify any narrow `#[allow]` with a one-line comment (never crate-wide).
+- Run `npm run check:rust` (`cargo clippy --all-targets -- -D warnings`) cleanly on the app, `src-tauri/helpers/wire`, and each helper crate (`platform/unix/helpers/*`); put test-only helpers behind `#[cfg(test)]` and justify any narrow `#[allow]` with a one-line comment (never crate-wide).
 - Mark heavy real-model tests `#[ignore]` with a reason and run via `npm run test:models`. Validate concurrency with `npm run test:stress` (3 parallel suites × 8 rounds).

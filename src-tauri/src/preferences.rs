@@ -461,7 +461,8 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
     if let Some(on) = zdr {
         preferences.meetings.openrouter_zdr = on;
     }
-    if let Some(engine) = engine {
+    // A copy of another system may name a model that this one does not offer.
+    if let Some(engine) = engine.filter(|engine| crate::platform::SPEECH_MODELS.contains(engine)) {
         preferences.meetings.transcription_engine = engine;
     }
     if let Some(limit) = limit {
@@ -905,9 +906,11 @@ mod tests {
         use crate::meetings::settings::TranscriptionEngine;
         let directory = crate::remote::testing::scratch("preferences-meeting-engine");
         let path = directory.join("preferences.json");
-        fs::write(&path, br#"{"meetings":{"transcriptionEngine":"cohereNano","sharedScreens":false,"proposeNames":false}}"#).unwrap();
+        // The model of this system that is not the one it starts with.
+        let chosen: TranscriptionEngine = crate::platform::SPEECH_MODELS[1];
+        fs::write(&path, serde_json::json!({ "meetings": { "transcriptionEngine": chosen, "sharedScreens": false, "proposeNames": false } }).to_string()).unwrap();
         let preview = load(&path).unwrap();
-        assert_eq!(preview.meetings.transcription_engine, TranscriptionEngine::CohereNano);
+        assert_eq!(preview.meetings.transcription_engine, chosen);
         save(&path, &preview).unwrap();
         let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(disk["meetings"].get("transcriptionEngine").is_none());

@@ -15,7 +15,7 @@
 //!   the panel moves, changes shape, hides, is covered or closes. It fades out (`LEAVE`) before the window goes.
 
 use super::{apply_to, area, destroy_window, panel, theme, Area, Dims, Size, FAILED, LABEL as PANEL, OPTIONS, PREVIEW as PREVIEW_PANEL};
-use crate::{meetings::settings::TranscriptionEngine, Controller};
+use crate::{meetings::settings::TranscriptionEngine, platform::Look, Controller};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -206,7 +206,7 @@ pub fn open(app: &AppHandle, label: &str, anchor: Anchor, state: MenuState) -> R
     if let Some(theme) = theme(preferences.theme) {
         builder = builder.theme(Some(theme));
     }
-    let window = match crate::platform::private_page(builder, menu_label).build() {
+    let window = match crate::platform::private_page(builder).build() {
         Ok(window) => window,
         Err(error) => {
             eprintln!("Could not open the menu of the meeting window: {error}");
@@ -291,7 +291,9 @@ pub async fn fit(app: &AppHandle, label: &str, width: f64, height: f64) -> Resul
         Ok(())
     })
     .await?;
-    Ok(json!({ "above": above, "height": dims.height }))
+    // A window without the material and the shadow of the system draws its own edge.
+    let plain = floating.inner.lock().unwrap().look == Some(Look::Plain);
+    Ok(json!({ "above": above, "height": dims.height, "plain": plain }))
 }
 
 /// A choice of the menu goes to the panel, which carries it out.

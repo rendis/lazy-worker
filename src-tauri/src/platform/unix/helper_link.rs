@@ -1,5 +1,9 @@
-//! The link between the app and one of its model helpers: the helper's standard input and output, with the limits that
-//! keep a stuck helper from stalling the app.
+//! The link between the app and one of its model helpers (`src/platform/unix/helpers/models`, `src/platform/unix/helpers/llm`, the speakers helper): how it
+//! starts, its standard input and output, and the limits that keep a stuck helper from stalling the app.
+//!
+//! A helper starts with an empty environment and gets the model files as open descriptors, from `FIRST_MODEL_FD` on. It
+//! runs with no network and no files of its own to open, and says so in its first answer: the app uses no other. No
+//! socket, no file name, no audio on the disk.
 //!
 //! A request can be 1.9 MB and a pipe holds 64 KiB, so writing it waits until the helper reads. A helper that hung
 //! (a stalled GPU, a stopped process) never reads, and a write on the calling thread would never return. So a thread of
@@ -7,10 +11,17 @@
 //! writer is still busy with the last request, the helper is killed: the blocked write ends with a broken pipe and the
 //! session is spent. The caller opens a new one.
 
-use meetings_wire::{read_frame, ANSWER};
+use crate::platform::{Code, UNSUPPORTED};
+use meetings_wire::{read_frame, ANSWER, FIRST_MODEL_FD};
 use std::{
-    io::{BufReader, Write},
-    process::{Child, ChildStdin},
+    fs::File,
+    io::{self, BufReader, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        unix::process::CommandExt,
+    },
+    path::PathBuf,
+    process::{Child, ChildStdin, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -19,18 +30,98 @@ use std::{
 /// How long a helper gets to end after its quit frame before it is killed.
 const END_WAIT: Duration = Duration::from_secs(2);
 
-pub struct Link<A> {
+pub const LOAD_FAILED: Code = "meetingsModelLoadFailed";
+/// A helper that runs unconfined could reach the network, so the app never uses it.
+const UNSAFE: Code = "meetingsHelperUnsafe";
+
+/// A helper of this app.
+pub struct Program {
+    pub name: &'static str,
+    /// Where the build script left it, so the tests and `cargo run` need no bundle.
+    pub built: Option<&'static str>,
+}
+
+impl Program {
+    /// On macOS a helper sits next to the app, as the other sidecars do. On Linux the package puts it in the app's folder of
+    /// `/usr/lib`, because a person never runs it. Only a debug build takes the one of the build script.
+    fn path(&self) -> Option<PathBuf> {
+        let installed = if cfg!(target_os = "linux") {
+            PathBuf::from("/usr/lib/lazy-worker").join(self.name)
+        } else {
+            std::env::current_exe().ok()?.with_file_name(self.name)
+        };
+        match self.built {
+            Some(built) if cfg!(debug_assertions) && (cfg!(target_os = "linux") || !installed.exists()) => Some(built.into()),
+            _ => installed.exists().then_some(installed),
+        }
+    }
+}
+
+/// What a helper says and hears.
+pub struct Protocol<A> {
+    /// Reads the payload of an answer frame. An answer that does not parse ends the link.
+    pub parse: fn(&[u8]) -> Option<A>,
+    /// Whether the helper runs confined, when the answer is the one of a helper that loaded its models.
+    pub ready: fn(&A) -> Option<bool>,
+    /// The frame that asks the helper to end.
+    pub quit: Vec<u8>,
+}
+
+pub struct Link<A: Send + 'static> {
     /// Frames, already encoded, for the writer thread. None once the link ends.
     requests: Option<mpsc::SyncSender<Vec<u8>>>,
     answers: mpsc::Receiver<A>,
     child: Child,
+    quit: Vec<u8>,
     spent: bool,
 }
 
+/// Copies above the numbers that the helper gets, so no copy sits on one of them.
+fn dup_above(file: &File, last: RawFd) -> io::Result<OwnedFd> {
+    // SAFETY: duplicates a descriptor that the caller holds; the new one is close-on-exec and owned here.
+    let copy = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, last) };
+    if copy < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `copy` is a fresh descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(copy) })
+}
+
 impl<A: Send + 'static> Link<A> {
-    /// Takes the pipes of `child` (started with both piped). `parse` reads the payload of an answer frame, and an answer that
-    /// does not parse ends the link.
-    pub fn new(mut child: Child, parse: fn(&[u8]) -> Option<A>) -> Result<Self, Child> {
+    /// Starts `program` with `files` as its descriptors, in that order, and waits up to `wait` until it loaded them.
+    pub fn open(program: &Program, mode: Option<&str>, files: &[&File], wait: Duration, protocol: Protocol<A>) -> Result<Self, Code> {
+        let path = program.path().ok_or(UNSUPPORTED)?;
+        let last = FIRST_MODEL_FD + files.len() as RawFd;
+        let held = files.iter().map(|file| dup_above(file, last)).collect::<Result<Vec<_>, _>>().map_err(|_| LOAD_FAILED)?;
+        let sources: Vec<RawFd> = held.iter().map(AsRawFd::as_raw_fd).collect();
+        let mut command = crate::spawn::command(path);
+        command.args(mode).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // SAFETY: the closure makes system calls only. `dup2` gives each model its fixed number, without close-on-exec.
+        unsafe {
+            command.pre_exec(move || {
+                for (index, source) in sources.iter().enumerate() {
+                    if libc::dup2(*source, FIRST_MODEL_FD + index as RawFd) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        let child = command.spawn().map_err(|_| LOAD_FAILED)?;
+        drop(held);
+        let mut link = Self::new(child, protocol.parse, protocol.quit).map_err(|mut child| {
+            let _ = child.kill();
+            LOAD_FAILED
+        })?;
+        match link.first(wait).as_ref().and_then(protocol.ready) {
+            Some(true) => Ok(link),
+            Some(false) => Err(UNSAFE),
+            None => Err(LOAD_FAILED),
+        }
+    }
+
+    /// Takes the pipes of `child` (started with both piped).
+    fn new(mut child: Child, parse: fn(&[u8]) -> Option<A>, quit: Vec<u8>) -> Result<Self, Child> {
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return Err(child) };
         let (requests, queued) = mpsc::sync_channel::<Vec<u8>>(1);
         thread::spawn(move || {
@@ -52,11 +143,11 @@ impl<A: Send + 'static> Link<A> {
                 }
             }
         });
-        Ok(Self { requests: Some(requests), answers, child, spent: false })
+        Ok(Self { requests: Some(requests), answers, child, quit, spent: false })
     }
 
     /// The first answer of a helper that loads its models, which takes `wait` at most. A helper that is silent is killed.
-    pub fn first(&mut self, wait: Duration) -> Option<A> {
+    fn first(&mut self, wait: Duration) -> Option<A> {
         match self.answers.recv_timeout(wait) {
             Ok(answer) => Some(answer),
             Err(_) => {
@@ -93,13 +184,13 @@ impl<A: Send + 'static> Link<A> {
         let _ = self.child.wait();
     }
 
-    /// Asks the helper to end with `quit`, and kills it when it does not end in time. Its models and audio go with it.
-    pub fn stop(&mut self, quit: Vec<u8>) {
+    /// Asks the helper to end, and kills it when it does not end in time. Its models and audio go with it.
+    fn stop(&mut self) {
         if self.spent {
             return;
         }
         if let Some(requests) = self.requests.take() {
-            let _ = requests.try_send(quit);
+            let _ = requests.try_send(std::mem::take(&mut self.quit));
             // Dropping the queue ends the writer thread once it has written the quit frame.
         }
         let started = Instant::now();
@@ -114,6 +205,12 @@ impl<A: Send + 'static> Link<A> {
     }
 }
 
+impl<A: Send + 'static> Drop for Link<A> {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,7 +220,7 @@ mod tests {
     fn start(program: &str, args: &[&str]) -> Link<Vec<u8>> {
         let mut command = crate::spawn::command(program);
         command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        Link::new(command.spawn().unwrap(), |payload| Some(payload.to_vec())).unwrap_or_else(|_| panic!("no pipes"))
+        Link::new(command.spawn().unwrap(), |payload| Some(payload.to_vec()), frame(1, b"quit")).unwrap_or_else(|_| panic!("no pipes"))
     }
 
     fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
@@ -138,7 +235,7 @@ mod tests {
         let mut link = start("/bin/cat", &[]);
         assert_eq!(link.ask(frame(ANSWER, b"one"), Duration::from_secs(5)), Some(b"one".to_vec()));
         assert_eq!(link.ask(frame(ANSWER, b"two"), Duration::from_secs(5)), Some(b"two".to_vec()));
-        link.stop(frame(1, b"quit"));
+        link.stop();
         assert!(link.spent, "it ended");
     }
 
@@ -154,7 +251,7 @@ mod tests {
         let started = Instant::now();
         assert_eq!(link.ask(frame(1, b"x"), Duration::from_secs(60)), None);
         assert!(started.elapsed() < Duration::from_secs(1));
-        link.stop(frame(1, b"quit"));
+        link.stop();
     }
 
     #[test]

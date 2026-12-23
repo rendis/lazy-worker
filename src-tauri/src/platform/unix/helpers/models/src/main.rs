@@ -1,9 +1,10 @@
-//! The model helper of Meetings. It runs Whisper or Cohere Nano, and the voice models (sherpa-onnx) for the app,
-//! inside the App Sandbox with no network (`sandbox.entitlements`). Proven by `poc/meetings/p4-helper`.
+//! The model helper of Meetings. It runs a speech model (Whisper, Parakeet or Cohere Nano) and the voice models
+//! (sherpa-onnx) for the app, with no network (`src/platform/unix/helpers/confined`; on macOS the App Sandbox, `sandbox.entitlements`).
 //!
 //! - The models arrive as open descriptors 3 (speech), 4 (voice segmentation), 5 (voice embedding) and 6 (voice
 //!   activity, Silero). The helper opens no file by name; a path of the form `/dev/fd/N` is how the libraries read a
-//!   descriptor. Cohere mode adds its two tokenizers in 7 and 8, and optionally Whisper in 9.
+//!   descriptor. Cohere mode adds its two tokenizers in 7 and 8, and optionally Whisper in 9. Parakeet has its encoder in 3
+//!   and its decoder, joiner and tokens in 7, 8 and 9.
 //! - Only speech reaches the transcriber and voice models: the Silero VAD marks where a chunk is speech, and the rest of the
 //!   chunk is silenced before anything reads it. A chunk with no speech is answered with no phrases at all.
 //! - Requests come on the standard input and answers go on the standard output, in the frames of `meetings-wire`.
@@ -17,13 +18,18 @@
 //! each carry their own copy of ggml, and two copies in one program clash. They are their own helpers over the same
 //! `meetings-wire` frames.
 
+#[cfg(target_os = "macos")]
 mod cohere;
 mod faces;
+mod parakeet;
+mod words;
 
 use meetings_wire::{
     check_answer, decode_pixels, decode_request, language::Guard, no_speech, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Tuning, Voice,
-    FIRST_MODEL_FD, COHERE_MODE, COHERE_WHISPER_MODE, LOGPROB_THRESHOLD, NO_SPEECH_THRESHOLD, PIXELS, REQUEST, SAMPLE_RATE,
+    FIRST_MODEL_FD, LOGPROB_THRESHOLD, NO_SPEECH_THRESHOLD, PARAKEET_MODE, PIXELS, REQUEST, SAMPLE_RATE,
 };
+#[cfg(target_os = "macos")]
+use meetings_wire::{COHERE_MODE, COHERE_WHISPER_MODE};
 use sherpa_onnx::{
     FastClusteringConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, OfflineSpeakerDiarizationSegment,
     OfflineSpeakerSegmentationModelConfig, OfflineSpeakerSegmentationPyannoteModelConfig, SpeakerEmbeddingExtractor,
@@ -35,6 +41,7 @@ use std::{
     os::fd::FromRawFd,
     thread,
 };
+use words::Recognition;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
 /// Whisper wants at least a second of audio; a shorter chunk is padded with silence.
@@ -55,6 +62,8 @@ const ENTROPY_THRESHOLD: f32 = 2.4;
 /// The samples that greedy decoding draws when the fallback raises the temperature (`best_of`, 5 in the reference).
 const BEST_OF: i32 = 5;
 const WHISPER_THREADS: usize = 4;
+/// The most threads that Parakeet takes, and never over half of the processor: the meeting runs on the same device.
+const PARAKEET_THREADS: usize = 4;
 /// Silero's settings: the threshold and window are the ones of the sherpa-onnx examples (window 512 at 16 kHz). A pause
 /// of 0.3 s ends a stretch of speech, and a stretch under 0.15 s is a click.
 const VAD_THRESHOLD: f32 = 0.5;
@@ -76,8 +85,10 @@ fn fd_path(index: i32) -> String {
 /// opened as `/dev/fd/N` shares its offset, so the second read would start at the end. The voice models are small,
 /// public files: each is copied from its descriptor into the private temporary folder of the sandbox, read by name,
 /// and removed as soon as the libraries have loaded it. Whisper reads its descriptor once and needs no copy.
+#[cfg(target_os = "macos")]
 struct Staged(std::path::PathBuf);
 
+#[cfg(target_os = "macos")]
 impl Staged {
     fn new(index: i32) -> io::Result<Self> {
         use std::{io::Write, os::unix::fs::OpenOptionsExt};
@@ -112,9 +123,25 @@ impl Staged {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for Staged {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// On Linux `/dev/fd/N` opens the file again, with an offset of its own, so the descriptor is read as it is.
+#[cfg(not(target_os = "macos"))]
+struct Staged(i32);
+
+#[cfg(not(target_os = "macos"))]
+impl Staged {
+    fn new(index: i32) -> io::Result<Self> {
+        Ok(Self(index))
+    }
+
+    fn path(&self) -> String {
+        fd_path(self.0)
     }
 }
 
@@ -283,18 +310,26 @@ fn language_scores(state: &mut WhisperState, allowed: &[String], samples: &[f32]
         .collect()
 }
 
+/// The speech model that answers with its text and the time of each word, beside or in place of Whisper.
+enum Worded {
+    #[cfg(target_os = "macos")]
+    Cohere(cohere::Model),
+    Parakeet(parakeet::Model),
+}
+
 struct Speech {
     whisper: Option<WhisperState>,
     /// The end-of-text token of the Whisper model: the special tokens start there.
     eot: i32,
-    cohere: Option<cohere::Model>,
+    worded: Option<Worded>,
     /// The language of the meeting, kept across chunks and channels.
     guard: Guard,
 }
 
 enum Transcript {
     Whisper(Vec<Phrase>),
-    Cohere(cohere::Recognition, String),
+    /// With the language, when it is known.
+    Worded(Recognition, Option<String>),
 }
 
 impl Transcript {
@@ -310,17 +345,30 @@ impl Transcript {
                 }
                 phrases
             }
-            Self::Cohere(recognition, language) => recognition.phrases(&language, samples, (VAD_MIN_SILENCE * 1000.0) as u64, speaker),
+            Self::Worded(recognition, language) => recognition.phrases(language.as_deref(), samples, (VAD_MIN_SILENCE * 1000.0) as u64, speaker),
         }
     }
 }
 
+fn parakeet() -> Option<parakeet::Model> {
+    let [encoder, decoder, joiner, tokens] = [0, 4, 5, 6].map(|index| Staged::new(index).ok());
+    let files = [encoder?, decoder?, joiner?, tokens?];
+    let [encoder, decoder, joiner, tokens] = files.each_ref().map(Staged::path);
+    let threads = (thread::available_parallelism().map_or(2, usize::from) / 2).clamp(1, PARAKEET_THREADS);
+    parakeet::Model::load(parakeet::Files { encoder, decoder, joiner, tokens }, threads as i32)
+}
+
 impl Speech {
     fn load(mode: Option<&str>) -> Option<Self> {
-        let (cohere, whisper_file) = match mode {
+        #[cfg(target_os = "macos")]
+        let cohere = || cohere::Model::load(FIRST_MODEL_FD, FIRST_MODEL_FD + 4, FIRST_MODEL_FD + 5).map(Worded::Cohere);
+        let (worded, whisper_file) = match mode {
             None => (None, Some(0)),
-            Some(COHERE_MODE) => (Some(cohere::Model::load(FIRST_MODEL_FD, FIRST_MODEL_FD + 4, FIRST_MODEL_FD + 5)?), None),
-            Some(COHERE_WHISPER_MODE) => (Some(cohere::Model::load(FIRST_MODEL_FD, FIRST_MODEL_FD + 4, FIRST_MODEL_FD + 5)?), Some(6)),
+            #[cfg(target_os = "macos")]
+            Some(COHERE_MODE) => (Some(cohere()?), None),
+            #[cfg(target_os = "macos")]
+            Some(COHERE_WHISPER_MODE) => (Some(cohere()?), Some(6)),
+            Some(PARAKEET_MODE) => (Some(Worded::Parakeet(parakeet()?)), None),
             _ => return None,
         };
         let (whisper, eot) = match whisper_file {
@@ -333,13 +381,26 @@ impl Speech {
             }
             None => (None, i32::MAX),
         };
-        Some(Self { whisper, eot, cohere, guard: Guard::default() })
+        Some(Self { whisper, eot, worded, guard: Guard::default() })
     }
 
-    /// Use the same allowed language and hysteresis for both speech models. A provisional read never moves the guard.
+    #[cfg(target_os = "macos")]
+    fn cohere(&mut self) -> Option<&mut cohere::Model> {
+        match &mut self.worded {
+            Some(Worded::Cohere(model)) => Some(model),
+            _ => None,
+        }
+    }
+
+    /// Use the same allowed language and hysteresis for Whisper and Cohere. A provisional read never moves the guard.
     fn recognize(&mut self, language: Language, samples: &[f32], seconds: f32, quick: bool, prompt: &str, tuning: Tuning) -> Result<Transcript, &'static str> {
         const FAILED: &str = "meetingsTranscribeFailed";
         let allowed = language.allowed();
+        if let (Some(Worded::Parakeet(model)), None) = (&self.worded, &self.whisper) {
+            // It takes no language and names none. With one allowed language, that is the one it heard.
+            let known = allowed.first().filter(|_| allowed.len() == 1).cloned();
+            return model.recognize(samples).map(|heard| Transcript::Worded(heard, known)).ok_or(FAILED);
+        }
         let current = self.guard.current().filter(|code| allowed.iter().any(|candidate| candidate == code));
         let chosen = if let Some(code) = current.filter(|_| quick) {
             code.to_owned()
@@ -355,9 +416,10 @@ impl Speech {
                 self.guard.choose(&allowed, &scores, seconds).ok_or(FAILED)?
             }
         };
-        if let Some((cohere, code)) = self.cohere.as_mut().zip(cohere::supported(&chosen)) {
+        #[cfg(target_os = "macos")]
+        if let Some((cohere, code)) = self.cohere().zip(cohere::supported(&chosen)) {
             let recognition = cohere.recognize(&code, samples, quick).ok_or(FAILED)?;
-            return Ok(Transcript::Cohere(recognition, chosen));
+            return Ok(Transcript::Worded(recognition, Some(chosen)));
         }
         let code = whisper_rs::get_lang_id(&chosen).and_then(whisper_rs::get_lang_str).ok_or(FAILED)?;
         decode_with(self.whisper.as_mut().ok_or(FAILED)?, self.eot, code, samples, quick, prompt, tuning).map(Transcript::Whisper)
@@ -532,27 +594,8 @@ fn separate(engine: &EngineRef, samples: &[f32]) -> (Vec<OfflineSpeakerDiarizati
     (turns, voices)
 }
 
-/// Whether the system refuses this program a network socket, which the sandbox does.
-fn sandboxed() -> bool {
-    std::net::UdpSocket::bind(("127.0.0.1", 0)).is_err()
-}
-
-/// Gives the protocol a private copy of standard output and points descriptor 1 at nowhere.
-fn take_output() -> File {
-    // SAFETY: dup makes a new descriptor that this function owns; the others are plain calls on the standard ones.
-    unsafe {
-        let own = libc::dup(1);
-        let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
-        if null >= 0 {
-            libc::dup2(null, 1);
-            libc::close(null);
-        }
-        File::from_raw_fd(own)
-    }
-}
-
 /// The face detector helper: one model, one kind of request.
-fn faces_main(mut output: File, mut input: BufReader<io::StdinLock<'_>>) {
+fn faces_main(sandboxed: bool, mut output: File, mut input: BufReader<io::StdinLock<'_>>) {
     use std::io::Read;
     let mut model = Vec::new();
     // SAFETY: descriptor 3 is the model, which the app opened and handed over; this takes it over.
@@ -564,7 +607,7 @@ fn faces_main(mut output: File, mut input: BufReader<io::StdinLock<'_>>) {
             return;
         }
     };
-    if write_answer(&mut output, &Answer::Ready { sandboxed: sandboxed() }).is_err() {
+    if write_answer(&mut output, &Answer::Ready { sandboxed }).is_err() {
         return;
     }
     while let Ok(Some((kind, payload))) = read_frame(&mut input) {
@@ -584,11 +627,12 @@ fn faces_main(mut output: File, mut input: BufReader<io::StdinLock<'_>>) {
 }
 
 fn main() {
-    let mut output = take_output();
+    let sandboxed = confined::enter(FIRST_MODEL_FD);
+    let mut output = confined::take_output();
     let mut input = BufReader::new(io::stdin().lock());
     let mode = std::env::args().nth(1);
     if mode.as_deref() == Some("faces") {
-        return faces_main(output, input);
+        return faces_main(sandboxed, output, input);
     }
     let mut engine = match load(mode.as_deref()) {
         Ok(engine) => engine,
@@ -597,7 +641,7 @@ fn main() {
             return;
         }
     };
-    if write_answer(&mut output, &Answer::Ready { sandboxed: sandboxed() }).is_err() {
+    if write_answer(&mut output, &Answer::Ready { sandboxed }).is_err() {
         return;
     }
     // Any frame that breaks the rules, and the end of the input, end the helper.

@@ -1657,7 +1657,7 @@ fn ensure_overlay_window(app: &AppHandle, label: &str, frame: Rect) -> Option<We
         .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true);
-    let win = platform::private_page(builder, label).build().ok()?;
+    let win = platform::private_page(builder).build().ok()?;
     let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
     let adapter = app.state::<platform::System>().whiteboard_host.clone();
     let _ = platform::with_native(&win, move |native| {
@@ -1692,7 +1692,7 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
         .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true);
-    let win = platform::private_page(builder, LABEL_CONTROLS).build().ok()?;
+    let win = platform::private_page(builder).build().ok()?;
     let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
     if let Some(host) = state(app) {
         let _ = win.set_content_protected(host.exposed.load(Ordering::SeqCst));

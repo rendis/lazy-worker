@@ -424,8 +424,10 @@ export type MeetingsOutput =
   | { kind: "direct" }
   | { kind: "device"; device: string }
   | { kind: "hub"; hub: string; via?: string };
+/** A speech model of this device (`TranscriptionEngine`). Each system offers some of them. */
+export type SpeechEngine = "whisper" | "parakeet" | "cohereNano";
 export type MeetingsSettings = {
-  transcriptionEngine: "whisper" | "cohereNano";
+  transcriptionEngine: SpeechEngine;
   onStart: "ask" | "record";
   /** Seconds between the updates of the running summary, from 30; 0 is off. */
   liveSummarySeconds: number;
@@ -470,7 +472,7 @@ export type MeetingsSettings = {
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
 export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
-export type MeetingModelKind = "transcription" | "cohereNano" | "voices" | "embedding" | "screens";
+export type MeetingModelKind = "transcription" | "cohereNano" | "parakeet" | "voices" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. No token reaches the view. */
@@ -483,6 +485,8 @@ export type MeetingsState = {
   detecting: boolean;
   recording: LiveRecording | null;
   models: Record<MeetingModelKind, MeetingsModelState>;
+  /** The speech models that this system offers. */
+  speechModels: SpeechEngine[];
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean; /** The system offers Touch ID now. */ biometrics: boolean };

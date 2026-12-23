@@ -38,13 +38,13 @@ export const meetingHelpers = [
   {
     name: "meetings-models",
     identifier: "com.rendis.lazyworker.models",
-    entitlements: "src-tauri/src/platform/macos/transcriber/helper/sandbox.entitlements",
+    entitlements: "src-tauri/src/platform/unix/helpers/models/sandbox.entitlements",
     allowed: ["com.apple.security.app-sandbox"],
   },
   {
     name: "meetings-llm",
     identifier: "com.rendis.lazyworker.llm",
-    entitlements: "src-tauri/src/platform/macos/llm/helper/sandbox.entitlements",
+    entitlements: "src-tauri/src/platform/unix/helpers/llm/sandbox.entitlements",
     allowed: ["com.apple.security.app-sandbox"],
   },
   {

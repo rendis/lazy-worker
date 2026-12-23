@@ -334,6 +334,7 @@ button { font: inherit; color: inherit; }
   opacity: 0; transform: scale(.97); transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--easing);
 }
 .float-menu[data-window][data-open] { opacity: 1; transform: none; }
+.float-menu[data-plain] { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
 /* A browser preview with `stage`: the panel at its size in a larger page, where it sits on the screen. */
 :root[data-stage] body { background: color-mix(in srgb, var(--text) 18%, #7d8a96); }
 :root[data-stage] .float { inset: 24px 24px auto auto; width: var(--stage-width); height: var(--stage-height); }

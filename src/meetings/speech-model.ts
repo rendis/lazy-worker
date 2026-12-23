@@ -1,11 +1,14 @@
+import type { SpeechEngine } from "../bridge/desktop-types";
+
+export type { SpeechEngine };
+
 /**
  * The speech models that write a meeting, by the name a person reads. The ids are the ones that Rust writes in each line
  * (`TranscriptionEngine::id`). They are names of products, so they are not translated.
  */
-export const SPEECH_MODELS = { whisper: "whisper-large-v3-turbo", cohereNano: "cohere-nano" } as const;
-export type SpeechEngine = keyof typeof SPEECH_MODELS;
+export const SPEECH_MODELS = { whisper: "whisper-large-v3-turbo", parakeet: "parakeet-tdt-0.6b-v3", cohereNano: "cohere-nano" } as const satisfies Record<SpeechEngine, string>;
 
-const NAMES: Record<string, string> = { [SPEECH_MODELS.whisper]: "Large v3 Turbo", [SPEECH_MODELS.cohereNano]: "Cohere Nano" };
+const NAMES: Record<string, string> = { [SPEECH_MODELS.whisper]: "Large v3 Turbo", [SPEECH_MODELS.parakeet]: "Parakeet v3", [SPEECH_MODELS.cohereNano]: "Cohere Nano" };
 
 export function speechModelName(id: string): string {
   return NAMES[id] ?? id;

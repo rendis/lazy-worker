@@ -1,4 +1,4 @@
-//! What the app and a model helper (`src/platform/macos/transcriber/helper`) say to each other. Both sides link this crate, so the
+//! What the app and a model helper (`src/platform/unix/helpers/models`) say to each other. Both sides link this crate, so the
 //! bytes cannot drift apart. Later helpers (the local engine of S5) reuse the frames.
 //!
 //! The helper has no network, no socket and no file name it may open. It reads requests from its standard input and
@@ -50,6 +50,8 @@ pub const MODEL_FILES: usize = 4;
 /// With Whisper language detection, descriptor 9 holds Whisper.
 pub const COHERE_MODE: &str = "cohere-nano";
 pub const COHERE_WHISPER_MODE: &str = "cohere-nano-with-whisper";
+/// Parakeet mode uses descriptors 3–6 for its encoder and the voices, then 7–9 for its decoder, joiner and tokens.
+pub const PARAKEET_MODE: &str = "parakeet";
 
 /// The languages that a meeting may be in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -3,8 +3,11 @@
 pub mod console;
 pub mod echo;
 pub mod files;
+mod helper_link;
 pub mod interfaces;
 pub mod jobs;
+pub mod language_model;
+pub mod model_servers;
 pub mod local;
 pub mod open_files;
 pub mod process;
@@ -13,8 +16,10 @@ pub mod scripts;
 pub mod stream;
 pub mod secure;
 pub mod signals;
+pub mod speakers;
 pub mod ssh_tools;
 pub mod sshd;
+pub mod transcriber;
 pub mod user_session;
 
 #[cfg(test)]

@@ -17,6 +17,8 @@ mod login;
 mod login_item;
 mod main_thread;
 mod meeting_audio;
+pub mod meeting_window;
+mod meetings;
 mod notifier;
 pub mod panel_window;
 mod portal;
@@ -30,6 +32,7 @@ mod settings;
 mod ssh_server;
 mod terminal;
 pub mod tray_icon;
+mod verification;
 mod web_page;
 mod web_process;
 mod whiteboard_host;
@@ -43,12 +46,7 @@ pub use super::{unix::symlink, unsupported::mark_out_of_backup};
 pub use applications::known_app;
 pub use global_shortcut::launcher_shortcuts;
 pub use web_process::watch as watch_web_processes;
-pub use window::{prepare as prepare_windows, private_profile, DIALOGS_STAY_BEHIND};
-
-/// The windows of GTK stand for the floating one of a meeting too.
-pub mod meeting_window {
-    pub use super::window::with_native;
-}
+pub use window::{memory_profile, prepare as prepare_windows, DIALOGS_STAY_BEHIND};
 
 use super::{
     unix, unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Documents, Jobs, SecretStore, SshServer, System, SystemSettings, Terminal,
@@ -60,11 +58,15 @@ use std::sync::Arc;
 const IDENTIFIER: &str = env!("LAZY_WORKER_IDENTIFIER");
 
 pub const NAME: &str = "linux";
+/// Many devices have no graphics card that can run Whisper, and Parakeet keeps up with a meeting without one.
+pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Parakeet, super::TranscriptionEngine::Whisper];
 pub const UNLOCK_LINE: Option<&str> = None;
 /// Whether installing an update ends this app at once, before `install` answers.
 pub const UPDATE_ENDS_APP: bool = false;
 
 pub fn system() -> System {
+    let meeting_support = meetings::adapter();
+    let meetings = meeting_support.support().is_supported();
     System {
         processes: processes::adapter(),
         jobs: jobs(),
@@ -72,7 +74,13 @@ pub fn system() -> System {
         applications: applications(),
         documents: documents(),
         device: device(),
+        meeting_support,
         meeting_audio: meeting_audio::adapter(),
+        transcriber: unix::transcriber::adapter(),
+        language_model: unix::language_model::adapter(),
+        floating_window: meeting_window::adapter(),
+        model_servers: unix::model_servers::adapter(),
+        verification: verification::adapter(),
         terminal: terminal(),
         power: power::adapter(),
         presence: presence::adapter(),
@@ -103,6 +111,7 @@ pub fn system() -> System {
             discovery: true,
             remote_login: true,
             remote_files: true,
+            meetings,
             ..Capabilities::none()
         },
         ..unsupported::system()

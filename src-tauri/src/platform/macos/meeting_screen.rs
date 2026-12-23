@@ -13,7 +13,7 @@
 //!   `ScreenModels` and answers with `Event::Faces`. The model runs in a helper of its own, starts with the first cut and
 //!   ends after `IDLE` without work or with the session; the pictures stay in memory for the call.
 
-use super::transcriber::{open_faces, Faces};
+use crate::platform::unix::transcriber::{open_faces, Faces};
 use crate::platform::{
     meeting_screen::{Command, Event, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenModels, ScreenSession, Text, Thumb},
     Code,

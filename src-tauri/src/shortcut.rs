@@ -120,6 +120,11 @@ mod tests {
     use super::*;
     use crate::{platform::fake::FakeGlobalShortcut, whiteboard::host::default_shortcut};
 
+    /// A default shortcut, also where the person has to turn it on.
+    fn on(shortcut: Shortcut) -> Shortcut {
+        Shortcut { enabled: true, ..shortcut }
+    }
+
     #[test]
     fn old_preferences_default_to_screen_shortcut_and_custom_keys_survive_reopen() {
         use crate::preferences::Preferences;
@@ -134,7 +139,7 @@ mod tests {
 
     #[test]
     fn screen_and_launcher_cannot_claim_each_others_keys() {
-        let screen = default_shortcut();
+        let screen = on(default_shortcut());
         let mut other = Shortcut {
             key: " D ".into(),
             ..screen.clone()
@@ -143,7 +148,7 @@ mod tests {
         assert!(conflicts(&other, &screen));
         other.enabled = false;
         assert!(!conflicts(&screen, &other));
-        assert!(!conflicts(&Shortcut::default(), &screen));
+        assert!(!conflicts(&on(Shortcut::default()), &screen));
         let os = FakeGlobalShortcut::default();
         let status = Binding::default()
             .status(
@@ -160,13 +165,13 @@ mod tests {
     fn failed_rebind_preserves_the_working_registration_and_clear_releases_it() {
         let os = FakeGlobalShortcut::default();
         let mut binding = Binding::default();
-        binding.apply(&os, Purpose::Launcher, default_shortcut(), || {}).unwrap();
+        binding.apply(&os, Purpose::Launcher, on(default_shortcut()), || {}).unwrap();
         *os.fail_with.lock().unwrap() = Some(platform::SHORTCUT_IN_USE);
         assert_eq!(
-            binding.apply(&os, Purpose::Launcher, Shortcut::default(), || {}),
+            binding.apply(&os, Purpose::Launcher, on(Shortcut::default()), || {}),
             Err(platform::SHORTCUT_IN_USE)
         );
-        assert_eq!(binding.active, Some(default_shortcut()));
+        assert_eq!(binding.active, Some(on(default_shortcut())));
         assert!(binding.registered());
         binding
             .apply(

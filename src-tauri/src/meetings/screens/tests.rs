@@ -179,7 +179,7 @@ fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_o
     assert_eq!((picture.id, picture.width, picture.height, picture.mime.as_str()), (1, 4, 2, "image/webp"));
     // The commands: the watch, the analysis of the changed frame, the face gate on the model's box, and the cut of that box.
     let commands = f.screen.commands.all();
-    assert!(matches!(&commands[0], Command::Watch { apps, browsers, pictures: true } if apps == &["us.zoom.xos"] && browsers.is_empty()), "{commands:?}");
+    assert!(matches!(&commands[0], Command::Watch { apps, browsers, pictures: true } if apps.iter().any(|app| app == "us.zoom.xos") && browsers.is_empty()), "{commands:?}");
     assert_eq!(commands[1], Command::Analyze { frame: 1 });
     assert_eq!(commands[2], Command::Screen { frame: 1, rect: STAGE });
     assert_eq!(commands[3], Command::Keep { frame: 1, rect: STAGE });

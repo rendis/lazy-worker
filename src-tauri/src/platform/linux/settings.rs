@@ -18,8 +18,8 @@ fn panel(pane: Pane) -> Option<&'static [&'static str]> {
         Pane::RemoteLogin => Some(&["system", "remote-login"]),
         Pane::ScreenSharing => Some(&["system", "remote-desktop"]),
         Pane::Notifications => Some(&["notifications"]),
-        Pane::Microphone => Some(&["sound"]),
-        Pane::FullDiskAccess | Pane::Accessibility | Pane::ScreenRecording | Pane::LocalNetwork | Pane::SystemAudio => None,
+        Pane::Microphone | Pane::SystemAudio => Some(&["sound"]),
+        Pane::FullDiskAccess | Pane::Accessibility | Pane::ScreenRecording | Pane::LocalNetwork => None,
     }
 }
 

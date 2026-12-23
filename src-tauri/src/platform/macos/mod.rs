@@ -35,11 +35,6 @@ mod app_mirror;
 mod settings;
 mod ssh_server;
 mod terminal;
-mod helper_link;
-mod language_model;
-mod model_servers;
-mod speakers;
-mod transcriber;
 pub mod tray_icon;
 mod user_session;
 mod verification;
@@ -51,10 +46,12 @@ pub use install::installed_identifier;
 #[cfg(test)]
 pub use super::unix::symlink;
 
-use super::{Capabilities, SecretStore, System};
+use super::{
+    unix,Capabilities, SecretStore, System};
 use std::sync::Arc;
 
 pub const NAME: &str = "macos";
+pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Whisper, super::TranscriptionEngine::CohereNano];
 
 pub fn system() -> System {
     let meeting_support = meetings::adapter();
@@ -87,10 +84,10 @@ pub fn system() -> System {
         launcher_window: launcher_window::adapter(),
         global_shortcut: global_shortcut::adapter(),
         screen_cover: screen_cover::adapter(),
-        transcriber: transcriber::adapter(),
-        speakers: speakers::adapter(),
-        language_model: language_model::adapter(),
-        model_servers: model_servers::adapter(),
+        transcriber: unix::transcriber::adapter(),
+        speakers: unix::speakers::adapter(),
+        language_model: unix::language_model::adapter(),
+        model_servers: unix::model_servers::adapter(),
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),
         install: install::adapter(),
@@ -151,7 +148,7 @@ pub fn prepare_windows() {}
 pub const DIALOGS_STAY_BEHIND: bool = false;
 
 /// WebKit keeps a private page in memory with no more help.
-pub fn private_profile(_: &str) -> Option<std::path::PathBuf> {
+pub fn memory_profile() -> Option<std::path::PathBuf> {
     None
 }
 

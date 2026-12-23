@@ -682,7 +682,7 @@ fn open_window(app: &AppHandle, label: &'static str) -> Result<(), String> {
         // The glass material is the canvas, so the first frame is clear.
         .background_color(Color(0, 0, 0, 0));
     if OPTIONS.incognito {
-        builder = platform::private_page(builder, label);
+        builder = platform::private_page(builder);
     }
     if let Some(theme) = theme {
         builder = builder.theme(Some(theme));

@@ -1406,7 +1406,7 @@ export function mountMeetings(host: Host) {
     if (!state || !(await openVault(from, state.vault))) return;
     // macOS tells an app nothing about the permission for system audio, and asks for it on the first recording that listens
     // to the device. So the first one says what for before it starts, and the warning of a silent meeting is the way back.
-    if (source !== "microphone" && !wasExplained("systemAudio")) {
+    if (desktop.showsPermissions && source !== "microphone" && !wasExplained("systemAudio")) {
       if (!(await askKnown("systemAudio", t, from))) return;
       rememberExplained("systemAudio");
     }

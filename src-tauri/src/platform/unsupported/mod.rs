@@ -11,6 +11,7 @@ use std::{
 };
 
 pub const NAME: &str = "other";
+pub const SPEECH_MODELS: &[super::TranscriptionEngine] = &[super::TranscriptionEngine::Whisper, super::TranscriptionEngine::CohereNano];
 
 /// Answers for every intent.
 pub struct Unsupported;
@@ -73,7 +74,7 @@ pub fn prepare_windows() {}
 
 pub const DIALOGS_STAY_BEHIND: bool = false;
 
-pub fn private_profile(_: &str) -> Option<PathBuf> {
+pub fn memory_profile() -> Option<PathBuf> {
     None
 }
 

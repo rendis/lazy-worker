@@ -58,6 +58,7 @@ pub struct Losses(Mutex<Vec<Loss>>);
 
 impl Losses {
     pub fn record(&self, reason: Reason, start_ms: u64, end_ms: u64) {
+        crate::meetings::diagnostics::note(format_args!("loss reason={reason:?} start_ms={start_ms} end_ms={end_ms}"));
         let mut span = Loss { reason, start_ms, end_ms: end_ms.max(start_ms) };
         let mut ranges = self.0.lock().unwrap();
         if ranges.len() >= 256 {

@@ -1,7 +1,6 @@
 //! The processes of WebKitGTK behind the windows: one for each page. One that ends leaves an empty window.
 
 use tauri::{plugin, AppHandle, Builder, Webview, Wry};
-use gtk::prelude::*;
 use webkit2gtk::{FileChooserRequestExt, WebViewExt};
 
 /// WebKitGTK brings the processes that the pages share back by itself.

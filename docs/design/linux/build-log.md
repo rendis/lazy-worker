@@ -88,3 +88,13 @@ What we saw on the four AMI meetings that the Mac was measured on, four people e
 - **One administrator prompt.** `pkexec` starts this same program for one fixed task, which the package names in a polkit policy. The task takes no data. A task that is not known ends the program: a first version opened the whole app as root.
 - **The server.** Ubuntu has no `openssh-server`. The first time, our settings are in place before the package is installed, so it never takes a password (11 s in the machine). `sshd -t` needs `/run/sshd`, which only the running service makes, so the task makes it.
 - **The Mac controls Ubuntu**, with the real service and `ssh` of the Mac: pairing by code, state, Keep awake on and off, applications (list, icon, open, quit), files (folder, upload, read, rename, delete; a link out of the folder is refused) and a message, which arrives as a notice of GNOME.
+
+## Stage 6: capture and transcription (2026-12-23)
+
+- **Speech.** Parakeet TDT 0.6B v3 (int8, sherpa-onnx) is the default on Linux: it keeps up on the processor alone. Whisper large-v3-turbo stays as a choice for a graphics card (Vulkan). In the machine, a call of 105 s through the confined helper: 7.0 % of words wrong live, 5.0 % in the final text, 9.6 s of work after the end.
+- **Confinement.** The helpers of the models confine themselves before they read anything: Landlock for files, seccomp for sockets, programs and the memory of others. The app refuses a helper that is not held.
+- **Capture** makes its own PipeWire links, by program, so our own sound never enters and muting the speakers changes nothing.
+- **The gap at the start** of a recording in the machine is real and is not ours: a second recorder of the system loses the same half second. The sound server has no real-time priority there and the model loads at that moment. To look at again on a physical device.
+- **The floating window** is a window of X11 that stays above, on every desktop, and takes the keyboard only for the notes. GNOME draws no shadow for it, so its menu draws an edge.
+- **Private pages.** Tauri registers the address of the app's pages once for each profile, and an incognito page takes it away: the second window never loaded. On Linux all private pages share one profile in the runtime folder of the person, which is memory.
+- **Opening Meetings** asks through polkit (`com.rendis.lazyworker.open-meetings`), with our words. The machine has a rule for tests (`/etc/polkit-1/rules.d/49-lazy-worker-test.rules`) that answers yes; the package has none.

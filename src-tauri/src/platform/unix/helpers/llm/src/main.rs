@@ -1,5 +1,5 @@
-//! The model helper of Meetings (llama.cpp, Metal), inside the App Sandbox with no network (`sandbox.entitlements`), as
-//! `poc/meetings/p4-helper` proved for the model helper of S3. It writes no summaries: the engine the person chose does.
+//! The search model of Meetings (llama.cpp), with no network (`src/platform/unix/helpers/confined`; on macOS the App Sandbox,
+//! `sandbox.entitlements`). It writes no summaries: the engine the person chose does.
 //!
 //! - The model arrives as the open descriptor 3. The helper opens no file by name: `/dev/fd/3` is how llama.cpp reads a
 //!   descriptor.
@@ -25,10 +25,8 @@ use meetings_wire::{
     FIRST_MODEL_FD,
 };
 use std::{
-    fs::File,
     io::{self, BufReader},
     num::NonZeroU32,
-    os::fd::FromRawFd,
 };
 
 /// Embedding: the tokens that one text keeps, the texts that share one decode, and the tokens of one decode.
@@ -89,27 +87,9 @@ fn embed(model: &LlamaModel, context: &mut llama_cpp_2::context::LlamaContext, t
     LlmAnswer::Embedded { dim: dim as u32, vectors: flat }
 }
 
-/// Whether the system refuses this program a network socket, which the sandbox does.
-fn sandboxed() -> bool {
-    std::net::UdpSocket::bind(("127.0.0.1", 0)).is_err()
-}
-
-/// Gives the protocol a private copy of standard output and points descriptor 1 at nowhere.
-fn take_output() -> File {
-    // SAFETY: dup makes a new descriptor that this function owns; the others are plain calls on the standard ones.
-    unsafe {
-        let own = libc::dup(1);
-        let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
-        if null >= 0 {
-            libc::dup2(null, 1);
-            libc::close(null);
-        }
-        File::from_raw_fd(own)
-    }
-}
-
 fn main() {
-    let mut output = take_output();
+    let sandboxed = confined::enter(FIRST_MODEL_FD);
+    let mut output = confined::take_output();
     let mut input = BufReader::new(io::stdin().lock());
     let mut backend = match LlamaBackend::init() {
         Ok(backend) => backend,
@@ -144,7 +124,7 @@ fn main() {
             return;
         }
     };
-    if write_answer(&mut output, &LlmAnswer::Ready { sandboxed: sandboxed() }).is_err() {
+    if write_answer(&mut output, &LlmAnswer::Ready { sandboxed }).is_err() {
         return;
     }
     // Any frame that breaks the rules, and the end of the input, end the helper.

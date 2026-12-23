@@ -1,7 +1,7 @@
 {
   "bundle": {
     "resources": {
-      "src/platform/macos/transcriber/helper/LICENSE-cohere-asr.txt": "LICENSE-cohere-asr.txt"
+      "src/platform/unix/helpers/models/LICENSE-cohere-asr.txt": "LICENSE-cohere-asr.txt"
     },
     "externalBin": [
       "binaries/activity-helper",

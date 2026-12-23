@@ -23,10 +23,11 @@ pub fn prepare() {
 /// The dialogs for files are windows of the desktop and not of the app.
 pub const DIALOGS_STAY_BEHIND: bool = true;
 
-/// The profile that a private page is filed under. Tauri gives the address of the app's own pages to each profile once,
-/// so a private page under the shared one never loads. WebKit writes nothing here: a private page lives in memory.
-pub fn private_profile(label: &str) -> Option<PathBuf> {
-    Some(glib::user_runtime_dir().join("lazy-worker-pages").join(label))
+/// The profile that all private pages share. Tauri gives the address of the app's own pages to each profile once, and
+/// WebKit forgets it with an incognito page, so the second one never loads. This folder is in memory, only its person can
+/// read it, and it goes when they sign out.
+pub fn memory_profile() -> Option<PathBuf> {
+    Some(glib::user_runtime_dir().join("lazy-worker-pages"))
 }
 
 pub fn with_native(window: &tauri::WebviewWindow, run: impl FnOnce(Native) + Send + 'static) -> Result<(), Code> {

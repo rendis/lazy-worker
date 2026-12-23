@@ -10,21 +10,25 @@ use super::{
 };
 use crate::{
     meetings::{
-        models::{Item, ModelStore, SPEECH, VOICE_ACTIVITY, VOICE_EMBEDDING, VOICE_SEGMENTATION},
+        models::{Item, ModelStore, PARAKEET_DECODER, PARAKEET_ENCODER, PARAKEET_JOINER, PARAKEET_TOKENS, SPEECH, VOICE_ACTIVITY, VOICE_EMBEDDING, VOICE_SEGMENTATION},
         settings::SpokenLanguage,
     },
     platform::{fake, SAMPLE_RATE},
 };
 use std::{os::unix::fs::symlink, path::Path, path::PathBuf, time::Duration, time::Instant};
 
-const CACHE: [(&Item, &str); 4] = [
+const CACHE: [(&Item, &str); 8] = [
     (&SPEECH, "whisper-large-v3-turbo/ggml-large-v3-turbo.bin"),
+    (&PARAKEET_ENCODER, "parakeet/encoder.int8.onnx"),
+    (&PARAKEET_DECODER, "parakeet/decoder.int8.onnx"),
+    (&PARAKEET_JOINER, "parakeet/joiner.int8.onnx"),
+    (&PARAKEET_TOKENS, "parakeet/tokens.txt"),
     (&VOICE_SEGMENTATION, "p8/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
     (&VOICE_EMBEDDING, "embeddings/wespeaker_en_voxceleb_resnet34_LM.onnx"),
     (&VOICE_ACTIVITY, "p8/silero_vad.onnx"),
 ];
 
-/// A models folder that links to the cached files, or none when one is missing.
+/// A models folder that links to the cached files, or none when one that this system starts with is missing.
 pub(super) fn models(folder: &Path) -> Option<Arc<ModelStore>> {
     if !audio().join("smoke-mix.wav").is_file() {
         eprintln!("skipped: the test clips are not in {}", audio().display());
@@ -34,6 +38,13 @@ pub(super) fn models(folder: &Path) -> Option<Arc<ModelStore>> {
     for (item, cached) in CACHE {
         let from = cache.join(cached);
         if !from.is_file() {
+            let other = match crate::platform::SPEECH_MODELS[0] {
+                TranscriptionEngine::Parakeet => item.file.starts_with(SPEECH.file),
+                _ => item.file.starts_with("speech/parakeet/"),
+            };
+            if other {
+                continue;
+            }
             eprintln!("skipped: {} is not in the cache of the proofs of concept", from.display());
             return None;
         }
@@ -319,6 +330,7 @@ fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_
 /// Run the video fixture as a call with the two real voice clips. The clock is in the
 /// injected timestamps. Throttle delivery in short bursts so a replay cannot flood capture.
 /// LW_MEETING_TEST_HOUR=1 extends the same call to an hour of audio, accelerated.
+#[cfg(target_os = "macos")]
 pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>, answers: crate::meetings::screens::tests::Answers, expected: crate::platform::meeting_screen::Picture) {
     use crate::meetings::{screens::tests::{check_video, wait_for}, settings::{Retention, TranscriptionEngine}};
     use crate::platform::Route;
@@ -429,6 +441,7 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
 /// The summary of the recorded speech: through the real engine of the environment (`engine::real_tests::real_engine`), with
 /// the context windows, citation checks and task validation of the final meeting document; without one, a summary that
 /// cites the first line, as the retention check needs only a summary.
+#[cfg(target_os = "macos")]
 fn meeting_summary(segments: &[Segment]) -> serde_json::Value {
     use crate::meetings::{engine::real_tests::real_engine, settings::SummaryLanguage, summary::{self, prompt}};
     let Some(engine) = real_engine() else {

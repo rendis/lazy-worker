@@ -1,9 +1,9 @@
 import {
-  desktop, type MeetingEngine, type MeetingModelKind, type MeetingPlan, type MeetingRole, type MeetingsModelState, type MeetingsSettings, type MeetingsState,
+  desktop, type SpeechEngine, type MeetingEngine, type MeetingModelKind, type MeetingPlan, type MeetingRole, type MeetingsModelState, type MeetingsSettings, type MeetingsState,
   type ProviderServerState,
 } from "../bridge/desktop";
 import { formatBytes } from "../bridge/files";
-import { speechModels } from "../bridge/meeting-asr";
+import { SPEECH_FILES, speechModels } from "../bridge/meeting-asr";
 import type { Message } from "../i18n/messages";
 import { anyIcon } from "../ui/cards";
 import { collapse, disclosure, fill, h, icon, labels, setText } from "../ui/dom";
@@ -238,7 +238,7 @@ function table(host: Host, pick: (job: "speech" | "summary", from: HTMLElement) 
   speechChange.addEventListener("click", () => pick("speech", speechChange));
   const speech = row({
     id: "speech", glyph: "audio-lines", title: "needSpeech", info: "jobsInfoSpeech",
-    all: () => ["transcription", "cohereNano"],
+    all: () => (host.state()?.speechModels ?? []).map(engine => SPEECH_FILES[engine]),
     active: () => speechModels(settings()),
     line: () => fill(t("jobsOnDevice"), { model: names(speechModels(settings())) }),
     idle: () => ({ text: "" }),
@@ -513,12 +513,13 @@ function mountPicker(host: Host) {
     const all = models();
     if (!all) return [];
     const now = settings().transcriptionEngine ?? "whisper";
-    const option = (engine: MeetingsSettings["transcriptionEngine"], kind: MeetingModelKind, note: Message): Option => ({
-      id: engine ?? "whisper", group: "jobsGroupDevice", glyph: "audio-lines", name: all[kind].name, note: t(note),
-      tags: [{ text: size(all[kind].bytes) }], chosen: now === engine,
+    const notes: Record<SpeechEngine, Message> = { whisper: "jobsWhisperNote", parakeet: "jobsParakeetNote", cohereNano: "jobsNanoNote" };
+    const option = (engine: SpeechEngine): Option => ({
+      id: engine, group: "jobsGroupDevice", glyph: "audio-lines", name: all[SPEECH_FILES[engine]].name, note: t(notes[engine]),
+      tags: [{ text: size(all[SPEECH_FILES[engine]].bytes) }], chosen: now === engine,
       pick: () => (now === engine ? dialog.close() : host.change(current => ({ ...current, transcriptionEngine: engine }))),
     });
-    return [option("whisper", "transcription", "jobsWhisperNote"), option("cohereNano", "cohereNano", "jobsNanoNote")];
+    return (host.state()?.speechModels ?? []).map(option);
   }
 
   function summaryOptions(): Option[] {

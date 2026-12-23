@@ -1,4 +1,4 @@
-//! The macOS adapter of `ModelServers`: Ollama's own program (`ollama serve`, from its app or its command line) and LM
+//! The Unix adapter of `ModelServers`: Ollama's own program (`ollama serve`, from its app or its command line) and LM
 //! Studio's command line (`lms server start` and `stop`, https://lmstudio.ai/docs/cli). Every process goes through
 //! `spawn::command`, with no input and no output.
 
@@ -16,14 +16,18 @@ pub fn adapter() -> Arc<dyn ModelServers> {
 struct Servers;
 
 /// Where Ollama's app and its installers put its program.
+#[cfg(target_os = "macos")]
+const OLLAMA: [&str; 3] = ["/Applications/Ollama.app/Contents/Resources/ollama", "/opt/homebrew/bin/ollama", "/usr/local/bin/ollama"];
+#[cfg(target_os = "macos")]
+const OLLAMA_AT_HOME: &str = "Applications/Ollama.app/Contents/Resources/ollama";
+#[cfg(not(target_os = "macos"))]
+const OLLAMA: [&str; 2] = ["/usr/local/bin/ollama", "/usr/bin/ollama"];
+#[cfg(not(target_os = "macos"))]
+const OLLAMA_AT_HOME: &str = ".local/bin/ollama";
+
 fn ollama() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut places = vec![PathBuf::from("/Applications/Ollama.app/Contents/Resources/ollama")];
-    if let Some(home) = &home {
-        places.push(home.join("Applications/Ollama.app/Contents/Resources/ollama"));
-    }
-    places.extend(["/opt/homebrew/bin/ollama", "/usr/local/bin/ollama"].map(PathBuf::from));
-    places.into_iter().find(|place| place.is_file())
+    let at_home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(OLLAMA_AT_HOME));
+    at_home.into_iter().chain(OLLAMA.map(PathBuf::from)).find(|place| place.is_file())
 }
 
 /// LM Studio installs its command line in the person's folder.
