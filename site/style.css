@@ -55,6 +55,8 @@
 }
 
 html {
+  /* What opens and closes moves the page by itself (app.js). */
+  overflow-anchor: none;
   scroll-behavior: auto;
   @media (prefers-reduced-motion: no-preference) {
     scroll-behavior: smooth;
@@ -556,7 +558,7 @@ a {
   font-size: 0.9rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
 }
 
 .pill-tablist [role="tab"]:hover {
@@ -580,7 +582,7 @@ a {
   pointer-events: none;
 }
 
-/* Shared grid cell; spacing/surface live on inner wrappers so hidden="until-found" renders no strips */
+/* The panels share one cell and all keep their room in it, so its height is the one of the tallest and never changes. */
 .tab-panels {
   display: grid;
 }
@@ -588,6 +590,56 @@ a {
 .tab-panels > [role="tabpanel"] {
   grid-area: 1 / 1;
   min-width: 0;
+  z-index: 1;
+}
+
+.tab-panels > [role="tabpanel"][hidden] {
+  display: block;
+  visibility: hidden;
+  z-index: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The words leave before the new ones arrive. A picture covers the one before it, so its frame stays still. */
+  .tab-panels > [role="tabpanel"] {
+    transition: visibility 0s;
+
+    & > * > * {
+      transition: opacity 0.32s ease 0.14s, translate 0.45s cubic-bezier(0.22, 0.9, 0.28, 1) 0.14s;
+    }
+
+    & > * > .studio-mat {
+      transition: opacity 0.4s ease;
+    }
+
+    & .shot {
+      transition: scale 0.7s cubic-bezier(0.22, 0.9, 0.28, 1);
+    }
+  }
+
+  .tab-panels > [role="tabpanel"][hidden] {
+    transition: visibility 0s 0.4s;
+
+    & > * > * {
+      opacity: 0;
+      translate: 0 10px;
+      transition: opacity 0.14s ease, translate 0s 0.14s;
+    }
+
+    & > * > .studio-mat {
+      translate: none;
+      transition: opacity 0s 0.4s;
+    }
+
+    & .shot {
+      scale: 1.03;
+      transition: scale 0s 0.4s;
+    }
+  }
+
+  ::view-transition-group(root) {
+    animation-duration: 0.3s;
+  }
 }
 
 .pillar-layout {
@@ -1044,6 +1096,13 @@ a {
   font-weight: 560;
 }
 
+/* On a narrow screen the longest note takes two lines, and the others keep that room. */
+@media (max-width: 700px) {
+  .pair-note {
+    min-height: 2lh;
+  }
+}
+
 .pair-count {
   display: inline-block;
 }
@@ -1318,7 +1377,6 @@ a {
   /* The columns of the scores, and of the tables under them. */
   --fit-column: 8.5rem;
   --fit-arrow: 1.5rem;
-  overflow-anchor: none;
 }
 
 .fit-group summary {
@@ -1585,6 +1643,7 @@ a {
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   font-size: 0.82rem;
   line-height: 1.6;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   overflow-x: auto;
   color: var(--ink);
@@ -1641,6 +1700,10 @@ a {
   .pillar-layout,
   .split-feature {
     grid-template-columns: 1fr;
+  }
+  /* First, so it stays in its place whatever the length of the words. */
+  .pillar-layout > .studio-mat {
+    order: -1;
   }
   .arch-grid {
     grid-template-columns: 1fr;

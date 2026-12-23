@@ -247,7 +247,7 @@
             </div>
 
             <!-- AI apps & Hub -->
-            <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden="until-found">
+            <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
               <div class="pillar-layout">
                 <div class="pillar-copy">
                   <h3 data-i18n="aiHeading">Route Claude Code, Codex, and API keys across your devices.</h3>
@@ -293,7 +293,7 @@
             </div>
 
             <!-- Awake -->
-            <div role="tabpanel" id="panel-awake" aria-labelledby="tab-awake" hidden="until-found">
+            <div role="tabpanel" id="panel-awake" aria-labelledby="tab-awake" hidden>
               <div class="pillar-layout">
                 <div class="pillar-copy">
                   <h3 data-i18n="awakeHeading">Stay awake and active on your own schedule.</h3>
@@ -339,7 +339,7 @@
             </div>
 
             <!-- Meetings (Built-in extra) -->
-            <div role="tabpanel" id="panel-meetings" aria-labelledby="tab-meetings" hidden="until-found">
+            <div role="tabpanel" id="panel-meetings" aria-labelledby="tab-meetings" hidden>
               <div class="pillar-layout">
                 <div class="pillar-copy">
                   <h3 data-i18n="meetingsHeading">Private meeting notes, built right in when you need them.</h3>
@@ -383,7 +383,7 @@
                 </div>
               </div>
             </div>
-            <div role="tabpanel" id="panel-boards" aria-labelledby="tab-boards" hidden="until-found">
+            <div role="tabpanel" id="panel-boards" aria-labelledby="tab-boards" hidden>
               <div class="pillar-layout">
                 <div class="pillar-copy">
                   <h3 data-i18n="boardsHeading">Think on an infinite board, or right over your screen.</h3>
@@ -672,7 +672,7 @@
             </div>
 
             <!-- Windows panel -->
-            <div role="tabpanel" id="dl-panel-windows" aria-labelledby="dl-tab-windows" hidden="until-found">
+            <div role="tabpanel" id="dl-panel-windows" aria-labelledby="dl-tab-windows" hidden>
               <div class="download-panel-inner">
                 <div class="app-row">
                   <h3 class="app-row-title">Lazy Worker App</h3>
@@ -703,7 +703,7 @@
             </div>
 
             <!-- Ubuntu panel -->
-            <div role="tabpanel" id="dl-panel-ubuntu" aria-labelledby="dl-tab-ubuntu" hidden="until-found">
+            <div role="tabpanel" id="dl-panel-ubuntu" aria-labelledby="dl-tab-ubuntu" hidden>
               <div class="download-panel-inner">
                 <div class="app-row">
                   <h3 class="app-row-title">Lazy Worker App</h3>
@@ -729,16 +729,16 @@
             </div>
 
             <!-- Terminal panel -->
-            <div role="tabpanel" id="dl-panel-cli" aria-labelledby="dl-tab-cli" hidden="until-found">
+            <div role="tabpanel" id="dl-panel-cli" aria-labelledby="dl-tab-cli" hidden>
               <div class="download-panel-inner">
                 <div class="app-row">
-                  <h3 class="app-row-title" data-i18n="cliTitle">Install or update via Terminal</h3>
+                  <h3 class="app-row-title" data-i18n="cliTitle">Install or update from a terminal</h3>
                   <span class="ver-badge">{{VERSION}}</span>
                 </div>
 
                 <div class="cmd-stack">
                   <div class="cmd-row">
-                    <span class="cmd-label">Beta</span>
+                    <span class="cmd-label">Mac</span>
                     <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta</code>
                     <button type="button" class="pill-btn pill-subtle pill-xs" data-copy="curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta">
                       <span data-i18n="copy">Copy</span>
@@ -749,30 +749,33 @@
                 <div class="req-block">
                   <strong data-i18n="cliVerifyTitle">Automatic verification</strong>
                   <p data-i18n="cliVerifyText">Detects Apple Silicon or Intel, verifies release SHA-256 checksums and Apple Developer ID notarization, and keeps all existing settings and data. Pass <code>--dry-run</code> to inspect without installing.</p>
+                  <p><span data-i18n="cliOthers">On Windows and Ubuntu:</span> <a href="https://github.com/rendis/lazy-worker/blob/main/docs/install.md" target="_blank" rel="noopener" data-i18n="installGuide">Installation guide</a></p>
                 </div>
               </div>
             </div>
 
             <!-- AI Agent panel -->
-            <div role="tabpanel" id="dl-panel-agent" aria-labelledby="dl-tab-agent" hidden="until-found">
+            <div role="tabpanel" id="dl-panel-agent" aria-labelledby="dl-tab-agent" hidden>
               <div class="download-panel-inner">
                 <div class="app-row">
-                  <h3 class="app-row-title" data-i18n="agentTitle">Let Claude Code or Codex install it</h3>
+                  <h3 class="app-row-title" data-i18n="agentTitle">Paste this into your favorite AI agent</h3>
                   <button type="button" class="pill-btn pill-primary pill-xs" id="copy-agent-prompt">
                     <span data-i18n="copyPrompt">Copy prompt</span>
                   </button>
                 </div>
 
-                <pre class="agent-prompt" id="agent-prompt">Install Lazy Worker on this Mac.
-1. Run `uname -m` (`arm64` = Apple Silicon, `x86_64` = Intel).
-2. Download the matching `.dmg` from `https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg` (or `Lazy-Worker-intel.dmg`).
-3. Verify with `spctl -a -t open --context context:primary-signature -vv &lt;file&gt;` and continue only if notarized.
-4. Mount with `hdiutil attach`, copy `Lazy Worker.app` to `/Applications` with `ditto`, unmount, and run `open -a "Lazy Worker"`.
-Do not grant any macOS permission for me.</pre>
+                <pre class="agent-prompt" id="agent-prompt">Install Lazy Worker on this device.
+
+Read the installation guide and follow the steps for the system you are on (macOS, Windows or Ubuntu):
+https://raw.githubusercontent.com/rendis/lazy-worker/main/docs/install.md
+
+Check the download as the guide says before you open it. If a check fails, stop and tell me.
+Leave every password and permission to me. Tell me when Lazy Worker is open.</pre>
 
                 <div class="req-block">
                   <strong data-i18n="agentNoteTitle">Safe by default</strong>
-                  <p data-i18n="agentNoteText">Checks notarization before copying to /Applications and leaves all macOS privacy permissions for you to approve interactively.</p>
+                  <p data-i18n="agentNoteText">The same prompt works on Mac, Windows and Ubuntu. The agent follows the installation guide, checks the download before it opens it, and leaves every password and permission to you.</p>
+                  <p><a href="https://github.com/rendis/lazy-worker/blob/main/docs/install.md" target="_blank" rel="noopener" data-i18n="installGuide">Installation guide</a></p>
                 </div>
               </div>
             </div>

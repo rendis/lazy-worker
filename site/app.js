@@ -1,6 +1,6 @@
 // Lazy Worker landing page behavior:
 // - Two-state color-scheme toggle synced with <meta name="color-scheme"> and storage events
-// - Accessible pill tablists (pillars + download methods) with hidden="until-found" + beforematch
+// - Accessible pill tablists (pillars + download methods)
 // - EN / ES language toggle
 // - Clipboard copy for Terminal commands and AI Agent install prompt
 
@@ -138,14 +138,16 @@ const translations = {
     ubuntuPickText: "Almost every PC takes x64. Take ARM64 only if Settings → System → About → System Details names an ARM processor. It needs Ubuntu 26.04. In Files, right-click the package, choose Open With… → App Center and press Install: it asks for your password. After that Lazy Worker updates itself.",
     ubuntuTestedText: "This version is in testing. It does what the Mac does, meetings included, but so far it has only run on a virtual machine (ARM64), never on a physical PC, and without a real Claude or Codex account.",
     ubuntuLink: "What is different on Ubuntu",
-    cliTitle: "Install or update via Terminal",
+    cliTitle: "Install or update from a terminal",
+    cliOthers: "On Windows and Ubuntu:",
     cliVerifyTitle: "Automatic verification",
     cliVerifyText:
       "Detects Apple Silicon or Intel, verifies release SHA-256 checksums and Apple Developer ID notarization, and keeps all existing settings and data. Pass <code>--dry-run</code> to inspect without installing.",
-    agentTitle: "Let Claude Code or Codex install it",
+    agentTitle: "Paste this into your favorite AI agent",
     copyPrompt: "Copy prompt",
     agentNoteTitle: "Safe by default",
-    agentNoteText: "Checks notarization before copying to /Applications and leaves all macOS privacy permissions for you to approve interactively.",
+    installGuide: "Installation guide",
+    agentNoteText: "The same prompt works on Mac, Windows and Ubuntu. The agent follows the installation guide, checks the download before it opens it, and leaves every password and permission to you.",
     copy: "Copy",
     copied: "Copied",
     linkGuide: "User guide",
@@ -283,14 +285,16 @@ const translations = {
     ubuntuPickText: "Casi todos los PC usan x64. Elige ARM64 solo si Configuración → Sistema → Acerca de → Detalles del sistema nombra un procesador ARM. Necesita Ubuntu 26.04. En Archivos, haz clic derecho en el paquete, elige Abrir con… → Centro de aplicaciones y pulsa Instalar: pide tu contraseña. Después Lazy Worker se actualiza sola.",
     ubuntuTestedText: "Esta versión está en pruebas. Hace lo mismo que en el Mac, también las reuniones, pero hasta ahora solo se ha usado en una máquina virtual (ARM64), nunca en un PC físico ni con una cuenta real de Claude o Codex.",
     ubuntuLink: "Qué cambia en Ubuntu",
-    cliTitle: "Instalar o actualizar por Terminal",
+    cliTitle: "Instalar o actualizar desde una terminal",
+    cliOthers: "En Windows y Ubuntu:",
     cliVerifyTitle: "Verificación automática",
     cliVerifyText:
       "Detecta Apple Silicon o Intel, verifica checksums SHA-256 y notarización de Apple Developer ID, y conserva tus datos y ajustes. Agrega <code>--dry-run</code> para revisar sin instalar.",
-    agentTitle: "Deja que Claude Code o Codex lo instale",
+    agentTitle: "Pega esto en tu agente de IA favorito",
     copyPrompt: "Copiar prompt",
     agentNoteTitle: "Seguro por defecto",
-    agentNoteText: "Verifica la notarización antes de copiar a /Applications y deja todos los permisos de privacidad de macOS para que los apruebes tú.",
+    installGuide: "Guía de instalación",
+    agentNoteText: "El mismo prompt sirve en Mac, Windows y Ubuntu. El agente sigue la guía de instalación, verifica la descarga antes de abrirla y te deja a ti las contraseñas y los permisos.",
     copy: "Copiar",
     copied: "Copiado",
     linkGuide: "Guía de usuario",
@@ -299,6 +303,14 @@ const translations = {
     linkIssues: "Issues",
   },
 };
+
+const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Fades the page from how it is to how `change` leaves it. */
+function fade(change) {
+  if (still.matches || !document.startViewTransition) change();
+  else document.startViewTransition(change);
+}
 
 // 1. Two-state dark-mode toggle (modern-web-guidance: dark-mode-toggle)
 const metaScheme = document.querySelector('meta[name="color-scheme"]');
@@ -322,16 +334,10 @@ document.getElementById("theme-toggle")?.addEventListener("click", () => {
   const current = getStoredScheme() ?? system;
   const target = current === "dark" ? "light" : "dark";
   try {
-    if (target === system) {
-      localStorage.removeItem(THEME_KEY);
-      applyScheme(null);
-    } else {
-      localStorage.setItem(THEME_KEY, target);
-      applyScheme(target);
-    }
-  } catch {
-    applyScheme(target === system ? null : target);
-  }
+    if (target === system) localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, target);
+  } catch {}
+  fade(() => applyScheme(target === system ? null : target));
 });
 
 window.addEventListener("storage", (event) => {
@@ -359,7 +365,7 @@ for (const root of document.querySelectorAll("[data-tabs]")) {
         panel.removeAttribute("hidden");
         panel.tabIndex = 0;
       } else {
-        panel.setAttribute("hidden", "until-found");
+        panel.setAttribute("hidden", "");
         panel.removeAttribute("tabindex");
         for (const vid of panel.querySelectorAll("video")) vid.pause();
       }
@@ -393,13 +399,6 @@ for (const root of document.querySelectorAll("[data-tabs]")) {
     event.preventDefault();
     selectTab(tabs[next], { focus: true });
   });
-
-  for (const panel of panels) {
-    panel.addEventListener("beforematch", () => {
-      const owner = tabs.find((tab) => tab.dataset.panel === panel.id);
-      if (owner) selectTab(owner);
-    });
-  }
 }
 
 // 3. Language toggle (EN / ES)
@@ -434,7 +433,7 @@ for (const btn of document.querySelectorAll("[data-set-lang]")) {
   btn.addEventListener("click", () => {
     const lang = btn.dataset.setLang;
     try { localStorage.setItem(LANG_KEY, lang); } catch {}
-    applyLanguage(lang);
+    fade(() => applyLanguage(lang));
   });
 }
 
@@ -443,7 +442,6 @@ applyLanguage(currentLang);
 // Which device controls which: the page holds the answer of each pair, from scripts/site-platforms.mjs, and the style
 // moves from one to the next.
 const pair = document.getElementById("pair");
-const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 let counting;
 
 /** The number of the ring goes from the one it shows to the new one. */
@@ -504,8 +502,8 @@ if (pair) {
   for (const [index, lang] of ["en", "es"].entries()) pair.querySelector(`.pair-count [data-lang="${lang}"]`).textContent = words[index];
 }
 
-// One group of the table is open at a time. It opens while the other closes, at the same pace in every browser, and the
-// title that was clicked stays under the pointer. A second click turns both around midway.
+// One group of the table is open at a time. The other folds up while it opens and takes what is below with it, at the same
+// pace in every browser. A second click turns both around midway.
 const groups = [...document.querySelectorAll(".fit-group")];
 const moves = new Map();
 
@@ -527,10 +525,11 @@ function moveGroup(group, opening) {
   };
 }
 
-/** Scrolls by what the groups above move the title, until they stop. */
-function holdInPlace(summary, top) {
-  window.scrollBy({ top: summary.getBoundingClientRect().top - top, behavior: "instant" });
-  if (moves.size) requestAnimationFrame(() => holdInPlace(summary, top));
+/** Keeps a title that goes up with its group from leaving under the top bar. */
+function keepInView(summary) {
+  const over = summary.getBoundingClientRect().top - document.querySelector(".topbar").offsetHeight;
+  if (over < 0) window.scrollBy({ top: over, behavior: "instant" });
+  if (moves.size) requestAnimationFrame(() => keepInView(summary));
 }
 
 for (const group of groups) {
@@ -539,11 +538,10 @@ for (const group of groups) {
   const summary = group.querySelector("summary");
   summary.addEventListener("click", (event) => {
     event.preventDefault();
-    const top = summary.getBoundingClientRect().top;
     const opening = !group.open || group.hasAttribute("data-closing");
     for (const other of groups) if (other !== group && other.open && !other.hasAttribute("data-closing")) moveGroup(other, false);
     moveGroup(group, opening);
-    holdInPlace(summary, top);
+    if (opening) keepInView(summary);
   });
 }
 

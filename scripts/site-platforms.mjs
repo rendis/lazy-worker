@@ -67,7 +67,7 @@ export function platformsSection() {
     return `<li class="pair-item" style="--n:${index}" data-state="${all[`${from}-${to}`]}" data-pairs="${escape(JSON.stringify(all))}" data-work="${escape(JSON.stringify(work))}">
               <span class="swap">${Object.keys(cells).map(state => mark(state)).join("")}</span><span>${say(feature.name)}</span><span class="swap">${[...Object.keys(efforts), "link"].map(wait => effort(wait)).join("")}</span></li>`;
   }).join("\n            ");
-  const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) })).filter(({ own }) => own.length).map(({ topic, own }, index) => `<details class="fit-group" name="fit"${index === 1 ? " open" : ""}>
+  const groups = topics.map(topic => ({ topic, own: features.filter(feature => feature.topic === topic.id) })).filter(({ own }) => own.length).map(({ topic, own }) => `<details class="fit-group" name="fit">
             <summary><span class="fit-name">${say(topic.title)}</span>${platforms.map(platform =>
               `<span class="fit-count">${system(platform)}<span>${own.filter(feature => feature[platform.id] === "yes").length}/${own.length}</span></span>`).join("")}</summary>
             <table class="fit-table">
