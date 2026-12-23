@@ -16,15 +16,14 @@
 //! `mailboxPollSecrets`, which an older version refuses or never sends, so it never lands in an
 //! older version's files.
 
+use crate::platform;
 use super::{ensure_private_dir, files::MAX_FILE_SIZE, now, transfers::{Finish, State as JobState}};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -78,83 +77,15 @@ pub struct Mailbox {
 }
 
 
-/// Marks a file that came from another device, so macOS checks it when it opens.
-fn quarantine(path: &Path) {
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return };
-        let value = format!("0081;{:08x};Lazy Worker;", now());
-        let name = c"com.apple.quarantine";
-        // SAFETY: both strings end with NUL and live for the call, and the value is `len` bytes.
-        unsafe {
-            libc::setxattr(path.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0);
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = path;
-}
-
-/// A copy that shares the blocks of the original on APFS, or a plain copy elsewhere.
-fn snapshot(from: &Path, to: &Path) -> Result<(), &'static str> {
-    let cloned = crate::spawn::command("/bin/cp")
-        .arg("-c")
-        .arg(from)
-        .arg(to)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if cloned {
-        return Ok(());
-    }
-    let _ = fs::remove_file(to);
-    fs::copy(from, to).map(|_| ()).map_err(|_| "mailboxCopyFailed")
-}
-
-/// Compresses a folder into `zip`, keeping the folder itself, as Finder does.
-fn compress(folder: &Path, zip: &Path) -> Result<(), &'static str> {
-    let done = crate::spawn::command("/usr/bin/ditto")
-        .args(["-c", "-k", "--keepParent"])
-        .arg(folder)
-        .arg(zip)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if done { Ok(()) } else { Err("mailboxCompressFailed") }
-}
-
-
 /// Creates a private 0600 file without overwriting an existing one.
 pub(super) fn create_private_file(path: &Path) -> Result<File, &'static str> {
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(|_| "filesDenied")
+    platform::open_private(path, true).map_err(|_| "filesDenied")
 }
 
 /// Creates a receive folder recursively with standard directory permissions.
 pub(super) fn create_receive_dir(folder: &Path) -> Result<(), &'static str> {
-    fs::DirBuilder::new().recursive(true).mode(0o755).create(folder).map_err(|_| "filesDenied")
+    platform::create_shared_dir(folder).map_err(|_| "filesDenied")
 }
-
-/// Opens a file with its default application, or shows it in Finder. The path is absolute, so
-/// `open` reads it as a file and never as an option.
-fn open_path(path: &Path, reveal: bool) -> Result<(), &'static str> {
-    let mut command = crate::spawn::command("/usr/bin/open");
-    if reveal {
-        command.arg("-R");
-    }
-    let done = command
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if done { Ok(()) } else { Err("filesOpenFailed") }
-}
-
 
 impl Mailbox {
     /// Opens the mailbox in `dir` and reads every conversation. Work that a restart cut short ends as failed.
@@ -210,12 +141,8 @@ impl Mailbox {
         };
         let Ok(data) = serde_json::to_vec(items) else { return };
         let temp = self.dir.join(format!(".{}.tmp", party.file_name()));
-        let written = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temp)
+        let written = platform::open_private(&temp, false)
+            .and_then(|file| file.set_len(0).map(|()| file))
             .and_then(|mut file| file.write_all(&data).and_then(|()| file.sync_all()));
         if written.is_ok() {
             let _ = fs::rename(&temp, &path);
@@ -397,12 +324,8 @@ impl Mailbox {
         inner.settings.folder = folder;
         let data = serde_json::to_vec(&inner.settings).map_err(|_| "saveFailed")?;
         let path = self.dir.join("settings.json");
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
+        platform::open_private(&path, false)
+            .and_then(|file| file.set_len(0).map(|()| file))
             .and_then(|mut file| file.write_all(&data))
             .map_err(|_| "saveFailed")?;
         let parties: Vec<Party> = inner.conversations.keys().cloned().collect();
@@ -672,11 +595,7 @@ impl Mailbox {
         ensure_private_dir(&zips)?;
         ensure_private_dir(&dir)?;
         let path = dir.join(name);
-        let written = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
+        let written = platform::open_private(&path, true)
             .and_then(|mut file| file.write_all(png));
         if written.is_err() {
             let _ = fs::remove_dir_all(&dir);
@@ -706,7 +625,7 @@ impl Mailbox {
                 ensure_private_dir(&dir)?;
                 let name = this.lock().conversations.get(&party).and_then(|items| items.iter().find(|item| item.id == id)).and_then(|item| item.name.clone()).unwrap_or_else(|| "folder.zip".into());
                 let zip = dir.join(&name);
-                compress(&folder, &zip)?;
+                platform::documents().compress_folder(&folder, &zip).map_err(|_| "mailboxCompressFailed")?;
                 let size = fs::metadata(&zip).map_err(|_| "mailboxCompressFailed")?.len();
                 if size > MAX_FILE_SIZE {
                     let _ = fs::remove_dir_all(&dir);
@@ -782,9 +701,9 @@ impl Mailbox {
                             let _ = fs::remove_dir(parent);
                         }
                     } else {
-                        snapshot(&path, &copy)?;
+                        platform::documents().fast_copy(&path, &copy).map_err(|_| "mailboxCopyFailed")?;
                     }
-                    let _ = fs::set_permissions(&copy, fs::Permissions::from_mode(0o600));
+                    let _ = crate::platform::make_private(&copy);
                     let size = fs::metadata(&copy).map_err(|_| "mailboxCopyFailed")?.len();
                     Ok((copy, size))
                 })();

@@ -18,11 +18,10 @@
 //! the links copies the other end to the yamux stream, with half-close in both directions, so an HTTP
 //! request and its answer, or a tunnel, work as they do on a socket.
 
-use crate::platform::Duplex;
+use crate::platform::{self, Duplex, LocalStream};
 use std::{
     io::{Read, Write},
     net::Shutdown,
-    os::unix::net::UnixStream,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Condvar, Mutex, OnceLock,
@@ -41,41 +40,6 @@ const HARD_STREAMS: usize = 2 * MAX_STREAMS;
 const RECEIVE_WINDOW: usize = 256 * 1024 * 1024;
 /// How long opening one stream may take.
 const OPEN_WAIT: Duration = Duration::from_secs(10);
-
-/// Open files that the app asks for. Each stream holds several: its two ends, their copies, and the
-/// socket of its target.
-const OPEN_FILES: libc::rlim_t = 8192;
-
-/// The test process raises the limit before its first test, as the app does before its first link.
-/// The limit belongs to the whole process, so without this a test that opens hundreds of sockets
-/// passes or fails by whether another test raised it first: a terminal of macOS starts with 256.
-#[cfg(all(test, target_os = "macos"))]
-#[used]
-#[link_section = "__DATA,__mod_init_func"]
-static RAISE_BEFORE_TESTS: extern "C" fn() = {
-    extern "C" fn raise() {
-        raise_open_files();
-    }
-    raise
-};
-
-/// Raises how many files this process may hold open, once, before any stream. macOS starts an app with
-/// 256, which a desktop app that opens dozens of connections at once uses up: past it no socket opens,
-/// and every new connection fails at once. The hard limit of the system stays as it is.
-pub fn raise_open_files() {
-    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: both calls take a pointer to a live `rlimit`.
-    unsafe {
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
-            return;
-        }
-        let wanted = OPEN_FILES.min(limit.rlim_max);
-        if limit.rlim_cur < wanted {
-            limit.rlim_cur = wanted;
-            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
-        }
-    }
-}
 
 /// Serves one stream that the other side opened. It runs on a thread of its own.
 pub type Accept = Arc<dyn Fn(Duplex) + Send + Sync>;
@@ -153,7 +117,7 @@ impl Drop for Place {
 pub struct Link {
     commands: tokio::sync::mpsc::UnboundedSender<Opening>,
     /// The socket under the session, to end it at once.
-    raw: UnixStream,
+    raw: LocalStream,
     state: Arc<State>,
     closed: AtomicBool,
 }
@@ -161,13 +125,13 @@ pub struct Link {
 impl Link {
     /// Starts a link on `transport`, which already carries the SSH session. With `accept`, this side
     /// serves the streams that the other side opens. Without it, this side only opens streams.
-    pub fn start(transport: UnixStream, accept: Option<Accept>) -> Result<Arc<Self>, &'static str> {
+    pub fn start(transport: LocalStream, accept: Option<Accept>) -> Result<Arc<Self>, &'static str> {
         use tokio_util::compat::TokioAsyncReadCompatExt;
         let runtime = runtime().ok_or("linkDown")?;
         let raw = transport.try_clone().map_err(|_| "linkDown")?;
         transport.set_nonblocking(true).map_err(|_| "linkDown")?;
         let _entered = runtime.enter();
-        let socket = tokio::net::UnixStream::from_std(transport).map_err(|_| "linkDown")?;
+        let socket = platform::into_async(transport).map_err(|_| "linkDown")?;
         // Stream ids of the two sides differ by parity, so the side that serves is the server.
         let mode = if accept.is_some() { yamux::Mode::Server } else { yamux::Mode::Client };
         let connection = yamux::Connection::new(socket.compat(), config(), mode);
@@ -237,7 +201,7 @@ impl Drop for Link {
 /// Runs one session, as yamux asks: one task polls the connection, which moves the frames of every
 /// stream, opens the streams that were asked for, and takes those that the other side opens.
 async fn drive(
-    mut connection: yamux::Connection<tokio_util::compat::Compat<tokio::net::UnixStream>>,
+    mut connection: yamux::Connection<tokio_util::compat::Compat<platform::AsyncLocalStream>>,
     mut waiting: tokio::sync::mpsc::UnboundedReceiver<Opening>,
     accept: Option<Accept>,
     state: Arc<State>,
@@ -289,9 +253,9 @@ fn bridge(stream: yamux::Stream, place: Place, announce: bool, state: &Arc<State
     use std::{future::Future, task::Poll};
     use tokio::io::AsyncWriteExt;
     use tokio_util::compat::FuturesAsyncReadCompatExt;
-    let (ours, theirs) = UnixStream::pair()?;
+    let (ours, theirs) = LocalStream::pair()?;
     ours.set_nonblocking(true)?;
-    let ours = tokio::net::UnixStream::from_std(ours)?;
+    let ours = platform::into_async(ours)?;
     let over = state.over.clone();
     tokio::spawn(async move {
         let _place = place;
@@ -329,8 +293,8 @@ fn bridge(stream: yamux::Stream, place: Place, announce: bool, state: &Arc<State
 /// One socket for the pipes of a program, such as ssh: what it prints comes out of the socket, and
 /// what goes in reaches its input. Two threads copy. When the socket ends, the input of the program
 /// closes.
-pub fn join_pipes(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -> std::io::Result<UnixStream> {
-    let (ours, theirs) = UnixStream::pair()?;
+pub fn join_pipes(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -> std::io::Result<LocalStream> {
+    let (ours, theirs) = LocalStream::pair()?;
     // The link may end the socket with a half close, so the copy out reads through `Duplex`.
     let (mut into, mut out) = (ours.try_clone()?, Duplex::new(ours));
     thread::Builder::new().name("mux-pipe-in".into()).spawn(move || {
@@ -358,7 +322,7 @@ pub fn join_pipes(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -
 
 /// Ends a socket both ways. macOS refuses `shutdown(Both)` with `ENOTCONN` once the other end has
 /// ended its writing, and then ends nothing, so the writing half is ended alone in that case.
-pub fn end(socket: &UnixStream) {
+pub fn end(socket: &LocalStream) {
     crate::platform::end_local(socket);
 }
 
@@ -366,18 +330,9 @@ pub fn end(socket: &UnixStream) {
 pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn the_app_may_hold_thousands_of_files_open_after_the_raise() {
-        raise_open_files();
-        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        // SAFETY: a pointer to a live `rlimit`.
-        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
-        assert!(limit.rlim_cur >= OPEN_FILES.min(limit.rlim_max), "{}", limit.rlim_cur);
-    }
-
     /// Two links on the two ends of one socket pair: one that opens, one that echoes each stream.
     pub fn pair(accept: Accept) -> (Arc<Link>, Arc<Link>) {
-        let (a, b) = UnixStream::pair().unwrap();
+        let (a, b) = LocalStream::pair().unwrap();
         (Link::start(a, None).unwrap(), Link::start(b, Some(accept)).unwrap())
     }
 
@@ -542,7 +497,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_side_that_only_opens_refuses_what_the_other_side_opens() {
-        let (a, b) = UnixStream::pair().unwrap();
+        let (a, b) = LocalStream::pair().unwrap();
         let both_open = Link::start(a, None).unwrap();
         let _other = Link::start(b, None).unwrap();
         let mut stream = both_open.open().unwrap();
@@ -554,7 +509,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_link_over_pipes_works_and_ends_with_them() {
-        let (a, b) = UnixStream::pair().unwrap();
+        let (a, b) = LocalStream::pair().unwrap();
         let joined = join_pipes(Box::new(a.try_clone().unwrap()), Box::new(a)).unwrap();
         let opener = Link::start(joined, None).unwrap();
         let server = Link::start(b, Some(echo())).unwrap();

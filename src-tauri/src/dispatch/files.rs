@@ -10,13 +10,10 @@ pub(super) async fn run(
     let _ = (&origin, app);
     match request {
         Request::GetFileShare => {
-            #[cfg(unix)]
-            return Ok(origin.peer().map_or_else(
+            Ok(origin.peer().map_or_else(
                 || serde_json::json!({ "on": false }),
                 |peer| app.state::<crate::remote::service::Service>().files_share(peer),
-            ));
-            #[cfg(not(unix))]
-            Err("unsupported")
+            ))
         }
         request @ (Request::ListFiles { .. }
         | Request::StatFile { .. }
@@ -28,28 +25,19 @@ pub(super) async fn run(
         | Request::MakeFolder { .. }
         | Request::DeleteEntry { .. }
         | Request::RenameEntry { .. }) => {
-            #[cfg(unix)]
-            {
-                // Only a paired device has files here. The grant is read again now, so a grant that ended
-                // or lost its write mode a moment ago refuses this request too.
-                let peer = origin.peer().ok_or("notPermitted")?.to_owned();
-                let app = app.clone();
-                return tauri::async_runtime::spawn_blocking(move || {
-                    app.state::<crate::remote::service::Service>()
-                        .files_for(&peer)?
-                        .run(request)
-                })
-                .await
-                .map_err(|_| "workerUnavailable")?;
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = request;
-                Err("unsupported")
-            }
+            // Only a paired device has files here. The grant is read again now, so a grant that ended
+            // or lost its write mode a moment ago refuses this request too.
+            let peer = origin.peer().ok_or("notPermitted")?.to_owned();
+            let app = app.clone();
+            return tauri::async_runtime::spawn_blocking(move || {
+                app.state::<crate::remote::service::Service>()
+                    .files_for(&peer)?
+                    .run(request)
+            })
+            .await
+            .map_err(|_| "workerUnavailable")?;
         }
         Request::GrantFiles { id, scope, folders, mode, minutes } => {
-            #[cfg(unix)]
             return tauri::async_runtime::spawn_blocking({
                 let app = app.clone();
                 move || {
@@ -65,26 +53,14 @@ pub(super) async fn run(
             })
             .await
             .map_err(|_| "workerUnavailable")?;
-            #[cfg(not(unix))]
-            {
-                let _ = (id, scope, folders, mode, minutes);
-                Err("unsupported")
-            }
         }
         Request::RevokeFiles { id } => {
-            #[cfg(unix)]
-            return app
+            app
                 .state::<crate::remote::service::Service>()
                 .revoke_files(&id)
-                .map(|()| Value::Null);
-            #[cfg(not(unix))]
-            {
-                let _ = id;
-                Err("unsupported")
-            }
+                .map(|()| Value::Null)
         }
         Request::PickFiles => {
-            #[cfg(unix)]
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
@@ -93,11 +69,8 @@ pub(super) async fn run(
                 .await
                 .map_err(|_| "workerUnavailable")??,
             );
-            #[cfg(not(unix))]
-            Err("unsupported")
         }
         Request::PickFolder => {
-            #[cfg(unix)]
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
@@ -106,11 +79,8 @@ pub(super) async fn run(
                 .await
                 .map_err(|_| "workerUnavailable")??,
             );
-            #[cfg(not(unix))]
-            Err("unsupported")
         }
         Request::PickSaveFile { name } => {
-            #[cfg(unix)]
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
@@ -119,91 +89,46 @@ pub(super) async fn run(
                 .await
                 .map_err(|_| "workerUnavailable")??,
             );
-            #[cfg(not(unix))]
-            {
-                let _ = name;
-                Err("unsupported")
-            }
         }
         Request::QueueUpload { id, root, path, files } => {
-            #[cfg(unix)]
-            {
-                app.state::<crate::remote::service::Service>()
-                    .device(&id)
-                    .ok_or("notPermitted")?;
-                app
-                    .state::<crate::remote::transfers::Transfers>()
-                    .queue_uploads(&id, &root, &path, &files)
-                    .map(|()| Value::Null)
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = (id, root, path, files);
-                Err("unsupported")
-            }
+            app.state::<crate::remote::service::Service>()
+                .device(&id)
+                .ok_or("notPermitted")?;
+            app
+                .state::<crate::remote::transfers::Transfers>()
+                .queue_uploads(&id, &root, &path, &files)
+                .map(|()| Value::Null)
         }
         Request::QueueDownload { id, root, paths, destination } => {
-            #[cfg(unix)]
-            {
-                app.state::<crate::remote::service::Service>()
-                    .device(&id)
-                    .ok_or("notPermitted")?;
-                app
-                    .state::<crate::remote::transfers::Transfers>()
-                    .queue_downloads(&id, &root, &paths, &destination)
-                    .map(|()| Value::Null)
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = (id, root, paths, destination);
-                Err("unsupported")
-            }
+            app.state::<crate::remote::service::Service>()
+                .device(&id)
+                .ok_or("notPermitted")?;
+            app
+                .state::<crate::remote::transfers::Transfers>()
+                .queue_downloads(&id, &root, &paths, &destination)
+                .map(|()| Value::Null)
         }
         Request::OpenRemoteFile { id, root, path } => {
-            #[cfg(unix)]
-            {
-                app.state::<crate::remote::service::Service>()
-                    .device(&id)
-                    .ok_or("notPermitted")?;
-                let base = app.path().app_config_dir().map_err(|_| "remoteIo")?;
-                let folder = crate::remote::transfers::open_folder(&base)?;
-                app
-                    .state::<crate::remote::transfers::Transfers>()
-                    .queue_open(&id, &root, &path, &folder)
-                    .map(|()| Value::Null)
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = (id, root, path);
-                Err("unsupported")
-            }
+            app.state::<crate::remote::service::Service>()
+                .device(&id)
+                .ok_or("notPermitted")?;
+            let base = app.path().app_config_dir().map_err(|_| "remoteIo")?;
+            let folder = crate::remote::transfers::open_folder(&base)?;
+            app
+                .state::<crate::remote::transfers::Transfers>()
+                .queue_open(&id, &root, &path, &folder)
+                .map(|()| Value::Null)
         }
         Request::GetTransfers => {
-            #[cfg(unix)]
-            return Ok(app.state::<crate::remote::transfers::Transfers>().list());
-            #[cfg(not(unix))]
-            Err("unsupported")
+            Ok(app.state::<crate::remote::transfers::Transfers>().list())
         }
         Request::StopTransfer { id } => {
-            #[cfg(unix)]
-            {
-                app.state::<crate::remote::transfers::Transfers>().stop(id);
-                Ok(Value::Null)
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = id;
-                Err("unsupported")
-            }
+            app.state::<crate::remote::transfers::Transfers>().stop(id);
+            Ok(Value::Null)
         }
         Request::ClearTransfers => {
-            #[cfg(unix)]
-            {
-                app.state::<crate::remote::transfers::Transfers>().clear();
-                Ok(Value::Null)
-            }
-            #[cfg(not(unix))]
-            Err("unsupported")
+            app.state::<crate::remote::transfers::Transfers>().clear();
+            Ok(Value::Null)
         }
         _ => Err("badRequest"),
     }

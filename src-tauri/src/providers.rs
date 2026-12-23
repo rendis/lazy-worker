@@ -52,7 +52,7 @@ pub fn sample_server() -> ProviderServer {
 use gateway::{Config, Gateway, Log, Upstreams};
 use launch::{Client, Handoff};
 use serde::Serialize;
-use crate::platform::{ProcessId, Processes};
+use crate::platform::{self, ProcessId, Processes};
 use sessions::{new_token, random_hex, Route, Session, Sessions};
 pub use keys::Secret;
 use std::{
@@ -104,14 +104,14 @@ fn bounded(names: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// Opens the `.command` line in Terminal. Tests give their own.
-pub type Opener = dyn Fn(&str, &str) -> Result<(), &'static str> + Send + Sync;
+/// Opens the hand-off in a terminal under a title. Tests give their own.
+pub type Opener = dyn Fn(&str, &platform::Run) -> Result<(), &'static str> + Send + Sync;
 
 /// Opens a desktop app and finds its process by bundle id. Tests give their own.
 pub trait Desktop: Send + Sync {
     /// The process of the app with this bundle id, while one runs.
     fn pid(&self, bundle: &str) -> Option<i32>;
-    fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str>;
+    fn open(&self, launch: &platform::AppLaunch) -> Result<(), &'static str>;
     /// Asks the app with this bundle id and process to quit, as its Quit menu does.
     fn quit(&self, bundle: &str, pid: i32) -> Result<(), &'static str>;
 }
@@ -149,15 +149,15 @@ pub struct Line {
 }
 
 impl Line {
-    fn copied(plan: &launch::Plan, token: &str, session: &str) -> Self {
-        let full = launch::shell_line(plan);
-        Self { shown: full.replace(token, MASK), secret: Some(Secret::new(full.into_bytes())), session: Some(session.to_owned()) }
+    fn copied(plan: &launch::Plan, token: &str, session: &str) -> Result<Self, &'static str> {
+        let full = launch::shell_line(plan)?;
+        Ok(Self { shown: full.replace(token, MASK), secret: Some(Secret::new(full.into_bytes())), session: Some(session.to_owned()) })
     }
 
     /// A plan built with `PREVIEW_TOKEN` and port 0, which a launch gives its own port in place of.
-    fn preview(plan: &launch::Plan) -> Self {
-        let shown = launch::shell_line(plan).replace(PREVIEW_TOKEN, MASK).replace("127.0.0.1:0", "127.0.0.1:<port>");
-        Self { shown, secret: None, session: None }
+    fn preview(plan: &launch::Plan) -> Result<Self, &'static str> {
+        let shown = launch::shell_line(plan)?.replace(PREVIEW_TOKEN, MASK).replace("127.0.0.1:0", "127.0.0.1:<port>");
+        Ok(Self { shown, secret: None, session: None })
     }
 }
 
@@ -247,7 +247,7 @@ impl EngineRoute {
     }
 }
 
-/// The handoff sockets live in a private folder of the user's temp folder, or in `/tmp` when that
+/// The handoff sockets live in a private folder of the user's temp folder, or in the short private one when that
 /// path is too long for a socket.
 fn handoff_directory() -> PathBuf {
     let preferred = std::env::temp_dir().join("lw-launch");
@@ -255,7 +255,7 @@ fn handoff_directory() -> PathBuf {
     if crate::platform::channel_path(&preferred, &format!("{}.sock", "0".repeat(16))).is_ok() {
         preferred
     } else {
-        PathBuf::from(format!("/tmp/lw-{}-launch", crate::remote::our_uid()))
+        crate::platform::short_private_dir("lw-launch")
     }
 }
 
@@ -888,7 +888,7 @@ impl Providers {
         delivery: Delivery,
     ) -> Result<Option<Line>, &'static str> {
         if let Delivery::Preview = delivery {
-            return Ok(Some(Line::preview(&launch::plan(client, server, server.port, PREVIEW_TOKEN, model, proxy, shell)?)));
+            return Line::preview(&launch::plan(client, server, server.port, PREVIEW_TOKEN, model, proxy, shell)?).map(Some);
         }
         let port = self.saved_port(&server.id).ok_or("providerOff")?;
         self.start_session(random_hex(8), &server.id, Route::Saved, proxy, delivery, |token| {
@@ -911,7 +911,7 @@ impl Providers {
         streams: Arc<dyn DeviceStreams>,
     ) -> Result<Option<Line>, &'static str> {
         if let Delivery::Preview = delivery {
-            return Ok(Some(Line::preview(&launch::plan(client, server, 0, PREVIEW_TOKEN, model, None, shell)?)));
+            return Line::preview(&launch::plan(client, server, 0, PREVIEW_TOKEN, model, None, shell)?).map(Some);
         }
         let launch = random_hex(8);
         // A name that no server of this Mac has, so a token of this launch opens no gateway of this Mac.
@@ -943,7 +943,7 @@ impl Providers {
         streams: Arc<dyn DeviceStreams>,
     ) -> Result<Option<Line>, &'static str> {
         if let Delivery::Preview = delivery {
-            return Ok(Some(Line::preview(&launch::pass_through_plan(client, &pass_through::proxy_url(0, PREVIEW_TOKEN), shell))));
+            return Line::preview(&launch::pass_through_plan(client, &pass_through::proxy_url(0, PREVIEW_TOKEN), shell)).map(Some);
         }
         let launch = random_hex(8);
         // A name that no provider server has, so the key of this launch opens no gateway.
@@ -1125,7 +1125,10 @@ impl Providers {
         };
         // A copied line holds the token. Nothing opens, and only the pasteboard gets the full line.
         if let Some(copy) = &mut session.copy {
-            let line = Line::copied(&plan, &token, &launch);
+            let line = match Line::copied(&plan, &token, &launch) {
+                Ok(line) => line,
+                Err(error) => return fail(error),
+            };
             copy.line = line.shown.clone();
             self.0.sessions.add(session);
             return Ok(Some(line));
@@ -1137,7 +1140,7 @@ impl Providers {
             Ok(handoff) => handoff,
             Err(error) => return fail(error),
         };
-        let line = launch::script_line(&self.0.program, handoff.path());
+        let run = launch::hand_off_run(&self.0.program, handoff.path());
         let sessions = self.0.sessions.clone();
         let waiting = launch.clone();
         let weak = Arc::downgrade(&self.0);
@@ -1157,7 +1160,7 @@ impl Providers {
                 }
             }
         });
-        match open(&format!("provider-{launch}"), &line) {
+        match open(&format!("provider-{launch}"), &run) {
             Ok(()) => Ok(None),
             Err(error) => fail(error),
         }
@@ -1254,6 +1257,11 @@ pub fn test_providers(keys: Box<dyn KeyStore>, directory: &std::path::Path) -> P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words of a hand-off, as the terminal gets them.
+    fn words(run: &platform::Run) -> String {
+        run.args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>().join(" ")
+    }
     use settings::tests::sample;
     use std::sync::atomic::AtomicUsize;
 
@@ -1369,8 +1377,8 @@ mod tests {
         let mut server = sample();
         let opened = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = opened.clone();
-        let open = move |_: &str, line: &str| {
-            seen.lock().unwrap().push(line.to_owned());
+        let open = move |_: &str, run: &platform::Run| {
+            seen.lock().unwrap().push(words(run));
             Ok(())
         };
         // Off means off: no gateway of its own starts, and nothing opens.
@@ -1528,8 +1536,8 @@ mod tests {
         let opened = streams.opened.clone();
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = lines.clone();
-        let open = move |_: &str, line: &str| {
-            seen.lock().unwrap().push(line.to_owned());
+        let open = move |_: &str, run: &platform::Run| {
+            seen.lock().unwrap().push(words(run));
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
@@ -1572,8 +1580,8 @@ mod tests {
         let (opened, received) = (streams.opened.clone(), streams.received.clone());
         let lines = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let seen = lines.clone();
-        let open = move |name: &str, line: &str| {
-            seen.lock().unwrap().push((name.to_owned(), line.to_owned()));
+        let open = move |name: &str, run: &platform::Run| {
+            seen.lock().unwrap().push((name.to_owned(), words(run)));
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
@@ -1620,6 +1628,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_preview_shows_the_line_of_each_route_with_no_key_and_starts_nothing() {
         let dir = directory("preview");
@@ -1644,6 +1653,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_copied_line_holds_its_own_key_for_any_terminal_until_revoked_idle_or_its_route_ends() {
         use std::io::{Read, Write};
@@ -1705,20 +1715,20 @@ mod tests {
     #[derive(Default)]
     struct FakeDesktop {
         running: Mutex<Option<std::process::Child>>,
-        opened: Mutex<Vec<crate::proxy::DesktopLaunch>>,
+        opened: Mutex<Vec<platform::AppLaunch>>,
         quits: Mutex<Vec<i32>>,
     }
 
     impl Desktop for FakeDesktop {
         fn pid(&self, bundle: &str) -> Option<i32> {
-            assert_eq!(bundle, "com.anthropic.claudefordesktop");
+            assert_eq!(bundle, crate::proxy::desktop_bundle("claude-app").unwrap());
             let mut running = self.running.lock().unwrap();
             let alive = running.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)));
             alive.then(|| running.as_ref().unwrap().id() as i32)
         }
-        fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str> {
+        fn open(&self, launch: &platform::AppLaunch) -> Result<(), &'static str> {
             self.opened.lock().unwrap().push(launch.clone());
-            *self.running.lock().unwrap() = Some(crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap());
+            *self.running.lock().unwrap() = Some(crate::test_support::sleeper());
             Ok(())
         }
         fn quit(&self, _bundle: &str, pid: i32) -> Result<(), &'static str> {
@@ -1751,9 +1761,9 @@ mod tests {
         let device = "0123456789abcdef0123456789abcdef";
         providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams.clone(), None).unwrap();
         let launch = desktop.opened.lock().unwrap()[0].clone();
-        assert_eq!(launch.bundle, "com.anthropic.claudefordesktop");
+        assert_eq!(launch.app.as_str(), crate::proxy::desktop_bundle("claude-app").unwrap());
         let port: u16 = launch.args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
-        assert!(launch.args.iter().chain(&launch.env).all(|value| !value.contains("lw_") && !value.contains('@')));
+        assert!(launch.args.iter().chain(launch.env.iter().map(|(_, value)| value)).all(|value| !value.contains("lw_") && !value.contains('@')));
 
         // No key: a desktop app cannot send one.
         let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -1836,7 +1846,7 @@ mod tests {
     /// A desktop whose app runs now as a `sleep` process, and the launch of it that a restart finds.
     fn running_app(listener: launches::Listener) -> (Arc<FakeDesktop>, launches::Remembered) {
         let desktop = Arc::new(FakeDesktop::default());
-        let child = crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap();
+        let child = crate::test_support::sleeper();
         let pid = child.id() as i32;
         *desktop.running.lock().unwrap() = Some(child);
         let entry = launches::Remembered {
@@ -1958,7 +1968,7 @@ mod tests {
         assert!(!providers.routed_through("claude-app", &entry.route));
         providers.quit_to_reopen("claude-app", &entry.route, desktop.as_ref()).unwrap();
         assert_eq!(*desktop.quits.lock().unwrap(), vec![entry.pid]);
-        assert!(desktop.pid("com.anthropic.claudefordesktop").is_none());
+        assert!(desktop.pid(crate::proxy::desktop_bundle("claude-app").unwrap()).is_none());
         // Nothing runs now, so there is nothing to quit.
         providers.quit_to_reopen("claude-app", &entry.route, desktop.as_ref()).unwrap();
         assert_eq!(desktop.quits.lock().unwrap().len(), 1);
@@ -2015,8 +2025,8 @@ mod tests {
         let providers = providers_at(&dir);
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = lines.clone();
-        let open = move |_: &str, line: &str| {
-            seen.lock().unwrap().push(line.to_owned());
+        let open = move |_: &str, run: &platform::Run| {
+            seen.lock().unwrap().push(words(run));
             Ok(())
         };
         let owner = Owner { client: "claude-code".into(), route: crate::proxy::Route::DevicePlan { device: DEVICE.into() } };
@@ -2046,10 +2056,7 @@ mod tests {
 
     /// The id of a process that already exited.
     fn dead_pid() -> i32 {
-        let mut child = crate::spawn::command("/usr/bin/true").spawn().unwrap();
-        let pid = child.id() as i32;
-        child.wait().unwrap();
-        pid
+        crate::test_support::ended_process()
     }
 
     #[test]
@@ -2061,7 +2068,7 @@ mod tests {
         assert!(providers.is_on(&server.id));
         let lines = Arc::new(AtomicUsize::new(0));
         let count = lines.clone();
-        let open = move |_: &str, _: &str| {
+        let open = move |_: &str, _: &platform::Run| {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         };
@@ -2074,7 +2081,7 @@ mod tests {
 
         // A launch that cannot open revokes its token at once.
         start_free(&providers, &mut server);
-        let failing = |_: &str, _: &str| Err("proxyLaunchFailed");
+        let failing = |_: &str, _: &platform::Run| Err("proxyLaunchFailed");
         assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&failing, None)).err(), Some("proxyLaunchFailed"));
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
         assert!(providers.0.own.lock().unwrap().is_empty());
@@ -2094,7 +2101,7 @@ mod tests {
         providers.start_quick(&[server.clone()]);
         assert!(providers.is_on(&server.id));
         server.port = providers.0.saved.lock().unwrap()[&server.id].port();
-        let open = |_: &str, _: &str| Ok(());
+        let open = |_: &str, _: &platform::Run| Ok(());
         providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open, None)).unwrap();
         providers.stop_all();
         assert!(!providers.is_on(&server.id));

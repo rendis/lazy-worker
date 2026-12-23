@@ -93,6 +93,10 @@ fn missing(error: &Error) -> bool {
 }
 
 impl SecretStore for Keychain {
+    fn asks_person(&self) -> bool {
+        true
+    }
+
     fn get(&self, name: SecretName) -> Result<Option<Secret>, Code> {
         match generic_password(self.options(name)) {
             Ok(bytes) => Ok(Some(Secret::new(bytes))),

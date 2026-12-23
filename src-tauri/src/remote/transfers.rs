@@ -8,11 +8,11 @@
 //! One worker is enough: a device has one session, and its calls take turns, so more workers would
 //! wait on the same link. The mailbox sends and fetches its files through this queue too.
 
+use crate::platform;
 use super::files::CHUNK;
 use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::os::unix::fs::OpenOptionsExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -121,15 +121,7 @@ impl Link for AppLink {
     }
 
     fn open(&self, local: &Path) -> Result<(), &'static str> {
-        // The path is absolute, so `open` reads it as a file and never as an option.
-        let status = crate::spawn::command("/usr/bin/open")
-            .arg(local)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|_| "filesOpenFailed")?;
-        if status.success() { Ok(()) } else { Err("filesOpenFailed") }
+        crate::platform::documents().open(local)
     }
 }
 
@@ -519,7 +511,7 @@ impl Shared {
     /// chunk is checked before any byte is kept.
     fn mailbox_fetch(&self, id: u64, device: &str, item: &str, size: u64, part: &Path, stop: &AtomicBool) -> Result<(), &'static str> {
         self.progress(id, Some(size), 0);
-        let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(part).map_err(|_| "filesDenied")?;
+        let mut out = platform::open_private(part, true).map_err(|_| "filesDenied")?;
         let mut offset = 0u64;
         let outcome = loop {
             if stop.load(Ordering::Acquire) {
@@ -759,11 +751,10 @@ mod tests {
 
     #[test]
     fn a_file_that_opens_is_saved_in_a_private_folder_first_and_only_then_opened() {
-        use std::os::unix::fs::PermissionsExt;
         let s = setup("transfer-open");
         fs::write(s.shared.join("note.txt"), b"hello").unwrap();
         let folder = open_folder(&s.base).unwrap();
-        assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&folder).unwrap(), 0o700);
         assert_ne!(open_folder(&s.base).unwrap(), folder);
         s.transfers.queue_open("dev", &s.root, "note.txt", &folder).unwrap();
         let jobs = wait_for_end(&s.transfers);

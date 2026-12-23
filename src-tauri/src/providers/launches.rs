@@ -169,16 +169,11 @@ impl Store {
     }
 
     fn write_file<T: Serialize>(path: Option<&Path>, entries: &[T]) {
-        use std::os::unix::fs::OpenOptionsExt;
         let Some(path) = path else { return };
         let Ok(data) = serde_json::to_vec(entries) else { return };
         let temporary = path.with_extension("tmp");
         let _ = std::fs::remove_file(&temporary);
-        let written = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
+        let written = crate::platform::open_private(&temporary, true)
             .and_then(|mut file| file.write_all(&data));
         if written.is_ok() {
             let _ = std::fs::rename(&temporary, path);
@@ -247,12 +242,11 @@ mod tests {
 
     #[test]
     fn the_file_is_private_and_reads_back_only_what_this_app_writes() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = directory("file");
         let store = Store::at(&dir, Vec::new());
         store.add(entry("a1b2"));
         store.add(Remembered { listener: Listener::Keyed, ..entry("c3d4") });
-        let mode = std::fs::metadata(dir.join(FILE)).unwrap().permissions().mode() & 0o777;
+        let mode = crate::platform::file_mode(&dir.join(FILE)).unwrap();
         assert_eq!(mode, 0o600);
         assert_eq!(load(&dir).len(), 2);
         store.remove("a1b2");

@@ -24,16 +24,16 @@ pub struct Shortcut {
     pub key: String,
 }
 
+/// The keys that open the launcher on this system, and the ones it suggests beside them.
+pub fn launcher_shortcuts() -> [Shortcut; 4] {
+    super::imp::launcher_shortcuts()
+}
+
+/// The keys of the launcher until the person picks others.
 impl Default for Shortcut {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            alt: true,
-            cmd: false,
-            ctrl: false,
-            shift: false,
-            key: "space".into(),
-        }
+        let [first, ..] = launcher_shortcuts();
+        first
     }
 }
 
@@ -123,19 +123,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_shortcut_is_option_space_and_valid() {
-        let shortcut = Shortcut::default();
-        assert_eq!(
-            shortcut.normalized(),
-            Ok(Shortcut {
-                enabled: true,
-                alt: true,
-                cmd: false,
-                ctrl: false,
-                shift: false,
-                key: "space".into(),
-            })
-        );
+    fn the_shortcuts_of_the_launcher_are_different_and_valid() {
+        let shortcuts = launcher_shortcuts();
+        for (index, shortcut) in shortcuts.iter().enumerate() {
+            assert_eq!(shortcut.normalized().as_ref(), Ok(shortcut));
+            assert!(!shortcuts[..index].contains(shortcut));
+        }
+        assert_eq!(Shortcut::default(), shortcuts[0]);
     }
 
     #[test]

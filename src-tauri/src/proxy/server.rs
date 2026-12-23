@@ -86,7 +86,6 @@ struct PeerState {
 /// One end of a connection: a TCP socket of this Mac, or the app socket of a stream.
 enum Conn {
     Tcp(TcpStream),
-    #[cfg(unix)]
     Unix(crate::platform::Duplex),
 }
 
@@ -94,15 +93,17 @@ impl Conn {
     fn try_clone(&self) -> io::Result<Self> {
         Ok(match self {
             Self::Tcp(stream) => Self::Tcp(stream.try_clone()?),
-            #[cfg(unix)]
             Self::Unix(stream) => Self::Unix(stream.try_clone()?),
         })
     }
 
     fn shutdown(&self, how: Shutdown) {
         let _ = match self {
+            Self::Tcp(stream) if how == Shutdown::Both => {
+                crate::platform::end_tcp(stream);
+                Ok(())
+            }
             Self::Tcp(stream) => stream.shutdown(how),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.shutdown(how),
         };
     }
@@ -110,7 +111,6 @@ impl Conn {
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             Self::Tcp(stream) => stream.set_read_timeout(timeout),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.set_read_timeout(timeout),
         }
     }
@@ -120,7 +120,6 @@ impl Read for Conn {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Tcp(stream) => stream.read(buffer),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.read(buffer),
         }
     }
@@ -130,7 +129,6 @@ impl Write for Conn {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         match self {
             Self::Tcp(stream) => stream.write(buffer),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.write(buffer),
         }
     }
@@ -138,7 +136,6 @@ impl Write for Conn {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Self::Tcp(stream) => stream.flush(),
-            #[cfg(unix)]
             Self::Unix(stream) => stream.flush(),
         }
     }
@@ -162,7 +159,7 @@ impl Policy {
     pub(crate) fn internet() -> Self {
         Self {
             resolve: Box::new(|host, port| Ok((host, port).to_socket_addrs()?.collect())),
-            own: Box::new(interfaces::own_addresses),
+            own: Box::new(own_addresses),
             any_target: false,
         }
     }
@@ -224,58 +221,9 @@ fn public_v6(ip: Ipv6Addr) -> bool {
     }
 }
 
-/// The adapter that lists the addresses of this machine's own interfaces.
-pub(crate) mod interfaces {
-    use std::net::IpAddr;
-
-    pub fn own_addresses() -> Vec<IpAddr> {
-        own_interfaces().into_iter().map(|(_, address)| address).collect()
-    }
-
-    /// Each address of this machine with the name of its interface, such as `en0` or `utun4`.
-    #[cfg(unix)]
-    pub fn own_interfaces() -> Vec<(String, IpAddr)> {
-        use std::net::{Ipv4Addr, Ipv6Addr};
-        let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
-        // SAFETY: `getifaddrs` fills the pointer with a list that `freeifaddrs` releases below.
-        if unsafe { libc::getifaddrs(&mut first) } != 0 {
-            return Vec::new();
-        }
-        let mut addresses = Vec::new();
-        let mut current = first;
-        while !current.is_null() {
-            // SAFETY: each node of the list is valid until `freeifaddrs`.
-            let node = unsafe { &*current };
-            if !node.ifa_addr.is_null() {
-                // SAFETY: `ifa_addr` points to a socket address whose family says its type.
-                let address = match i32::from(unsafe { (*node.ifa_addr).sa_family }) {
-                    libc::AF_INET => {
-                        let address = unsafe { &*(node.ifa_addr as *const libc::sockaddr_in) };
-                        Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr))))
-                    }
-                    libc::AF_INET6 => {
-                        let address = unsafe { &*(node.ifa_addr as *const libc::sockaddr_in6) };
-                        Some(IpAddr::V6(Ipv6Addr::from(address.sin6_addr.s6_addr)))
-                    }
-                    _ => None,
-                };
-                if let Some(address) = address {
-                    // SAFETY: `ifa_name` is a C string that lives as long as the node.
-                    let name = unsafe { std::ffi::CStr::from_ptr(node.ifa_name) };
-                    addresses.push((name.to_string_lossy().into_owned(), address));
-                }
-            }
-            current = node.ifa_next;
-        }
-        // SAFETY: the list came from `getifaddrs` and is released once.
-        unsafe { libc::freeifaddrs(first) };
-        addresses
-    }
-
-    #[cfg(not(unix))]
-    pub fn own_interfaces() -> Vec<(String, IpAddr)> {
-        Vec::new()
-    }
+/// The addresses of this device's own interfaces.
+fn own_addresses() -> Vec<IpAddr> {
+    crate::platform::device().interfaces().into_iter().map(|interface| interface.address).collect()
 }
 
 struct Shared {
@@ -355,7 +303,6 @@ pub struct Streams(Arc<Shared>);
 impl Streams {
     /// Serves one stream of the paired device `peer` until either side closes. Answers the code of a
     /// refusal, for the security log, or nothing.
-    #[cfg(unix)]
     pub fn serve(&self, peer: &str, name: Option<String>, stream: crate::platform::Duplex) -> Option<&'static str> {
         let visitor = Visitor { key: peer.to_owned(), name, device: true };
         serve(Conn::Unix(stream), visitor, &self.0).unwrap_or(None)
@@ -829,7 +776,7 @@ mod tests {
     fn the_pass_through_listens_on_loopback_only() {
         let server = Server::start(0).unwrap();
         let port = server.port();
-        for address in interfaces::own_addresses() {
+        for address in own_addresses() {
             if address.is_loopback() || matches!(address, IpAddr::V6(v6) if v6.segments()[0] & 0xffc0 == 0xfe80) {
                 continue;
             }
@@ -964,12 +911,12 @@ mod tests {
 
     #[test]
     fn a_stream_of_a_device_is_served_like_a_local_connection_and_ends_when_the_server_stops() {
-        use std::os::unix::net::UnixStream;
+        use crate::platform::LocalStream;
         let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = origin.local_addr().unwrap().port();
         let server = Server::start_with(0, Policy::any_target()).unwrap();
         let streams = server.streams();
-        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let (mut ours, theirs) = LocalStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", Some("Laptop".into()), crate::platform::Duplex::new(theirs)));
         ours.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
@@ -993,7 +940,7 @@ mod tests {
 
     #[test]
     fn a_refused_target_of_a_stream_answers_its_code_for_the_security_log() {
-        use std::os::unix::net::UnixStream;
+        use crate::platform::LocalStream;
         let server = Server::start(0).unwrap();
         for (head, code) in [
             ("CONNECT 10.0.0.1:443 HTTP/1.1\r\n\r\n", "targetBlocked"),
@@ -1001,7 +948,7 @@ mod tests {
             ("CONNECT example.com:22 HTTP/1.1\r\n\r\n", "portBlocked"),
             ("GET http://192.168.1.1/ HTTP/1.1\r\n\r\n", "targetBlocked"),
         ] {
-            let (mut ours, theirs) = UnixStream::pair().unwrap();
+            let (mut ours, theirs) = LocalStream::pair().unwrap();
             ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let streams = server.streams();
             let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", None, crate::platform::Duplex::new(theirs)));
@@ -1015,7 +962,7 @@ mod tests {
         let streams = server.streams();
         drop(server);
         assert!(!streams.is_running());
-        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let (mut ours, theirs) = LocalStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         assert_eq!(streams.serve("0123456789abcdef0123456789abcdef", None, crate::platform::Duplex::new(theirs)), None);
         assert_eq!(ours.read(&mut [0; 1]).unwrap(), 0);

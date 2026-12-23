@@ -2,10 +2,12 @@
 //! and turns on its flag in `capabilities`.
 
 mod applications;
+pub mod child;
 mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+mod echo;
 mod global_shortcut;
 mod install;
 mod jobs;
@@ -19,12 +21,15 @@ mod meeting_screen;
 pub mod meeting_window;
 mod meetings;
 mod notifier;
+pub mod panel_window;
 mod power;
+mod presence;
 mod processes;
 mod screen;
 mod screen_cover;
 mod secrets;
 mod session_activity;
+pub mod activity_helper;
 mod app_mirror;
 mod settings;
 mod ssh_server;
@@ -34,12 +39,21 @@ mod language_model;
 mod model_servers;
 mod speakers;
 mod transcriber;
+pub mod tray_icon;
 mod user_session;
 mod verification;
 mod whiteboard_host;
 
+pub use applications::known_app;
+pub use global_shortcut::launcher_shortcuts;
+pub use install::installed_identifier;
+#[cfg(test)]
+pub use super::unix::symlink;
+
 use super::{Capabilities, SecretStore, System};
 use std::sync::Arc;
+
+pub const NAME: &str = "macos";
 
 pub fn system() -> System {
     let meeting_support = meetings::adapter();
@@ -49,16 +63,17 @@ pub fn system() -> System {
         jobs: jobs::adapter(),
         user_session: user_session::adapter(),
         terminal: terminal::adapter(),
-        applications: applications::adapter(),
-        documents: documents::adapter(),
+        applications: applications(),
+        documents: documents(),
         secrets: secrets(),
         ssh_server: ssh_server::adapter(),
         screen: screen::adapter(),
-        discovery: discovery::adapter(),
-        device: device_info::adapter(),
+        discovery: discovery(),
+        device: device(),
         power: power::adapter(),
+        presence: presence::adapter(),
         notifier: notifier::adapter(),
-        clipboard: clipboard::adapter(),
+        clipboard: clipboard(),
         login_item: login_item::adapter(),
         web_page: web_page::adapter(),
         settings: settings::adapter(),
@@ -79,20 +94,90 @@ pub fn system() -> System {
         session_activity: session_activity::adapter(),
         install: install::adapter(),
         whiteboard_host: whiteboard_host::adapter(),
-        capabilities: Capabilities { processes: true, meetings, whiteboard: true, ..Capabilities::none() },
+        capabilities: Capabilities {
+            processes: true,
+            jobs: true,
+            terminal: true,
+            applications: true,
+            remote_files: true,
+            secrets: true,
+            remote_login: true,
+            screen_sharing: true,
+            device_windows: true,
+            discovery: true,
+            keep_awake: true,
+            lid_sleep: true,
+            notifications: true,
+            clipboard: true,
+            login_item: true,
+            settings: true,
+            meetings,
+            whiteboard: true,
+            launcher: true,
+            buttons_over_page: true,
+            glass: true,
+            capture_signal: true,
+            handwriting: true,
+        },
     }
 }
 
-/// The secret store of this process, the one `System` holds.
+pub fn applications() -> Arc<dyn super::Applications> {
+    applications::adapter()
+}
+
+pub fn documents() -> Arc<dyn super::Documents> {
+    documents::adapter()
+}
+
+/// WebKit starts its other processes again by itself.
+pub fn watch_web_processes(
+    builder: tauri::Builder<tauri::Wry>,
+    page_ended: fn(&tauri::Webview),
+    _: fn(&tauri::AppHandle),
+) -> tauri::Builder<tauri::Wry> {
+    builder.on_web_content_process_terminate(page_ended)
+}
+
+/// Whether installing an update ends this app at once, before `install` answers.
+pub const UPDATE_ENDS_APP: bool = false;
+
+pub fn clipboard() -> Arc<dyn super::Clipboard> {
+    clipboard::adapter()
+}
+
+pub fn user_session() -> Arc<dyn super::UserSession> {
+    user_session::adapter()
+}
+
+pub fn discovery() -> Arc<dyn super::Discovery> {
+    discovery::adapter()
+}
+
+pub fn device() -> Arc<dyn super::DeviceInfo> {
+    device_info::adapter()
+}
+
+pub fn terminal() -> Arc<dyn super::Terminal> {
+    terminal::adapter()
+}
+
+pub fn jobs() -> Arc<dyn super::Jobs> {
+    jobs::adapter()
+}
+
 pub fn settings() -> Arc<dyn crate::platform::SystemSettings> {
     settings::adapter()
 }
 
+/// The secret store of this process, the one `System` holds.
 pub fn secrets() -> Arc<dyn SecretStore> {
     secrets::adapter()
 }
 
 pub use secrets::UNLOCK_LINE;
+#[cfg(test)]
+pub use documents::mark_out_of_backup;
 
 /// Whether this copy is a release (its identifier and a Developer ID signature).
 pub fn released() -> bool {

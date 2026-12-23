@@ -20,6 +20,7 @@ mod meeting_window;
 mod meetings;
 mod notifier;
 mod power;
+mod presence;
 mod processes;
 mod screen;
 mod screen_cover;
@@ -55,6 +56,7 @@ pub use meeting_window::FloatingWindow;
 pub use meetings::MeetingSupport;
 pub use notifier::{Notifier, Posted};
 pub use power::Power;
+pub use presence::Presence;
 pub use processes::Processes;
 pub use screen::ScreenSharing;
 pub use screen_cover::ScreenCover;
@@ -90,6 +92,7 @@ pub fn system() -> System {
         discovery: Arc::new(Discovery::default()),
         device: Arc::new(DeviceInfo::default()),
         power: Arc::new(Power::default()),
+        presence: Arc::new(Presence::default()),
         notifier: Arc::new(Notifier::default()),
         clipboard: Arc::new(Clipboard::default()),
         login_item: Arc::new(LoginItem::default()),
@@ -117,10 +120,11 @@ pub fn system() -> System {
             jobs: true,
             terminal: true,
             applications: true,
-            documents: true,
+            remote_files: true,
             secrets: true,
             remote_login: true,
             screen_sharing: true,
+            device_windows: true,
             discovery: true,
             keep_awake: true,
             lid_sleep: true,
@@ -130,6 +134,11 @@ pub fn system() -> System {
             settings: true,
             meetings: true,
             whiteboard: true,
+            launcher: true,
+            buttons_over_page: true,
+            glass: true,
+            capture_signal: true,
+            handwriting: true,
         },
     }
 }
@@ -170,8 +179,8 @@ mod tests {
             cwd: None,
             io: platform::Io::Inherit,
         };
-        system.terminal.open("Client", &run).unwrap();
-        assert_eq!(terminal.opened.all(), vec![("Client".to_owned(), run)]);
+        system.terminal.open("Client", &run, platform::Setup::Person).unwrap();
+        assert_eq!(terminal.opened.all(), vec![("Client".to_owned(), run, platform::Setup::Person)]);
     }
 
     #[test]
@@ -196,7 +205,7 @@ mod tests {
         system.settings.open(Pane::Notifications).unwrap();
         assert_eq!(clipboard.written.all(), vec![("one".to_owned(), false), ("two".to_owned(), true)]);
         assert_eq!(settings.opened.all(), vec![Pane::Notifications]);
-        assert!(system.capabilities().clipboard);
+        assert!(system.capabilities.clipboard);
     }
 
     #[test]
@@ -205,11 +214,11 @@ mod tests {
         let notifier = Arc::new(Notifier::default());
         let system = System { documents: documents.clone(), notifier: notifier.clone(), ..system() };
         system.documents.reveal("/file".as_ref()).unwrap();
-        system.notifier.post(&platform::Notice { id: "1", title: "Title", body: "Body", route: "tools" });
+        system.notifier.post(&platform::Notice { id: "1", title: "Title", body: "Body", route: "tools", buttons: &[] });
         assert_eq!(documents.calls.all(), vec![Document::Reveal("/file".into())]);
         assert_eq!(
             notifier.posted.all(),
-            vec![Posted { id: "1".into(), title: "Title".into(), body: "Body".into(), route: "tools".into() }]
+            vec![Posted { id: "1".into(), title: "Title".into(), body: "Body".into(), route: "tools".into(), buttons: Vec::new() }]
         );
     }
 }

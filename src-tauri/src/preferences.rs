@@ -1,5 +1,6 @@
 use crate::{
     caffeinate::CaffeinateSettings,
+    platform,
     proxy::ProxySettings,
     run_for::{RunFor, RunMode},
 };
@@ -16,18 +17,11 @@ pub enum Language {
     Es,
 }
 
-#[cfg(target_os = "macos")]
+/// The first language of the person that the app speaks.
 pub fn system_language() -> Language {
-    use objc2_foundation::NSLocale;
-
-    preferred_language(
-        NSLocale::preferredLanguages()
-            .iter()
-            .map(|tag| tag.to_string()),
-    )
+    preferred_language(platform::device().languages())
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn preferred_language(tags: impl IntoIterator<Item = impl AsRef<str>>) -> Language {
     tags.into_iter()
         .find_map(|tag| match tag.as_ref().split(['-', '_']).next()? {
@@ -40,10 +34,7 @@ fn preferred_language(tags: impl IntoIterator<Item = impl AsRef<str>>) -> Langua
 
 /// True when the app speaks Spanish: chosen, or the system's first known language.
 pub fn speaks_spanish(language: Language) -> bool {
-    #[cfg(target_os = "macos")]
-    if matches!(language, Language::System) {
-        return matches!(system_language(), Language::Es);
-    }
+    let language = if matches!(language, Language::System) { system_language() } else { language };
     matches!(language, Language::Es)
 }
 
@@ -90,17 +81,6 @@ pub enum SoundName {
     #[default]
     Pop,
     Glass,
-}
-
-impl SoundName {
-    /// The name of the system sound.
-    pub fn system_name(self) -> &'static str {
-        match self {
-            Self::Tink => "Tink",
-            Self::Pop => "Pop",
-            Self::Glass => "Glass",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -320,7 +300,6 @@ pub struct Preferences {
     /// here turned it off. Only the person at this device chooses it.
     pub auto_update: bool,
     /// The provider servers of this Mac. Their keys are in the Keychain, never here.
-    #[cfg(unix)]
     pub providers: Vec<crate::providers::ProviderServer>,
     /// Where the app tells the person about something new.
     pub notifications: NotificationSettings,
@@ -355,7 +334,6 @@ impl Default for Preferences {
             seen_version: None,
             update_channel: UpdateChannel::default(),
             auto_update: true,
-            #[cfg(unix)]
             providers: Vec::new(),
             notifications: NotificationSettings::default(),
             launcher_shortcut: crate::platform::Shortcut::default(),
@@ -520,12 +498,10 @@ fn read_parts(saved: serde_json::Map<String, serde_json::Value>) -> Result<Prefe
 /// Makes the app's own folder when it is missing and closes it to other users, and closes the
 /// preferences file in it. Later it may hold names of servers or devices.
 pub fn prepare(directory: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::create_dir_all(directory)?;
-    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    platform::create_private_dir(directory)?;
     let path = directory.join("preferences.json");
     if path.exists() {
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        platform::make_private(&path)?;
     }
     Ok(())
 }
@@ -583,14 +559,9 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        use std::io::Write;
         let _ = fs::remove_file(&temporary);
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(|_| "saveFailed")?;
+        let mut file = platform::open_private(&temporary, true).map_err(|_| "saveFailed")?;
         file.write_all(&data).map_err(|_| "saveFailed")?;
     }
     fs::rename(temporary, path).map_err(|_| "saveFailed")
@@ -625,14 +596,13 @@ mod tests {
 
     #[test]
     fn the_folder_and_the_file_are_private() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = crate::remote::testing::scratch("preferences-private");
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::open_to_everyone(&directory).unwrap();
         let path = directory.join("preferences.json");
         fs::write(&path, "{}").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         prepare(&directory).unwrap();
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mode = |path: &Path| crate::platform::file_mode(path).unwrap();
         assert_eq!(mode(&directory), 0o700);
         assert_eq!(mode(&path), 0o600);
         fs::remove_file(&path).unwrap();

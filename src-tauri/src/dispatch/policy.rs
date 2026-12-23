@@ -147,6 +147,7 @@ impl Request {
             | Self::CutAllAccess
             | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
+            | Self::InstallSshClient
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
             | Self::OpenScreenSharingSettings
@@ -508,6 +509,7 @@ impl Request {
             | Self::CutAllAccess
             | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
+            | Self::InstallSshClient
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
             | Self::OpenScreenSharingSettings
@@ -833,6 +835,7 @@ impl Request {
             | Self::CutAllAccess
             | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
+            | Self::InstallSshClient
             | Self::OpenSharingSettings
             | Self::GetScreenSharing
             | Self::EnableScreenSharing

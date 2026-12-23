@@ -1,5 +1,6 @@
 // What the Quick launcher shows and does in the browser preview, where there is no app behind it.
 import type { LauncherSnapshot } from "../bridge/desktop";
+import { system } from "../bridge/system";
 import type { Message } from "../i18n/messages";
 import type { LauncherExec } from "./launcher-engine";
 
@@ -11,7 +12,7 @@ export function previewSnapshot(): LauncherSnapshot {
       caffeinate: { mode: "manual", supported: true, secondsLeft: null, elapsedSeconds: 940, error: null },
       activity: { mode: "off", supported: true, secondsLeft: null, elapsedSeconds: null, error: null },
       proxy: { mode: "off", supported: true, secondsLeft: null, elapsedSeconds: null, error: null },
-      meetings: { mode: "manual", supported: true, secondsLeft: null, elapsedSeconds: 300, error: null },
+      meetings: { mode: system.can.meetings ? "manual" : "off", supported: system.can.meetings, secondsLeft: null, elapsedSeconds: 300, error: null },
     },
     quickStart: {
       activity: true,
@@ -21,7 +22,7 @@ export function previewSnapshot(): LauncherSnapshot {
       canStopSelected: true,
     },
     meetings: {
-      supported: true,
+      supported: system.can.meetings,
       floatingHidden: false,
       vaultUnlocked: true,
     },

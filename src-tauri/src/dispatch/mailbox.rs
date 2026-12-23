@@ -34,18 +34,10 @@ pub(super) async fn run(
         | Request::MailboxReveal { .. }
         | Request::MailboxOpen { .. }
         | Request::MailboxSetFolder { .. }) => {
-            #[cfg(unix)]
-            {
-                let app = app.clone();
-                return tauri::async_runtime::spawn_blocking(move || crate::remote::mailbox::run(&app, origin, request))
-                    .await
-                    .map_err(|_| "workerUnavailable")?;
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = request;
-                Err("unsupported")
-            }
+            let app = app.clone();
+            return tauri::async_runtime::spawn_blocking(move || crate::remote::mailbox::run(&app, origin, request))
+                .await
+                .map_err(|_| "workerUnavailable")?;
         }
         _ => Err("badRequest"),
     }

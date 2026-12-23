@@ -25,17 +25,13 @@
 //!    process took within two minutes ends too.
 
 use super::settings::ProviderServer;
-use crate::platform::Processes;
+use crate::platform::{self, Io, Processes, Run};
 use serde::{Deserialize, Serialize};
+use crate::platform::{LocalListener, LocalStream};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -44,9 +40,6 @@ pub const ARGUMENT: &str = "provider-launch";
 /// The variable that carries the token to Codex. Its name goes in `env_key`, never the token.
 pub const CODEX_TOKEN_VARIABLE: &str = "LAZY_WORKER_TOKEN";
 const MAX_PLAN: usize = 64 * 1024;
-
-/// The variables a child keeps from the login shell that started it.
-const KEPT: [&str; 8] = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM", "PATH"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Client {
@@ -64,8 +57,13 @@ pub struct Plan {
     pub env: Vec<(String, String)>,
 }
 
-/// A TOML basic string, for a `-c key=value` argument of Codex.
-fn toml(text: &str) -> String {
+/// A TOML string, for a `-c key=value` argument of Codex. It is a literal one, between single quotes, where a line of
+/// the system cannot hold double quotes and the text allows it.
+fn toml(text: &str, double_quotes: bool) -> String {
+    if !double_quotes && !text.contains("'''") && !text.chars().any(char::is_control) {
+        let quotes = if text.contains('\'') { "'''" } else { "'" };
+        return format!("{quotes}{text}{quotes}");
+    }
     let mut quoted = String::from("\"");
     for character in text.chars() {
         match character {
@@ -138,11 +136,10 @@ pub fn plan(
             if models.codex.is_empty() {
                 return Err("providerModelMissing");
             }
+            let double_quotes = platform::user_session().renders_double_quotes();
             let mut args = Vec::new();
-            let mut option = |key: &str, value: &str| {
-                args.push("-c".to_owned());
-                args.push(format!("{key}={}", toml(value)));
-            };
+            let mut setting = |key: &str, value: &str| args.extend(["-c".to_owned(), format!("{key}={value}")]);
+            let mut option = |key: &str, text: &str| setting(key, &toml(text, double_quotes));
             option("model_provider", "lazyworker");
             option("model_providers.lazyworker.name", &server.name);
             option("model_providers.lazyworker.base_url", &responses_base(port));
@@ -162,8 +159,10 @@ pub fn plan(
                     return Err("providerLaunchFailed");
                 }
                 let (key, value) = codex_option.pair();
-                args.push("-c".to_owned());
-                args.push(format!("{key}={value}"));
+                match value.strip_prefix('"').and_then(|text| text.strip_suffix('"')) {
+                    Some(text) => setting(key, &toml(text, double_quotes)),
+                    None => setting(key, &value),
+                }
             }
             set(&mut env, CODEX_TOKEN_VARIABLE, token);
             Plan { program: "codex".into(), args, env }
@@ -183,7 +182,7 @@ pub fn plan(
                 super::settings::check_model(model)?;
                 set(&mut env, "LW_MODEL", model);
             }
-            Plan { program: shell.to_owned(), args: vec!["-c".into(), command.clone()], env }
+            Plan { program: shell.to_owned(), args: line_arguments(command), env }
         }
     };
     Ok(plan)
@@ -200,69 +199,53 @@ pub fn pass_through_plan(client: &Client, proxy: &str, shell: &str) -> Plan {
     match client {
         Client::ClaudeCode => Plan { program: "claude".into(), args: Vec::new(), env },
         Client::Codex => Plan { program: "codex".into(), args: Vec::new(), env },
-        Client::Other(command) => Plan { program: shell.to_owned(), args: vec!["-c".into(), command.clone()], env },
+        Client::Other(command) => Plan { program: shell.to_owned(), args: line_arguments(command), env },
     }
 }
 
-/// Quotes a word for a POSIX shell only when it needs it, so a copied line stays readable.
-fn word(text: &str) -> String {
-    let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@,+%=".contains(&byte));
-    if plain { text.to_owned() } else { quote(text) }
+/// The words that give one line to the shell of the person.
+fn line_arguments(line: &str) -> Vec<String> {
+    platform::line_arguments(line).into_iter().map(|word| word.to_string_lossy().into_owned()).collect()
+}
+
+fn run_of(plan: &Plan, env: Vec<(String, String)>) -> Run {
+    Run { program: (&plan.program).into(), args: plan.args.iter().map(Into::into).collect(), env, cwd: None, io: Io::Inherit }
 }
 
 /// The plan as one line for any terminal: its variables, then the program and its arguments. It runs
 /// exactly what the hand-off would start, except that the shell keeps its other variables. Claude Code with no token of a
 /// gateway uses the sign-in of the person, which the line first makes readable in a session over SSH.
-pub fn shell_line(plan: &Plan) -> String {
-    let mut parts: Vec<String> = plan.env.iter().map(|(name, value)| format!("{name}={}", if value.is_empty() { String::new() } else { word(value) })).collect();
-    parts.push(word(&plan.program));
-    parts.extend(plan.args.iter().map(|arg| word(arg)));
+pub fn shell_line(plan: &Plan) -> Result<String, &'static str> {
+    let line = platform::user_session().render_line(&run_of(plan, plan.env.clone()))?;
     let signs_in = plan.program == "claude" && !plan.env.iter().any(|(name, _)| name == "ANTHROPIC_AUTH_TOKEN");
-    let unlock = crate::platform::unlock_line().filter(|_| signs_in).unwrap_or_default();
-    format!("{unlock}{}", parts.join(" "))
+    let unlock = platform::unlock_line().filter(|_| signs_in).unwrap_or_default();
+    Ok(format!("{unlock}{line}"))
 }
 
 /// The environment of the child: the kept variables of the starting program, then the plan's.
-pub fn child_env(own: impl IntoIterator<Item = (OsString, OsString)>, plan: &[(String, String)]) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = own
+fn child_env(own: impl IntoIterator<Item = (OsString, OsString)>, plan: &[(String, String)]) -> Vec<(String, String)> {
+    let session = platform::user_session();
+    let mut env: Vec<(String, String)> = own
         .into_iter()
-        .filter(|(name, _)| {
-            name.to_str()
-                .is_some_and(|name| KEPT.contains(&name) || name.starts_with("LC_"))
-        })
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| name == "TERM" || session.keeps(name))
         .collect();
     for (name, value) in plan {
-        env.retain(|(key, _)| key.to_str() != Some(name));
-        env.push((name.into(), value.into()));
+        env.retain(|(key, _)| key != name);
+        env.push((name.clone(), value.clone()));
     }
     env
 }
 
-/// The command the starting program `exec`s.
-pub fn command(plan: &Plan, own: impl IntoIterator<Item = (OsString, OsString)>) -> Command {
-    let mut command = crate::spawn::command(&plan.program);
-    command.args(&plan.args).env_clear().envs(child_env(own, &plan.env));
-    command
-}
-
-/// Quotes text for a POSIX shell.
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
-/// The line that the `.command` script runs. It names a socket and this program. Nothing secret.
-pub fn script_line(program: &Path, socket: &Path) -> String {
-    format!(
-        "exec {} {ARGUMENT} {}",
-        quote(&program.to_string_lossy()),
-        quote(&socket.to_string_lossy())
-    )
+/// What a terminal runs for a hand-off. It names a socket and this program. Nothing secret.
+pub fn hand_off_run(program: &Path, socket: &Path) -> Run {
+    Run { program: program.to_owned(), args: vec![ARGUMENT.into(), socket.into()], env: Vec::new(), cwd: None, io: Io::Inherit }
 }
 
 /// The app side of one hand-off.
 pub struct Handoff {
     path: PathBuf,
-    listener: UnixListener,
+    listener: LocalListener,
 }
 
 impl Handoff {
@@ -270,8 +253,8 @@ impl Handoff {
         crate::remote::ensure_private_dir(directory).map_err(|_| "providerLaunchFailed")?;
         let path = directory.join(format!("{launch}.sock"));
         let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).map_err(|_| "providerLaunchFailed")?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|_| "providerLaunchFailed")?;
+        let listener = LocalListener::bind(&path).map_err(|_| "providerLaunchFailed")?;
+        crate::platform::make_private(&path).map_err(|_| "providerLaunchFailed")?;
         listener.set_nonblocking(true).map_err(|_| "providerLaunchFailed")?;
         Ok(Self { path, listener })
     }
@@ -310,7 +293,7 @@ impl Drop for Handoff {
     }
 }
 
-fn send(mut stream: UnixStream, plan: &Plan) -> Result<(), &'static str> {
+fn send(mut stream: LocalStream, plan: &Plan) -> Result<(), &'static str> {
     stream.set_nonblocking(false).map_err(|_| "providerLaunchFailed")?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| "providerLaunchFailed")?;
     let mut line = serde_json::to_vec(plan).map_err(|_| "providerLaunchFailed")?;
@@ -319,7 +302,7 @@ fn send(mut stream: UnixStream, plan: &Plan) -> Result<(), &'static str> {
 }
 
 /// The process id of the peer, when it is this user and this program.
-fn trusted_peer(processes: &dyn Processes, stream: &UnixStream) -> Option<i32> {
+fn trusted_peer(processes: &dyn Processes, stream: &LocalStream) -> Option<i32> {
     let peer = crate::platform::peer(stream)?;
     if peer.user != crate::platform::this_user() {
         return None;
@@ -332,7 +315,7 @@ fn trusted_peer(processes: &dyn Processes, stream: &UnixStream) -> Option<i32> {
 
 /// The starting program's side: takes the plan from the socket.
 pub fn receive(socket: &Path) -> Result<Plan, &'static str> {
-    let stream = UnixStream::connect(socket).map_err(|_| "providerLaunchFailed")?;
+    let stream = LocalStream::connect(socket).map_err(|_| "providerLaunchFailed")?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|_| "providerLaunchFailed")?;
     let mut line = Vec::new();
     let mut reader = BufReader::new(stream).take(MAX_PLAN as u64);
@@ -343,24 +326,25 @@ pub fn receive(socket: &Path) -> Result<Plan, &'static str> {
 use std::io::Read as _;
 
 /// Started as `<program> provider-launch <socket>` by the `.command` script. It never returns when
-/// the client starts, because `exec` replaces it.
+/// the client starts, because this process becomes it.
 pub fn run_if_requested() -> Option<i32> {
     let args: Vec<OsString> = std::env::args_os().collect();
     if args.get(1).is_none_or(|word| word != ARGUMENT) || args.len() != 3 {
         return None;
     }
+    platform::console::claim();
     let socket = PathBuf::from(&args[2]);
     let plan = match receive(&socket) {
         Ok(plan) => plan,
         Err(_) => {
             eprintln!("Lazy Worker could not start this session. Open it again from Lazy Worker.");
+            platform::console::hold_window();
             return Some(1);
         }
     };
-    use std::os::unix::process::CommandExt;
-    let error = command(&plan, std::env::vars_os()).exec();
-    let _ = error;
+    let _ = platform::jobs().become_client(&run_of(&plan, child_env(std::env::vars_os(), &plan.env)));
     eprintln!("Lazy Worker could not start {}. Check that it is installed.", plan.program);
+    platform::console::hold_window();
     Some(127)
 }
 
@@ -382,6 +366,7 @@ mod tests {
         plan.env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_copied_line_runs_what_the_hand_off_starts_and_quotes_only_what_needs_it() {
         let plan = Plan {
@@ -389,20 +374,22 @@ mod tests {
             args: vec!["-c".into(), "aider --model 'x'".into()],
             env: vec![("OPENAI_API_KEY".into(), "lw_ab".into()), ("EMPTY".into(), String::new()), ("A".into(), "x y".into())],
         };
-        assert_eq!(shell_line(&plan), r#"OPENAI_API_KEY=lw_ab EMPTY= A='x y' /bin/zsh -c 'aider --model '\''x'\'''"#);
+        assert_eq!(shell_line(&plan).unwrap(), r#"OPENAI_API_KEY=lw_ab EMPTY= A='x y' /bin/zsh -c 'aider --model '\''x'\'''"#);
     }
 
     #[test]
     fn only_a_line_that_uses_the_sign_in_of_claude_code_opens_the_secret_store_first() {
-        let unlock = crate::platform::unlock_line().unwrap_or_default();
-        let through = |client: &Client| shell_line(&pass_through_plan(client, "http://lw:key@127.0.0.1:1", "shell"));
-        let proxied = "HTTPS_PROXY=http://lw:key@127.0.0.1:1 HTTP_PROXY=http://lw:key@127.0.0.1:1 NO_PROXY=localhost,127.0.0.1,::1";
-        assert_eq!(through(&Client::ClaudeCode), format!("{unlock}{proxied} claude"));
-        assert_eq!(through(&Client::Codex), format!("{proxied} codex"));
-        assert_eq!(through(&Client::Other("aider".into())), format!("{proxied} shell -c aider"));
+        let unlock = platform::unlock_line().unwrap_or_default();
+        let bare = |plan: &Plan| platform::user_session().render_line(&run_of(plan, plan.env.clone())).unwrap();
+        let through = |client: &Client| pass_through_plan(client, "http://lw:key@127.0.0.1:1", "shell");
+        let claude = through(&Client::ClaudeCode);
+        assert_eq!(shell_line(&claude).unwrap(), format!("{unlock}{}", bare(&claude)));
+        for other in [through(&Client::Codex), through(&Client::Other("aider".into()))] {
+            assert_eq!(shell_line(&other).unwrap(), bare(&other));
+        }
         // A provider gives Claude Code a token of its launch, so its sign-in is not read.
         let gateway = Plan { program: "claude".into(), args: Vec::new(), env: vec![("ANTHROPIC_AUTH_TOKEN".into(), "lw_ab".into())] };
-        assert_eq!(shell_line(&gateway), "ANTHROPIC_AUTH_TOKEN=lw_ab claude");
+        assert_eq!(shell_line(&gateway).unwrap(), bare(&gateway));
     }
 
     #[test]
@@ -429,6 +416,11 @@ mod tests {
         assert_eq!(super::plan(&Client::ClaudeCode, &server, 1, TOKEN, None, None, "sh"), Err("providerNoClaudeCode"));
     }
 
+    /// A setting of Codex as this system writes it.
+    fn setting(key: &str, text: &str) -> String {
+        format!("{key}={}", toml(text, platform::user_session().renders_double_quotes()))
+    }
+
     #[test]
     fn codex_gets_its_provider_through_arguments_and_the_token_through_env_key() {
         let mut server = sample();
@@ -437,20 +429,20 @@ mod tests {
         let plan = plan(&Client::Codex, &server, 8901, TOKEN, None, Some("studio.local:8899"), "/bin/zsh").unwrap();
         assert_eq!(plan.program, "codex");
         no_token_in_arguments(&plan);
-        assert_eq!(
-            plan.args,
-            [
-                "-c", r#"model_provider="lazyworker""#,
-                "-c", r#"model_providers.lazyworker.name="Kimi \"work\"""#,
-                "-c", r#"model_providers.lazyworker.base_url="http://127.0.0.1:8901/openai/v1""#,
-                "-c", r#"model_providers.lazyworker.env_key="LAZY_WORKER_TOKEN""#,
-                "-c", r#"model_providers.lazyworker.wire_api="responses""#,
-                "-c", r#"model="kimi-k3""#,
-                "-c", r#"review_model="kimi-k3-review""#,
-                "-c", "model_context_window=1048576",
-            ]
-        );
+        let settings = [
+            setting("model_provider", "lazyworker"),
+            setting("model_providers.lazyworker.name", "Kimi \"work\""),
+            setting("model_providers.lazyworker.base_url", "http://127.0.0.1:8901/openai/v1"),
+            setting("model_providers.lazyworker.env_key", "LAZY_WORKER_TOKEN"),
+            setting("model_providers.lazyworker.wire_api", "responses"),
+            setting("model", "kimi-k3"),
+            setting("review_model", "kimi-k3-review"),
+            "model_context_window=1048576".to_owned(),
+        ];
+        assert_eq!(plan.args, settings.into_iter().flat_map(|setting| ["-c".to_owned(), setting]).collect::<Vec<_>>());
         assert_eq!(env(&plan, CODEX_TOKEN_VARIABLE), Some(TOKEN));
+        server.name = "Ana's Kimi".into();
+        assert!(shell_line(&super::plan(&Client::Codex, &server, 1, TOKEN, None, None, "sh").unwrap()).is_ok(), "every system can copy it");
         assert_eq!(env(&plan, "HTTPS_PROXY"), Some("http://studio.local:8899"));
         assert_eq!(env(&plan, "NO_PROXY"), Some("localhost,127.0.0.1,::1"));
         server.models.codex = String::new();
@@ -463,14 +455,14 @@ mod tests {
     fn codex_gets_the_settings_of_its_template_and_still_no_token() {
         let mut server = sample();
         for (template, pair) in [
-            ("glm", r#"model_reasoning_effort="max""#),
-            ("deepseek", r#"model_reasoning_effort="high""#),
-            ("minimax", "model_context_window=524288"),
+            ("glm", setting("model_reasoning_effort", "max")),
+            ("deepseek", setting("model_reasoning_effort", "high")),
+            ("minimax", "model_context_window=524288".to_owned()),
         ] {
             server.template = template.into();
             let plan = plan(&Client::Codex, &server, 8901, TOKEN, None, None, "/bin/zsh").unwrap();
             no_token_in_arguments(&plan);
-            assert_eq!(plan.args[plan.args.len() - 2..], ["-c".to_owned(), pair.to_owned()], "{template}");
+            assert_eq!(plan.args[plan.args.len() - 2..], ["-c".to_owned(), pair], "{template}");
             assert_eq!(plan.args.iter().filter(|arg| *arg == "-c").count(), plan.args.len() / 2);
         }
         // A template without settings, or one the app does not know, adds none.
@@ -489,7 +481,8 @@ mod tests {
     fn another_command_gets_both_addresses_and_a_model() {
         let server = sample();
         let plan = plan(&Client::Other("opencode".into()), &server, 8901, TOKEN, Some("kimi-k3"), None, "/bin/zsh").unwrap();
-        assert_eq!((plan.program.as_str(), plan.args.as_slice()), ("/bin/zsh", ["-c".to_owned(), "opencode".to_owned()].as_slice()));
+        assert_eq!(plan.program, "/bin/zsh");
+        assert_eq!(plan.args, platform::line_arguments("opencode").into_iter().map(|part| part.into_string().unwrap()).collect::<Vec<_>>());
         no_token_in_arguments(&plan);
         assert_eq!(env(&plan, "OPENAI_BASE_URL"), Some("http://127.0.0.1:8901/openai/v1"));
         assert_eq!(env(&plan, "OPENAI_API_KEY"), Some(TOKEN));
@@ -502,6 +495,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_child_keeps_only_the_allowed_variables() {
         let own = [
@@ -513,14 +507,15 @@ mod tests {
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
         let plan = [("ANTHROPIC_BASE_URL".to_owned(), "http://127.0.0.1:1/anthropic".to_owned())];
         let env = child_env(own.clone(), &plan);
-        let names: Vec<_> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
+        let names: Vec<_> = env.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM", "PATH", "ANTHROPIC_BASE_URL"]);
         assert_eq!(env.last().unwrap().1, "http://127.0.0.1:1/anthropic");
 
         // The real process sees the same: nothing of the app's own environment comes through.
         let probe = Plan { program: "/usr/bin/env".into(), args: Vec::new(), env: vec![("LW_MODEL".into(), "m".into())] };
-        let output = command(&probe, own).output().unwrap();
-        let printed = String::from_utf8(output.stdout).unwrap();
+        let mut job = platform::jobs().start(&Run { io: Io::Captured, ..run_of(&probe, child_env(own, &probe.env)) }).unwrap();
+        let mut printed = String::new();
+        job.output().unwrap().read_to_string(&mut printed).unwrap();
         let mut lines: Vec<_> = printed.lines().map(|line| line.split('=').next().unwrap()).collect();
         lines.sort_unstable();
         assert_eq!(lines, ["HOME", "LANG", "LC_ALL", "LOGNAME", "LW_MODEL", "PATH", "SHELL", "TERM", "TMPDIR", "USER"]);
@@ -531,13 +526,12 @@ mod tests {
         let directory = crate::test_support::temp_root().join("launch-test");
         let handoff = Handoff::create(&directory, "abc123").unwrap();
         let socket = handoff.path().to_owned();
-        let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
+        let mode = crate::platform::file_mode(&socket).unwrap();
         assert_eq!(mode, 0o600);
-        assert_eq!(std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&directory).unwrap(), 0o700);
 
-        let line = script_line(Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker"), &socket);
-        assert!(line.starts_with("exec '/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker' provider-launch '"));
-        assert!(!line.contains(TOKEN));
+        let run = hand_off_run(Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker"), &socket);
+        assert_eq!((run.args, run.env), (vec![ARGUMENT.into(), socket.clone().into()], Vec::new()), "it names a socket and nothing secret");
 
         let plan = Plan { program: "claude".into(), args: Vec::new(), env: vec![("ANTHROPIC_AUTH_TOKEN".into(), TOKEN.into())] };
         let sent = plan.clone();
@@ -558,7 +552,10 @@ mod tests {
 
     #[test]
     fn toml_strings_are_escaped() {
-        assert_eq!(toml(r#"a"b\c"#), r#""a\"b\\c""#);
-        assert_eq!(toml("x\ny"), "\"x\\u000Ay\"");
+        assert_eq!(toml(r#"a"b\c"#, true), r#""a\"b\\c""#);
+        assert_eq!(toml("x\ny", true), "\"x\\u000Ay\"");
+        assert_eq!(toml(r"a\b", false), r"'a\b'");
+        assert_eq!(toml("Ana's", false), "'''Ana's'''");
+        assert_eq!(toml("x\ny", false), "\"x\\u000Ay\"");
     }
 }

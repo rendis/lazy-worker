@@ -30,13 +30,13 @@ mod tests {
 
     #[test]
     fn the_private_half_belongs_to_the_public_half() {
-        if !Path::new("/usr/bin/ssh-keygen").exists() {
+        if !Path::new(crate::platform::ssh_tools::keygen()).exists() {
             return;
         }
         let base = scratch("pairing-key");
         let file = base.join("pairing_key");
         write_atomic(&file, PRIVATE.as_bytes()).unwrap();
-        let output = tool("/usr/bin/ssh-keygen")
+        let output = tool(crate::platform::ssh_tools::keygen())
             .args(["-y", "-f"])
             .arg(&file)
             .output()

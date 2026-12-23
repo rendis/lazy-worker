@@ -1,5 +1,6 @@
 //! What this device shows in the Devices view: its name and its kind.
 
+use crate::platform;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,7 +13,6 @@ pub enum Kind {
 /// When a full shell that this device granted ends: Unix seconds, or `"untilOff"` until the user turns it off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub enum ShellUntil {
     At(u64),
     Off(UntilOff),
@@ -25,7 +25,6 @@ pub enum UntilOff {
     UntilOff,
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
 impl ShellUntil {
     pub const OFF: Self = Self::Off(UntilOff::UntilOff);
 
@@ -67,7 +66,6 @@ pub enum FilesScope {
 /// grants it, for a time, and pairing never does. It ends like a shell: at `until`, or when the person turns it off.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub struct FilesGrant {
     pub scope: FilesScope,
     /// Absolute paths of existing folders. The home folder alone for `Home`, and empty for the whole disk.
@@ -80,7 +78,6 @@ pub struct FilesGrant {
 /// A Files grant as the webview reads it. The folders are shown with `~` for the home folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub struct FilesView {
     pub scope: FilesScope,
     pub folders: Vec<String>,
@@ -129,22 +126,6 @@ pub struct RemoteAccess {
     pub macos_major: Option<u32>,
 }
 
-impl RemoteAccess {
-    /// For a platform that has no system SSH server to read.
-    #[cfg(not(unix))]
-    pub fn unavailable() -> Self {
-        Self {
-            remote_login: RemoteLogin::Off,
-            password_login: PasswordLogin::Unknown,
-            user_allowed: None,
-            managed_file: false,
-            managed_current: false,
-            ssh_protected: false,
-            macos_major: None,
-        }
-    }
-}
-
 /// Whether this device lets another one pair with it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,14 +168,12 @@ pub struct Remote {
     pub tools: Vec<()>,
     pub apps: RemoteApps,
     /// What this Mac keeps back from the device, as its hub. It shares the rest of what is on.
-    #[cfg(unix)]
     pub share: crate::remote::controlled::Share,
     /// Links up to the device now, one for each service shared with it.
     pub share_channels: usize,
     /// The services shared with the device now: what is on here, less what is kept back.
     pub share_services: usize,
     /// What this Mac can bridge to the device from the other devices it controls, kept back or not.
-    #[cfg(unix)]
     pub share_bridged: Vec<crate::remote::hub::BridgeChoice>,
 }
 
@@ -204,7 +183,6 @@ pub struct RemoteApps {
     pub pinned: Vec<String>,
 }
 
-#[cfg(unix)]
 impl Remote {
     pub fn new(device: &crate::remote::controlled::Controlled, online: Option<bool>) -> Self {
         Self {
@@ -262,7 +240,6 @@ pub struct ControllerPermissions {
     pub custom: Vec<crate::capabilities::Capability>,
 }
 
-#[cfg(unix)]
 impl Controller {
     pub fn new(peer: &crate::remote::peers::Peer, connected: bool, home: Option<&std::path::Path>) -> Self {
         let files = peer
@@ -311,7 +288,6 @@ pub struct Socket {
 }
 
 impl Socket {
-    #[cfg(unix)]
     pub fn listening() -> Self {
         Self { listening: true, error: None }
     }
@@ -371,6 +347,8 @@ pub struct ThisDevice {
     #[serde(flatten)]
     pub device: Device,
     pub remote_access: RemoteAccess,
+    /// Whether the system has the SSH client that reaches other devices. Windows can come without it.
+    pub ssh_client: bool,
     pub pairing: Pairing,
     /// The user name of this process, which the Add device window offers as the first guess for
     /// the account on the other device. Nothing when the system gives none.
@@ -400,25 +378,6 @@ pub struct KeysWarning {
     pub time: u64,
 }
 
-#[cfg(target_os = "macos")]
-#[path = "devices/macos.rs"]
-mod platform;
-
-#[cfg(not(target_os = "macos"))]
-mod platform {
-    use super::{Device, Kind};
-
-    pub fn this_device() -> Device {
-        let name = std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_default();
-        Device {
-            name: name.trim().to_owned(),
-            kind: Kind::Desktop,
-        }
-    }
-}
-
 /// What the Devices view reads from the stores, before the system is asked anything.
 pub struct Stores {
     pub controllers: Vec<Controller>,
@@ -433,22 +392,24 @@ pub struct Stores {
 }
 
 /// This device by its name and kind. It runs commands, so call it off the main thread.
-#[cfg(unix)]
 pub fn this_device() -> Device {
-    platform::this_device()
+    let device = platform::device();
+    let kind = match device.kind() {
+        platform::DeviceKind::Laptop => Kind::Laptop,
+        platform::DeviceKind::Desktop => Kind::Desktop,
+    };
+    Device { name: device.name().unwrap_or_default(), kind }
 }
 
 /// Reads the system, so call it off the main thread.
 pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
     Overview {
         this_device: ThisDevice {
-            device: platform::this_device(),
+            device: this_device(),
             remote_access,
+            ssh_client: crate::platform::ssh_tools::installed(),
             pairing: stores.pairing,
-            #[cfg(unix)]
             account: crate::remote::pairing::current_account(),
-            #[cfg(not(unix))]
-            account: None,
             home: stores.home,
             controllers: stores.controllers,
             capabilities: crate::capabilities::registry(),
@@ -461,23 +422,6 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
         devices: stores.devices,
         leaving: stores.leaving,
     }
-}
-
-/// `pmset -g batt` lists an `InternalBattery` item on a laptop. A desktop lists only its power source.
-#[cfg(any(target_os = "macos", test))]
-fn kind_from_power_report(report: &str) -> Kind {
-    if report.contains("InternalBattery") {
-        Kind::Laptop
-    } else {
-        Kind::Desktop
-    }
-}
-
-/// The name a command printed: one trimmed line, or nothing when it is empty.
-#[cfg(any(target_os = "macos", test))]
-fn name_from_output(output: &str) -> Option<String> {
-    let name = output.lines().next()?.trim();
-    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[cfg(test)]
@@ -504,31 +448,6 @@ mod tests {
     }
 
     #[test]
-    fn a_power_report_with_an_internal_battery_is_a_laptop() {
-        let report = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1) 87%; discharging; 5:12 remaining present: true\n";
-        assert_eq!(kind_from_power_report(report), Kind::Laptop);
-    }
-
-    #[test]
-    fn a_power_report_without_a_battery_is_a_desktop() {
-        assert_eq!(
-            kind_from_power_report("Now drawing from 'AC Power'\n"),
-            Kind::Desktop
-        );
-        assert_eq!(kind_from_power_report(""), Kind::Desktop);
-    }
-
-    #[test]
-    fn a_name_is_the_first_line_without_its_edges() {
-        assert_eq!(
-            name_from_output("  Alex’s MacBook Pro \n"),
-            Some("Alex’s MacBook Pro".into())
-        );
-        assert_eq!(name_from_output("\n"), None);
-        assert_eq!(name_from_output(""), None);
-    }
-
-    #[test]
     fn the_overview_uses_the_names_the_webview_reads() {
         let value = serde_json::to_value(Overview {
             this_device: ThisDevice {
@@ -545,6 +464,7 @@ mod tests {
                     ssh_protected: true,
                     macos_major: Some(26),
                 },
+                ssh_client: true,
                 pairing: Pairing {
                     open: true,
                     expires: Some(1_800_000_000),

@@ -107,8 +107,7 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::{our_uid, testing::scratch};
-    use std::os::unix::fs::MetadataExt;
+    use crate::remote::testing::scratch;
 
     const DEVICE: &str = "0123456789abcdef0123456789abcdef";
 
@@ -130,14 +129,14 @@ mod tests {
     fn a_small_png_is_kept_under_a_hash_name_and_read_back() {
         let base = scratch("icons");
         let icons = Icons::open(base.join("icons")).unwrap();
-        assert_eq!(fs::metadata(icons.dir()).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(icons.dir()).unwrap().uid(), our_uid());
+        assert_eq!(crate::platform::file_mode(icons.dir()).unwrap(), 0o700);
+        assert!(crate::platform::owned_by_us(icons.dir()).unwrap());
         assert!(icons.cached(DEVICE, "com.apple.Safari", "17.0").is_none());
         let png = picture(128, 128);
         let path = icons.store(DEVICE, "com.apple.Safari", "17.0", &png).unwrap();
         assert_eq!(icons.cached(DEVICE, "com.apple.Safari", "17.0"), Some(path.clone()));
         assert_eq!(fs::read(&path).unwrap(), clean_png(&png).unwrap());
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         // The file is directly in the folder and its name is 64 hexadecimal characters and `.png`.
         assert_eq!(path.parent().unwrap(), icons.dir());
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -230,7 +229,7 @@ mod tests {
         let base = scratch("icons-link");
         let icons = Icons::open(base.join("icons")).unwrap();
         fs::write(base.join("secret"), "x").unwrap();
-        std::os::unix::fs::symlink(base.join("secret"), icons.path(DEVICE, "com.example.x", "1")).unwrap();
+        crate::platform::symlink(base.join("secret"), icons.path(DEVICE, "com.example.x", "1")).unwrap();
         assert!(icons.cached(DEVICE, "com.example.x", "1").is_none());
         fs::remove_dir_all(base).unwrap();
     }

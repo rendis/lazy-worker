@@ -213,16 +213,11 @@ pub fn icon(bundle_id: &str) -> Result<Vec<u8>, &'static str> {
 }
 
 /// The icon as the text that goes in an answer.
-#[cfg(unix)]
 pub fn icon_base64(bundle_id: &str) -> Result<String, &'static str> {
     use base64::Engine;
     Ok(base64::engine::general_purpose::STANDARD.encode(icon(bundle_id)?))
 }
 
-#[cfg(not(unix))]
-pub fn icon_base64(_: &str) -> Result<String, &'static str> {
-    Err("unsupported")
-}
 
 /// Runs a program and returns what it writes to standard output. The program has `timeout` to end,
 /// and more than `cap` bytes of output, or a failure status, is an error.
@@ -263,7 +258,8 @@ fn run_limited(
     }
 }
 
-#[cfg(test)]
+// Only macOS lists its applications for another device.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

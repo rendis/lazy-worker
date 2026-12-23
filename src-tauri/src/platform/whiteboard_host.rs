@@ -69,6 +69,12 @@ pub trait WhiteboardHost: Send + Sync {
     /// Reads the current pointer position in top-left logical coordinates, if available.
     fn pointer_location(&self) -> Option<PointerPosition>;
 
+    /// A place of the screen that a window event reports in pixels, in the coordinates of `displays`. `scale` is the one of
+    /// that window. Main thread only.
+    fn place_of_pixel(&self, x: i32, y: i32, scale: f64) -> PointerPosition {
+        PointerPosition { x: f64::from(x) / scale, y: f64::from(y) / scale }
+    }
+
     /// Remembers the frontmost external app, so focus can return to it. With Lazy Worker in front it keeps the last one.
     fn remember_previous_app(&self);
 

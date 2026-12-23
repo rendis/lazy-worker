@@ -1,11 +1,9 @@
-//! The macOS adapter of `Clipboard`: it reads what a paste holds from the general pasteboard.
-//! Writing is not moved here yet: it answers as the unsupported adapter, and `crate::clipboard`
-//! still writes.
+//! The macOS adapter of `Clipboard`: the general pasteboard.
 //!
-//! `NSPasteboard` and `NSBitmapImageRep` take no main thread marker, so the reads run on the
+//! `NSPasteboard` and `NSBitmapImageRep` take no main thread marker, so each call runs on the
 //! caller's thread.
 
-use crate::platform::{Clipboard, Code, UNSUPPORTED};
+use crate::platform::{Clipboard, Code};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
     NSPasteboardTypeString, NSPasteboardTypeTIFF,
@@ -19,9 +17,23 @@ pub fn adapter() -> Arc<dyn Clipboard> {
 
 struct Pasteboard;
 
+/// The markers of nspasteboard.org: a clipboard manager skips an item that carries them.
+const CONCEALED: [&str; 2] = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"];
+
 impl Clipboard for Pasteboard {
-    fn write(&self, _: &str, _: bool) -> Result<(), Code> {
-        Err(UNSUPPORTED)
+    fn write(&self, text: &str, concealed: bool) -> Result<(), Code> {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        pasteboard.clearContents();
+        // SAFETY: `NSPasteboardTypeString` is a standard AppKit pasteboard type constant.
+        if !pasteboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }) {
+            return Err("copyFailed");
+        }
+        if concealed {
+            for marker in CONCEALED {
+                pasteboard.setString_forType(&NSString::from_str(""), &NSString::from_str(marker));
+            }
+        }
+        Ok(())
     }
 
     fn pasted_files(&self) -> Vec<PathBuf> {
@@ -82,6 +94,23 @@ impl Clipboard for Pasteboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writes to the real pasteboard of the user, so it runs only on request:
+    /// `cargo test the_pasteboard_keeps -- --ignored`. The previous text comes back afterwards.
+    #[test]
+    #[ignore]
+    fn the_pasteboard_keeps_what_was_written() {
+        let read = || NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString }).map(|text| text.to_string());
+        let before = read();
+        let probe = "lazy-worker pasteboard check \u{e9}\u{4e16}";
+        let written = Pasteboard.write(probe, false);
+        let found = read();
+        if let Some(text) = before {
+            Pasteboard.write(&text, false).unwrap();
+        }
+        assert_eq!(written, Ok(()));
+        assert_eq!(found.as_deref(), Some(probe));
+    }
 
     /// Reads the real pasteboard of the user, so it runs only on request, after a copy:
     /// `osascript -e 'set the clipboard to (POSIX file "/etc/hosts")'`, then

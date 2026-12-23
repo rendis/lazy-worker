@@ -1,11 +1,11 @@
-//! POSIX file and memory calls for the vault of Meetings.
+//! Files and folders that only this user reads, and memory that stays off the disk, with POSIX calls.
 
-use super::super::{Code, UNSUPPORTED};
+use crate::platform::{private::Fault, Code, UNSUPPORTED};
 use std::{
     fs::{File, OpenOptions},
     io,
     os::unix::{
-        fs::{FileExt, OpenOptionsExt},
+        fs::{DirBuilderExt, FileExt, OpenOptionsExt},
         io::AsRawFd,
     },
     path::Path,
@@ -18,11 +18,46 @@ pub fn mode(path: &Path) -> io::Result<u32> {
     Ok(std::fs::metadata(path)?.permissions().mode() & 0o777)
 }
 
+/// Opens a file or folder to every user, for the tests of the checks.
+#[cfg(test)]
+pub fn open_to_everyone(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let bits = if std::fs::metadata(path)?.is_dir() { 0o755 } else { 0o644 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits))
+}
+
+/// Closes a file (`0600`) or folder (`0700`) of this user to everyone else.
+pub fn make_private(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let bits = if std::fs::metadata(path)?.is_dir() { 0o700 } else { 0o600 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits))
+}
+
+/// Whether the file or folder belongs to this user and is closed to every other one.
+pub fn check_private(path: &Path) -> Result<(), Fault> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).map_err(|_| Fault::Io)?;
+    // SAFETY: `geteuid` takes no arguments, cannot fail, and touches no memory.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(Fault::Owner);
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(Fault::Open);
+    }
+    Ok(())
+}
+
 /// Creates `path` (and missing parents) and restricts it to this user (`0700`).
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(path)?;
+    // A new folder is closed from its first moment, not after a second call.
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Opens a file that only this user reads, to write at its end. It is created when it is missing.
+pub fn append_private(path: &Path) -> io::Result<File> {
+    OpenOptions::new().append(true).create(true).mode(0o600).open(path)
 }
 
 /// Opens a file for reading and writing that only this user reads. `create_new` fails when it exists.
@@ -65,6 +100,11 @@ pub fn sync(file: &File, durable: bool) -> io::Result<()> {
     }
 }
 
+/// Flushes what changed in a folder: a new file, or a rename.
+pub fn sync_dir(dir: &Path, durable: bool) -> io::Result<()> {
+    sync(&File::open(dir)?, durable)
+}
+
 /// Keeps `length` bytes at `pointer` out of swap. Returns whether the system did it.
 pub fn lock_memory(pointer: *const u8, length: usize) -> bool {
     // SAFETY: the caller passes a region that it owns and that does not move while it is locked.
@@ -88,25 +128,4 @@ pub fn core_dump_limit() -> (u64, u64) {
     // SAFETY: `limit` is a valid out pointer.
     unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) };
     (limit.rlim_cur, limit.rlim_max)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn a_private_file_is_made_for_this_user_only_and_a_second_new_one_fails() {
-        let path = crate::test_support::temp_root().join(format!("lw-private-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let file = open_private(&path, true).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert!(open_private(&path, true).is_err());
-        write_at(&file, b"abc", 4).unwrap();
-        let mut buffer = [0u8; 3];
-        read_at(&file, &mut buffer, 4).unwrap();
-        assert_eq!(&buffer, b"abc");
-        sync(&file, true).unwrap();
-        std::fs::remove_file(&path).unwrap();
-    }
 }

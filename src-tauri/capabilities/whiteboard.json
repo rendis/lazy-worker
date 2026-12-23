@@ -3,7 +3,7 @@
   "identifier": "whiteboard",
   "description": "Allow movable Whiteboard board and controls windows to call dispatch, listen for state updates, and drag/resize",
   "windows": ["whiteboard-board", "whiteboard-controls"],
-  "platforms": ["macOS"],
+  "platforms": ["macOS", "windows"],
   "permissions": [
     "allow-dispatch",
     "core:event:allow-listen",

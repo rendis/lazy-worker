@@ -29,7 +29,6 @@ pub const PROTOCOL: u32 = 1;
 
 /// What a remote device may do. Nothing by default.
 #[derive(Clone, Copy, Debug, Default)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub struct Permissions {
     /// The capabilities that the level of the device grants now.
     pub granted: Granted,
@@ -43,10 +42,8 @@ pub struct Permissions {
 
 /// The id of a paired device: 32 lowercase hexadecimal characters, kept by value so an origin stays `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub struct PeerId([u8; 32]);
 
-#[cfg_attr(not(unix), allow(dead_code))]
 impl PeerId {
     pub fn parse(text: &str) -> Option<Self> {
         let bytes: [u8; 32] = text.as_bytes().try_into().ok()?;
@@ -64,7 +61,6 @@ impl PeerId {
 
 /// Where a request comes from.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(unix), allow(dead_code))] // Only the socket server builds a remote origin.
 pub enum Origin {
     Local,
     Remote(Permissions),
@@ -72,7 +68,6 @@ pub enum Origin {
 
 impl Origin {
     /// The id of the device that sent the request, when a device did.
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn peer(&self) -> Option<&str> {
         match self {
             Self::Local => None,

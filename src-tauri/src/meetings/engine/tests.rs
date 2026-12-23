@@ -5,6 +5,7 @@ use super::*;
 use crate::{platform::fake, providers};
 use base64::Engine as _;
 use serde_json::{json, Value};
+use crate::platform::LocalStream;
 use std::{
     io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
@@ -959,7 +960,7 @@ fn hub_direct_and_bridged_outputs_carry_engine_calls_tests_models_and_plans_with
         mux,
         stream::Service as Shared,
     };
-    use std::{os::unix::net::UnixStream, sync::atomic::{AtomicBool, AtomicUsize, Ordering}};
+    use std::{sync::atomic::{AtomicBool, AtomicUsize, Ordering}};
 
     const HUB: &str = "0123456789abcdef0123456789abcdef";
     const VIA: &str = "fedcba9876543210fedcba9876543210";
@@ -983,7 +984,7 @@ fn hub_direct_and_bridged_outputs_carry_engine_calls_tests_models_and_plans_with
 
     // Helper: opens a mock Hub mux link serving HTTP responses over the Hub pass-through tunnel.
     let start_link = |service: Shared, counter: Arc<AtomicUsize>, refuse: Arc<AtomicBool>, answer_text: &'static str| {
-        let (app, hub_end) = UnixStream::pair().unwrap();
+        let (app, hub_end) = LocalStream::pair().unwrap();
         let holder = channels.clone();
         let svc = service.clone();
         let held = thread::spawn(move || holder.hold(HUB, svc, app));

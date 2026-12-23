@@ -1,9 +1,11 @@
 //! Keeping this device awake, and its sleep with the lid closed.
 
 use super::Code;
+use serde::Serialize;
 
 /// What a hold keeps awake. A field this system has no meaning for is ignored.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct KeepAwake {
     pub system_idle: bool,
     pub display: bool,
@@ -13,9 +15,10 @@ pub struct KeepAwake {
     pub user_active: bool,
 }
 
-/// A live hold. Dropping it lets the device sleep again.
+/// A live hold. Dropping it lets the device sleep again, and so does the end of this app.
 pub trait AwakeHold: Send {
-    /// True while the hold still works.
+    /// True while the hold lasts, false once its time is over, and an error when it ended by itself. Ask on every clock
+    /// tick: where the system does not follow the charger for a hold, the adapter does it here.
     fn held(&mut self) -> Result<bool, Code>;
 }
 
@@ -23,8 +26,11 @@ pub trait Power: Send + Sync {
     /// The fields of `KeepAwake` that mean something here.
     fn supports(&self) -> KeepAwake;
     /// Keeps the device awake as `how` says, for `seconds` or until dropped.
-    fn hold(&self, how: &KeepAwake, seconds: Option<u64>) -> Result<Box<dyn AwakeHold>, Code>;
-    fn on_charger(&self) -> bool;
+    fn hold(&self, how: &KeepAwake, seconds: Option<u32>) -> Result<Box<dyn AwakeHold>, Code>;
+    /// Whether the charger is connected, or `None` when the system did not say. It can be slow.
+    fn on_charger(&self) -> Option<bool>;
+    /// Whether the app can keep this device awake with its lid closed.
+    fn supports_lid(&self) -> bool;
     fn lid_sleep_disabled(&self) -> bool;
     fn set_lid_sleep_disabled(&self, disabled: bool) -> Result<(), Code>;
     /// True when the app may change lid sleep without a prompt.

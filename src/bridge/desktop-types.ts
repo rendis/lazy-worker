@@ -2,6 +2,7 @@
 import { type Language } from "../i18n/messages";
 import { type FilesGrant } from "./files";
 import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, type LiveSummary, type LiveVoices, type MeetingFolderPick, type MeetingOrganized, type MeetingSuggested } from "./meeting-types";
+import { system } from "./system";
 import { type ToolId } from "./tools";
 
 export type Theme = "system" | "light" | "dark";
@@ -56,12 +57,12 @@ export type ClientModels = { opus: string; sonnet: string; haiku: string; model:
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 /**
  * The built-in tools, in the order the Client view shows them. Each form is a client of its own. Keep the ids, names,
- * and commands equal to `BuiltIn` in `src-tauri/src/proxy/apps.rs`.
+ * and commands equal to `BuiltIn` in `src-tauri/src/proxy/apps.rs`. The system opens a desktop app, so it has no command.
  */
 export const builtInClients = [
-  { id: "claude-app", name: "Claude App", icon: "sparkles", tool: "claude", app: true, command: "open -a Claude" },
+  { id: "claude-app", name: "Claude App", icon: "sparkles", tool: "claude", app: true, command: undefined },
   { id: "claude-code", name: "Claude Code", icon: "sparkles", tool: "claude", app: false, command: "claude" },
-  { id: "codex-app", name: "Codex App", icon: "terminal", tool: "codex", app: true, command: "open -b com.openai.codex" },
+  { id: "codex-app", name: "Codex App", icon: "terminal", tool: "codex", app: true, command: undefined },
   { id: "codex-code", name: "Codex Code", icon: "terminal", tool: "codex", app: false, command: "codex" },
 ] as const;
 export type BuiltInClient = (typeof builtInClients)[number];
@@ -253,12 +254,13 @@ export type LauncherShortcut = {
   shift: boolean;
   key: string;
 };
+/** The keys that `launcher_shortcuts` of `platform/<system>/global_shortcut.rs` puts first. */
 export const defaultLauncherShortcut: LauncherShortcut = {
   enabled: true,
   alt: true,
   cmd: false,
   ctrl: false,
-  shift: false,
+  shift: system.name === "windows",
   key: "space",
 };
 export const defaultWhiteboardShortcut: LauncherShortcut = { ...defaultLauncherShortcut, shift: true, key: "d" };
@@ -857,6 +859,8 @@ export type DevicesOverview = {
     name: string;
     kind: DeviceKind;
     remoteAccess: RemoteAccess;
+    /** Whether the system has the SSH client that reaches other devices. Windows can come without it. */
+    sshClient: boolean;
     pairing: PairingState;
     /** The user name on this device, as a first guess for the account on another one. */
     account: string | null;

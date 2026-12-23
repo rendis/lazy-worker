@@ -1,12 +1,11 @@
-use crate::platform::{self, DeviceKind};
-use std::net::IpAddr;
+use crate::platform::{self, DeviceKind, Interface};
 
 /// A device with the facts the test sets.
 pub struct DeviceInfo {
     pub name: Option<String>,
     pub kind: DeviceKind,
     pub local_hostname: Option<String>,
-    pub addresses: Vec<IpAddr>,
+    pub interfaces: Vec<Interface>,
     pub languages: Vec<String>,
     pub user: Option<String>,
     pub system_major: Option<u32>,
@@ -18,7 +17,7 @@ impl Default for DeviceInfo {
             name: Some("Test device".into()),
             kind: DeviceKind::Laptop,
             local_hostname: Some("test-device".into()),
-            addresses: Vec::new(),
+            interfaces: Vec::new(),
             languages: vec!["en".into()],
             user: Some("tester".into()),
             system_major: None,
@@ -39,8 +38,8 @@ impl platform::DeviceInfo for DeviceInfo {
         self.local_hostname.clone()
     }
 
-    fn own_addresses(&self) -> Vec<IpAddr> {
-        self.addresses.clone()
+    fn interfaces(&self) -> Vec<Interface> {
+        self.interfaces.clone()
     }
 
     fn languages(&self) -> Vec<String> {

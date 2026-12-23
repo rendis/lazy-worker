@@ -5,7 +5,7 @@
 //! The audio is 16 kHz mono and lives in memory only. Both channels share one clock (`at_ns`, nanoseconds), so the
 //! caller can line them up.
 
-use super::Code;
+use super::{echo::EchoCanceller, Code};
 use std::time::Duration;
 
 /// The sample rate of every sample in this intent.
@@ -140,6 +140,11 @@ pub trait MeetingAudio: Send + Sync {
 
     /// Opens a session. It starts by watching which programs use audio; `Command::Capture` starts the capture.
     fn open(&self) -> Result<Box<dyn AudioSession>, Code>;
+
+    /// The engine that takes the meeting out of the microphone. Without one the recording goes on with a little echo.
+    fn echo_canceller(&self) -> Result<Box<dyn EchoCanceller>, Code> {
+        Err("unsupported")
+    }
 
     /// Shows where the person allows this program to record the audio of other programs. It changes nothing.
     fn open_permission_settings(&self) -> Result<(), Code> {

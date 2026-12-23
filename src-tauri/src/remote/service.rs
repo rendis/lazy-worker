@@ -541,7 +541,7 @@ impl Service {
     /// Opens the stores and starts the socket. Call it once, after the instance lock.
     pub fn start(app: &AppHandle, config_dir: &std::path::Path) -> Self {
         // Before the first link or listener: every stream needs several open files.
-        super::mux::raise_open_files();
+        crate::platform::raise_open_files();
         let home = app.path().home_dir().ok();
         // A preview must not reconcile or remove the installed app's grants, even on first launch.
         let helper = if cfg!(feature = "local-preview") {
@@ -1562,8 +1562,7 @@ impl Service {
         let running = self.running()?;
         let key = running.layout.private_key();
         let device = super::read_small(&running.layout.device_id_file()).ok().flatten();
-        // SAFETY: `getpid` takes no arguments.
-        let app = unsafe { libc::getpid() };
+        let app = i32::try_from(std::process::id()).unwrap_or(0);
         super::askpass::answer(caller, super::askpass::program().as_deref(), app, prompt, &key, || {
             let device = device?;
             super::device_key::store().get(device.trim_end()).ok().flatten()
@@ -1578,7 +1577,7 @@ impl Service {
         self.device(id).ok_or("notPermitted")?.destination()?;
         let program = super::askpass::program().ok_or("terminalFailed")?;
         let token = running.shell_tokens.issue(&peer, super::attach::OPEN_FOR)?;
-        shell::open(&running.layout, &program, &peer, &token)
+        shell::open(&program, &peer, &token)
     }
 
     /// Opens a shell on a device that this one controls, for a terminal that the person here
@@ -1843,12 +1842,8 @@ impl Service {
     /// command can be tried before it is saved. It writes a file and starts a program, so call it
     /// off the main thread. Only the person at this device sends it.
     pub fn test_action(&self, command: &str) -> Result<(), &'static str> {
-        let running = self.running()?;
-        shell::test_in_terminal(
-            &running.layout.remote_dir().join("terminal"),
-            &crate::actions::login_shell(),
-            command,
-        )
+        self.running()?;
+        shell::test_in_terminal(command)
     }
 
     pub fn pairing_state(&self) -> devices::Pairing {
@@ -2186,6 +2181,7 @@ pub struct LinkStreams {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::remote::{
         peers::testing::{peer, ID_A, ID_B},
@@ -2195,7 +2191,6 @@ mod tests {
     use std::{
         fs,
         io::{BufRead, BufReader, Write},
-        os::unix::net::UnixStream,
         time::Duration,
     };
 
@@ -2226,198 +2221,19 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_device_cuts_its_connection_and_its_line_and_is_logged() {
-        let home = scratch("svc-home");
-        let short = PathBuf::from(format!("/tmp/lw-svc-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        let layout = Layout::for_paths(short.clone(), None);
-        fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        let service = Service::for_test(&layout, home.clone(), Deny);
-        let running = service.running().unwrap();
-        for id in [ID_A, ID_B] {
-            running.peers.insert(peer(id, "Studio")).unwrap();
-            running
-                .keys
-                .as_ref()
-                .unwrap()
-                .install(&running.peers.get(id).unwrap(), &[])
-                .unwrap();
-        }
-        assert_eq!(service.controllers().len(), 2);
-
-        let stream = UnixStream::connect(layout.socket_file()).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut writer = stream.try_clone().unwrap();
-        let mut reader = BufReader::new(stream);
-        writeln!(writer, "{{\"hello\":{{\"peer\":\"{ID_A}\"}}}}").unwrap();
-        writeln!(writer, "{{\"request\":{{\"command\":\"getStatuses\"}}}}").unwrap();
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert_eq!(
-            service.controllers().iter().filter(|c| c.connected).count(),
-            1
-        );
-
-        service.remove_peer(ID_A).unwrap();
-        line.clear();
-        assert_eq!(
-            reader.read_line(&mut line).unwrap_or(0),
-            0,
-            "the connection ended"
-        );
-        let keys = fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
-        assert!(!keys.contains(ID_A) && keys.contains(ID_B));
-        assert_eq!(service.remove_peer(ID_A), Err("notPaired"));
-        assert_eq!(service.log().unwrap()[0].request, "removePeer");
-
-        service.cut_all().unwrap();
-        assert!(service.controllers().is_empty());
-        assert_eq!(
-            fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap(),
-            ""
-        );
-        assert_eq!(service.log().unwrap()[0].request, "cutAll");
-        service.stop();
-        fs::remove_dir_all(home).unwrap();
-        fs::remove_dir_all(short).unwrap();
-    }
-
-    #[test]
-    fn files_are_granted_only_here_for_a_time_and_end_with_their_uploads() {
-        use crate::devices::{FilesMode, FilesScope};
-        use serde_json::json;
-        let home = fs::canonicalize(scratch("svc-files-home")).unwrap();
-        let short = PathBuf::from(format!("/tmp/lw-svc-files-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        fs::create_dir(home.join("Shared")).unwrap();
-        let layout = Layout::for_paths(short.clone(), None);
-        let service = Service::for_test(&layout, home.clone(), Deny);
-        let running = service.running().unwrap();
-        running.peers.insert(peer(ID_A, "Studio")).unwrap();
-        let folders = ["~/Shared".to_owned()];
-        // Nothing is shared at first, and a grant needs a valid time, a known device, and real folders.
-        assert!(matches!(service.files_for(ID_A), Err("notPermitted")));
-        assert_eq!(service.files_share(ID_A), json!({"on": false}));
-        assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &folders, FilesMode::Read, Some(0)).err(), Some("shellDurationInvalid"));
-        assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &folders, FilesMode::Read, Some(1441)).err(), Some("shellDurationInvalid"));
-        assert_eq!(service.grant_files(ID_B, FilesScope::Folders, &folders, FilesMode::Read, None).err(), Some("notPaired"));
-        assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &[], FilesMode::Read, None).err(), Some("filesFolderInvalid"));
-        assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &["/".to_owned()], FilesMode::Read, None).err(), Some("filesFolderInvalid"));
-        // The suggested folder is created when it is chosen.
-        let view = service
-            .grant_files(ID_A, FilesScope::Folders, &["~/Lazy Worker".to_owned(), folders[0].clone()], FilesMode::ReadWrite, Some(5))
-            .unwrap();
-        assert_eq!(view.folders, ["~/Lazy Worker", "~/Shared"]);
-        assert!(home.join("Lazy Worker").is_dir());
-        let listed = service.controllers();
-        assert!(listed[0].permissions.files && listed[0].files.is_some() && !listed[0].permissions.shell);
-        assert_eq!(service.files_share(ID_A)["roots"].as_array().unwrap().len(), 2);
-        // An upload in progress ends with the grant, and its partial file goes.
-        let files = service.files_for(ID_A).unwrap();
-        let root = files::roots(&files.grant).into_iter().find(|root| root.name == "Shared").unwrap().id;
-        let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
-        let id = call(json!({"command": "beginUpload", "args": {"root": root, "path": "", "name": "n.bin", "size": 9}})).unwrap()["uploadId"].as_str().unwrap().to_owned();
-        call(json!({"command": "writeFileChunk", "args": {"uploadId": id, "offset": 0, "data": "AAEC"}})).unwrap();
-        assert_eq!(fs::read_dir(home.join("Shared")).unwrap().count(), 1);
-        service.revoke_files(ID_A).unwrap();
-        assert_eq!(fs::read_dir(home.join("Shared")).unwrap().count(), 0);
-        assert!(matches!(service.files_for(ID_A), Err("notPermitted")));
-        assert!(service.controllers()[0].files.is_none());
-        // Time ends the grant on the next tick, and is logged. A device that pairs again starts with nothing.
-        service.grant_files(ID_A, FilesScope::Disk, &[], FilesMode::Read, Some(1)).unwrap();
-        service.tick(now() + 61);
-        assert!(service.controllers()[0].files.is_none());
-        service.grant_files(ID_A, FilesScope::Disk, &[], FilesMode::Read, None).unwrap();
-        running.peers.insert(peer(ID_A, "Studio")).unwrap();
-        assert!(service.controllers()[0].files.is_none());
-        let events: Vec<(String, String)> = service.log().unwrap().iter().map(|e| (e.request.clone(), e.outcome.clone())).rev().collect();
-        let granted = |outcome: &str| ("filesGranted".to_owned(), outcome.to_owned());
-        assert_eq!(
-            events,
-            [
-                granted("filesFolderInvalid"), granted("filesFolderInvalid"), granted("ok"),
-                ("filesRevoked".into(), "ok".into()), granted("ok"), ("filesExpired".into(), "ok".into()), granted("ok"),
-            ]
-        );
-        // The home folder is one grant of its own: it shows as `~`, and the files of this app and the SSH keys inside it stay out.
-        let view = service.grant_files(ID_A, FilesScope::Home, &[], FilesMode::Read, None).unwrap();
-        assert_eq!((view.scope, view.folders.as_slice()), (FilesScope::Home, ["~".to_owned()].as_slice()));
-        let reach = service.files_for(ID_A).unwrap();
-        assert!(reach.protected.iter().any(|path| path.ends_with(".ssh")));
-        assert_eq!(files::roots(&reach.grant)[0].id, "home");
-        service.stop();
-        fs::remove_dir_all(home).unwrap();
-        fs::remove_dir_all(short).unwrap();
-    }
-
-    #[test]
     fn a_store_that_cannot_open_is_reported_and_nothing_runs() {
-        let short = PathBuf::from(format!("/tmp/lw-svc-bad-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-bad");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         fs::write(short.join("peers.json"), "garbage").unwrap();
-        fs::set_permissions(
-            short.join("peers.json"),
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
+        crate::platform::make_private(&short.join("peers.json"))
         .unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, short.clone(), Deny);
         assert_eq!(service.cut_all(), Err("peersFileInvalid"));
         assert_eq!(service.socket(), Socket::unavailable("peersFileInvalid"));
         assert!(!layout.socket_file().exists());
-        fs::remove_dir_all(short).unwrap();
-    }
-
-    #[test]
-    fn the_hub_keeps_its_share_and_a_device_hears_only_its_controller() {
-        use crate::remote::{controlled::Share, hub_channels::HubShares};
-        let short = PathBuf::from(format!("/tmp/lw-svc-hub-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        let layout = Layout::for_paths(short.clone(), None);
-        let service = Service::for_test(&layout, short.clone(), Deny);
-        let running = service.running().unwrap();
-        // As the hub: the share of a device it controls is saved, checked, and logged.
-        let store = running.controlled.as_ref().unwrap();
-        store.insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
-        let share = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() };
-        assert_eq!(service.set_hub_share(ID_B, &share), Err("notPaired"));
-        let bad = Share { no_providers: vec!["p-kimi".into(), "p-kimi".into()], ..Default::default() };
-        assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
-        let bad = Share { no_providers: vec!["../key".into()], ..Default::default() };
-        assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
-        service.set_hub_share(ID_A, &share).unwrap();
-        assert_eq!(store.get(ID_A).unwrap().share, share);
-        assert_eq!(service.remote_devices()[0].share, share);
-        assert!(service.log().unwrap().iter().any(|entry| entry.request == "hubShareChanged" && entry.peer.as_deref() == Some(ID_A)));
-        // Pairing again keeps it.
-        store.insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
-        assert_eq!(store.get(ID_A).unwrap().share, share);
-
-        // As a device: only a paired device with Control here may say what it shares.
-        let shares = HubShares { pass_through: true, pass_through_on: true, ..Default::default() };
-        assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
-        running.peers.insert(peer(ID_B, "Hub")).unwrap();
-        assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
-        running.peers.set_permissions(ID_B, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
-        service.set_hub_shares(ID_B, shares.clone()).unwrap();
-        assert_eq!(service.hub_shares().len(), 1);
-        assert!(service.hub_share(ID_B).is_some_and(|known| known.pass_through));
-        // Losing Control forgets it, and so does a removal.
-        service.set_permissions(ID_B, crate::capabilities::Level::from_legacy(false, false, false, false)).unwrap();
-        assert!(service.hub_share(ID_B).is_none() && service.hub_shares().is_empty());
-        service.set_permissions(ID_B, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
-        service.set_hub_shares(ID_B, shares).unwrap();
-        service.remove_peer(ID_B).unwrap();
-        assert!(service.hub_shares().is_empty());
         fs::remove_dir_all(short).unwrap();
     }
 
@@ -2463,7 +2279,7 @@ mod tests {
         assert_eq!(service.hub_pass_through_streams(ID_B, Some(via_id)).err(), Some("hubChannelUnavailable"));
 
         // Open direct Hub link: direct succeeds, bridged still refuses until bridged link is up.
-        let (app_direct, hub_direct) = UnixStream::pair().unwrap();
+        let (app_direct, hub_direct) = LocalStream::pair().unwrap();
         let direct_channels = running.hub_channels.clone();
         let direct_held = std::thread::spawn(move || direct_channels.hold(ID_B, Shared::PassThrough, app_direct));
         let direct_link = mux::Link::start(hub_direct, None).unwrap();
@@ -2477,7 +2293,7 @@ mod tests {
 
         // Open bridged Hub link: bridged succeeds too.
         let bridged_svc = Shared::bridged(via_id, Shared::PassThrough);
-        let (app_bridged, hub_bridged) = UnixStream::pair().unwrap();
+        let (app_bridged, hub_bridged) = LocalStream::pair().unwrap();
         let bridged_channels = running.hub_channels.clone();
         let bridged_svc_thread = bridged_svc.clone();
         let bridged_held = std::thread::spawn(move || bridged_channels.hold(ID_B, bridged_svc_thread, app_bridged));
@@ -2504,10 +2320,10 @@ mod tests {
     #[test]
     fn the_hub_shares_what_is_on_with_every_device_it_controls_and_nobody_else() {
         use crate::{providers::SharedServer, remote::{controlled::Share, stream::Service as Shared}};
-        let short = PathBuf::from(format!("/tmp/lw-svc-hubon-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-hubon");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, short.clone(), Deny);
         let running = service.running().unwrap();
@@ -2592,10 +2408,10 @@ mod tests {
 
     #[test]
     fn a_cached_icon_is_served_without_asking_and_bad_requests_are_refused() {
-        let short = PathBuf::from(format!("/tmp/lw-svc-icon-{}", std::process::id()));
+        let short = crate::test_support::fresh_path("svc-icon");
         let _ = fs::remove_dir_all(&short);
         fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        crate::platform::make_private(&short).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
         let service = Service::for_test(&layout, short.clone(), Deny);
         let running = service.running().unwrap();
@@ -2645,322 +2461,504 @@ mod tests {
         }
     }
 
-    struct Fixture {
-        home: PathBuf,
-        short: PathBuf,
-        layout: Layout,
-        service: Service,
-    }
+    /// What this device does while others control it, which only a Unix device can be.
+    #[cfg(unix)]
+    mod controlled {
+        use super::*;
 
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            self.service.stop();
-            let _ = fs::remove_dir_all(&self.home);
-            let _ = fs::remove_dir_all(&self.short);
-        }
-    }
-
-    /// A service with one paired device and its line, in short directories because of the socket path.
-    fn fixture(label: &str) -> Fixture {
-        let home = scratch(label);
-        let short = PathBuf::from(format!("/tmp/lw-svc-{label}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        let layout = Layout::for_paths(short.clone(), None);
-        let service = Service::for_test(&layout, home.clone(), Deny);
-        let running = service.running().unwrap();
-        running.peers.insert(peer(ID_A, "Studio")).unwrap();
-        running.keys.as_ref().unwrap().install(&running.peers.get(ID_A).unwrap(), &[]).unwrap();
-        Fixture { home, short, layout, service }
-    }
-
-    fn line_of(fixture: &Fixture, id: &str) -> String {
-        fs::read_to_string(fixture.home.join(".ssh/authorized_keys"))
-            .unwrap()
-            .lines()
-            .find(|line| line.ends_with(&format!("lazy-worker:{id}")))
-            .unwrap()
-            .to_owned()
-    }
-
-    fn requests(fixture: &Fixture) -> Vec<(String, String)> {
-        fixture.service.log().unwrap().into_iter().map(|entry| (entry.request, entry.outcome)).collect()
-    }
-
-    /// A raw shell connection, as the helper makes one. Returns it with the first answer line.
-    fn shell_connection(fixture: &Fixture, id: &str) -> (UnixStream, BufReader<UnixStream>, String) {
-        let stream = UnixStream::connect(fixture.layout.socket_file()).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut writer = stream.try_clone().unwrap();
-        let mut reader = BufReader::new(stream);
-        writeln!(writer, "{{\"hello\":{{\"peer\":\"{id}\",\"shell\":true}}}}").unwrap();
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        (writer, reader, line)
-    }
-
-    fn ended(reader: &mut BufReader<UnixStream>) -> bool {
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap_or(0) == 0
-    }
-
-    const FROM: &str = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10\"";
-
-    #[test]
-    fn a_grant_and_its_end_keep_the_line_without_pty_and_are_logged() {
-        let fixture = fixture("svc-shell-line");
-        let service = &fixture.service;
-        let command = format!(
-            "command=\"\\\"/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker\\\" remote --peer {ID_A}\" {} lazy-worker:{ID_A}",
-            crate::remote::peers::testing::KEY
-        );
-        assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
-        let grant = service.grant_shell(ID_A, Some(60)).unwrap();
-        assert!(matches!(grant.until, ShellUntil::At(end) if end > now() + 3500 && end <= now() + 3600));
-        // sshd never makes a terminal: the line has the same bytes while the grant lasts.
-        assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
-        assert!(service.controllers()[0].permissions.shell && service.controllers()[0].shell == Some(grant));
-        assert_eq!(service.shell_of(ID_A), Some(grant));
-        service.revoke_shell(ID_A).unwrap();
-        assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
-        assert!(service.shell_of(ID_A).is_none() && !service.controllers()[0].permissions.shell);
-        // Until turned off has no end time.
-        assert_eq!(service.grant_shell(ID_A, None).unwrap().until, ShellUntil::OFF);
-        assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
-        service.revoke_shell(ID_A).unwrap();
-        // Ending it again changes nothing and logs nothing.
-        let before = requests(&fixture).len();
-        service.revoke_shell(ID_A).unwrap();
-        assert_eq!(requests(&fixture).len(), before);
-        let mut events: Vec<_> = requests(&fixture);
-        events.reverse();
-        let ok = |name: &str| (name.to_owned(), "ok".to_owned());
-        assert_eq!(events, [ok("shellGranted"), ok("shellRevoked"), ok("shellGranted"), ok("shellRevoked")]);
-        // Bad durations, unknown ids, and another device are refused.
-        for minutes in [0, 1441, u32::MAX] {
-            assert_eq!(service.grant_shell(ID_A, Some(minutes)), Err("shellDurationInvalid"));
-        }
-        assert_eq!(service.grant_shell(ID_B, Some(5)), Err("notPaired"));
-        assert_eq!(service.grant_shell("short", Some(5)), Err("deviceIdInvalid"));
-        assert_eq!(service.grant_shell(ID_A, Some(1440)).map(|_| ()), Ok(()));
-        // Pairing the device again never keeps a grant.
-        let running = service.running().unwrap();
-        running.peers.insert(peer(ID_A, "Studio")).unwrap();
-        assert!(service.shell_of(ID_A).is_none());
-    }
-
-    #[test]
-    fn a_grant_needs_no_change_of_the_file_of_keys() {
-        let fixture = fixture("svc-shell-fail");
-        let file = fixture.home.join(".ssh/authorized_keys");
-        let before = fs::read(&file).unwrap();
-        let moved = fixture.home.join("elsewhere");
-        fs::rename(&file, &moved).unwrap();
-        std::os::unix::fs::symlink(&moved, &file).unwrap();
-        assert_eq!(fixture.service.grant_shell(ID_A, Some(5)).map(|_| ()), Ok(()));
-        assert!(fixture.service.shell_of(ID_A).is_some());
-        assert_eq!(fs::read(&moved).unwrap(), before);
-        assert_eq!(requests(&fixture), [("shellGranted".to_owned(), "ok".to_owned())]);
-    }
-
-    #[test]
-    fn a_line_that_could_not_be_rewritten_when_a_grant_ended_is_tried_again_on_every_tick() {
-        let fixture = fixture("svc-shell-retry");
-        let service = &fixture.service;
-        service.grant_shell(ID_A, Some(60)).unwrap();
-        let file = fixture.home.join(".ssh/authorized_keys");
-        let moved = fixture.home.join("elsewhere");
-        fs::rename(&file, &moved).unwrap();
-        std::os::unix::fs::symlink(&moved, &file).unwrap();
-        // The access ends at once, and the failure is logged once.
-        assert_eq!(service.revoke_shell(ID_A), Err("authorizedKeysUnsafe"));
-        assert!(service.shell_of(ID_A).is_none());
-        let failures = || requests(&fixture).iter().filter(|(name, outcome)| name == "shellRevoked" && outcome == "authorizedKeysUnsafe").count();
-        assert_eq!(failures(), 1);
-        service.tick(now());
-        service.tick(now());
-        assert_eq!(failures(), 1, "a retry that fails logs nothing more");
-        // The file is fine again, and the next tick writes every managed line again.
-        fs::remove_file(&file).unwrap();
-        fs::rename(&moved, &file).unwrap();
-        service.tick(now());
-        assert!(line_of(&fixture, ID_A).starts_with("restrict,from="));
-        assert!(service.running().unwrap().line_needs_rewrite.lock().unwrap().is_empty());
-        // Nothing is written on the ticks after that.
-        let written = fs::read_to_string(&file).unwrap();
-        service.tick(now());
-        assert_eq!(fs::read_to_string(&file).unwrap(), written);
-    }
-
-    #[test]
-    fn losing_actions_is_reported_once_and_logged() {
-        let fixture = fixture("svc-perm-actions");
-        let service = &fixture.service;
-        let with_actions = |actions| Level::from_legacy(true, false, actions, false);
-        service.set_permissions(ID_A, Level::Full).unwrap();
-        assert!(service.peer_may_run_actions(ID_A) && service.peer_may_use_mailbox(ID_A));
-        assert_eq!(
-            service.set_permissions(ID_A, with_actions(true)),
-            Ok(vec![Capability::Applications, Capability::Mailbox, Capability::Meetings, Capability::Screen, Capability::UseApplications])
-        );
-        assert!(service.peer_may_run_actions(ID_A) && !service.peer_may_use_mailbox(ID_A));
-        assert_eq!(service.set_permissions(ID_A, with_actions(false)), Ok(vec![Capability::Actions]));
-        assert!(!service.peer_may_run_actions(ID_A));
-        // The same level again loses nothing and is not logged.
-        assert_eq!(service.set_permissions(ID_A, with_actions(false)), Ok(vec![]));
-        assert_eq!(service.set_permissions(ID_A, Level::Paired).map(|lost| lost.contains(&Capability::Hub)), Ok(true));
-        assert!(service.peer_may_use_mailbox(ID_A) && !service.peer_may_run_actions(ID_A));
-        assert!(!service.peer_may_run_actions(ID_B), "a device that is not paired may run nothing");
-        assert_eq!(service.set_permissions(ID_B, Level::Full), Err("notPaired"));
-        assert_eq!(requests(&fixture).iter().filter(|(name, _)| name == "peerPermissions").count(), 4);
-    }
-
-    #[test]
-    fn the_server_answers_a_shell_only_while_granted_and_ends_it_on_revoke_expiry_cut_and_remove() {
-        let fixture = fixture("svc-shell-ends");
-        let service = &fixture.service;
-        let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
-        assert_eq!(line, "{\"error\":\"notPermitted\"}\n");
-        assert!(ended(&mut reader));
-
-        // Revoke.
-        service.grant_shell(ID_A, None).unwrap();
-        let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
-        assert_eq!(line, "{\"ok\":\"shell\"}\n");
-        service.revoke_shell(ID_A).unwrap();
-        assert!(ended(&mut reader), "revoke");
-
-        // Expiry, by the wall clock.
-        service.grant_shell(ID_A, Some(1)).unwrap();
-        let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
-        assert_eq!(line, "{\"ok\":\"shell\"}\n");
-        service.tick(now() + 30);
-        assert!(service.shell_of(ID_A).is_some(), "not yet");
-        service.tick(now() + 61);
-        assert!(ended(&mut reader), "expiry");
-        assert!(!line_of(&fixture, ID_A).contains("pty"));
-        assert!(service.shell_of(ID_A).is_none());
-        // A shell cannot start again from the grant that ended.
-        let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
-        assert_eq!(line, "{\"error\":\"notPermitted\"}\n");
-        assert!(ended(&mut reader));
-
-        // Cut all.
-        service.grant_shell(ID_A, None).unwrap();
-        let (_writer, mut reader, _) = shell_connection(&fixture, ID_A);
-        service.cut_all().unwrap();
-        assert!(ended(&mut reader), "cut all");
-
-        // Remove the device.
-        let running = service.running().unwrap();
-        running.peers.insert(peer(ID_A, "Studio")).unwrap();
-        service.grant_shell(ID_A, None).unwrap();
-        let (_writer, mut reader, _) = shell_connection(&fixture, ID_A);
-        service.remove_peer(ID_A).unwrap();
-        assert!(ended(&mut reader), "remove");
-
-        let names: Vec<String> = requests(&fixture).into_iter().map(|(name, _)| name).collect();
-        for expected in ["shellGranted", "shellRevoked", "shellExpired", "shellStart"] {
-            assert!(names.iter().any(|name| name == expected), "{expected} in {names:?}");
-        }
-        let starts: u32 = service.log().unwrap().iter().filter(|entry| entry.request == "shellStart").map(|entry| entry.count).sum();
-        assert_eq!(starts, 6);
-    }
-
-    #[test]
-    fn a_grant_found_expired_at_start_is_revoked_before_the_line_is_used() {
-        let home = scratch("svc-shell-start");
-        let short = PathBuf::from(format!("/tmp/lw-svc-start-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        let layout = Layout::for_paths(short.clone(), None);
-        // The state of an earlier run: a grant that ended, one that has not, and the lines with `pty`
-        // that builds before the shell passed through the app wrote.
-        {
-            let peers = Peers::open(layout.peers_file()).unwrap();
-            peers.insert(peer(ID_A, "Studio")).unwrap();
-            peers.insert(peer(ID_B, "Mini")).unwrap();
-            peers.set_shell(ID_A, Some(ShellUntil::At(now() - 5))).unwrap();
-            peers.set_shell(ID_B, Some(ShellUntil::At(now() + 3600))).unwrap();
-            let keys = AuthorizedKeys::new(home.clone(), PathBuf::from("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker")).unwrap();
+        #[test]
+        fn removing_a_device_cuts_its_connection_and_its_line_and_is_logged() {
+            let home = scratch("svc-home");
+            let short = crate::test_support::fresh_path("svc");
+            let _ = fs::remove_dir_all(&short);
+            let layout = Layout::for_paths(short.clone(), None);
+            fs::create_dir(&short).unwrap();
+            crate::platform::make_private(&short).unwrap();
+            let service = Service::for_test(&layout, home.clone(), Deny);
+            let running = service.running().unwrap();
             for id in [ID_A, ID_B] {
-                keys.install(&peers.get(id).unwrap(), &[]).unwrap();
+                running.peers.insert(peer(id, "Studio")).unwrap();
+                running
+                    .keys
+                    .as_ref()
+                    .unwrap()
+                    .install(&running.peers.get(id).unwrap(), &[])
+                    .unwrap();
             }
-            let file = home.join(".ssh/authorized_keys");
-            let old = fs::read_to_string(&file).unwrap().replace("restrict,from=", "restrict,pty,from=");
-            fs::write(&file, old).unwrap();
-            assert!(fs::read_to_string(&file).unwrap().matches("restrict,pty,").count() == 2);
+            assert_eq!(service.controllers().len(), 2);
+
+            let stream = LocalStream::connect(layout.socket_file()).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            writeln!(writer, "{{\"hello\":{{\"peer\":\"{ID_A}\"}}}}").unwrap();
+            writeln!(writer, "{{\"request\":{{\"command\":\"getStatuses\"}}}}").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(
+                service.controllers().iter().filter(|c| c.connected).count(),
+                1
+            );
+
+            service.remove_peer(ID_A).unwrap();
+            line.clear();
+            assert_eq!(
+                reader.read_line(&mut line).unwrap_or(0),
+                0,
+                "the connection ended"
+            );
+            let keys = fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+            assert!(!keys.contains(ID_A) && keys.contains(ID_B));
+            assert_eq!(service.remove_peer(ID_A), Err("notPaired"));
+            assert_eq!(service.log().unwrap()[0].request, "removePeer");
+
+            service.cut_all().unwrap();
+            assert!(service.controllers().is_empty());
+            assert_eq!(
+                fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap(),
+                ""
+            );
+            assert_eq!(service.log().unwrap()[0].request, "cutAll");
+            service.stop();
+            fs::remove_dir_all(home).unwrap();
+            fs::remove_dir_all(short).unwrap();
         }
-        let service = Service::for_test(&layout, home.clone(), Deny);
-        let keys = fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
-        let line = |id: &str| keys.lines().find(|line| line.ends_with(&format!("lazy-worker:{id}"))).unwrap().to_owned();
-        // Every line loses `pty` at launch, the line of a grant that lasts too.
-        assert!(!line(ID_A).contains("pty") && !line(ID_B).contains("pty"), "{keys}");
-        assert!(service.shell_of(ID_A).is_none() && service.shell_of(ID_B).is_some());
-        let log = service.log().unwrap();
-        assert_eq!((log[0].request.as_str(), log[0].peer.as_deref(), log[0].outcome.as_str()), ("shellExpired", Some(ID_A), "ok"));
-        assert_eq!(log.len(), 1);
-        // The peers file does not keep it either.
-        let stored = Peers::open(layout.peers_file()).unwrap();
-        assert!(stored.get(ID_A).unwrap().shell_until.is_none());
-        service.stop();
-        fs::remove_dir_all(home).unwrap();
-        fs::remove_dir_all(short).unwrap();
-    }
 
-    #[test]
-    fn a_change_to_the_keys_during_a_shell_raises_a_warning_that_can_be_dismissed() {
-        let fixture = fixture("svc-shell-keys");
-        let service = &fixture.service;
-        let file = fixture.home.join(".ssh/authorized_keys");
-        let mut text = fs::read_to_string(&file).unwrap();
-        text.insert_str(0, "ssh-ed25519 AAAAuser user@host\n");
-        fs::write(&file, &text).unwrap();
-        service.grant_shell(ID_A, None).unwrap();
-        service.shell_started(ID_A);
-        let start = now() + 1000;
-        // Our own lines change as the grant is turned on and off: no warning.
-        service.revoke_shell(ID_A).unwrap();
-        service.grant_shell(ID_A, None).unwrap();
-        service.tick(start + 61);
-        assert!(service.warnings().is_empty());
-        // A key that the shell added is a warning, once, with the device's name.
-        fs::write(&file, format!("{text}ssh-ed25519 AAAAattacker evil\n")).unwrap();
-        service.tick(start + 100);
-        assert!(service.warnings().is_empty(), "the check runs once a minute");
-        service.tick(start + 130);
-        let warnings = service.warnings();
-        assert_eq!(warnings.len(), 1);
-        assert_eq!((warnings[0].peer.as_str(), warnings[0].name.as_str()), (ID_A, "Studio"));
-        service.tick(start + 200);
-        assert_eq!(service.warnings().len(), 1);
-        assert!(requests(&fixture).contains(&("keysChanged".to_owned(), "ok".to_owned())));
-        // Another change at the end of the session is a second warning.
-        fs::write(&file, format!("{text}ssh-ed25519 AAAAattacker evil\nssh-ed25519 AAAAmore x\n")).unwrap();
-        service.shell_ended(ID_A);
-        assert_eq!(service.warnings().len(), 2);
-        let id = service.warnings()[0].id;
-        service.dismiss_warning(id).unwrap();
-        assert_eq!(service.warnings().len(), 1);
-        // With no shell open, nothing is compared.
-        fs::write(&file, text).unwrap();
-        service.tick(start + 400);
-        assert_eq!(service.warnings().len(), 1);
-    }
+        #[test]
+        fn files_are_granted_only_here_for_a_time_and_end_with_their_uploads() {
+            use crate::devices::{FilesMode, FilesScope};
+            use serde_json::json;
+            let home = fs::canonicalize(scratch("svc-files-home")).unwrap();
+            // The folder over the layout is closed to every grant, so it holds nothing else.
+            let short = crate::test_support::fresh_path("svc-files").join("remote");
+            fs::create_dir_all(&short).unwrap();
+            crate::platform::make_private(&short).unwrap();
+            fs::create_dir(home.join("Shared")).unwrap();
+            let layout = Layout::for_paths(short.clone(), None);
+            let service = Service::for_test(&layout, home.clone(), Deny);
+            let running = service.running().unwrap();
+            running.peers.insert(peer(ID_A, "Studio")).unwrap();
+            let folders = ["~/Shared".to_owned()];
+            // Nothing is shared at first, and a grant needs a valid time, a known device, and real folders.
+            assert!(matches!(service.files_for(ID_A), Err("notPermitted")));
+            assert_eq!(service.files_share(ID_A), json!({"on": false}));
+            assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &folders, FilesMode::Read, Some(0)).err(), Some("shellDurationInvalid"));
+            assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &folders, FilesMode::Read, Some(1441)).err(), Some("shellDurationInvalid"));
+            assert_eq!(service.grant_files(ID_B, FilesScope::Folders, &folders, FilesMode::Read, None).err(), Some("notPaired"));
+            assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &[], FilesMode::Read, None).err(), Some("filesFolderInvalid"));
+            assert_eq!(service.grant_files(ID_A, FilesScope::Folders, &["/".to_owned()], FilesMode::Read, None).err(), Some("filesFolderInvalid"));
+            // The suggested folder is created when it is chosen.
+            let view = service
+                .grant_files(ID_A, FilesScope::Folders, &["~/Lazy Worker".to_owned(), folders[0].clone()], FilesMode::ReadWrite, Some(5))
+                .unwrap();
+            assert_eq!(view.folders, ["~/Lazy Worker", "~/Shared"]);
+            assert!(home.join("Lazy Worker").is_dir());
+            let listed = service.controllers();
+            assert!(listed[0].permissions.files && listed[0].files.is_some() && !listed[0].permissions.shell);
+            assert_eq!(service.files_share(ID_A)["roots"].as_array().unwrap().len(), 2);
+            // An upload in progress ends with the grant, and its partial file goes.
+            let files = service.files_for(ID_A).unwrap();
+            let root = files::roots(&files.grant).into_iter().find(|root| root.name == "Shared").unwrap().id;
+            let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
+            let id = call(json!({"command": "beginUpload", "args": {"root": root, "path": "", "name": "n.bin", "size": 9}})).unwrap()["uploadId"].as_str().unwrap().to_owned();
+            call(json!({"command": "writeFileChunk", "args": {"uploadId": id, "offset": 0, "data": "AAEC"}})).unwrap();
+            assert_eq!(fs::read_dir(home.join("Shared")).unwrap().count(), 1);
+            service.revoke_files(ID_A).unwrap();
+            assert_eq!(fs::read_dir(home.join("Shared")).unwrap().count(), 0);
+            assert!(matches!(service.files_for(ID_A), Err("notPermitted")));
+            assert!(service.controllers()[0].files.is_none());
+            // Time ends the grant on the next tick, and is logged. A device that pairs again starts with nothing.
+            service.grant_files(ID_A, FilesScope::Disk, &[], FilesMode::Read, Some(1)).unwrap();
+            service.tick(now() + 61);
+            assert!(service.controllers()[0].files.is_none());
+            service.grant_files(ID_A, FilesScope::Disk, &[], FilesMode::Read, None).unwrap();
+            running.peers.insert(peer(ID_A, "Studio")).unwrap();
+            assert!(service.controllers()[0].files.is_none());
+            let events: Vec<(String, String)> = service.log().unwrap().iter().map(|e| (e.request.clone(), e.outcome.clone())).rev().collect();
+            let granted = |outcome: &str| ("filesGranted".to_owned(), outcome.to_owned());
+            assert_eq!(
+                events,
+                [
+                    granted("filesFolderInvalid"), granted("filesFolderInvalid"), granted("ok"),
+                    ("filesRevoked".into(), "ok".into()), granted("ok"), ("filesExpired".into(), "ok".into()), granted("ok"),
+                ]
+            );
+            // The home folder is one grant of its own: it shows as `~`, and the files of this app and the SSH keys inside it stay out.
+            let view = service.grant_files(ID_A, FilesScope::Home, &[], FilesMode::Read, None).unwrap();
+            assert_eq!((view.scope, view.folders.as_slice()), (FilesScope::Home, ["~".to_owned()].as_slice()));
+            let reach = service.files_for(ID_A).unwrap();
+            assert!(reach.protected.iter().any(|path| path.ends_with(".ssh")));
+            assert_eq!(files::roots(&reach.grant)[0].id, "home");
+            service.stop();
+            fs::remove_dir_all(home).unwrap();
+            fs::remove_dir_all(short).unwrap();
+        }
 
-    #[test]
-    fn a_line_planted_with_our_comment_during_a_shell_warns_and_goes_when_the_grant_ends() {
-        let fixture = fixture("svc-shell-planted");
-        let service = &fixture.service;
-        let file = fixture.home.join(".ssh/authorized_keys");
-        service.grant_shell(ID_A, None).unwrap();
-        service.shell_started(ID_A);
-        let text = fs::read_to_string(&file).unwrap();
-        fs::write(&file, format!("{text}ssh-ed25519 AAAAattacker lazy-worker:ffffffffffffffffffffffffffffffff\n")).unwrap();
-        service.revoke_shell(ID_A).unwrap();
-        assert_eq!(service.warnings().len(), 1);
-        assert!(!fs::read_to_string(&file).unwrap().contains("AAAAattacker"));
+        #[test]
+        fn the_hub_keeps_its_share_and_a_device_hears_only_its_controller() {
+            use crate::remote::{controlled::Share, hub_channels::HubShares};
+            let short = crate::test_support::fresh_path("svc-hub");
+            let _ = fs::remove_dir_all(&short);
+            fs::create_dir(&short).unwrap();
+            crate::platform::make_private(&short).unwrap();
+            let layout = Layout::for_paths(short.clone(), None);
+            let service = Service::for_test(&layout, short.clone(), Deny);
+            let running = service.running().unwrap();
+            // As the hub: the share of a device it controls is saved, checked, and logged.
+            let store = running.controlled.as_ref().unwrap();
+            store.insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
+            let share = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() };
+            assert_eq!(service.set_hub_share(ID_B, &share), Err("notPaired"));
+            let bad = Share { no_providers: vec!["p-kimi".into(), "p-kimi".into()], ..Default::default() };
+            assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
+            let bad = Share { no_providers: vec!["../key".into()], ..Default::default() };
+            assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
+            service.set_hub_share(ID_A, &share).unwrap();
+            assert_eq!(store.get(ID_A).unwrap().share, share);
+            assert_eq!(service.remote_devices()[0].share, share);
+            assert!(service.log().unwrap().iter().any(|entry| entry.request == "hubShareChanged" && entry.peer.as_deref() == Some(ID_A)));
+            // Pairing again keeps it.
+            store.insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
+            assert_eq!(store.get(ID_A).unwrap().share, share);
+
+            // As a device: only a paired device with Control here may say what it shares.
+            let shares = HubShares { pass_through: true, pass_through_on: true, ..Default::default() };
+            assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
+            running.peers.insert(peer(ID_B, "Hub")).unwrap();
+            assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
+            running.peers.set_permissions(ID_B, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
+            service.set_hub_shares(ID_B, shares.clone()).unwrap();
+            assert_eq!(service.hub_shares().len(), 1);
+            assert!(service.hub_share(ID_B).is_some_and(|known| known.pass_through));
+            // Losing Control forgets it, and so does a removal.
+            service.set_permissions(ID_B, crate::capabilities::Level::from_legacy(false, false, false, false)).unwrap();
+            assert!(service.hub_share(ID_B).is_none() && service.hub_shares().is_empty());
+            service.set_permissions(ID_B, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
+            service.set_hub_shares(ID_B, shares).unwrap();
+            service.remove_peer(ID_B).unwrap();
+            assert!(service.hub_shares().is_empty());
+            fs::remove_dir_all(short).unwrap();
+        }
+
+        struct Fixture {
+            home: PathBuf,
+            short: PathBuf,
+            layout: Layout,
+            service: Service,
+        }
+
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                self.service.stop();
+                let _ = fs::remove_dir_all(&self.home);
+                let _ = fs::remove_dir_all(&self.short);
+            }
+        }
+
+        /// A service with one paired device and its line, in short directories because of the socket path.
+        fn fixture(label: &str) -> Fixture {
+            let home = scratch(label);
+            let short = crate::test_support::fresh_path(&format!("svc-{label}"));
+            let _ = fs::remove_dir_all(&short);
+            fs::create_dir(&short).unwrap();
+            crate::platform::make_private(&short).unwrap();
+            let layout = Layout::for_paths(short.clone(), None);
+            let service = Service::for_test(&layout, home.clone(), Deny);
+            let running = service.running().unwrap();
+            running.peers.insert(peer(ID_A, "Studio")).unwrap();
+            running.keys.as_ref().unwrap().install(&running.peers.get(ID_A).unwrap(), &[]).unwrap();
+            Fixture { home, short, layout, service }
+        }
+
+        fn line_of(fixture: &Fixture, id: &str) -> String {
+            fs::read_to_string(fixture.home.join(".ssh/authorized_keys"))
+                .unwrap()
+                .lines()
+                .find(|line| line.ends_with(&format!("lazy-worker:{id}")))
+                .unwrap()
+                .to_owned()
+        }
+
+        fn requests(fixture: &Fixture) -> Vec<(String, String)> {
+            fixture.service.log().unwrap().into_iter().map(|entry| (entry.request, entry.outcome)).collect()
+        }
+
+        /// A raw shell connection, as the helper makes one. Returns it with the first answer line.
+        fn shell_connection(fixture: &Fixture, id: &str) -> (LocalStream, BufReader<LocalStream>, String) {
+            let stream = LocalStream::connect(fixture.layout.socket_file()).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            writeln!(writer, "{{\"hello\":{{\"peer\":\"{id}\",\"shell\":true}}}}").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            (writer, reader, line)
+        }
+
+        fn ended(reader: &mut BufReader<LocalStream>) -> bool {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap_or(0) == 0
+        }
+
+        const FROM: &str = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10\"";
+
+        #[test]
+        fn a_grant_and_its_end_keep_the_line_without_pty_and_are_logged() {
+            let fixture = fixture("svc-shell-line");
+            let service = &fixture.service;
+            let command = format!(
+                "command=\"\\\"/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker\\\" remote --peer {ID_A}\" {} lazy-worker:{ID_A}",
+                crate::remote::peers::testing::KEY
+            );
+            assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
+            let grant = service.grant_shell(ID_A, Some(60)).unwrap();
+            assert!(matches!(grant.until, ShellUntil::At(end) if end > now() + 3500 && end <= now() + 3600));
+            // sshd never makes a terminal: the line has the same bytes while the grant lasts.
+            assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
+            assert!(service.controllers()[0].permissions.shell && service.controllers()[0].shell == Some(grant));
+            assert_eq!(service.shell_of(ID_A), Some(grant));
+            service.revoke_shell(ID_A).unwrap();
+            assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
+            assert!(service.shell_of(ID_A).is_none() && !service.controllers()[0].permissions.shell);
+            // Until turned off has no end time.
+            assert_eq!(service.grant_shell(ID_A, None).unwrap().until, ShellUntil::OFF);
+            assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
+            service.revoke_shell(ID_A).unwrap();
+            // Ending it again changes nothing and logs nothing.
+            let before = requests(&fixture).len();
+            service.revoke_shell(ID_A).unwrap();
+            assert_eq!(requests(&fixture).len(), before);
+            let mut events: Vec<_> = requests(&fixture);
+            events.reverse();
+            let ok = |name: &str| (name.to_owned(), "ok".to_owned());
+            assert_eq!(events, [ok("shellGranted"), ok("shellRevoked"), ok("shellGranted"), ok("shellRevoked")]);
+            // Bad durations, unknown ids, and another device are refused.
+            for minutes in [0, 1441, u32::MAX] {
+                assert_eq!(service.grant_shell(ID_A, Some(minutes)), Err("shellDurationInvalid"));
+            }
+            assert_eq!(service.grant_shell(ID_B, Some(5)), Err("notPaired"));
+            assert_eq!(service.grant_shell("short", Some(5)), Err("deviceIdInvalid"));
+            assert_eq!(service.grant_shell(ID_A, Some(1440)).map(|_| ()), Ok(()));
+            // Pairing the device again never keeps a grant.
+            let running = service.running().unwrap();
+            running.peers.insert(peer(ID_A, "Studio")).unwrap();
+            assert!(service.shell_of(ID_A).is_none());
+        }
+
+        #[test]
+        fn a_grant_needs_no_change_of_the_file_of_keys() {
+            let fixture = fixture("svc-shell-fail");
+            let file = fixture.home.join(".ssh/authorized_keys");
+            let before = fs::read(&file).unwrap();
+            let moved = fixture.home.join("elsewhere");
+            fs::rename(&file, &moved).unwrap();
+            crate::platform::symlink(&moved, &file).unwrap();
+            assert_eq!(fixture.service.grant_shell(ID_A, Some(5)).map(|_| ()), Ok(()));
+            assert!(fixture.service.shell_of(ID_A).is_some());
+            assert_eq!(fs::read(&moved).unwrap(), before);
+            assert_eq!(requests(&fixture), [("shellGranted".to_owned(), "ok".to_owned())]);
+        }
+
+        #[test]
+        fn a_line_that_could_not_be_rewritten_when_a_grant_ended_is_tried_again_on_every_tick() {
+            let fixture = fixture("svc-shell-retry");
+            let service = &fixture.service;
+            service.grant_shell(ID_A, Some(60)).unwrap();
+            let file = fixture.home.join(".ssh/authorized_keys");
+            let moved = fixture.home.join("elsewhere");
+            fs::rename(&file, &moved).unwrap();
+            crate::platform::symlink(&moved, &file).unwrap();
+            // The access ends at once, and the failure is logged once.
+            assert_eq!(service.revoke_shell(ID_A), Err("authorizedKeysUnsafe"));
+            assert!(service.shell_of(ID_A).is_none());
+            let failures = || requests(&fixture).iter().filter(|(name, outcome)| name == "shellRevoked" && outcome == "authorizedKeysUnsafe").count();
+            assert_eq!(failures(), 1);
+            service.tick(now());
+            service.tick(now());
+            assert_eq!(failures(), 1, "a retry that fails logs nothing more");
+            // The file is fine again, and the next tick writes every managed line again.
+            fs::remove_file(&file).unwrap();
+            fs::rename(&moved, &file).unwrap();
+            service.tick(now());
+            assert!(line_of(&fixture, ID_A).starts_with("restrict,from="));
+            assert!(service.running().unwrap().line_needs_rewrite.lock().unwrap().is_empty());
+            // Nothing is written on the ticks after that.
+            let written = fs::read_to_string(&file).unwrap();
+            service.tick(now());
+            assert_eq!(fs::read_to_string(&file).unwrap(), written);
+        }
+
+        #[test]
+        fn losing_actions_is_reported_once_and_logged() {
+            let fixture = fixture("svc-perm-actions");
+            let service = &fixture.service;
+            let with_actions = |actions| Level::from_legacy(true, false, actions, false);
+            service.set_permissions(ID_A, Level::Full).unwrap();
+            assert!(service.peer_may_run_actions(ID_A) && service.peer_may_use_mailbox(ID_A));
+            assert_eq!(
+                service.set_permissions(ID_A, with_actions(true)),
+                Ok(vec![Capability::Applications, Capability::Mailbox, Capability::Meetings, Capability::Screen, Capability::UseApplications])
+            );
+            assert!(service.peer_may_run_actions(ID_A) && !service.peer_may_use_mailbox(ID_A));
+            assert_eq!(service.set_permissions(ID_A, with_actions(false)), Ok(vec![Capability::Actions]));
+            assert!(!service.peer_may_run_actions(ID_A));
+            // The same level again loses nothing and is not logged.
+            assert_eq!(service.set_permissions(ID_A, with_actions(false)), Ok(vec![]));
+            assert_eq!(service.set_permissions(ID_A, Level::Paired).map(|lost| lost.contains(&Capability::Hub)), Ok(true));
+            assert!(service.peer_may_use_mailbox(ID_A) && !service.peer_may_run_actions(ID_A));
+            assert!(!service.peer_may_run_actions(ID_B), "a device that is not paired may run nothing");
+            assert_eq!(service.set_permissions(ID_B, Level::Full), Err("notPaired"));
+            assert_eq!(requests(&fixture).iter().filter(|(name, _)| name == "peerPermissions").count(), 4);
+        }
+
+        #[test]
+        fn the_server_answers_a_shell_only_while_granted_and_ends_it_on_revoke_expiry_cut_and_remove() {
+            let fixture = fixture("svc-shell-ends");
+            let service = &fixture.service;
+            let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
+            assert_eq!(line, "{\"error\":\"notPermitted\"}\n");
+            assert!(ended(&mut reader));
+
+            // Revoke.
+            service.grant_shell(ID_A, None).unwrap();
+            let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
+            assert_eq!(line, "{\"ok\":\"shell\"}\n");
+            service.revoke_shell(ID_A).unwrap();
+            assert!(ended(&mut reader), "revoke");
+
+            // Expiry, by the wall clock.
+            service.grant_shell(ID_A, Some(1)).unwrap();
+            let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
+            assert_eq!(line, "{\"ok\":\"shell\"}\n");
+            service.tick(now() + 30);
+            assert!(service.shell_of(ID_A).is_some(), "not yet");
+            service.tick(now() + 61);
+            assert!(ended(&mut reader), "expiry");
+            assert!(!line_of(&fixture, ID_A).contains("pty"));
+            assert!(service.shell_of(ID_A).is_none());
+            // A shell cannot start again from the grant that ended.
+            let (_writer, mut reader, line) = shell_connection(&fixture, ID_A);
+            assert_eq!(line, "{\"error\":\"notPermitted\"}\n");
+            assert!(ended(&mut reader));
+
+            // Cut all.
+            service.grant_shell(ID_A, None).unwrap();
+            let (_writer, mut reader, _) = shell_connection(&fixture, ID_A);
+            service.cut_all().unwrap();
+            assert!(ended(&mut reader), "cut all");
+
+            // Remove the device.
+            let running = service.running().unwrap();
+            running.peers.insert(peer(ID_A, "Studio")).unwrap();
+            service.grant_shell(ID_A, None).unwrap();
+            let (_writer, mut reader, _) = shell_connection(&fixture, ID_A);
+            service.remove_peer(ID_A).unwrap();
+            assert!(ended(&mut reader), "remove");
+
+            let names: Vec<String> = requests(&fixture).into_iter().map(|(name, _)| name).collect();
+            for expected in ["shellGranted", "shellRevoked", "shellExpired", "shellStart"] {
+                assert!(names.iter().any(|name| name == expected), "{expected} in {names:?}");
+            }
+            let starts: u32 = service.log().unwrap().iter().filter(|entry| entry.request == "shellStart").map(|entry| entry.count).sum();
+            assert_eq!(starts, 6);
+        }
+
+        #[test]
+        fn a_grant_found_expired_at_start_is_revoked_before_the_line_is_used() {
+            let home = scratch("svc-shell-start");
+            let short = crate::test_support::fresh_path("svc-start");
+            let _ = fs::remove_dir_all(&short);
+            fs::create_dir(&short).unwrap();
+            crate::platform::make_private(&short).unwrap();
+            let layout = Layout::for_paths(short.clone(), None);
+            // The state of an earlier run: a grant that ended, one that has not, and the lines with `pty`
+            // that builds before the shell passed through the app wrote.
+            {
+                let peers = Peers::open(layout.peers_file()).unwrap();
+                peers.insert(peer(ID_A, "Studio")).unwrap();
+                peers.insert(peer(ID_B, "Mini")).unwrap();
+                peers.set_shell(ID_A, Some(ShellUntil::At(now() - 5))).unwrap();
+                peers.set_shell(ID_B, Some(ShellUntil::At(now() + 3600))).unwrap();
+                let keys = AuthorizedKeys::new(home.clone(), PathBuf::from("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker")).unwrap();
+                for id in [ID_A, ID_B] {
+                    keys.install(&peers.get(id).unwrap(), &[]).unwrap();
+                }
+                let file = home.join(".ssh/authorized_keys");
+                let old = fs::read_to_string(&file).unwrap().replace("restrict,from=", "restrict,pty,from=");
+                fs::write(&file, old).unwrap();
+                assert!(fs::read_to_string(&file).unwrap().matches("restrict,pty,").count() == 2);
+            }
+            let service = Service::for_test(&layout, home.clone(), Deny);
+            let keys = fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+            let line = |id: &str| keys.lines().find(|line| line.ends_with(&format!("lazy-worker:{id}"))).unwrap().to_owned();
+            // Every line loses `pty` at launch, the line of a grant that lasts too.
+            assert!(!line(ID_A).contains("pty") && !line(ID_B).contains("pty"), "{keys}");
+            assert!(service.shell_of(ID_A).is_none() && service.shell_of(ID_B).is_some());
+            let log = service.log().unwrap();
+            assert_eq!((log[0].request.as_str(), log[0].peer.as_deref(), log[0].outcome.as_str()), ("shellExpired", Some(ID_A), "ok"));
+            assert_eq!(log.len(), 1);
+            // The peers file does not keep it either.
+            let stored = Peers::open(layout.peers_file()).unwrap();
+            assert!(stored.get(ID_A).unwrap().shell_until.is_none());
+            service.stop();
+            fs::remove_dir_all(home).unwrap();
+            fs::remove_dir_all(short).unwrap();
+        }
+
+        #[test]
+        fn a_change_to_the_keys_during_a_shell_raises_a_warning_that_can_be_dismissed() {
+            let fixture = fixture("svc-shell-keys");
+            let service = &fixture.service;
+            let file = fixture.home.join(".ssh/authorized_keys");
+            let mut text = fs::read_to_string(&file).unwrap();
+            text.insert_str(0, "ssh-ed25519 AAAAuser user@host\n");
+            fs::write(&file, &text).unwrap();
+            service.grant_shell(ID_A, None).unwrap();
+            service.shell_started(ID_A);
+            let start = now() + 1000;
+            // Our own lines change as the grant is turned on and off: no warning.
+            service.revoke_shell(ID_A).unwrap();
+            service.grant_shell(ID_A, None).unwrap();
+            service.tick(start + 61);
+            assert!(service.warnings().is_empty());
+            // A key that the shell added is a warning, once, with the device's name.
+            fs::write(&file, format!("{text}ssh-ed25519 AAAAattacker evil\n")).unwrap();
+            service.tick(start + 100);
+            assert!(service.warnings().is_empty(), "the check runs once a minute");
+            service.tick(start + 130);
+            let warnings = service.warnings();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!((warnings[0].peer.as_str(), warnings[0].name.as_str()), (ID_A, "Studio"));
+            service.tick(start + 200);
+            assert_eq!(service.warnings().len(), 1);
+            assert!(requests(&fixture).contains(&("keysChanged".to_owned(), "ok".to_owned())));
+            // Another change at the end of the session is a second warning.
+            fs::write(&file, format!("{text}ssh-ed25519 AAAAattacker evil\nssh-ed25519 AAAAmore x\n")).unwrap();
+            service.shell_ended(ID_A);
+            assert_eq!(service.warnings().len(), 2);
+            let id = service.warnings()[0].id;
+            service.dismiss_warning(id).unwrap();
+            assert_eq!(service.warnings().len(), 1);
+            // With no shell open, nothing is compared.
+            fs::write(&file, text).unwrap();
+            service.tick(start + 400);
+            assert_eq!(service.warnings().len(), 1);
+        }
+
+        #[test]
+        fn a_line_planted_with_our_comment_during_a_shell_warns_and_goes_when_the_grant_ends() {
+            let fixture = fixture("svc-shell-planted");
+            let service = &fixture.service;
+            let file = fixture.home.join(".ssh/authorized_keys");
+            service.grant_shell(ID_A, None).unwrap();
+            service.shell_started(ID_A);
+            let text = fs::read_to_string(&file).unwrap();
+            fs::write(&file, format!("{text}ssh-ed25519 AAAAattacker lazy-worker:ffffffffffffffffffffffffffffffff\n")).unwrap();
+            service.revoke_shell(ID_A).unwrap();
+            assert_eq!(service.warnings().len(), 1);
+            assert!(!fs::read_to_string(&file).unwrap().contains("AAAAattacker"));
+        }
     }
 }

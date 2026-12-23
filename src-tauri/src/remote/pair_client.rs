@@ -8,7 +8,7 @@ use super::{
     controlled::{Controlled, Store},
     destination::Destination,
     identity::{self, DeviceId},
-    known_hosts::{self, HostKey},
+    discovery, known_hosts::{self, HostKey},
     now,
     pake::{
         self, ConfirmMessage, ControllerInfo, Own, OwnDevice, ReplyMessage, Side, Start,
@@ -18,6 +18,7 @@ use super::{
     ssh::{self, RemoteCommand},
     write_atomic, Layout,
 };
+use crate::platform::ssh_tools;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     process::Child,
@@ -119,13 +120,16 @@ fn conclude(
     layout: &Layout,
     store: &Store,
     destination: &Destination,
+    reached: Option<&str>,
     key: &HostKey,
     paired: &Paired,
 ) -> Result<Controlled, &'static str> {
     let id = DeviceId::parse(&paired.target.id)?;
     // The account that the target named is the one that the controller connects as.
     let address = Destination::new(&paired.account, destination.host(), Some(destination.port()))?;
-    let device = Controlled::new(&id, &paired.target.name, paired.target.kind, &address, now())?;
+    let mut device = Controlled::new(&id, &paired.target.name, paired.target.kind, &address, now())?;
+    // The address that this pairing reached, when it was another one than the name.
+    device.last_address = device.last_address.or(reached.map(str::to_owned));
     let before = known_hosts::pinned(layout, &id)?;
     known_hosts::pin(layout, &id, key)?;
     if let Err(code) = store.insert(device.clone()) {
@@ -152,12 +156,19 @@ pub fn pair(
         return Err("pairingCodeInvalid");
     }
     let me = own()?;
-    let key = known_hosts::host_key(destination)?;
-    // The scanned key is pinned under a name that lasts only for this call.
+    // A name that is slow to resolve gives way to the address that the search just saw. The key of the host is bound to
+    // the device below, whichever way it was reached.
+    let reached = ssh_tools::NAMES_ARE_SLOW.then(|| discovery::address_of(destination.host())).flatten();
+    let near = match &reached {
+        Some(address) => &Destination::new(destination.user(), address, Some(destination.port()))?,
+        None => destination,
+    };
+    let key = known_hosts::host_key(layout, near)?;
+    // The key that the host gave is pinned under a name that lasts only for this call.
     let temporary = identity::random_id()?;
     known_hosts::pin(layout, &temporary, &key)?;
-    let result = over_ssh(layout, destination, &temporary, code, &me, &key)
-        .and_then(|paired| conclude(layout, store, destination, &key, &paired));
+    let result = over_ssh(layout, near, &temporary, code, &me, &key)
+        .and_then(|paired| conclude(layout, store, destination, reached.as_deref(), &key, &paired));
     let _ = known_hosts::unpin(layout, &temporary);
     result
 }
@@ -263,8 +274,10 @@ fn wait(child: &Arc<Mutex<Child>>) -> Option<i32> {
     }
 }
 
-#[cfg(test)]
+// Both sides pair here, and only a Unix device has the file of keys of the other side.
+#[cfg(all(test, unix))]
 mod tests {
+    use crate::platform::LocalStream;
     use super::*;
     use crate::{
         devices::Kind,
@@ -277,7 +290,7 @@ mod tests {
             testing::scratch,
         },
     };
-    use std::{fs, os::unix::net::UnixStream, path::PathBuf};
+    use std::{fs, path::PathBuf};
 
     const TARGET_KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID8ZXmiaFqom1COnlczolZXMUWPTJ9+G8VXLl67Q9FJ9";
@@ -375,8 +388,8 @@ mod tests {
             connected: &HostKey,
             middle: impl Fn(Direction, String) -> String + Send + Sync + 'static,
         ) -> Result<Paired, &'static str> {
-            let (client, relay_client) = UnixStream::pair().unwrap();
-            let (relay_target, target) = UnixStream::pair().unwrap();
+            let (client, relay_client) = LocalStream::pair().unwrap();
+            let (relay_target, target) = LocalStream::pair().unwrap();
             // No side of a test waits for ever: a read with nothing to read ends, and so does the test.
             for socket in [&client, &relay_client, &relay_target, &target] {
                 bounded(socket);
@@ -477,7 +490,7 @@ mod tests {
 
         // The controller saves the target and pins its host key under its id.
         let destination = Destination::new("me", "studio.local", Some(22)).unwrap();
-        let device = conclude(&rig.layout, &rig.store, &destination, &rig.host_key, &paired).unwrap();
+        let device = conclude(&rig.layout, &rig.store, &destination, None, &rig.host_key, &paired).unwrap();
         assert_eq!((device.id.as_str(), device.user.as_str()), (ID_B, "me"));
         assert_eq!(rig.store.get(ID_B).unwrap().host, "studio.local");
         assert_eq!(
@@ -797,14 +810,14 @@ mod tests {
     /// The longest that a test socket waits for a line. A pairing step takes milliseconds.
     const TEST_READ: Duration = Duration::from_secs(10);
 
-    fn bounded(socket: &UnixStream) {
+    fn bounded(socket: &LocalStream) {
         socket.set_read_timeout(Some(TEST_READ)).unwrap();
         socket.set_write_timeout(Some(TEST_READ)).unwrap();
     }
 
     /// Sends raw lines to the target and returns the error code of its last answer.
     fn talk(rig: &Rig, lines: &[&str]) -> String {
-        let (client, target) = UnixStream::pair().unwrap();
+        let (client, target) = LocalStream::pair().unwrap();
         bounded(&client);
         bounded(&target);
         let pairing = rig.pairing.clone();
@@ -840,7 +853,7 @@ mod tests {
         let rig = rig("pair-busy");
         let code = rig.open(true, true, true);
         // The first session is waiting for its start message.
-        let (first_client, first_target) = UnixStream::pair().unwrap();
+        let (first_client, first_target) = LocalStream::pair().unwrap();
         bounded(&first_client);
         bounded(&first_target);
         let pairing = rig.pairing.clone();
@@ -919,13 +932,15 @@ mod tests {
         };
         // A file that cannot be replaced makes the store fail.
         fs::create_dir(rig.layout.devices_file()).unwrap();
-        assert!(conclude(&rig.layout, &rig.store, &destination, &rig.host_key, &paired).is_err());
+        assert!(conclude(&rig.layout, &rig.store, &destination, None, &rig.host_key, &paired).is_err());
         assert_eq!(known_hosts::pinned(&rig.layout, &id), Ok(Some(old)));
         assert!(rig.store.list().is_empty());
         fs::remove_dir(rig.layout.devices_file()).unwrap();
         // The account that the target names, not the one typed, is saved.
         let typed = Destination::new("someone", "studio.local", Some(2222)).unwrap();
-        let device = conclude(&rig.layout, &rig.store, &typed, &rig.host_key, &paired).unwrap();
+        let device = conclude(&rig.layout, &rig.store, &typed, Some("192.168.1.30"), &rig.host_key, &paired).unwrap();
         assert_eq!((device.user.as_str(), device.port), ("me", 2222));
+        // The name stays the address of the device, and the one that worked is kept beside it.
+        assert_eq!((device.host.as_str(), device.last_address.as_deref()), ("studio.local", Some("192.168.1.30")));
     }
 }

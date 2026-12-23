@@ -37,6 +37,7 @@ import { hideNow } from "../ui/motion";
 import { onToolHover, selectionMotion } from "./engine/bar-motion";
 import { discardQuestion } from "./finish-dialog";
 import { applyWhiteboardLook, installWhiteboardWindowEnv, nudgeScreenControls } from "./window-env";
+import { letterKeys, lettersDown, takeLetterKey } from "./keys";
 import { tr } from "./words";
 
 type LucideNode = Parameters<typeof createElement>[0];
@@ -146,7 +147,7 @@ function makeControl(opts: {
   // Suppress tooltip on currently selected mode or tool.
   if (!opts.active) {
     const mode = opts.id === "draw" || opts.id === "interact" ? modeKeys() : undefined;
-    btn.title = `${opts.title} · ${opts.keys ?? mode ?? "⌃" + opts.ctrlKey}`;
+    btn.title = `${opts.title} · ${opts.keys ?? mode ?? letterKeys(opts.ctrlKey)}`;
   }
   if (opts.id === "more" || (opts.id === "finish" && current?.hasScreenMarks)) {
     btn.setAttribute("aria-haspopup", opts.id === "finish" ? "dialog" : "menu");
@@ -242,7 +243,7 @@ function inDraw(action: "more" | "narrate" | "keys"): void {
   })();
 }
 
-/** The rows of More, which are also the ⌃ keys of the bar. */
+/** The rows of More, which also have a letter. */
 function moreRows(): { icon: LucideNode; label: string; ctrlKey: string; onClick: () => void }[] {
   const region = isActiveRegion(current);
   const rows = [
@@ -679,13 +680,9 @@ document.addEventListener("keydown", ev => {
     void desktop.setWhiteboardScreenMode("interact");
     return;
   }
-  if (ev.key === "Control" && !ev.metaKey && !ev.altKey) {
+  if (lettersDown(ev)) {
     setCtrlHints(true, true);
-    return;
-  }
-  if (ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-    setCtrlHints(true, true);
-    if (ev.repeat) return;
+    if (takeLetterKey(ev) || ev.repeat) return;
     const key = ev.key.toUpperCase();
     if (!/^[A-Z0-9]$/.test(key)) return;
     const scopeRoot = openSubmenu !== "none" ? submenu : strip;
@@ -706,7 +703,7 @@ document.addEventListener("keydown", ev => {
 });
 
 document.addEventListener("keyup", ev => {
-  if (ev.key === "Control") setCtrlHints(false, true);
+  if (takeLetterKey(ev)) setCtrlHints(false, true);
 });
 
 window.addEventListener("blur", () => {

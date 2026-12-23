@@ -32,12 +32,16 @@ impl platform::UserSession for UserSession {
         Run { program: self.shell.clone(), args, env: Vec::new(), cwd: Some(self.home.clone()), io: Io::Detached }
     }
 
-    fn base_environment(&self) -> &'static [&'static str] {
-        &["HOME"]
+    fn keeps(&self, name: &str) -> bool {
+        name == "HOME"
     }
 
     fn command_path(&self) -> Vec<PathBuf> {
         self.path.clone()
+    }
+
+    fn find_command(&self, name: &str) -> Option<PathBuf> {
+        self.path.iter().map(|folder| folder.join(name)).find(|path| path.is_file())
     }
 
     fn render_line(&self, run: &Run) -> Result<String, Code> {

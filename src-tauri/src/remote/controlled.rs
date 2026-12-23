@@ -19,7 +19,7 @@ use super::{
     peers::{clean_name, MAX_PEERS},
     read_small, ssh, write_atomic, Layout,
 };
-use crate::devices::Kind;
+use crate::{devices::Kind, platform::ssh_tools};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -323,6 +323,8 @@ pub trait Probe: Send + Sync + 'static {
     fn browse(&self) -> Vec<(String, u16)>;
     /// The first IPv4 address of a name, as ssh would connect to it.
     fn resolve(&self, host: &str, port: u16) -> Option<String>;
+    /// Whether a name takes long to resolve, so the last address goes before it.
+    fn names_are_slow(&self) -> bool;
 }
 
 /// The probe of the app: our ssh config and the system resolver.
@@ -354,11 +356,17 @@ impl Probe for SshProbe {
     }
 
     fn resolve(&self, host: &str, port: u16) -> Option<String> {
-        (host, port)
-            .to_socket_addrs()
-            .ok()?
-            .find(|address| address.is_ipv4())
-            .map(|address| address.ip().to_string())
+        discovery::address_of(host).or_else(|| {
+            (host, port)
+                .to_socket_addrs()
+                .ok()?
+                .find(|address| address.is_ipv4())
+                .map(|address| address.ip().to_string())
+        })
+    }
+
+    fn names_are_slow(&self) -> bool {
+        ssh_tools::NAMES_ARE_SLOW
     }
 }
 
@@ -608,13 +616,18 @@ impl Store {
     }
 
     /// Finds an address that reaches the device, in order: its Bonjour name, the last address
-    /// that worked, then the SSH servers that Bonjour announces. Saves what worked. The caller
-    /// holds the route lock of the device.
+    /// that worked, then the SSH servers that Bonjour announces. Where names are slow, the last
+    /// address goes first: the pinned host key says who answers, whichever address it was. Saves
+    /// what worked. The caller holds the route lock of the device.
     fn route(&self, device: &Controlled) -> Result<Destination, &'static str> {
         let peer = DeviceId::parse(&device.id)?;
         let mut failed = "sshUnreachable";
         let mut tried = Vec::new();
-        for destination in device.destinations()? {
+        let mut destinations = device.destinations()?;
+        if self.probe.names_are_slow() {
+            destinations.sort_by_key(|destination| device.last_address.as_deref() != Some(destination.host()));
+        }
+        for destination in destinations {
             match self.probe.try_address(&destination, &peer) {
                 Ok(()) => {
                     self.worked(device, &destination, false);
@@ -841,6 +854,7 @@ pub(crate) mod testing {
         pub addresses: Mutex<HashMap<String, String>>,
         pub tried: Mutex<Vec<String>>,
         pub browsed: std::sync::atomic::AtomicUsize,
+        pub slow_names: AtomicBool,
     }
 
     impl Fake {
@@ -872,6 +886,10 @@ pub(crate) mod testing {
         fn resolve(&self, host: &str, _: u16) -> Option<String> {
             self.addresses.lock().unwrap().get(host).cloned()
         }
+
+        fn names_are_slow(&self) -> bool {
+            self.slow_names.load(Ordering::Acquire)
+        }
     }
 
     /// A probe for which no device ever answers.
@@ -887,7 +905,7 @@ mod tests {
         peers::testing::{ID_A, ID_B},
         testing::scratch,
     };
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
 
     fn file(label: &str) -> (PathBuf, PathBuf) {
         let base = scratch(label);
@@ -902,7 +920,7 @@ mod tests {
         store.insert(device(ID_A, "Studio")).unwrap();
         store.insert(device(ID_B, "Office")).unwrap();
         store.insert(device(ID_A, "Studio 2")).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         let again = Store::open(path, offline()).unwrap();
         assert_eq!(again.list().len(), 2);
         assert_eq!(again.get(ID_A).unwrap().name, "Studio 2");
@@ -937,14 +955,14 @@ mod tests {
         ] {
             let (base, path) = file(&format!("ctl-bad-{}", label.replace(' ', "-")));
             fs::write(&path, &text).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::make_private(&path).unwrap();
             assert!(Store::open(path.clone(), offline()).is_err(), "{label}");
             assert_eq!(fs::read_to_string(&path).unwrap(), text, "{label}");
             fs::remove_dir_all(base).unwrap();
         }
         let (base, path) = file("ctl-open-mode");
         fs::write(&path, valid("")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         assert_eq!(Store::open(path, offline()).err(), Some("remoteFileUnsafe"));
         fs::remove_dir_all(base).unwrap();
     }
@@ -965,7 +983,7 @@ mod tests {
         ] {
             let (base, path) = file(&format!("ctl-old-share-{label}"));
             fs::write(&path, valid(old)).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::make_private(&path).unwrap();
             let store = Store::open(path.clone(), offline()).unwrap();
             assert!(store.get(ID_A).unwrap().share.is_default(), "{label}");
             // The next write stores the new form, which has nothing to say for the default.
@@ -976,14 +994,14 @@ mod tests {
         // What is kept back now is kept, and comes back after a restart.
         let (base, path) = file("ctl-new-share");
         fs::write(&path, valid("{\"noPassThrough\":true,\"noProviders\":[\"p-kimi\"]}")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
         assert_eq!(share, Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() });
         fs::remove_dir_all(base).unwrap();
         // A share that also kept back the Claude sign-in of a test build keeps the rest.
         let (base, path) = file("ctl-sign-in-share");
         fs::write(&path, valid("{\"noPassThrough\":true,\"noClaudePlan\":true}")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
         assert_eq!(share, Share { no_pass_through: true, ..Default::default() });
         fs::remove_dir_all(base).unwrap();
@@ -991,7 +1009,7 @@ mod tests {
         for (label, bad) in [("mixed", "{\"noPassThrough\":true,\"passThrough\":true}"), ("id", "{\"noProviders\":[\"../key\"]}")] {
             let (base, path) = file(&format!("ctl-bad-share-{label}"));
             fs::write(&path, valid(bad)).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::make_private(&path).unwrap();
             assert!(Store::open(path, offline()).is_err(), "{label}");
             fs::remove_dir_all(base).unwrap();
         }
@@ -1156,6 +1174,27 @@ mod tests {
     }
 
     #[test]
+    fn where_names_are_slow_the_last_address_goes_first() {
+        let (base, _, fake, store) = with_fake("ctl-slow");
+        let mut here = device(ID_A, "Here");
+        here.last_address = Some("192.168.1.20".into());
+        store.insert(here.clone()).unwrap();
+        fake.slow_names.store(true, Ordering::Release);
+        fake.answers("192.168.1.20", Ok(()));
+        assert_eq!(store.address(&here).unwrap().host(), "192.168.1.20");
+        assert_eq!(fake.take_tried(), ["192.168.1.20"]);
+        assert_eq!(store.get(ID_A).unwrap(), here, "the name stays");
+        // Another device has that address now, so the name finds this one and its new address.
+        fake.answers("192.168.1.20", Err("sshHostKeyChanged"));
+        fake.answers("studio.local", Ok(()));
+        fake.addresses.lock().unwrap().insert("studio.local".into(), "192.168.1.21".into());
+        assert_eq!(store.address(&here).unwrap().host(), "studio.local");
+        assert_eq!(fake.take_tried(), ["192.168.1.20", "studio.local"]);
+        assert_eq!(store.get(ID_A).unwrap().last_address.as_deref(), Some("192.168.1.21"));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn when_both_fail_the_bonjour_server_with_the_pinned_key_becomes_the_device() {
         let (base, path, fake, store) = with_fake("ctl-refind");
         let mut here = device(ID_A, "Here");
@@ -1212,7 +1251,7 @@ mod tests {
             "{{\"version\":1,\"devices\":[{{\"id\":\"{ID_A}\",\"name\":\"Studio\",\"kind\":\"desktop\",\"user\":\"me\",\"host\":\"192.168.1.20\",\"port\":22,\"added\":1}}]}}"
         );
         fs::write(&path, &text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let fake = Arc::new(Fake::default());
         let store = Store::open(path.clone(), fake.clone()).unwrap();
         let migrated = store.get(ID_A).unwrap();
@@ -1272,7 +1311,7 @@ mod tests {
         // A file that was edited by hand to hold a bad pin is refused.
         let text = fs::read_to_string(&path).unwrap().replace("com.apple.Notes", "bad id");
         fs::write(&path, text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         assert!(matches!(Store::open(path, offline()), Err("devicesFileInvalid")));
         fs::remove_dir_all(base).unwrap();
     }
@@ -1286,7 +1325,7 @@ mod tests {
         let without: String = text.lines().filter(|line| !line.contains("pinned")).collect::<Vec<_>>().join("\n");
         let cleaned = without.replace("\"added\": 1700000000,", "\"added\": 1700000000");
         fs::write(&path, cleaned).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         assert!(Store::open(path, offline()).unwrap().get(ID_A).unwrap().pinned.is_empty());
         fs::remove_dir_all(base).unwrap();
     }
@@ -1353,7 +1392,7 @@ mod tests {
             "{{\"version\":1,\"devices\":[{{\"id\":\"{ID_A}\",\"name\":\"Studio\",\"kind\":\"desktop\",\"user\":\"me\",\"host\":\"studio.local\",\"port\":22,\"lastAddress\":\"192.168.1.20\",\"added\":1}}]}}"
         );
         fs::write(&path, &text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let store = Store::open(path.clone(), offline()).unwrap();
         assert_eq!(store.get(ID_A).unwrap().tailnet_address, None);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);

@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager};
 
 /// The login shell that an action runs in, from the user database.
 pub fn login_shell() -> PathBuf {
-    Runner::system().shell
+    crate::platform::user_session().login_shell()
 }
 
 /// Checks the command text of an action: not empty, no NUL byte, at most 4 KiB.
@@ -661,7 +661,8 @@ pub fn forget_peer(app: &AppHandle, peer: Option<&str>) {
     }
 }
 
-#[cfg(test)]
+// Every run here is a line of `/bin/sh`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::{
         run::testing::{alive, runner},

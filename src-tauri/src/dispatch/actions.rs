@@ -10,7 +10,6 @@ pub(super) async fn run(
     let _ = (&origin, app);
     match request {
         Request::TestActionCommand { command } => {
-            #[cfg(unix)]
             return tauri::async_runtime::spawn_blocking({
                 let app = app.clone();
                 move || app.state::<crate::remote::service::Service>().test_action(&command)
@@ -18,21 +17,10 @@ pub(super) async fn run(
             .await
             .map_err(|_| "terminalFailed")?
             .map(|()| Value::Null);
-            #[cfg(not(unix))]
-            {
-                let _ = command;
-                Err("unsupported")
-            }
         }
         Request::ActionCommandLine { command, copy } => {
-            #[cfg(unix)]
-            return crate::remote::shell::action_line(&crate::actions::login_shell(), &command)
-                .and_then(|line| answer_line(line, copy));
-            #[cfg(not(unix))]
-            {
-                let _ = (command, copy);
-                Err("unsupported")
-            }
+            crate::remote::shell::action_line(&command)
+                .and_then(|line| answer_line(line, copy))
         }
         request @ (Request::ListActions
         | Request::CreateAction { .. }
@@ -43,13 +31,7 @@ pub(super) async fn run(
         | Request::StopActionRun { .. }
         | Request::ScheduleAction { .. }
         | Request::ClearSchedule { .. }) => {
-            #[cfg(unix)]
-            return crate::actions::handle(app, origin, request);
-            #[cfg(not(unix))]
-            {
-                let _ = request;
-                Err("unsupported")
-            }
+            crate::actions::handle(app, origin, request)
         }
         _ => Err("badRequest"),
     }

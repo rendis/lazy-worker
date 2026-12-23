@@ -564,7 +564,7 @@ pub(crate) mod testing {
 mod tests {
     use super::{testing::*, *};
     use crate::remote::testing::scratch;
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
 
     fn store(label: &str) -> (PathBuf, Peers) {
         let dir = scratch(label);
@@ -586,7 +586,7 @@ mod tests {
         peers.insert(peer(ID_A, "  Studio\u{7}  ")).unwrap();
         let path = dir.join("peers.json");
         assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            crate::platform::file_mode(&path).unwrap(),
             0o600
         );
         let reopened = Peers::open(path).unwrap();
@@ -701,7 +701,7 @@ mod tests {
         ];
         for text in cases {
             fs::write(&path, &text).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::make_private(&path).unwrap();
             assert_eq!(
                 Peers::open(path.clone()).err(),
                 Some("peersFileInvalid"),
@@ -714,7 +714,7 @@ mod tests {
             );
         }
         fs::write(&path, r#"{"version":1}"#).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         assert_eq!(Peers::open(path).err(), Some("remoteFileUnsafe"));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -772,7 +772,7 @@ mod tests {
             "permissions": permissions, "added": 1, "lastAccess": null
         }]});
         fs::write(&path, file.to_string()).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         path
     }
 
@@ -916,7 +916,7 @@ mod tests {
             "permissions": {"shell": true}, "added": 1, "lastAccess": null
         }]});
         fs::write(dir.join("peers2.json"), text.to_string()).unwrap();
-        fs::set_permissions(dir.join("peers2.json"), fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&dir.join("peers2.json")).unwrap();
         assert!(!Peers::open(dir.join("peers2.json")).unwrap().get(ID_A).unwrap().permissions.shell);
         fs::remove_dir_all(dir).unwrap();
     }

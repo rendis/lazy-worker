@@ -9,14 +9,6 @@ const FILE: &str = "resume-after-update.json";
 /// There while the panel was open. It is a file of its own, because a version that knows only the list still reads that.
 const PANEL_FILE: &str = "resume-panel-open";
 
-/// The argument of a launch at login, which the system runs (`login_launch`). The app then opens with its panel closed.
-pub const AT_LOGIN: &str = "--at-login";
-
-/// Whether the system opened the app because the person logged in.
-pub fn at_login() -> bool {
-    std::env::args_os().any(|argument| argument == AT_LOGIN)
-}
-
 /// What the last run left for the launch after its update.
 #[derive(Debug, PartialEq)]
 pub struct Resumed {

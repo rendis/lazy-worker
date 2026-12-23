@@ -11,11 +11,11 @@
 //! - "You" is the microphone, cleaned of the meeting. "Others" is the meeting as it came.
 //! - Nothing here reads or writes a file. The samples live in the queues until the next stage takes them.
 
-use super::{
+use super::{Frame, Signal, Speaker};
+use crate::platform::{
     echo::{EchoCanceller, FRAME},
-    Frame, Signal, Speaker,
+    Channel, Route, SAMPLE_RATE,
 };
-use crate::platform::{Channel, Route, SAMPLE_RATE};
 use std::collections::VecDeque;
 
 const RATE: u64 = SAMPLE_RATE as u64;
@@ -265,7 +265,15 @@ fn speaker(which: usize) -> Speaker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meetings::capture::echo::{Aec3, Passthrough};
+    use crate::platform::echo::Passthrough;
+
+    /// The echo canceller of this system. A system that records no meetings has none, and nothing to check here.
+    fn engine() -> Option<Box<dyn EchoCanceller>> {
+        match crate::platform::system().meeting_audio.echo_canceller() {
+            Err(crate::platform::UNSUPPORTED) => None,
+            engine => Some(engine.unwrap()),
+        }
+    }
 
     const NS: u64 = 1_000_000_000;
 
@@ -346,7 +354,8 @@ mod tests {
         // The microphone hears the meeting 125 ms late and at half level, as the proof of concept measured.
         let delay = (RATE / 8) as usize;
         let microphone: Vec<f32> = (0..meeting.len()).map(|i| if i >= delay { meeting[i - delay] * 0.5 } else { 0.0 }).collect();
-        let mut pipeline = Pipeline::new(Box::new(Aec3::new().unwrap()));
+        let Some(engine) = engine() else { return };
+        let mut pipeline = Pipeline::new(engine);
         let signals = feed(&mut pipeline, &[(Channel::Microphone, 0, &microphone), (Channel::Meeting, 0, &meeting)]);
         let (_, you) = collect(&signals, Speaker::You);
         let (_, others) = collect(&signals, Speaker::Others);
@@ -364,7 +373,8 @@ mod tests {
     fn with_headphones_the_microphone_keeps_the_voice_and_is_not_cut_by_the_echo_canceller() {
         let meeting = voice(2, 3);
         let microphone = voice(2, 99);
-        let mut pipeline = Pipeline::new(Box::new(Aec3::new().unwrap()));
+        let Some(engine) = engine() else { return };
+        let mut pipeline = Pipeline::new(engine);
         pipeline.set_route(Route { headphones: true, lid_closed: false, built_in_microphone: false });
         let signals = feed(&mut pipeline, &[(Channel::Microphone, 0, &microphone), (Channel::Meeting, 0, &meeting)]);
         let (_, you) = collect(&signals, Speaker::You);
@@ -372,7 +382,7 @@ mod tests {
         // suppression takes part of it: what counts is that the echo canceller leaves more of it than it does with
         // speakers, where the microphone holds the same sound as the meeting and the canceller removes it.
         let energy = |samples: &[f32]| samples.iter().map(|sample| sample * sample).sum::<f32>();
-        let mut speakers = Pipeline::new(Box::new(Aec3::new().unwrap()));
+        let mut speakers = Pipeline::new(self::engine().unwrap());
         speakers.set_route(Route { headphones: false, lid_closed: false, built_in_microphone: false });
         let (_, cancelled) = collect(&feed(&mut speakers, &[(Channel::Microphone, 0, &microphone), (Channel::Meeting, 0, &meeting)]), Speaker::You);
         let end = microphone.len() - FRAME;
@@ -491,19 +501,6 @@ mod tests {
         let signals = feed(&mut pipeline, &[(Channel::Microphone, 0, &microphone), (Channel::Meeting, 0, &microphone)]);
         let (_, you) = collect(&signals, Speaker::You);
         assert!(you.iter().all(|sample| (sample - 0.3).abs() < 1e-6));
-    }
-
-    #[test]
-    fn the_engine_takes_a_wrong_length_without_a_panic_and_a_run_of_refusals_makes_it_fail() {
-        let mut engine = Aec3::new().unwrap();
-        let mut near = vec![0.1f32; 100];
-        engine.process(&[0.0; 160], &mut near, true);
-        assert_eq!(near, vec![0.1f32; 100]);
-        assert!(!engine.failed());
-        engine.refusals = crate::meetings::capture::echo::REFUSALS_MAX;
-        assert!(engine.failed());
-        engine.reset();
-        assert!(!engine.failed(), "a new engine starts clean");
     }
 
     #[test]

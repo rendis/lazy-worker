@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(unix)]
 mod actions;
 mod activity;
 mod apps;
@@ -18,9 +17,7 @@ mod meetings;
 mod platform;
 mod preferences;
 mod proxy;
-#[cfg(unix)]
 mod providers;
-#[cfg(unix)]
 mod remote;
 mod resume;
 mod reveal;
@@ -33,19 +30,11 @@ mod whiteboard;
 #[cfg(test)]
 mod test_support;
 
-#[cfg(target_os = "macos")]
-mod login_launch;
-#[cfg(target_os = "macos")]
 mod notifications;
-#[cfg(target_os = "macos")]
 mod panel;
-#[cfg(target_os = "macos")]
 mod presentation;
-#[cfg(target_os = "macos")]
 mod single_instance;
-#[cfg(target_os = "macos")]
 mod tray;
-#[cfg(target_os = "macos")]
 mod updates;
 
 use activity::Activity;
@@ -83,7 +72,6 @@ struct Tools {
     meetings: meetings::Meetings,
     lid: lid::Lid,
     /// The provider servers and their gateways. It holds its own locks, so a clone works without this one.
-    #[cfg(unix)]
     providers: providers::Providers,
 }
 
@@ -260,7 +248,6 @@ impl Tools {
         if preferences.quick_start.proxy && current.proxy.mode == "off" {
             self.proxy.set_active(true, &preferences.proxy);
         }
-        #[cfg(unix)]
         self.providers.start_quick(&preferences.providers);
     }
 }
@@ -268,7 +255,6 @@ impl Tools {
 type Controller = Arc<Mutex<Tools>>;
 
 /// How long a listener that comes back after a restart waits for its port.
-#[cfg(unix)]
 const RESTORE_WAIT: Duration = Duration::from_secs(10);
 
 /// True when this launch found no saved preferences, so it is a new installation.
@@ -278,7 +264,6 @@ struct FirstRun(bool);
 pub(crate) const SETUP_PENDING: &str = "setup-pending";
 
 /// Records the running tools and whether the panel is open, so the launch after an update brings both back.
-#[cfg(target_os = "macos")]
 fn remember_running(app: &tauri::AppHandle) {
     let Ok(directory) = app.path().app_config_dir() else {
         return;
@@ -289,26 +274,49 @@ fn remember_running(app: &tauri::AppHandle) {
     };
 }
 
+/// How long the app must have run for a restart to be worth it, so an engine that cannot start does not restart it forever.
+const RESTART_AFTER: Duration = Duration::from_secs(20);
+
+/// No window can draw any more, so the app starts again as it was. The Board saved its last change as the person made it.
+fn web_engine_ended(app: &tauri::AppHandle) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if app.state::<Launched>().0.elapsed() > RESTART_AFTER {
+        ONCE.call_once(|| {
+            remember_running(app);
+            app.request_restart();
+        });
+    }
+}
+
+/// When this run of the app started.
+struct Launched(std::time::Instant);
+
+/// Gives every page of the app what this system can do, before any script of the page runs.
+fn system_facts(system: &platform::System) -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    let facts = serde_json::to_string(&system.facts()).expect("the facts are plain values");
+    tauri::plugin::Builder::new("system-facts")
+        .js_init_script(format!("Object.defineProperty(window, \"__LAZY_WORKER_SYSTEM__\", {{ value: {facts} }});"))
+        .build()
+}
+
 fn main() {
     // No core file of this process can hold a key or a transcript, and no helper below needs one either.
     meetings::vault::harden();
     // Started by an `ssh` of this app as its askpass: ask the app for the passphrase of the device key and exit.
-    #[cfg(unix)]
     if let Some(code) = remote::askpass::run_if_requested() {
         std::process::exit(code);
     }
     // Started by a terminal as `shell <device id> <token>`: attach to the shell that the app opens.
-    #[cfg(unix)]
     if let Some(code) = remote::attach::run_if_requested() {
         std::process::exit(code);
     }
+    // Windows only connects to other devices, so no sshd there starts this app.
     // Started by sshd as `remote --peer <id>` or `remote --pair`: relay lines and exit, before any window code.
     #[cfg(unix)]
-    if let Some(code) = remote::helper::run_if_requested() {
+    if let Some(code) = remote::helper::shell::run_if_requested() {
         std::process::exit(code);
     }
     // Started by the `.command` script of a launch with a provider: take the plan and `exec` the client.
-    #[cfg(unix)]
     if let Some(code) = providers::launch::run_if_requested() {
         std::process::exit(code);
     }
@@ -316,6 +324,7 @@ fn main() {
     let system = platform::system();
     // The pictures of shared screens come from the vault through a scheme of their own, with no copy kept by the web view.
     let builder = tauri::Builder::default()
+        .plugin(system_facts(&system))
         .manage(system)
         .register_asynchronous_uri_scheme_protocol(meetings::screens::protocol::SCHEME, |context, request, responder| {
             let (app, window, path) = (context.app_handle().clone(), context.webview_label().to_owned(), request.uri().path().to_owned());
@@ -339,13 +348,12 @@ fn main() {
                 responder.respond(whiteboard::storage::protocol::respond(store.as_deref(), &window, &uri));
             });
         });
-    #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(single_instance::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_dialog::init())
-        .on_web_content_process_terminate(whiteboard::host::page_crashed);
-    let app = builder
+        .plugin(tauri_plugin_dialog::init());
+    let app = platform::watch_web_processes(builder, whiteboard::host::page_crashed, web_engine_ended)
+        .manage(Launched(std::time::Instant::now()))
         .manage(reveal::Reveal::default())
         .manage(Arc::new(meetings::floating::Floating::default()))
         .setup(|app| {
@@ -365,7 +373,7 @@ fn main() {
                 let _ = std::fs::write(&pending, b"");
             }
             // A new installation reads nothing of the Keychain until the setup guide says why (`keychain_gate`).
-            if first_run {
+            if first_run && system.secrets.asks_person() {
                 keychain_gate::close_until_allowed();
             }
             app.manage(FirstRun(first_run));
@@ -385,11 +393,10 @@ fn main() {
                 let _ = preferences::save(&path, &preferences);
             }
             // The launches whose clients ran when the last Lazy Worker ended. They come back below.
-            #[cfg(unix)]
             let remembered = providers::launches::load(&directory);
             let mut tools = Tools {
-                activity: Activity::new(preferences, path, system.processes.clone()),
-                caffeinate: Caffeinate::new(system.processes.clone()),
+                activity: Activity::new(preferences, path, system.processes.clone(), system.presence.clone()),
+                caffeinate: Caffeinate::new(system.processes.clone(), system.power.clone()),
                 proxy: Proxy::new(),
                 meetings: meetings::Meetings::new(
                     system.meeting_support.clone(),
@@ -403,8 +410,7 @@ fn main() {
                     system.secrets.clone(),
                     directory.join("models"),
                 ),
-                lid: lid::Lid::new(directory.clone()),
-                #[cfg(unix)]
+                lid: lid::Lid::new(directory.clone(), system.power.clone()),
                 providers: providers::Providers::system(
                     system.secrets.clone(),
                     providers::launches::Store::at(&directory, remembered.clone()),
@@ -415,18 +421,15 @@ fn main() {
             // The audio of a recording waits there, sealed with a key in memory, until its meeting is processed.
             tools.meetings.keep_audio_in(directory.join("meeting-audio"));
             // After an update, the tools that were on return. Their clients are still open.
-            #[cfg_attr(not(unix), allow(unused_variables))]
             let mut through_devices = Vec::new();
             // Startup Quick start also opens the marked applications of devices, as it does the clients of the proxy:
             // after an update that resumed the running tools, it leaves them alone.
-            #[cfg_attr(not(unix), allow(unused_variables))]
             let mut open_applications = false;
-            #[cfg_attr(not(unix), allow(unused_variables))]
             let mut start_desktop_quick = false;
             let resumed = resume::take(&directory);
             // The panel opens when the person opens the app. After an update it is as it was, and at login only the
             // menu bar item shows.
-            let opens_panel = resumed.as_ref().map_or_else(|| !resume::at_login(), |resumed| resumed.panel_open);
+            let opens_panel = resumed.as_ref().map_or_else(|| !system.login_item.opened_app(), |resumed| resumed.panel_open);
             if let Some(resumed) = resumed {
                 for tool in resumed.tools {
                     tools.set_active(tool, true);
@@ -454,9 +457,7 @@ fn main() {
                 tools.set_active(ToolId::Meetings, true);
             }
             // A desktop app that still runs keeps its listener, so Quick start leaves it as it is.
-            #[cfg(unix)]
             through_devices.retain(|(id, _)| !remembered.iter().any(|entry| entry.client == *id && providers::launches::alive(&*system.processes, entry)));
-            #[cfg(unix)]
             let restoring = tools.providers.clone();
             let controller = Arc::new(Mutex::new(tools));
             let clock = Arc::downgrade(&controller);
@@ -662,91 +663,87 @@ fn main() {
                     inbox::Repeat::Once,
                 );
             }
-            #[cfg(unix)]
+            app.manage(remote::service::Service::start(app.handle(), &directory));
+            launcher::set_host(app.handle(), Arc::new(remote::launcher_host::AppHost(app.handle().clone())));
+            // The desktop apps of AI clients that another device opens here open by their saved routes.
+            app.manage(apps::Routes(Box::new(remote::app_route::Routes(app.handle().clone()))));
+            // The marked applications of devices open, each once, when its device first answers in this run.
+            if open_applications {
+                app.state::<remote::service::Service>().arm_quick_applications();
+            }
+            // The engine of Meetings may leave through the Pass-through of a paired device or a hub (Conexión):
+            // its way out is a listener of that call, which ends with it.
             {
-                app.manage(remote::service::Service::start(app.handle(), &directory));
-                launcher::set_host(app.handle(), Arc::new(remote::launcher_host::AppHost(app.handle().clone())));
-                // The desktop apps of AI clients that another device opens here open by their saved routes.
-                app.manage(apps::Routes(Box::new(remote::app_route::Routes(app.handle().clone()))));
-                // The marked applications of devices open, each once, when its device first answers in this run.
-                if open_applications {
-                    app.state::<remote::service::Service>().arm_quick_applications();
-                }
-                // The engine of Meetings may leave through the Pass-through of a paired device or a hub (Conexión):
-                // its way out is a listener of that call, which ends with it.
-                {
-                    let (handle, providers) = (app.handle().clone(), restoring.clone());
-                    let route: meetings::engine::Route = Arc::new(move |output| {
-                        let service = handle.state::<remote::service::Service>();
-                        match output {
-                            meetings::settings::Output::Direct => Err("badRequest"),
-                            meetings::settings::Output::Device { device } => providers.open_route(device, service.device_streams()?),
-                            meetings::settings::Output::Hub { hub, via } => {
-                                let streams = service.hub_pass_through_streams(hub, via.as_deref())?;
-                                providers.open_route(hub, streams)
-                            }
-                        }
-                    });
-                    if let Ok(tools) = app.state::<Controller>().lock() {
-                        tools.meetings.engines().set_route(route);
-                    }
-                }
-                app.manage(dispatch::AppGuard::start(app.handle()));
-                // The listeners of desktop apps that still run come back on their ports. The ending Lazy
-                // Worker may hold a port for a moment, so this waits off the startup path, and desktop Quick start
-                // and enforcement run right after restore finishes so a panel restart never disturbs managed apps.
-                let handle = app.handle().clone();
-                thread::spawn(move || {
-                    let apps = handle.state::<Controller>().lock().map(|tools| tools.activity.preferences().proxy.apps).unwrap_or_default();
+                let (handle, providers) = (app.handle().clone(), restoring.clone());
+                let route: meetings::engine::Route = Arc::new(move |output| {
                     let service = handle.state::<remote::service::Service>();
-                    restoring.restore(remembered, &apps, |route| dispatch::restore_place(&service, route), &proxy::SystemDesktop, RESTORE_WAIT);
-                    handle.state::<dispatch::AppGuard>().run_startup(start_desktop_quick);
-                });
-                // A client through the Pass-through of a device needs the service, so it opens after it.
-                if !through_devices.is_empty() {
-                    tauri::async_runtime::spawn(dispatch::quick_start_through_devices(app.handle().clone(), through_devices));
-                }
-                app.manage(remote::transfers::Transfers::new(remote::transfers::AppLink(app.handle().clone())));
-                // The mailbox needs the transfers and the service. A folder that cannot be opened leaves it off.
-                match remote::mailbox::Mailbox::open(
-                    directory.join("mailbox"),
-                    app.path().home_dir().ok(),
-                    app.path().download_dir().ok(),
-                    remote::mailbox::AppHost(app.handle().clone()),
-                ) {
-                    Ok(mailbox) => {
-                        app.manage::<remote::mailbox::Shared>(mailbox);
-                        remote::mailbox::start(app.handle());
-                    }
-                    Err(code) => eprintln!("Lazy Worker: the mailbox is off ({code})"),
-                }
-                // The actions come after the service, because their runs are written in its log.
-                let handle = app.handle().clone();
-                let sink: actions::Sink = std::sync::Arc::new(move |entry| {
-                    if let Some(service) = handle.try_state::<remote::service::Service>() {
-                        service.record(entry);
+                    match output {
+                        meetings::settings::Output::Direct => Err("badRequest"),
+                        meetings::settings::Output::Device { device } => providers.open_route(device, service.device_streams()?),
+                        meetings::settings::Output::Hub { hub, via } => {
+                            let streams = service.hub_pass_through_streams(hub, via.as_deref())?;
+                            providers.open_route(hub, streams)
+                        }
                     }
                 });
-                // A file that cannot be read leaves the actions off, and the panel says so. It is never replaced.
-                let allowed: actions::PeerCheck = {
-                    let handle = app.handle().clone();
-                    std::sync::Arc::new(move |id| {
-                        handle
-                            .try_state::<remote::service::Service>()
-                            .is_some_and(|service| service.peer_may_run_actions(id))
-                    })
-                };
-                match actions::Actions::open(directory.join("actions.json"), sink, allowed) {
-                    Ok(actions) => {
-                        actions.start_scheduler();
-                        app.manage(actions);
-                    }
-                    Err(code) => eprintln!("Lazy Worker: the actions are off ({code})"),
+                if let Ok(tools) = app.state::<Controller>().lock() {
+                    tools.meetings.engines().set_route(route);
                 }
             }
-            #[cfg(target_os = "macos")]
+            app.manage(dispatch::AppGuard::start(app.handle()));
+            // The listeners of desktop apps that still run come back on their ports. The ending Lazy
+            // Worker may hold a port for a moment, so this waits off the startup path, and desktop Quick start
+            // and enforcement run right after restore finishes so a panel restart never disturbs managed apps.
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let apps = handle.state::<Controller>().lock().map(|tools| tools.activity.preferences().proxy.apps).unwrap_or_default();
+                let service = handle.state::<remote::service::Service>();
+                restoring.restore(remembered, &apps, |route| dispatch::restore_place(&service, route), &proxy::SystemDesktop, RESTORE_WAIT);
+                handle.state::<dispatch::AppGuard>().run_startup(start_desktop_quick);
+            });
+            // A client through the Pass-through of a device needs the service, so it opens after it.
+            if !through_devices.is_empty() {
+                tauri::async_runtime::spawn(dispatch::quick_start_through_devices(app.handle().clone(), through_devices));
+            }
+            app.manage(remote::transfers::Transfers::new(remote::transfers::AppLink(app.handle().clone())));
+            // The mailbox needs the transfers and the service. A folder that cannot be opened leaves it off.
+            match remote::mailbox::Mailbox::open(
+                directory.join("mailbox"),
+                app.path().home_dir().ok(),
+                app.path().download_dir().ok(),
+                remote::mailbox::AppHost(app.handle().clone()),
+            ) {
+                Ok(mailbox) => {
+                    app.manage::<remote::mailbox::Shared>(mailbox);
+                    remote::mailbox::start(app.handle());
+                }
+                Err(code) => eprintln!("Lazy Worker: the mailbox is off ({code})"),
+            }
+            // The actions come after the service, because their runs are written in its log.
+            let handle = app.handle().clone();
+            let sink: actions::Sink = std::sync::Arc::new(move |entry| {
+                if let Some(service) = handle.try_state::<remote::service::Service>() {
+                    service.record(entry);
+                }
+            });
+            // A file that cannot be read leaves the actions off, and the panel says so. It is never replaced.
+            let allowed: actions::PeerCheck = {
+                let handle = app.handle().clone();
+                std::sync::Arc::new(move |id| {
+                    handle
+                        .try_state::<remote::service::Service>()
+                        .is_some_and(|service| service.peer_may_run_actions(id))
+                })
+            };
+            match actions::Actions::open(directory.join("actions.json"), sink, allowed) {
+                Ok(actions) => {
+                    actions.start_scheduler();
+                    app.manage(actions);
+                }
+                Err(code) => eprintln!("Lazy Worker: the actions are off ({code})"),
+            }
             let tray_app = {
-                login_launch::renew(app.handle());
+                app.state::<platform::System>().login_item.renew();
                 panel::install(app)?;
                 tray::install(app)?;
                 app.manage(Mutex::new(presentation::Presentation::default()));
@@ -774,7 +771,7 @@ fn main() {
                 };
                 tools.activity.tick();
                 tools.caffeinate.status();
-                tools.caffeinate.follow_charger(lid::Lid::on_charger);
+                tools.caffeinate.follow_charger();
                 tools.proxy.status();
                 tools.reconcile_lid();
                 let vault = tools.meetings.vault();
@@ -794,14 +791,11 @@ fn main() {
                         summaries.resume();
                     });
                 }
-                #[cfg(target_os = "macos")]
-                {
-                    tray::refresh(&tray_app);
-                    meetings::floating::sync(&tray_app);
-                    whiteboard::host::tick(&tray_app);
-                    presentation::refresh(&tray_app);
-                    single_instance::reopen_if_requested(&tray_app);
-                }
+                tray::refresh(&tray_app);
+                meetings::floating::sync(&tray_app);
+                whiteboard::host::tick(&tray_app);
+                presentation::refresh(&tray_app);
+                single_instance::reopen_if_requested(&tray_app);
             });
             Ok(())
         })
@@ -822,13 +816,10 @@ fn main() {
         RunEvent::Exit => {
             launcher::stop(app);
             whiteboard::host::stop(app);
-            #[cfg(target_os = "macos")]
             presentation::stop(app);
-            #[cfg(unix)]
             if let Some(actions) = app.try_state::<actions::Actions>() {
                 actions.stop();
             }
-            #[cfg(unix)]
             if let Some(service) = app.try_state::<remote::service::Service>() {
                 service.stop();
             }
@@ -846,7 +837,6 @@ fn main() {
                 tools.set_active(ToolId::Proxy, false);
                 tools.set_active(ToolId::Meetings, false);
                 // Every token of a launch ends with the app, and so does every gateway.
-                #[cfg(unix)]
                 tools.providers.stop_all();
                 tools.reconcile_lid();
             };

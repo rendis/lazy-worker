@@ -3,7 +3,6 @@
 use super::*;
 
 /// What a route's line is for: opening the client in Terminal, copying it for any terminal, or showing it.
-#[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Open,
@@ -11,7 +10,6 @@ pub(super) enum Mode {
     Preview,
 }
 
-#[cfg(unix)]
 impl Mode {
     /// The delivery of a launch. A copy holds a token of its own, for `app`, while `scope` lasts. An
     /// opened one is written down with the saved `route` of `app`, so a restart can say it lost its way out.
@@ -26,7 +24,6 @@ impl Mode {
 }
 
 /// The line of a client's route. `keyed` says that it holds a key of its own when copied.
-#[cfg(unix)]
 pub(super) struct RouteLine {
     pub(super) shown: String,
     pub(super) secret: Option<crate::providers::Secret>,
@@ -34,7 +31,6 @@ pub(super) struct RouteLine {
     pub(super) keyed: bool,
 }
 
-#[cfg(unix)]
 impl From<crate::providers::Line> for RouteLine {
     fn from(line: crate::providers::Line) -> Self {
         Self { shown: line.shown, secret: line.secret, session: line.session, keyed: true }
@@ -43,7 +39,6 @@ impl From<crate::providers::Line> for RouteLine {
 
 /// The line that the saved route of the client `id` runs, to show or to copy. The plan from this Mac
 /// is the command itself. Every other route needs a listener of its own and a key, which a copy gets.
-#[cfg(unix)]
 pub(super) async fn route_line(
     app: &AppHandle,
     controller: &Controller,
@@ -71,7 +66,6 @@ pub(super) async fn route_line(
 }
 
 /// Opens, copies, or shows the client `id` with the provider server of its saved route, through a gateway and a token of its own.
-#[cfg(unix)]
 pub(super) async fn provider_route(
     app: &AppHandle,
     preferences: &Preferences,
@@ -167,14 +161,12 @@ pub(super) async fn provider_route(
 
 /// How a client leaves through a Pass-through over SSH: the Code form or a command of the user's own
 /// takes the proxy key of its launch. A desktop app cannot.
-#[cfg(unix)]
 enum PassThroughForm {
     Keyed(crate::providers::launch::Client),
     Desktop,
 }
 
 /// The form and the name of the client `id` for a launch through a Pass-through over SSH.
-#[cfg(unix)]
 fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassThroughForm, String), &'static str> {
     use crate::providers::launch::Client;
     let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
@@ -191,7 +183,6 @@ fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassT
 }
 
 /// Where a client's own plan leaves through a Pass-through over SSH.
-#[cfg(unix)]
 pub(super) enum Through {
     /// A paired device that this Mac controls.
     Device(String),
@@ -201,7 +192,6 @@ pub(super) enum Through {
     Hub(String, Option<String>),
 }
 
-#[cfg(unix)]
 impl Through {
     /// The place of a saved route that leaves through a Pass-through over SSH.
     pub(super) fn of(route: &proxy::Route) -> Option<Self> {
@@ -248,7 +238,6 @@ impl Through {
 /// hub. A device says whether this Mac has Control there and whether its Pass-through is on, and a
 /// hub said what it shares. A desktop app cannot pass the proxy key of a launch, so it gets the
 /// keyless listener, which only opening gives. A preview asks nobody.
-#[cfg(unix)]
 pub(super) async fn pass_through_route(
     app: &AppHandle,
     controller: &Controller,
@@ -272,7 +261,6 @@ pub(super) async fn pass_through_route(
 }
 
 /// The work of `pass_through_route` once the place was asked (`Through::check`). It blocks.
-#[cfg(unix)]
 pub(super) fn open_through(
     service: &crate::remote::service::Service,
     providers: &crate::providers::Providers,
@@ -331,7 +319,6 @@ pub(super) fn open_through(
 /// Where a launch from before a restart leaves through, as a new launch reaches it: a device that
 /// this Mac still controls, or a hub that still has Control here. The device or the hub checks
 /// Control and its share again on each connection.
-#[cfg(unix)]
 pub(crate) fn restore_place(
     service: &crate::remote::service::Service,
     route: &proxy::Route,
@@ -353,7 +340,6 @@ pub(crate) fn restore_place(
 
 /// Startup Quick start for the clients that leave through the Pass-through of a paired device. It
 /// opens each as Start selected does, and puts a failure, such as a device that is offline, in the bell.
-#[cfg(unix)]
 pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(String, String)>) {
     use crate::remote::service::Service;
     /// How long it waits for the hub to say what it shares.
@@ -382,7 +368,6 @@ pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(St
 }
 
 /// The bell entry of a client that startup Quick start could not open: its name, and why as the detail.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn startup_failure(name: &str, device: &str, code: &str) -> inbox::NewEntry {
     inbox::NewEntry {
         kind: inbox::Kind::Error,
@@ -395,7 +380,6 @@ pub(super) fn startup_failure(name: &str, device: &str, code: &str) -> inbox::Ne
 
 /// Puts the models a client chose over the ones its provider server sets. An empty name keeps the
 /// server's. Answers the model of a command of the user's own: the one the request names, else the saved one.
-#[cfg(unix)]
 pub(super) fn with_client_models(
     server: &mut ProviderServer,
     chosen: &proxy::ClientModels,
@@ -427,7 +411,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[cfg(unix)]
     #[test]
     fn a_client_choice_of_models_goes_over_the_servers_own() {
         use crate::providers::launch::Client;

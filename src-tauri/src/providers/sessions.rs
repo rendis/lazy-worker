@@ -52,8 +52,8 @@ impl Copied {
         Self { app: app.to_owned(), scope, used: Arc::new(Mutex::new(Instant::now())), at, line: String::new() }
     }
 
-    fn idle(&self) -> bool {
-        self.used.lock().map_or(true, |at| at.elapsed() > COPY_IDLE)
+    fn idle(&self, now: Instant) -> bool {
+        self.used.lock().map_or(true, |at| now.saturating_duration_since(*at) > COPY_IDLE)
     }
 }
 
@@ -151,10 +151,14 @@ impl Sessions {
     /// Ends the sessions whose process exited, those that nobody took in time, and copied lines
     /// that nothing used for `COPY_IDLE`.
     pub fn sweep(&self, alive: impl Fn(i32) -> bool) -> Vec<Session> {
+        self.sweep_at(Instant::now(), alive)
+    }
+
+    fn sweep_at(&self, now: Instant, alive: impl Fn(i32) -> bool) -> Vec<Session> {
         self.revoke(|session| match (&session.copy, session.pid) {
-            (Some(copy), _) => copy.idle(),
+            (Some(copy), _) => copy.idle(now),
             (None, Some(pid)) => !alive(pid),
-            (None, None) => session.created.elapsed() > CLAIM_TIMEOUT,
+            (None, None) => now.saturating_duration_since(session.created) > CLAIM_TIMEOUT,
         })
     }
 
@@ -239,30 +243,34 @@ mod tests {
     fn a_copied_token_waits_for_no_process_and_ends_when_idle() {
         let sessions = Sessions::default();
         let mut copied = session("c1", "p-a");
-        copied.created = Instant::now() - CLAIM_TIMEOUT - Duration::from_secs(1);
         let copy = Copied::new("claude", Scope::Here);
         copied.copy = Some(copy.clone());
         let token = copied.token.clone();
         sessions.add(copied);
+        // The test looks from later: on Windows the clock starts with the device, so no moment before that exists.
+        let second = Duration::from_secs(1);
         // No process takes it, and it stays past the claim timeout while it is used.
-        assert!(sessions.sweep(|_| false).is_empty());
-        *copy.used.lock().unwrap() = Instant::now() - COPY_IDLE - Duration::from_secs(1);
+        assert!(sessions.sweep_at(Instant::now() + CLAIM_TIMEOUT + second, |_| false).is_empty());
         // A request with its token counts as a use.
+        let first = *copy.used.lock().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
         assert!(sessions.check("p-a", &token).is_some());
-        assert!(sessions.sweep(|_| false).is_empty());
-        *copy.used.lock().unwrap() = Instant::now() - COPY_IDLE - Duration::from_secs(1);
-        assert_eq!(sessions.sweep(|_| true).len(), 1);
+        assert!(sessions.sweep_at(first + COPY_IDLE + Duration::from_millis(10), |_| false).is_empty());
+        let last = *copy.used.lock().unwrap();
+        assert_eq!(sessions.sweep_at(last + COPY_IDLE + second, |_| true).len(), 1);
         assert_eq!(sessions.check("p-a", &token), None);
     }
 
     #[test]
     fn a_token_nobody_takes_ends_after_the_claim_timeout() {
         let sessions = Sessions::default();
-        let mut old = session("l1", "p-a");
-        old.created = Instant::now() - CLAIM_TIMEOUT - Duration::from_secs(1);
-        sessions.add(old);
-        sessions.add(session("l2", "p-a"));
-        let gone = sessions.sweep(|_| true);
+        let second = Duration::from_secs(1);
+        let now = Instant::now() + CLAIM_TIMEOUT + second;
+        sessions.add(session("l1", "p-a"));
+        let mut new = session("l2", "p-a");
+        new.created = now - second;
+        sessions.add(new);
+        let gone = sessions.sweep_at(now, |_| true);
         assert_eq!(gone.iter().map(|s| s.launch.as_str()).collect::<Vec<_>>(), ["l1"]);
         assert_eq!(sessions.count("p-a"), 1);
     }

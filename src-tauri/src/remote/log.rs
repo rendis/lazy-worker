@@ -12,9 +12,8 @@ use super::{check_private_file, now, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    fs::{self, OpenOptions},
+    fs,
     io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -243,11 +242,7 @@ impl Ring {
         let mut line = serde_json::to_vec(entry).map_err(|_| "remoteIo")?;
         line.push(b'\n');
         let mut lines = self.lines.lock().unwrap_or_else(|error| error.into_inner());
-        let mut file = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&self.path)
+        let mut file = crate::platform::append_private(&self.path)
             .map_err(|_| "remoteIo")?;
         file.write_all(&line).map_err(|_| "remoteIo")?;
         *lines += 1;
@@ -385,7 +380,6 @@ impl Log {
 mod tests {
     use super::*;
     use crate::remote::testing::scratch;
-    use std::os::unix::fs::MetadataExt;
 
     #[test]
     fn entries_are_appended_and_read_newest_first() {
@@ -406,7 +400,7 @@ mod tests {
         assert_eq!(entries[0].outcome, "notPermitted");
         assert_eq!(entries[1].name.as_deref(), Some("Studio"));
         assert_eq!(
-            fs::metadata(dir.join("log.jsonl")).unwrap().mode() & 0o777,
+            crate::platform::file_mode(&dir.join("log.jsonl")).unwrap(),
             0o600
         );
         let raw = fs::read_to_string(dir.join("log.jsonl")).unwrap();
@@ -439,10 +433,10 @@ mod tests {
         let dir = scratch("log-bad");
         let path = dir.join("log.jsonl");
         fs::write(&path, "garbage\n{\"time\":1,\"peer\":null,\"name\":null,\"request\":\"cutAll\",\"outcome\":\"ok\"}\n").unwrap();
-        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        crate::platform::make_private(&path).unwrap();
         let log = Log::open(path.clone()).unwrap();
         assert_eq!(log.read().len(), 1);
-        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         assert!(Log::open(path).is_err());
         fs::remove_dir_all(dir).unwrap();
     }

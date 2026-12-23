@@ -693,6 +693,7 @@ fn every_device_management_request_is_local_only() {
         json!({"command": "cutAllAccess"}),
         json!({"command": "disableRemoteAccess"}),
         json!({"command": "enableRemoteAccess"}),
+        json!({"command": "installSshClient"}),
         json!({"command": "openSharingSettings"}),
         json!({"command": "enableScreenSharing"}),
         json!({"command": "openScreenSharingSettings"}),
@@ -1740,7 +1741,6 @@ fn a_device_with_control_turns_a_gateway_on_or_off_and_leaves_a_security_event()
     assert!(security.contains("providerGatewayOff") && security.contains("providerPortTaken"), "{security}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_remote_read_of_the_preferences_shows_what_a_provider_server_is_and_nothing_it_holds() {
     let mut preferences = Preferences::default();

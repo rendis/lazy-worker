@@ -6,10 +6,11 @@ use super::*;
 use std::{
     collections::HashSet,
     ffi::OsString,
-    net::IpAddr,
     path::{Path, PathBuf},
     time::Duration,
 };
+
+pub const NAME: &str = "other";
 
 /// Answers for every intent.
 pub struct Unsupported;
@@ -28,6 +29,7 @@ pub fn system() -> System {
         discovery: discovery(),
         device: device(),
         power: power(),
+        presence: Arc::new(Unsupported),
         notifier: notifier(),
         clipboard: clipboard(),
         login_item: login_item(),
@@ -54,6 +56,25 @@ pub fn system() -> System {
     }
 }
 
+#[cfg(all(unix, test))]
+#[allow(unused_imports)]
+pub use super::unix::symlink;
+
+/// No folder waits for a backup here.
+#[cfg(test)]
+pub fn mark_out_of_backup(_: &Path) {}
+
+pub fn watch_web_processes(
+    builder: tauri::Builder<tauri::Wry>,
+    _: fn(&tauri::Webview),
+    _: fn(&tauri::AppHandle),
+) -> tauri::Builder<tauri::Wry> {
+    builder
+}
+
+/// Whether installing an update ends this app at once, before `install` answers.
+pub const UPDATE_ENDS_APP: bool = false;
+
 pub fn processes() -> Arc<dyn Processes> {
     Arc::new(Unsupported)
 }
@@ -69,11 +90,22 @@ pub fn terminal() -> Arc<dyn Terminal> {
 pub fn applications() -> Arc<dyn Applications> {
     Arc::new(Unsupported)
 }
+/// A name for each app of a system without an adapter, which never has one.
+pub fn known_app(app: KnownApp) -> &'static str {
+    match app {
+        KnownApp::ClaudeDesktop => "claude-desktop",
+        KnownApp::CodexDesktop => "codex-desktop",
+    }
+}
 pub fn documents() -> Arc<dyn Documents> {
     Arc::new(Unsupported)
 }
 pub fn secrets() -> Arc<dyn SecretStore> {
     Arc::new(Unsupported)
+}
+/// A system without an adapter has no installed copy.
+pub fn installed_identifier() -> Option<String> {
+    None
 }
 pub const UNLOCK_LINE: Option<&str> = None;
 /// A system without an adapter has no signed releases.
@@ -97,6 +129,10 @@ pub fn power() -> Arc<dyn Power> {
 }
 pub fn notifier() -> Arc<dyn Notifier> {
     Arc::new(Unsupported)
+}
+/// What a system without an adapter adds to every child process: nothing.
+pub mod child {
+    pub fn prepare(_: &mut std::process::Command) {}
 }
 pub fn clipboard() -> Arc<dyn Clipboard> {
     Arc::new(Unsupported)
@@ -166,7 +202,7 @@ impl Jobs for Unsupported {
     fn start(&self, _: &Run) -> Result<Box<dyn Job>, Code> {
         Err(UNSUPPORTED)
     }
-    fn become_client(&self, _: &Run, _: &mut dyn FnMut(ProcessIdentity)) -> Code {
+    fn become_client(&self, _: &Run) -> Code {
         UNSUPPORTED
     }
 }
@@ -181,11 +217,14 @@ impl UserSession for Unsupported {
     fn shell_command(&self, _: &str, _: bool) -> Run {
         Run { program: PathBuf::new(), args: Vec::new(), env: Vec::new(), cwd: None, io: Io::Detached }
     }
-    fn base_environment(&self) -> &'static [&'static str] {
-        &[]
+    fn keeps(&self, _: &str) -> bool {
+        false
     }
     fn command_path(&self) -> Vec<PathBuf> {
         Vec::new()
+    }
+    fn find_command(&self, _: &str) -> Option<PathBuf> {
+        None
     }
     fn render_line(&self, _: &Run) -> Result<String, Code> {
         Err(UNSUPPORTED)
@@ -193,14 +232,17 @@ impl UserSession for Unsupported {
 }
 
 impl Terminal for Unsupported {
-    fn open(&self, _: &str, _: &Run) -> Result<(), Code> {
+    fn open(&self, _: &str, _: &Run, _: Setup) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn open_line(&self, _: &str, _: &str) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
 }
 
 impl Applications for Unsupported {
-    fn known(&self, _: KnownApp) -> Option<AppId> {
-        None
+    fn installed(&self, _: &AppId) -> bool {
+        false
     }
     fn scan(&self) -> Vec<InstalledApp> {
         Vec::new()
@@ -218,6 +260,9 @@ impl Applications for Unsupported {
         Err(UNSUPPORTED)
     }
     fn launch(&self, _: &AppLaunch) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn line(&self, _: &AppLaunch) -> Result<String, Code> {
         Err(UNSUPPORTED)
     }
     fn quit(&self, _: &AppId, _: ProcessId) -> Result<(), Code> {
@@ -325,7 +370,7 @@ impl DeviceInfo for Unsupported {
     fn local_hostname(&self) -> Option<String> {
         None
     }
-    fn own_addresses(&self) -> Vec<IpAddr> {
+    fn interfaces(&self) -> Vec<Interface> {
         Vec::new()
     }
     fn languages(&self) -> Vec<String> {
@@ -343,10 +388,13 @@ impl Power for Unsupported {
     fn supports(&self) -> KeepAwake {
         KeepAwake::default()
     }
-    fn hold(&self, _: &KeepAwake, _: Option<u64>) -> Result<Box<dyn AwakeHold>, Code> {
+    fn hold(&self, _: &KeepAwake, _: Option<u32>) -> Result<Box<dyn AwakeHold>, Code> {
         Err(UNSUPPORTED)
     }
-    fn on_charger(&self) -> bool {
+    fn on_charger(&self) -> Option<bool> {
+        None
+    }
+    fn supports_lid(&self) -> bool {
         false
     }
     fn lid_sleep_disabled(&self) -> bool {
@@ -363,13 +411,29 @@ impl Power for Unsupported {
     }
 }
 
+impl Presence for Unsupported {
+    fn supported(&self) -> bool {
+        false
+    }
+    fn permission(&self) -> InputPermission {
+        InputPermission::Unsupported
+    }
+    fn request_permission(&self) -> Result<(), Code> {
+        Err("accessibilityRequestFailed")
+    }
+    fn start(&self, _: &KeepAwake) -> Result<Box<dyn PresenceSession>, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
 impl Notifier for Unsupported {
-    fn install(&self, _: OnClick) {}
+    fn install(&self, _: OnAnswer) {}
     fn permission(&self) -> Permission {
         Permission::Unknown
     }
-    fn request(&self, _: Box<dyn FnOnce() + Send>) {}
+    fn request(&self, _: Box<dyn Fn() + Send>) {}
     fn post(&self, _: &Notice) {}
+    fn withdraw(&self, _: &str) {}
     fn play(&self, _: Sound) {}
 }
 
@@ -436,6 +500,10 @@ impl LauncherWindow for Unsupported {
     fn restore(&self, _: Native) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
+}
+
+pub fn launcher_shortcuts() -> [Shortcut; 4] {
+    ["space", "k", "j", "l"].map(|key| Shortcut { enabled: true, alt: true, cmd: false, ctrl: false, shift: true, key: key.into() })
 }
 
 impl GlobalShortcut for Unsupported {
@@ -569,23 +637,51 @@ pub mod meeting_window {
     }
 }
 
-/// The channel paths and users of a system without local channels.
-pub mod channel {
-    use super::super::{Code, UserId, UNSUPPORTED};
-    use std::path::{Path, PathBuf};
+/// The panel of a system without an adapter: a plain window with the title bar of the system.
+pub mod panel_window {
+    use crate::platform::panel_window::WindowButtons;
+    use tauri::{utils::config::WindowEffectsConfig, WebviewWindow};
 
-    pub const CHANNEL_PATH_MAX: usize = 0;
-
-    pub fn this_user() -> UserId {
-        UserId::new("")
+    pub fn material() -> WindowEffectsConfig {
+        WindowEffectsConfig::default()
     }
 
-    pub fn system_user() -> UserId {
-        UserId::new("system")
+    pub fn measure_buttons(_: &WebviewWindow) -> Option<WindowButtons> {
+        None
     }
 
-    pub fn channel_path(_: &Path, _: &str) -> Result<PathBuf, Code> {
-        Err(UNSUPPORTED)
+    pub fn prepare(_: &WebviewWindow) {}
+
+    pub fn keeps_size(_: &WebviewWindow) -> bool {
+        true
+    }
+
+    pub fn show_without_focus(window: &WebviewWindow) -> tauri::Result<()> {
+        window.show()
+    }
+}
+
+/// The tray icon of a system without an adapter: the glyph as it is, with no badge.
+pub mod tray_icon {
+    use crate::platform::tray_icon::{windup, Badges};
+    use tauri::{image::Image, tray::TrayIcon};
+
+    pub const CLICK_OPENS_PANEL: bool = false;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Bar;
+
+    pub fn bar() -> Bar {
+        Bar
+    }
+
+    pub fn draw(tray: &TrayIcon, _: Badges, _: Bar) -> tauri::Result<()> {
+        let (rgba, width, height) = windup()?;
+        tray.set_icon(Some(Image::new_owned(rgba, width, height)))
+    }
+
+    pub fn set_visible(tray: &TrayIcon, visible: bool) -> tauri::Result<()> {
+        tray.set_visible(visible)
     }
 }
 
@@ -601,45 +697,6 @@ impl SessionActivity for Unsupported {
     }
     fn idle_seconds(&self) -> u64 {
         0
-    }
-}
-
-/// The file and memory calls of a system without an adapter: no private file opens, nothing locks.
-pub mod secure {
-    use super::super::{Code, UNSUPPORTED};
-    use std::{fs::File, io, path::Path};
-
-    fn unsupported() -> io::Error {
-        io::Error::new(io::ErrorKind::Unsupported, "unsupported")
-    }
-
-    pub fn create_private_dir(_: &Path) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn open_private(_: &Path, _: bool) -> io::Result<File> {
-        Err(unsupported())
-    }
-    pub fn read_at(_: &File, _: &mut [u8], _: u64) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn write_at(_: &File, _: &[u8], _: u64) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn sync(_: &File, _: bool) -> io::Result<()> {
-        Err(unsupported())
-    }
-    pub fn lock_memory(_: *const u8, _: usize) -> bool {
-        false
-    }
-    pub fn disable_core_dumps() -> Result<(), Code> {
-        Err(UNSUPPORTED)
-    }
-    pub fn core_dump_limit() -> (u64, u64) {
-        (u64::MAX, u64::MAX)
-    }
-    #[cfg(test)]
-    pub fn mode(_: &std::path::Path) -> std::io::Result<u32> {
-        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 

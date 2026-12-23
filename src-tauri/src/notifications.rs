@@ -1,104 +1,27 @@
-//! macOS notifications through `UNUserNotificationCenter`, and the notification sound.
-//!
-//! Tauri's notification plugin does not tell a desktop app which notification was clicked, so the
-//! app owns the delegate. Each banner carries the id of its entry in the bell and a route. A click
-//! removes the entry from the bell, shows the panel, and sends the route to the main window.
+//! The banners and the sounds of the app: what each one says, and what a click on it opens. `platform::Notifier` shows
+//! them. A click removes the entry from the bell, shows the panel, and sends the route to the main window.
 
 use crate::{
     inbox::{self, Entry, Inbox},
     meetings::{detect::KnownApp, recorder::Host},
-    panel, platform::Code,
+    panel,
+    platform::{Answer, Button, Code, Notice, Notifier, Permission, Sound, System},
     preferences::{speaks_spanish, NotificationMode, SoundName},
     Controller,
 };
-use block2::RcBlock;
-use objc2::{
-    define_class, msg_send, rc::Retained, runtime::ProtocolObject, AllocAnyThread, DefinedClass,
-    MainThreadMarker,
-};
-use objc2_app_kit::NSSound;
-use objc2_foundation::{NSArray, NSDictionary, NSObject, NSObjectProtocol, NSSet, NSString};
-use objc2_user_notifications::{
-    UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
-    UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
-    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-    UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
-};
-use std::{ptr::NonNull, sync::{mpsc, Arc}, time::Duration};
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The event that the main window receives with the route to open.
 pub const OPEN_EVENT: &str = "notification-open";
-/// The event that tells the main window to read the macOS permission again.
+/// The event that tells the main window to read the permission again.
 pub const PERMISSION_EVENT: &str = "notification-permission-changed";
-const ROUTE_KEY: &str = "route";
 /// The question that a detected meeting asks, and the two buttons that answer it.
 const PROMPT_ID: &str = "meeting-prompt";
-const PROMPT_CATEGORY: &str = "lazyworker.meeting.prompt";
 const RECORD_ACTION: &str = "lazyworker.meeting.record";
 const DECLINE_ACTION: &str = "lazyworker.meeting.decline";
 /// One banner for the latest thing that keeps a recording from hearing, so a repeat replaces the one before.
 const WARNING_ID: &str = "meeting-warning";
-
-pub struct Ivars {
-    app: AppHandle,
-}
-
-define_class!(
-    // SAFETY: NSObject has no subclassing rules, and the delegate keeps only an AppHandle.
-    #[unsafe(super(NSObject))]
-    #[name = "LazyWorkerNotificationDelegate"]
-    #[ivars = Ivars]
-    struct Delegate;
-
-    unsafe impl NSObjectProtocol for Delegate {}
-
-    unsafe impl UNUserNotificationCenterDelegate for Delegate {
-        // A banner that arrives while the app is in front still shows. The app plays its own sound.
-        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
-        fn will_present(
-            &self,
-            _center: &UNUserNotificationCenter,
-            _notification: &UNNotification,
-            completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
-        ) {
-            completion.call((UNNotificationPresentationOptions::Banner
-                | UNNotificationPresentationOptions::List,));
-        }
-
-        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
-        fn did_receive(
-            &self,
-            _center: &UNUserNotificationCenter,
-            response: &UNNotificationResponse,
-            completion: &block2::DynBlock<dyn Fn()>,
-        ) {
-            let request = response.notification().request();
-            let id = request.identifier().to_string();
-            // The buttons of the meeting question answer it. They show nothing and open nothing.
-            if id == PROMPT_ID {
-                match response.actionIdentifier().to_string().as_str() {
-                    RECORD_ACTION => answer_prompt(&self.ivars().app, true),
-                    DECLINE_ACTION => answer_prompt(&self.ivars().app, false),
-                    _ => {
-                        let _ = panel::show(&self.ivars().app);
-                        let _ = self.ivars().app.emit_to("main", OPEN_EVENT, "meetings");
-                    }
-                }
-                completion.call(());
-                return;
-            }
-            let route = request
-                .content()
-                .userInfo()
-                .objectForKey(&NSString::from_str(ROUTE_KEY))
-                .and_then(|value| value.downcast::<NSString>().ok())
-                .map(|value| value.to_string());
-            open(&self.ivars().app, Some(&id), route.as_deref().unwrap_or("bell"));
-            completion.call(());
-        }
-    }
-);
 
 /// Shows the panel at a route. A click on a banner names its entry, which then leaves the bell.
 pub fn open(app: &AppHandle, id: Option<&str>, route: &str) {
@@ -111,116 +34,64 @@ pub fn open(app: &AppHandle, id: Option<&str>, route: &str) {
     let _ = app.emit_to("main", OPEN_EVENT, route);
 }
 
-/// Sets the delegate and asks for permission. macOS asks the person only once.
+fn notifier(app: &AppHandle) -> Arc<dyn Notifier> {
+    app.state::<System>().notifier.clone()
+}
+
+/// Listens to the banners and asks for permission. The system asks the person only once.
 pub fn install(app: &AppHandle) {
-    if MainThreadMarker::new().is_none() {
-        return;
-    }
-    let delegate: Retained<Delegate> = {
-        let this = Delegate::alloc().set_ivars(Ivars { app: app.clone() });
-        // SAFETY: NSObject's init takes no arguments.
-        unsafe { msg_send![super(this), init] }
-    };
+    let handle = app.clone();
+    notifier(app).install(Box::new(move |answer| answered(&handle, answer)));
     // The recorder asks the person through banners from here on.
     if let Some(controller) = app.try_state::<Controller>() {
         if let Ok(tools) = controller.lock() {
             tools.meetings.recorder().set_host(Arc::new(MeetingHost(app.clone())));
         }
     }
-    let center = UNUserNotificationCenter::currentNotificationCenter();
-    center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-    // The center keeps a weak reference, so the delegate lives as long as the app.
-    std::mem::forget(delegate);
-    // A refusal only leaves the banners off. The bell and the sound still work.
-    let answer = RcBlock::new(|_granted: objc2::runtime::Bool, _error: *mut objc2_foundation::NSError| {});
-    center.requestAuthorizationWithOptions_completionHandler(
-        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-        &answer,
-    );
 }
 
-/// Whether macOS lets this app show banners. It waits at most two seconds for the answer.
-pub fn permission() -> &'static str {
-    let (sender, receiver) = mpsc::channel();
-    let answer = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
-        // SAFETY: The center passes valid settings for the length of the call.
-        let status = unsafe { settings.as_ref() }.authorizationStatus();
-        let _ = sender.send(match status {
-            UNAuthorizationStatus::NotDetermined => "notDetermined",
-            UNAuthorizationStatus::Denied => "denied",
-            _ => "authorized",
-        });
-    });
-    UNUserNotificationCenter::currentNotificationCenter()
-        .getNotificationSettingsWithCompletionHandler(&answer);
-    receiver.recv_timeout(Duration::from_secs(2)).unwrap_or("unknown")
-}
-
-/// Asks macOS for permission again, and tells the main window when the person answers.
-pub fn request_permission(app: &AppHandle) {
-    let app = app.clone();
-    let answer = RcBlock::new(move |_granted: objc2::runtime::Bool, _error: *mut objc2_foundation::NSError| {
-        let _ = app.emit_to("main", PERMISSION_EVENT, ());
-    });
-    UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(
-        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-        &answer,
-    );
-}
-
-/// The address of the Notifications pane at one app. It holds the bundle identifier and nothing else.
-fn settings_url(identifier: &str) -> Option<String> {
-    let valid = !identifier.is_empty()
-        && identifier.len() <= 255
-        && identifier
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'));
-    valid.then(|| format!("x-apple.systempreferences:com.apple.preference.notifications?id={identifier}"))
-}
-
-/// Opens the Notifications pane of System Settings at this app.
-pub fn open_settings(identifier: &str) -> Result<(), &'static str> {
-    let url = settings_url(identifier).ok_or("notificationSettingsFailed")?;
-    let opened = crate::spawn::command("/usr/bin/open")
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if opened {
-        Ok(())
-    } else {
-        Err("notificationSettingsFailed")
+/// What the person did with a banner. The buttons of the meeting question answer it. They show nothing and open nothing.
+fn answered(app: &AppHandle, answer: Answer) {
+    if answer.id != PROMPT_ID {
+        return open(app, Some(&answer.id), &answer.route);
+    }
+    match answer.button.as_deref() {
+        Some(RECORD_ACTION) => answer_prompt(app, true),
+        Some(DECLINE_ACTION) => answer_prompt(app, false),
+        _ => {
+            let _ = panel::show(app);
+            let _ = app.emit_to("main", OPEN_EVENT, "meetings");
+        }
     }
 }
 
-/// Shows a banner. A click opens `route` in the panel and removes the entry `id` from the bell.
-fn post(id: &str, title: &str, body: &str, route: &str) {
-    let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(title));
-    content.setBody(&NSString::from_str(body));
-    let key = NSString::from_str(ROUTE_KEY);
-    let value = NSString::from_str(route);
-    let info: Retained<NSDictionary<NSString, NSString>> =
-        NSDictionary::from_slices(&[&*key], &[&*value]);
-    // SAFETY: The dictionary holds only strings, which a notification can store, and erasing its
-    // key and value types keeps the same object.
-    unsafe { content.setUserInfo(&Retained::cast_unchecked::<NSDictionary>(info)) };
-    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(id),
-        &content,
-        None,
-    );
-    UNUserNotificationCenter::currentNotificationCenter()
-        .addNotificationRequest_withCompletionHandler(&request, None);
+/// Whether the system lets this app show banners, as the webview reads it.
+pub fn permission(app: &AppHandle) -> &'static str {
+    match notifier(app).permission() {
+        Permission::Undecided => "notDetermined",
+        Permission::Denied => "denied",
+        Permission::Allowed => "authorized",
+        Permission::Unknown => "unknown",
+    }
 }
 
-/// Plays a system sound on the main thread.
+/// Asks the system for permission again, and tells the main window when the person answers.
+pub fn request_permission(app: &AppHandle) {
+    let handle = app.clone();
+    notifier(app).request(Box::new(move || {
+        let _ = handle.emit_to("main", PERMISSION_EVENT, ());
+    }));
+}
+
+/// Plays a sound of the system.
 pub fn play(app: &AppHandle, sound: SoundName) {
-    let _ = app.run_on_main_thread(move || {
-        if let Some(sound) = NSSound::soundNamed(&NSString::from_str(sound.system_name())) {
-            sound.play();
-        }
-    });
+    let sound = match sound {
+        SoundName::Tink => Sound::Tink,
+        SoundName::Pop => Sound::Pop,
+        SoundName::Glass => Sound::Glass,
+    };
+    let notifier = notifier(app);
+    let _ = app.run_on_main_thread(move || notifier.play(sound));
 }
 
 /// The banner of an entry, in the language of the app. An entry with no banner text gets none.
@@ -304,7 +175,8 @@ pub fn alert(app: &AppHandle, entry: &Entry) {
     }
     if settings.mode == NotificationMode::System {
         if let Some((title, body)) = banner(entry, speaks_spanish(preferences.language)) {
-            post(&entry.id, &title, &body, entry.route.as_deref().unwrap_or("bell"));
+            let route = entry.route.as_deref().unwrap_or("bell");
+            notifier(app).post(&Notice { id: &entry.id, title: &title, body: &body, route, buttons: &[] });
         }
     }
 }
@@ -384,19 +256,17 @@ impl Host for MeetingHost {
         let spanish = spanish(&self.0);
         let (title, body) = prompt_text(app, spanish);
         let (record, decline) = if spanish { ("● Grabar", "Ahora no") } else { ("● Record", "Not now") };
-        post_prompt(&title, &body, record, decline);
+        let buttons = [Button { id: RECORD_ACTION, label: record }, Button { id: DECLINE_ACTION, label: decline }];
+        notifier(&self.0).post(&Notice { id: PROMPT_ID, title: &title, body: &body, route: "meetings", buttons: &buttons });
     }
 
     fn withdraw(&self) {
-        let ids = NSArray::from_retained_slice(&[NSString::from_str(PROMPT_ID)]);
-        let center = UNUserNotificationCenter::currentNotificationCenter();
-        center.removeDeliveredNotificationsWithIdentifiers(&ids);
-        center.removePendingNotificationRequestsWithIdentifiers(&ids);
+        notifier(&self.0).withdraw(PROMPT_ID);
     }
 
     fn warn(&self, code: Code) {
         let (title, body) = warning_text(code, spanish(&self.0));
-        post(WARNING_ID, title, body, "meetings");
+        notifier(&self.0).post(&Notice { id: WARNING_ID, title, body, route: "meetings", buttons: &[] });
     }
 
     fn changed(&self) {
@@ -410,27 +280,6 @@ impl Host for MeetingHost {
         let _ = self.0.emit_to("main", "meeting-level", level);
         let _ = self.0.emit_to(crate::meetings::floating::LABEL, "meeting-level", level);
     }
-}
-
-/// Shows the question with its two buttons. The category names the buttons in the language of the app, so it is set
-/// again each time.
-fn post_prompt(title: &str, body: &str, record: &str, decline: &str) {
-    let action = |id: &str, label: &str| UNNotificationAction::actionWithIdentifier_title_options(&NSString::from_str(id), &NSString::from_str(label), UNNotificationActionOptions::empty());
-    let actions = NSArray::from_retained_slice(&[action(RECORD_ACTION, record), action(DECLINE_ACTION, decline)]);
-    let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
-        &NSString::from_str(PROMPT_CATEGORY),
-        &actions,
-        &NSArray::new(),
-        UNNotificationCategoryOptions::empty(),
-    );
-    let center = UNUserNotificationCenter::currentNotificationCenter();
-    center.setNotificationCategories(&NSSet::from_retained_slice(&[category]));
-    let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(title));
-    content.setBody(&NSString::from_str(body));
-    content.setCategoryIdentifier(&NSString::from_str(PROMPT_CATEGORY));
-    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(PROMPT_ID), &content, None);
-    center.addNotificationRequest_withCompletionHandler(&request, None);
 }
 
 #[cfg(test)]
@@ -448,16 +297,5 @@ mod tests {
             assert!(title.contains("Studio"));
             assert!(!title.contains("sk-") && !body.contains("sk-"));
         }
-    }
-
-    #[test]
-    fn the_settings_address_holds_only_a_bundle_identifier() {
-        assert_eq!(
-            settings_url("com.rendis.lazyworker").as_deref(),
-            Some("x-apple.systempreferences:com.apple.preference.notifications?id=com.rendis.lazyworker")
-        );
-        assert!(settings_url("").is_none());
-        assert!(settings_url("com.x&y=1").is_none());
-        assert!(settings_url("com x").is_none());
     }
 }

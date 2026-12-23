@@ -205,7 +205,7 @@ export function mountOnboarding({ translate, detection, permissions, onClose }: 
       for (const mirror of mirrors) {
         mirror.checked = target(mirror).checked;
         // The login item exists only in the app. Without it the row is not offered, as in Settings.
-        setHidden(mirror.closest<HTMLElement>(".setting-row")!, !desktop.macApp);
+        setHidden(mirror.closest<HTMLElement>(".setting-row")!, !desktop.showsLoginItem);
       }
       // Only a device that can follow meetings offers the switch; it starts as detection is now (on for a new profile).
       detect.checked = detection.on();

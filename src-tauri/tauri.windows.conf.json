@@ -1,0 +1,40 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lazy Worker",
+        "width": 1040,
+        "height": 640,
+        "minWidth": 1040,
+        "minHeight": 600,
+        "center": true,
+        "preventOverflow": true,
+        "resizable": true,
+        "maximizable": true,
+        "transparent": true,
+        "visible": false
+      }
+    ]
+  },
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "English",
+          "Spanish"
+        ],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
+  }
+}

@@ -3,6 +3,8 @@
 use crate::platform::{local::CHANNEL_PATH_TOO_LONG, Code, UserId};
 use std::path::{Path, PathBuf};
 
+pub use super::stream::{end_tcp, into_async, wait_readable, AsyncLocalStream, LocalListener, LocalStream};
+
 /// The longest path of a Unix socket. `sun_path` holds 104 bytes with its end mark on macOS and
 /// the BSDs, and 108 on Linux, so the smaller one holds everywhere.
 pub const CHANNEL_PATH_MAX: usize = 103;

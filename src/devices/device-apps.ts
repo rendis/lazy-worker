@@ -144,7 +144,7 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
 
   /** Whether the device let this one use its applications in a window here, from the session that was read last. */
   function canUse(id: string): boolean {
-    return live.get(id)?.permissions?.capabilities?.includes("useApplications") === true;
+    return desktop.system.can.deviceWindows && live.get(id)?.permissions?.capabilities?.includes("useApplications") === true;
   }
   const isInUse = (id: string, bundleId: string): boolean => mirrors.some(mirror => mirror.id === id && mirror.bundleId === bundleId);
   const isQuick = (id: string, bundleId: string): boolean => quick.some(mirror => mirror.id === id && mirror.bundleId === bundleId);

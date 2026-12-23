@@ -1,48 +1,7 @@
-use crate::platform::{Processes, RunningApp};
+use crate::platform::{AwakeHold, Code, ExitWatch, KeepAwake, Power, ProcessId, Processes, RunningApp};
 use crate::run_for::{self, RunFor, RunMode};
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Instant};
-
-#[cfg(target_os = "macos")]
-mod macos;
-
-#[cfg(target_os = "macos")]
-use macos as platform;
-
-#[cfg(not(target_os = "macos"))]
-mod platform {
-    use super::{CaffeinateSettings, RunningProcess};
-    use crate::platform::Processes;
-
-    pub const SUPPORTED: bool = false;
-
-    pub fn list_processes() -> Result<Vec<RunningProcess>, &'static str> {
-        Err("caffeinateUnsupported")
-    }
-
-    pub struct Worker;
-
-    impl Worker {
-        pub fn start(_settings: &CaffeinateSettings, _processes: &dyn Processes) -> Result<Self, &'static str> {
-            Err("caffeinateUnsupported")
-        }
-
-        pub fn is_running(&mut self) -> Result<bool, &'static str> {
-            Ok(false)
-        }
-
-        pub fn reconfigure(
-            &mut self,
-            _settings: &CaffeinateSettings,
-            _target_changed: bool,
-            _processes: &dyn Processes,
-        ) -> Result<(), &'static str> {
-            Err("caffeinateUnsupported")
-        }
-
-        pub fn hold_screen(&mut self, _on: bool) {}
-    }
-}
 
 // Reading the power source starts a process, so the charger is checked every few ticks.
 const CHARGER_CHECK_TICKS: u8 = 5;
@@ -71,30 +30,30 @@ impl Default for CaffeinateFlags {
 }
 
 impl CaffeinateFlags {
-    /// The screen stays on, and only on the charger. macOS has no such assertion: `-d` holds on battery too, and keeps
-    /// the device awake with it. So the screen gets an assertion of its own, which lives while the charger is connected.
+    /// The screen stays on, and only on the charger. No system has such a hold: one for the screen lasts on battery too,
+    /// and keeps the device awake with it. So the screen gets a hold of its own, which lives while the charger is
+    /// connected.
     fn screen_follows_charger(&self) -> bool {
         self.d && self.s && !self.i
     }
 
-    /// The flags of the assertion that lasts the whole session.
-    fn session(&self) -> impl Iterator<Item = &'static str> {
-        let screen = !self.screen_follows_charger();
-        self.enabled().filter(move |flag| screen || *flag != "-d")
+    /// What the hold that lasts the whole session keeps awake.
+    fn session(&self) -> KeepAwake {
+        KeepAwake {
+            system_idle: self.i,
+            display: self.d && !self.screen_follows_charger(),
+            disk: self.m,
+            system_on_charger: self.s,
+            user_active: self.u,
+        }
     }
 
-    fn enabled(&self) -> impl Iterator<Item = &'static str> {
-        [
-            (self.i, "-i"),
-            (self.d, "-d"),
-            (self.m, "-m"),
-            (self.s, "-s"),
-            (self.u, "-u"),
-        ]
-        .into_iter()
-        .filter_map(|(enabled, flag)| enabled.then_some(flag))
+    fn any(&self) -> bool {
+        self.i || self.d || self.m || self.s || self.u
     }
 }
+
+const SCREEN: KeepAwake = KeepAwake { system_idle: false, display: true, disk: false, system_on_charger: false, user_active: false };
 
 /// The modes Caffeinate offers. A schedule belongs to Activity.
 pub const OFFERS: [RunMode; 3] = [RunMode::UntilStopped, RunMode::Timer, RunMode::Process];
@@ -110,7 +69,7 @@ pub struct CaffeinateSettings {
 
 impl CaffeinateSettings {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.flags.enabled().next().is_none() {
+        if !self.flags.any() {
             return Err("caffeinateNoFlags");
         }
 
@@ -129,8 +88,23 @@ pub struct RunningProcess {
 }
 
 /// The open applications by name first, then the other processes of this user.
-pub fn list_processes(apps: Vec<RunningApp>) -> Result<Vec<RunningProcess>, &'static str> {
-    let others = platform::list_processes()?;
+pub fn list_processes(apps: Vec<RunningApp>, processes: &dyn Processes) -> Result<Vec<RunningProcess>, Code> {
+    let mut others: Vec<_> = processes
+        .list_own()
+        .into_iter()
+        .map(|process| {
+            // A system may cut the name of a process short, but not the path of its program.
+            let program = processes.program(process.pid).and_then(|path| Some(path.file_name()?.to_str()?.to_owned()));
+            RunningProcess { pid: process.pid.0, name: program.unwrap_or(process.name), bundle_id: None }
+        })
+        .collect();
+    // This app runs, so an empty list is a failed reading.
+    if others.is_empty() {
+        return Err("caffeinateProcessListFailed");
+    }
+    others.sort_unstable_by(|a, b| {
+        a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()).then(a.pid.cmp(&b.pid))
+    });
     Ok(merge(apps, others))
 }
 
@@ -154,8 +128,74 @@ pub struct Status {
     pub error: Option<&'static str>,
 }
 
+/// What a session holds, and the process it waits for.
+struct Worker {
+    hold: Box<dyn AwakeHold>,
+    target: Option<Box<dyn ExitWatch>>,
+    /// Keeps the screen on while the charger is connected.
+    screen: Option<Box<dyn AwakeHold>>,
+}
+
+impl Worker {
+    fn start(settings: &CaffeinateSettings, processes: &dyn Processes, power: &dyn Power) -> Result<Self, Code> {
+        let target = watch(settings, processes)?;
+        Ok(Self { hold: hold(settings, power)?, target, screen: None })
+    }
+
+    fn reconfigure(
+        &mut self,
+        settings: &CaffeinateSettings,
+        target_changed: bool,
+        processes: &dyn Processes,
+        power: &dyn Power,
+    ) -> Result<(), Code> {
+        let target = target_changed.then(|| watch(settings, processes)).transpose()?;
+        // Prepare the new hold before replacing the one that protects the current target.
+        let mut new = hold(settings, power)?;
+        if !new.held()? {
+            return Err("caffeinateExited");
+        }
+        self.hold = new;
+        if let Some(target) = target {
+            self.target = target;
+        }
+        Ok(())
+    }
+
+    /// Starts or ends the hold of the screen. One that could not start, or that ended, is tried again on the next call.
+    fn hold_screen(&mut self, on: bool, power: &dyn Power) {
+        if !on {
+            self.screen = None;
+        } else if self.screen.as_mut().is_none_or(|screen| screen.held() != Ok(true)) {
+            self.screen = power.hold(&SCREEN, None).ok();
+        }
+    }
+
+    fn is_running(&mut self) -> Result<bool, Code> {
+        if !self.hold.held()? {
+            return Ok(false);
+        }
+        match &mut self.target {
+            None => Ok(true),
+            Some(process) => process.running(),
+        }
+    }
+}
+
+/// The process that a Process session waits for.
+fn watch(settings: &CaffeinateSettings, processes: &dyn Processes) -> Result<Option<Box<dyn ExitWatch>>, Code> {
+    if settings.run.mode != RunMode::Process {
+        return Ok(None);
+    }
+    processes.watch_exit(ProcessId(settings.run.pid.ok_or("runForInvalidPid")?)).map(Some)
+}
+
+fn hold(settings: &CaffeinateSettings, power: &dyn Power) -> Result<Box<dyn AwakeHold>, Code> {
+    power.hold(&settings.flags.session(), (settings.run.mode == RunMode::Timer).then_some(settings.run.seconds))
+}
+
 struct Session {
-    worker: platform::Worker,
+    worker: Worker,
     started_at: Instant,
     settings: CaffeinateSettings,
     /// Counts the ticks between two readings of the charger.
@@ -167,21 +207,27 @@ pub struct Caffeinate {
     error: Option<&'static str>,
     /// Watches the process of a Process session.
     processes: Arc<dyn Processes>,
+    power: Arc<dyn Power>,
 }
 
 impl Caffeinate {
-    pub fn new(processes: Arc<dyn Processes>) -> Self {
+    pub fn new(processes: Arc<dyn Processes>, power: Arc<dyn Power>) -> Self {
         Self {
             session: None,
             error: None,
             processes,
+            power,
         }
+    }
+
+    fn supported(&self) -> bool {
+        self.power.supports() != KeepAwake::default()
     }
 
     pub fn status(&mut self) -> Status {
         let mut status = Status {
             mode: "off",
-            supported: platform::SUPPORTED,
+            supported: self.supported(),
             seconds_left: None,
             elapsed_seconds: None,
             error: self.error,
@@ -209,8 +255,8 @@ impl Caffeinate {
     }
 
     /// Keeps the screen on while the charger is connected, for a session that asks for it. Call it on every clock tick.
-    /// A reading of `None` failed, and leaves the screen as it is.
-    pub fn follow_charger(&mut self, on_charger: impl FnOnce() -> Option<bool>) {
+    /// A reading that failed leaves the screen as it is.
+    pub fn follow_charger(&mut self) {
         let Some(session) = &mut self.session else {
             return;
         };
@@ -218,8 +264,8 @@ impl Caffeinate {
             return;
         }
         if session.ticks == 0 {
-            if let Some(on_charger) = on_charger() {
-                session.worker.hold_screen(on_charger);
+            if let Some(on_charger) = self.power.on_charger() {
+                session.worker.hold_screen(on_charger, &*self.power);
             }
         }
         session.ticks = (session.ticks + 1) % CHARGER_CHECK_TICKS;
@@ -257,7 +303,7 @@ impl Caffeinate {
 
         if session
             .worker
-            .reconfigure(&settings, target_changed, &*self.processes)
+            .reconfigure(&settings, target_changed, &*self.processes, &*self.power)
             .is_err()
         {
             self.error = Some("runForSwitchFailed");
@@ -267,7 +313,7 @@ impl Caffeinate {
             session.started_at = Instant::now();
         }
         if !settings.flags.screen_follows_charger() {
-            session.worker.hold_screen(false);
+            session.worker.hold_screen(false, &*self.power);
         }
         // The next tick reads the charger at once.
         session.ticks = 0;
@@ -275,10 +321,10 @@ impl Caffeinate {
     }
 
     fn start(&self, settings: &CaffeinateSettings) -> Result<Session, &'static str> {
-        if platform::SUPPORTED {
+        if self.supported() {
             settings.validate()?;
         }
-        let worker = platform::Worker::start(settings, &*self.processes)?;
+        let worker = Worker::start(settings, &*self.processes, &*self.power)?;
         Ok(Session {
             worker,
             started_at: Instant::now(),
@@ -291,6 +337,8 @@ impl Caffeinate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::fake;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn open_apps_come_first_by_name_and_are_not_listed_twice() {
@@ -348,17 +396,17 @@ mod tests {
     #[test]
     fn the_screen_follows_the_charger_only_when_the_device_does() {
         let flags = |i, s, d| CaffeinateFlags { i, d, m: false, s, u: false };
-        let session = |flags: CaffeinateFlags| flags.session().collect::<Vec<_>>();
-        assert_eq!(session(flags(false, true, true)), ["-s"]);
-        assert_eq!(session(flags(true, false, true)), ["-i", "-d"]);
-        assert_eq!(session(flags(true, true, true)), ["-i", "-d", "-s"]);
-        assert_eq!(session(flags(false, false, true)), ["-d"]);
+        let screen = |flags: CaffeinateFlags| flags.session().display;
+        assert!(!screen(flags(false, true, true)));
+        assert!(screen(flags(true, false, true)));
+        assert!(screen(flags(true, true, true)));
+        assert!(screen(flags(false, false, true)));
+        assert!(flags(false, true, true).session().system_on_charger);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn active_timer_keeps_its_elapsed_time_until_an_effective_change() {
-        let mut caffeinate = Caffeinate::new(Arc::new(crate::platform::fake::Processes::default()));
+        let mut caffeinate = Caffeinate::new(Arc::new(fake::Processes::default()), Arc::new(fake::Power::default()));
         let mut settings = CaffeinateSettings::default();
         settings.run.mode = RunMode::Timer;
         assert_eq!(caffeinate.set_active(true, &settings).mode, "manual");
@@ -373,5 +421,67 @@ mod tests {
         let status = caffeinate.status();
         assert_eq!(status.mode, "manual");
         assert!(caffeinate.session.as_ref().unwrap().started_at > started_at);
+    }
+
+    #[test]
+    fn the_screen_is_held_while_the_charger_is_connected() {
+        let power = Arc::new(fake::Power::default());
+        let mut caffeinate = Caffeinate::new(Arc::new(fake::Processes::default()), power.clone());
+        let mut settings = CaffeinateSettings::default();
+        settings.flags.d = true;
+        assert_eq!(caffeinate.set_active(true, &settings).mode, "manual");
+        // The session is one hold, and the screen is the second.
+        let mut screen_after = |charger: Option<bool>| {
+            *power.charger.lock().unwrap() = charger;
+            (0..CHARGER_CHECK_TICKS).for_each(|_| caffeinate.follow_charger());
+            power.live.load(Ordering::SeqCst) == 2
+        };
+        assert!(screen_after(Some(true)));
+        assert!(screen_after(None));
+        assert!(!screen_after(Some(false)));
+        assert!(!screen_after(None));
+        assert!(screen_after(Some(true)));
+
+        // Without the screen, the session goes on and the charger is not read again.
+        settings.flags.d = false;
+        caffeinate.apply_settings(settings);
+        assert_eq!(power.live.load(Ordering::SeqCst), 1);
+        let readings = power.charger_readings.load(Ordering::SeqCst);
+        caffeinate.follow_charger();
+        assert_eq!(power.charger_readings.load(Ordering::SeqCst), readings);
+        assert_eq!(caffeinate.status().mode, "manual");
+        caffeinate.set_active(false, &CaffeinateSettings::default());
+        assert_eq!(power.live.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn reconfiguring_a_process_keeps_the_target_and_a_failed_replacement_keeps_the_hold() {
+        let (processes, power) = (Arc::new(fake::Processes::default()), Arc::new(fake::Power::default()));
+        let process = processes.start(41);
+        let mut settings = CaffeinateSettings::default();
+        settings.run.mode = RunMode::Process;
+        settings.run.pid = Some(41);
+        let mut worker = Worker::start(&settings, &*processes, &*power).unwrap();
+        settings.flags.i = true;
+        worker.reconfigure(&settings, false, &*processes, &*power).unwrap();
+        assert_eq!(power.held.all().len(), 2);
+        assert_eq!(power.live.load(Ordering::SeqCst), 1);
+
+        let mut missing = settings.clone();
+        missing.run.pid = Some(77);
+        assert_eq!(worker.reconfigure(&missing, true, &*processes, &*power), Err("runForProcessUnavailable"));
+        assert_eq!(power.held.all().len(), 2);
+        assert_eq!(worker.is_running(), Ok(true));
+
+        processes.end(process.pid);
+        assert_eq!(worker.is_running(), Ok(false));
+    }
+
+    #[test]
+    fn the_processes_of_this_user_are_listed_by_name() {
+        let system = crate::platform::system();
+        let listed = list_processes(Vec::new(), &*system.processes).unwrap();
+        assert!(listed.iter().any(|process| process.pid == std::process::id()));
+        assert!(listed.windows(2).all(|pair| pair[0].name.to_ascii_lowercase() <= pair[1].name.to_ascii_lowercase()));
     }
 }

@@ -11,6 +11,7 @@ local-preview = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -52,10 +53,6 @@ chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 # The recovery phrase of the vault: 24 words of 256 bits of entropy, the standard list and checksum.
 bip39 = { version = "2", default-features = false, features = ["std", "zeroize"] }
 
-# Echo cancellation of the meeting audio (`meetings::capture::echo`): WebRTC's AEC3. `bundled` builds it from the crate's own
-# sources with meson and ninja and links it statically (see AGENTS.md for the abseil setting).
-webrtc-audio-processing = { version = "~2.1", features = ["bundled"] }
-webrtc-audio-processing-config = "~2.1"
 
 # The models of Meetings (`meetings::models`): the voice segmentation model comes in a tar.bz2 of the official sherpa-onnx release.
 # `bzip2` 0.6 is pure Rust by default, and `tar` reads only that one archive, without extended attributes.
@@ -68,6 +65,10 @@ image_hasher = { version = "3.1.1", default-features = false }
 image = { version = "0.25", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Echo cancellation of the meeting audio (`platform::echo`): WebRTC's AEC3. `bundled` builds it from the crate's own
+# sources with meson and ninja and links it statically (see AGENTS.md for the abseil setting).
+webrtc-audio-processing = { version = "~2.1", features = ["bundled"] }
+webrtc-audio-processing-config = "~2.1"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["block2", "libc", "NSAccessibility", "NSAnimation", "NSAnimationContext", "NSAppearance", "NSBezierPath", "NSBitmapImageRep", "NSColor", "NSGraphics", "NSImage", "NSImageRep", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "NSSharingService", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSSet", "NSString", "NSURL"] }
@@ -79,6 +80,18 @@ security-framework = "3.7.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# The adapters of `platform/windows`. The version that Tauri already uses.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Wdk_System_Threading", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_Dns", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_Media_Audio", "Win32_System_RemoteDesktop", "Win32_System_RestartManager", "Win32_System_SystemServices", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# Toasts are a WinRT interface, which `windows-sys` does not have. The version that Tauri already uses.
+windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Data_Xml_Dom", "Foundation", "Foundation_Collections", "Storage_Streams", "UI_Notifications", "Win32_UI_Shell"] }
+# What WebView2 tells of its processes, which Tauri does not pass on. The version that Tauri already uses.
+webview2-com = "0.39"
+# Pictures of the screen for Boards. The version that Tauri already uses.
+png = "0.18"
+# Folders that go to another device, as Explorer compresses them. The version that the updater of Tauri already uses.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # A check of a 1.6 GB model file runs in a test build too, so the hash is built with optimizations there.
 [profile.dev.package.sha2]

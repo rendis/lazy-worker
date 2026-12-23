@@ -5,6 +5,7 @@
 //! Nothing here reads or writes outside the folders the user chose, and the data of this app and
 //! the SSH keys are never shared, even with the whole disk.
 
+use crate::platform;
 use super::{
     log::{Entry, Log},
     now,
@@ -19,9 +20,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -144,21 +144,18 @@ fn io_code(error: &std::io::Error) -> &'static str {
     match error.kind() {
         std::io::ErrorKind::NotFound => "filesNotFound",
         std::io::ErrorKind::AlreadyExists => "filesExists",
-        // EPERM is how macOS answers a folder that its privacy rules close to this app. EACCES is
-        // an ordinary file permission.
-        _ if error.raw_os_error() == Some(libc::EPERM) => "filesPrivacyDenied",
+        // A folder that the privacy rules of the system close to this app, not an ordinary file permission.
+        _ if platform::is_privacy_denial(error) => "filesPrivacyDenied",
         std::io::ErrorKind::PermissionDenied => "filesDenied",
-        _ => match error.raw_os_error() {
-            Some(libc::ENOTEMPTY) => "filesNotEmpty",
-            Some(libc::ENOSPC | libc::EDQUOT) => "filesDiskFull",
-            Some(libc::ELOOP) => "filesOutside",
-            _ => "filesIo",
-        },
+        std::io::ErrorKind::DirectoryNotEmpty => "filesNotEmpty",
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => "filesDiskFull",
+        _ if platform::is_link_refusal(error) => "filesOutside",
+        _ => "filesIo",
     }
 }
 
 fn modified(meta: &fs::Metadata) -> u64 {
-    u64::try_from(meta.mtime()).unwrap_or(0)
+    meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// An upload that is in progress on this device.
@@ -427,11 +424,7 @@ impl Files {
         }
         let mut data = Vec::new();
         if offset < size {
-            let mut open = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&file)
-                .map_err(|error| io_code(&error))?;
+            let mut open = platform::open_no_follow(&file).map_err(|error| io_code(&error))?;
             open.seek(SeekFrom::Start(offset)).map_err(|error| io_code(&error))?;
             open.take(length as u64).read_to_end(&mut data).map_err(|error| io_code(&error))?;
         }
@@ -492,13 +485,7 @@ impl Files {
             return Err("filesNoSpace");
         }
         // Private while it is written, and after: only this user reads what another device sent.
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temp)
-            .map_err(|error| io_code(&error))?;
+        let file = platform::open_private(&temp, true).map_err(|error| io_code(&error))?;
         let label = if root.name.is_empty() { format!("{path}/{name}") } else { format!("{}/{path}/{name}", root.name) };
         let label = label.replace("//", "/");
         map.insert(
@@ -627,16 +614,14 @@ impl Files {
         }
         // `rename` would replace an entry, so look first. A name that only changes case on a
         // case-insensitive disk is the same entry and passes.
-        if let Ok(existing) = fs::symlink_metadata(&to) {
-            use std::os::unix::fs::MetadataExt;
-            if (existing.dev(), existing.ino()) != (meta.dev(), meta.ino()) {
-                return Err("filesExists");
-            }
+        let same_entry = fs::symlink_metadata(&to).is_ok();
+        if same_entry && !platform::same_entry(&from, &to).unwrap_or(false) {
+            return Err("filesExists");
         }
         // A case-only change is the same entry, so it may replace. Any other rename refuses an entry
-        // that appeared after the check above (RENAME_EXCL), so it never replaces a file.
-        let same_entry = fs::symlink_metadata(&to).is_ok();
-        rename_exclusive(&from, &to, same_entry).map_err(|error| io_code(&error))?;
+        // that appeared after the check above, so it never replaces a file.
+        let renamed = if same_entry { fs::rename(&from, &to) } else { platform::rename_new(&from, &to) };
+        renamed.map_err(|error| io_code(&error))?;
         let size = meta.is_file().then_some(meta.len());
         let shown = format!("{path} -> {name}");
         self.record("fileRename", "ok", &root, &shown, size);
@@ -684,27 +669,14 @@ fn has_room(free: Option<u64>, size: u64, pending: u64) -> bool {
 }
 
 /// The free space that an upload counts on. A test never depends on the disk of the Mac it runs on: it gets a fixed
-/// amount, and the rule itself (`has_room`) and the real reading (`free_space`) are tested apart.
+/// amount, and the rule itself (`has_room`) and the real reading (`platform::free_space`) are tested apart.
 #[cfg(not(test))]
 fn upload_space(folder: &Path) -> Option<u64> {
-    free_space(folder)
+    platform::free_space(folder)
 }
 #[cfg(test)]
 fn upload_space(_: &Path) -> Option<u64> {
     Some(1 << 50)
-}
-
-/// The bytes that this user may still write on the disk of a folder.
-fn free_space(folder: &Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
-    // SAFETY: the struct is plain data, so all zeros is a valid value.
-    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the path ends with a zero, and `stats` outlives the call.
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stats) } != 0 {
-        return None;
-    }
-    u64::from(stats.f_bavail).checked_mul(stats.f_frsize)
 }
 
 /// Removes the partial files in a folder that a crash or a forced quit left: our name, a plain
@@ -842,7 +814,7 @@ pub fn check_folders(
         };
         // The default folder is made for the grant, so only the owner may open it.
         if home.is_some_and(|home| path == home.join("Lazy Worker")) && !path.exists() {
-            fs::DirBuilder::new().mode(0o700).create(&path).map_err(|_| "filesFolderInvalid")?;
+            platform::create_private_dir(&path).map_err(|_| "filesFolderInvalid")?;
         }
         let canonical = fs::canonicalize(&path).map_err(|_| "filesFolderInvalid")?;
         if !canonical.is_dir() || canonical == Path::new("/") || is_protected(protected, &canonical) {
@@ -964,34 +936,12 @@ pub fn touch_locations(locations: &[PathBuf], home: Option<&Path>) -> Vec<Checke
         .collect()
 }
 
-/// Renames without replacing an existing entry, unless the destination is the same entry (a case change).
-fn rename_exclusive(from: &Path, to: &Path, same_entry: bool) -> std::io::Result<()> {
-    if same_entry {
-        return fs::rename(from, to);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let from = CString::new(from.as_os_str().as_bytes())?;
-        let to = CString::new(to.as_os_str().as_bytes())?;
-        // SAFETY: both are valid NUL-terminated paths that live for the call.
-        let status = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-        if status == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if fs::symlink_metadata(to).is_ok() {
-            return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
-        }
-        fs::rename(from, to)
-    }
-}
-
-#[cfg(test)]
+// Only a Unix device shares its files.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::{devices::ShellUntil, remote::testing::scratch};
-    use std::os::unix::fs::symlink;
+    use crate::platform::symlink;
 
     fn grant(folders: &[&Path], mode: FilesMode) -> FilesGrant {
         FilesGrant {
@@ -1093,7 +1043,7 @@ mod tests {
         assert!(!has_room(Some(8 * GIB), 4 * GIB, 0), "less than the reserve would stay");
         assert!(!has_room(Some(12 * GIB), 4 * GIB, 4 * GIB), "the uploads that run count too");
         assert!(!has_room(None, 1, 0), "a disk that does not say is not filled");
-        assert!(free_space(Path::new("/")).is_some_and(|free| free > 0));
+        assert!(platform::free_space(Path::new("/")).is_some_and(|free| free > 0));
         let s = setup("files-room", FilesMode::ReadWrite);
         assert!(s.begin("", "small.bin", 1).is_ok());
         s.done();
@@ -1153,7 +1103,7 @@ mod tests {
     fn a_device_file_a_socket_and_a_pipe_are_not_read() {
         let s = setup("files-special", FilesMode::Read);
         let socket = s.shared.join("sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let _listener = crate::platform::LocalListener::bind(&socket).unwrap();
         let fifo = std::ffi::CString::new(s.shared.join("pipe").to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         symlink("/dev/null", s.shared.join("null")).unwrap();
@@ -1393,24 +1343,21 @@ mod tests {
 
     #[test]
     fn an_upload_is_private_and_clears_partial_files_that_a_crash_left() {
-        use std::os::unix::fs::PermissionsExt;
         let s = setup("files-stale", FilesMode::ReadWrite);
         let stale = s.shared.join(".lw-upload-00000000000000000000000000000000.part");
         let fresh = s.shared.join(".lw-upload-11111111111111111111111111111111.part");
         fs::write(&stale, b"left").unwrap();
         fs::write(&fresh, b"busy").unwrap();
-        let old = std::ffi::CString::new(stale.to_str().unwrap()).unwrap();
-        let hour_ago = libc::timeval { tv_sec: crate::remote::now() as libc::time_t - 3600, tv_usec: 0 };
-        // SAFETY: the path ends with a zero, and both times are valid values.
-        assert_eq!(unsafe { libc::utimes(old.as_ptr(), [hour_ago, hour_ago].as_ptr()) }, 0);
+        let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options().write(true).open(&stale).unwrap().set_modified(hour_ago).unwrap();
         let id = s.begin("", "new.bin", 2).unwrap()["uploadId"].as_str().unwrap().to_owned();
         assert!(!stale.exists(), "a partial file past the idle time goes");
         assert!(fresh.exists(), "a recent one may belong to an upload of another moment");
         let part = s.shared.join(format!(".lw-upload-{id}.part"));
-        assert_eq!(fs::metadata(&part).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&part).unwrap(), 0o600);
         s.put(&id, 0, b"ok").unwrap();
         s.finish(&id).unwrap();
-        assert_eq!(fs::metadata(s.shared.join("new.bin")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&s.shared.join("new.bin")).unwrap(), 0o600);
         s.done();
     }
 
@@ -1565,7 +1512,7 @@ mod tests {
         .unwrap();
         assert_eq!(checked, [home.join("Lazy Worker").to_str().unwrap(), home.join("Documents").to_str().unwrap()]);
         assert!(home.join("Lazy Worker").is_dir());
-        assert_eq!(fs::metadata(home.join("Lazy Worker")).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&home.join("Lazy Worker")).unwrap(), 0o700);
         for bad in [vec![], vec!["/".to_owned()], vec!["relative".to_owned()], vec!["~/Nope".to_owned()], vec![home.join(".ssh").to_str().unwrap().to_owned()], vec!["/a\0b".to_owned()]] {
             assert_eq!(check_folders(&bad, Some(&home), &protected), Err("filesFolderInvalid"), "{bad:?}");
         }

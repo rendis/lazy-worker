@@ -58,7 +58,7 @@
           <button class="nav-button live-nav" id="live-nav" type="button" hidden>
             <i data-lucide="mic"></i><span data-text="liveNav">In progress</span><span class="live-nav-dot" aria-hidden="true"></span>
           </button>
-          <button class="nav-button" id="whiteboard-nav-button" type="button" data-view="whiteboard" data-local-only>
+          <button class="nav-button" id="whiteboard-nav-button" type="button" data-view="whiteboard" data-local-only data-needs="whiteboard">
             <i data-lucide="pen-tool"></i><span data-text="whiteboard">Boards</span>
           </button>
         </nav>
@@ -103,13 +103,13 @@
                 <span class="home-stat-words" data-text="homeActive">Active tools</span>
                 <i data-lucide="chevron-right"></i>
               </button>
-              <button class="home-stat" type="button" data-view="meetings">
+              <button class="home-stat" type="button" data-view="meetings" data-needs="meetings">
                 <span class="home-badge" data-tone="meetings"><i data-lucide="calendar-days"></i></span>
                 <strong class="home-stat-value" id="home-meetings-value">—</strong>
                 <span class="home-stat-words"><span data-text="homeMeetingsToday">Meetings today</span> <span class="home-stat-foot" id="home-meetings-foot"></span></span>
                 <i data-lucide="chevron-right"></i>
               </button>
-              <button class="home-stat" type="button" data-home-tasks>
+              <button class="home-stat" type="button" data-home-tasks data-needs="meetings">
                 <span class="home-badge" data-tone="pending"><i data-lucide="list-checks"></i></span>
                 <strong class="home-stat-value" id="home-tasks-value">—</strong>
                 <span class="home-stat-words"><span data-text="homeTasks">Tasks to do</span> <span class="home-stat-foot" id="home-tasks-foot"></span></span>
@@ -153,7 +153,7 @@
                     <div data-ui="bulkActions" id="quick-start-actions" class="quick-start-actions"></div>
                   </div>
                 </section>
-                <section class="home-pane home-meetings-pane" aria-labelledby="home-recent-title">
+                <section class="home-pane home-meetings-pane" data-needs="meetings" aria-labelledby="home-recent-title">
                   <div class="home-pane-head">
                     <h2 class="home-pane-title" id="home-recent-title" data-text="homeRecent">Recent meetings</h2>
                     <!-- That what is recorded stays encrypted here is a lock with its tip, so the list keeps the room. -->
@@ -164,7 +164,7 @@
                 </section>
               </div>
               <div class="home-column">
-                <section class="home-pane" id="home-pending-pane" aria-labelledby="home-pending-title">
+                <section class="home-pane" id="home-pending-pane" data-needs="meetings" aria-labelledby="home-pending-title">
                   <div class="home-pane-head">
                     <h2 class="home-pane-title" id="home-pending-title" data-text="homePending">To do</h2>
                     <button class="home-more" type="button" data-home-tasks><span data-text="homeSeeAllTasks">See all</span><i data-lucide="chevron-right"></i></button>
@@ -217,7 +217,7 @@
                     <input type="checkbox" data-caffeinate-option="i" hidden />
                   </div>
 
-                  <section class="caffeinate-lid" aria-labelledby="caffeinate-lid-label">
+                  <section class="caffeinate-lid" data-needs="lidSleep" aria-labelledby="caffeinate-lid-label">
                     <div data-ui="settingRow" data-ui-icon="laptop-minimal" data-ui-words="caffeinateLid" data-ui-label-id="caffeinate-lid-label" data-ui-info="caffeinateLidHelp">
                       <div data-ui="segments" data-ui-name="caffeinate-lid" data-ui-radio="caffeinate-lid" data-ui-icons class="caffeinate-lid-modes" id="caffeinate-lid" aria-labelledby="caffeinate-lid-label" data-selection="sleep">
                         <span data-ui-choice data-ui-value="sleep" data-ui-icon="moon" data-ui-words="caffeinateLidSleep" checked></span>
@@ -232,8 +232,11 @@
                     </div>
                   </section>
 
-                  <span data-ui="disclosureRow" id="caffeinate-advanced-toggle" aria-expanded="false" aria-controls="caffeinate-advanced" data-ui-words="caffeinateAdvanced" data-ui-note="caffeinateAdvancedNote"></span>
-                  <div class="collapse" id="caffeinate-advanced" inert>
+                  <p class="setting-note lid-limit" data-lacks="lidSleep" data-text="caffeinateLidLimit">With the lid closed, Windows decides whether the device sleeps.</p>
+
+                  <!-- The options and the command of macOS: a system without them has nothing under Advanced. -->
+                  <span data-ui="disclosureRow" id="caffeinate-advanced-toggle" data-needs="awake.disk" aria-expanded="false" aria-controls="caffeinate-advanced" data-ui-words="caffeinateAdvanced" data-ui-note="caffeinateAdvancedNote"></span>
+                  <div class="collapse" id="caffeinate-advanced" data-needs="awake.disk" inert>
                     <div>
                       <div data-ui="settingRow" data-ui-as="label" data-ui-icon="database" data-ui-words="caffeinateDisk" data-ui-info="caffeinateDiskHelp">
                         <span data-ui="switch" data-caffeinate-option="m"></span>
@@ -380,7 +383,7 @@
 
         <div data-module-view="devices" data-view-wide hidden>
           <span class="devices-actions" id="devices-actions">
-            <span data-ui="tip" id="allow-control-tip">
+            <span data-ui="tip" id="allow-control-tip" data-needs="remoteLogin">
               <span data-ui="actionButton" data-ui-tone="secondary" id="allow-control" data-ui-icon="lock-keyhole-open" data-ui-label-id="allow-control-label">Allow control</span>
             </span>
             <span data-ui="tip" id="add-device-tip">
@@ -431,7 +434,7 @@
                         <span data-ui-choice data-ui-value="dark" data-ui-icon="moon" data-ui-words="dark"></span>
                       </div>
                     </div>
-                    <div class="settings-row" id="glass-level-setting" data-local-only>
+                    <div class="settings-row" id="glass-level-setting" data-local-only data-needs="glass">
                       <div class="settings-text">
                         <p class="settings-title" id="glass-level-label"><i data-lucide="layers"></i><span data-text="glassLevel">Transparency</span></p>
                         <p class="settings-switch-description" id="glass-level-description" data-text="glassLevelDescription">How much of what is behind the window shows through.</p>
@@ -456,7 +459,7 @@
                       </div>
                       <span data-ui="switch" id="wide-page"></span>
                     </div>
-                    <div class="settings-row" id="launcher-shortcut-setting" data-local-only>
+                    <div class="settings-row" id="launcher-shortcut-setting" data-local-only data-needs="launcher">
                       <div class="settings-text">
                         <label class="settings-title" for="launcher-enabled"><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></label>
                         <p class="settings-switch-description" id="launcher-shortcut-description" data-text="launcherDescription">A search bar you open from anywhere to find and run apps, tools and actions, even with the panel closed.</p>
@@ -471,7 +474,7 @@
                         <span data-ui="switch" id="launcher-enabled" aria-describedby="launcher-shortcut-description" disabled></span>
                       </div>
                     </div>
-                    <div class="settings-row" id="whiteboard-shortcut-setting" data-local-only>
+                    <div class="settings-row" id="whiteboard-shortcut-setting" data-local-only data-needs="whiteboard">
                       <div class="settings-text">
                         <label class="settings-title" for="whiteboard-enabled"><i data-lucide="monitor"></i><span data-text="wbAnnotateScreen">Annotate screen</span></label>
                         <p class="settings-switch-description" id="whiteboard-shortcut-description" data-text="whiteboardShortcutDescription">Start drawing on screen. Press again to switch between drawing and using your apps.</p>
@@ -491,7 +494,7 @@
                 </section>
               </div>
               <div class="settings-column">
-                <section class="settings-section" data-local-only>
+                <section class="settings-section" data-local-only data-needs="meetings">
                   <div class="settings-section-head">
                     <h2><span data-text="meetings">Meetings</span></h2>
                     <p data-text="settingsMeetingsSummary">Voice and languages</p>
@@ -600,7 +603,7 @@
             <div class="settings-panel" id="settings-panel-permissions">
               <div class="settings-column" id="permission-column">
                 <!-- What Lazy Worker does while another app captures the screen. It reaches the whole app, so it is its own section. -->
-                <section class="settings-section" id="settings-presentation" hidden>
+                <section class="settings-section" id="settings-presentation">
                   <div class="settings-section-head">
                     <h2><span data-text="sharingTitle">While sharing the screen</span></h2>
                     <p data-text="sharingSummary">What hides and what stays at hand</p>
@@ -617,9 +620,9 @@
                           <p class="settings-switch-description" id="sharing-description"></p>
                           <div class="collapse" id="sharing-hidden" inert>
                             <ul class="sharing-hidden" data-label="sharingHidden">
-                              <li><i data-lucide="panel-top"></i><span data-text="sharingHidesIcon">Menu bar icon</span></li>
+                              <li data-needs="captureSignal"><i data-lucide="panel-top"></i><span data-text="sharingHidesIcon">Menu bar icon</span></li>
                               <li><i data-lucide="app-window"></i><span data-text="sharingHidesWindow">Main window</span></li>
-                              <li><i data-lucide="audio-lines"></i><span data-text="sharingHidesMeetings">Live meetings</span></li>
+                              <li data-needs="meetings"><i data-lucide="audio-lines"></i><span data-text="sharingHidesMeetings">Live meetings</span></li>
                               <li id="sharing-hides-launcher" hidden><i data-lucide="search"></i><span data-text="launcherTitle">Quick launcher</span></li>
                               <li id="sharing-hides-boards" hidden><i data-lucide="pencil"></i><span data-text="sharingBoards">Drawing and boards</span></li>
                             </ul>
@@ -627,7 +630,7 @@
                         </div>
                         <span data-ui="switch" id="hide-while-sharing" aria-describedby="sharing-description" disabled></span>
                       </div>
-                      <div class="collapse" id="sharing-exceptions" inert>
+                      <div class="collapse" id="sharing-exceptions" data-needs="captureSignal" inert>
                         <div class="sharing-exceptions" role="group" aria-labelledby="sharing-exceptions-title">
                           <h3 id="sharing-exceptions-title" data-text="sharingExceptions">Exceptions</h3>
                           <p class="settings-switch-description" data-text="sharingExceptionsNote">What you turn on here stays available while you share.</p>
@@ -749,7 +752,7 @@
               </div>
               <!-- The shortcut of the Quick launcher: the same field, suggestions and status line as Settings (`settings.ts` drives every
                    `data-launcher-*`), so a taken shortcut is flagged here too and a new one can be recorded. -->
-              <div class="onboarding-launcher" id="onboarding-launcher" data-local-only>
+              <div class="onboarding-launcher" id="onboarding-launcher" data-local-only data-needs="launcher">
                 <div class="onboarding-launcher-main">
                   <div class="onboarding-launcher-text">
                     <p class="onboarding-launcher-title"><i data-lucide="search"></i><span data-text="onboardingLauncherTitle">Quick launcher</span></p>

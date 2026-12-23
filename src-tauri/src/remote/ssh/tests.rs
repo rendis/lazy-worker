@@ -1,5 +1,8 @@
 use super::*;
-use crate::remote::{ensure_private_dir, testing::scratch};
+use crate::{
+    remote::{ensure_private_dir, testing::scratch},
+    test_support::rooted,
+};
 use std::{ffi::OsStr, path::PathBuf};
 
 /// The server that the live tests start beside the system client.
@@ -7,7 +10,7 @@ const SSHD: &str = "/usr/sbin/sshd";
 
 /// True when this machine has the OpenSSH client and server that the live tests need.
 fn has_openssh() -> bool {
-    Path::new(SSH).exists() && Path::new(SSHD).exists()
+    Path::new(ssh_tools::client()).exists() && Path::new(SSHD).exists()
 }
 
 fn peer() -> DeviceId {
@@ -16,7 +19,7 @@ fn peer() -> DeviceId {
 
 
 fn layout_at(remote: &str, control: Option<&str>) -> Layout {
-    Layout::for_paths(PathBuf::from(remote), control.map(PathBuf::from))
+    Layout::for_paths(PathBuf::from(rooted(remote)), control.map(|control| PathBuf::from(rooted(control))))
 }
 
 /// `ssh -Q kex`, `cipher`, `mac` and `key` of OpenSSH_10.3p1 on macOS 26.6, captured.
@@ -103,7 +106,7 @@ fn both_profiles_require_the_pinned_algorithms() {
 
 #[test]
 fn the_system_ssh_gives_pins_and_keeps_them() {
-    if !Path::new(SSH).exists() {
+    if !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let first = pins().unwrap();
@@ -117,7 +120,7 @@ fn the_system_ssh_gives_pins_and_keeps_them() {
 
 /// A host file that names `alias`, as the argument tests see it. Nothing is written.
 fn host(alias: &str) -> HostFile {
-    HostFile { alias: alias.to_owned(), path: PathBuf::from(format!("/r s/hosts/{alias}")), temporary: false }
+    HostFile { alias: alias.to_owned(), path: PathBuf::from(rooted(&format!("/r s/hosts/{alias}"))), temporary: false }
 }
 
 fn device_host() -> HostFile {
@@ -135,7 +138,7 @@ fn a_try_and_a_master_check_have_their_own_arguments() {
     // Its own connection and its own host block: no socket path, no master, and the one word.
     assert!(!tried.iter().any(|arg| arg.starts_with("ControlPath")), "{tried:?}");
     assert!(tried.windows(2).any(|pair| pair == ["-o", "ControlMaster=no"]));
-    assert!(tried.windows(2).any(|pair| pair == ["-F", "/r s/hosts/lw-0123"]));
+    assert!(tried.windows(2).any(|pair| pair == ["-F", rooted("/r s/hosts/lw-0123").as_str()]));
     assert!(tried.ends_with(&["--".into(), "lw-0123".into(), "lw".into()]), "{tried:?}");
     let checked = args_of(&layout, &device_host(), Mode::ControlCheck);
     assert!(checked.iter().any(|arg| arg.starts_with("ControlPath=")));
@@ -197,7 +200,7 @@ fn no_argument_names_the_device_the_account_or_the_service() {
     let check = |args: Vec<String>, what: &str| {
         for arg in &args {
             // Only the test root is supplied by the harness. Check every generated component.
-            let arg = arg.replace(base.to_str().unwrap(), "<root>");
+            let arg = arg.replace(base.to_str().unwrap(), "<root>").replace(&ssh_tools::path_text(&base).unwrap(), "<root>");
             for word in secret {
                 assert!(!arg.contains(word), "{what}: {word} in {arg:?} of {args:?}");
             }
@@ -227,9 +230,8 @@ fn no_argument_names_the_device_the_account_or_the_service() {
     let text = fs::read_to_string(&file).unwrap();
     assert!(text.starts_with(&format!("Host lw-{}\n    HostName macbook-cristobal-nakama.local\n    User cristobal\n    Port 2222\n", "ab".repeat(16))), "{text}");
     assert!(text.ends_with("Host *\n    BatchMode yes\n"), "{text}");
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-    assert_eq!(fs::metadata(layout.hosts_dir()).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(crate::platform::file_mode(&file).unwrap(), 0o600);
+    assert_eq!(crate::platform::file_mode(&layout.hosts_dir()).unwrap(), 0o700);
     fs::remove_dir_all(base).unwrap();
 }
 
@@ -320,12 +322,9 @@ fn config_quotes_paths_and_escapes_percent() {
         Some("/tmp/lw-501"),
     );
     let text = render_config(&layout, Profile::Device, &modern(), &[]).unwrap();
-    assert!(text.contains(
-        "    IdentityFile \"/Users/me/Library/Application Support/app 100%%/remote/id_ed25519\"\n"
-    ));
-    assert!(text.contains(
-        "    UserKnownHostsFile \"/Users/me/Library/Application Support/app 100%%/remote/known_hosts\"\n"
-    ));
+    let folder = rooted("/Users/me/Library/Application Support/app 100%%/remote");
+    assert!(text.contains(&format!("    IdentityFile \"{folder}/id_ed25519\"\n")), "{text}");
+    assert!(text.contains(&format!("    UserKnownHostsFile \"{folder}/known_hosts\"\n")), "{text}");
     assert!(!text.contains("ControlPath"), "the socket path is per call");
     assert!(text.contains("    ControlMaster auto\n"));
     assert!(text.starts_with("# Written by Lazy Worker. Changes are replaced.\nHost *\n"));
@@ -336,7 +335,7 @@ fn the_pairing_config_offers_the_pairing_key_alone_and_shares_no_connection() {
     let layout = layout_at("/r s/100%", Some("/tmp/lw-501"));
     let text = render_config(&layout, Profile::Pairing, &modern(), &[]).unwrap();
     assert_eq!(text.matches("IdentityFile").count(), 1);
-    assert!(text.contains("    IdentityFile \"/r s/100%%/pairing_key\"\n"));
+    assert!(text.contains(&format!("    IdentityFile \"{}/pairing_key\"\n", rooted("/r s/100%%"))));
     assert!(!text.contains("id_ed25519"));
     assert!(text.contains("    IdentitiesOnly yes\n"));
     assert!(text.contains("    ControlMaster no\n"));
@@ -365,6 +364,10 @@ fn config_refuses_paths_that_could_break_out() {
         "~/x",
         "/a\rb",
     ] {
+        // Windows writes its own paths with `\`, and they go to the file with `/`.
+        if path.contains('\\') && std::path::MAIN_SEPARATOR == '\\' {
+            continue;
+        }
         assert_eq!(
             render_config(&layout_at(path, None), Profile::Device, &modern(), &[]).unwrap_err(),
             "configPathInvalid",
@@ -409,8 +412,8 @@ fn argv_is_exact() {
     let device = device_host();
     let alias = format!("lw-{}", "ab".repeat(16));
     let expect = |middle: &[&str], word: Option<&str>| -> Vec<String> {
-        let mut all: Vec<String> = vec!["-F".into(), format!("/r s/hosts/{alias}"), "-o".into()];
-        all.push(format!("ControlPath=\"/tmp/lw-501/{}\"", "ab".repeat(16)));
+        let mut all: Vec<String> = vec!["-F".into(), rooted(&format!("/r s/hosts/{alias}")), "-o".into()];
+        all.push(format!("ControlPath=\"{}/{}\"", rooted("/tmp/lw-501"), "ab".repeat(16)));
         all.extend(middle.iter().map(|s| s.to_string()));
         all.extend(["--".to_owned(), alias.clone()]);
         all.extend(word.map(str::to_owned));
@@ -427,14 +430,14 @@ fn argv_is_exact() {
     // A pairing has its own host file, over the config of the pairing key, and no socket path.
     assert_eq!(
         args_of(&layout, &host("lw-01"), Mode::Remote(RemoteCommand::Pair)),
-        ["-F", "/r s/hosts/lw-01", "--", "lw-01", "lw"]
+        ["-F", rooted("/r s/hosts/lw-01").as_str(), "--", "lw-01", "lw"]
     );
     // A shell connects alone as a link does, and may log in. It asks for no terminal: the helper
     // there opens its own, and sshd never makes one.
     assert_eq!(args_of(&layout, &device, Mode::Remote(RemoteCommand::Shell)), expected);
     assert!(!expected.iter().any(|arg| arg == "-t" || arg.contains("RequestTTY")));
     let command = build(&layout, &device, &peer(), Mode::Remote(RemoteCommand::Dispatch)).unwrap();
-    assert_eq!(command.get_program(), OsStr::new("/usr/bin/ssh"));
+    assert_eq!(command.get_program(), OsStr::new(ssh_tools::client()));
     let mut names: Vec<_> = command
         .get_envs()
         .map(|(name, _)| name.to_string_lossy().into_owned())
@@ -443,7 +446,8 @@ fn argv_is_exact() {
     // The askpass of this app, and nothing that carries a secret.
     let askpass = ["LAZY_WORKER_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"];
     names.retain(|name| !askpass.contains(&name.as_str()));
-    assert!(names == ["HOME", "PATH"] || names == ["PATH"], "{names:?}");
+    let known: Vec<_> = ssh_tools::environment().into_iter().map(|(name, _)| name).collect();
+    assert!(names.iter().all(|name| known.contains(&name.as_str())), "{names:?}");
     let value = |wanted: &str| command.get_envs().find(|(name, _)| *name == wanted).and_then(|(_, value)| value);
     assert_eq!(value("SSH_ASKPASS_REQUIRE"), Some(OsStr::new("force")));
     assert_eq!(value("LAZY_WORKER_ASKPASS"), Some(layout.socket_file().as_os_str()));
@@ -451,7 +455,7 @@ fn argv_is_exact() {
         .get_envs()
         .find(|(name, _)| *name == "PATH")
         .and_then(|(_, value)| value);
-    assert_eq!(path, Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")));
+    assert_eq!(path.map(OsStr::to_owned), ssh_tools::environment().into_iter().find(|(name, _)| *name == "PATH").map(|(_, value)| value));
     // Only a dispatch and a pairing are plain calls: a link needs its name, and a shell has its own call.
     let base = scratch("argv exact");
     let layout = Layout::for_paths(base.clone(), None);
@@ -504,7 +508,7 @@ fn peers_at_one_destination_get_different_sockets_and_percent_is_escaped() {
         a.ends_with(&format!("/{}\"", "ab".repeat(16)))
             && b.ends_with(&format!("/{}\"", "cd".repeat(16)))
     );
-    assert!(a.starts_with("ControlPath=\"/tmp/lw 100%%/"), "{a}");
+    assert!(a.starts_with(&format!("ControlPath=\"{}/", rooted("/tmp/lw 100%%"))), "{a}");
     let none = build(&layout_at("/r", None), &device_host(), &peer(), Mode::Remote(RemoteCommand::Dispatch)).unwrap();
     assert!(none
         .get_args()
@@ -539,72 +543,78 @@ fn stderr_is_classified_into_codes() {
     }
 }
 
-fn sh(script: &str) -> Command {
-    let mut command = tool("/bin/sh");
-    command.args(["-c", script]);
-    command
-}
+/// How a call is fed, timed and cut, with small programs of Unix in place of ssh.
+#[cfg(unix)]
+mod execute {
+    use super::*;
 
-#[test]
-fn execute_feeds_stdin_and_reads_stdout() {
-    let echoed = run(tool("/bin/cat"), b"hello", Duration::from_secs(5)).unwrap();
-    assert_eq!(echoed, b"hello");
-}
+    fn sh(script: &str) -> Command {
+        let mut command = tool("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
 
-#[test]
-fn execute_maps_exit_codes() {
-    assert_eq!(
-        run(sh("exit 3"), b"", Duration::from_secs(5)),
-        Err("sshFailed")
-    );
-    let denied = sh("echo 'Permission denied (publickey).' >&2; exit 255");
-    assert_eq!(run(denied, b"", Duration::from_secs(5)), Err("sshDenied"));
-    // A remote program may print anything: only ssh's own failure code is read.
-    let spoof = sh("echo 'Permission denied' >&2; exit 1");
-    assert_eq!(run(spoof, b"", Duration::from_secs(5)), Err("sshFailed"));
-}
+    #[test]
+    fn execute_feeds_stdin_and_reads_stdout() {
+        let echoed = run(tool("/bin/cat"), b"hello", Duration::from_secs(5)).unwrap();
+        assert_eq!(echoed, b"hello");
+    }
 
-#[test]
-fn execute_kills_after_the_timeout_and_caps_output() {
-    let start = Instant::now();
-    assert_eq!(
-        run(sh("sleep 30"), b"", Duration::from_millis(200)),
-        Err("sshTimeout")
-    );
-    assert!(start.elapsed() < Duration::from_secs(5));
-    assert_eq!(
-        run(tool("/usr/bin/yes"), b"", Duration::from_secs(10)),
-        Err("sshOutputTooLarge")
-    );
-    let big = vec![0u8; MAX_INPUT + 1];
-    assert_eq!(
-        run(tool("/bin/cat"), &big, Duration::from_secs(1)),
-        Err("sshInputTooLarge")
-    );
-}
+    #[test]
+    fn execute_maps_exit_codes() {
+        assert_eq!(
+            run(sh("exit 3"), b"", Duration::from_secs(5)),
+            Err("sshFailed")
+        );
+        let denied = sh("echo 'Permission denied (publickey).' >&2; exit 255");
+        assert_eq!(run(denied, b"", Duration::from_secs(5)), Err("sshDenied"));
+        // A remote program may print anything: only ssh's own failure code is read.
+        let spoof = sh("echo 'Permission denied' >&2; exit 1");
+        assert_eq!(run(spoof, b"", Duration::from_secs(5)), Err("sshFailed"));
+    }
 
-#[test]
-fn stderr_is_capped() {
-    let done = execute(
-        sh("head -c 100000 /dev/zero | tr '\\0' x >&2"),
-        b"",
-        Duration::from_secs(5),
-    )
-    .unwrap();
-    assert_eq!(done.stderr.len(), STDERR_CAP);
+    #[test]
+    fn execute_kills_after_the_timeout_and_caps_output() {
+        let start = Instant::now();
+        assert_eq!(
+            run(sh("sleep 30"), b"", Duration::from_millis(200)),
+            Err("sshTimeout")
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            run(tool("/usr/bin/yes"), b"", Duration::from_secs(10)),
+            Err("sshOutputTooLarge")
+        );
+        let big = vec![0u8; MAX_INPUT + 1];
+        assert_eq!(
+            run(tool("/bin/cat"), &big, Duration::from_secs(1)),
+            Err("sshInputTooLarge")
+        );
+    }
+
+    #[test]
+    fn stderr_is_capped() {
+        let done = execute(
+            sh("head -c 100000 /dev/zero | tr '\\0' x >&2"),
+            b"",
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(done.stderr.len(), STDERR_CAP);
+    }
 }
 
 /// Renders the config, lets the local ssh check it, and prints the settings that apply.
 /// It connects to nothing.
 #[test]
 fn local_ssh_accepts_the_config() {
-    if !Path::new(SSH).exists() {
+    if !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let base = scratch("ssh g");
     let remote = base.join("100% remote");
     ensure_private_dir(&remote).unwrap();
-    let layout = Layout::for_paths(remote, Some(PathBuf::from("/tmp/lw-test-control")));
+    let layout = Layout::for_paths(remote, Some(PathBuf::from(rooted("/tmp/lw-test-control"))));
     let dropped = write_config(&layout).unwrap();
     eprintln!("dropped by the local ssh: {dropped:?}");
     let destination = Destination::new("someone", "studio.local", Some(2222)).unwrap();
@@ -621,11 +631,11 @@ fn local_ssh_accepts_the_config() {
         "stricthostkeychecking true",
         "identitiesonly yes",
         "identityagent none",
-        &format!("controlpath /tmp/lw-test-control/{}", "ab".repeat(16)),
+        &format!("controlpath {}/{}", rooted("/tmp/lw-test-control"), "ab".repeat(16)),
         "passwordauthentication no",
         "preferredauthentications publickey",
         "clearallforwardings yes",
-        "globalknownhostsfile /dev/null",
+        &format!("globalknownhostsfile {}", ssh_tools::NO_FILE),
         &format!("hostkeyalias lw-{}", "ab".repeat(16)),
     ] {
         assert!(
@@ -658,13 +668,13 @@ fn local_ssh_accepts_the_config() {
 
 #[test]
 fn local_ssh_accepts_the_pairing_config() {
-    if !Path::new(SSH).exists() {
+    if !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let base = scratch("ssh pair");
     let remote = base.join("100% remote");
     ensure_private_dir(&remote).unwrap();
-    let layout = Layout::for_paths(remote, Some(PathBuf::from("/tmp/lw-test-control")));
+    let layout = Layout::for_paths(remote, Some(PathBuf::from(rooted("/tmp/lw-test-control"))));
     write_pairing_config(&layout).unwrap();
     let destination = Destination::new("user", "10.0.0.9", Some(22)).unwrap();
     let mode = Mode::PrintConfig(Profile::Pairing);
@@ -697,11 +707,11 @@ fn local_ssh_accepts_the_pairing_config() {
 
 #[test]
 fn stop_master_succeeds_without_a_master() {
-    if !Path::new(SSH).exists() {
+    if !ssh_tools::SHARES_CONNECTIONS || !Path::new(ssh_tools::client()).exists() {
         return;
     }
     let base = scratch("stop");
-    let layout = Layout::for_paths(base.clone(), Some(PathBuf::from("/tmp/lw-test-none")));
+    let layout = Layout::for_paths(base.clone(), Some(PathBuf::from(rooted("/tmp/lw-test-none"))));
     write_config(&layout).unwrap();
     let destination = Destination::new("user", "example.invalid", None).unwrap();
     assert_eq!(stop_master(&layout, &destination, &peer()), Ok(()));
@@ -848,6 +858,9 @@ fn a_pairing_sends_lw_and_its_first_line_and_its_host_file_goes_after() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "lw|{\"op\":\"pair\"}\n", "{}", String::from_utf8_lossy(&output.stderr));
     drop(call);
     assert!(!path.exists());
+    // What this side hears of the key of the host is the key of that sshd, whoever asks.
+    let heard = crate::remote::known_hosts::host_key(&layout, &destination).unwrap();
+    assert!(fs::read_to_string(base.join("host_key.pub")).unwrap().contains(&heard.key));
     drop(sshd);
     fs::remove_dir_all(base).unwrap();
 }
@@ -884,8 +897,7 @@ impl crate::remote::server::Handler for Answering {
         caller: Option<&crate::remote::askpass::Caller>,
         prompt: &str,
     ) -> Result<crate::remote::device_key::Secret, &'static str> {
-        // SAFETY: `getpid` takes no arguments.
-        let app = unsafe { libc::getpid() };
+        let app = std::process::id() as i32;
         let answer = crate::remote::askpass::answer(caller, crate::remote::askpass::program().as_deref(), app, prompt, &self.key, || {
             crate::remote::device_key::store().get(&self.device).ok().flatten()
         });
@@ -1016,7 +1028,6 @@ fn built_program() -> Option<PathBuf> {
 
 fn rig(label: &str) -> Option<Rig> {
     use crate::remote::{askpass, log::Log, pairing::Pairing, peers::Peers, server::Server};
-    use std::os::unix::fs::PermissionsExt;
     let built = built_program()?;
     // Every test that sets it names the same program, so tests may run at once.
     *askpass::TEST_PROGRAM.lock().ok()? = Some(built);
@@ -1024,23 +1035,17 @@ fn rig(label: &str) -> Option<Rig> {
     let base = PathBuf::from(format!("/tmp/lw-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     fs::create_dir(&base).ok()?;
-    fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).ok()?;
+    crate::platform::make_private(&base).ok()?;
     // The app socket sits where the built program looks for it from this home folder.
     let home = base.join("h");
-    let remote = home.join("Library/Application Support").join(crate::remote::helper::IDENTIFIER).join("remote");
+    let remote = home.join("Library/Application Support").join(crate::remote::app_socket::IDENTIFIER).join("remote");
     fs::create_dir_all(remote.parent()?).ok()?;
     ensure_private_dir(&remote).ok()?;
     let control = base.join("c");
     ensure_private_dir(&control).ok()?;
     let layout = Layout::for_paths(remote.clone(), Some(control));
-    // The folder carries the backup mark already, so the identity does not wait on `tmutil`,
-    // which takes about 12 s for a new folder.
-    let marked = crate::spawn::command("/usr/bin/xattr")
-        .args(["-w", crate::remote::identity::EXCLUDE_ATTRIBUTE, "com.apple.backupd"])
-        .arg(&remote)
-        .status()
-        .ok()?;
-    assert!(marked.success());
+    // The folder is out of the backups already, so the identity does not wait for the system, about 12 s on macOS.
+    crate::platform::mark_out_of_backup(&remote);
     let identity = crate::remote::identity::load_or_create(&layout).ok()?;
     let peers = Arc::new(Peers::open(remote.join("peers.json")).ok()?);
     let log = Arc::new(Log::open(remote.join("log.jsonl")).ok()?);
@@ -1070,7 +1075,7 @@ fn rig(label: &str) -> Option<Rig> {
         log: log.clone(),
         hub_channels: hub_channels.clone(),
     };
-    if layout.socket_file() != crate::remote::helper::socket_path(&home) {
+    if layout.socket_file() != crate::remote::app_socket::socket_path(&home.join("Library/Application Support")) {
         eprintln!("skipped: the app socket does not fit where the program looks for it");
         return None;
     }
@@ -1387,8 +1392,8 @@ fn the_hub_serves_a_device_over_one_link_for_each_service_that_only_the_hub_open
     let streams: Arc<dyn DeviceStreams> = Arc::new(HubStreams(rig.hub_channels.clone()));
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened = lines.clone();
-    let open = move |_: &str, line: &str| {
-        opened.lock().unwrap().push(line.to_owned());
+    let open = move |_: &str, run: &crate::platform::Run| {
+        opened.lock().unwrap().push(run.args[1].to_string_lossy().into_owned());
         Ok(())
     };
     device.launch_device(ID_A, &stand_in, &Client::ClaudeCode, None, "/bin/zsh", crate::providers::Delivery::Open(&open, None), streams.clone()).unwrap();
@@ -1651,8 +1656,8 @@ fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cu
     });
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened = lines.clone();
-    let open = move |_: &str, line: &str| {
-        opened.lock().unwrap().push(line.to_owned());
+    let open = move |_: &str, run: &crate::platform::Run| {
+        opened.lock().unwrap().push(run.args[1].to_string_lossy().into_owned());
         Ok(())
     };
     controller
@@ -1743,7 +1748,7 @@ fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cu
     assert!(target.log().iter().all(|entry| entry.device.as_deref() == Some(ID_A)));
     assert!(controller.log().iter().any(|entry| entry.device.as_deref() == Some(peer().as_str()) && entry.status == 200));
     // A caller that is not our program is refused at the app socket.
-    let mut stranger = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
+    let mut stranger = crate::platform::LocalStream::connect(rig.layout.socket_file()).unwrap();
     stranger.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     writeln!(stranger, "{}", serde_json::json!({ "hello": { "peer": ID_A, "stream": "mux:provider:p-kimi" } })).unwrap();
     let mut answer = String::new();
@@ -1812,8 +1817,8 @@ fn a_tunnel_through_the_pass_through_of_another_device_carries_bytes_both_ways_a
     });
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened = lines.clone();
-    let open = move |_: &str, line: &str| {
-        opened.lock().unwrap().push(line.to_owned());
+    let open = move |_: &str, run: &crate::platform::Run| {
+        opened.lock().unwrap().push(run.args[1].to_string_lossy().into_owned());
         Ok(())
     };
     controller.launch_pass_through(peer().as_str(), &Client::ClaudeCode, "/bin/zsh", crate::providers::Delivery::Open(&open, None), streams).unwrap();
@@ -2126,7 +2131,7 @@ fn the_encrypted_device_key_logs_in_through_our_askpass_only() {
     let accepted = fs::read_to_string(&sshd.log).unwrap();
     assert_eq!(accepted.matches("Accepted publickey").count(), 1, "{accepted}");
     // This test is not our program under our ssh, so the app answers it nothing.
-    let mut stream = std::os::unix::net::UnixStream::connect(layout.socket_file()).unwrap();
+    let mut stream = crate::platform::LocalStream::connect(layout.socket_file()).unwrap();
     // Before the hello: once the server has answered and closed, macOS refuses socket options.
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let prompt = askpass::expected_prompt(&layout.private_key());
@@ -2295,15 +2300,14 @@ fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
     // Nothing under the terminal program: the ssh is a child of the app, and its arguments say only `lw`.
     let program_pid = i32::try_from(terminal.child.id()).unwrap();
     assert!(children_of(program_pid).is_empty(), "the terminal program started {:?}", children_of(program_pid));
-    // SAFETY: `getpid` takes no arguments.
-    let app = unsafe { libc::getpid() };
+    let app = std::process::id() as i32;
     let processes = crate::platform::system().processes;
     // The tests share this process, so the ssh children of other tests show here too: keep the
     // ones of this rig, which name their host file under its folder, and skip one that ended meanwhile.
     let mut ssh = Vec::new();
     for pid in children_of(app) {
         let id = crate::platform::ProcessId(pid as u32);
-        if processes.program(id).is_none_or(|path| path != Path::new(SSH)) {
+        if processes.program(id).is_none_or(|path| path != Path::new(ssh_tools::client())) {
             continue;
         }
         let Some(args) = processes.arguments(id) else { continue };
@@ -2334,7 +2338,7 @@ fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
     }
     // This test is not our program: a fresh token is refused to it.
     let fresh = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
-    let mut stream = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
+    let mut stream = crate::platform::LocalStream::connect(rig.layout.socket_file()).unwrap();
     // Before the hello: once the server has answered and closed, macOS refuses socket options.
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     writeln!(stream, "{}", serde_json::json!({ "hello": { "attach": { "peer": peer().as_str(), "token": fresh } } })).unwrap();
@@ -2396,8 +2400,7 @@ fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
     }
     terminal.type_line("\x03");
     let until = Instant::now() + crate::test_support::WAIT_BOUND;
-    // SAFETY: signal 0 only checks that the process exists.
-    while unsafe { libc::kill(job, 0) } == 0 {
+    while crate::platform::process_exists(job) {
         assert!(Instant::now() < until, "Ctrl-C did not reach the foreground job");
         thread::sleep(Duration::from_millis(10));
     }
@@ -2422,6 +2425,7 @@ fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
 /// The terminal program puts its terminal in raw mode while the shell runs, sends the new size
 /// of the window on SIGWINCH, and puts the terminal back when a signal ends it, so the person's
 /// terminal is never left raw.
+#[cfg(unix)]
 #[test]
 fn the_terminal_program_sends_resizes_and_restores_its_terminal_when_a_signal_ends_it() {
     use crate::{devices::ShellUntil, remote::peers::testing::ID_A};

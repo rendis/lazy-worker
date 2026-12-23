@@ -1,4 +1,5 @@
 // The sample sessions of the tools, and the sample status of Keep awake and Appear active.
+import { system } from "../system";
 import {
   type ActivityAwake, type CaffeinateFlag, type CaffeinateSettings, type LidStatus, type MeetingsState, type Preferences, type RunFor,
   type Status, type Statuses, offStatus,
@@ -37,6 +38,7 @@ export function previewStatus(id: ToolId): Status {
 
 /** `?meetings=processor` or `?meetings=system-version` shows a device that cannot follow meetings. */
 export function previewMeetingReason(): MeetingsState["reason"] {
+  if (!system.can.meetings) return "system";
   const asked = previewQuery.get("meetings");
   return asked === "processor" ? "processor" : asked === "system-version" ? "systemVersion" : null;
 }

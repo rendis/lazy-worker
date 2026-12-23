@@ -1,8 +1,8 @@
-//! The macOS adapter of `UserSession`. Not done yet: it answers as the unsupported adapter.
+//! The macOS adapter of `UserSession`: the user database, as on any Unix.
 
-use crate::platform::{unsupported, UserSession};
+use crate::platform::{unix::user_session::Session, UserSession};
 use std::sync::Arc;
 
 pub fn adapter() -> Arc<dyn UserSession> {
-    unsupported::user_session()
+    Arc::new(Session::of_this_user())
 }

@@ -1,9 +1,8 @@
 mod apps;
 mod server;
 
-pub use apps::{desktop_bundle, BuiltIn, desktop_launch, desktop_line, detect, launch, network, open_in_terminal, plan_command, quit_running_app, running_app_pid, DesktopLaunch, Installs, SystemDesktop};
+pub use apps::{desktop_bundle, BuiltIn, desktop_launch, desktop_line, detect, launch, network, open_in_terminal, plan_command, quit_running_app, running_app_pid, Installs, SystemDesktop};
 pub use server::{LogEntry, Peer, Streams};
-pub(crate) use server::interfaces::own_interfaces;
 
 use serde::{Deserialize, Serialize};
 use server::Server;
@@ -834,11 +833,10 @@ mod tests {
         assert_eq!(apps::plan_command(&settings, "claude-code").unwrap(), "claude");
         settings.apps[1].route = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into(), via: None };
         assert_eq!(apps::plan_command(&settings, "claude-code"), Err("localOnly"));
-        assert_eq!(
-            desktop_line("claude-app").unwrap(),
-            "open -b com.anthropic.claudefordesktop --env HTTPS_PROXY=http://127.0.0.1:<port> --env HTTP_PROXY=http://127.0.0.1:<port> \
-             --env NO_PROXY=localhost,127.0.0.1,::1 --args --proxy-server=http://127.0.0.1:<port> '--proxy-bypass-list=localhost;127.0.0.1;::1'"
-        );
+        // The line of a desktop app is the one of this system, with the port of a launch that is still to come.
+        let line = desktop_line("claude-app").unwrap();
+        assert_eq!(line.matches("127.0.0.1:<port>").count(), 3, "{line}");
+        assert!(!line.contains("127.0.0.1:0"));
     }
 
     #[test]

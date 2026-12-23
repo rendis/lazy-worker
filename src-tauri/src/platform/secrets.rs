@@ -19,4 +19,8 @@ pub trait SecretStore: Send + Sync {
     fn has(&self, name: SecretName) -> Result<bool, Code>;
     /// Deleting a secret that is not there succeeds.
     fn delete(&self, name: SecretName) -> Result<(), Code>;
+    /// Whether the system may stop a read to ask the person, so the app first says why it reads (`keychain_gate`).
+    fn asks_person(&self) -> bool {
+        false
+    }
 }

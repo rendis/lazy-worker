@@ -130,7 +130,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
     // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
     // select, so they move to its card.
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
-    const bar = h("div", { class: "device-actions" }, ...(item.self ? [] : (content as ReturnType<typeof remoteBody>).actions), mailbox.root, open.root, more.root);
+    const bar = h("div", { class: "device-actions" }, ...(item.self ? [] : (content as ReturnType<typeof remoteBody>).actions), mailbox.root, desktop.system.can.deviceWindows && open.root, more.root);
     const paneHead = h("div", { class: "pane-head" }, kindTile(item.kind),
       h("div", { class: "pane-title" },
         item.self ? h("span", { class: "device-line" }, oneLine(paneName), h("span", { class: "device-badge" }, t("thisDevice"))) : oneLine(paneName),
@@ -161,7 +161,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
         if (current.self) {
           const data = current.data as DevicesOverview["thisDevice"];
           const count = data.controllers.length;
-          const summary = accessMissing() ? t("thisSummaryOff")
+          const summary = !desktop.system.can.remoteLogin ? t("thisSummaryConnects") : accessMissing() ? t("thisSummaryOff")
             : count === 0 ? t("thisSummaryOn").replace(" · {count}", "") : fill(t("thisSummaryOn"), { count: fill(t(count === 1 ? "controllersOne" : "controllersMany"), { count }) });
           setText(sub, summary);
           setText(paneSub, summary);

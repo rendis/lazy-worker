@@ -6,6 +6,7 @@
 pub mod access;
 pub mod advert;
 pub mod app_route;
+pub mod app_socket;
 pub mod askpass;
 pub mod attach;
 pub mod authorized_keys;
@@ -15,6 +16,7 @@ pub mod destination;
 pub mod device_key;
 pub mod discovery;
 pub mod files;
+#[cfg(any(unix, test))]
 pub mod helper;
 pub mod hub;
 pub mod hub_channels;
@@ -48,10 +50,10 @@ pub mod user_auth;
 pub mod window;
 pub mod wire;
 
+use crate::platform;
 use std::{
-    fs::{self, DirBuilder, OpenOptions},
+    fs,
     io::{ErrorKind, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
@@ -71,12 +73,12 @@ impl Layout {
     pub fn open(config_dir: &Path, temp_dir: &Path) -> Result<Self, &'static str> {
         let remote = config_dir.join("remote");
         ensure_private_dir(&remote)?;
-        let socket = socket_path(&remote, our_uid());
+        let socket = socket_path(&remote);
         if let Some(directory) = socket.parent().filter(|_| !socket.starts_with(&remote)) {
             ensure_private_dir(directory)?;
         }
         let mut control = None;
-        for candidate in control_candidates(temp_dir, our_uid()) {
+        for candidate in control_candidates(temp_dir) {
             if socket_fits(&candidate) && ensure_private_dir(&candidate).is_ok() {
                 control = Some(candidate);
                 break;
@@ -91,7 +93,7 @@ impl Layout {
 
     #[cfg(test)]
     pub fn for_paths(remote: PathBuf, control: Option<PathBuf>) -> Self {
-        let socket = socket_path(&remote, our_uid());
+        let socket = socket_path(&remote);
         Self {
             remote,
             socket,
@@ -177,18 +179,18 @@ const SESSION_PREFIX: &str = if cfg!(feature = "local-preview") { "lw-preview" }
 
 /// Where the app socket is, given the `remote` directory of the app. The helper and the app
 /// both apply this one rule, so they agree without talking. A path that is too long for a
-/// socket (`platform::channel_path`) moves to `/tmp/lw-<uid>`, a private directory.
-pub(crate) fn socket_path(remote_dir: &Path, uid: u32) -> PathBuf {
-    crate::platform::channel_path(remote_dir, SOCKET_NAME).unwrap_or_else(|_| PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{uid}/{SOCKET_NAME}")))
+/// socket (`platform::channel_path`) moves to `platform::short_private_dir`.
+pub(crate) fn socket_path(remote_dir: &Path) -> PathBuf {
+    platform::channel_path(remote_dir, SOCKET_NAME).unwrap_or_else(|_| platform::short_private_dir(SESSION_PREFIX).join(SOCKET_NAME))
 }
 
-/// The per-user temp directory first. Its path is too long for a socket on macOS, so a private
-/// directory in `/tmp` follows. Its sticky bit stops other users from replacing ours.
-fn control_candidates(temp_dir: &Path, uid: u32) -> Vec<PathBuf> {
-    vec![
-        temp_dir.join(format!("{SESSION_PREFIX}-ssh")),
-        PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{uid}")),
-    ]
+/// The per-user temp directory first. Its path is too long for a socket on macOS, so the short
+/// private directory follows. None where ssh cannot share a connection.
+fn control_candidates(temp_dir: &Path) -> Vec<PathBuf> {
+    if !platform::ssh_tools::SHARES_CONNECTIONS {
+        return Vec::new();
+    }
+    vec![temp_dir.join(format!("{SESSION_PREFIX}-ssh")), platform::short_private_dir(SESSION_PREFIX)]
 }
 
 /// The longest name that ssh binds in the control directory. It binds a temporary name first:
@@ -201,12 +203,8 @@ fn socket_fits(directory: &Path) -> bool {
 
 /// Whether the process at the other end of a local channel runs as this user, as the kernel says.
 /// Nothing where the system names no peer, and the caller then refuses the connection.
-pub(crate) fn peer_is_this_user(stream: &std::os::unix::net::UnixStream) -> bool {
+pub(crate) fn peer_is_this_user(stream: &crate::platform::LocalStream) -> bool {
     crate::platform::peer(stream).is_some_and(|peer| peer.user == crate::platform::this_user())
-}
-
-extern "C" {
-    fn geteuid() -> u32;
 }
 
 /// Unix seconds now.
@@ -216,38 +214,12 @@ pub(crate) fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// The user id of this process, for the owner of a file and a private directory in `/tmp`. Peers
-/// compare users through `peer_is_this_user`.
-pub(crate) fn our_uid() -> u32 {
-    // SAFETY: `geteuid` takes no arguments, cannot fail, and touches no memory.
-    unsafe { geteuid() }
-}
-
-/// Creates the directory with mode 0700. Fixes the mode of an existing one that we own and
-/// refuses one that someone else owns or that is a link.
-pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), &'static str> {
-    match DirBuilder::new().recursive(true).mode(0o700).create(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-        Err(_) => return Err("remoteIo"),
-    }
-    let meta = fs::symlink_metadata(path).map_err(|_| "remoteIo")?;
-    if !meta.is_dir() {
-        return Err("remoteDirInvalid");
-    }
-    if meta.uid() != our_uid() {
-        return Err("remoteDirOwner");
-    }
-    if meta.mode() & 0o077 != 0 {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|_| "remoteIo")?;
-    }
-    Ok(())
-}
+pub(crate) use platform::ensure_private_dir;
 
 /// Checks a regular file that we own and that group and others cannot touch.
 pub(crate) fn check_private_file(path: &Path) -> Result<(), &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "remoteIo")?;
-    if !meta.is_file() || meta.uid() != our_uid() || meta.mode() & 0o077 != 0 {
+    if !meta.is_file() || platform::check_private(path).is_err() {
         return Err("remoteFileUnsafe");
     }
     Ok(())
@@ -267,11 +239,7 @@ fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf, &'static str> {
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let write = || -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
+        let mut file = platform::open_private(&temp, true)?;
         file.write_all(bytes)?;
         file.sync_all()
     };
@@ -352,6 +320,7 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_control_directory_must_hold_the_names_that_ssh_binds() {
         assert!(socket_fits(Path::new("/tmp/lw-501")));
@@ -364,27 +333,28 @@ mod tests {
     #[test]
     fn the_socket_stays_in_the_app_directory_when_its_path_fits() {
         let remote = Path::new("/Users/me/Library/Application Support/com.rendis.lazyworker/remote");
-        assert_eq!(socket_path(remote, 501), remote.join("app.sock"));
+        assert_eq!(socket_path(remote), remote.join("app.sock"));
         let max = crate::platform::CHANNEL_PATH_MAX;
         let edge = format!("/{}/app.sock", "a".repeat(max - "/app.sock".len() - 1));
         assert_eq!(edge.len(), max);
         let edge_dir = Path::new(&edge).parent().unwrap().to_owned();
-        assert_eq!(socket_path(&edge_dir, 501), Path::new(&edge));
+        assert_eq!(socket_path(&edge_dir), Path::new(&edge));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_socket_path_that_is_too_long_moves_to_a_private_directory_for_both_sides() {
         let long = format!("/Users/{}/Library/Application Support/com.rendis.lazyworker/remote", "n".repeat(60));
         let max = crate::platform::CHANNEL_PATH_MAX;
         assert!(Path::new(&long).join("app.sock").as_os_str().len() > max);
         let expected = if cfg!(feature = "local-preview") { "lw-preview" } else { "lw" };
-        assert_eq!(socket_path(Path::new(&long), 501), PathBuf::from(format!("/tmp/{expected}-501/app.sock")));
-        let candidates = control_candidates(Path::new("/private"), 501);
+        assert_eq!(socket_path(Path::new(&long)), platform::short_private_dir(expected).join("app.sock"));
+        let candidates = control_candidates(Path::new("/private"));
         assert_eq!(candidates[0], PathBuf::from(format!("/private/{expected}-ssh")));
-        assert_eq!(candidates[1], PathBuf::from(format!("/tmp/{expected}-501")));
+        assert_eq!(candidates[1], platform::short_private_dir(expected));
         // One byte over the edge moves it too.
         let over = format!("/{}", "a".repeat(max - "/app.sock".len()));
-        assert_eq!(socket_path(Path::new(&over), 7), PathBuf::from(format!("/tmp/{expected}-7/app.sock")));
+        assert_eq!(socket_path(Path::new(&over)), platform::short_private_dir(expected).join("app.sock"));
     }
 
     #[test]
@@ -393,19 +363,19 @@ mod tests {
         let short = Path::new("/Users/me");
         let remote = short
             .join("Library/Application Support")
-            .join(helper::IDENTIFIER)
+            .join(app_socket::IDENTIFIER)
             .join("remote");
-        assert_eq!(helper::socket_path(short), socket_path(&remote, our_uid()));
-        assert_eq!(helper::socket_path(short), remote.join("app.sock"));
+        assert_eq!(app_socket::socket_path(&short.join("Library/Application Support")), socket_path(&remote));
+        assert_eq!(app_socket::socket_path(&short.join("Library/Application Support")), remote.join("app.sock"));
         // A long home: both fall back to the same directory.
         let long = PathBuf::from(format!("/Users/{}", "n".repeat(60)));
         let remote = long
             .join("Library/Application Support")
-            .join(helper::IDENTIFIER)
+            .join(app_socket::IDENTIFIER)
             .join("remote");
-        let expected = PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{}/app.sock", our_uid()));
-        assert_eq!(helper::socket_path(&long), expected);
-        assert_eq!(socket_path(&remote, our_uid()), expected);
+        let expected = platform::short_private_dir(SESSION_PREFIX).join("app.sock");
+        assert_eq!(app_socket::socket_path(&long.join("Library/Application Support")), expected);
+        assert_eq!(socket_path(&remote), expected);
     }
 
     #[test]
@@ -415,25 +385,26 @@ mod tests {
         fs::create_dir_all(&long).unwrap();
         let layout = Layout::open(&long, &crate::test_support::temp_root()).unwrap();
         let socket = layout.socket_file();
-        assert_eq!(socket, PathBuf::from(format!("/tmp/{SESSION_PREFIX}-{}/app.sock", our_uid())));
+        assert_eq!(socket, platform::short_private_dir(SESSION_PREFIX).join("app.sock"));
         let directory = socket.parent().unwrap();
-        assert_eq!(fs::metadata(directory).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(directory).unwrap().uid(), our_uid());
+        assert_eq!(crate::platform::file_mode(directory).unwrap(), 0o700);
+        assert_eq!(platform::check_private(directory), Ok(()));
         fs::remove_dir_all(base).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn layout_opens_private_directories_with_a_socket_path_that_fits() {
         let base = testing::scratch("open");
         let layout = Layout::open(&base, &crate::test_support::temp_root()).unwrap();
         assert_eq!(
-            fs::metadata(layout.remote_dir()).unwrap().mode() & 0o777,
+            crate::platform::file_mode(layout.remote_dir()).unwrap(),
             0o700
         );
         let control = layout.control_dir().expect("a socket directory fits");
         assert!(socket_fits(control));
-        assert_eq!(fs::metadata(control).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(control).unwrap().uid(), our_uid());
+        assert_eq!(crate::platform::file_mode(control).unwrap(), 0o700);
+        assert_eq!(platform::check_private(control), Ok(()));
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -442,17 +413,17 @@ mod tests {
         let base = testing::scratch("dir");
         let dir = base.join("a").join("remote");
         ensure_private_dir(&dir).unwrap();
-        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(crate::platform::file_mode(&dir).unwrap(), 0o700);
+        crate::platform::open_to_everyone(&dir).unwrap();
         ensure_private_dir(&dir).unwrap();
-        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(crate::platform::file_mode(&dir).unwrap(), 0o700);
         fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn private_dir_refuses_a_link_and_a_file() {
         let base = testing::scratch("link");
-        std::os::unix::fs::symlink(&base, base.join("link")).unwrap();
+        crate::platform::symlink(&base, base.join("link")).unwrap();
         assert_eq!(
             ensure_private_dir(&base.join("link")),
             Err("remoteDirInvalid")
@@ -474,13 +445,13 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"one");
         write_atomic(&path, b"three").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"three");
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(crate::platform::file_mode(&path).unwrap(), 0o600);
         assert_eq!(
             fs::read_dir(&base).unwrap().count(),
             1,
             "no temp file is left"
         );
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::platform::open_to_everyone(&path).unwrap();
         assert_eq!(check_private_file(&path), Err("remoteFileUnsafe"));
         fs::remove_dir_all(base).unwrap();
     }

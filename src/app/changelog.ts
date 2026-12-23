@@ -4,6 +4,7 @@ import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { desktop } from "../bridge/desktop";
+import { system } from "../bridge/system";
 import { h, icon } from "../ui/dom";
 import { isNews, runningBeta } from "./versions";
 
@@ -11,14 +12,21 @@ import { isNews, runningBeta } from "./versions";
 // Settings opens the one of the running version, with a link to every version on GitHub, and the panel shows the new
 // ones once after an update.
 
-type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard" };
+type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard"; /** The only system it is for. Without it, every one. */ on?: "macos" | "windows" };
 export type Release = { version: string; date: string; changes: readonly Change[] };
+
+/** The changes from before Lazy Worker ran on Windows, or of a tool that Windows does not have. */
+const macos = (changes: readonly Change[]): Change[] => changes.map(change => ({ ...change, on: "macos" }));
 
 export const releases: readonly Release[] = [
   {
     version: "1.0.0",
     date: "2026-12-22",
     changes: [
+      { en: "Lazy Worker is on Windows: keep the device awake, open Claude and Codex with your own providers, and use the terminal and the internet of your Mac. Help says what Windows does not do yet.",
+        es: "Lazy Worker está en Windows: mantén el dispositivo despierto, abre Claude y Codex con tus propios proveedores y usa la terminal y el internet de tu Mac. Ayuda dice qué no hace Windows todavía.",
+        on: "windows" },
+      ...macos([
       { en: "Open Boards from Home to sketch on an infinite canvas, connect notes and shapes, and replay a diagram in drawing order. Boards save automatically in an encrypted library on this device, and you can export and import them as .lwboard files or turn handwriting into text.",
         es: "Abre Pizarras desde Inicio para dibujar en un lienzo infinito, conectar notas y figuras y reproducir un diagrama en el orden en que lo dibujaste. Las pizarras se guardan automáticamente en una biblioteca cifrada en este dispositivo, y puedes exportarlas e importarlas como archivos .lwboard o pasar tu escritura a mano a texto.",
         tool: "whiteboard" },
@@ -221,13 +229,18 @@ export const releases: readonly Release[] = [
         es: "También puedes instalar o actualizar con un comando en la Terminal." },
       { en: "The setup guide explains why Lazy Worker uses your keychain before macOS asks.",
         es: "La guía de inicio explica por qué Lazy Worker usa tu llavero antes de que macOS lo pida." },
-    ],
+      ])],
   },
 ];
 
+/** The releases with a change for this system, and only those changes. */
+const ownReleases: readonly Release[] = releases
+  .map(release => ({ ...release, changes: release.changes.filter(({ on }) => !on || on === system.name) }))
+  .filter(release => release.changes.length > 0);
+
 /** The releases a user has not seen, from the one after `seen` up to the running one. */
 export function releasesSince(seen: string | null, current: string): Release[] {
-  return releases.filter(({ version }) => isNews(version, seen, current));
+  return ownReleases.filter(({ version }) => isNews(version, seen, current));
 }
 
 /** The sections of `shown`, newest first, with a link to the tool a change adds. */
@@ -254,7 +267,7 @@ export function mountChangelog({ translate, language, version, onClose }: {
   const overlay = document.getElementById("changelog-window")!;
   const list = document.getElementById("changelog-list")!;
   const close = document.querySelector<HTMLButtonElement>("#changelog-close")!;
-  let shown: readonly Release[] = releases;
+  let shown: readonly Release[] = ownReleases;
 
   // Under the list: every version, with its full notes, on GitHub.
   const more = textLink({
@@ -279,7 +292,7 @@ export function mountChangelog({ translate, language, version, onClose }: {
   function current(): readonly Release[] {
     const running = version();
     const own = running ? releasesSince(null, running) : [];
-    return own.length ? own : releases.slice(0, 1);
+    return own.length ? own : ownReleases.slice(0, 1);
   }
 
   // What's new in Settings > About: a plain row with a chevron that opens this window at the running version.
@@ -292,7 +305,7 @@ export function mountChangelog({ translate, language, version, onClose }: {
   row.addEventListener("click", () => open(current(), row));
 
   function open(only?: readonly Release[], from?: HTMLElement): void {
-    shown = only ?? releases;
+    shown = only ?? ownReleases;
     render();
     list.scrollTop = 0;
     if (!dialog.isOpen()) dialog.open(from, close);

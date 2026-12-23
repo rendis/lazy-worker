@@ -2398,8 +2398,12 @@ dependencies = [
  "unicode-normalization",
  "webrtc-audio-processing",
  "webrtc-audio-processing-config",
+ "webview2-com",
+ "windows",
+ "windows-sys 0.61.2",
  "yamux",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -6337,6 +6341,7 @@ checksum = "63e50f7b2212e4635244be3c363b53273d159f2523eb7db3096c1d2861c1b603"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",

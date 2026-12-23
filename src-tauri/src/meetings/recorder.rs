@@ -15,7 +15,6 @@ use super::{
     capture::{
         self,
         losses::{Losses, Reason},
-        echo::{Aec3, EchoCanceller, Passthrough},
         Pipeline, Signal, Sink,
     },
     detect::{self, Detector, KnownApp, Step},
@@ -23,7 +22,7 @@ use super::{
     vault::{Meta, RecordingGuard, Vault},
     Recording,
 };
-use crate::platform::{AudioSession, Channel, Code, Command, Event, MeetingAudio, Message, Route, Source};
+use crate::platform::{echo::{EchoCanceller, Passthrough}, AudioSession, Channel, Code, Command, Event, MeetingAudio, Message, Route, Source};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -705,8 +704,8 @@ impl Engine {
             Some(active) if self.live.is_none() => (active.id.clone(), active.losses.clone(), active.source.clone(), active.missing_microphone),
             _ => return,
         };
-        let (canceller, echo_broken): (Box<dyn EchoCanceller>, bool) = match Aec3::new() {
-            Ok(canceller) => (Box::new(canceller), false),
+        let (canceller, echo_broken): (Box<dyn EchoCanceller>, bool) = match self.recorder.audio.echo_canceller() {
+            Ok(canceller) => (canceller, false),
             // A device where the engine cannot start still records. A little echo is better than no recording.
             Err(_) => (Box::new(Passthrough), true),
         };

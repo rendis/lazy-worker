@@ -122,6 +122,7 @@ impl Stream {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_replayed_call_comes_out_aligned_without_the_echo_and_the_meeting_is_kept() {
     // The recordings come as WAV files in memory, through the fake replay.

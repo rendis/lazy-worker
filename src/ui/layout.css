@@ -1,6 +1,7 @@
 @import "./confirm-card.css";
 /* `--main-pad-top` is the room above every view. The section tabs and the sticky Devices header are placed from it. */
 main {
+  position: relative; /* It holds what is hidden for the eye only too, which would make the page itself scroll. */
   --card-width: 260px;
   --main-pad-top: clamp(24px, 4.2vh, 54px);
   container: workspace / inline-size;

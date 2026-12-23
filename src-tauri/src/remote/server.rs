@@ -4,12 +4,12 @@
 //! again, so a removed or downgraded device loses access on its next request, on the same open
 //! connection. The socket answers only our own user.
 
+use crate::platform::{self, LocalListener, LocalStream};
 use super::{
     askpass,
     device_key::Secret,
     identity::DeviceId,
     log::{Entry, Log},
-    our_uid,
     pake::SESSION_TIMEOUT,
     pairing::Pairing,
     peer_is_this_user,
@@ -26,10 +26,6 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{BufReader, Cursor, Read, Write},
-    os::unix::{
-        fs::{FileTypeExt, MetadataExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
-    },
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -275,7 +271,7 @@ enum Use {
 /// or removing ends them.
 struct Open {
     peer: String,
-    stream: UnixStream,
+    stream: LocalStream,
     kind: Use,
 }
 
@@ -363,19 +359,20 @@ impl Server {
         let name = path.file_name().and_then(|name| name.to_str()).ok_or("remoteIo")?;
         crate::platform::channel_path(directory, name)?;
         let meta = fs::symlink_metadata(directory).map_err(|_| "remoteIo")?;
-        if !meta.is_dir() || meta.uid() != our_uid() || meta.mode() & 0o077 != 0 {
+        if !meta.is_dir() || platform::check_private(directory).is_err() {
             return Err("remoteDirInvalid");
         }
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.file_type().is_socket() && meta.uid() == our_uid() => {
+        match platform::is_our_channel(&path) {
+            // A socket that a past run left.
+            Ok(true) => {
                 fs::remove_file(&path).map_err(|_| "remoteIo")?;
             }
             Ok(_) => return Err("socketPathBusy"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err("remoteIo"),
         }
-        let listener = UnixListener::bind(&path).map_err(|_| "socketBindFailed")?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|_| "remoteIo")?;
+        let listener = LocalListener::bind(&path).map_err(|_| "socketBindFailed")?;
+        crate::platform::make_private(&path).map_err(|_| "remoteIo")?;
         let shared = Arc::new(Shared {
             peers,
             log,
@@ -461,11 +458,11 @@ impl Server {
         self.close_all();
         let _ = fs::remove_file(&self.path);
         // A connection wakes the accept thread, so it sees the flag and ends.
-        let _ = UnixStream::connect(&self.path);
+        let _ = LocalStream::connect(&self.path);
     }
 }
 
-fn accept(listener: UnixListener, shared: Arc<Shared>) {
+fn accept(listener: LocalListener, shared: Arc<Shared>) {
     for stream in listener.incoming() {
         if shared.stopped.load(Ordering::SeqCst) {
             break;
@@ -498,7 +495,7 @@ fn register(
     slot: &mut Slot,
     name: &str,
     max: usize,
-    stream: UnixStream,
+    stream: LocalStream,
     kind: Use,
 ) -> Result<(), ()> {
     let mut open = shared.lock();
@@ -522,7 +519,7 @@ fn register(
 
 /// Runs one pairing session. It has `limits.session` in all, from the hello, and its start
 /// message must come within `limits.start`.
-fn serve_pairing(reader: BufReader<Dripped>, mut writer: UnixStream, shared: &Shared) {
+fn serve_pairing(reader: BufReader<Dripped>, mut writer: LocalStream, shared: &Shared) {
     // The start message may have come in the same read as the hello, so keep what is buffered.
     let buffered = reader.buffer().to_vec();
     let stream = reader.into_inner().stream;
@@ -543,8 +540,8 @@ fn serve_pairing(reader: BufReader<Dripped>, mut writer: UnixStream, shared: &Sh
 /// when the peer is removed, when all access is cut, or when it quits.
 fn serve_shell(
     mut reader: BufReader<Dripped>,
-    mut writer: UnixStream,
-    registered: UnixStream,
+    mut writer: LocalStream,
+    registered: LocalStream,
     slot: &mut Slot,
     shared: &Shared,
     id: &str,
@@ -595,8 +592,8 @@ fn serve_shell(
 /// with the server id and nothing else.
 fn serve_stream(
     reader: BufReader<Dripped>,
-    mut writer: UnixStream,
-    registered: UnixStream,
+    mut writer: LocalStream,
+    registered: LocalStream,
     slot: &mut Slot,
     shared: &Arc<Shared>,
     id: &str,
@@ -616,7 +613,7 @@ fn serve_stream(
         Some(StreamName::HubLink(service)) => service.argument(),
         _ => String::new(),
     };
-    let refuse = |writer: &mut UnixStream, code: &str| refuse_stream(shared, writer, id, refused, &server, code);
+    let refuse = |writer: &mut LocalStream, code: &str| refuse_stream(shared, writer, id, refused, &server, code);
     let Some(name) = name else {
         return refuse(&mut writer, "streamInvalid");
     };
@@ -744,7 +741,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
 
 /// Answers the passphrase of the device key, only to a caller that the kernel names as our own
 /// program under our own ssh. A refusal is a security event.
-fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
+fn serve_askpass(writer: &mut LocalStream, shared: &Shared, prompt: &str) {
     let caller = askpass::caller(&*shared.processes, writer);
     match shared.handler.askpass(caller.as_ref(), prompt) {
         Ok(passphrase) => {
@@ -761,8 +758,8 @@ fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
 /// Opens a terminal shell for this app's own program with a valid token, and relays it until the
 /// program or the shell ends. It is listed under its device, so removing the device or stopping
 /// the app ends it. A refusal is a security event.
-fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: UnixStream, slot: &mut Slot, shared: &Shared, attach: &AttachBody) {
-    let refuse = |writer: &mut UnixStream, code: &str| {
+fn serve_attach(reader: BufReader<Dripped>, mut writer: LocalStream, registered: LocalStream, slot: &mut Slot, shared: &Shared, attach: &AttachBody) {
+    let refuse = |writer: &mut LocalStream, code: &str| {
         let _ = shared.log.append(&Entry::new(None, None, "shellAttachRefused", code));
         let _ = writer.write_all(error_line(code).as_bytes());
     };
@@ -790,19 +787,19 @@ fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: 
 }
 
 /// What the handler says of the process at the other end of `stream`, which the kernel names.
-fn confirms(shared: &Shared, stream: &UnixStream, claim: askpass::Claim) -> Result<(), &'static str> {
+fn confirms(shared: &Shared, stream: &LocalStream, claim: askpass::Claim) -> Result<(), &'static str> {
     let caller = askpass::caller(&*shared.processes, stream);
     shared.handler.confirms(caller.as_ref(), claim)
 }
 
 /// Refuses a caller that is not the helper of the line it names, or whose session sshd accepted
 /// with another key, as a security event of no device: `code` says which check did not confirm it.
-fn refuse_caller(shared: &Shared, writer: &mut UnixStream, code: &str) {
+fn refuse_caller(shared: &Shared, writer: &mut LocalStream, code: &str) {
     let _ = shared.log.append(&Entry::new(None, None, "appSocketRefused", code));
     let _ = writer.write_all(error_line(code).as_bytes());
 }
 
-fn connection(stream: UnixStream, mut slot: Slot) {
+fn connection(stream: LocalStream, mut slot: Slot) {
     // Only our own user may talk to the app. The socket mode already says so, and this checks it.
     if !peer_is_this_user(&stream) {
         return;
@@ -823,7 +820,7 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         line: limits.hello,
         began: None,
     });
-    let reply = |writer: &mut UnixStream, code: &str| {
+    let reply = |writer: &mut LocalStream, code: &str| {
         let _ = writer.write_all(error_line(code).as_bytes());
     };
 
@@ -960,5 +957,6 @@ fn connection(stream: UnixStream, mut slot: Slot) {
     }
 }
 
-#[cfg(test)]
+// The helper that sshd starts is at the other end of every test here, and only Unix devices are controlled.
+#[cfg(all(test, unix))]
 mod tests;

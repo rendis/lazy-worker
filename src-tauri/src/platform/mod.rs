@@ -2,8 +2,8 @@
 //!
 //! - `<intent>.rs` states the intent in domain terms. No signature names an OpenSSH flag or a
 //!   macOS name, and no file here uses a type from the rest of the crate.
-//! - `macos/` holds the macOS adapters, `unix/` the POSIX code they share with any later Unix
-//!   adapter, and `unsupported/` answers for a system without one.
+//! - `macos/` and `windows/` hold the adapters of each system, `unix/` the POSIX code that macOS shares with any
+//!   later Unix, and `unsupported/` answers for a system without one.
 //! - The local channel facts (`peer`, `this_user`, `channel_path`) are plain functions, not trait
 //!   objects: they sit on every connection, and tests use real sockets.
 //! - `fake/` holds one test fake per trait. Domain tests take `fake::system()`.
@@ -20,19 +20,24 @@ mod clipboard;
 mod device_info;
 mod discovery;
 mod documents;
+mod duplex;
+pub mod echo;
 mod global_shortcut;
 mod install;
 mod jobs;
 mod launcher_window;
 mod link_priority;
-mod login_item;
+pub mod login_item;
 pub mod web_page;
 mod meeting_audio;
 pub mod meeting_screen;
 mod meeting_window;
 mod meetings;
 mod notifier;
+pub mod panel_window;
 mod power;
+mod presence;
+pub mod private;
 mod processes;
 mod screen;
 mod screen_cover;
@@ -42,6 +47,7 @@ mod app_mirror;
 mod settings;
 mod ssh_server;
 mod terminal;
+pub mod tray_icon;
 mod language_model;
 mod model_servers;
 mod speakers;
@@ -60,7 +66,9 @@ mod unsupported;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as imp;
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+use windows as imp;
+#[cfg(not(any(target_os = "macos", windows)))]
 use unsupported as imp;
 
 // POSIX code that the Unix adapters share, and the channel facts every Unix answers alike.
@@ -68,24 +76,48 @@ use unsupported as imp;
 mod unix;
 #[cfg(unix)]
 use unix::local as channel;
-#[cfg(not(unix))]
-use unsupported::channel;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::channel;
 #[cfg(unix)]
 use unix::secure as channel_secure;
-#[cfg(not(unix))]
-use unsupported::secure as channel_secure;
-
-/// One end of a local channel. A Unix socket where there is one; a system without local channels
-/// has no value of it.
+#[cfg(windows)]
+use windows::secure as channel_secure;
 #[cfg(unix)]
-pub use std::os::unix::net::UnixStream as LocalStream;
-#[cfg(not(unix))]
-pub enum LocalStream {}
+use unix::files;
+#[cfg(windows)]
+use windows::files;
+/// Where the OpenSSH programs are and how they are called.
+#[cfg(unix)]
+pub use unix::ssh_tools;
+#[cfg(windows)]
+pub use windows::ssh_tools;
+/// Lets this process hold as many open files as the links need.
+#[cfg(unix)]
+pub use unix::open_files::raise_open_files;
+#[cfg(windows)]
+pub use windows::raise_open_files;
+/// The console of a program that this app runs in a terminal.
+#[cfg(unix)]
+pub use unix::console;
+#[cfg(windows)]
+pub use windows::console;
+/// The arguments that give one line to the shell of `UserSession::login_shell`.
+#[cfg(unix)]
+pub use unix::user_session::line_arguments;
+#[cfg(windows)]
+pub use windows::user_session::line_arguments;
 
+/// Local channels: a Unix socket at a path of this device, on macOS and on Windows. `into_async` hands one to the async
+/// runtime.
+pub use channel::{into_async, AsyncLocalStream, LocalListener, LocalStream};
+/// Ends a TCP stream both ways from any thread. Use it in place of `shutdown(Both)`, which leaves a read of another
+/// thread waiting on Windows.
+pub use channel::end_tcp;
 pub use channel::{channel_path, system_user, this_user};
-/// One end of a local stream whose reads always see the end of the other side; see `unix::duplex`.
-#[cfg(unix)]
-pub use unix::duplex::{end as end_local, Duplex};
+/// One end of a local stream whose reads always see the end of the other side; see `duplex`.
+pub use duplex::{end as end_local, Duplex};
 /// The default of every signal for a new session, in a child before its `exec`.
 #[cfg(unix)]
 pub use unix::signals::reset_signals;
@@ -93,24 +125,34 @@ pub use unix::signals::reset_signals;
 #[cfg(all(unix, test))]
 pub use unix::signals::HANGUP_EXIT;
 /// Whether a process with this id runs. Only the tests ask it, for the folders of test processes that ended.
-#[cfg(all(unix, test))]
-pub use unix::process::exists as process_exists;
+#[cfg(test)]
+pub fn process_exists(pid: i32) -> bool {
+    u32::try_from(pid).is_ok_and(|pid| system().processes.exists(ProcessId(pid)))
+}
+/// Makes a link at `link` that points to `target`, for the tests of whatever must not follow one.
+#[cfg(test)]
+pub use imp::symlink;
 /// The longest path `channel_path` accepts, for the tests of its callers.
 #[cfg(test)]
 pub use channel::CHANNEL_PATH_MAX;
 /// The user and the process at the other end of a local channel, as the kernel says.
 pub use imp::local::peer;
+/// What each child process gets from the system it starts on (`spawn::command`).
+pub use imp::child;
 /// Runs a closure with the native window and web view of a Tauri window, on the thread that owns windows.
 pub use imp::meeting_window::with_native;
+/// The helper that draws the icons of applications.
+#[cfg(target_os = "macos")]
+pub use imp::activity_helper;
 pub use local::Peer;
 
 pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp, RunningApp};
 pub use clipboard::Clipboard;
-pub use device_info::{DeviceInfo, DeviceKind};
-pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
+pub use device_info::{safe_current_user, safe_user, DeviceInfo, DeviceKind, Interface};
+pub use discovery::{Announced, Announcement, Discovery, ServiceKind, DISCOVERY_FAILED, MAX_ANNOUNCED};
 pub use documents::{BackupExclusion, Documents};
 pub use global_shortcut::{
-    GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
+    launcher_shortcuts, GlobalShortcut, Shortcut, ShortcutConflict, ShortcutRegistration, SHORTCUT_IN_USE,
     SHORTCUT_UNAVAILABLE,
 };
 pub use install::Install;
@@ -123,8 +165,9 @@ pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, Inp
 pub use meeting_screen::{MeetingScreen, ScreenSession};
 pub use meeting_window::{FloatingWindow, Frame, Look, Native};
 pub use meetings::{MeetingSupport, Reason, Support};
-pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
+pub use notifier::{Answer, Button, Notice, Notifier, OnAnswer, Permission, Sound};
 pub use power::{AwakeHold, KeepAwake, Power};
+pub use presence::{InputPermission, Presence, PresenceSession};
 pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
 pub use screen::{ScreenSharing, ScreenState};
 pub use screen_cover::{Cover, Report as CoverReport, ScreenCover, Watching};
@@ -133,7 +176,7 @@ pub use session_activity::SessionActivity;
 pub use app_mirror::{valid_bundle_id, AppMirror, MirrorPermission, MirrorProcess, MirrorSession, MirrorSize, MirrorStatus, MirrorWords, MIRROR_FAILED, MIRROR_NEEDS_SHELL, MIRROR_NOT_ALLOWED, MIRROR_UNSUPPORTED};
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
-pub use terminal::Terminal;
+pub use terminal::{Setup, Terminal};
 pub use language_model::{Embedding, LanguageModel};
 pub use model_servers::{ModelServer, ModelServers, StartedServer, SERVER_NOT_INSTALLED};
 #[allow(unused_imports)]
@@ -145,10 +188,14 @@ pub use verification::{UserVerification, VERIFY_DENIED, VERIFY_UNAVAILABLE};
 pub use whiteboard_host::{
     DisplayGeometry, HostEvent, HostWatch, OverlayInputMode, PointerPosition, WhiteboardHost,
 };
-// What the vault of Meetings needs to keep a secret off the disk and out of swap (see `unix/secure.rs`).
+// Files that only this user reads, and what the vault of Meetings needs to keep a secret off the disk and out of swap.
 #[cfg(test)]
-pub use channel_secure::{core_dump_limit, mode as file_mode};
-pub use channel_secure::{create_private_dir, disable_core_dumps, lock_memory, open_private, read_at, sync, write_at};
+pub use channel_secure::{core_dump_limit, mode as file_mode, open_to_everyone};
+pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, sync_dir, write_at};
+
+/// What the domain asks about files and folders that the standard library does not say on every system.
+pub use private::ensure_private_dir;
+pub use files::{check_ours, create_shared_dir, free_space, is_link_refusal, is_our_channel, is_privacy_denial, is_trusted_entry, open_no_follow, open_sole_private, owned_by_us, rename_new, same_entry, same_path, config_root, short_private_dir};
 
 use serde::Serialize;
 use std::sync::Arc;
@@ -174,19 +221,26 @@ impl UserId {
     }
 }
 
-/// What this system can do, one flag per intent. The webview reads it to mark the tools this
-/// system has no adapter for.
+/// What Lazy Worker can do on this system. The webview reads it before it draws (`Facts`), so a view says what a system
+/// lacks instead of offering it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     pub processes: bool,
     pub jobs: bool,
     pub terminal: bool,
+    /// Lists and opens the applications of this device for another one.
     pub applications: bool,
-    pub documents: bool,
+    /// Files of a paired device, and the ones this device shares.
+    /// The files of another device, and those of this one for it.
+    pub remote_files: bool,
     pub secrets: bool,
+    /// Another device can control this one.
     pub remote_login: bool,
+    /// The screen of a paired device, and this one for others.
     pub screen_sharing: bool,
+    /// The panel and the applications of a paired device, each in a window here.
+    pub device_windows: bool,
     pub discovery: bool,
     pub keep_awake: bool,
     pub lid_sleep: bool,
@@ -196,6 +250,15 @@ pub struct Capabilities {
     pub settings: bool,
     pub meetings: bool,
     pub whiteboard: bool,
+    pub launcher: bool,
+    /// The app is told where the system drew the window buttons, over the page itself.
+    pub buttons_over_page: bool,
+    /// The page draws over a material of the system that shows what is behind the window.
+    pub glass: bool,
+    /// The system tells when another app captures the screen, so what cannot be left out of a capture hides meanwhile.
+    pub capture_signal: bool,
+    /// The text of handwriting in Boards.
+    pub handwriting: bool,
 }
 
 impl Capabilities {
@@ -203,6 +266,16 @@ impl Capabilities {
     pub fn none() -> Self {
         Self::default()
     }
+}
+
+/// What the page knows of the system before it draws.
+#[derive(Serialize)]
+pub struct Facts {
+    /// The name that the words of the page go by.
+    pub name: &'static str,
+    pub can: Capabilities,
+    /// What a hold of Keep awake can mean here.
+    pub awake: KeepAwake,
 }
 
 /// One adapter per intent, built once by `system()`. Tests replace one field:
@@ -221,6 +294,7 @@ pub struct System {
     pub discovery: Arc<dyn Discovery>,
     pub device: Arc<dyn DeviceInfo>,
     pub power: Arc<dyn Power>,
+    pub presence: Arc<dyn Presence>,
     pub notifier: Arc<dyn Notifier>,
     pub clipboard: Arc<dyn Clipboard>,
     pub login_item: Arc<dyn LoginItem>,
@@ -247,8 +321,8 @@ pub struct System {
 }
 
 impl System {
-    pub fn capabilities(&self) -> Capabilities {
-        self.capabilities
+    pub fn facts(&self) -> Facts {
+        Facts { name: imp::NAME, can: self.capabilities, awake: self.power.supports() }
     }
 }
 
@@ -263,6 +337,83 @@ pub fn secrets() -> Arc<dyn SecretStore> {
     imp::secrets()
 }
 
+pub use imp::UPDATE_ENDS_APP;
+
+/// Tells when the process behind the page of a window ended, and when the one that every page needs did: then no window
+/// of the app draws again.
+pub fn watch_web_processes(
+    builder: tauri::Builder<tauri::Wry>,
+    page_ended: fn(&tauri::Webview),
+    engine_ended: fn(&tauri::AppHandle),
+) -> tauri::Builder<tauri::Wry> {
+    imp::watch_web_processes(builder, page_ended, engine_ended)
+}
+
+/// The files of this system, the same adapter `System` holds, for code that works on them outside a request.
+pub fn documents() -> Arc<dyn Documents> {
+    imp::documents()
+}
+
+/// The clipboard of this system, the same adapter `System` holds, for code that copies outside a request.
+pub fn clipboard() -> Arc<dyn Clipboard> {
+    imp::clipboard()
+}
+
+/// The applications of this system, the same adapter `System` holds, for code that opens one outside a request.
+pub fn applications() -> Arc<dyn Applications> {
+    imp::applications()
+}
+
+/// How this system names a desktop app that a built-in client opens, installed or not.
+pub fn known_app(app: KnownApp) -> &'static str {
+    imp::known_app(app)
+}
+
+/// The session of the person, the same adapter `System` holds, for code that runs outside the app or before it.
+pub fn user_session() -> Arc<dyn UserSession> {
+    imp::user_session()
+}
+
+/// The jobs of this system, the same adapter `System` holds, for code that runs outside the app or before it.
+pub fn jobs() -> Arc<dyn Jobs> {
+    imp::jobs()
+}
+
+/// The facts about this device, from the same adapter that `System` holds.
+pub fn device() -> Arc<dyn DeviceInfo> {
+    imp::device()
+}
+
+/// The search of the local network, the same adapter `System` holds, for code that runs outside a request.
+pub fn discovery() -> Arc<dyn Discovery> {
+    imp::discovery()
+}
+
+/// The terminal sessions of this system, the same adapter `System` holds, for code that runs outside the app.
+pub fn terminal() -> Arc<dyn Terminal> {
+    imp::terminal()
+}
+
+/// Words that a shell reads as syntax unless they are quoted, for the tests of whatever writes a line.
+#[cfg(test)]
+pub const SHELL_TRICKS: [&str; 8] = [
+    "echo hi",
+    "echo 'it''s'",
+    "echo \"$HOME\" `id` $(id)",
+    "a\nb\n'c'\n",
+    "'",
+    "''",
+    "printf '%s' \"a\\\"b\" ; echo $? && ls | wc",
+    "é ü ñ 日本 \\ \t",
+];
+
+/// A session with a shell and a home that a test owns.
+#[cfg(test)]
+pub use imp::mark_out_of_backup;
+
+#[cfg(all(unix, test))]
+pub use unix::user_session::Session as TestSession;
+
 /// What a line for any terminal runs before a program that keeps its sign-in in the secret store of the system, where a
 /// session may start with that store locked. It asks the person only then, and the line goes on without it.
 pub fn unlock_line() -> Option<&'static str> {
@@ -272,6 +423,11 @@ pub fn unlock_line() -> Option<&'static str> {
 /// The system settings of this system, the same adapter `System` holds, for code that opens a pane outside a request.
 pub fn settings() -> Arc<dyn SystemSettings> {
     imp::settings()
+}
+
+/// The identifier of the installed copy this program is of, or nothing when it is of none, such as a test.
+pub fn installed_identifier() -> Option<String> {
+    imp::installed_identifier()
 }
 
 /// Whether this copy is a release. A local build or Lazy Worker Dev is not, and only such a copy keeps diagnostics.
@@ -286,12 +442,12 @@ mod tests {
     #[test]
     fn the_unsupported_system_can_do_nothing() {
         let system = unsupported::system();
-        assert_eq!(system.capabilities(), Capabilities::none());
+        assert_eq!(system.capabilities, Capabilities::none());
         assert_eq!(system.secrets.get(SecretName { service: "s", account: "a" }).ok(), Some(None));
         assert_eq!(system.clipboard.write("text", true), Err(UNSUPPORTED));
         assert_eq!(system.web_page.open("https://example.com/"), Err(UNSUPPORTED));
         assert!(system.processes.list_own().is_empty());
-        assert!(!system.power.on_charger());
+        assert_eq!(system.power.on_charger(), None);
     }
 
     #[test]

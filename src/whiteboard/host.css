@@ -54,6 +54,8 @@ body.wb-body {
   border: 1px solid rgba(43, 39, 35, 0.14);
 }
 
+/* Windows draws the frame of a window and rounds its corners. */
+:root[data-system="windows"] .wb-board-shell,
 .wb-board-shell[data-mode="expanded"] {
   border-radius: 0;
   border: 0;

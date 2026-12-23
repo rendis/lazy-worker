@@ -9,8 +9,6 @@
 
 use super::{destination::valid_user, identity::DeviceId};
 
-/// The Bonjour type of a pairing window.
-pub const SERVICE_TYPE: &str = "_lazyworker-pair._tcp";
 /// The version of the record. A record of another version is not read.
 const VERSION: &str = "1";
 /// The longest name of a Bonjour service, in bytes.
@@ -69,9 +67,9 @@ pub fn decode_txt(bytes: &[u8]) -> Option<Advert> {
 }
 
 /// A live registration. Dropping it deregisters the service.
-pub type Registration = Box<dyn Send>;
+pub type Registration = crate::platform::Announcement;
 
-/// Registers the service. The system one talks to `mDNSResponder`, and a test replaces it.
+/// Registers the service. The system one goes through `platform::Discovery`, and a test replaces it.
 pub trait Advertiser: Send + Sync {
     /// Registers the service under `name`, or returns nothing when that failed. The announcement
     /// is only a help, so a failure never stops a pairing window.
@@ -84,7 +82,7 @@ pub struct System;
 impl Advertiser for System {
     fn register(&self, name: &str, advert: &Advert) -> Option<Registration> {
         let txt = encode_txt(advert).ok()?;
-        system::register(name, &txt)
+        crate::platform::discovery().announce_pairing(&instance_name(name), &txt)
     }
 }
 
@@ -100,97 +98,12 @@ impl Advertiser for Silent {
 }
 
 /// The name as a Bonjour instance name: at most 63 bytes, cut at a character.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn instance_name(name: &str) -> String {
     let mut end = name.len().min(MAX_NAME);
     while !name.is_char_boundary(end) {
         end -= 1;
     }
     name[..end].to_owned()
-}
-
-#[cfg(target_os = "macos")]
-mod system {
-    use super::{instance_name, Registration, SERVICE_TYPE};
-    use std::{
-        ffi::{c_char, c_void, CString},
-        ptr,
-    };
-
-    type Ref = *mut c_void;
-    type Reply = extern "C" fn(Ref, u32, i32, *const c_char, *const c_char, *const c_char, *mut c_void);
-
-    extern "C" {
-        fn DNSServiceRegister(
-            sd_ref: *mut Ref,
-            flags: u32,
-            interface: u32,
-            name: *const c_char,
-            regtype: *const c_char,
-            domain: *const c_char,
-            host: *const c_char,
-            port: u16,
-            txt_len: u16,
-            txt: *const c_void,
-            callback: Option<Reply>,
-            context: *mut c_void,
-        ) -> i32;
-        fn DNSServiceRefDeallocate(sd_ref: Ref);
-    }
-
-    const SSH_PORT: u16 = 22;
-
-    /// One registered `DNSServiceRef`, deallocated once when it drops.
-    struct Registered(Ref);
-
-    // SAFETY: the ref has no callback and nobody reads its socket. The only call that uses it again
-    // is the deallocation in `drop`, which runs on one thread at a time.
-    unsafe impl Send for Registered {}
-
-    impl Drop for Registered {
-        fn drop(&mut self) {
-            // SAFETY: the ref came from a call that succeeded and is deallocated here only.
-            unsafe { DNSServiceRefDeallocate(self.0) };
-        }
-    }
-
-    pub fn register(name: &str, txt: &[u8]) -> Option<Registration> {
-        let regtype = CString::new(SERVICE_TYPE).ok()?;
-        // A name that cannot be a C string falls back to the computer name, which the system picks.
-        let name = CString::new(instance_name(name)).ok().filter(|name| !name.as_bytes().is_empty());
-        let mut reference: Ref = ptr::null_mut();
-        // SAFETY: every pointer is valid for the call, and the system copies the strings and the
-        // record. There is no callback, so there is no context. The port is in network byte order.
-        let code = unsafe {
-            DNSServiceRegister(
-                &mut reference,
-                0,
-                0,
-                name.as_ref().map_or(ptr::null(), |name| name.as_ptr()),
-                regtype.as_ptr(),
-                ptr::null(),
-                ptr::null(),
-                SSH_PORT.to_be(),
-                u16::try_from(txt.len()).ok()?,
-                txt.as_ptr().cast(),
-                None,
-                ptr::null_mut(),
-            )
-        };
-        if code != 0 || reference.is_null() {
-            return None;
-        }
-        Some(Box::new(Registered(reference)))
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-mod system {
-    use super::Registration;
-
-    pub fn register(_: &str, _: &[u8]) -> Option<Registration> {
-        None
-    }
 }
 
 #[cfg(test)]

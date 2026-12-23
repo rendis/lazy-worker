@@ -134,6 +134,7 @@ export function mountDevicesView(ctx: DevicesContext): ViewApi {
         thisDevice: {
           name: "", kind: "desktop",
           remoteAccess: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: null },
+          sshClient: true,
           pairing: { open: false, expires: null, attemptsLeft: 0 }, account: null, home: null, controllers: [],
           capabilities: [], pairingLevel: { kind: "paired" }, recommendedLevel: { kind: "paired" },
           socket: { listening: true, error: null }, warnings: [],

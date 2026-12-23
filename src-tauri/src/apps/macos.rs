@@ -175,7 +175,7 @@ pub fn running() -> HashSet<String> {
 
 /// Asks the helper for one 128 x 128 PNG of the icon of the bundle at `path`.
 pub fn render_icon(path: &Path) -> Result<Vec<u8>, &'static str> {
-    let mut command = crate::activity::helper_command().map_err(|_| "appIconFailed")?;
+    let mut command = crate::platform::activity_helper::command().map_err(|_| "appIconFailed")?;
     command.arg("--app-icon").arg(path);
     run_limited(command, ICON_TIMEOUT, MAX_ICON)
 }

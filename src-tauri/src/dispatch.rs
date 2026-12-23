@@ -6,7 +6,7 @@
 use crate::{
     activity, apps, caffeinate,
     capabilities::{Capability, Level},
-    devices, inbox, lid,
+    devices, inbox,
     lid::LidMode,
     meetings,
     preferences::{NotificationSettings, Preferences},
@@ -40,19 +40,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-#[cfg(unix)]
 use crate::providers::ProviderServer;
-/// Providers exist only where the gateway runs. Elsewhere their requests parse and answer `unsupported`.
-#[cfg(not(unix))]
-type ProviderServer = Value;
-#[cfg(unix)]
 use crate::remote::{controlled::Share as HubShare, hub_channels::HubShares};
-/// Sharing between a hub and its devices runs over SSH, which only Unix has here.
-#[cfg(not(unix))]
-type HubShare = Value;
-#[cfg(not(unix))]
-type HubShares = Value;
-
 
 pub use origin::{Access, Origin, PeerId, Permissions, PROTOCOL};
 pub use request::{MailboxParty, MeetingPermission, Request, WebNotificationKind};
@@ -68,14 +57,12 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
         // It needs the window that sent it, which only this call knows.
         Plan::Here if matches!(parsed, Request::WindowReady) => {
             // Queued on the main thread before the window shows, so the title bar is in place on its first frame.
-            #[cfg(target_os = "macos")]
             if window.label() != crate::launcher::LABEL
                 && !crate::whiteboard::host::is_whiteboard_label(window.label())
             {
                 crate::panel::send_window_buttons(&window, None);
             }
             crate::reveal::ready(app, window.label());
-            #[cfg(unix)]
             if window.label() == "main" {
                 warm_provider_keys(app);
             }
@@ -126,7 +113,6 @@ async fn floating_menu(app: &AppHandle, label: &str, request: Request) -> Result
 
 /// Once the panel is up, reads each saved provider key once, so a Keychain prompt shows while the
 /// person is at this Mac and not when another device turns a server on. See `Providers::warm_up`.
-#[cfg(unix)]
 fn warm_provider_keys(app: &AppHandle) {
     if !crate::keychain_gate::is_open() {
         return;
@@ -144,20 +130,13 @@ fn warm_provider_keys(app: &AppHandle) {
 
 /// True when this device controls the device with this id.
 fn controls(app: &AppHandle, id: &str) -> bool {
-    #[cfg(unix)]
-    return app
+    app
         .try_state::<crate::remote::service::Service>()
-        .is_some_and(|service| service.device(id).is_some());
-    #[cfg(not(unix))]
-    {
-        let _ = (app, id);
-        false
-    }
+        .is_some_and(|service| service.device(id).is_some())
 }
 
 /// The answer for a line that the webview shows or copies. With `copy` the app puts it on the
 /// pasteboard and the webview gets nothing back.
-#[cfg(unix)]
 fn answer_line(line: String, copy: bool) -> Result<Value, &'static str> {
     if copy {
         crate::clipboard::write(&line).map(|()| Value::Null)
@@ -170,23 +149,15 @@ fn answer_line(line: String, copy: bool) -> Result<Value, &'static str> {
 /// gives a longer wait to a request that may wait for the person there. It waits on a blocking
 /// thread, never on the UI thread.
 async fn forward(app: &AppHandle, id: &str, request: Value, person: bool) -> Result<Value, &'static str> {
-    #[cfg(unix)]
-    {
-        use crate::remote::client::{PROMPT_TIMEOUT, REQUEST_TIMEOUT};
-        let wait = if person { PROMPT_TIMEOUT } else { REQUEST_TIMEOUT };
-        let (app, id) = (app.clone(), id.to_owned());
-        return tauri::async_runtime::spawn_blocking(move || {
-            app.state::<crate::remote::service::Service>()
-                .forward_within(&id, &request, wait)
-        })
-        .await
-        .map_err(|_| "workerUnavailable")?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (app, id, request, person);
-        Err("unsupported")
-    }
+    use crate::remote::client::{PROMPT_TIMEOUT, REQUEST_TIMEOUT};
+    let wait = if person { PROMPT_TIMEOUT } else { REQUEST_TIMEOUT };
+    let (app, id) = (app.clone(), id.to_owned());
+    return tauri::async_runtime::spawn_blocking(move || {
+        app.state::<crate::remote::service::Service>()
+            .forward_within(&id, &request, wait)
+    })
+    .await
+    .map_err(|_| "workerUnavailable")?;
 }
 
 /// Checks that the origin may send the request.
@@ -235,19 +206,15 @@ fn update(
     let before = sharing(&preferences);
     change(&mut preferences);
     preferences.proxy.sanitize();
-    #[cfg(unix)]
-    {
-        crate::providers::sanitize(&mut preferences.providers);
-        let providers = &preferences.providers;
-        preferences.proxy.keep_providers(|id| providers.iter().any(|server| server.id == id));
-    }
+    crate::providers::sanitize(&mut preferences.providers);
+    let providers = &preferences.providers;
+    preferences.proxy.keep_providers(|id| providers.iter().any(|server| server.id == id));
     let proxy = preferences.proxy.clone();
     let presentation_changed = sharing(&preferences) != before;
     let stopped_hiding = before.0 && !preferences.hide_while_sharing;
     tools.activity.save_preferences(preferences)?;
     tools.proxy.apply_settings(&proxy);
     drop(tools);
-    #[cfg(target_os = "macos")]
     if presentation_changed {
         crate::presentation::refresh(app);
         // The launcher turns the hiding off to open the panel next, so the windows are back when this answers.
@@ -255,8 +222,6 @@ fn update(
             crate::presentation::stop_hiding(app)?;
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, presentation_changed, stopped_hiding);
     Ok(Value::Null)
 }
 
@@ -391,6 +356,7 @@ async fn run(
             | Request::GetSession
             | Request::GetTailnetAddress
             | Request::GrantShell { .. }
+            | Request::InstallSshClient
             | Request::LeaveDevice
             | Request::ListApplications
             | Request::OpenApplication { .. }

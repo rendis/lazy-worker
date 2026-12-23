@@ -7,6 +7,7 @@ import type { Message } from "../i18n/messages";
 import { disclosureTrigger, h, mountDisclosure, setAttribute, setCollapse, setDisabled, setText, type Disclosure } from "../ui/dom";
 import { fadeText, setHidden, swapPage } from "../ui/motion";
 import { mountShortcutRecorder, type ShortcutKey } from "./shortcut-recorder";
+import { system } from "../bridge/system";
 import { askKnown } from "../ui/permission";
 import { tabset } from "../ui/tabs";
 import { permissionMissing } from "../ui/ui";
@@ -56,7 +57,8 @@ export function mountSettings(host: SettingsHost) {
   const settingsButton = element<HTMLButtonElement>("settings-button");
   const settingsPermissionDot = element("settings-permission-dot");
   // What the Settings button of the sidebar says while a permission waits, for assistive technology.
-  const settingsPermissionState = h("span", { class: "visually-hidden", id: "settings-permission-state" }, host.translate("accessibilityPending"));
+  // The words that describe the Settings button while a permission waits. A description reads a hidden element too.
+  const settingsPermissionState = h("span", { id: "settings-permission-state", hidden: true }, host.translate("accessibilityPending"));
   settingsPreferences.append(settingsPermissionState);
   const loginLaunch = element<HTMLInputElement>("login-launch");
   const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
@@ -84,8 +86,7 @@ export function mountSettings(host: SettingsHost) {
   let notificationPermissionState: NotificationPermission = "unknown";
   let loginLaunchPending = false;
 
-  setHidden(element("settings-presentation"), !desktop.showPresentationPrivacy);
-  setHidden(element("login-launch-setting"), !desktop.macApp);
+  setHidden(element("login-launch-setting"), !desktop.showsLoginItem);
 
   /** Settings is a tab bar over one pane of rows per section. A local-only section, hidden in a window that controls another device, gets no tab. */
   const tabs = tabset({
@@ -234,7 +235,7 @@ export function mountSettings(host: SettingsHost) {
   }
 
   async function updateLoginLaunch(enabled?: boolean): Promise<void> {
-    if (!desktop.macApp || loginLaunchPending) return;
+    if (!desktop.showsLoginItem || loginLaunchPending) return;
     loginLaunchPending = true;
     const previous = enabled === undefined ? loginLaunch.checked : !enabled;
     const wasDisabled = loginLaunch.disabled;
@@ -349,8 +350,10 @@ export function mountSettings(host: SettingsHost) {
     launcherWhileSharing.checked = launcher;
     boardsWhileSharing.checked = boards;
     for (const input of [launcherWhileSharing, boardsWhileSharing]) setDisabled(input, !host.loaded());
-    setHidden(element("sharing-hides-launcher"), launcher);
-    setHidden(element("sharing-hides-boards"), boards);
+    // Without a signal of a capture there are no exceptions: the system leaves the launcher out of every picture.
+    const { captureSignal } = system.can;
+    setHidden(element("sharing-hides-launcher"), launcher && captureSignal);
+    setHidden(element("sharing-hides-boards"), boards || !captureSignal);
     setText(element("launcher-sharing-description"), host.translate(launcher ? "sharingLauncherOn" : "sharingLauncherOff"));
     setText(element("boards-sharing-description"), host.translate(boards ? "sharingBoardsOn" : "sharingBoardsOff"));
   }
@@ -449,7 +452,7 @@ export function mountSettings(host: SettingsHost) {
       if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
       else settingsButton.removeAttribute("aria-describedby");
       // Hiding while sharing needs Accessibility: without it the switch is off, says why beside its name, and the fix is one click away.
-      const needs = desktop.macApp || desktop.showsAccessibility;
+      const needs = desktop.showsAccessibility;
       renderSharing(!needs || accessibility === "granted");
       setHidden(sharingMissing.root, !(desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable")));
       sharingMissing.allow.disabled = host.accessibilityOpening() || unsupported;
@@ -459,6 +462,7 @@ export function mountSettings(host: SettingsHost) {
     accessibilityButtons: () => [sharingMissing.allow, permissions.button("accessibility", "allow")],
     /** Sets the words that the view keeps outside the page's `data-text` keys. */
     retranslate(): void {
+      setText(settingsPermissionState, host.translate("accessibilityPending"));
       tabs.retranslate();
       permissions.retranslate();
       setAttribute(tabs.bar, "aria-label", host.translate("settings"));

@@ -8,7 +8,7 @@
 use super::ssh::tool;
 use crate::{
     devices::{PasswordLogin, RemoteAccess, RemoteLogin},
-    lid::safe_user,
+    platform::safe_user,
 };
 use std::{
     net::{SocketAddr, TcpStream},
@@ -116,7 +116,7 @@ pub fn status() -> RemoteAccess {
             drop_in_valid(),
             super::ssh::pins().is_ok(),
         ),
-        macos_major: macos_major(),
+        macos_major: crate::platform::device().system_major(),
     }
 }
 
@@ -186,20 +186,6 @@ fn sshd_accepts(dir: &Path, text: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn macos_major() -> Option<u32> {
-    let output = tool("/usr/bin/sw_vers")
-        .arg("-productVersion")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    parse_major(&String::from_utf8_lossy(&output.stdout))
-}
-
-/// `12.7.6` and `26.6.2` give 12 and 26.
-fn parse_major(version: &str) -> Option<u32> {
-    version.trim().split('.').next()?.parse().ok()
-}
-
 fn remote_login_on() -> bool {
     let address = SocketAddr::from(([127, 0, 0, 1], 22));
     TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
@@ -207,13 +193,7 @@ fn remote_login_on() -> bool {
 
 /// The user of this process, or nothing when the name is not one that is safe to pass on.
 pub(crate) fn current_user() -> Option<String> {
-    let output = tool("/usr/bin/id")
-        .arg("-un")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    let user = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && safe_user(&user)).then_some(user)
+    crate::platform::safe_current_user()
 }
 
 /// Asks the local server which methods it offers, without trying any.
@@ -447,7 +427,8 @@ pub fn open_sharing_settings() -> Result<(), &'static str> {
     if opened { Ok(()) } else { Err("sharingSettingsFailed") }
 }
 
-#[cfg(test)]
+// The scripts turn on the SSH server of macOS.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::remote::testing::scratch;
@@ -641,13 +622,6 @@ mod tests {
         assert_eq!(run(false, Some("old\n")).as_deref(), Some("old\n"));
         assert_eq!(run(false, None), None);
         fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn reads_the_macos_major_version() {
-        assert_eq!(parse_major("12.7.6\n"), Some(12));
-        assert_eq!(parse_major("26.6.2"), Some(26));
-        assert_eq!(parse_major(""), None);
     }
 
     #[test]

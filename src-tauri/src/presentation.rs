@@ -30,6 +30,9 @@ pub struct Presentation {
     restore_panel: Option<bool>,
     /// What the settings ask for now.
     want: Want,
+    /// The system leaves a protected window out of every capture (`ScreenCover::protects_windows`), so nothing is watched
+    /// and nothing hides.
+    protects: bool,
     own: OwnCapture,
     tray_hidden: bool,
     floating_hidden: bool,
@@ -50,7 +53,7 @@ struct Want {
 /// How a capture reaches a part of the app that has an exception.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 struct Reach {
-    /// A capture runs, and Lazy Worker hides from it.
+    /// A capture runs, or could run unseen where the system protects windows, and Lazy Worker hides from it.
     exposed: bool,
     /// This part hides too: its exception is off.
     hidden: bool,
@@ -97,7 +100,8 @@ fn update(app: &AppHandle) {
         return;
     };
     presentation.want = want;
-    if !want.hide {
+    presentation.protects = app.state::<platform::System>().screen_cover.protects_windows();
+    if !want.hide || presentation.protects {
         presentation.watch.take();
         presentation.hidden = false;
     } else if presentation.watch.is_none() {
@@ -111,7 +115,7 @@ fn update(app: &AppHandle) {
     presentation.tell_own_capture();
     // A meeting window that is not covered by the system either: its pictures never reach a capture of the screen.
     floating::protect(app, want.hide);
-    let protect_main = want.hide && recording;
+    let protect_main = want.hide && (recording || presentation.protects);
     if presentation.main_protected != protect_main {
         presentation.main_protected = protect_main;
         set_main_protected(app, protect_main);
@@ -222,7 +226,7 @@ impl Presentation {
     }
 
     fn reach(&self, exception: bool) -> Reach {
-        Reach { exposed: self.covering(), hidden: self.covering() && !exception }
+        Reach { exposed: self.covering() || (self.protects && self.want.hide), hidden: self.covering() && !exception }
     }
 
     /// While another program already captures, a picture of ours changes nothing. Telling the watch would make it ignore
@@ -308,6 +312,11 @@ mod tests {
         state.hidden = false;
         assert!(!state.covering());
         assert_eq!(state.reach(false), Reach::default(), "no capture runs");
+
+        state.protects = true;
+        assert_eq!(state.reach(false), open, "a system that protects windows gives no signal, so they are always protected");
+        state.want.hide = false;
+        assert_eq!(state.reach(false), Reach::default(), "the setting is off");
     }
 
     #[test]

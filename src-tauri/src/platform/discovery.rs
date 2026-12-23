@@ -1,7 +1,11 @@
 //! Finding devices on the local network, and announcing a pairing window.
 
 use super::Code;
-use std::time::Duration;
+use std::{net::Ipv4Addr, time::Duration};
+
+pub const DISCOVERY_FAILED: Code = "discoveryFailed";
+/// The most services that one search follows, so a hostile network cannot make it grow.
+pub const MAX_ANNOUNCED: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceKind {
@@ -11,12 +15,24 @@ pub enum ServiceKind {
     SshServers,
 }
 
+impl ServiceKind {
+    /// The DNS-SD type of the service.
+    pub fn dns_type(self) -> &'static str {
+        match self {
+            Self::Pairing => "_lazyworker-pair._tcp",
+            Self::SshServers => "_ssh._tcp",
+        }
+    }
+}
+
 /// One service as the network announced it. Every field is untrusted text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Announced {
     pub name: String,
     pub host: String,
     pub port: u16,
+    /// Its IPv4 address, when the system gives it with the answer.
+    pub address: Option<Ipv4Addr>,
     /// The raw TXT record.
     pub txt: Vec<u8>,
 }
@@ -25,6 +41,7 @@ pub struct Announced {
 pub type Announcement = Box<dyn Send>;
 
 pub trait Discovery: Send + Sync {
+    /// Searches the local network for `wait`. It blocks.
     fn browse(&self, kind: ServiceKind, wait: Duration) -> Result<Vec<Announced>, Code>;
     /// Announces the open pairing window, the only service this device announces. Nothing when
     /// that failed: the announcement only helps.

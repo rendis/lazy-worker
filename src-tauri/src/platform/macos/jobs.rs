@@ -1,8 +1,8 @@
-//! The macOS adapter of `Jobs`. Not done yet: it answers as the unsupported adapter.
+//! The macOS adapter of `Jobs`: the process groups of Unix.
 
-use crate::platform::{unsupported, Jobs};
+use crate::platform::{unix::jobs::Groups, Jobs};
 use std::sync::Arc;
 
 pub fn adapter() -> Arc<dyn Jobs> {
-    unsupported::jobs()
+    Arc::new(Groups)
 }

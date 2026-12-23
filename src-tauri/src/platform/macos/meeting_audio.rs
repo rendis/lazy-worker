@@ -8,6 +8,7 @@
 //!   JSON event. A frame of another kind, or an event this app does not know, is skipped.
 
 use crate::platform::{
+    echo::EchoCanceller,
     meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, InputDevice, MeetingAudio, Message, MicrophoneAccess, Route, Source},
     Code,
 };
@@ -82,6 +83,10 @@ mod microphone {
 }
 
 impl MeetingAudio for Helper {
+    fn echo_canceller(&self) -> Result<Box<dyn EchoCanceller>, Code> {
+        Ok(Box::new(super::echo::Aec3::new()?))
+    }
+
     fn microphone_access(&self) -> MicrophoneAccess {
         microphone::access()
     }

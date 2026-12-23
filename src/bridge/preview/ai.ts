@@ -439,7 +439,7 @@ export async function remoteListProviderModels(id: string, server: string): Prom
 export async function previewProxyCommand(id: string): Promise<CommandLine> {
   const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
   if (!app) throw "proxyLaunchFailed";
-  const tool = app.command ?? builtInClient(app.id)?.command ?? "";
+  const tool = app.command ?? builtInClient(app.id)?.command ?? "open -b com.example.app";
   const proxy = "http://lw:•••@127.0.0.1:<port>";
   const unlock = "security show-keychain-info login.keychain-db >/dev/null 2>&1 || security unlock-keychain login.keychain-db; ";
   switch (app.route.kind) {

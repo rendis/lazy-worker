@@ -113,7 +113,7 @@ mod tests {
     
 
     fn plain_key(path: &Path) -> String {
-        let made = crate::spawn::command("/usr/bin/ssh-keygen")
+        let made = crate::spawn::command(crate::platform::ssh_tools::keygen())
             .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"])
             .arg(path)
             .status()

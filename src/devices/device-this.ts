@@ -4,7 +4,7 @@ import { formatBytes } from "../bridge/files";
 import { type Message, messages } from "../i18n/messages";
 import { h, icon, note, collapse, setAttribute, fill, setText } from "../ui/dom";
 import { fadeText, only, setHidden, enterNode, spotlight } from "../ui/motion";
-import { infoTip, actionButton, tip, settingRow as settingRowOf, notice } from "../ui/ui";
+import { emptyState, infoTip, actionButton, tip, settingRow as settingRowOf, notice } from "../ui/ui";
 import { formatCountdown, formatLogMoment } from "../ui/time";
 import type { DevicesContext } from "./device-context";
 import { type WarningItem } from "./device-context";
@@ -33,7 +33,16 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
   let logVersion = 0;
   let logTicker: number | undefined;
 
+  /** The body on a system that no device can control: what this device does with the others, and what it cannot do yet. */
+  function connectsOnlyBody() {
+    const text = bind(h("p", { class: "setting-note" }), "thisConnectsText");
+    const why = bind(h("p", { class: "setting-note" }), "thisConnectsLimit");
+    const root = h("div", { class: "device-body" }, emptyState({ icon: "link", title: bind(h("h2"), "thisConnectsTitle"), text, more: [why] }));
+    return { root, update: () => {} };
+  }
+
   function thisDeviceBody() {
+    if (!desktop.system.can.remoteLogin) return connectsOnlyBody();
     const accessInfo = infoTip();
     const accessLabel = h("span", { class: "setting-label" }, t("remoteAccess"), " ", accessInfo);
     const warnIcon = h("span", { class: "access-icon", "data-kind": "warn" }, icon("triangle-alert"));
