@@ -57,7 +57,8 @@ export function mountSettings(host: SettingsHost) {
   const settingsButton = element<HTMLButtonElement>("settings-button");
   const settingsPermissionDot = element("settings-permission-dot");
   // What the Settings button of the sidebar says while a permission waits, for assistive technology.
-  const settingsPermissionState = h("span", { class: "visually-hidden", id: "settings-permission-state" }, host.translate("accessibilityPending"));
+  // The words that describe the Settings button while a permission waits. A description reads a hidden element too.
+  const settingsPermissionState = h("span", { id: "settings-permission-state", hidden: true }, host.translate("accessibilityPending"));
   settingsPreferences.append(settingsPermissionState);
   const loginLaunch = element<HTMLInputElement>("login-launch");
   const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
@@ -461,6 +462,7 @@ export function mountSettings(host: SettingsHost) {
     accessibilityButtons: () => [sharingMissing.allow, permissions.button("accessibility", "allow")],
     /** Sets the words that the view keeps outside the page's `data-text` keys. */
     retranslate(): void {
+      setText(settingsPermissionState, host.translate("accessibilityPending"));
       tabs.retranslate();
       permissions.retranslate();
       setAttribute(tabs.bar, "aria-label", host.translate("settings"));
