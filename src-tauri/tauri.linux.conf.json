@@ -22,7 +22,7 @@
     "linux": {
       "deb": {
         "section": "utils",
-        "depends": ["libsecret-1-0", "libstdc++6", "libvulkan1", "libpipewire-0.3-0t64", "openssh-client", "pipewire-bin", "pkexec", "remmina", "remmina-plugin-vnc", "xdg-desktop-portal", "xdg-terminal-exec", "zenity"],
+        "depends": ["libsecret-1-0", "libstdc++6", "libvulkan1", "libpipewire-0.3-0t64", "openssh-client", "pipewire-bin", "pkexec", "remmina", "remmina-plugin-vnc", "tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-spa", "xdg-desktop-portal", "xdg-terminal-exec", "zenity"],
         "desktopTemplate": "linux/bundler.desktop",
         "files": {
           "/usr/lib/lazy-worker/meetings-llm": "binaries/linux/meetings-llm",

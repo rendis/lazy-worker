@@ -43,6 +43,7 @@ use change::{Fingerprint, Fingerprinter, Kept, Verdict};
 use serde::Serialize;
 use std::{
     sync::{
+        atomic::{AtomicBool, Ordering},
         mpsc::{channel, Receiver, Sender},
         Arc, Mutex,
     },
@@ -77,6 +78,8 @@ const READ_WAIT: Duration = Duration::from_secs(15);
 
 /// The message key of a missing permission to read windows.
 pub const DENIED: Code = "meetingsScreenDenied";
+/// The person chose no window for this recording, or the one they chose closed.
+pub const NOT_CHOSEN: Code = "meetingsScreenNotChosen";
 /// The models of the pictures are not on this device (the store says `meetingsModelsMissing`): the person downloads them in the settings.
 pub const MODELS_MISSING: Code = "meetingsScreenModelsMissing";
 /// No engine of shared screens is chosen, so no frame can be judged.
@@ -159,6 +162,8 @@ pub struct Screens {
     models: Mutex<Models>,
     eyes: Mutex<Option<Eyes>>,
     status: Mutex<(String, Status)>,
+    /// The person wants to choose another window (`choose_window`).
+    choose: AtomicBool,
     analyze_every: Mutex<Duration>,
 }
 
@@ -222,6 +227,7 @@ impl Screens {
             models: Mutex::new(Arc::new(|| Ok(None))),
             eyes: Mutex::default(),
             status: Mutex::default(),
+            choose: AtomicBool::new(false),
             analyze_every: Mutex::new(ANALYZE_EVERY),
         });
         let worker = this.clone();
@@ -255,6 +261,13 @@ impl Screens {
 
     pub fn set_warning(&self, warn: Warn) {
         *self.warn.lock().unwrap() = warn;
+    }
+
+    /// Lets the person choose the window of the call again. `false` where the app finds it by itself.
+    pub fn choose_window(&self) -> bool {
+        let asks = self.screen.asks_for_window();
+        self.choose.store(asks, Ordering::SeqCst);
+        asks
     }
 
     fn settings(&self) -> Settings {
@@ -291,8 +304,20 @@ impl Screens {
         let mut failed: Option<(String, Instant)> = None;
         let mut failures = 0u32;
         let mut told_denied: Option<String> = None;
+        // The recording that a chosen window belongs to.
+        let mut chosen_for: Option<String> = None;
         loop {
             let settings = self.settings();
+            let recording = self.recorder.recording().map(|recording| recording.id);
+            let again = self.choose.swap(false, Ordering::SeqCst);
+            if again || recording != chosen_for {
+                (following, failed) = (None, None);
+                self.screen.forget_window();
+                if let Some(meeting) = recording.as_ref().filter(|_| again) {
+                    self.publish(meeting, Status::Searching);
+                }
+                chosen_for = recording;
+            }
             let want = self.recorder.watching().filter(|_| settings.shared_screens || settings.propose_names);
             let key = want.as_ref().map(|watch| (watch.id.clone(), pictures(&settings), settings.propose_names));
             // Another recording, a setting that changed, or none: the session ends here (its helper stops capturing).
@@ -353,7 +378,7 @@ impl Screens {
                     // retry opens a new one; the person is told once.
                     self.publish(&current.meeting, Status::Denied);
                     if told_denied.as_deref() != Some(current.meeting.as_str()) {
-                        self.warn(DENIED);
+                        self.warn(if self.screen.asks_for_window() { NOT_CHOSEN } else { DENIED });
                         told_denied = Some(current.meeting.clone());
                     }
                     failed = Some((current.meeting.clone(), Instant::now()));

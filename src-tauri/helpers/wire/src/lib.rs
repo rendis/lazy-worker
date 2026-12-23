@@ -164,14 +164,22 @@ pub struct Heard {
     pub voices: Vec<Voice>,
 }
 
+/// A face in a picture: how sure the detector is, `0.0..=1.0`, and where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Face {
+    pub score: f32,
+    /// Left, top, width and height as fractions of the picture. It may reach past the edges.
+    pub place: [f32; 4],
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "camelCase")]
 pub enum Answer {
     /// The models are loaded. `sandboxed` says that the helper tried to open a network socket and the system refused.
     Ready { sandboxed: bool },
     Heard(Heard),
-    /// The score of each face found in a picture (`PIXELS` frame), `0.0..=1.0`. Only the scores leave the helper.
-    Faces { scores: Vec<f32> },
+    /// Each face found in a picture (`PIXELS` frame). Nothing of the picture leaves the helper.
+    Faces { faces: Vec<Face> },
     /// A request failed. `code` is a message key of the webview.
     Failed { code: String },
 }
@@ -289,8 +297,8 @@ fn pixels_fit(width: u32, height: u32, bytes: usize) -> bool {
 
 /// Checks the limits of an answer that came from the helper, so the app never keeps more than it expects.
 pub fn check_answer(answer: &Answer) -> io::Result<()> {
-    if let Answer::Faces { scores } = answer {
-        if scores.len() > MAX_FACES || scores.iter().any(|score| !score.is_finite()) {
+    if let Answer::Faces { faces } = answer {
+        if faces.len() > MAX_FACES || faces.iter().any(|face| !face.score.is_finite() || face.place.iter().any(|side| !side.is_finite())) {
             return Err(bad("answer"));
         }
     }
@@ -362,9 +370,11 @@ mod tests {
         assert!(encode_pixels(0, 1, &[]).is_err());
         let wide = MAX_IMAGE_PIXELS as u32 + 1;
         assert!(encode_pixels(wide, 1, &vec![0; wide as usize * 3]).is_err());
-        assert!(check_answer(&Answer::Faces { scores: vec![0.5, f32::NAN] }).is_err());
-        assert!(check_answer(&Answer::Faces { scores: vec![0.5; MAX_FACES + 1] }).is_err());
-        assert!(check_answer(&Answer::Faces { scores: vec![0.5, 0.9] }).is_ok());
+        let face = |score: f32, left: f32| Face { score, place: [left, 0.1, 0.2, 0.2] };
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, 0.1), face(f32::NAN, 0.1)] }).is_err());
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, f32::INFINITY)] }).is_err());
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, 0.1); MAX_FACES + 1] }).is_err());
+        assert!(check_answer(&Answer::Faces { faces: vec![face(0.5, 0.1), face(0.9, -0.1)] }).is_ok());
     }
 
     #[test]

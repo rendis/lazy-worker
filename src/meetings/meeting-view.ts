@@ -168,10 +168,11 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({
   audioSettings.addEventListener("click", () => {
     (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch((error: unknown) => host.fail(error));
   });
-  // Why shared screens and names are read or not: the state of the watcher, with System Settings when its permission is missing.
+  // Why shared screens and names are read or not: the state of the watcher, with the way to allow it: System Settings, or
+  // the window of the call again where the person chooses it.
   const screenText = h("span", {});
   const screenSettings = actionButton({ icon: "external-link", label: "", class: "live-audio-settings", attributes: { hidden: true } });
-  bind(screenSettings.querySelector("span")!, "meetingsAudioSettings");
+  bind(screenSettings.querySelector("span")!, "meetingScreenAllow");
   screenSettings.addEventListener("click", () => {
     bridge.openPrivacy("screenRecording").catch((error: unknown) => host.fail(error));
   });

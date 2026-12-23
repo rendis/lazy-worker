@@ -12,7 +12,7 @@
 //! - Each request is decoded independently with the resident models. Audio and model scratch stay in process memory.
 //!
 //! - Started with the argument `faces`, the helper loads the face detector YuNet (`faces.rs`) from descriptor 3 and answers
-//!   picture frames (`PIXELS`) with `Faces` only: the score of each face, never a picture, a box or a name.
+//!   picture frames (`PIXELS`) with `Faces` only: the score and the place of each face, never a picture or a name.
 //!
 //! Local engines for later stages (the summary engine of S5) do not belong in this binary: llama.cpp and whisper.cpp
 //! each carry their own copy of ggml, and two copies in one program clash. They are their own helpers over the same
@@ -617,7 +617,7 @@ fn faces_main(sandboxed: bool, mut output: File, mut input: BufReader<io::StdinL
         }
         let Ok((width, height, rgb)) = decode_pixels(&payload) else { break };
         let reply = match detector.detect(rgb, width as usize, height as usize) {
-            Ok(scores) => Answer::Faces { scores },
+            Ok(faces) => Answer::Faces { faces },
             Err(_) => Answer::Failed { code: "meetingsEngineFailed".into() },
         };
         if check_answer(&reply).is_err() || write_answer(&mut output, &reply).is_err() {

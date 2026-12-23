@@ -18,6 +18,7 @@ mod login_item;
 mod main_thread;
 mod meeting_audio;
 pub mod meeting_window;
+mod meeting_screen;
 mod meetings;
 mod notifier;
 pub mod panel_window;
@@ -28,6 +29,7 @@ mod presence;
 mod processes;
 mod remote_desktop;
 mod screen;
+mod screen_cover;
 mod screencast;
 mod secrets;
 mod session_activity;
@@ -78,6 +80,7 @@ pub fn system() -> System {
         documents: documents(),
         device: device(),
         meeting_support,
+        meeting_screen: meeting_screen::adapter(),
         meeting_audio: meeting_audio::adapter(),
         transcriber: unix::transcriber::adapter(),
         speakers: unix::speakers::adapter(),
@@ -98,6 +101,7 @@ pub fn system() -> System {
         settings: settings(),
         web_page: web_page::adapter(),
         whiteboard_host: whiteboard_host::adapter(),
+        screen_cover: screen_cover::adapter(),
         capabilities: Capabilities {
             processes: true,
             jobs: true,
@@ -116,6 +120,7 @@ pub fn system() -> System {
             remote_login: true,
             remote_files: true,
             screen_sharing: true,
+            capture_signal: true,
             meetings,
             ..Capabilities::none()
         },

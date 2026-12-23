@@ -452,9 +452,9 @@ export function mountSettings(host: SettingsHost) {
       if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
       else settingsButton.removeAttribute("aria-describedby");
       // Hiding while sharing needs Accessibility: without it the switch is off, says why beside its name, and the fix is one click away.
-      const needs = desktop.showsAccessibility;
+      const needs = desktop.hidingNeedsAccessibility;
       renderSharing(!needs || accessibility === "granted");
-      setHidden(sharingMissing.root, !(desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable")));
+      setHidden(sharingMissing.root, !(needs && (accessibility === "required" || accessibility === "unavailable")));
       sharingMissing.allow.disabled = host.accessibilityOpening() || unsupported;
       permissions.render();
     },

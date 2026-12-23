@@ -5,15 +5,23 @@ use crate::platform::{
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
 /// A window that a test plays: the messages of a session in order. Every command the domain sends is kept. As the real
 /// adapter, it answers the face gate only once it was asked: a `Faces` of a frame waits for its `Screen`.
 pub struct MeetingScreen {
-    script: Mutex<Option<VecDeque<Message>>>,
+    /// The messages of each session, in the order in which they open.
+    scripts: Mutex<VecDeque<VecDeque<Message>>>,
     pub commands: Arc<Calls<Command>>,
+    /// As a system where the person chooses the window, once a test says so.
+    pub asks: AtomicBool,
+    /// How many times the choice was forgotten.
+    pub forgotten: Calls<()>,
 }
 
 impl Default for MeetingScreen {
@@ -24,14 +32,27 @@ impl Default for MeetingScreen {
 
 impl MeetingScreen {
     pub fn scripted(messages: Vec<Message>) -> Self {
-        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default() }
+        Self { scripts: Mutex::new([messages.into()].into()), commands: Arc::default(), asks: AtomicBool::new(false), forgotten: Calls::default() }
+    }
+
+    /// One more session after the ones that wait.
+    pub fn then(&self, messages: Vec<Message>) {
+        self.scripts.lock().unwrap().push_back(messages.into());
     }
 }
 
 impl Intent for MeetingScreen {
     fn open(&self, _: Option<ScreenModels>) -> Result<Box<dyn ScreenSession>, Code> {
-        let script = self.script.lock().unwrap().take().ok_or("meetingScreenFailed")?;
+        let script = self.scripts.lock().unwrap().pop_front().ok_or("meetingScreenFailed")?;
         Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone() }))
+    }
+
+    fn asks_for_window(&self) -> bool {
+        self.asks.load(Ordering::SeqCst)
+    }
+
+    fn forget_window(&self) {
+        self.forgotten.push(());
     }
 }
 

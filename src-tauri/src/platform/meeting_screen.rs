@@ -148,7 +148,7 @@ pub enum Event {
     /// that a call window shows, said at the start of a watch and on each change. The name is text of the meeting: it goes
     /// to the vault only.
     Call { open: bool, title: Option<String> },
-    /// The person did not allow this device to read other programs' windows.
+    /// The person did not allow this device to read other programs' windows, or chose none, or took the choice back.
     Denied,
     /// The adapter dropped the cut that was asked for (the frame was replaced, or the cut was empty): no `Picture` follows.
     Dropped(u64),
@@ -194,4 +194,13 @@ pub trait MeetingScreen: Send + Sync {
     fn screen_allowed(&self) -> bool {
         true
     }
+
+    /// The system lets the person choose the window for each recording, and no program finds it by itself. The choice
+    /// holds for every session until `forget_window`.
+    fn asks_for_window(&self) -> bool {
+        false
+    }
+
+    /// Forgets the window that the person chose, or that they chose none: the recording is over, or they want another.
+    fn forget_window(&self) {}
 }

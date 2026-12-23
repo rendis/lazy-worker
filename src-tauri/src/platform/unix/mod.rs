@@ -2,6 +2,7 @@
 
 pub mod console;
 pub mod echo;
+pub mod face_gate;
 pub mod files;
 mod helper_link;
 pub mod interfaces;

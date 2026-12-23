@@ -23,6 +23,8 @@ export const systemBridge = {
   /** The system of this device and what it lets the app do. */
   system,
   /** Whether moving the pointer needs a permission. In a browser preview, with `?accessibility=<state>`. */
+  /** Only macOS tells who captures the screen to an app with this permission alone. */
+  hidingNeedsAccessibility: native ? system.name === "macos" : previewQuery.has("accessibility"),
   showsAccessibility: native ? system.name === "macos" || system.name === "linux" : previewQuery.has("accessibility"),
   /** True when the Devices view shows sample data, because no native app answers. */
   sampleDevices: !native,

@@ -282,6 +282,27 @@ fn a_missing_permission_is_said_once_and_nothing_is_read() {
 }
 
 #[test]
+fn a_window_that_the_person_chose_is_forgotten_with_the_recording_or_when_they_choose_again() {
+    let f = fixture(false, true, Vec::new());
+    let screens = |f: &Fixture| f.screens.status(&f.meeting);
+    wait_for("the first watch", || !f.screen.commands.all().is_empty());
+    assert!(!f.screens.choose_window(), "this system finds the window by itself");
+    f.screen.asks.store(true, std::sync::atomic::Ordering::SeqCst);
+    f.screen.then(vec![Message::Event(ScreenEvent::Denied)]);
+    assert!(f.screens.choose_window());
+    wait_for("the refusal", || screens(&f) == Status::Denied);
+    wait_for("the warning", || *f.warnings.lock().unwrap() == [NOT_CHOSEN]);
+    let before = f.screen.forgotten.all().len();
+    f.screen.then(vec![Message::Event(ScreenEvent::Window(Layout::Meet))]);
+    assert!(f.screens.choose_window());
+    // At once, and not after the wait of a session that failed.
+    wait_for("the window", || screens(&f) == Status::Following { app: Some("meet") });
+    assert_eq!(f.screen.forgotten.all().len(), before + 1);
+    f.recorder.stop();
+    wait_for("the end", || f.screen.forgotten.all().len() == before + 2);
+}
+
+#[test]
 fn missing_screen_models_are_told_once_and_the_session_still_opens() {
     let f = fixture_with(true, false, Vec::new(), Some(crate::meetings::models::MISSING));
     wait_for("the warning", || !f.warnings.lock().unwrap().is_empty());

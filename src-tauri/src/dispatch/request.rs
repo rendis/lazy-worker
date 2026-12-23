@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// A permission of Meetings that has a place in System Settings.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MeetingPermission {
     Microphone,

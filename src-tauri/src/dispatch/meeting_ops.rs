@@ -34,6 +34,10 @@ pub(super) async fn run(
             Ok(Value::Null)
         }
         Request::OpenMeetingPrivacySettings { permission } => {
+            // Where the person chooses the window of the call, the way back is to choose again.
+            if permission == MeetingPermission::ScreenRecording && controller.lock().map_err(|_| "workerUnavailable")?.meetings.screens().choose_window() {
+                return Ok(Value::Null);
+            }
             let pane = match permission {
                 MeetingPermission::Microphone => crate::platform::Pane::Microphone,
                 MeetingPermission::ScreenRecording => crate::platform::Pane::ScreenRecording,

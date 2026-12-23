@@ -6,7 +6,7 @@ use crate::platform::{
     Code,
 };
 use super::helper_link::{Link, Program, Protocol, LOAD_FAILED};
-use meetings_wire::{encode_request, read_answer, write_frame, Answer, Request, COHERE_MODE, COHERE_WHISPER_MODE, PARAKEET_MODE, REQUEST};
+use meetings_wire::{encode_request, read_answer, write_frame, Answer, Face, Request, COHERE_MODE, COHERE_WHISPER_MODE, PARAKEET_MODE, REQUEST};
 use std::{fs::File, sync::Arc, time::Duration};
 
 pub const FAILED: Code = "meetingsTranscribeFailed";
@@ -95,7 +95,7 @@ impl Session {
 }
 
 /// The face detector of shared screens, loaded in the model helper's `faces` mode (YuNet through the onnxruntime that
-/// helper already links). It answers scores only and keeps no picture.
+/// helper already links). It keeps no picture.
 pub struct Faces {
     link: Link<Answer>,
 }
@@ -109,12 +109,12 @@ pub fn open_faces(model: &File) -> Result<Faces, Code> {
 }
 
 impl Faces {
-    /// The score of each face in a picture of `width` by `height` pixels of red, green, blue, the highest first.
-    pub fn scan(&mut self, width: u32, height: u32, rgb: &[u8]) -> Result<Vec<f32>, Code> {
+    /// The faces in a picture of `width` by `height` pixels of red, green, blue, the highest score first.
+    pub fn scan(&mut self, width: u32, height: u32, rgb: &[u8]) -> Result<Vec<Face>, Code> {
         let mut frame = Vec::with_capacity(rgb.len() + 13);
         meetings_wire::encode_pixels(width, height, rgb).and_then(|payload| write_frame(&mut frame, meetings_wire::PIXELS, &payload)).map_err(|_| FAILED)?;
         match self.link.ask(frame, SCAN_WAIT) {
-            Some(Answer::Faces { scores }) => Ok(scores),
+            Some(Answer::Faces { faces }) => Ok(faces),
             _ => Err(FAILED),
         }
     }

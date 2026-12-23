@@ -77,6 +77,18 @@ pub fn token() -> String {
 /// Calls a method that answers later, and waits for the answer. `arguments` gets the options, which go in its last place.
 /// Not for the main thread: the person may be the one who answers.
 pub fn request(name: &str, method: &str, options: VariantDict, arguments: impl FnOnce(Variant) -> Variant, wait: Duration) -> Result<VariantDict, Refusal> {
+    request_unless(&|| false, name, method, options, arguments, wait)
+}
+
+/// A request that ends without an answer once `useless` says so, and its question goes away.
+pub fn request_unless(
+    useless: &dyn Fn() -> bool,
+    name: &str,
+    method: &str,
+    options: VariantDict,
+    arguments: impl FnOnce(Variant) -> Variant,
+    wait: Duration,
+) -> Result<VariantDict, Refusal> {
     let bus = bus()?;
     let token = token();
     let sender = bus.unique_name().ok_or(Refusal::Portal)?.trim_start_matches(':').replace('.', "_");
@@ -99,7 +111,7 @@ pub fn request(name: &str, method: &str, options: VariantDict, arguments: impl F
             );
             let called = interface(name).call(&bus, method, Some(&arguments(options.end())), "(o)");
             let until = Instant::now() + wait;
-            while called.is_ok() && answer.borrow().is_none() && Instant::now() < until {
+            while called.is_ok() && answer.borrow().is_none() && Instant::now() < until && !useless() {
                 if !context.iteration(false) {
                     std::thread::sleep(TICK);
                 }

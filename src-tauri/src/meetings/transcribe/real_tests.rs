@@ -330,18 +330,20 @@ fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_
 /// Run the video fixture as a call with the two real voice clips. The clock is in the
 /// injected timestamps. Throttle delivery in short bursts so a replay cannot flood capture.
 /// LW_MEETING_TEST_HOUR=1 extends the same call to an hour of audio, accelerated.
-#[cfg(target_os = "macos")]
 pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>, answers: crate::meetings::screens::tests::Answers, expected: crate::platform::meeting_screen::Picture) {
     use crate::meetings::{screens::tests::{check_video, wait_for}, settings::{Retention, TranscriptionEngine}};
     use crate::platform::Route;
 
     let folder = Folder(crate::test_support::fresh_path("lw-video-call"));
     let store = models(&folder.0).expect("the local transcription models");
+    let engine = TranscriptionEngine::Whisper;
+    // Cohere's models have a runtime for macOS alone.
+    #[cfg(target_os = "macos")]
     let engine = if std::env::var_os("LW_MEETING_TEST_COHERE").is_some() {
         super::cohere_real_tests::add_models(&folder.0).expect("local Cohere models");
         TranscriptionEngine::CohereNano
     } else {
-        TranscriptionEngine::Whisper
+        engine
     };
     let minutes = if std::env::var("LW_MEETING_TEST_HOUR").as_deref() == Ok("1") { 60 } else { 1 };
     let ((es, es_text), (en, en_text)) = (clip("smoke-es"), clip("smoke-en"));
@@ -441,7 +443,6 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
 /// The summary of the recorded speech: through the real engine of the environment (`engine::real_tests::real_engine`), with
 /// the context windows, citation checks and task validation of the final meeting document; without one, a summary that
 /// cites the first line, as the retention check needs only a summary.
-#[cfg(target_os = "macos")]
 fn meeting_summary(segments: &[Segment]) -> serde_json::Value {
     use crate::meetings::{engine::real_tests::real_engine, settings::SummaryLanguage, summary::{self, prompt}};
     let Some(engine) = real_engine() else {

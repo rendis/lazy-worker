@@ -1,5 +1,6 @@
-//! A session of the RemoteDesktop portal: the pointer and the keys of the desktop, with its picture when it is asked for.
-//! The desktop asks the person once, and gives a word that opens the next session without a question.
+//! A session of the desktop portal: the pointer and the keys of the desktop, with its picture when it is asked for, which
+//! the desktop asks the person once and gives a word that opens the next session without a question; or the picture of one
+//! window, which the person chooses each time.
 
 use super::{
     bus, main_thread,
@@ -27,6 +28,8 @@ const UNTIL_REVOKED: u32 = 2;
 const MONITOR: u32 = 1;
 /// The pointer comes apart from the picture.
 const POINTER_APART: u32 = 4;
+const WINDOW: u32 = 2;
+const NO_POINTER: u32 = 1;
 
 /// What a session controls.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,12 +76,12 @@ impl Permission {
     }
 }
 
-/// The screen that a session shows.
+/// The screen or the window that a session shows.
 #[derive(Clone, Copy, Debug)]
 pub struct Shown {
     pub node: u32,
-    /// Its size as the pointer counts, which is smaller than the picture on a screen with a scale.
-    pub size: (i32, i32),
+    /// The size of a screen as the pointer counts, which is smaller than the picture on a screen with a scale.
+    pub size: Option<(i32, i32)>,
 }
 
 /// It ends when it drops.
@@ -129,6 +132,20 @@ impl Session {
         if controls == Controls::Screen {
             session.shown = Some(shown(&answer).ok_or(Refusal::Portal)?);
         }
+        Ok(session)
+    }
+
+    /// Lets the person choose a window to look at, until `useless` says that nobody waits for it. Not for the main thread.
+    pub fn choose_window(useless: &dyn Fn() -> bool) -> Result<Self, Refusal> {
+        let mut session = Self { path: portal::session(SCREEN_CAST)?, shown: None, heard: None };
+        let path = session.object()?;
+        let options = VariantDict::new(None);
+        options.insert("types", WINDOW);
+        options.insert("cursor_mode", NO_POINTER);
+        portal::request(SCREEN_CAST, "SelectSources", options, |options| Variant::tuple_from_iter([path.clone(), options]), REMEMBERED)?;
+        let start = |options| Variant::tuple_from_iter([path.clone(), "".to_variant(), options]);
+        let answer = portal::request_unless(useless, SCREEN_CAST, "Start", VariantDict::new(None), start, portal::PERSON)?;
+        session.shown = Some(shown(&answer).ok_or(Refusal::Portal)?);
         Ok(session)
     }
 
@@ -212,7 +229,7 @@ impl Session {
 fn shown(answer: &VariantDict) -> Option<Shown> {
     let streams = answer.lookup_value("streams", None)?;
     let first = (streams.n_children() > 0).then(|| streams.child_value(0))?;
-    let size = VariantDict::new(Some(&first.child_value(1))).lookup("size").ok().flatten()?;
+    let size = VariantDict::new(Some(&first.child_value(1))).lookup("size").ok().flatten();
     Some(Shown { node: first.child_value(0).get()?, size })
 }
 
@@ -221,7 +238,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_screen_of_an_answer_is_its_first_stream_with_a_size() {
+    fn what_an_answer_shows_is_its_first_stream() {
         let stream = |node: u32, size: Option<(i32, i32)>| {
             let properties = VariantDict::new(None);
             if let Some(size) = size {
@@ -235,9 +252,9 @@ mod tests {
             answer
         };
         let found = shown(&answer(vec![stream(7, Some((1280, 800))), stream(9, Some((800, 600)))])).unwrap();
-        assert_eq!((found.node, found.size), (7, (1280, 800)));
+        assert_eq!((found.node, found.size), (7, Some((1280, 800))));
         assert!(shown(&answer(vec![])).is_none());
-        assert!(shown(&answer(vec![stream(7, None)])).is_none());
+        assert_eq!(shown(&answer(vec![stream(7, None)])).unwrap().size, None);
         assert!(shown(&VariantDict::new(None)).is_none());
     }
 }

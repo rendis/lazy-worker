@@ -308,6 +308,8 @@ A meeting opens as a document. Edit the title, the properties, and the summary l
 
 With **Shared screens** on, Meetings keeps a picture of what is shared, cut to its area, each time it changes. To find the shared area, it sends a small copy of the window (at most 512 pixels on a side) to the model you chose **For the slides**, with every face and person it finds covered on this device first; it sends one only when the window really changed. It never keeps the people: it drops camera tiles, the speaker view, the gallery, a share that shows the meeting app, and any frame it is unsure of, and a face check on this device looks at every picture again before it is kept. It works in calls of Microsoft Teams and Zoom (in their app or in a browser) and of Google Meet (in a browser): Chrome, Safari, Firefox, Edge, Brave, Arc, Opera or Vivaldi. In a call of any other program (Slack, Discord, Webex, FaceTime, Skype) the meeting is recorded, transcribed and summarized the same, with no pictures. In Teams it keeps only the stage and drops any frame that shows the chat or the people list. The kept pictures are encrypted with the meeting. This needs Screen Recording and a model that reads images.
 
+**On Ubuntu**, the desktop asks which window Lazy Worker may see each time a recording starts: choose the one of the call and press **Share**. With no window the meeting is recorded with no pictures and no names, and **Choose the window**, under the live transcript, asks again. A browser in full screen shows no address, so its pictures wait until you leave the full screen.
+
 In the main window, use **Participants** during a meeting or in a saved one. The list is available from both **Summary** and **Transcript**. Each person includes an example of what it said. In the transcript, the first line of a voice whose name is only suggested shows ✓ and ✕: ✓ confirms the name and ✕ rejects it, right there. Select a voice to confirm a suggestion, search saved voices, or enter a new name and choose **Assign**. **That’s me** moves the lines to **You** in this meeting only, without changing your microphone voiceprint. You can also select the speaker’s name directly in the transcript.
 
 If one person appears twice, confirm their name on one voice first. On the other voice, select the confirmed name marked **Merge**. Review the names before confirming. This combines their lines in this meeting and cannot be undone. When voiceprints are available, the app learns from both samples on this device. Future matches depend on the audio and may need confirmation.
@@ -663,6 +665,8 @@ What you ask for keeps working. Each of the two **Exceptions** is on by default,
 
 - **Quick launcher:** opens with its shortcut, and opens your remote apps and screens. Lazy Worker asks macOS to keep it out of the capture, which some recorders ignore.
 - **Drawing and boards:** your marks and boards show in the capture, and a board that was open stays open. The annotation bar is kept out of it, with the same limit.
+
+**On Ubuntu** it needs no permission. The desktop has no way to leave a window out of a capture, so the launcher and the annotation bar show in it while you use them, and so does everything in a still picture that the desktop takes.
 
 A result that needs the main window does not open while it is hidden. The launcher says so, and **Turn off and open** turns **Hide Lazy Worker** off and opens it. With the switch off, the whole app stays visible.
 

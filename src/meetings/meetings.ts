@@ -1410,8 +1410,12 @@ export function mountMeetings(host: Host) {
       if (!(await askKnown("systemAudio", t, from))) return;
       rememberExplained("systemAudio");
     }
-    // Shared slides and voice names follow the settings; macOS asks for the screen only once they read a window.
-    if (watched && (settings.sharedScreens || settings.proposeNames) && !state.screenRecording && !(await askKnown("screenRecording", t, from))) return;
+    // Shared slides and voice names follow the settings; the system asks for the screen only once they read a window. Where it
+    // lets the person choose the window for each recording, the first one says what for.
+    if (watched && (settings.sharedScreens || settings.proposeNames) && !(desktop.showsPermissions ? state.screenRecording : wasExplained("screenRecording"))) {
+      if (!(await askKnown("screenRecording", t, from))) return;
+      rememberExplained("screenRecording");
+    }
     if (!settings.firstUseDone) change(current => ({ ...current, firstUseDone: true }));
     await host.saveBeforeRecording?.();
     try {

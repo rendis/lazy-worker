@@ -126,3 +126,23 @@ Ubuntu shares its screen and opens the one of another device. GNOME's own VNC is
 - Screen Sharing of macOS asks for pixels of depth 32 and still expects three bytes in ZRLE, against the standard. With four, it starts again every 0.6 s.
 - A session of the portal ends with the bus connection that opened it.
 - Remmina reads an encrypted password of an address wrong when it has `=`, so it gets a private connection file.
+
+### The window of a call
+
+The desktop gives a program the picture of a window that the person chose, and neither its title nor its program. So Tesseract, a package of Ubuntu, reads the address of the browser and the name on the marked tile, on this device.
+
+| Tried, with a page like Meet in Firefox | Result |
+| --- | --- |
+| Record, choose the window | The page is recognized, each new slide is kept once, and the voice gets "Laura Méndez" as a suggestion |
+| Pause and go on | It does not ask again |
+| Another tab, and back | No pictures of the other tab; it goes on by itself |
+| Cancel the question, or close the window | A notice, and **Choose the window** in the live view, which asks again |
+
+- The address of Firefox is a pale grey that Tesseract reads wrong. Each letter now counts by how much it differs from what is around it, and two wrong letters in the host are forgiven. A reading takes about 0.15 s, and only when the top of the window changed.
+- The picture of a window comes as large as the screen, with black around it: the part that counts comes apart (`SPA_META_VideoCrop`).
+- PipeWire says nothing when a chosen window closes. The portal does.
+- Every start of a recording loses about half a second in this machine, and the app says so. Its virtual sound card trips at each start with any recorder (164 errors in 4 s with `pw-record`), so this waits for a real device.
+
+### Hiding from a capture
+
+PipeWire tells every program of the person which stream reaches which program, so a capture by another one is known at once, needs no permission, and is told apart from ours (macOS can do neither). With the recorder of GNOME, the window, the icon in the top bar and the one in the dock went away, and came back when it ended. A browser that shares the screen uses the same portal and was not tried apart. The desktop has no way to leave a window out of a capture, so what the person opens on purpose shows in it, and the words of Ubuntu say so.

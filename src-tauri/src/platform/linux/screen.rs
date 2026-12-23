@@ -32,6 +32,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The most pictures in a second. More would only fill the link.
+const RATE: u32 = 30;
 const FAILED: Code = "screenChangeFailed";
 const OFF: Code = "screenOff";
 /// The desktop lets nobody in while the screen is locked.
@@ -153,7 +155,7 @@ fn live() -> Result<Arc<Live>, Code> {
     let (taking, ending) = (board.clone(), board.clone());
     session.on_end(move || ending.take(Seen::Ended)).map_err(|_| NOT_OPEN)?;
     let node = session.shown.ok_or(NOT_OPEN)?.node;
-    let pictures = Screencast::start(session.pictures().map_err(|_| NOT_OPEN)?, node, move |seen| taking.take(seen))?;
+    let pictures = Screencast::start(session.pictures().map_err(|_| NOT_OPEN)?, node, RATE, move |seen| taking.take(seen))?;
     // A screen that somebody looks at does not go dark or lock.
     let awake = power::adapter().hold(&KeepAwake { display: true, system_idle: true, ..KeepAwake::default() }, None).ok().map(Mutex::new);
     let live = Arc::new(Live { _pictures: pictures, session, board, _awake: awake });
@@ -368,7 +370,8 @@ impl Held {
             (now.picture.width.max(1) as f64, now.picture.height.max(1) as f64)
         };
         let place = |at: u16, picture: f64, size: i32| (f64::from(at) * f64::from(size) / picture).min(f64::from(size - 1)).max(0.0);
-        session.move_to(place(x, width, shown.size.0), place(y, height, shown.size.1))?;
+        let size = shown.size.unwrap_or((width as i32, height as i32));
+        session.move_to(place(x, width, size.0), place(y, height, size.1))?;
         let changed = buttons ^ self.buttons;
         self.buttons = buttons;
         for (bit, button) in BUTTONS.into_iter().enumerate().filter(|(bit, _)| changed >> bit & 1 == 1) {
