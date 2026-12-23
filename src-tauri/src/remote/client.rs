@@ -8,8 +8,10 @@
 use super::{
     controlled::{Controlled, Store},
     identity::DeviceId,
-    ssh::{self, RemoteCommand},
-    wire::{read_line, LineError, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
+    hub_channels::HubChannels,
+    route::Route,
+    ssh,
+    wire::{read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
     Layout,
 };
 use serde_json::Value;
@@ -415,17 +417,21 @@ impl Clients {
     }
 }
 
-/// The system ssh client, through the hardened command of `ssh`.
+/// The two ways to a device: the system ssh client, through the hardened command of `ssh`, or the link that a
+/// device which cannot be dialed keeps open here.
 pub struct SshTransport {
     layout: Layout,
     configured: AtomicBool,
     /// Chooses the address of each new link. Without it a link goes to the first address.
     routes: Option<Store>,
+    /// The links that held devices keep open here.
+    channels: Arc<HubChannels>,
 }
 
 impl SshTransport {
-    pub fn new(layout: Layout, routes: Option<Store>) -> Self {
+    pub fn new(layout: Layout, routes: Option<Store>, channels: Arc<HubChannels>) -> Self {
         Self {
+            channels,
             layout,
             configured: AtomicBool::new(false),
             routes,
@@ -477,24 +483,18 @@ impl End for SshEnd {
 
 impl Transport for SshTransport {
     fn open(&self, device: &Controlled) -> Result<Pipes, &'static str> {
+        let route = Route::to(device, self.routes.as_ref(), &self.channels)?;
         if !self.configured.load(Ordering::Acquire) {
             ssh::write_config(&self.layout)?;
             self.configured.store(true, Ordering::Release);
         }
-        let destination = match &self.routes {
-            Some(store) => store.address(device)?,
-            None => device.destination()?,
-        };
-        let peer = DeviceId::parse(&device.id)?;
-        spawn(ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?)
+        route.open(&self.layout, &DeviceId::parse(&device.id)?, &Opening::Dispatch)
     }
 
     fn renew(&self, device: &Controlled) {
-        let destination = match &self.routes {
-            Some(store) => store.address(device),
-            None => device.destination(),
-        };
-        if let (Ok(destination), Ok(peer)) = (destination, DeviceId::parse(&device.id)) {
+        // A link that the device keeps open has no master here.
+        let Ok(Route::Dial(destination)) = Route::to(device, self.routes.as_ref(), &self.channels) else { return };
+        if let Ok(peer) = DeviceId::parse(&device.id) {
             let _ = ssh::stop_master(&self.layout, &destination, &peer);
         }
     }
@@ -539,7 +539,7 @@ pub(super) fn spawn(mut call: ssh::Call) -> Result<Pipes, &'static str> {
 pub(crate) mod testing {
     use crate::platform::LocalStream;
     use super::*;
-    use crate::remote::helper::{self, Output, Role};
+    use crate::remote::{helper::{self, Role}, wire::Output};
     use std::{path::PathBuf, sync::atomic::AtomicUsize};
 
     /// Ends a link by shutting its socket, as the end of ssh would.

@@ -97,6 +97,7 @@ mod tests {
             added: 1,
             pinned: Vec::new(),
             share: Default::default(),
+            held: false,
         }
     }
 

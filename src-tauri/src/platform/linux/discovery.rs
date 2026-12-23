@@ -122,12 +122,12 @@ impl Drop for Group {
     }
 }
 
-fn announce(name: &str, txt: &[u8]) -> Result<Group, Error> {
+fn announce(kind: ServiceKind, name: &str, txt: &[u8]) -> Result<Group, Error> {
     let bus = bus::system()?;
     let path = SERVER.call(&bus, "EntryGroupNew", None, "(o)")?.child_value(0).str().unwrap_or_default().to_owned();
     let group = Group { bus, path };
     let add = |name: &str| {
-        let service = (ANY, ANY, NO_FLAGS, name, ServiceKind::Pairing.dns_type(), "", "", SSH_PORT, entries(txt)).to_variant();
+        let service = (ANY, ANY, NO_FLAGS, name, kind.dns_type(), "", "", SSH_PORT, entries(txt)).to_variant();
         group.call("AddService", Some(&service))
     };
     // The name may be taken by another program of this device.
@@ -147,8 +147,8 @@ impl Discovery for Avahi {
         context.with_thread_default(|| search(&bus, kind, wait, &context)).map_err(|_| DISCOVERY_FAILED)?.map_err(|_| DISCOVERY_FAILED)
     }
 
-    fn announce_pairing(&self, name: &str, txt: &[u8]) -> Option<Announcement> {
-        announce(name, txt).map(|group| Box::new(group) as Announcement).inspect_err(|error| eprintln!("Avahi announced nothing: {error}")).ok()
+    fn announce(&self, kind: ServiceKind, name: &str, txt: &[u8]) -> Option<Announcement> {
+        announce(kind, name, txt).map(|group| Box::new(group) as Announcement).inspect_err(|error| eprintln!("Avahi announced nothing: {error}")).ok()
     }
 }
 
@@ -173,7 +173,7 @@ mod tests {
         let avahi = adapter();
         let name = format!("lw-test-{}", std::process::id());
         let find = || avahi.browse(ServiceKind::Pairing, Duration::from_secs(3)).unwrap().into_iter().find(|found| found.name == name);
-        let announcement = avahi.announce_pairing(&name, b"\x03v=1").unwrap();
+        let announcement = avahi.announce(ServiceKind::Pairing, &name, b"\x03v=1").unwrap();
         let found = find().unwrap();
         assert_eq!((found.port, found.txt.as_slice()), (SSH_PORT, b"\x03v=1".as_slice()));
         assert!(found.address.is_some() && found.host.ends_with(".local"), "{found:?}");

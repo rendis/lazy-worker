@@ -15,7 +15,7 @@
   <title>Lazy Worker — Private local-first workspace for your Macs and AI tools</title>
   <meta name="description" content="Peer-to-peer Mac control and native App Mirror over SSH, multi-Mac AI routing and Keychain gateways, power tools, and encrypted local meeting notes. No accounts. No cloud servers.">
   <meta property="og:title" content="Lazy Worker — Control your Macs, route your AI tools, work without limits">
-  <meta property="og:description" content="Peer-to-peer Mac control & App Mirror over SSH, AI apps & Hub, Awake power tools, and private local meeting notes — in one calm open-source macOS app.">
+  <meta property="og:description" content="Peer-to-peer Mac control & App Mirror over SSH, AI apps & Hub, Awake power tools, and private local meeting notes — in one calm open-source app for macOS and Windows.">
   <meta property="og:image" content="assets/screens/home.png">
   <meta property="og:type" content="website">
   <link rel="canonical" href="https://rendis.github.io/lazy-worker/">
@@ -69,7 +69,7 @@
         <div class="hero-meta">
           <span class="ver-badge">{{VERSION}}</span>
           <span class="meta-dot" aria-hidden="true">·</span>
-          <span data-i18n="heroBadge">Open source for macOS · Signed &amp; notarized</span>
+          <span data-i18n="heroBadge">Open source for macOS and Windows</span>
         </div>
 
         <h1 data-i18n="heroTitle">Control your Macs, route your AI tools, and work without limits.</h1>
@@ -79,9 +79,13 @@
         </p>
 
         <div class="hero-cta">
-          <a class="pill-btn pill-primary" href="#download">
+          <a class="pill-btn pill-primary" href="#download" data-pick="dl-tab-dmg">
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-.99 2.96 1.07.08 2.15-.52 2.81-1.33"/></svg>
             <span data-i18n="heroDownload">Download for macOS</span>
+          </a>
+          <a class="pill-btn pill-primary" href="#download" data-pick="dl-tab-windows">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>
+            <span data-i18n="heroDownloadWindows">Download for Windows</span>
           </a>
           <a class="pill-btn pill-outline" href="https://github.com/rendis/lazy-worker" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
@@ -565,6 +569,10 @@
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-.99 2.96 1.07.08 2.15-.52 2.81-1.33"/></svg>
               <span>macOS</span>
             </button>
+            <button type="button" role="tab" id="dl-tab-windows" aria-selected="false" data-panel="dl-panel-windows">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>
+              <span>Windows</span>
+            </button>
             <button type="button" role="tab" id="dl-tab-cli" aria-selected="false" data-panel="dl-panel-cli">
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
               <span data-i18n="dlTabCli">Terminal</span>
@@ -587,13 +595,49 @@
                 </div>
 
                 <div class="download-actions">
-                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg" data-i18n="ctaSilicon">Download for Apple Silicon</a>
-                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-intel.dmg" data-i18n="ctaIntel">Download for Intel</a>
+                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg" data-i18n="ctaSilicon">Download for Apple Silicon</a>
+                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg" data-i18n="ctaIntel">Download for Intel</a>
+                </div>
+
+                <div class="req-block">
+                  <strong>Beta</strong>
+                  <p data-i18n="betaText">There is no stable version yet, so these links download the newest beta, and the app keeps itself up to date with the next ones.</p>
                 </div>
 
                 <div class="req-block">
                   <strong data-i18n="reqTitle">Minimum Requirements</strong>
                   <p data-i18n="reqText">macOS 12 (Monterey) or later (Apple Silicon or Intel). Meetings requires Apple Silicon and macOS 14.2 or later.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Windows panel -->
+            <div role="tabpanel" id="dl-panel-windows" aria-labelledby="dl-tab-windows" hidden="until-found">
+              <div class="download-panel-inner">
+                <div class="app-row">
+                  <h3 class="app-row-title">Lazy Worker App</h3>
+                  <span class="ver-badge">{{VERSION}}</span>
+                </div>
+
+                <div class="download-actions">
+                  <a class="pill-btn pill-primary pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-windows-x64-setup.exe" data-i18n="ctaX64">Download for most PCs (x64)</a>
+                  <a class="pill-btn pill-subtle pill-lg" href="https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-windows-arm64-setup.exe" data-i18n="ctaArm64">Download for ARM</a>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="winPickTitle">Which one is mine?</strong>
+                  <p data-i18n="winPickText">Almost every PC takes x64. Take ARM64 only if Settings → System → About → System type names an ARM processor. It needs Windows 11, installs for you only with no administrator, and updates itself.</p>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="winWarnTitle">If Windows warns you</strong>
+                  <p data-i18n="winWarnText">The installer has no Windows certificate yet, so Windows can say that it protected your PC. Select More info, then Run anyway, only if you downloaded it from here. If Smart App Control is on, Windows blocks it and gives no way to allow a single app: do not turn it off just for Lazy Worker.</p>
+                </div>
+
+                <div class="req-block">
+                  <strong data-i18n="winTestedTitle">How far it has been tested</strong>
+                  <p data-i18n="winTestedText">This version is in testing. So far it has only run on virtual machines (Windows 11 on ARM64, and x64 under emulation), never on a physical PC, and without a real Claude or Codex account. It does not record meetings.</p>
+                  <p><a href="https://github.com/rendis/lazy-worker/blob/main/docs/user-guide.md#lazy-worker-on-windows" target="_blank" rel="noopener" data-i18n="winLink">What it does on Windows</a></p>
                 </div>
               </div>
             </div>
@@ -607,13 +651,6 @@
                 </div>
 
                 <div class="cmd-stack">
-                  <div class="cmd-row">
-                    <span class="cmd-label" data-i18n="cliStable">Stable</span>
-                    <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh</code>
-                    <button type="button" class="pill-btn pill-subtle pill-xs" data-copy="curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh">
-                      <span data-i18n="copy">Copy</span>
-                    </button>
-                  </div>
                   <div class="cmd-row">
                     <span class="cmd-label">Beta</span>
                     <code>curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta</code>
@@ -642,7 +679,7 @@
 
                 <pre class="agent-prompt" id="agent-prompt">Install Lazy Worker on this Mac.
 1. Run `uname -m` (`arm64` = Apple Silicon, `x86_64` = Intel).
-2. Download the matching `.dmg` from `https://github.com/rendis/lazy-worker/releases/latest/download/Lazy-Worker-apple-silicon.dmg` (or `Lazy-Worker-intel.dmg`).
+2. Download the matching `.dmg` from `https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg` (or `Lazy-Worker-intel.dmg`).
 3. Verify with `spctl -a -t open --context context:primary-signature -vv &lt;file&gt;` and continue only if notarized.
 4. Mount with `hdiutil attach`, copy `Lazy Worker.app` to `/Applications` with `ditto`, unmount, and run `open -a "Lazy Worker"`.
 Do not grant any macOS permission for me.</pre>

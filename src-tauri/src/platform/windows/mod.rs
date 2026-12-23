@@ -29,6 +29,7 @@ pub mod secure;
 pub mod session_activity;
 mod settings;
 mod shell;
+mod shell_host;
 pub mod ssh_tools;
 pub mod stream;
 pub mod terminal;
@@ -46,7 +47,7 @@ pub use secrets::released;
 pub use files::symlink;
 pub use super::unsupported::{run_part_if_requested, prepare_windows, memory_profile, DIALOGS_STAY_BEHIND, screen, ssh_server};
 
-use super::{unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Jobs, SecretStore, System, SystemSettings, Terminal, UserSession};
+use super::{unsupported, Applications, Capabilities, Clipboard, DeviceInfo, Discovery, Jobs, SecretStore, ShellHost, System, SystemSettings, Terminal, UserSession};
 use std::sync::Arc;
 
 /// The identifier of this build, from the configuration it was built with (`build.rs`). A test build has its own.
@@ -68,6 +69,7 @@ pub fn system() -> System {
         jobs: jobs(),
         user_session: user_session(),
         terminal: terminal(),
+        shell_host: shell_host(),
         device: device(),
         discovery: discovery(),
         power: power::adapter(),
@@ -93,6 +95,7 @@ pub fn system() -> System {
             keep_awake: true,
             notifications: true,
             clipboard: true,
+            controlled: true,
             discovery: true,
             login_item: true,
             settings: true,
@@ -147,6 +150,10 @@ pub fn device() -> Arc<dyn DeviceInfo> {
 
 pub fn discovery() -> Arc<dyn Discovery> {
     discovery::adapter()
+}
+
+pub fn shell_host() -> Arc<dyn ShellHost> {
+    shell_host::adapter()
 }
 
 pub fn terminal() -> Arc<dyn Terminal> {

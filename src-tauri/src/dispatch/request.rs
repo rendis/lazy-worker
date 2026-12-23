@@ -113,7 +113,15 @@ pub enum Request {
     /// Changes what the device that pairs next may do, while the pairing window is open.
     SetPairingPermissions { level: Level },
     ClosePairing,
-    PairDevice { user: String, host: String, port: Option<u16>, code: String },
+    PairDevice {
+        user: String,
+        host: String,
+        port: Option<u16>,
+        code: String,
+        /// The id of a device that no other one can dial, so it dials this one (`remote::pair_held`).
+        #[serde(default)]
+        dials: Option<String>,
+    },
     ForgetDevice { id: String },
     /// Sent by a device that controls this one when the person there removes this device: this
     /// device takes the key of the sender out, as Remove does here. It names no device: the sender

@@ -1315,7 +1315,13 @@ export function mountMeetings(host: Host) {
 
 
   const unsupportedReason = h("p", { class: "setting-note" });
-  const unsupportedBox = emptyState({ icon: "triangle-alert", title: bind(h("h2"), "meetingsNotSupported"), text: unsupportedReason, class: "meetings-state", attributes: { hidden: true } });
+  // A system that cannot record is no fault to warn about: it says where meetings are recorded, and leads to what works here.
+  const records = desktop.system.can.meetings;
+  const unsupportedBox = emptyState({
+    icon: records ? "triangle-alert" : "audio-lines", title: bind(h("h2"), "meetingsNotSupported"), text: unsupportedReason,
+    action: records ? undefined : actionButton({ icon: "book-open", label: bind(h("span"), "meetingsWhatWorks"), attributes: { "data-help-article": "windows-use" } }),
+    class: "meetings-state", attributes: { hidden: true },
+  });
   // A vault that opened read-only after damage says so, and that nothing was deleted.
   const damagedNote = notice({ text: bind(h("span"), "vaultReadOnly") });
   const damagedBox = h("div", { class: "collapse", inert: true }, h("div", {}, damagedNote));

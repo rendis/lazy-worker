@@ -14,7 +14,7 @@ use std::{
 use windows_sys::{
     core::BOOL,
     Win32::{
-        Foundation::INVALID_HANDLE_VALUE,
+        Foundation::{HANDLE, INVALID_HANDLE_VALUE},
         System::{
             Console::SetConsoleCtrlHandler,
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32},
@@ -52,7 +52,7 @@ fn command(run: &Run) -> Command {
 }
 
 /// A job that ends with its last handle, so nothing of it outlives this process.
-fn object() -> Result<Handle, Code> {
+pub(super) fn object() -> Result<Handle, Code> {
     // SAFETY: a job with no name and the default security.
     let job = unsafe { CreateJobObjectW(null(), null()) };
     if job.is_null() {
@@ -109,6 +109,19 @@ fn spawn(mut command: Command, flags: u32) -> Result<(Child, Handle), Code> {
         return Err(FAILED);
     }
     Ok((child, object))
+}
+
+/// Puts a process that was started suspended inside `job`, and lets its only thread run.
+pub(super) fn hold(job: &Handle, process: HANDLE, thread: HANDLE) -> Result<(), Code> {
+    // SAFETY: the caller keeps the three handles open for the whole call.
+    let held = unsafe { AssignProcessToJobObject(job.0, process) != 0 && ResumeThread(thread) != u32::MAX };
+    held.then_some(()).ok_or(FAILED)
+}
+
+/// Ends every process of the job with `code`.
+pub(super) fn terminate(job: &Handle, code: u32) {
+    // SAFETY: the handle of the job is open.
+    unsafe { TerminateJobObject(job.0, code) };
 }
 
 struct Started {
@@ -171,8 +184,7 @@ impl Job for Started {
 
     /// A program with no window and no console of ours cannot be asked to end, so there is no grace here.
     fn end(&mut self, _: Duration) {
-        // SAFETY: the handle of the job is open.
-        unsafe { TerminateJobObject(self.object.0, 1) };
+        terminate(&self.object, 1);
         let _ = self.child.wait();
     }
 }
@@ -195,6 +207,35 @@ mod tests {
         assert_eq!(text.lines().collect::<Vec<_>>(), ["one", "two"]);
         while job.try_wait().unwrap().is_none() {}
         assert_eq!(job.try_wait().unwrap(), Some(Some(3)));
+    }
+
+    #[test]
+    fn a_saved_action_keeps_its_letters_its_code_and_its_stop() {
+        use crate::actions::run::{spawn, Runner, State};
+        let run = |line: &str, limit| {
+            let handle = spawn(&Runner::system(), line, Duration::from_secs(limit), |_| {});
+            let until = Instant::now() + crate::test_support::WAIT_BOUND;
+            while handle.state() == State::Running {
+                assert!(Instant::now() < until, "the run did not end");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            handle.view()
+        };
+        let view = run("echo 'año 日本'; cmd /c echo camión; exit 3", 60);
+        assert_eq!((view.state, view.exit_code), (State::Finished, Some(3)));
+        assert_eq!(view.output.lines().collect::<Vec<_>>(), ["año 日本", "camión"]);
+        let missing = run("no-such-command-here", 60);
+        assert_eq!((missing.state, missing.exit_code), (State::Finished, Some(1)));
+        assert!(missing.output.contains("no-such-command-here"), "{}", missing.output);
+        assert_eq!(run("Start-Sleep 60", 1).state, State::TimedOut);
+        let handle = spawn(&Runner::system(), "Start-Sleep 60", Duration::from_secs(60), |_| {});
+        handle.stop();
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
+        while handle.state() == State::Running {
+            assert!(Instant::now() < until, "the run did not stop");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(handle.state(), State::Stopped);
     }
 
     #[test]

@@ -50,6 +50,11 @@ pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
 pub const RECONNECT_WAIT: Duration = Duration::from_secs(20);
 /// How often a waiting connection looks for the link again.
 const RECONNECT_POLL: Duration = Duration::from_millis(250);
+/// How often this side asks a control link for a sign of life, and how long the answer may take. The SSH of
+/// the device that dialed notices a dead connection within about 15 s, but the server here never asks, so
+/// the device would look reachable long after it left the network. The two together keep that same time.
+const BEAT: Duration = Duration::from_secs(5);
+const BEAT_ANSWER: Duration = Duration::from_secs(10);
 /// The longest status line of the hub.
 const MAX_ANSWER: usize = 256;
 /// Tells the main window that a hub sent what it shares: when its link comes up, and on each change.
@@ -144,11 +149,11 @@ impl HubShares {
             Service::PassThrough => self.pass_through,
             Service::Provider(id) => self.providers.iter().any(|server| server.id == *id),
             // A hub shares no screen and no application.
-            Service::Screen | Service::UseApplication => false,
+            Service::Screen | Service::UseApplication | Service::Control => false,
             Service::Bridged { device, service } => self.bridged_from(device).is_some_and(|bridged| match &**service {
                 Service::PassThrough => bridged.pass_through,
                 Service::Provider(id) => bridged.providers.iter().any(|server| server.id == *id),
-                Service::Screen | Service::UseApplication | Service::Bridged { .. } => false,
+                Service::Screen | Service::UseApplication | Service::Control | Service::Bridged { .. } => false,
             }),
         }
     }
@@ -169,6 +174,8 @@ pub struct HubChannels {
     answer: Duration,
     /// How long a new connection waits for a link that is down. A test uses a shorter one.
     reconnect: Duration,
+    /// `BEAT` and `BEAT_ANSWER`. A test uses shorter ones.
+    beat: (Duration, Duration),
     log: Option<Arc<Log>>,
 }
 
@@ -178,7 +185,13 @@ impl HubChannels {
     }
 
     pub fn with(log: Option<Arc<Log>>, answer: Duration) -> Self {
-        Self { inner: Mutex::default(), answer, reconnect: RECONNECT_WAIT.min(answer), log }
+        Self { inner: Mutex::default(), answer, reconnect: RECONNECT_WAIT.min(answer), beat: (BEAT, BEAT_ANSWER), log }
+    }
+
+    #[cfg(test)]
+    pub fn beating(mut self, every: Duration, answer: Duration) -> Self {
+        self.beat = (every, answer);
+        self
     }
 
     /// The link of a hub for a service while it is up, waiting up to `reconnect` for one that is down.
@@ -223,6 +236,9 @@ impl HubChannels {
             old.close();
         }
         on_change(true);
+        if key.1 == Service::Control {
+            self.watch(&link);
+        }
         link.wait();
         let removed = {
             let mut inner = self.lock();
@@ -238,6 +254,26 @@ impl HubChannels {
         }
     }
 
+    /// Asks a control link for a sign of life until it ends, and ends one that gives none: a stream that the
+    /// other side accepts and says so, like any other.
+    fn watch(&self, link: &mux::Link) {
+        let (every, answer) = self.beat;
+        while !link.wait_timeout(every) {
+            let alive = match link.open() {
+                Ok(stream) => {
+                    let answered = read_answer(&stream, answer).is_some();
+                    stream.end();
+                    answered
+                }
+                // A full link is a busy one.
+                Err(code) => code == "streamsFull",
+            };
+            if !alive {
+                link.close();
+            }
+        }
+    }
+
     /// Whether the link of a hub for a service is up now.
     pub fn ready(&self, hub: &str, service: &Service) -> bool {
         self.lock().links.get(&(hub.to_owned(), service.clone())).is_some_and(|link| link.is_up())
@@ -246,6 +282,26 @@ impl HubChannels {
     /// Streams open now on the link of a hub for a service.
     pub fn streams(&self, hub: &str, service: &Service) -> usize {
         self.lock().links.get(&(hub.to_owned(), service.clone())).map_or(0, |link| link.streams())
+    }
+
+    /// Opens one stream on the link that the device `device`, which this one controls, keeps open here
+    /// (`super::control_link`), past its status line. It never waits for a link that is down: the screens
+    /// say that the device is out of reach, and look again.
+    pub fn open_control(&self, device: &str) -> Result<DeviceStream, &'static str> {
+        if !self.ready(device, &Service::Control) {
+            return Err("sshUnreachable");
+        }
+        let mut stream = self.open(device, &Service::Control)?;
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while matches!(stream.reader.read(&mut byte), Ok(1)) && byte[0] != b'\n' && line.len() < MAX_ANSWER {
+            line.push(byte[0]);
+        }
+        if line == b"{\"ok\":\"stream\"}" {
+            return Ok(stream);
+        }
+        stream.end.close();
+        Err("notPermitted")
     }
 
     /// Opens one stream on the link of a hub for a service, and reads the status line of the hub.
@@ -300,10 +356,19 @@ impl HubChannels {
     /// Forgets a hub: what it shares and its links, when it is removed, loses Control, or access is
     /// cut. Closing a link ends every stream in it.
     pub fn forget(&self, hub: &str) {
+        self.close_links(hub, |_| true);
+    }
+
+    /// Forgets what a hub shares, and leaves the link by which this device controls it.
+    pub fn stop_sharing(&self, hub: &str) {
+        self.close_links(hub, |service| *service != Service::Control);
+    }
+
+    fn close_links(&self, hub: &str, which: impl Fn(&Service) -> bool) {
         let gone: Vec<Arc<mux::Link>> = {
             let mut inner = self.lock();
             inner.shares.remove(hub);
-            let keys: Vec<Key> = inner.links.keys().filter(|(owner, _)| owner == hub).cloned().collect();
+            let keys: Vec<Key> = inner.links.keys().filter(|(owner, service)| owner == hub && which(service)).cloned().collect();
             keys.iter().filter_map(|key| inner.links.remove(key)).collect()
         };
         for link in gone {

@@ -77,6 +77,8 @@ pub struct DeviceSummary {
     pub online: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<&'static str>,
+    /// Whether it dials this one, which only a Windows device does.
+    pub held: bool,
     pub pinned_apps: Vec<String>,
 }
 
@@ -127,6 +129,8 @@ pub struct LauncherDevice {
     pub online: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<&'static str>,
+    /// Whether it dials this one, which only a Windows device does.
+    pub held: bool,
     pub pinned_apps: Vec<String>,
     pub loading: bool,
     pub capabilities: Vec<String>,
@@ -753,6 +757,7 @@ pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'sta
                     kind: dev.kind,
                     online: dev.online,
                     refusal: dev.refusal,
+                    held: dev.held,
                     pinned_apps: dev.pinned_apps,
                     loading,
                     capabilities: data.capabilities,

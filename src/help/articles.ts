@@ -57,7 +57,7 @@ export type HelpStep = HelpWhere & { title: Message; text: Message; shot?: HelpS
 /** A line of "If something fails", alone when every system can need it. */
 export type HelpTrouble = Message | (HelpWhere & { line: Message });
 
-export type HelpId = "what-is" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits";
+export type HelpId = "what-is" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "control-windows";
 
 export type HelpArticle = HelpWhere & {
   id: HelpId;
@@ -111,7 +111,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpWhatIsTip",
     trouble: ["helpWhatIsTrouble1", { needs: "meetings", line: "helpWhatIsTrouble2" }, { on: "macos", line: "helpWhatIsTrouble3" }],
-    related: ["home","menu-bar","launcher","windows-limits"],
+    related: ["home","menu-bar","launcher","windows-use","windows-limits"],
     go: {"label":"home","place":{"view":"tools"}},
   },
   {
@@ -158,6 +158,21 @@ export const articles: readonly HelpArticle[] = [
     go: {"label":"settingsPermissions","place":{"view":"settings","route":"settings:permissions"}},
   },
   {
+    id: "windows-use", topic: "start", icon: "app-window", on: "windows",
+    title: "helpWindowsUseTitle", summary: "helpWindowsUseSummary",
+    steps: [
+      { title: "helpWindowsUseStep1", text: "helpWindowsUseStep1Text" },
+      { title: "helpWindowsUseStep2", text: "helpWindowsUseStep2Text", shot: { alt: "helpWindowsUseStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-general"}],"target":"#launcher-shortcut-setting"} } },
+      { title: "helpWindowsUseStep3", text: "helpWindowsUseStep3Text", shot: { alt: "helpWindowsUseStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"#allow-control","also":"#add-device"} } },
+      { title: "helpWindowsUseStep4", text: "helpWindowsUseStep4Text" },
+      { title: "helpWindowsUseStep5", text: "helpWindowsUseStep5Text" },
+    ],
+    tip: "helpWindowsUseTip",
+    trouble: ["helpWindowsUseTrouble1"],
+    related: ["windows-limits","menu-bar","control-windows","launcher"],
+    go: {"label":"settings","place":{"view":"settings"}},
+  },
+  {
     id: "windows-limits", topic: "start", icon: "list-x", on: "windows",
     title: "helpWindowsTitle", summary: "helpWindowsSummary",
     steps: [
@@ -169,7 +184,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpWindowsTip",
     trouble: [],
-    related: ["pair","terminal","share","keep-awake"],
+    related: ["windows-use","control-windows","mailbox","keep-awake"],
     go: {"label":"devices","place":{"view":"devices","spot":"#add-device"}},
   },
   {
@@ -244,15 +259,35 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpPairStep1", text: "helpPairStep1Text", shot: { there: true, alt: "helpPairStep1Alt", scene: {"query":"?pair-in","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":1500}],"target":"#pair-device-window .pair-open","frame":"#pair-device-window .log-window","width":900,"height":420} } },
       { title: "helpPairStep2", text: "helpPairStep2Text", shot: { alt: "helpPairStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"}],"target":"#add-device"} } },
       { title: "helpPairStep3", text: "helpPairStep3Text" },
-      { title: "helpPairStep4", text: "helpPairStep4Text", shot: { needs: "remoteLogin", alt: "helpPairStep4Alt", scene: {"query":"?pair-in","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":9000}],"target":"#pair-device-window .pair-result .guide-actions","frame":"#pair-device-window .log-window"} } },
+      { title: "helpPairStep4", text: "helpPairStep4Text", shot: { alt: "helpPairStep4Alt", scene: {"query":"?pair-in","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":9000}],"target":"#pair-device-window .pair-result .guide-actions","frame":"#pair-device-window .log-window"} } },
     ],
     tip: "helpPairTip",
-    trouble: ["helpPairTrouble1", { on: "windows", line: "helpPairTrouble2" }],
-    related: ["permissions","no-connect"],
+    trouble: ["helpPairTrouble1", { on: "windows", line: "helpPairTrouble2" }, "helpPairTrouble3"],
+    related: ["permissions","control-windows","no-connect"],
     go: {"label":"devices","place":{"view":"devices","spot":"#add-device"}},
   },
+  // One article for both ends: a Mac reads how to control a Windows device, and Windows how to be used from a Mac
+  // (its words are in src/i18n/windows.ts).
   {
-    id: "permissions", topic: "devices", icon: "shield", needs: "remoteLogin",
+    id: "control-windows", topic: "devices", icon: "arrow-left-right",
+    title: "helpControlWindowsTitle", summary: "helpControlWindowsSummary",
+    steps: [
+      { needs: "remoteLogin", title: "helpControlWindowsStep1", text: "helpControlWindowsStep1Text", shot: { alt: "helpControlWindowsStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"access\"]"}],"target":".device-pane[data-open] [data-tab=\"access\"]","frame":".device-pane[data-open]","height":300} } },
+      { needs: "remoteLogin", title: "helpControlWindowsStep2", text: "helpControlWindowsStep2Text", shot: { alt: "helpControlWindowsStep2Alt", scene: {"query":"?system=windows","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":2600}],"target":"#pair-device-window .pair-code-line","context":"#pair-device-window .pair-open","frame":"#pair-device-window .log-window","width":900,"height":360} } },
+      { needs: "remoteLogin", title: "helpControlWindowsStep3", text: "helpControlWindowsStep3Text", shot: { alt: "helpControlWindowsStep3Alt", scene: {"query":"?held","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#add-device","wait":2000},{"click":".found-row >> text=PC del taller"}],"target":".pair-code-field","frame":"#add-device-window .log-window","height":300} } },
+      { needs: "remoteLogin", title: "helpControlWindowsStep4", text: "helpControlWindowsStep4Text", shot: { alt: "helpControlWindowsStep4Alt", scene: {"query":"?held=paired","open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device:has-text(\"PC del taller\") .device-toggle","wait":900}],"target":".device-pane[data-open] [data-tab=\"tools\"]","frame":".device-pane[data-open]","height":320} } },
+      { on: "windows", title: "helpControlWindowsStep1", text: "helpControlWindowsStep1Text", shot: { alt: "helpControlWindowsStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":"#allow-control","wait":2600}],"target":"#pair-device-window .pair-code-line","context":"#pair-device-window .pair-open","frame":"#pair-device-window .log-window","width":900,"height":360} } },
+      { on: "windows", title: "helpControlWindowsStep2", text: "helpControlWindowsStep2Text" },
+      { on: "windows", title: "helpControlWindowsStep3", text: "helpControlWindowsStep3Text" },
+      { on: "windows", title: "helpControlWindowsStep4", text: "helpControlWindowsStep4Text", shot: { alt: "helpControlWindowsStep4Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"}],"target":".device-pane[data-open] .level-button >> nth=0","frame":".device-pane[data-open]","height":300} } },
+    ],
+    tip: "helpControlWindowsTip",
+    trouble: ["helpControlWindowsTrouble1", "helpControlWindowsTrouble2"],
+    related: ["pair","control","terminal","no-connect"],
+    go: {"label":"devices","place":{"view":"devices"}},
+  },
+  {
+    id: "permissions", topic: "devices", icon: "shield", needs: "controlled",
     title: "helpPermissionsTitle", summary: "helpPermissionsSummary",
     steps: [
       { title: "helpPermissionsStep1", text: "helpPermissionsStep1Text", shot: { alt: "helpPermissionsStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=2"},{"click":".device-pane[data-open] [data-tab=\"who\"]"}],"target":".device-pane[data-open] .level-button >> nth=0","frame":".device-pane[data-open]","height":300} } },
@@ -273,7 +308,7 @@ export const articles: readonly HelpArticle[] = [
       { needs: "deviceWindows", title: "helpControlStep3", text: "helpControlStep3Text", shot: { alt: "helpControlStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"}],"target":".device-pane[data-open] .device-open"} } },
     ],
     tip: "helpControlTip",
-    trouble: ["helpControlTrouble1", { needs: "screenSharing", line: "helpControlTrouble2" }],
+    trouble: ["helpControlTrouble1", { needs: "screenSharing", line: "helpControlTrouble2" }, { needs: "remoteLogin", line: "helpControlTrouble3" }],
     related: ["apps","permissions","terminal","windows-limits"],
     go: {"label":"devices","place":{"view":"devices"}},
   },
@@ -287,7 +322,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpAppsTip",
     trouble: ["helpAppsTrouble1", "helpAppsTrouble2"],
-    related: ["permissions","no-connect"],
+    related: ["permissions","control-windows","no-connect"],
     go: {"label":"devices","place":{"view":"devices"}},
   },
   {
@@ -352,7 +387,7 @@ export const articles: readonly HelpArticle[] = [
     ],
     tip: "helpNoConnectTip",
     trouble: ["helpNoConnectTrouble1", "helpNoConnectTrouble2"],
-    related: ["pair","control"],
+    related: ["pair","control","control-windows"],
     go: {"label":"devices","place":{"view":"devices"}},
   },
   {

@@ -61,8 +61,11 @@ for (const { name, leavesOut } of systems) {
 
 test("each system has the articles that are only its own", () => {
   const ids = (name: "macos" | "windows" | "linux"): string[] => articlesFor(previewSystem(name)).map(article => article.id);
-  for (const gone of ["record", "permissions-macos", "permissions", "apps", "files"]) assert.ok(!ids("windows").includes(gone), gone);
-  assert.ok(ids("windows").includes("windows-limits"));
-  for (const name of ["macos", "linux"] as const) assert.ok(!ids(name).includes("windows-limits"), name);
+  for (const gone of ["record", "permissions-macos", "apps", "files"]) assert.ok(!ids("windows").includes(gone), gone);
+  for (const own of ["windows-limits", "windows-use"]) {
+    assert.ok(ids("windows").includes(own), own);
+    for (const name of ["macos", "linux"] as const) assert.ok(!ids(name).includes(own), name);
+  }
+  for (const name of ["macos", "windows", "linux"] as const) for (const kept of ["permissions", "terminal", "control-windows"]) assert.ok(ids(name).includes(kept), `${name} ${kept}`);
   assert.ok(!ids("linux").includes("permissions-macos"));
 });

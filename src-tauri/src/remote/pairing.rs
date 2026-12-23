@@ -4,13 +4,20 @@
 //! `remote --pair`. That key is public, so the line is the door and the 6-digit code is the lock.
 //! The window closes on its first success, when its attempts run out, at its end, or when the user
 //! closes it, and the line goes with it. Nothing is saved before the controller proved the code.
+//!
+//! A device that no other one can dial has no such line. While its window is open it looks for the device
+//! where the person typed the code, and connects to it (`super::pair_held`). The code, the attempts, and the
+//! end of the window are the same.
 
 use super::{
     advert::{self, Advert, Advertiser, Registration},
     authorized_keys::{self, AuthorizedKeys},
     identity::{parse_public_key, DeviceId},
     log::{Entry, Log},
+    known_hosts::HostKey,
     now,
+    destination::Destination,
+    pair_held::{self, Dial, Waiting},
     pake::{
         self, ConfirmMessage, ControllerInfo, OwnDevice, Reply, ReplyMessage, Side, StartMessage,
         TargetInfo,
@@ -41,6 +48,20 @@ pub const ATTEMPTS: u8 = 3;
 pub const HOST_KEY_FILE: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
 /// `expiry-time` of the line is the window end plus this much.
 const GRACE: u64 = 60;
+
+/// The account in the announcement of a device that dials: no other device logs in there.
+const NO_ACCOUNT: &str = "device";
+/// The time between two searches for the controllers that wait for this device.
+const SEEK_EVERY: Duration = Duration::from_millis(300);
+
+/// Which side of a pairing opened the connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialed {
+    /// The controller dialed this device, which shows the code.
+    Here,
+    /// The device that shows the code dialed this one, where it was typed.
+    There,
+}
 
 /// What `open` tells the user to show.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -86,6 +107,10 @@ pub struct Pairing {
     /// Announces the open window on the local network, and only while it is open.
     advertiser: Arc<dyn Advertiser>,
     registration: Mutex<Option<Registration>>,
+    /// How this device reaches a controller, on a system where no other one can dial it.
+    dial: Option<Arc<dyn Dial>>,
+    /// The code of another device that the person typed here, while this one waits for it.
+    pub waiting: Waiting,
 }
 
 /// Holds the one session slot. Frees it however the session ends.
@@ -161,7 +186,14 @@ impl Pairing {
             busy: AtomicBool::new(false),
             advertiser: Arc::new(advert::System),
             registration: Mutex::new(None),
+            dial: None,
+            waiting: Waiting::default(),
         }
+    }
+
+    /// The pairing of a device that no other one can dial.
+    pub fn dialing(self, dial: Arc<dyn Dial>) -> Self {
+        Self { dial: Some(dial), ..self }
     }
 
     #[cfg(test)]
@@ -211,6 +243,7 @@ impl Pairing {
                 &Advert {
                     account: window.account,
                     id: own.id.as_str().to_owned(),
+                    dials: self.dial.is_some(),
                 },
             );
         }
@@ -226,14 +259,16 @@ impl Pairing {
         self: &Arc<Self>,
         permissions: PeerPermissions,
     ) -> Result<Opened, &'static str> {
-        let keys = self.keys.as_ref().map_err(|code| *code)?;
-        let account = (self.account)().ok_or("accountUnknown")?;
-        let host_key = read_small(&self.host_key_file)?
-            .ok_or("hostKeyMissing")
-            .and_then(|text| parse_public_key(&text).map_err(|_| "hostKeyInvalid"))?;
         let code = digits(random_u32)?;
         let ends = now() + self.length.as_secs();
-        keys.install_pairing(&self.peers.networks(), &local_expiry(ends + GRACE)?)?;
+        let (account, host_key) = match self.dial {
+            Some(_) => (NO_ACCOUNT.to_owned(), String::new()),
+            None => {
+                let here = self.reached_at()?;
+                self.let_in(ends)?;
+                here
+            }
+        };
         let generation = {
             let mut state = self.lock();
             state.generation += 1;
@@ -256,6 +291,14 @@ impl Pairing {
             generation
         };
         self.sync_advert();
+        if let Some(dial) = self.dial.clone() {
+            let seeker = Arc::clone(self);
+            let spawned = thread::Builder::new().name("remote-pairing-seek".into()).spawn(move || seeker.seek(&*dial, generation));
+            if spawned.is_err() {
+                let _ = self.close();
+                return Err("remoteIo");
+            }
+        }
         let timer = Arc::clone(self);
         let spawned = thread::Builder::new()
             .name("remote-pairing-timer".into())
@@ -297,11 +340,115 @@ impl Pairing {
         let _ = self.remove_line();
     }
 
+    /// The account that another device connects as, and the host key that it meets here.
+    fn reached_at(&self) -> Result<(String, String), &'static str> {
+        let account = (self.account)().ok_or("accountUnknown")?;
+        let host_key = read_small(&self.host_key_file)?
+            .ok_or("hostKeyMissing")
+            .and_then(|text| parse_public_key(&text).map_err(|_| "hostKeyInvalid"))?;
+        Ok((account, host_key))
+    }
+
+    /// Lets the fixed pairing key in until `ends`, or until the window that is open ends, when that is later.
+    fn let_in(&self, ends: u64) -> Result<(), &'static str> {
+        let keys = self.keys.as_ref().map_err(|code| *code)?;
+        let ends = self.current().map_or(ends, |window| window.ends.max(ends));
+        keys.install_pairing(&self.peers.networks(), &local_expiry(ends + GRACE)?)
+    }
+
     fn remove_line(&self) -> Result<(), &'static str> {
         match &self.keys {
             Ok(keys) => keys.remove_pairing(),
             Err(_) => Ok(()),
         }
+    }
+
+    /// Waits until the device `target`, whose code the person typed here, comes and proves that it shows that
+    /// code. `save` saves it, once it did. It blocks for up to `time`.
+    pub fn wait_for(&self, target: &DeviceId, code: &str, time: Duration, save: pair_held::Save) -> Result<pair_held::Party, &'static str> {
+        let (account, host_key) = self.reached_at()?;
+        let own = (self.own)()?;
+        let me = pair_held::Me { device: pair_held::party(&own), host_key, account: account.clone() };
+        let started = self.waiting.start(target, code, me, save)?;
+        self.let_in(now() + time.as_secs())?;
+        let announced = advert::wait_for(&own.name, &account, target);
+        let result = started.wait(time);
+        drop(announced);
+        // The line stays only for a window that is still open here.
+        if self.current().is_err() {
+            let _ = self.remove_line();
+        }
+        result
+    }
+
+    /// Looks for the controllers that wait for this device, and connects to each one, while the window of
+    /// `generation` is open.
+    fn seek(&self, dial: &dyn Dial, generation: u64) {
+        let open = || self.lock().window.as_ref().is_some_and(|window| window.generation == generation);
+        let Ok(own) = (self.own)() else { return };
+        while open() {
+            for controller in dial.waiting(&own.id) {
+                if !open() {
+                    return;
+                }
+                // Whatever fails here says itself on the other device, where the person waits.
+                let _ = dial.dial(&controller, &mut |reader, writer, key| self.answer(dial, &own, &controller, reader, writer, key));
+            }
+            thread::sleep(SEEK_EVERY);
+        }
+    }
+
+    /// One session with a controller that this device dialed. A failure is sent as one error line.
+    fn answer(
+        &self,
+        dial: &dyn Dial,
+        own: &pake::Own,
+        at: &Destination,
+        reader: &mut dyn BufRead,
+        writer: &mut dyn Write,
+        key: &HostKey,
+    ) -> Result<(), &'static str> {
+        let (mut reader, mut writer) = (reader, writer);
+        let result = self.answer_session(dial, own, at, &mut reader, &mut writer, key);
+        if let Err(code) = result {
+            let _ = writer.write_all(error_line(code).as_bytes()).and_then(|()| writer.flush());
+        }
+        result
+    }
+
+    fn answer_session(
+        &self,
+        dial: &dyn Dial,
+        own: &pake::Own,
+        at: &Destination,
+        reader: &mut impl BufRead,
+        writer: &mut impl Write,
+        key: &HostKey,
+    ) -> Result<(), &'static str> {
+        let window = self.current()?;
+        let _slot = Busy::take(&self.busy).ok_or("pairingBusy")?;
+        let claim = pair_held::hear(reader, writer, &window.code, own, key)?;
+        if !claim.proved() {
+            return Err(self.wrong_code(&window, &claim.controller));
+        }
+        // The window is single use, so it is taken before anything is saved.
+        let permissions = self.take(window.generation)?;
+        let controller = &claim.controller;
+        let previous = self.peers.get(&controller.id);
+        let saved = self
+            .save_peer(controller, permissions)
+            .and_then(|_| {
+                let at = Destination::new(&claim.account, at.host(), Some(at.port()))?;
+                dial.keep(controller, &at, key)
+            })
+            .and_then(|()| claim.confirm(reader, writer));
+        if saved.is_err() {
+            // The other device does not know this one, so this one keeps nothing of it.
+            dial.forget(&controller.id);
+            self.put_back(&controller.id, previous);
+        }
+        let _ = self.log.append(&Entry::new(Some(&controller.id), Some(&controller.name), "paired", saved.err().unwrap_or("ok")));
+        saved
     }
 
     /// Closes the window, if one is open, and removes its line. The line goes in any case, so a
@@ -355,8 +502,12 @@ impl Pairing {
     }
 
     /// Serves one pairing session on a connection. A failure is sent as one error line.
-    pub fn serve(&self, reader: &mut impl BufRead, writer: &mut impl Write) {
-        if let Err(code) = self.session(reader, writer) {
+    pub fn serve(&self, reader: &mut impl BufRead, writer: &mut impl Write, dialed: Dialed) {
+        let result = match dialed {
+            Dialed::Here => self.session(reader, writer),
+            Dialed::There => self.waiting.serve(reader, writer),
+        };
+        if let Err(code) = result {
             let _ = writer
                 .write_all(error_line(code).as_bytes())
                 .and_then(|()| writer.flush());
@@ -497,19 +648,29 @@ impl Pairing {
         permissions: PeerPermissions,
     ) -> Result<(), &'static str> {
         let keys = self.keys.as_ref().map_err(|code| *code)?;
-        let id = DeviceId::parse(&device.id)?;
-        let mut peer = Peer::new(&id, &device.name, device.kind, &device.public_key, now())?;
-        peer.permissions = permissions;
         let previous = self.peers.get(&device.id);
-        self.peers.insert(peer.clone())?;
+        let peer = self.save_peer(device, permissions)?;
         if let Err(code) = keys.install(&peer, &self.peers.networks()) {
-            let _ = match previous {
-                Some(previous) => self.peers.insert(previous),
-                None => self.peers.remove(&device.id).map(|_| ()),
-            };
+            self.put_back(&device.id, previous);
             return Err(code);
         }
         Ok(())
+    }
+
+    fn save_peer(&self, device: &ControllerInfo, permissions: PeerPermissions) -> Result<Peer, &'static str> {
+        let id = DeviceId::parse(&device.id)?;
+        let mut peer = Peer::new(&id, &device.name, device.kind, &device.public_key, now())?;
+        peer.permissions = permissions;
+        self.peers.insert(peer.clone())?;
+        Ok(peer)
+    }
+
+    /// Puts the entry of a peer back as it was before a pairing that failed.
+    fn put_back(&self, id: &str, previous: Option<Peer>) {
+        let _ = match previous {
+            Some(previous) => self.peers.insert(previous),
+            None => self.peers.remove(id).map(|_| ()),
+        };
     }
 }
 

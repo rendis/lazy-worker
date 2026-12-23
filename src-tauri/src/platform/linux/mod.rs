@@ -120,6 +120,7 @@ pub fn system() -> System {
             launcher: true,
             whiteboard: true,
             discovery: true,
+            controlled: true,
             remote_login: true,
             remote_files: true,
             screen_sharing: true,
@@ -176,6 +177,11 @@ pub fn clipboard() -> Arc<dyn Clipboard> {
 
 pub fn settings() -> Arc<dyn SystemSettings> {
     settings::adapter()
+}
+
+/// Linux runs its shells for other devices in the helper that sshd starts.
+pub fn shell_host() -> Arc<dyn super::ShellHost> {
+    unsupported::shell_host()
 }
 
 pub fn terminal() -> Arc<dyn Terminal> {

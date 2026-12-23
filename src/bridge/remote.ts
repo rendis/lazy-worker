@@ -2,6 +2,7 @@
 // The device decides every request itself. These rules only let the interface say why a control is off.
 
 import type { CapabilityId, DeviceKind, ShellState } from "./desktop";
+import type { SystemFacts } from "./system";
 
 /** The version of the request set that two devices speak. It must equal `PROTOCOL` in `dispatch.rs`. */
 export const PROTOCOL = 1;
@@ -13,6 +14,13 @@ export type Session = {
    * only the switches, where `control` covers what Tools, Awake, Pass-through, Providers, and Hub cover now.
    */
   permissions: { control: boolean; applications: boolean; actions: boolean; screen: boolean; capabilities?: CapabilityId[] };
+  /**
+   * What the system of that device can offer at all, whatever its person allows. An older device does not send it, and
+   * offers everything.
+   */
+  offers?: { capabilities: CapabilityId[]; files: boolean };
+  /** The system of that device, for the window that controls it. An older device does not send it, and runs macOS. */
+  system?: SystemFacts;
   /** The full shell that the device granted this one, or `null` while it is off. Only that device can turn it on. */
   shell: ShellState;
   version: string;

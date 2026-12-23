@@ -380,10 +380,11 @@ pub(super) async fn run(
                     providers: provider_ids,
                 }
             };
+            let can = app.state::<crate::platform::System>().capabilities;
             json(
                 tauri::async_runtime::spawn_blocking(move || {
                     let access = crate::remote::access::status();
-                    devices::overview(stores, access)
+                    devices::overview(stores, access, &can)
                 })
                 .await
                 .map_err(|_| "workerUnavailable")?,
@@ -517,13 +518,16 @@ pub(super) async fn run(
             .map_err(|_| "workerUnavailable")?
             .map(|()| Value::Null);
         }
-        Request::PairDevice { user, host, port, code } => {
+        Request::PairDevice { user, host, port, code, dials } => {
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
                     move || {
-                        app.state::<crate::remote::service::Service>()
-                            .pair_device(&user, &host, port, &code)
+                        let service = app.state::<crate::remote::service::Service>();
+                        match dials {
+                            Some(id) => service.pair_held(&id, &host, &code),
+                            None => service.pair_device(&user, &host, port, &code),
+                        }
                     }
                 })
                 .await
@@ -601,6 +605,9 @@ async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str>
     let own = tauri::async_runtime::spawn_blocking(own)
         .await
         .map_err(|_| "workerUnavailable")??;
+    let system = app.state::<crate::platform::System>().facts();
+    let can = system.can;
+    let offered = |capability: &Capability| capability.exists(&can);
     // The update that waits here, and the seconds until this device restarts by itself to install it.
     let update = app.try_state::<crate::update_note::UpdateNote>().map_or(Value::Null, |note| note.value());
     json(serde_json::json!({
@@ -609,12 +616,19 @@ async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str>
         // that controls this one: `control` is the Tools capability.
         "permissions": {
             "control": permissions.granted.allows(Capability::Tools),
-            "applications": permissions.granted.allows(Capability::Applications),
+            "applications": permissions.granted.allows(Capability::Applications) && can.applications,
             "actions": permissions.granted.allows(Capability::Actions),
-            "screen": permissions.screen,
-            "capabilities": Capability::ALL.into_iter().filter(|capability| permissions.granted.allows(*capability)).collect::<Vec<_>>(),
+            "screen": permissions.screen && can.screen_sharing,
+            "capabilities": Capability::ALL.into_iter().filter(|capability| permissions.granted.allows(*capability) && offered(capability)).collect::<Vec<_>>(),
         },
-
+        // What this system can offer at all, so the other device says what is missing here instead of asking for it.
+        // A version before this field offers everything.
+        "offers": {
+            "capabilities": Capability::ALL.into_iter().filter(offered).collect::<Vec<_>>(),
+            "files": can.remote_files,
+        },
+        // What the window of this device leaves out there, as the panel here does.
+        "system": system,
         "shell": shell,
         "version": version,
         "update": update,

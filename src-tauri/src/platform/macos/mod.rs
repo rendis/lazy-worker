@@ -66,6 +66,7 @@ pub fn system() -> System {
         documents: documents(),
         secrets: secrets(),
         ssh_server: ssh_server(),
+        shell_host: shell_host(),
         screen: screen(),
         discovery: discovery(),
         device: device(),
@@ -100,6 +101,7 @@ pub fn system() -> System {
             applications: true,
             remote_files: true,
             secrets: true,
+            controlled: true,
             remote_login: true,
             screen_sharing: true,
             device_windows: true,
@@ -180,6 +182,11 @@ pub fn discovery() -> Arc<dyn super::Discovery> {
 
 pub fn device() -> Arc<dyn super::DeviceInfo> {
     device_info::adapter()
+}
+
+/// A Mac runs its shells for other devices in the helper that sshd starts.
+pub fn shell_host() -> Arc<dyn super::ShellHost> {
+    super::unsupported::shell_host()
 }
 
 pub fn terminal() -> Arc<dyn super::Terminal> {

@@ -255,7 +255,7 @@ struct Linked {
 
 fn link_to(setup: &Setup, id: &str, name: crate::remote::stream::StreamName) -> Linked {
     let (ours, theirs) = LocalStream::pair().unwrap();
-    let output = helper::Output::new(theirs.try_clone().unwrap());
+    let output = crate::remote::wire::Output::new(theirs.try_clone().unwrap());
     let (socket, peer) = (setup.socket.clone(), DeviceId::parse(id).unwrap());
     let (done, code) = std::sync::mpsc::channel();
     thread::spawn(move || {
@@ -1084,7 +1084,7 @@ fn the_helper_relays_requests_and_answers_over_the_socket() {
         &setup.socket,
         &id,
         std::io::Cursor::new(input.into_bytes()),
-        helper::Output::new(sink.clone()),
+        crate::remote::wire::Output::new(sink.clone()),
     );
     assert_eq!(code, 0);
     assert_eq!(
@@ -1105,7 +1105,7 @@ fn the_helper_ends_with_an_error_for_an_oversize_line_and_for_an_unknown_peer() 
         &setup.socket,
         &id,
         std::io::Cursor::new(big),
-        helper::Output::new(sink.clone()),
+        crate::remote::wire::Output::new(sink.clone()),
     );
     assert_eq!(code, helper::EXIT_TOO_LONG);
     assert!(sink.text().contains("lineTooLong"));
@@ -1116,7 +1116,7 @@ fn the_helper_ends_with_an_error_for_an_oversize_line_and_for_an_unknown_peer() 
         &setup.socket,
         &stranger,
         std::io::Cursor::new(Vec::new()),
-        helper::Output::new(sink.clone()),
+        crate::remote::wire::Output::new(sink.clone()),
     );
     assert_eq!(code, 0);
     assert_eq!(sink.text(), "{\"error\":\"notPaired\"}\n");

@@ -12,6 +12,7 @@ use std::{
     os::windows::{ffi::OsStrExt, fs::{FileExt, OpenOptionsExt}, io::FromRawHandle},
     path::Path,
     ptr::null_mut,
+    sync::Mutex,
 };
 use windows_sys::Win32::{
     Foundation::{LocalFree, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
@@ -21,7 +22,10 @@ use windows_sys::Win32::{
         PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
     },
     Storage::FileSystem::{CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS, SYNCHRONIZE},
-    System::Memory::VirtualLock,
+    System::{
+        Memory::VirtualLock,
+        Threading::{GetCurrentProcess, GetProcessWorkingSetSize, SetProcessWorkingSetSize},
+    },
 };
 
 /// The type of an entry that denies, from `winnt.h`. An entry that denies never opens a file to anyone.
@@ -233,10 +237,34 @@ pub fn sync_dir(dir: &Path, _durable: bool) -> io::Result<()> {
     OpenOptions::new().read(true).write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()
 }
 
+/// How much more memory the process may lock each time it reaches its limit.
+const LOCK_STEP: usize = 1024 * 1024;
+
 /// Keeps `length` bytes at `pointer` out of the page file. Returns whether the system did it.
+///
+/// A process can lock about as many pages as its minimum working set has, which is 50 at the start. When the system
+/// refuses a lock, the working set grows first, as the page of `VirtualLock` says to, and the lock is asked for again.
 pub fn lock_memory(pointer: *const u8, length: usize) -> bool {
+    static GROWING: Mutex<()> = Mutex::new(());
     // SAFETY: the caller passes a region that it owns and that does not move while it is locked.
-    unsafe { VirtualLock(pointer.cast(), length) != 0 }
+    let lock = || unsafe { VirtualLock(pointer.cast(), length) != 0 };
+    if lock() {
+        return true;
+    }
+    let _one = GROWING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Another thread may have made room while this one waited.
+    lock() || (allow_more_locks(length) && lock())
+}
+
+/// Raises both limits of the working set, so `length` more bytes and some to spare can be locked.
+fn allow_more_locks(length: usize) -> bool {
+    let (mut least, mut most) = (0, 0);
+    // SAFETY: the handle of this process needs no closing, and both sizes outlive the call.
+    unsafe {
+        let process = GetCurrentProcess();
+        GetProcessWorkingSetSize(process, &mut least, &mut most) != 0
+            && SetProcessWorkingSetSize(process, least + length + LOCK_STEP, most + length + LOCK_STEP) != 0
+    }
 }
 
 /// Windows writes no dump of a process unless the person set it up, and has no limit to lower.
@@ -247,4 +275,18 @@ pub fn disable_core_dumps() -> Result<(), Code> {
 #[cfg(test)]
 pub fn core_dump_limit() -> (u64, u64) {
     (u64::MAX, u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// More pages than the working set of a new process allows, which is 50.
+    #[test]
+    fn locks_more_memory_than_a_new_process_may() {
+        const PAGE: usize = 4096;
+        let memory = vec![1u8; 600 * PAGE];
+        let refused = memory.chunks(PAGE).filter(|page| !lock_memory(page.as_ptr(), page.len())).count();
+        assert_eq!(refused, 0);
+    }
 }

@@ -158,6 +158,8 @@ pub struct Remote {
     pub host: String,
     pub port: u16,
     pub added: u64,
+    /// It has no server to dial: it keeps a link open here (`remote::control_link`).
+    pub held: bool,
     /// Nothing until the first reachability check ends.
     pub online: Option<bool>,
     /// Why a device that is there does not let this Mac in: `denied` (it removed this Mac) or
@@ -193,6 +195,7 @@ impl Remote {
             host: device.host.clone(),
             port: device.port,
             added: device.added,
+            held: device.held,
             online,
             refusal: None,
             last_version: None,
@@ -402,7 +405,7 @@ pub fn this_device() -> Device {
 }
 
 /// Reads the system, so call it off the main thread.
-pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
+pub fn overview(stores: Stores, remote_access: RemoteAccess, can: &platform::Capabilities) -> Overview {
     Overview {
         this_device: ThisDevice {
             device: this_device(),
@@ -412,9 +415,9 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
             account: crate::remote::pairing::current_account(),
             home: stores.home,
             controllers: stores.controllers,
-            capabilities: crate::capabilities::registry(),
+            capabilities: crate::capabilities::registry(can),
             pairing_level: crate::capabilities::Level::pairing_default(),
-            recommended_level: crate::capabilities::Level::recommended(),
+            recommended_level: crate::capabilities::Level::recommended(can),
             socket: stores.socket,
             warnings: stores.warnings,
         },
@@ -473,9 +476,9 @@ mod tests {
                 account: Some("me".into()),
                 home: Some("/Users/me".into()),
                 controllers: Vec::new(),
-                capabilities: crate::capabilities::registry(),
+                capabilities: crate::capabilities::registry(&platform::fake::system().capabilities),
                 pairing_level: crate::capabilities::Level::pairing_default(),
-                recommended_level: crate::capabilities::Level::recommended(),
+                recommended_level: crate::capabilities::Level::recommended(&platform::fake::system().capabilities),
                 socket: Socket::unavailable("x"),
 
                 warnings: Vec::new(),

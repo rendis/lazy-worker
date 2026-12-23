@@ -15,7 +15,7 @@ import { isNews, runningBeta } from "./versions";
 type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId | "whiteboard"; /** The only system it is for. Without it, every one. */ on?: SystemName };
 export type Release = { version: string; date: string; changes: readonly Change[] };
 
-/** The changes from before Lazy Worker ran on Windows, or of a tool that Windows does not have. */
+/** The changes from before Lazy Worker ran on other systems, or of a tool that Windows does not have. */
 const macos = (changes: readonly Change[]): Change[] => changes.map(change => ({ ...change, on: "macos" }));
 
 export const releases: readonly Release[] = [
@@ -26,6 +26,27 @@ export const releases: readonly Release[] = [
       { en: "Lazy Worker is on Windows: keep the device awake, open Claude and Codex with your own providers, and use the terminal and the internet of your Mac. Help says what Windows does not do yet.",
         es: "Lazy Worker está en Windows: mantén el dispositivo despierto, abre Claude y Codex con tus propios proveedores y usa la terminal y el internet de tu Mac. Ayuda dice qué no hace Windows todavía.",
         on: "windows" },
+      { en: "Your Mac can control this device: in Devices, press Allow control and type the code on the Mac. It turns tools on and off, runs the actions that you saved here and, when you allow it, opens a PowerShell terminal. You choose here what it can do.",
+        es: "Tu Mac puede controlar este dispositivo: en Dispositivos, pulsa Permitir control y escribe el código en el Mac. Desde ahí enciende y apaga herramientas, ejecuta las acciones que guardaste aquí y, cuando lo permites, abre una terminal de PowerShell. Tú eliges aquí qué puede hacer.",
+        on: "windows" },
+      { en: "Control a Windows device from this one: pair it with the code that it shows, and use its tools, its saved actions and its PowerShell terminal. Windows opens the connection, so it needs no SSH server and no open port, and this device needs Remote access on.",
+        es: "Controla un dispositivo con Windows desde este: emparéjalo con el código que muestra y usa sus herramientas, sus acciones guardadas y su terminal de PowerShell. Windows abre la conexión, así que no necesita un servidor SSH ni un puerto abierto, y este dispositivo necesita el Acceso remoto encendido.",
+        on: "macos" },
+      { en: "Lazy Worker is on Ubuntu 26.04, with every tool: Boards and Annotate screen, Meetings with live text and voices, keep the device awake, Claude and Codex with your own providers, and Quick launcher from any app.",
+        es: "Lazy Worker está en Ubuntu 26.04, con todas las herramientas: Pizarras y Anotar pantalla, Reuniones con texto en vivo y voces, mantener el dispositivo despierto, Claude y Codex con tus propios proveedores y el Buscador rápido desde cualquier app.",
+        on: "linux" },
+      { en: "Use this device and your Mac from each other: tools, terminal, files, messages, the screen and single apps in their own window. Turn on remote access in Devices › This device, and pair them with a code.",
+        es: "Usa este dispositivo y tu Mac el uno desde el otro: herramientas, terminal, archivos, mensajes, la pantalla y apps sueltas en su propia ventana. Enciende el acceso remoto en Dispositivos › Este dispositivo y emparéjalos con un código.",
+        on: "linux" },
+      { en: "Pair a device with Ubuntu 26.04 and use it as you use another Mac: its tools, terminal, files, messages, screen and apps, in both directions.",
+        es: "Empareja un dispositivo con Ubuntu 26.04 y úsalo como usas otro Mac: sus herramientas, terminal, archivos, mensajes, pantalla y apps, en los dos sentidos.",
+        on: "macos" },
+      { en: "In AI apps, the form of Another compatible provider opens again.",
+        es: "En Apps de IA, el formulario de Otro proveedor compatible vuelve a abrirse.",
+        on: "macos" },
+      { en: "Meetings shows its title again after you unlock it, and its settings no longer say that it is locked when it is open.",
+        es: "Reuniones muestra otra vez su título después de desbloquearlas, y sus ajustes ya no dicen que están bloqueadas cuando están abiertas.",
+        on: "macos" },
       ...macos([
       { en: "Open Boards from Home to sketch on an infinite canvas, connect notes and shapes, and replay a diagram in drawing order. Boards save automatically in an encrypted library on this device, and you can export and import them as .lwboard files or turn handwriting into text.",
         es: "Abre Pizarras desde Inicio para dibujar en un lienzo infinito, conectar notas y figuras y reproducir un diagrama en el orden en que lo dibujaste. Las pizarras se guardan automáticamente en una biblioteca cifrada en este dispositivo, y puedes exportarlas e importarlas como archivos .lwboard o pasar tu escritura a mano a texto.",

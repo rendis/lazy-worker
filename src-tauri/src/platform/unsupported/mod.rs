@@ -27,6 +27,7 @@ pub fn system() -> System {
         documents: documents(),
         secrets: secrets(),
         ssh_server: ssh_server(),
+        shell_host: shell_host(),
         screen: screen(),
         discovery: discovery(),
         device: device(),
@@ -130,6 +131,9 @@ pub fn released() -> bool {
 pub fn ssh_server() -> Arc<dyn SshServer> {
     Arc::new(Unsupported)
 }
+pub fn shell_host() -> Arc<dyn ShellHost> {
+    Arc::new(Unsupported)
+}
 pub fn screen() -> Arc<dyn ScreenSharing> {
     Arc::new(Unsupported)
 }
@@ -178,6 +182,12 @@ pub fn settings() -> Arc<dyn SystemSettings> {
 }
 pub fn install() -> Arc<dyn Install> {
     Arc::new(Unsupported)
+}
+
+impl ShellHost for Unsupported {
+    fn open(&self, _: u16, _: u16) -> Result<HostedShell, Code> {
+        Err(UNSUPPORTED)
+    }
 }
 
 impl Processes for Unsupported {
@@ -367,7 +377,7 @@ impl Discovery for Unsupported {
     fn browse(&self, _: ServiceKind, _: Duration) -> Result<Vec<Announced>, Code> {
         Err(UNSUPPORTED)
     }
-    fn announce_pairing(&self, _: &str, _: &[u8]) -> Option<Announcement> {
+    fn announce(&self, _: ServiceKind, _: &str, _: &[u8]) -> Option<Announcement> {
         None
     }
 }

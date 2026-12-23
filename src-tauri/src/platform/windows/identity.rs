@@ -20,6 +20,8 @@ pub struct Handle(pub HANDLE);
 
 // SAFETY: a kernel handle belongs to the process, not to a thread, so any thread may use and close it.
 unsafe impl Send for Handle {}
+// SAFETY: as above. A shared handle is only given to calls, and closed once, by its owner.
+unsafe impl Sync for Handle {}
 
 impl Drop for Handle {
     fn drop(&mut self) {

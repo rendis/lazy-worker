@@ -277,7 +277,10 @@ function twinOf(system, article, index) {
 
 async function run() {
   const only = process.argv.slice(2);
-  const unknown = only.filter(id => !articles.some(article => article.id === id));
+  // The articles that only another system has.
+  const own = others.flatMap(({ name, articles: list }) => list.filter(article => !articles.some(({ id }) => id === article.id)).map(article => ({ system: name, article })));
+  const all = [...articles.map(article => ({ system: "macos", article })), ...own];
+  const unknown = only.filter(id => !all.some(({ article }) => article.id === id));
   if (unknown.length) throw new Error(`no article ${unknown.join(", ")}`);
   try {
     execFileSync("cwebp", ["-version"], { stdio: "ignore" });
@@ -290,8 +293,8 @@ async function run() {
   mkdirSync(work, { recursive: true });
   const { server, base } = await serve();
   const browser = await pw.webkit.launch({ executablePath: findWebkit() });
-  const jobs = articles.filter(article => !only.length || only.includes(article.id))
-    .flatMap(article => article.steps.map((step, index) => step.shot ? { article, index } : null).filter(Boolean));
+  const jobs = all.filter(({ article }) => !only.length || only.includes(article.id))
+    .flatMap(({ system, article }) => article.steps.flatMap((step, index) => step.shot ? [{ article, index, system }] : []));
   const made = new Set();
   const failed = [];
   try {
@@ -302,19 +305,21 @@ async function run() {
         localStorage.setItem("lazy-worker-preview-preferences", JSON.stringify({ language, theme, seenVersion: "9.9.9" }));
         localStorage.setItem("lazy-worker-theme", theme);
         localStorage.setItem("lazy-worker-tour", "seen");
+        // The window that explains the search of the network already showed.
+        localStorage.setItem("lazy-worker-localNetwork-explained", "1");
       }, [language, theme]);
       const page = await context.newPage();
-      for (const { article, index } of jobs) {
+      for (const { article, index, system } of jobs) {
         // A busy machine can miss a step once, so each picture has a second try.
         for (let attempt = 1; ; attempt += 1) {
           try {
-            const picture = await capture(page, base, language, theme, article, index, "macos");
-            made.add(save(picture, `${shotName(article, index)}-${language}-${theme}`));
-            for (const system of others) {
-              const other = twinOf(system, article, index);
+            const picture = await capture(page, base, language, theme, article, index, system);
+            made.add(save(picture, `${shotName(article, index, system)}-${language}-${theme}`));
+            for (const twin of system === "macos" ? others : []) {
+              const other = twinOf(twin, article, index);
               if (!other) continue;
-              const own = await capture(page, base, language, theme, other.article, other.index, system.name);
-              const name = `${shotName(other.article, other.index, system.name)}-${language}-${theme}`;
+              const own = await capture(page, base, language, theme, other.article, other.index, twin.name);
+              const name = `${shotName(other.article, other.index, twin.name)}-${language}-${theme}`;
               // The same picture under the same number serves every system: Help then shows the one of macOS.
               if (other.index === index && readFileSync(own.png).equals(readFileSync(picture.png))) rmSync(join(outDir, `${name}.webp`), { force: true });
               else made.add(save(own, name));

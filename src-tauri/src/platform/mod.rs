@@ -47,6 +47,7 @@ mod secrets;
 mod session_activity;
 mod app_mirror;
 mod settings;
+mod shell_host;
 mod ssh_server;
 mod terminal;
 pub mod tray_icon;
@@ -183,6 +184,9 @@ pub use secrets::{Secret, SecretName, SecretStore};
 pub use session_activity::SessionActivity;
 pub use app_mirror::{valid_bundle_id, AppMirror, MirrorPermission, MirrorProcess, MirrorSession, MirrorSize, MirrorStatus, MirrorWords, MIRROR_FAILED, MIRROR_NEEDS_SHELL, MIRROR_NOT_ALLOWED, MIRROR_UNSUPPORTED};
 pub use settings::{Pane, SystemSettings};
+pub use shell_host::{HostedShell, ShellHost};
+#[cfg(any(windows, test))]
+pub use shell_host::ShellControl;
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::{Setup, Terminal};
 pub use language_model::{Embedding, LanguageModel};
@@ -243,7 +247,10 @@ pub struct Capabilities {
     /// The files of another device, and those of this one for it.
     pub remote_files: bool,
     pub secrets: bool,
-    /// Another device can control this one.
+    /// Another device can control this one, whichever of the two dials.
+    pub controlled: bool,
+    /// The system has an SSH server that another device dials. Without one, this device dials its controllers
+    /// (`remote::control_link`).
     pub remote_login: bool,
     /// The screen of a paired device, and this one for others.
     pub screen_sharing: bool,
@@ -300,6 +307,7 @@ pub struct System {
     pub documents: Arc<dyn Documents>,
     pub secrets: Arc<dyn SecretStore>,
     pub ssh_server: Arc<dyn SshServer>,
+    pub shell_host: Arc<dyn ShellHost>,
     pub screen: Arc<dyn ScreenSharing>,
     pub discovery: Arc<dyn Discovery>,
     pub device: Arc<dyn DeviceInfo>,
@@ -452,6 +460,11 @@ pub fn discovery() -> Arc<dyn Discovery> {
 /// The terminal sessions of this system, the same adapter `System` holds, for code that runs outside the app.
 pub fn terminal() -> Arc<dyn Terminal> {
     imp::terminal()
+}
+
+/// The shells for other devices on this system, the same adapter `System` holds, for the server of the control link.
+pub fn shell_host() -> Arc<dyn ShellHost> {
+    imp::shell_host()
 }
 
 /// Words that a shell reads as syntax unless they are quoted, for the tests of whatever writes a line.

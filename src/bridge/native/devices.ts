@@ -263,10 +263,13 @@ export const devicesBridge = {
     if (native) return call("closePairing");
     return preview.devices.closePairing();
   },
-  /** Pairs with the device at the address, using the code it shows. It can take up to a minute. */
-  async pairDevice(user: string, host: string, port: number | null, code: string): Promise<RemoteDevice> {
-    if (native) return call("pairDevice", { user, host, port, code });
-    return preview.devices.pairDevice(user, host, port, code);
+  /**
+   * Pairs with the device at the address, using the code it shows. It can take up to a minute. `dials` is the id of a
+   * device that has no server: it opens the link to this one itself.
+   */
+  async pairDevice(user: string, host: string, port: number | null, code: string, dials?: string): Promise<RemoteDevice> {
+    if (native) return call("pairDevice", { user, host, port, code, dials });
+    return preview.devices.pairDevice(user, host, port, code, dials);
   },
   /** `removeOnDevice` is true: this device cannot take its own key out of the other one. */
   async forgetDevice(id: string): Promise<{ removeOnDevice: boolean; pending: boolean }> {

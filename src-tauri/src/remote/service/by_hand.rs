@@ -65,7 +65,7 @@ fn a_device_by_hand() {
     let layout = Layout::open(&crate::platform::config_root().unwrap().join(crate::remote::app_socket::IDENTIFIER), &std::env::temp_dir()).unwrap();
     let own = Arc::new(std::sync::OnceLock::new());
     let processes = crate::platform::system().processes;
-    let service = Arc::new(Service(Service::open(&layout, Some(folder), Some(helper), Socketed(own.clone()), processes)));
+    let service = Arc::new(Service(Service::open(&layout, Some(folder), Some(helper), Socketed(own.clone()), processes, false)));
     let _ = own.set(Arc::downgrade(&service));
     println!("ready {:?}", service.0.as_ref().map(|_| ()));
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {

@@ -44,6 +44,8 @@ export type WarningItem = Omit<KeysWarning, "id"> & { id: string };
 /** What the last read of a device found. The session is read less often than the tools, because it rarely changes. */
 export type LiveDevice = {
   tools?: RemoteTool[]; error?: string; permissions?: Session["permissions"]; shell?: ShellState;
+  /** What the system of that device can offer at all. */
+  offers?: Session["offers"];
   /** The version of Lazy Worker there, and the update that waits there, for Update all. */
   version?: string; update?: Session["update"];
   /** What the device shares with this one, and the code that ended the last read of it. */

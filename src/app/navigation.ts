@@ -211,7 +211,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
       const glyph = entry.querySelector<HTMLElement>("[data-lucide]")?.dataset.lucide ?? "arrow-right";
       pages.push({ glyph, name: t(key), open: () => entry.click() });
     }
-    if (normalize(t("libTasks")).includes(term)) {
+    if (desktop.system.can.meetings && normalize(t("libTasks")).includes(term)) {
       pages.push({ glyph: "list-checks", name: t("libTasks"), location: t("meetings"), open: openTasks });
     }
     if (term) {
@@ -220,6 +220,8 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
       const known = new Set(pages.map(page => normalize(page.name)));
       for (const place of findPlaces(term, openPlace)) {
         if (!place.location.includes("›") && known.has(normalize(place.name))) continue;
+        // The engine already lists the articles of Help on this device.
+        if (!remote && place.location === t("help")) continue;
         pages.push(place);
       }
       if (remote) {
@@ -231,7 +233,7 @@ export function mountNavigation({ translate: t, remote, openView, openPlace, ope
     }
     places = pages;
     meetingRows = [];
-    if (remote || !query) {
+    if (remote || !query || !desktop.system.can.meetings) {
       setStatus();
       return lines.render();
     }

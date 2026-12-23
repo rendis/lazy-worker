@@ -7,6 +7,7 @@
 //! one by itself; Paired only grants the mailbox. The words for each capability live in
 //! `src/i18n/messages.ts` (`cap*` keys), and the webview reads the registry from the devices overview.
 
+use crate::platform;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// One thing that a module lets another device do here. The order is the order of the window.
@@ -79,6 +80,18 @@ impl Capability {
             Self::Mailbox => Module::Mailbox,
             Self::Meetings => Module::Meetings,
             Self::Screen => Module::Screen,
+        }
+    }
+
+    /// Whether a device that can do `can` has anything behind it. The others are not offered there, and a level
+    /// that grants everything still grants nothing of them.
+    pub fn exists(self, can: &platform::Capabilities) -> bool {
+        match self {
+            Self::Applications => can.applications,
+            Self::UseApplications => can.device_windows,
+            Self::Meetings => can.meetings,
+            Self::Screen => can.screen_sharing,
+            Self::Tools | Self::Awake | Self::PassThrough | Self::Providers | Self::Hub | Self::Actions | Self::Mailbox => true,
         }
     }
 
@@ -232,8 +245,8 @@ impl Level {
 
     /// What the window offers when the person says the new device is theirs. It is an ordinary `Custom` list, so every
     /// version that reads levels reads it. It is the person's choice at this device; nothing in a pairing sets it.
-    pub fn recommended() -> Self {
-        Self::custom(RECOMMENDED)
+    pub fn recommended(can: &platform::Capabilities) -> Self {
+        Self::custom(RECOMMENDED.into_iter().filter(|capability| capability.exists(can)))
     }
 }
 
@@ -261,9 +274,9 @@ pub struct Declared {
     pub module: Module,
 }
 
-/// The registry, in the order of the window.
-pub fn registry() -> Vec<Declared> {
-    Capability::ALL.into_iter().map(|id| Declared { id, module: id.module() }).collect()
+/// What a device that can do `can` offers, in the order of the window.
+pub fn registry(can: &platform::Capabilities) -> Vec<Declared> {
+    Capability::ALL.into_iter().filter(|id| id.exists(can)).map(|id| Declared { id, module: id.module() }).collect()
 }
 
 #[cfg(test)]
@@ -288,7 +301,15 @@ mod tests {
         }
         let bits: std::collections::HashSet<u32> = Capability::ALL.iter().map(|capability| capability.bit()).collect();
         assert_eq!(bits.len(), Capability::ALL.len());
-        assert_eq!(registry().len(), Capability::ALL.len());
+        assert_eq!(registry(&platform::fake::system().capabilities).len(), Capability::ALL.len());
+    }
+
+    #[test]
+    fn a_system_offers_only_what_it_can_do() {
+        let can = platform::Capabilities { controlled: true, ..platform::Capabilities::none() };
+        let offered: Vec<Capability> = registry(&can).into_iter().map(|declared| declared.id).collect();
+        assert_eq!(offered, CONTROL.into_iter().chain([Capability::Actions, Capability::Mailbox]).collect::<Vec<_>>());
+        assert_eq!(Level::recommended(&can), Level::custom(offered));
     }
 
     #[test]
@@ -328,7 +349,7 @@ mod tests {
 
     #[test]
     fn the_recommended_level_is_a_plain_custom_list_without_files_terminal_or_the_rest() {
-        let level = Level::recommended();
+        let level = Level::recommended(&platform::fake::system().capabilities);
         assert!(matches!(level, Level::Custom { ref capabilities } if capabilities.len() == 9));
         // Never Meetings or using an application in a window. Files and Terminal are not capabilities at all.
         assert!(!level.allows(Capability::Meetings) && !level.allows(Capability::UseApplications));
@@ -344,7 +365,7 @@ mod tests {
         assert_eq!(serde_json::from_value::<Level>(stored).unwrap(), level);
         // The default of a pairing window is untouched.
         assert_eq!(Level::pairing_default(), Level::custom(CONTROL));
-        assert_ne!(Level::pairing_default(), Level::recommended());
+        assert_ne!(Level::pairing_default(), Level::recommended(&platform::fake::system().capabilities));
     }
 
     #[test]

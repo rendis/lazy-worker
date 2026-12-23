@@ -73,6 +73,7 @@ impl Host for AppHost {
                 },
                 online: dev.online,
                 refusal: dev.refusal,
+                held: dev.held,
                 pinned_apps: dev.apps.pinned,
             })
             .collect()

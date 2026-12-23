@@ -23,7 +23,7 @@ use super::{
     identity::DeviceId,
     app_socket::connect,
     stream::StreamName,
-    wire::{error_line, read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_OPENING_LINE, MAX_RESPONSE_LINE, REMOTE_WORD},
+    wire::{error_line, read_line, LineError, Opening, Output, MAX_DISPATCH_LINE, MAX_OPENING_LINE, MAX_RESPONSE_LINE, REMOTE_WORD},
 };
 use crate::platform::Duplex;
 use std::{
@@ -44,6 +44,8 @@ pub const EXIT_TOO_LONG: i32 = 3;
 pub enum Role {
     Peer(DeviceId),
     Pair,
+    /// The same key as `Pair`, for a pairing that the other side dialed. Its opening says so, never an argument.
+    PairHeld,
 }
 
 /// The arguments after `remote`: exactly `--peer <id>` or exactly `--pair`.
@@ -77,46 +79,16 @@ pub fn read_opening(role: &Role, tty: bool, input: &mut impl BufRead) -> Result<
     };
     match (role, opening) {
         (Role::Peer(_), Some(opening @ (Opening::Dispatch | Opening::Stream(_) | Opening::Shell))) => Ok(opening),
-        (Role::Pair, Some(Opening::Pair)) => Ok(Opening::Pair),
+        (Role::Pair, Some(opening @ (Opening::Pair | Opening::PairHeld))) => Ok(opening),
         _ => Err("commandNotAllowed"),
     }
 }
 
-/// The writer that the two relay threads share, so their lines never mix.
-#[derive(Clone)]
-pub struct Output(Arc<Mutex<Box<dyn Write + Send>>>);
-
-impl Output {
-    pub fn new(writer: impl Write + Send + 'static) -> Self {
-        Self(Arc::new(Mutex::new(Box::new(writer))))
-    }
-
-    fn line(&self, line: &str) {
-        let mut writer = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        let _ = writer
-            .write_all(line.as_bytes())
-            .and_then(|()| writer.flush());
-    }
-
-    /// Bytes of a stream, as they came, at once.
-    fn raw(&self, bytes: &[u8]) -> bool {
-        let mut writer = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        writer.write_all(bytes).and_then(|()| writer.flush()).is_ok()
-    }
-
-    fn bytes(&self, line: &[u8]) {
-        let mut writer = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        let _ = writer
-            .write_all(line)
-            .and_then(|()| writer.write_all(b"\n"))
-            .and_then(|()| writer.flush());
-    }
-}
-
-/// The first line for the app: who is on the other end.
+/// The first line for the app: who is on the other end. A pairing says which side dialed.
 fn hello(role: &Role) -> serde_json::Value {
     match role {
         Role::Peer(peer) => serde_json::json!({ "hello": { "peer": peer.as_str() } }),
+        Role::PairHeld => serde_json::json!({ "hello": { "pairHeld": true } }),
         Role::Pair => serde_json::json!({ "hello": { "pair": true } }),
     }
 }

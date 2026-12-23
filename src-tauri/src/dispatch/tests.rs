@@ -689,6 +689,7 @@ fn every_device_management_request_is_local_only() {
         json!({"command": "closePairing"}),
         json!({"command": "pairDevice", "args": {"user": "me", "host": "studio.local", "port": 22, "code": "123456"}}),
         json!({"command": "pairDevice", "args": {"user": "me", "host": "studio.local", "code": "123456"}}),
+        json!({"command": "pairDevice", "args": {"user": "device", "host": "pc.local", "code": "123456", "dials": "0123456789abcdef0123456789abcdef"}}),
         json!({"command": "forgetDevice", "args": {"id": id}}),
         json!({"command": "cutAllAccess"}),
         json!({"command": "disableRemoteAccess"}),

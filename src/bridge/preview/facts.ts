@@ -1,17 +1,18 @@
 import type { SystemCapability, SystemFacts, SystemName } from "../system";
 
 const every: readonly SystemCapability[] = [
-  "processes", "jobs", "terminal", "applications", "remoteFiles", "secrets", "remoteLogin", "screenSharing", "deviceWindows", "linkPriority", "discovery",
+  "processes", "jobs", "terminal", "applications", "remoteFiles", "secrets", "controlled", "remoteLogin", "screenSharing", "deviceWindows", "linkPriority", "discovery",
   "keepAwake", "lidSleep", "notifications", "clipboard", "loginItem", "settings", "meetings", "whiteboard", "launcher", "buttonsOverPage", "glass", "captureSignal", "handwriting",
 ];
 /** What `platform/windows/mod.rs` declares. */
 const windows: readonly SystemCapability[] = [
-  "processes", "jobs", "terminal", "secrets", "keepAwake", "notifications", "clipboard", "loginItem", "settings", "discovery", "launcher", "whiteboard",
+  "processes", "jobs", "terminal", "secrets", "keepAwake", "notifications", "clipboard", "controlled", "loginItem", "settings", "discovery", "launcher", "whiteboard",
 ];
 
 /** What `platform/linux/mod.rs` declares. */
 const linux: readonly SystemCapability[] = [
-  "processes", "jobs", "terminal", "applications", "secrets", "keepAwake", "lidSleep", "notifications", "clipboard", "loginItem", "settings", "launcher", "discovery", "remoteLogin", "remoteFiles", "whiteboard", "meetings", "screenSharing",
+  "processes", "jobs", "terminal", "applications", "secrets", "keepAwake", "lidSleep", "notifications", "clipboard", "loginItem", "settings", "launcher", "discovery", "controlled", "remoteLogin", "remoteFiles", "whiteboard", "meetings", "screenSharing",
+  "deviceWindows", "captureSignal",
 ];
 const lists: Record<SystemName, readonly SystemCapability[]> = { macos: every, windows, linux };
 
