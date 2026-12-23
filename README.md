@@ -347,12 +347,6 @@ No technical knowledge needed. Lazy Worker is in beta: there is no stable versio
 
 If **Smart App Control** is on, Windows blocks the installer and gives no way to allow a single app. Look in **Windows Security → App & browser control**. Do not turn it off just for Lazy Worker: wait for a version with a certificate.
 
-To check the file, compare the answer of this command with `SHA256SUMS.txt` in the [newest release](https://github.com/rendis/lazy-worker/releases):
-
-```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\Lazy-Worker-windows-x64-setup.exe"
-```
-
 What it does and does not do there: [Lazy Worker on Windows](docs/user-guide.md#lazy-worker-on-windows). To uninstall it: **Settings → Apps → Installed apps**.
 
 ### Ubuntu 26.04
@@ -360,14 +354,6 @@ What it does and does not do there: [Lazy Worker on Windows](docs/user-guide.md#
 1. **Check your processor:** **Settings → System → About → System Details**. Take **ARM64** only if it names an ARM processor; every other PC takes **x64**.
 2. **Download the package** for it from the table. In **Files**, right-click it, choose **Open With… → App Center** and press **Install**: it asks for your password, and warns that the package comes from outside its catalog. A double click opens it as an archive instead.
 3. **Open** Lazy Worker from the applications. It stays as an icon in the top bar and updates itself, with no password.
-
-From a terminal, in the folder of the download:
-
-```bash
-sudo apt install ./Lazy-Worker-linux-x64.deb
-```
-
-To check the file, compare the answer of `sha256sum Lazy-Worker-linux-x64.deb` with `SHA256SUMS.txt` in the [newest release](https://github.com/rendis/lazy-worker/releases).
 
 How it differs from the Mac, and how to uninstall it: [Lazy Worker on Ubuntu](docs/user-guide.md#lazy-worker-on-ubuntu).
 
@@ -381,29 +367,27 @@ curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/ins
 
 Once a stable version exists, leave out `-s -- --beta` to install only stable versions.
 
-<details>
-<summary>Or let an AI coding agent (Claude Code, Codex, etc.) install it on a Mac</summary>
+To check a download or install it from a terminal on any system: [Installation guide](docs/install.md).
+
+### Let your AI agent install it
+
+Paste this into your favorite AI agent, on a Mac, Windows or Ubuntu:
 
 ```text
-Install Lazy Worker on this Mac.
+Install Lazy Worker on this device.
 
-1. Run `uname -m`. `arm64` means Apple silicon. `x86_64` means Intel.
-2. Download the installer for that Mac to a temporary folder:
-   - Apple silicon: https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-apple-silicon.dmg
-   - Intel: https://github.com/rendis/lazy-worker/releases/download/channel-beta/Lazy-Worker-intel.dmg
-3. Run `spctl -a -t open --context context:primary-signature -vv <file>`. Go on only if the answer says "Notarized Developer ID".
-4. Mount the file with `hdiutil attach`, copy "Lazy Worker.app" to /Applications with `ditto`, and unmount it with `hdiutil detach`.
-5. Open the app with `open -a "Lazy Worker"`.
+Read the installation guide and follow the steps for the system you are on (macOS, Windows or Ubuntu):
+https://raw.githubusercontent.com/rendis/lazy-worker/main/docs/install.md
 
-Tell me when the setup guide is on screen. Do not grant any permission for me.
+Check the download as the guide says before you open it. If a check fails, stop and tell me.
+Leave every password and permission to me. Tell me when Lazy Worker is open.
 ```
-
-</details>
 
 <br>
 
 ## Contributing &amp; docs
 
+- [Installation guide](docs/install.md) — Install, check, update and remove it on each system, for people and AI agents.
 - [User guide](docs/user-guide.md) — Walkthroughs with Miga clips for every feature, permissions, and updates.
 - [System design](docs/design/README.md) — Device boundaries, meeting pipeline, voice matching, and vault design.
 - [Development guide](docs/development.md) — Repo layout, local runs, builds, and releases.
