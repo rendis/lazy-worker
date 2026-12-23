@@ -19,7 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-normalization = "0.1"
 tauri = { version = "~2.12.7", features = ["protocol-asset", "tray-icon"] }
-tauri-plugin-dialog = "2.8.4"
+tauri-plugin-dialog = { version = "2.8.4", default-features = false }
 tauri-plugin-updater = "2.14.1"
 png = "0.18"
 base64 = "0.22"
@@ -84,6 +84,8 @@ webrtc-audio-processing-config = "~2.1"
 # The adapters of `platform/linux`: the windows, the message bus and the pictures of the desktop. The version that Tauri
 # already uses.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The file picker of the desktop, through its portal.
+tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = ["xdg-portal"] }
 gtk = "0.18"
 # The keyring of the person. The version that goes with this `gtk`; the web view already needs its library.
 libsecret = { version = "0.4", features = ["v0_19"] }

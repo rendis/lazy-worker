@@ -71,6 +71,12 @@ pub fn administer_if_requested() -> Option<i32> {
 
 pub fn prepare_windows() {}
 
+pub const DIALOGS_STAY_BEHIND: bool = false;
+
+pub fn private_profile(_: &str) -> Option<PathBuf> {
+    None
+}
+
 pub fn watch_web_processes(
     builder: tauri::Builder<tauri::Wry>,
     _: fn(&tauri::Webview),

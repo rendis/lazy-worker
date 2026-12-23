@@ -139,7 +139,6 @@ pub fn documents() -> Arc<dyn super::Documents> {
     documents::adapter()
 }
 
-/// WebKit starts its other processes again by itself.
 /// The administrator prompt of this system starts no process of this program.
 pub fn administer_if_requested() -> Option<i32> {
     None
@@ -148,6 +147,15 @@ pub fn administer_if_requested() -> Option<i32> {
 /// AppKit needs nothing before its first window.
 pub fn prepare_windows() {}
 
+/// AppKit puts a dialog of the app over its other windows.
+pub const DIALOGS_STAY_BEHIND: bool = false;
+
+/// WebKit keeps a private page in memory with no more help.
+pub fn private_profile(_: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// WebKit starts its other processes again by itself.
 pub fn watch_web_processes(
     builder: tauri::Builder<tauri::Wry>,
     page_ended: fn(&tauri::Webview),

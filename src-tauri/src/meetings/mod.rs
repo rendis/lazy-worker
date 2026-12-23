@@ -854,7 +854,8 @@ pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str,
     let folder = meeting.item.folder.as_ref().and_then(|folder| vault.list(&model::Filter::default()).ok()?.folders.into_iter().find(|known| &known.id == folder)).map(|folder| folder.name);
     let name: String = meeting.item.title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(80).collect();
     let name = if name.trim().is_empty() { "meeting".to_owned() } else { name.trim().to_owned() };
-    let Some(path) = app.dialog().file().set_file_name(format!("{name}.md")).add_filter("Markdown", &["md"]).blocking_save_file() else {
+    let dialog = app.dialog().file().set_file_name(format!("{name}.md")).add_filter("Markdown", &["md"]);
+    let Some(path) = crate::platform::over_its_window(app, dialog).blocking_save_file() else {
         return Ok(Value::Null);
     };
     let path = path.into_path().map_err(|_| "badRequest")?;

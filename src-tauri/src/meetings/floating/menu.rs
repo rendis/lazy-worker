@@ -200,14 +200,13 @@ pub fn open(app: &AppHandle, label: &str, anchor: Anchor, state: MenuState) -> R
         .focusable(false)
         .focused(false)
         .accept_first_mouse(true)
-        .incognito(true)
         .content_protected(protected)
         .visible(false)
         .background_color(Color(0, 0, 0, 0));
     if let Some(theme) = theme(preferences.theme) {
         builder = builder.theme(Some(theme));
     }
-    let window = match builder.build() {
+    let window = match crate::platform::private_page(builder, menu_label).build() {
         Ok(window) => window,
         Err(error) => {
             eprintln!("Could not open the menu of the meeting window: {error}");

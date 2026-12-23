@@ -236,8 +236,9 @@ struct Inner {
     overlay_ui: OverlayUiState,
     controls_size: Option<(f64, f64)>,
     controls_anchors: BTreeMap<String, f64>,
-    /// Where the app last put the strip. `WindowEvent::Moved` comes later, for that move and for a drag alike.
-    controls_applied: Option<Point>,
+    /// Where the app put the strip since it was last dragged. `WindowEvent::Moved` comes later, sometimes after the next
+    /// move, and for a drag alike.
+    controls_applied: Vec<Point>,
     pointer_watch_running: bool,
     controls_positions: HashMap<DisplayId, Point>,
 }
@@ -246,10 +247,10 @@ impl Inner {
     /// Saves where a drag left the strip. The place the app itself chose is not saved, so the strip stays centered
     /// when its width changes.
     fn record_controls_drag(&mut self, window: Point) -> Option<DisplayId> {
-        if self.controls_applied.is_some_and(|at| (at.x - window.x).abs() < 1.0 && (at.y - window.y).abs() < 1.0) {
+        if self.controls_applied.iter().any(|at| (at.x - window.x).abs() < 1.0 && (at.y - window.y).abs() < 1.0) {
             return None;
         }
-        self.controls_applied = None;
+        self.controls_applied.clear();
         let id = self.workspace.active_display().cloned()?;
         let plan = self.workspace.plan(false, None);
         let offset = controls_layout(self, &plan).map_or(0., |c| c.strip.y - c.window.y);
@@ -1169,12 +1170,8 @@ pub fn save_bytes_with_dialog(
     } else {
         format!("{safe_name}.{extension}")
     };
-    let chosen = app
-        .dialog()
-        .file()
-        .set_file_name(&file_name)
-        .add_filter(filter_name, &[extension])
-        .blocking_save_file();
+    let dialog = app.dialog().file().set_file_name(&file_name).add_filter(filter_name, &[extension]);
+    let chosen = platform::over_its_window(app, dialog).blocking_save_file();
     let Some(path) = chosen.and_then(|p| p.into_path().ok()) else {
         return Ok(false);
     };
@@ -1520,7 +1517,10 @@ fn apply_plan_on_main(app: &AppHandle, mut plan: HostPlan) {
         if let Some(frame) = controls_frame(host, &plan) {
             if let Some(win) = ensure_controls_window(app, frame) {
                 if let Ok(mut inner) = host.inner.lock() {
-                    inner.controls_applied = Some(Point::new(frame.x, frame.y));
+                    let at = Point::new(frame.x, frame.y);
+                    if !inner.controls_applied.contains(&at) {
+                        inner.controls_applied.push(at);
+                    }
                 }
                 let adapter = adapter.clone();
                 let target = to_frame(frame);
@@ -1636,7 +1636,7 @@ fn ensure_overlay_window(app: &AppHandle, label: &str, frame: Rect) -> Option<We
     if let Some(existing) = app.get_webview_window(label) {
         return Some(existing);
     }
-    let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(PAGE_OVERLAY.into()))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(PAGE_OVERLAY.into()))
         // Let WebKit deliver File objects to the shared canvas drop handler.
         .disable_drag_drop_handler()
         .title("Lazy Worker")
@@ -1647,10 +1647,8 @@ fn ensure_overlay_window(app: &AppHandle, label: &str, frame: Rect) -> Option<We
         .resizable(false)
         .shadow(false)
         .skip_taskbar(true)
-        .always_on_top(true)
-        .incognito(true)
-        .build()
-        .ok()?;
+        .always_on_top(true);
+    let win = platform::private_page(builder, label).build().ok()?;
     let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
     let adapter = app.state::<platform::System>().whiteboard_host.clone();
     let _ = platform::with_native(&win, move |native| {
@@ -1675,7 +1673,7 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
     if let Some(existing) = app.get_webview_window(LABEL_CONTROLS) {
         return Some(existing);
     }
-    let win = WebviewWindowBuilder::new(app, LABEL_CONTROLS, WebviewUrl::App(PAGE_CONTROLS.into()))
+    let builder = WebviewWindowBuilder::new(app, LABEL_CONTROLS, WebviewUrl::App(PAGE_CONTROLS.into()))
         .title("Lazy Worker")
         .inner_size(frame.width.max(1.0), frame.height.max(1.0))
         .visible(false)
@@ -1684,10 +1682,8 @@ fn ensure_controls_window(app: &AppHandle, frame: Rect) -> Option<WebviewWindow>
         .resizable(false)
         .shadow(false)
         .skip_taskbar(true)
-        .always_on_top(true)
-        .incognito(true)
-        .build()
-        .ok()?;
+        .always_on_top(true);
+    let win = platform::private_page(builder, LABEL_CONTROLS).build().ok()?;
     let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
     if let Some(host) = state(app) {
         let _ = win.set_content_protected(host.exposed.load(Ordering::SeqCst));
@@ -1891,7 +1887,7 @@ mod tests {
         let plan = inner.workspace.start_screen(None);
         let apply = |inner: &mut Inner| {
             let window = controls_layout(inner, &plan).unwrap().window;
-            inner.controls_applied = Some(Point::new(window.x, window.y));
+            inner.controls_applied.push(Point::new(window.x, window.y));
             window
         };
         let first = apply(&mut inner);
@@ -1899,6 +1895,8 @@ mod tests {
         assert_eq!(inner.record_controls_drag(Point::new(first.x, first.y)), None);
         inner.controls_size = Some((900., 46.));
         assert_eq!(apply(&mut inner).x, 150.);
+        // It may arrive after the next move too.
+        assert_eq!(inner.record_controls_drag(Point::new(first.x, first.y)), None);
 
         assert_eq!(inner.record_controls_drag(Point::new(40., 200.)), Some(DisplayId::new("left")));
         // A drag that ends where the app had put the strip is a drag too.

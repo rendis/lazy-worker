@@ -26,7 +26,7 @@ body.wb-body {
 .wb-overlay-frame[data-border="true"]::after {
   content: "";
   position: fixed;
-  inset: 0;
+  inset: var(--wb-bars, 0);
   border: 3px solid #00a69b;
   border-radius: 11px;
   box-shadow: inset 0 0 7px #00a69b30;

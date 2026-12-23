@@ -4,6 +4,7 @@ import "./engine/editor.css";
 import { discardQuestion } from "./finish-dialog";
 import { Check, Crop, X, createElement } from "lucide";
 import { desktop, type WhiteboardSnapshot } from "../bridge/desktop";
+import { system } from "../bridge/system";
 import { hideNow, setHidden } from "../ui/motion";
 import {
   askScreenRecording,
@@ -374,6 +375,14 @@ function screenTopAnchor(target?: string): DOMRect {
   return new DOMRect(Math.round(window.innerWidth / 2) - 17, topInset + 14, 34, 46);
 }
 
+/** The room that the bars of the desktop take at each edge, where the desktop keeps them over this window (Linux). */
+function barsOf(display: WhiteboardSnapshot["displays"][number] | undefined): string {
+  if (system.name !== "linux" || !display) return "0";
+  const { frame: all, visibleFrame: free } = display;
+  const edges = [free.y - all.y, all.x + all.width - free.x - free.width, all.y + all.height - free.y - free.height, free.x - all.x];
+  return edges.map(edge => `${Math.max(0, edge)}px`).join(" ");
+}
+
 function applySnapshot(snapshot: WhiteboardSnapshot): void {
   const previousOverlay = currentSnapshot?.plan.overlays[displayId];
   const overlay = snapshot.plan.overlays[displayId];
@@ -390,6 +399,7 @@ function applySnapshot(snapshot: WhiteboardSnapshot): void {
   currentSnapshot = snapshot;
   applyWhiteboardLook(snapshot.look);
   const isActiveDisplay = snapshot.plan.activeDisplay === displayId;
+  frame.style.setProperty("--wb-bars", barsOf(snapshot.displays.find(display => display.id === displayId)));
   if (isActiveDisplay && snapshot.plan.capturing) {
     frame.dataset.border = "false";
     workspace.setToolbarHidden(true);

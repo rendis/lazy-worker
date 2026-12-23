@@ -365,6 +365,27 @@ pub fn prepare_windows() {
     imp::prepare_windows();
 }
 
+type WindowBuilder<'a> = tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>;
+
+/// Keeps nothing of the page of this window on the disk: no storage, no cookies, no cache.
+pub fn private_page<'a>(builder: WindowBuilder<'a>, label: &str) -> WindowBuilder<'a> {
+    let builder = builder.incognito(true);
+    match imp::private_profile(label) {
+        Some(folder) => builder.data_directory(folder),
+        None => builder,
+    }
+}
+
+/// Keeps a dialog for files over the window that asked for it, where the desktop would leave it behind.
+pub fn over_its_window(app: &tauri::AppHandle, dialog: tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    use tauri::Manager;
+    let asked = imp::DIALOGS_STAY_BEHIND.then(|| app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false)));
+    match asked.flatten() {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
+}
+
 /// Tells when the process behind the page of a window ended, and when the one that every page needs did: then no window
 /// of the app draws again.
 pub fn watch_web_processes(

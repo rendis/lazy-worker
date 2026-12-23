@@ -57,13 +57,6 @@ fn place(window: &gtk::Window, frame: &Frame) {
     window.move_(frame.x.round() as i32, frame.y.round() as i32);
 }
 
-/// Whether the clicks go to the window or to what is behind it.
-fn take_clicks(window: &gtk::Window, takes: bool) {
-    let nothing = cairo::Region::create();
-    window.input_shape_combine_region(if takes { None } else { Some(&nothing) });
-    window.set_accept_focus(takes);
-}
-
 fn float(window: &gtk::Window, kind: gdk::WindowTypeHint) {
     window.set_type_hint(kind);
     window.set_skip_taskbar_hint(true);
@@ -72,16 +65,69 @@ fn float(window: &gtk::Window, kind: gdk::WindowTypeHint) {
     window.stick();
 }
 
-thread_local! {
-    /// The bar, which stays over the windows that draw.
-    static BAR: RefCell<Option<gtk::Window>> = const { RefCell::new(None) };
+/// A window that draws over a screen.
+struct Drawn {
+    window: gtk::Window,
+    frame: Frame,
+    /// Whether it takes the pointer, or the marks only show.
+    draws: bool,
 }
 
-fn raise_bar() {
-    BAR.with_borrow(|bar| {
-        if let Some(shown) = bar.as_ref().filter(|bar| bar.is_visible()).and_then(|bar| bar.window()) {
-            shown.raise();
+/// The windows on the screen.
+#[derive(Default)]
+struct Shown {
+    drawn: Vec<Drawn>,
+    /// The bar and the board.
+    tools: Vec<(gtk::Window, Frame)>,
+}
+
+thread_local! {
+    static SHOWN: RefCell<Shown> = RefCell::default();
+}
+
+fn rectangle(frame: &Frame) -> cairo::RectangleInt {
+    let whole = |value: f64| value.round() as i32;
+    cairo::RectangleInt::new(whole(frame.x), whole(frame.y), whole(frame.width), whole(frame.height))
+}
+
+/// Where a window at `frame` takes the pointer: all of it but what the tools cover.
+fn reach<'a>(frame: &Frame, tools: impl Iterator<Item = &'a Frame>) -> cairo::Region {
+    let region = cairo::Region::create_rectangle(&rectangle(frame));
+    for tool in tools {
+        let _ = region.subtract_rectangle(&rectangle(tool));
+    }
+    region.translate(-(frame.x.round() as i32), -(frame.y.round() as i32));
+    region
+}
+
+impl Shown {
+    fn forget(&mut self, window: &gtk::Window) {
+        self.drawn.retain(|shown| shown.window != *window);
+        self.tools.retain(|(shown, _)| shown != window);
+    }
+
+    /// Leaves the pointer to the bar and to the board. The desktop chooses which window is over which, and a window that
+    /// draws covers the whole screen, so it lets the pointer through where they are instead of counting on the order.
+    fn share_the_pointer(&self) {
+        for drawn in &self.drawn {
+            let region = if drawn.draws { reach(&drawn.frame, self.tools.iter().map(|(_, frame)| frame)) } else { cairo::Region::create() };
+            drawn.window.input_shape_combine_region(Some(&region));
         }
+    }
+}
+
+fn change(change: impl FnOnce(&mut Shown)) {
+    SHOWN.with_borrow_mut(|shown| {
+        change(shown);
+        shown.share_the_pointer();
+    });
+}
+
+/// Notes where the bar or the board is, or that it hides.
+fn note_tool(window: &gtk::Window, frame: Option<Frame>) {
+    change(|shown| {
+        shown.forget(window);
+        shown.tools.extend(frame.map(|frame| (window.clone(), frame)));
     });
 }
 
@@ -109,7 +155,7 @@ impl WhiteboardHost for Host {
     fn dress_overlay(&self, native: Native) -> Result<(), Code> {
         let window = window::of(native);
         float(&window, gdk::WindowTypeHint::Dock);
-        take_clicks(&window, false);
+        window.set_accept_focus(false);
         Ok(())
     }
 
@@ -120,17 +166,18 @@ impl WhiteboardHost for Host {
         if mode == OverlayInputMode::Hidden || (!draws && window.accepts_focus()) {
             window.hide();
         }
+        change(|shown| shown.forget(&window));
         if mode == OverlayInputMode::Hidden {
             return Ok(());
         }
-        take_clicks(&window, draws);
+        window.set_accept_focus(draws);
         place(&window, &frame);
+        change(|shown| shown.drawn.push(Drawn { window: window.clone(), frame, draws }));
         if draws {
             window::present(&window);
         } else {
-            window.show();
+            window.show_all();
         }
-        raise_bar();
         Ok(())
     }
 
@@ -139,7 +186,6 @@ impl WhiteboardHost for Host {
         float(&window, gdk::WindowTypeHint::Dock);
         // A click on the bar leaves the keyboard where it is.
         window.set_accept_focus(false);
-        BAR.set(Some(window));
         Ok(Look::Plain)
     }
 
@@ -147,10 +193,11 @@ impl WhiteboardHost for Host {
         let window = window::of(native);
         if visible {
             place(&window, &frame);
-            window.show();
-            raise_bar();
+            window.show_all();
+            note_tool(&window, Some(frame));
         } else {
             window.hide();
+            note_tool(&window, None);
         }
         Ok(())
     }
@@ -164,21 +211,21 @@ impl WhiteboardHost for Host {
         let window = window::of(native);
         if !visible {
             window.hide();
+            note_tool(&window, None);
             return Ok(());
         }
         place(&window, &frame);
         if focus {
             window::present(&window);
         } else {
-            window.show();
+            window.show_all();
         }
-        raise_bar();
+        note_tool(&window, Some(frame));
         Ok(())
     }
 
     fn restore(&self, native: Native) -> Result<(), Code> {
-        let window = window::of(native);
-        BAR.with_borrow_mut(|bar| drop(bar.take_if(|bar| *bar == window)));
+        change(|shown| shown.forget(&window::of(native)));
         Ok(())
     }
 
@@ -323,6 +370,15 @@ mod tests {
             id: String::new(), name: String::new(), x, y, width, height,
             visible_x: x, visible_y: y, visible_width: width, visible_height: height, scale: 1.0, primary: true,
         }
+    }
+
+    #[test]
+    fn the_pointer_goes_to_the_bar_wherever_the_desktop_puts_it() {
+        let frame = |x, y, width, height| Frame { x, y, width, height };
+        let region = reach(&frame(1920.0, 0.0, 1280.0, 800.0), [frame(2200.0, 46.0, 754.0, 46.0)].iter());
+        assert!(region.contains_point(100, 60) && region.contains_point(1279, 799));
+        assert!(!region.contains_point(300, 60) && !region.contains_point(1033, 91));
+        assert!(region.contains_point(1034, 60) && region.contains_point(300, 92));
     }
 
     #[test]

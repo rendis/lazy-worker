@@ -4,14 +4,27 @@
 //! launcher and Boards need.
 
 use crate::platform::{Code, Native};
-use gtk::{gdk, glib::translate::FromGlibPtrNone, prelude::*};
-use std::ptr::null_mut;
+use gtk::{
+    gdk,
+    glib::{self, translate::FromGlibPtrNone},
+    prelude::*,
+};
+use std::{path::PathBuf, ptr::null_mut};
 
 const FAILED: Code = "windowUnavailable";
 
 /// Chooses XWayland, before GTK starts. A desktop without it gives plain Wayland windows.
 pub fn choose_display() {
     gdk::set_allowed_backends("x11,*");
+}
+
+/// The dialogs for files are windows of the desktop and not of the app.
+pub const DIALOGS_STAY_BEHIND: bool = true;
+
+/// The profile that a private page is filed under. Tauri gives the address of the app's own pages to each profile once,
+/// so a private page under the shared one never loads. WebKit writes nothing here: a private page lives in memory.
+pub fn private_profile(label: &str) -> Option<PathBuf> {
+    Some(glib::user_runtime_dir().join("lazy-worker-pages").join(label))
 }
 
 pub fn with_native(window: &tauri::WebviewWindow, run: impl FnOnce(Native) + Send + 'static) -> Result<(), Code> {

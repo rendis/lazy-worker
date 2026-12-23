@@ -22,7 +22,7 @@
     "linux": {
       "deb": {
         "section": "utils",
-        "depends": ["libsecret-1-0", "openssh-client", "pipewire-bin", "pkexec", "xdg-desktop-portal", "xdg-terminal-exec"],
+        "depends": ["libsecret-1-0", "openssh-client", "pipewire-bin", "pkexec", "xdg-desktop-portal", "xdg-terminal-exec", "zenity"],
         "desktopTemplate": "linux/bundler.desktop",
         "files": {
           "/usr/share/applications/com.rendis.lazyworker.desktop": "linux/com.rendis.lazyworker.desktop",
