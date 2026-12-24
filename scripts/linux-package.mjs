@@ -3,8 +3,8 @@
 //
 //   node scripts/linux-package.mjs [--out <folder>] [--debug]
 //
-// `.github/workflows/linux-packages.yml` runs it once per architecture. The packages carry no signature: the release
-// command signs them on the Mac that holds the key (`scripts/release.mjs`).
+// `scripts/linux-packages.mjs` runs it on a Mac, once per architecture. The packages carry no signature: the release
+// command signs them (`scripts/release.mjs`).
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

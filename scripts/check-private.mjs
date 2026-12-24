@@ -119,6 +119,9 @@ function* entering(mode) {
   }
 }
 
+// A copy of the sources that is no repository, such as a downloaded archive, has nowhere to commit or push from.
+const where = spawnSync("git", ["rev-parse", "--git-dir"], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+if (!process.argv[2] && where.stderr?.includes("not a git repository")) process.exit(0);
 process.chdir(git(["rev-parse", "--show-toplevel"]).trim());
 const main = dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim());
 const phrases = readPrivate(join(main, "private"));

@@ -1,58 +1,138 @@
-// The Ubuntu packages of a release. GitHub builds them (`.github/workflows/linux-packages.yml`), one device for each
-// architecture, from the exact commit of the release. They come back without a signature, and the release command signs
-// them here for the updater: the key never leaves this Mac.
+#!/usr/bin/env node
+// Builds the Ubuntu packages of Lazy Worker on this Mac, one for each processor.
+//
+//   node scripts/linux-packages.mjs [--out <folder>] [--arch x64|arm64]
+//
+// They compile inside a small Linux machine of Colima, `lazy-worker`, which runs the x64 tools with Rosetta. It starts it
+// when it is off, turns it off at the end, and leaves the other machines and the Docker context as they are. The first
+// run makes the machine and its images (`scripts/linux-packages/`); the machine keeps what cargo compiled for the next one.
+// It needs `brew install colima docker`. `scripts/release.mjs` runs it for a release and signs what comes back.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = path.resolve(import.meta.dirname, "..");
 
 /** What a release carries for Linux. `platform` is the name that the updater asks for. */
 export const linuxTargets = [
-  { arch: "x64", platform: "linux-x86_64" },
-  { arch: "arm64", platform: "linux-aarch64" },
+  { arch: "x64", platform: "linux-x86_64", docker: "linux/amd64" },
+  { arch: "arm64", platform: "linux-aarch64", docker: "linux/arm64" },
 ];
 
 /** Its name has no version, so a link to the latest release always finds it. */
 export const linuxPackage = arch => `Lazy-Worker-linux-${arch}.deb`;
 
-/** The branch that starts the build. It lives only while a release waits for its packages. */
-const branch = "release-candidate";
-const workflow = "linux-packages.yml";
-const wait = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const machine = "lazy-worker";
+const docker = ["--context", `colima-${machine}`];
+const log = arch => `linux-${arch}.log`;
 
-/** Asks GitHub to build the commit `ref`. It returns at once with what `take` needs. */
-export function startLinuxPackages({ root, repository, ref = "HEAD" }) {
-  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
-  const gh = (...args) => execFileSync("gh", [...args, "--repo", repository], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
-  const commit = git("rev-parse", ref);
-  git("push", "--quiet", "--force", "origin", `${commit}:refs/heads/${branch}`);
-  let dropped = false;
-  const drop = () => {
-    if (dropped) return;
-    dropped = true;
-    try { git("push", "--quiet", "origin", `:refs/heads/${branch}`); } catch { /* The next release replaces it. */ }
-  };
-  // Also when the release stops before it takes them.
-  process.on("exit", drop);
-  return {
-    /** Waits for the build and puts the packages in `out`. Throws when it failed. */
-    take(out) {
-      try {
-        let id;
-        for (let attempt = 0; !id && attempt < 60; attempt += 1) {
-          if (attempt) wait(5000);
-          id = JSON.parse(gh("run", "list", "--workflow", workflow, "--branch", branch, "--commit", commit, "--limit", "1", "--json", "databaseId"))[0]?.databaseId;
-        }
-        if (!id) throw new Error("GitHub did not start the build.");
-        execFileSync("gh", ["run", "watch", String(id), "--repo", repository, "--exit-status", "--interval", "20"], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
-        fs.mkdirSync(out, { recursive: true });
-        for (const { arch } of linuxTargets) {
-          gh("run", "download", String(id), "--name", linuxPackage(arch), "--dir", out);
-          if (!fs.existsSync(path.join(out, linuxPackage(arch)))) throw new Error(`the build has no package for ${arch}.`);
-        }
-      } finally {
-        drop();
-      }
-    },
-  };
+/** Runs `command` and rejects when it fails. */
+const run = (command, args, options) => new Promise((resolve, reject) => {
+  const child = spawn(command, args, options);
+  child.on("error", reject);
+  child.on("close", code => code ? reject(new Error(`\`${command}\` failed with code ${code}.`)) : resolve());
+});
+
+function running() {
+  try {
+    execFileSync("colima", ["status", machine], { stdio: "ignore" });
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") throw new Error("Colima is not on this Mac. Install it with `brew install colima docker`.");
+    return false;
+  }
+}
+
+/** How long a build may write nothing. The longest step, compiling the app for x64, takes two minutes. */
+const silence = 5 * 60_000;
+
+/**
+ * Compiles `source` into the file `part`. A tool that Rosetta translates can stop for ever with its threads waiting for each
+ * other (seen in `vulkan-shaders-gen`), so a build that goes silent is cut and goes on once from what it had compiled.
+ */
+async function compile({ arch, docker: platform }, source, part, output) {
+  const name = `lazy-worker-package-${arch}`;
+  const remove = () => execFileSync("docker", [...docker, "rm", "--force", name], { stdio: "ignore" });
+  for (let retry = true; ; retry = false) {
+    remove();
+    const [input, result] = [fs.openSync(source, "r"), fs.openSync(part, "w")];
+    let silent = false;
+    fs.writeSync(output, `Building ${arch}\n`);
+    const watch = setInterval(() => {
+      if (silent || Date.now() - fs.fstatSync(output).mtimeMs < silence) return;
+      silent = true;
+      remove();
+    }, 5_000);
+    try {
+      await run("docker", [...docker, "run", "--rm", "--interactive", "--name", name, "--platform", platform,
+        "--volume", `lazy-worker-${arch}:/work`, `lazy-worker-package:${arch}`], { stdio: [input, result, output] });
+      return;
+    } catch (error) {
+      if (!silent) throw error;
+      if (!retry) throw new Error("The build stopped twice without an error.");
+      console.error(`${arch}: the build stopped, so it goes on from what it had compiled.`);
+    } finally {
+      clearInterval(watch);
+      for (const file of [input, result]) fs.closeSync(file);
+    }
+  }
+}
+
+/** Builds the package of one target from `source`, a tar, and puts it in `out` with the log of its build. */
+async function build(target, source, out) {
+  const { arch, docker: platform } = target;
+  const output = fs.openSync(path.join(out, log(arch)), "w");
+  const part = path.join(out, `${linuxPackage(arch)}.part`);
+  try {
+    await run("docker", [...docker, "build", "--platform", platform, "--tag", `lazy-worker-package:${arch}`, path.join(root, "scripts/linux-packages")],
+      { stdio: ["ignore", output, output] });
+    await compile(target, source, part, output);
+    // A clean Ubuntu finds everything that the package asks for.
+    const check = fs.openSync(part, "r");
+    await run("docker", [...docker, "run", "--rm", "--interactive", "--platform", platform, "ubuntu:26.04", "sh", "-ec",
+      "cat > /tmp/lazy-worker.deb; apt-get update; apt-get install --simulate /tmp/lazy-worker.deb"], { stdio: [check, output, output] })
+      .finally(() => fs.closeSync(check));
+    fs.renameSync(part, path.join(out, linuxPackage(arch)));
+  } catch (error) {
+    throw new Error(`${arch}: ${error.message} Its log is ${path.join(out, log(arch))}.`);
+  } finally {
+    fs.closeSync(output);
+    fs.rmSync(part, { force: true });
+  }
+}
+
+/** Builds the package of each target from the commit `ref`, all at the same time, and puts them in `out`. */
+export async function buildLinuxPackages({ out, ref = "HEAD", targets = linuxTargets }) {
+  fs.mkdirSync(out, { recursive: true });
+  const source = path.join(out, "source.tar");
+  execFileSync("git", ["archive", "--format=tar", "-o", source, ref], { cwd: root });
+  const on = running();
+  if (!on) {
+    // These sizes only count when it makes the machine.
+    execFileSync("colima", ["start", machine, "--activate=false", "--vm-type", "vz", "--vz-rosetta", "--mount", "none",
+      "--cpus", "8", "--memory", "16", "--disk", "40"], { stdio: ["ignore", "ignore", "pipe"] });
+  }
+  try {
+    const results = await Promise.allSettled(targets.map(target => build(target, source, out)));
+    const failed = results.filter(({ status }) => status === "rejected").map(({ reason }) => reason.message);
+    if (failed.length) throw new Error(failed.join("\n"));
+  } finally {
+    fs.rmSync(source, { force: true });
+    if (!on) execFileSync("colima", ["stop", machine], { stdio: "ignore" });
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const option = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? undefined : process.argv[at + 1]; };
+  const out = path.resolve(option("out") ?? path.join(root, "linux-packages"));
+  const targets = linuxTargets.filter(({ arch }) => !option("arch") || arch === option("arch"));
+  try {
+    await buildLinuxPackages({ out, ref: option("ref"), targets });
+    console.log(`The Ubuntu packages are in ${out}.`);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

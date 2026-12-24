@@ -121,4 +121,4 @@ The account signs in by itself and has no password, so nobody can answer when th
 
 ## What it cannot tell you
 
-A virtual machine says nothing about a graphics card, a battery, a closed lid, sleep, a pen, a fingerprint reader, several screens or speed, and this one is ARM64: the x64 package is only built and installed by [linux-packages.yml](../../.github/workflows/linux-packages.yml). Say so when you report a test, and ask for a physical device when the change is about one of these.
+A virtual machine says nothing about a graphics card, a battery, a closed lid, sleep, a pen, a fingerprint reader, several screens or speed, and this one is ARM64: the x64 package is only built, and its dependencies resolved, by [linux-packages.mjs](../../scripts/linux-packages.mjs). Say so when you report a test, and ask for a physical device when the change is about one of these.
