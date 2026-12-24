@@ -2,6 +2,8 @@
 
 Rules for `src-tauri/src/meetings/`, `src/meetings/`, and Meetings native helpers. Built stage by stage from [build-plan.md](../design/meetings/build-plan.md) with interfaces tracked in [build-log.md](../design/meetings/build-log.md).
 
+A real meeting handed over for a test goes to `private/meetings/`, never to the repository: follow [Real meetings](../../AGENTS.md#real-meetings).
+
 ## Support, privacy, and access boundaries
 
 - Check device eligibility solely via `platform::MeetingSupport` (Apple silicon + macOS 14.2+); unsupported requests return `meetingsUnsupported`. When `supported === false`, render only the reason (no status chip, settings, Record, pills, jobs table, or downloads in Meetings or Home).

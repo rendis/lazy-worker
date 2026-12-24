@@ -4,7 +4,7 @@ Thanks for helping with Lazy Worker. It is a toolbox: each tool removes one limi
 
 ## Before you start
 
-- **Report a bug.** [Open an issue](https://github.com/rendis/lazy-worker/issues) with your Mac's architecture (Apple silicon or Intel), your macOS version, the Lazy Worker version from **Settings**, and the steps that show the problem.
+- **Report a bug.** [Open an issue](https://github.com/rendis/lazy-worker/issues) with your Mac's architecture (Apple silicon or Intel), your macOS version, the Lazy Worker version from **Settings**, and the steps that show the problem. Issues are public: never attach a real transcript, a summary, audio or a screenshot of a meeting. Describe the case with invented people and words.
 - **Propose a tool or a larger change.** Open an issue first. Describe the limit it removes and who meets it. Agree on the scope before you write code.
 - **Fix something small.** A typo or a clear bug can go straight to a pull request.
 
@@ -17,7 +17,8 @@ Follow [Run locally](docs/development.md#run-locally) in the development guide. 
 1. Fork the repository and branch from `main`. Name the branch after the change, for example `feat/clipboard-tool` or `fix/schedule-midnight`.
 2. Read [AGENTS.md](AGENTS.md). It holds the project rules, and they apply to people as much as to agents.
 3. Keep the change focused on one purpose. Put unrelated fixes in their own pull request.
-4. Run the checks:
+4. Keep real meetings out. Test with your own only from `private/`, which Git ignores, and invent every sample you commit. `npm ci` turns on hooks that refuse a commit or a push with text from that folder. If you already use your own `core.hooksPath`, call the scripts of `.githooks/` from it. See [Real meetings](AGENTS.md#real-meetings).
+5. Run the checks:
 
    ```sh
    npm run build
@@ -27,8 +28,8 @@ Follow [Run locally](docs/development.md#run-locally) in the development guide. 
    ```
 
    For changes to macOS integration, also build the app with the command in [Build for macOS](docs/development.md#build-for-macos) and test the packaged app.
-5. Write commit messages in [Conventional Commits](https://www.conventionalcommits.org/) form: `feat:`, `fix:`, `docs:`, `refactor:`, `build:`, `ci:`, or `chore:`, then one line in the imperative. For example, `fix: keep the scroll bar from shifting the content`.
-6. Open a pull request. Say what changed and why. Say how you tested it, with the architecture and macOS version. Add a screenshot for any visible change.
+6. Write commit messages in [Conventional Commits](https://www.conventionalcommits.org/) form: `feat:`, `fix:`, `docs:`, `refactor:`, `build:`, `ci:`, or `chore:`, then one line in the imperative. For example, `fix: keep the scroll bar from shifting the content`.
+7. Open a pull request. Say what changed and why. Say how you tested it, with the architecture and macOS version. Add a screenshot for any visible change.
 
 The [Check workflow](.github/workflows/check.yml) checks platform boundaries, builds the webview, runs the Rust tests, checks the release verifier and audits both Rust lockfiles on macOS. Run `npm run test:web` locally. It also runs the Rust tests on Windows. To try a change there from a Mac, see [Testing on Windows from a Mac](docs/agents/windows-vm.md). The Linux job is advisory. A pull request merges when the checks pass and a maintainer approves it.
 

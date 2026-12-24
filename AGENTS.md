@@ -26,6 +26,16 @@ Global project invariants. Detailed subsystem rules live in `docs/agents/` — r
 - **Help stays true:** any change that alters how a screen looks, a flow's steps, a control's place or name, or a word the user reads updates, in the same change, every Help article that shows or describes it (`src/help/articles.ts`, EN + ES) and regenerates its pictures (`npm run help:shots -- <article>`), so no article ever shows an old screen, a moved button or a removed step. Check the affected articles before reporting a UI change done.
 - **Required checks:** run `npm run verify` (runs `build`, `test:web`, `check:platform`, `check:rust`, and `cargo test`; pass `--ui` for WebKit smoke tests, `--macos` for OS contracts, or `--full` for all). Keep `npm run check:rust` (Clippy `-D warnings`) clean across the app, `helpers/wire`, and `platform/unix/helpers/*`. Use `npm run test:stress`, `npm run test:capture`, `npm run check:leak`, and `npm run test:models` when touching concurrency, capture rules, Meetings leaks, or local models.
 
+## Real meetings
+
+Nothing of a real meeting enters the repository: not in a sample, a test, a prompt, a picture, a doc or a commit message. This covers names, and also topics, phrases and terms of someone's work. When someone hands you one to test with (a transcript, a summary, audio, a screenshot, or a phrase in the chat):
+
+1. **Save it first** in `private/meetings/` at the root of the main checkout, as text when it has text. Git ignores `private/`, and every worktree reads that one folder. Add its people, companies and projects to `private/terms.txt`, one a line. A phrase from the chat goes there too.
+2. **Work from there.** A script or a test that needs the real file takes its path as an argument or a variable, and stays out of `cargo test` and CI. Scratch files with its content stay in `private/`.
+3. **Invent what you commit.** To keep a case, find what makes it fail (two people with one name, a sentence cut in two) and write another meeting with that shape: other people, another trade, other words. Changing the names is not enough. Take pictures only of the invented library of `src/bridge/meeting-library-sample.ts`.
+4. **Let the check decide.** `npm run check:private` compares the repository with `private/`. The hooks of `.githooks/`, which `npm ci` turns on, refuse a commit or a push that holds a private term or six words in a row of a private text. Never skip them (`--no-verify`). They cannot read pictures or sound: look at each one yourself.
+5. **If it is already in a commit**, rewrite that commit before any push: a later commit does not take it out. If it was pushed, tell the owner at once. A pull request that removes it shows it in its diff, for good.
+
 ## Building views
 
 Build every screen from `src/ui/ui.ts` and its sibling helpers (`tabs.ts`, `segments.ts`, `cards.ts`, `windows.ts`, `menus.ts`, `dom.ts`, `motion.ts`, `time.ts`), leaving `data-ui` slots and `<template data-ui="window">` in HTML for `mountUi`. Never write library classes by hand or toggle `.hidden` directly (`npm run check:ui` enforces both). Full component, glass, motion, search, and view rules live in [docs/agents/ui-and-views.md](docs/agents/ui-and-views.md).

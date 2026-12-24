@@ -17,3 +17,5 @@
 /src-tauri/src/platform/unix/helpers/confined/target/
 /src-tauri/src/platform/unix/helpers/confined/Cargo.lock
 /linux-packages/
+# Real meetings and any other private material for tests: see "Real meetings" in AGENTS.md.
+/private/

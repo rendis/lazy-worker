@@ -18,6 +18,7 @@ const steps = [
   { name: "typecheck", cmd: "./node_modules/.bin/tsc", args: ["--noEmit"] },
   { name: "ui guard", cmd: "node", args: ["scripts/check-ui.mjs"] },
   { name: "layer guard", cmd: "node", args: ["scripts/check-layers.mjs"] },
+  { name: "private guard", cmd: "node", args: ["scripts/check-private.mjs"] },
   { name: "platform guard", cmd: "sh", args: ["scripts/check-platform-leaks.sh"] },
   { name: "web tests", cmd: "npm", args: ["run", "test:web"] },
   { name: "frontend build", cmd: "./node_modules/.bin/vite", args: ["build"] },
