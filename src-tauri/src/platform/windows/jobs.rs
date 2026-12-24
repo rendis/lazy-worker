@@ -224,7 +224,9 @@ mod tests {
         let view = run("echo 'año 日本'; cmd /c echo camión; exit 3", 60);
         assert_eq!((view.state, view.exit_code), (State::Finished, Some(3)));
         assert_eq!(view.output.lines().collect::<Vec<_>>(), ["año 日本", "camión"]);
-        let missing = run("no-such-command-here", 60);
+        // For a name that it does not know, PowerShell looks inside every installed module. The devices of GitHub have so many
+        // that it took from 40 to more than 60 seconds, so it does not look here.
+        let missing = run("$PSModuleAutoLoadingPreference = 'None'; no-such-command-here", 60);
         assert_eq!((missing.state, missing.exit_code), (State::Finished, Some(1)));
         assert!(missing.output.contains("no-such-command-here"), "{}", missing.output);
         assert_eq!(run("Start-Sleep 60", 1).state, State::TimedOut);
