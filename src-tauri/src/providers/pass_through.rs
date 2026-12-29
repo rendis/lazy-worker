@@ -671,8 +671,9 @@ pub(crate) mod tests {
             let (relay, _, _) = open_relay(answer);
             let mut client = connect(&relay);
             client.write_all(request.as_bytes()).unwrap();
-            let mut reply = Vec::new();
-            let _ = client.read_to_end(&mut reply);
+            // The device keeps an open stream for echo. The full response head arrives after the relay records its decision.
+            let (head, _) = read_head(&mut client).unwrap().expect("complete proxy response");
+            assert!(head.starts_with("HTTP/1.1 "), "{head}");
             let log = relay.log();
             assert_eq!(log.len(), 1, "{request}");
             assert_eq!((log[0].target.as_str(), log[0].outcome, log[0].reason), (target, outcome, reason), "{request}");

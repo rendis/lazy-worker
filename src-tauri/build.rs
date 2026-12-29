@@ -59,8 +59,9 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
     }
 
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        let target = env::var("TARGET").expect("Cargo target not set");
+    let macos = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
+    let target = env::var("TARGET").expect("Cargo target not set");
+    if macos && !reuse_macos_helpers(&target) {
         let architecture = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
             Ok("x86_64") => "x86_64",
             Ok("aarch64") => "arm64",
@@ -155,17 +156,25 @@ fn main() {
             folder: "src/platform/unix/helpers/models",
             program: "meetings-models",
             identifier: "com.rendis.lazyworker.models",
-            variable: "MEETINGS_MODELS_HELPER",
             archive: Some(&SHERPA_ARCHIVE),
         }, &target, &binaries, apple_silicon);
         sandboxed_helper(&Helper {
             folder: "src/platform/unix/helpers/llm",
             program: "meetings-llm",
             identifier: "com.rendis.lazyworker.llm",
-            variable: "MEETINGS_LLM_HELPER",
             archive: None,
         }, &target, &binaries, apple_silicon);
         speakers_helper(&target, &binaries, apple_silicon);
+    }
+    if macos {
+        for (program, variable) in [
+            ("meetings-models", "MEETINGS_MODELS_HELPER"),
+            ("meetings-llm", "MEETINGS_LLM_HELPER"),
+            ("meetings-speakers", "MEETINGS_SPEAKERS_HELPER"),
+        ] {
+            let path = fs::canonicalize(format!("binaries/{program}-{target}")).expect("A Meetings helper is not there");
+            println!("cargo:rustc-env={variable}={}", path.display());
+        }
     }
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
@@ -210,6 +219,21 @@ fn main() {
     .expect("Could not run the Tauri build");
 }
 
+/// Check sets this only after an exact cache hit or a successful Clippy build in the same checkout.
+fn reuse_macos_helpers(target: &str) -> bool {
+    println!("cargo:rerun-if-env-changed=LW_CI_MACOS_HELPERS");
+    if env::var("PROFILE").as_deref() != Ok("debug")
+        || env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || env::var("LW_CI_MACOS_HELPERS").as_deref() != Ok("1")
+    {
+        return false;
+    }
+    let config: serde_json::Value = serde_json::from_str(include_str!("tauri.macos.conf.json")).expect("Invalid macOS configuration");
+    config["bundle"]["externalBin"].as_array().is_some_and(|bins| {
+        !bins.is_empty() && bins.iter().all(|bin| bin.as_str().is_some_and(|name| Path::new(&format!("{name}-{target}")).is_file()))
+    })
+}
+
 /// The macOS that the Meetings helpers need.
 const MEETINGS_MINIMUM: &str = "14.2";
 
@@ -225,7 +249,6 @@ struct Helper {
     folder: &'static str,
     program: &'static str,
     identifier: &'static str,
-    variable: &'static str,
     /// A prebuilt archive that the helper links into the signed binary.
     archive: Option<&'static Archive>,
 }
@@ -455,8 +478,6 @@ fn speakers_helper(target: &str, binaries: &Path, apple_silicon: bool) {
         std::io::Write::write_all(compiler.stdin.as_mut().expect("cc input"), b"int main(void) { return 1; }\n").expect("Could not write the stub");
         assert!(compiler.wait().expect("cc").success(), "Could not build the speakers helper stub");
     }
-    let absolute = fs::canonicalize(&helper).expect("The speakers helper is not there");
-    println!("cargo:rustc-env=MEETINGS_SPEAKERS_HELPER={}", absolute.display());
 }
 
 /// The helper builds independently but respects the job limit of the parent build.
@@ -521,6 +542,4 @@ fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon:
         std::io::Write::write_all(compiler.stdin.as_mut().expect("cc input"), b"int main(void) { return 1; }\n").expect("Could not write the stub");
         assert!(compiler.wait().expect("cc").success(), "Could not build a Meetings helper stub");
     }
-    let absolute = fs::canonicalize(&helper).expect("A Meetings helper is not there");
-    println!("cargo:rustc-env={}={}", spec.variable, absolute.display());
 }
