@@ -22,7 +22,7 @@ const run = (command, args, options) => execFileSync(command, args, { cwd: root,
 const libraries = execFileSync("pkg-config", ["--variable", "pc_path", "pkg-config"], { encoding: "utf8" }).trim();
 const bundle = path.join(root, "src-tauri/target", debug ? "debug" : "release", "bundle/deb");
 fs.rmSync(bundle, { recursive: true, force: true });
-run("npx", ["tauri", "build", ...(debug ? ["--debug"] : []), "--bundles", "deb"], { env: { ...process.env, PKG_CONFIG_LIBDIR: libraries } });
+run("npx", ["tauri", "build", ...(debug ? ["--debug"] : []), "--bundles", "deb", "--", "--locked"], { env: { ...process.env, PKG_CONFIG_LIBDIR: libraries } });
 const built = fs.readdirSync(bundle).find(name => name.endsWith(".deb"));
 
 // For Debian, `1.0.0` is older than `1.0.0-beta.2` and newer than `1.0.0~beta.2`, so only the second lets a person

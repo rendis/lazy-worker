@@ -3,6 +3,18 @@ name: Packages
 on:
   push:
     branches: ['ci-packages-*']
+  # Exercise changes to the packaging pipeline itself, without offering PR artifacts to a signer.
+  pull_request:
+    paths:
+      - ".github/workflows/packages.yml"
+      - ".github/actions/desktop-test/**"
+      - ".github/actions/linux-deps/**"
+      - "scripts/ci-package.mjs"
+      - "scripts/desktop-ci.mjs"
+      - "scripts/linux-package.mjs"
+      - "src-tauri/windows/**"
+      - "src-tauri/tauri.windows.conf.json"
+      - "src-tauri/tauri.linux.conf.json"
   workflow_dispatch:
 
 permissions:

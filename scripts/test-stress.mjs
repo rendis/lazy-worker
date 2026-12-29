@@ -15,7 +15,7 @@ const [copies = 3, rounds = 8] = process.argv.slice(2).map(Number);
 /** A copy past this is a hang. A suite takes about 2 minutes with three at once. */
 const HANG = 6 * 60 * 1000;
 
-const built = execFileSync("cargo", ["test", "--no-run", "--message-format=json", "--manifest-path", "src-tauri/Cargo.toml"],
+const built = execFileSync("cargo", ["test", "--locked", "--no-run", "--message-format=json", "--manifest-path", "src-tauri/Cargo.toml"],
   { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 256 * 1024 * 1024 });
 const found = built.split("\n").filter(Boolean).map(line => JSON.parse(line))
   .find(message => message.reason === "compiler-artifact" && message.profile?.test && message.target?.name === "lazy-worker")?.executable;

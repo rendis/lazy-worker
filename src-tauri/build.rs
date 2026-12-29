@@ -429,6 +429,9 @@ fn speakers_helper(target: &str, binaries: &Path, apple_silicon: bool) {
         vendor_swift_package(folder, &FLUIDAUDIO);
         let mut swift = Command::new("xcrun");
         swift.args(["swift", "build", "-c", "release", "--arch", "arm64", "--package-path", folder]);
+        if let Some(jobs) = env::var_os("NUM_JOBS") {
+            swift.arg("--jobs").arg(jobs);
+        }
         for name in ["MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "RUSTFLAGS", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS"] {
             swift.env_remove(name);
         }
@@ -456,10 +459,13 @@ fn speakers_helper(target: &str, binaries: &Path, apple_silicon: bool) {
     println!("cargo:rustc-env=MEETINGS_SPEAKERS_HELPER={}", absolute.display());
 }
 
-/// The build of the helper in `folder`: a cargo run of its own, so nothing of the app's build reaches it.
+/// The helper builds independently but respects the job limit of the parent build.
 fn helper_build(folder: &str) -> Command {
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    cargo.args(["build", "--release", "--manifest-path", &format!("{folder}/Cargo.toml")]);
+    cargo.args(["build", "--locked", "--release", "--manifest-path", &format!("{folder}/Cargo.toml")]);
+    if let Some(jobs) = env::var_os("NUM_JOBS") {
+        cargo.arg("--jobs").arg(jobs);
+    }
     for name in env::vars_os().filter_map(|(name, _)| name.into_string().ok()) {
         let own = (name.starts_with("CARGO_") && name != "CARGO_HOME")
             || [

@@ -248,10 +248,19 @@ const args = process.argv.slice(2);
 // ---------------------------------------------------------------------------------------------- publish
 
 if (args[0] === "publish") {
+  let checked;
   const updated = publish(args[1], {
-    run, fail, step, compareVersions, isBeta, versionPattern, buildTarget, repository, betaChannel, betaChannelNotes, installers, requireChecks,
+    run, fail, step, compareVersions, isBeta, versionPattern, buildTarget, repository, betaChannel, betaChannelNotes, installers,
+    requireChecks(tag) { checked = requireChecks(tag); },
   });
   if (updated) run("gh", ["workflow", "run", "pages.yml", "--ref", "main", "--repo", repository]);
+  if (checked) {
+    // Only remove our own temporary ref, and only if it still points at the verified commit.
+    const ref = `refs/heads/${candidate(checked)}`;
+    if (run("git", ["push", "--quiet", `--force-with-lease=${ref}:${checked}`, "origin", `:${ref}`], { allowFailure: true }) === undefined) {
+      console.warn(`The release is public. Could not remove the temporary branch ${ref}.`);
+    }
+  }
   console.log("Published.");
   process.exit(0);
 }
@@ -703,6 +712,7 @@ if (previous) {
 
 // ---------------------------------------------------------------------------------------------- publish
 
+fs.rmSync(path.join(stage, "rehearsal"), { recursive: true, force: true });
 if (dryRun) {
   step("Dry run complete");
   console.log(`Packages are in ${path.relative(root, packages)}. Nothing was committed, tagged or published.`);

@@ -35,6 +35,7 @@ export function requireChecks(tag) {
   const commit = ref.type === "tag" ? api(`git/tags/${ref.sha}`).object : ref;
   if (commit.type !== "commit") throw new Error(`Expected a commit for ${tag}.`);
   for (const workflow of ["check", "packages"]) succeeded(findRun(workflow, commit.sha));
+  return commit.sha;
 }
 
 export function unpack(bytes, digest, name) {
