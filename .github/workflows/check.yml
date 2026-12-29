@@ -152,6 +152,15 @@ jobs:
             ~/.cargo/registry/src/*/llama-cpp-sys-2-*
           key: meetings-helpers-linux-${{ steps.tools.outputs.id }}-${{ hashFiles('src-tauri/build.rs', 'src-tauri/src/platform/unix/helpers/*/Cargo.*', 'src-tauri/src/platform/unix/helpers/*/build.rs', 'src-tauri/src/platform/unix/helpers/*/*.patch', 'src-tauri/src/platform/linux/speakers/helper/Cargo.*', 'src-tauri/src/platform/linux/speakers/helper/*.patch') }}
           restore-keys: meetings-helpers-linux-${{ steps.tools.outputs.id }}-
+      # Reuse downloads only. APT still updates its indexes and resolves current versions on every runner.
+      - name: Set the Ubuntu package download directory
+        run: |
+          mkdir -p "$RUNNER_TEMP/apt"
+          echo "Dir::Cache::archives \"$RUNNER_TEMP/apt/\";" | sudo tee /etc/apt/apt.conf.d/99-ci-archives
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/apt/*.deb
+          key: apt-26.04-${{ runner.arch }}-${{ hashFiles('.github/actions/linux-deps/action.yml') }}
       - uses: ./.github/actions/linux-deps
         timeout-minutes: 8
       - run: npm ci --no-audit --no-fund
