@@ -35,22 +35,15 @@ runs:
       run: |
         $installer = Start-Process -FilePath (Resolve-Path $env:INSTALLER).Path -ArgumentList '/S' -Wait -PassThru
         if ($installer.ExitCode -ne 0) { throw "Installation failed ($($installer.ExitCode))" }
-        # WebView2 ignores the debugging environment on elevated hosts (MicrosoftEdge/WebView2Feedback#5645).
-        # Run as the desktop user. Do not relax the ACLs on the checkout or enable a machine-wide debug port.
-        $work = Join-Path $env:LOCALAPPDATA 'LazyWorkerTest'
-        New-Item -ItemType Directory -Path "$work/scripts/windows-vm" -Force | Out-Null
-        Copy-Item scripts/desktop-ci.mjs "$work/scripts/"
-        Copy-Item scripts/windows-vm/page.mjs "$work/scripts/windows-vm/"
-        Copy-Item (Get-Command node.exe).Source "$work/node.exe"
-        Invoke-WebRequest https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip -OutFile "$work/gsudo.zip"
-        if ((Get-FileHash "$work/gsudo.zip").Hash -ne '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44') {
-          throw 'Unexpected gsudo archive'
+        # The runner and its tray are elevated. WebView2 ignores environment overrides at that integrity
+        # level (MicrosoftEdge/WebView2Feedback#5645). Limit the policy to this executable and this test.
+        $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        $app = 'lazy-worker.exe'
+        if (!(Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+        New-ItemProperty -Path $policy -Name $app -PropertyType String -Value '--remote-debugging-port=9222' | Out-Null
+        try {
+          node scripts/desktop-ci.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Desktop test failed ($LASTEXITCODE)" }
+        } finally {
+          Remove-ItemProperty -Path $policy -Name $app
         }
-        Expand-Archive "$work/gsudo.zip" "$work/tools"
-        Set-Location $work
-        $temp = $env:RUNNER_TEMP
-        $env:RUNNER_TEMP = $work
-        & "$work/tools/x64/gsudo.exe" --integrity Medium --direct --wait "$work/node.exe" scripts/desktop-ci.mjs
-        $code = $LASTEXITCODE
-        if (Test-Path desktop-ci/screen.png) { Copy-Item desktop-ci $temp -Recurse }
-        exit $code

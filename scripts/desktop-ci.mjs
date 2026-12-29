@@ -32,6 +32,11 @@ async function exercise() {
   await visible("#onboarding-meetings-step:not([hidden]), #onboarding-awake-step:not([hidden])");
   (await visible("#onboarding-back")).click();
   await visible(`${dark}[aria-pressed="true"]`);
+  // Take the screenshot after the setup page has faded back in.
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  await Promise.allSettled(document.getAnimations()
+    .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+    .map(animation => animation.finished));
 }
 
 async function waitFor(url, ready) {
@@ -59,7 +64,7 @@ async function saved() {
 
 async function webview2() {
   const app = spawn(join(process.env.LOCALAPPDATA, "Lazy Worker", "lazy-worker.exe"), [], {
-    stdio: "inherit", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
+    stdio: "inherit",
   });
   app.once("exit", code => console.log("Windows app exit", code));
   try {

@@ -41,12 +41,6 @@ jobs:
         with:
           system: ${{ matrix.system }}
           package: ${{ matrix.file }}
-      - if: failure() && matrix.system == 'windows'
-        shell: pwsh
-        run: |
-          Get-Process -Name lazy-worker,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object ProcessName,SessionId,MainWindowTitle
-          Get-ChildItem -Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Name -ErrorAction SilentlyContinue
-          Get-WinEvent -LogName Application -MaxEvents 30 | Where-Object Message -Match 'lazy-worker.exe' | Select-Object Id,Message | Format-List
       - if: always()
         uses: actions/upload-artifact@v7
         with:
