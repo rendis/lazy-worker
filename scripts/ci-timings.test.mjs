@@ -33,3 +33,13 @@ test("the web-only build has its own baseline", () => {
   const quick = { ...web, steps: [{ ...step, name: "Run npm exec -- vite build" }] };
   assert.notEqual(measurements(web)[0].key, measurements(quick)[0].key);
 });
+
+test("a macOS helper cache hit changes the Clippy baseline but not the test baseline", () => {
+  const mac = { ...step, name: "check-macos", labels: ["macos-latest"], steps: [{ ...step, name: "Run cargo clippy --locked" }] };
+  const log = 'Restored from cache key "v0-rust-check-macos-key" full match: true.\nFinished `test` profile [unoptimized] target(s) in 55s\n';
+  const hit = measurements(mac, log + "Cache hit for: macos-binaries-key");
+  const miss = measurements(mac, log + "Cache hit for: meetings-helpers-macos-key");
+  assert.deepEqual(hit.map(row => [row.phase, row.cache]), [["Total", "warm + helpers"], ["Clippy", "warm + helpers"], ["Compile", "warm"]]);
+  assert.notEqual(hit[1].key, miss[1].key);
+  assert.equal(hit[2].key, miss[2].key);
+});

@@ -548,11 +548,19 @@ fn a_clearing_of_voices_that_fails_changes_nothing_and_is_tried_again() {
 fn the_old_versions_of_a_known_voice_do_not_pile_up() {
     let f = Fixture::new("voice-versions");
     f.open();
-    for n in 0..OLD_VOICES + 2 {
-        f.vault.put_voiceprint(None, &Voiceprint { id: "k1".into(), name: Some(format!("Laura {n}")), embedding: vec![1.0, 0.0], ..Voiceprint::default() }).unwrap();
-    }
-    let kept = f.vault.with(|unlocked| Ok(unlocked.container.read(LIBRARY, &[records::VOICEPRINT])?.len())).unwrap();
-    assert_eq!(kept, 1);
+    let voice = |n| Voiceprint { id: "k1".into(), name: Some(format!("Laura {n}")), embedding: vec![1.0, 0.0], ..Voiceprint::default() };
+    // Seed the encrypted history once. Going through put_voiceprint for setup rereads every earlier version on each write.
+    f.vault.with(|unlocked| {
+        for n in 0..OLD_VOICES {
+            unlocked.container.append(LIBRARY, records::VOICEPRINT, &encode_voice(&voice(n)))?;
+        }
+        Ok(())
+    }).unwrap();
+    let kept = || f.vault.with(|unlocked| Ok(unlocked.container.read(LIBRARY, &[records::VOICEPRINT])?.len())).unwrap();
+    f.vault.put_voiceprint(None, &voice(OLD_VOICES)).unwrap();
+    assert_eq!(kept(), OLD_VOICES + 1);
+    f.vault.put_voiceprint(None, &voice(OLD_VOICES + 1)).unwrap();
+    assert_eq!(kept(), 1);
     assert_eq!(f.vault.voiceprints(None).unwrap()[0].name.as_deref(), Some(format!("Laura {}", OLD_VOICES + 1).as_str()));
 }
 

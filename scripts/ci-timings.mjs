@@ -40,11 +40,14 @@ export function measurements(job, log = "") {
   } else if (native.includes(job.name)) {
     const cache = /Restored from cache key "v0-rust-.*" full match: true/.test(log) ? "warm"
       : /No cache found\.|Restored from cache key "v0-rust-.*" full match: false/.test(log) ? "cold" : "unknown";
-    add("Total", seconds(job), cache);
-    step("Run ./.github/actions/macos-build", "Setup", cache);
+    // Only setup and Clippy pay for building the helpers on a miss. Tests reuse them either way.
+    const setupCache = job.name === "check-macos" && cache !== "unknown" && /Cache hit for: macos-binaries-/.test(log)
+      ? `${cache} + helpers` : cache;
+    add("Total", seconds(job), setupCache);
+    step("Run ./.github/actions/macos-build", "Setup", setupCache);
     step("Run npm ci", "Install");
     step("Run npm exec -- vite build", "Frontend build");
-    step("Run cargo clippy", "Clippy", cache);
+    step("Run cargo clippy", "Clippy", setupCache);
     step("Run cargo check", "Release verifier", cache);
     step("Run ./.github/actions/linux-deps", "Ubuntu dependencies", /Cache hit for: apt-/.test(log) ? "warm" : log ? "cold" : "unknown");
     const builds = [...log.matchAll(/Finished `test` profile [^\n]* in (?:(\d+)m )?([\d.]+)s/g)];

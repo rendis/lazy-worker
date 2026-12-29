@@ -70,8 +70,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/macos-build
-      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      # Tauri observes the helpers it just built. A separate --no-run would compile them twice.
+      - run: |
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          # Tauri watches the binaries it just built. Keep them for cargo test even on a cache miss.
+          echo "LW_CI_MACOS_HELPERS=1" >> "$GITHUB_ENV"
       - &native-tests
         name: Compile and run native tests
         shell: bash

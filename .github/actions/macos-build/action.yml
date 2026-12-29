@@ -17,8 +17,25 @@ runs:
     # llama.cpp also rebuilds when its sources are newer than its build folder.
     - id: tools
       shell: bash
-      run: echo "id=$( (rustc -vV; xcrun clang --version; xcrun swift --version; sysctl -n machdep.cpu.brand_string) 2>/dev/null | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      run: |
+        tools=$( (rustc -vV; xcrun clang --version; xcrun swift --version; sysctl -n machdep.cpu.brand_string) | shasum -a 256 | cut -c1-12)
+        echo "id=$tools" >> "$GITHUB_OUTPUT"
+        # Git tree IDs include the helper sources, manifests, locks, patches and signing inputs, without build outputs.
+        inputs=$(git ls-tree HEAD -- .cargo src-tauri/build.rs src-tauri/tauri.macos.conf.json src-tauri/native \
+          src-tauri/helpers/wire src-tauri/src/platform/unix/helpers src-tauri/src/platform/macos/speakers/helper | shasum -a 256 | cut -d' ' -f1)
+        sdk=$(xcrun --sdk macosx --show-sdk-build-version)
+        echo "helpers=macos-binaries-$tools-$sdk-$inputs" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v6
+      id: binaries
+      if: github.job == 'check-macos'
+      with:
+        path: src-tauri/binaries
+        key: ${{ steps.tools.outputs.helpers }}
+    - if: steps.binaries.outputs.cache-hit == 'true'
+      shell: bash
+      run: echo "LW_CI_MACOS_HELPERS=1" >> "$GITHUB_ENV"
+    - uses: actions/cache@v6
+      if: steps.binaries.outputs.cache-hit != 'true'
       with:
         path: |
           src-tauri/src/platform/unix/helpers/models/target
