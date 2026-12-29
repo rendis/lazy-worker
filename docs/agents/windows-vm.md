@@ -1,4 +1,6 @@
-# Testing on Windows from a Mac
+# Optional Windows desktop reproduction from a Mac
+
+Start with [When to test each system](../development.md#when-to-test-each-system). GitHub runs the native checks and can test the installed package. Use this guide only for an interactive desktop case that remains uncovered. Routine checks and releases need no VM.
 
 How to install, drive and test Lazy Worker on Windows 11 in a [UTM](https://mac.getutm.app) virtual machine on an Apple silicon Mac. Everything goes through [`scripts/windows-vm/vm.sh`](../../scripts/windows-vm/vm.sh). It does not use your mouse or keyboard, and UTM can stay hidden. Run `vm.sh help` for the list of commands.
 
