@@ -3383,7 +3383,11 @@ mod tests {
 
         fn two(label: &str) -> Two {
             let (here, there) = (fixture(&format!("{label}-a")), fixture(&format!("{label}-b")));
-            let own = |fixture: &Fixture| (fixture.service.running().unwrap().own)().unwrap();
+            // Both temporary devices already exclude their keys from backups. Only the pairing is under test.
+            let own = |fixture: &Fixture| {
+                crate::platform::mark_out_of_backup(fixture.layout.remote_dir());
+                (fixture.service.running().unwrap().own)().unwrap()
+            };
             let (me, other) = (own(&here), own(&there));
             here.service.running().unwrap().controlled.as_ref().unwrap().insert(crate::remote::controlled::testing::device(other.id.as_str(), "Studio")).unwrap();
             let mut peer = Peer::new(&me.id, "Laptop", crate::devices::Kind::Laptop, &me.public_key, 1).unwrap();
