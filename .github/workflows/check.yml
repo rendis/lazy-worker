@@ -71,10 +71,16 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/macos-build
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      - name: Compile native tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-run
-      - name: Run native tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      # Tauri observes the helpers it just built. A separate --no-run would compile them twice.
+      - &native-tests
+        name: Compile and run native tests
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/native-tests.log"
+          {
+            echo '### ${{ github.job }}'
+            sed -En 's/^ *Finished .test. profile .* in (.*)$/- Compile in \1/p; s/^test result: .*finished in (.*)$/- Run in \1/p' "$RUNNER_TEMP/native-tests.log"
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: cargo check --locked --manifest-path scripts/release-verifier/Cargo.toml
 
   audit:
@@ -115,10 +121,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci --no-audit --no-fund
       - run: npm exec -- vite build
-      - name: Compile native tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-run
-      - name: Run native tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - *native-tests
 
   check-linux:
     needs: web
@@ -153,10 +156,7 @@ jobs:
         timeout-minutes: 8
       - run: npm ci --no-audit --no-fund
       - run: npm exec -- vite build
-      - name: Compile native tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-run
-      - name: Run native tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - *native-tests
 
   packages:
     needs: web
