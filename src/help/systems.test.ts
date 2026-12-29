@@ -13,7 +13,7 @@ const NOT_ON_WINDOWS: RegExp[] = [
   // The permissions that macOS asks for.
   /^(perm(Row|Screen|Admin|Mic|Audio|Notify|Access|Network|Files|Mirror)|onboarding(Keychain|Permissions)|accessibilityRequestFailed)/,
   // The lid, and what lets another device control this one or use its screen and its apps, and the folders that macOS closes.
-  /^(caffeinateLid|lidChange|remoteAccess|screen|openScreen|capScreen|appMirror|smoothMirror|useApps|files(DiskWarning|Privacy|Home|Place))/,
+  /^(caffeinateLid|lidChange|remoteAccess|screen|openScreen|capScreen|appMirror|smoothMirror|oldDisplays|useApps|files(DiskWarning|Privacy|Home|Place))/,
   // The exceptions of a capture, which need a signal that Windows does not give.
   /^sharing(Launcher|Boards|HidesIcon)/,
 ];
@@ -21,8 +21,8 @@ const NOT_ON_WINDOWS: RegExp[] = [
 const NOT_ON_LINUX: RegExp[] = [
   // The folders of a Mac that is controlled from here.
   /^(helpFilesTrouble1|filesPlaceICloud)$/,
-  // The radio of a Mac, which its own services share.
-  /^smoothMirror/,
+  // The radio of a Mac, which its own services share, and the displays that a Mac keeps.
+  /^(smoothMirror|oldDisplays)/,
   // The permissions that only macOS asks for, and what it needs for Meetings.
   /^(permRowScreen$|permRow(SystemAudio|LocalNetwork|Files)Why|perm(Mic|Audio|Notify|Network|Files)|onboardingPermissions|filesPrivacy(Ahead|Title|Ask)|screenGuideOpen|meetingsReasonSystem)/,
   // What a capture does not show, which needs a signal of the system.

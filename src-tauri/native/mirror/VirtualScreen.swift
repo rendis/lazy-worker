@@ -14,12 +14,12 @@ final class VirtualScreen {
         let main = CGMainDisplayID()
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = DispatchQueue.main
-        descriptor.name = serial % 2 == 1 ? "Lazy Worker" : "Lazy Worker desk"
+        descriptor.name = serial % 2 == 1 ? OwnDisplay.name : OwnDisplay.deskName
         descriptor.maxPixelsWide = UInt32(width * 2)
         descriptor.maxPixelsHigh = UInt32(height * 2)
         descriptor.sizeInMillimeters = CGSize(width: Double(width) * 25.4 / 110, height: Double(height) * 25.4 / 110)
-        descriptor.productID = 0x4c57
-        descriptor.vendorID = 0x4c57
+        descriptor.productID = OwnDisplay.maker
+        descriptor.vendorID = OwnDisplay.maker
         descriptor.serialNum = serial
         guard let display = CGVirtualDisplay(descriptor: descriptor) else { return nil }
         let settings = CGVirtualDisplaySettings()

@@ -157,6 +157,8 @@ impl Request {
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
+            | Self::GetOldDisplays
+            | Self::ForgetOldDisplays
             | Self::RequestAppMirrorAccess { .. }
             | Self::UseApplication { .. }
             | Self::GetAppMirrors
@@ -435,6 +437,7 @@ impl Request {
             | Self::GetScreenSharing
             | Self::GetAppMirrorStatus
             | Self::GetAppMirrors
+            | Self::GetOldDisplays
             | Self::GetAppMirrorQuickStart
             | Self::GetSmoothMirror
             | Self::GetLidStatus
@@ -528,6 +531,7 @@ impl Request {
             | Self::OpenScreenSharingSettings
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
+            | Self::ForgetOldDisplays
             | Self::RequestAppMirrorAccess { .. }
             | Self::UseApplication { .. }
             | Self::EndAppMirror { .. }
@@ -865,6 +869,8 @@ impl Request {
             | Self::OpenScreen { .. }
             | Self::GetAppMirrorStatus
             | Self::RequestAppMirrorAccess { .. }
+            | Self::GetOldDisplays
+            | Self::ForgetOldDisplays
             | Self::UseApplication { .. }
             | Self::GetAppMirrors
             | Self::EndAppMirror { .. }

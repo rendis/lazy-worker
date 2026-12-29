@@ -347,7 +347,7 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpAppsStep3", text: "helpAppsStep3Text", shot: { alt: "helpAppsStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"devices\"]"},{"click":".device-toggle >> nth=0"},{"click":".device-pane[data-open] [data-tab=\"apps\"]"}],"target":".device-pane[data-open] .app-use >> nth=0","frame":".device-pane[data-open]","height":360} } },
     ],
     tip: "helpAppsTip",
-    trouble: ["helpAppsTrouble1", "helpAppsTrouble2"],
+    trouble: ["helpAppsTrouble1", "helpAppsTrouble2", { on: "macos", line: "helpAppsTrouble3" }],
     related: ["permissions","control-windows","no-connect"],
     go: {"label":"devices","place":{"view":"devices"}},
   },

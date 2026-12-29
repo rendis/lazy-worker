@@ -459,6 +459,20 @@ export async function requestAppMirrorAccess(permission: AppMirrorPermission): P
   return { ...previewLocalMirror };
 }
 
+/** `?old-displays` is a Mac that keeps displays of earlier versions, and `?old-displays=fails` one that does not let them go. */
+let previewOldDisplays = previewQuery.has("old-displays") ? 191 : 0;
+
+export async function getOldDisplays(): Promise<number> {
+  return previewOldDisplays;
+}
+
+export async function forgetOldDisplays(): Promise<void> {
+  previewGate("forgetOldDisplays");
+  await wait(900);
+  if (previewQuery.get("old-displays") === "fails") throw "oldDisplaysFailed";
+  previewOldDisplays = 0;
+}
+
 export async function useApplication(id: string, bundleId: string): Promise<void> {
   previewGate("useApplication");
   await wait(mirrorMode === null ? 1200 : 700);

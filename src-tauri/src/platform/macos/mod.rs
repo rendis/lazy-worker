@@ -21,6 +21,7 @@ mod meeting_screen;
 pub mod meeting_window;
 mod meetings;
 mod notifier;
+mod old_displays;
 pub mod panel_window;
 pub mod posix;
 mod power;

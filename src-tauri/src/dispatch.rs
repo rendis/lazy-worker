@@ -374,6 +374,8 @@ async fn run(
             | Request::OpenScreen { .. }
             | Request::GetAppMirrorStatus
             | Request::RequestAppMirrorAccess { .. }
+            | Request::GetOldDisplays
+            | Request::ForgetOldDisplays
             | Request::UseApplication { .. }
             | Request::GetAppMirrors
             | Request::EndAppMirror { .. }

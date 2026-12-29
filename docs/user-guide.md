@@ -508,6 +508,8 @@ The device that shares needs two macOS permissions: **Screen Recording** and **A
 
 **Prioritize smoothness when using applications** pauses AirDrop, Handoff, and Universal Control while such a window is open, and brings them back when it closes. Their radio interrupts Wi-Fi for an instant about twice a second, which shows as small pauses. It is off by default, it works when both devices have it on, and macOS asks for an administrator password the first time on each one. On the device that shares, its switch is in **Devices**, **This device**, **Access**.
 
+If a Mac that shares its applications freezes when you connect a monitor, update Lazy Worker on it and open it. Earlier versions left a display in macOS for each application they shared, and neither a restart nor removing Lazy Worker takes them out. When there are enough of them to freeze the Mac, a window offers the repair: select **Repair** and type the password of an administrator. It takes out only displays of Lazy Worker that are not connected; yours stay as they are.
+
 **On Ubuntu**, a few things are different:
 
 - To share, select **Request access** on the same **Use applications** row. The desktop asks once in its **Remote Desktop** window: turn on **Allow Remote Interaction**, keep **Remember This Selection**, and press **Share**. Lazy Worker also turns on its own small extension of GNOME, which moves the application to a screen of its own. After the first installation you sign out and back in once, and the row says so.

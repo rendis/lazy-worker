@@ -177,6 +177,8 @@ async function main() {
     }
   });
 
+  await check("App Mirror old display records, in a folder of the test", () => runCmd("sh", [join(root, "scripts", "test-displays.sh")], { cwd: root }));
+
   await check("Swift capture classification rules (test:capture)", () => {
     runCmd("sh", [join(root, "scripts", "test-capture.sh")], { cwd: root });
     return "ClassifyTests passed";

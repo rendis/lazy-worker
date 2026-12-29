@@ -54,3 +54,19 @@ enum Posted {
         return nil
     }
 }
+
+/// Whether the viewer of a mirror is still there. It sends a pulse every few milliseconds, but a device that goes to
+/// sleep or loses its network closes nothing, and the mirror would keep its display and the window for hours. It counts
+/// the looks of a running host, not the clock, so a host that was itself held up never takes that for silence. A viewer
+/// that never sent a pulse is not judged.
+struct ViewerWatch {
+    /// The looks with no pulse that mean it is gone: 20 seconds at four a second. Its own link gives up after 15.
+    static let limit = 80
+    private var quiet: Int?
+
+    /// One look. True when the viewer is gone.
+    mutating func gone(heard: Bool) -> Bool {
+        if heard { quiet = 0 } else if let looks = quiet { quiet = looks + 1 }
+        return (quiet ?? 0) >= Self.limit
+    }
+}

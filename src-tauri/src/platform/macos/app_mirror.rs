@@ -2,6 +2,7 @@
 //! It captures with ScreenCaptureKit on a display of its own and posts real events, so macOS asks the person for
 //! Screen Recording and Accessibility in the name of the app that started it.
 
+use super::old_displays;
 use crate::platform::{
     unix::mirror_process, AppMirror, Code, MirrorPermission, MirrorSession, MirrorSize, MirrorStatus, MirrorWords, valid_bundle_id, MIRROR_FAILED,
 };
@@ -256,6 +257,14 @@ impl AppMirror for Helper {
 
     fn runs_commands(&self, bundle_id: &str) -> bool {
         TERMINALS.iter().any(|terminal| terminal.eq_ignore_ascii_case(bundle_id))
+    }
+
+    fn old_displays(&self) -> Result<usize, Code> {
+        Ok(old_displays::list(&program()?)?.len())
+    }
+
+    fn forget_old_displays(&self) -> Result<(), Code> {
+        old_displays::forget(&program()?)
     }
 
     fn badges(&self) -> std::collections::HashMap<String, String> {

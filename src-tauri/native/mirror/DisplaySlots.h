@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 enum { LWMirrorSlots = 32 };
+// Odd for the screen of the app and even for the desk, and outside the range that a PID gave the versions before.
+enum { LWMirrorFirstSerial = 0x4c570001 };
 typedef struct {
     int fd;
     uint32_t primary;
@@ -34,8 +36,7 @@ static inline LWMirrorPair LWReserveMirrorPair(const char *directory,
             if (error == EWOULDBLOCK) continue;
             break;
         }
-        // Keep odd/even display names and stay out of the old macOS PID range.
-        uint32_t primary = 0x4c570001u + 2 * slot;
+        uint32_t primary = LWMirrorFirstSerial + 2 * slot;
         int busy = online(primary, primary + 1);
         if (busy == 0) {
             result = (LWMirrorPair){ fd, primary, primary + 1 };

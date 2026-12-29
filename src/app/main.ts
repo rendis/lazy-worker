@@ -27,6 +27,7 @@ import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
 import { mountOnboarding } from "./onboarding";
 import { mountKeychainRequest } from "./keychain";
+import { offerDisplayRepair } from "./old-displays";
 import { mountMeetings } from "../meetings/meetings";
 import { mountPassThroughCard, mountProxy } from "../ai/proxy";
 import { mountRemoteBanner } from "./remote-banner";
@@ -1309,7 +1310,19 @@ async function initialize(): Promise<void> {
   }
   // The panel stays hidden until here, so a new installation never shows the tools before the setup guide.
   showWorkspace();
-  if (!remote) void updates.start();
+  if (!remote) {
+    void updates.start();
+    void offerDisplayRepair({
+      translate,
+      held: () => onboarding.isOpen(),
+      fail: error => {
+        const target = activeView().dataset.moduleView as FeedbackTarget;
+        feedback[target] = errorMessage(error, "oldDisplaysFailed");
+        delete dismissedFeedback[target];
+        renderFeedback();
+      },
+    });
+  }
   if (!ready) await refreshStatus();
   refreshPermissions();
   window.setInterval(() => { void refreshStatus(); }, 1000);

@@ -132,6 +132,7 @@ fn main() {
                 "native/Posted.swift",
                 "native/mirror/Support.swift",
                 "native/mirror/Wire.swift",
+                "native/mirror/Displays.swift",
                 "native/mirror/VirtualScreen.swift",
                 "native/mirror/Host.swift",
                 "native/mirror/Input.swift",

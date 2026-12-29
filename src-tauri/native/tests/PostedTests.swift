@@ -79,6 +79,15 @@ import Foundation
         check(!Posted.isLocalInput(idle: 0.02, within: 0.5, remoteAge: 45.0, postedAge: age),
               "fresh cross-process mark suppresses false local-input pause")
 
+        var never = ViewerWatch()
+        check(!(0..<1_000).contains { _ in never.gone(heard: false) }, "a viewer that never sent a pulse is not judged")
+        var viewer = ViewerWatch()
+        _ = viewer.gone(heard: true)
+        check(!(1..<ViewerWatch.limit).contains { _ in viewer.gone(heard: false) }, "a viewer that is quiet for less than the limit stays")
+        check(!viewer.gone(heard: true), "one pulse starts the count again")
+        check(!(1..<ViewerWatch.limit).contains { _ in viewer.gone(heard: false) }, "and the whole limit is left after it")
+        check(viewer.gone(heard: false), "a viewer that is quiet for the whole limit is gone")
+
         print(failed == 0 ? "ok" : "\(failed) failed")
         exit(failed == 0 ? 0 : 1)
     }
