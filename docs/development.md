@@ -16,7 +16,7 @@ This guide covers running, building, and releasing Lazy Worker. See [System desi
 
 ## Run locally
 
-Install Node.js 22.12 or newer, Rust stable and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On macOS, install Xcode with its command-line tools. The Swift package for speaker recognition requires Swift 6.2. Install the native build tools with `brew install cmake meson ninja`. CMake builds whisper.cpp. Meson and Ninja build the WebRTC echo canceller.
+Install Node.js 22.18 or a newer LTS release, Rust stable and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On macOS, install Xcode with its command-line tools. The Swift package for speaker recognition requires Swift 6.2. Install the native build tools with `brew install cmake meson ninja`. CMake builds whisper.cpp. Meson and Ninja build the WebRTC echo canceller.
 
 Allow time and network access for the first build. The echo canceller fetches Abseil and links it statically. On Apple silicon, [build.rs](../src-tauri/build.rs) also fetches pinned dependencies for the Meetings helpers, including sherpa-onnx, cohere-asr.c and FluidAudio (on Ubuntu, `speakrs` tells the voices apart instead). The app targets macOS 12. The build script sets `MACOSX_DEPLOYMENT_TARGET=14.2` for the Rust model helpers because Cargo reads the repository's `.cargo/config.toml` when launched from `src-tauri`.
 
@@ -27,9 +27,16 @@ npm run tauri -- dev
 
 Use `npm run dev` to open the interface in a browser. Browser mode simulates module sessions and saves preferences in browser storage. The installed desktop app runs the native helper and schedule. Add `?onboarding`, `?whatsnew`, `?update=<version>`, `?accessibility=granted` or `required`, or `?lid-external` to the address to see those states.
 
-To run and test on Windows from a Mac, follow [Testing on Windows from a Mac](agents/windows-vm.md).
+For a native build follow [Ubuntu](#work-on-the-ubuntu-version) or [Windows](#work-on-the-windows-version). On either system, run `npm run build` and `npm run test:web` before the native tests.
 
-Run the [contributor checks](../CONTRIBUTING.md#workflow) before opening a pull request. For Rust changes, run `npm run check:rust` to check the app with Clippy. `npm run test:stress` runs three suites at once for eight rounds, which takes 10 to 15 minutes. Run it once before the commit only when the change alters threads, locks, channels, waits, or child processes in the Rust code of the app and a wrong order there could do harm. A change that only touches tests, the interface, text, or docs does not need it. For changes to capture window titles or speaker colors, `npm run test:capture` exercises the Swift classification rules.
+### When to test each system
+
+- Work on one short branch from `main`. Use `npm run dev` for the interface, then test the changed feature with native data invented for the test. Keep private checks on the developer's machine. GitHub cannot see the private folder.
+- For ordinary changes, [Check](../.github/workflows/check.yml) covers the web, documentation, platform rules and dependencies. Code changes also run native tests on macOS, Ubuntu and Windows, Clippy on macOS and the release verifier build check. The `ready` job checks the expected results. Configure it as the required GitHub Actions check on `main` once the workflow is active. Block force pushes and deletion. Allow a fast-forward of an already checked version commit for the release command.
+- For changes to an installer, the native interface or startup, run `gh workflow run packages.yml --ref <branch>` after pushing a reviewed branch. The Windows and Ubuntu x64 jobs install the real packages, choose the dark theme, move through setup, check the saved preference and capture the webview. ARM64 jobs build the other two packages. Artifacts expire after one day.
+- Test an affected integration on its desktop when its code, dependencies or OS change or a regression is reported. Examples include GNOME portals, tray behavior, system permissions, global shortcuts and device pairing. Use a physical device for hardware, sleep and real recording. The [Ubuntu](agents/linux-vm.md) and [Windows](agents/windows-vm.md) VM guides are optional for reproducing a problem. Neither machine is needed for a release.
+
+Run the [contributor checks](../CONTRIBUTING.md#workflow) before opening a pull request. For Rust changes, run `npm run check:rust` to check the app with Clippy. `npm run test:stress` runs three suites at once for eight rounds, which takes 10 to 15 minutes. Run it once on the final branch before merging with `gh workflow run stress.yml --ref <branch>` only when the change alters threads, locks, channels, waits, or child processes in the Rust code of the app and a wrong order there could do harm. A change that only touches tests, the interface, text, or docs does not need it. Run it locally if a remote run is unavailable. Wait for the result before merging. For changes to capture window titles or speaker colors, `npm run test:capture` exercises the Swift classification rules.
 
 For a change to how Meetings follows calls, `npm run test:calls` drives the real capture helper with a simulated call program (`CallSimulator.swift`): a call that starts, ends, and gives way to another one. It needs no meeting and no account. Before a release, repeat it with the official test calls of Zoom and Teams.
 
@@ -107,11 +114,11 @@ npm run release -- 1.1.0 --summary "One line about the release"
 
 A version is stable (`1.1.0`) or a beta (`1.1.0-beta.1`). A beta shows the changelog entry of the release it leads to, so add its changes to the `1.1.0` entry. The release command stops at the first failure. It builds in a copy of its own, a worktree in `~/Library/Caches/lazy-worker/release-source`, so you can go on working in the checkout. Changes with no commit stay out of the release.
 
-1. Checks everything that it needs before it builds: the branch, the tools, the signing identity, Apple’s notary, both Rust targets, that the updater key matches the last release, that the pictures show the interface of now, the Windows device, and the Ubuntu machine with its network.
-2. Sets the version in the five files that hold it and commits. `main` takes that commit at once.
+1. Checks everything that it needs before it builds: the branch, the tools, the signing identity, Apple’s notary, both Rust targets, that the updater key matches the last release, that the pictures show the interface of now, and access to GitHub.
+2. Sets the version in the five files that hold it and commits. Local `main` takes that commit. Pushing `ci-packages-<commit>` starts Check and Packages while the Mac builds. Keep the branch until publication.
 3. Builds the pages and runs the tests, unless they passed for these same sources.
-4. Builds the Windows installers and the Ubuntu packages, and Apple silicon and Intel with Developer ID, signs the four Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target (the Meetings helpers: architecture and macOS 14.2).
-5. Notarizes and staples each app.
+4. Builds for Apple silicon and Intel with Developer ID, signs the four Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target (the Meetings helpers: architecture and macOS 14.2).
+5. Notarizes and staples each app. Waits for both GitHub workflows on the exact version commit. Checks the four archive digests and their filenames before signing the installers on the Mac.
 6. Packages each one as a notarized disk image and a ZIP for manual installation. The disk image opens on a window with Miga, the app, and the Applications folder; its picture and layout are in `scripts/disk-image`. It also packages each one as a signed `.app.tar.gz` for the updater, with `latest.json` and `SHA256SUMS.txt`.
 7. Rehearses the update: installs the last published release, beta or stable, in a scratch folder and updates it with the real Tauri updater. The first release has none and skips this step.
 8. Tags, pushes, and creates a draft release on GitHub. A beta is a draft prerelease.
@@ -122,15 +129,13 @@ Review the draft and its assets, then publish that version.
 npm run release -- publish 1.1.0
 ```
 
-It makes the draft public and moves the beta channel. Installed copies see the update at their next check.
+It checks the tag, workflow results, files, hashes and manifest before publishing. It verifies the fixed download links before replacing the beta manifest and starting Pages. If interrupted, repeat `publish` for the same version to repair the channel. Remove the temporary candidate branch after publication.
 
 There are two channels. **Stable**, the default in Settings › About, reads the latest release, which GitHub never sets to a prerelease, so it gets tested releases only. **Beta** reads `latest.json` of the release `channel-beta`, which `publish` keeps at the newest of the betas and the stable releases, so a beta tester also gets each stable release. Never delete `channel-beta`. To leave a beta, choose **Stable** in Settings › About. When a stable release is available, the app offers it as an update even if its version is older. A beta must therefore write only data that the last stable release can read. See [macOS releases](../AGENTS.md#macos-releases).
 
-If the command stops after step 2, fix the cause, commit the fix, and run it again with the same version. It goes on from `main`, and keeps each app, installer and package that was finished when no file changed since. It ends with the time that each step took, and adds it to `~/Library/Caches/lazy-worker/release-times.jsonl`.
+If a workflow fails, inspect it on GitHub. Rerun a transient failure on the candidate. For expired artifacts dispatch Packages again on that branch. If code needs fixing before the tag exists, commit the fix on main and repeat the release with the same version. A tag can only be retried at the original commit. Never move an existing tag. Each run reports its timings in `~/Library/Caches/lazy-worker/release-times.jsonl`.
 
-The Ubuntu packages build on exact images of Ubuntu and Node, so a release never downloads a newer system by itself. Now and then, and never during a release, run `node scripts/linux-packages.mjs --newer-base` and commit the `Dockerfile` that it changes.
-
-Use `npm run release -- --dry-run` to rehearse the current version. A dry run does all but steps 2 and 8, from the last commit, and changes nothing in the repository or on GitHub.
+For a rehearsal, run `gh workflow run packages.yml --ref main` on the current published source branch, wait for success, then run `npm run release -- --dry-run` at that exact commit. The local command reads packages from GitHub and rehearses the update without creating a commit, tag or release. It still contacts Apple for notarization.
 
 The command needs [uv](https://docs.astral.sh/uv/) on your `PATH`. Its `uvx` runs `dmgbuild`, the tool that builds the disk image, at the version the command pins.
 
@@ -206,7 +211,7 @@ The in-process tests need no second device. `cargo test --manifest-path src-taur
 
 Its adapters are in `src-tauri/src/platform/linux/`, one file per intent, and what it shares with macOS is in `src-tauri/src/platform/unix/`. [Lazy Worker on Ubuntu](user-guide.md#lazy-worker-on-ubuntu) says what differs for the person.
 
-You need Ubuntu 26.04 with Rust, Node and the packages that [check.yml](../.github/workflows/check.yml) installs. `src-tauri/.cargo/config.toml` hides the libraries of the system, so set them back in each terminal:
+You need Ubuntu 26.04 with Rust, Node and the packages that [check.yml](../.github/workflows/check.yml) installs. `.cargo/config.toml` hides the libraries of the system, so set them back in each terminal:
 
 ```bash
 export PKG_CONFIG_LIBDIR=$(pkg-config --variable pc_path pkg-config)
