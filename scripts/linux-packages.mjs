@@ -7,7 +7,7 @@
 // They compile inside a small Linux machine of Colima, `lazy-worker`, which runs the x64 tools with Rosetta. It starts it
 // when it is off, turns it off at the end, and leaves the other machines and the Docker context as they are. The first
 // run makes the machine and its images (`scripts/linux-packages/`), which stay. What cargo compiled goes once the packages
-// are done. It needs `brew install colima docker`. `scripts/release.mjs` runs it for a release and signs what comes back.
+// are done. It needs `brew install colima docker`. Releases use GitHub runners instead.
 
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";

@@ -6,7 +6,7 @@
 // The device comes from `windowsBuilder` in `.release.local.json`: `ssh` is what `ssh` takes to reach it (options, then
 // `user@address`). It needs the Visual Studio C++ build tools with their Windows SDK and Clang, Rust, and Node. It gets a
 // copy of the last commit and of the built pages, in a folder of its own, and keeps its build folder between runs.
-// `scripts/release.mjs` calls `buildWindowsInstallers` for a release and signs what comes back for the updater.
+// Use this for local diagnosis. Releases use the native GitHub runners in .github/workflows/packages.yml.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

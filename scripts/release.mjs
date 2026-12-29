@@ -502,6 +502,13 @@ fs.mkdirSync(packages, { recursive: true });
 // The version commit of this run came after the look above, so its files are named again.
 fs.writeFileSync(stageSource, run("git", ["rev-parse", "HEAD^{tree}"], { quiet: true }));
 
+async function downloadPackages() {
+  step("Verify and download Windows and Ubuntu packages");
+  await collectPackages(sha, packages, dryRun).catch(error => fail(error.message));
+}
+
+// A rehearsal requires existing artifacts. Check them before compiling or sending builds to Apple.
+if (dryRun) await downloadPackages();
 const notarizations = [];
 for (const { arch, triple } of targets) {
   step(`Build ${arch}`);
@@ -581,8 +588,7 @@ for (const { arch, triple } of targets) {
     console.log(`${arch}: accepted by Apple, stapled, and accepted by Gatekeeper.`);
   }));
 }
-step("Verify and download Windows and Ubuntu packages");
-await collectPackages(sha, packages, dryRun).catch(error => fail(error.message));
+if (!dryRun) await downloadPackages();
 step("Wait for the notarization of the apps");
 await Promise.all(notarizations);
 
