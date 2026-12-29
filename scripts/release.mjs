@@ -39,14 +39,11 @@ import { windowsInstaller, windowsTargets } from "./windows-installers.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 /**
- * Every release builds in one folder outside the checkout, so a release from a fresh clone or another worktree only
- * builds what changed since the last one. Cargo decides that from the sources, and signing, notarization and the
- * rehearsal check the finished app as before. `CARGO_TARGET_DIR` picks another folder. Past `BUILD_LIMIT` the folder
- * starts over, so old versions of the dependencies never pile up.
+ * Every release builds in one folder outside the checkout, so one that stopped goes on from what it had compiled, also from
+ * another worktree. `CARGO_TARGET_DIR` picks another folder. A release that ends calls `dropBuild`.
  */
 const buildTarget = path.resolve(process.env.CARGO_TARGET_DIR
   ?? path.join(cache, "release-target"));
-const BUILD_LIMIT = 40 * 1024 ** 3;
 const identifier = "com.rendis.lazyworker";
 const repository = "rendis/lazy-worker";
 const targets = [
@@ -311,6 +308,16 @@ const buildEnvironment = {
 const tag = `v${version}`;
 const stage = path.join(buildTarget, "release-candidate", version);
 
+/** Deletes what this release compiled, which is gigabytes. The signed apps and the packages of every version stay. */
+function dropBuild() {
+  fs.rmSync(path.join(stage, "rehearsal"), { recursive: true, force: true });
+  // An explicitly shared Cargo target may contain builds belonging to other worktrees.
+  if (process.env.CARGO_TARGET_DIR) return;
+  for (const name of ["debug", "release", "release-verifier", ...targets.map(({ triple }) => triple)]) {
+    fs.rmSync(path.join(buildTarget, name), { recursive: true, force: true });
+  }
+}
+
 /**
  * The echo canceller of Meetings (`webrtc-audio-processing`) builds its C++ with meson, which takes no target from
  * Cargo: it builds for this Mac and picks this Mac's SIMD sources. For the other architecture the build gets a `meson`
@@ -475,14 +482,6 @@ if (!dryRun) {
 }
 step("Build and test");
 fs.mkdirSync(buildTarget, { recursive: true });
-const buildSize = Number(run("du", ["-sk", buildTarget], { quiet: true }).split(/\s/)[0]) * 1024;
-// Not while it holds what this release finished.
-if (!process.env.CARGO_TARGET_DIR && buildSize > BUILD_LIMIT && !kept) {
-  console.log(`The build folder holds ${(buildSize / 1024 ** 3).toFixed(1)} GB, so it starts over.`);
-  for (const name of ["debug", "release", "release-verifier", ...targets.map(({ triple }) => triple)]) {
-    fs.rmSync(path.join(buildTarget, name), { recursive: true, force: true });
-  }
-}
 console.log(`Building in ${buildTarget}.`);
 run("npm", ["run", "--silent", "build"]);
 const sources = sourceKey(root);
@@ -712,9 +711,9 @@ if (previous) {
 
 // ---------------------------------------------------------------------------------------------- publish
 
-fs.rmSync(path.join(stage, "rehearsal"), { recursive: true, force: true });
 if (dryRun) {
   step("Dry run complete");
+  dropBuild();
   console.log(`Packages are in ${path.relative(root, packages)}. Nothing was committed, tagged or published.`);
   process.exit(0);
 }
@@ -744,4 +743,5 @@ if (existing) {
     "--title", `Lazy Worker ${version}`, "--notes-file", notes, "--generate-notes",
     ...files], { quiet: true });
 }
+dropBuild();
 console.log(`Draft ready: ${url}\nReview the notes, then run \`npm run release -- publish ${version}\`. It publishes the draft and moves the beta channel.`);

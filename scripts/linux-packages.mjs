@@ -6,8 +6,8 @@
 //
 // They compile inside a small Linux machine of Colima, `lazy-worker`, which runs the x64 tools with Rosetta. It starts it
 // when it is off, turns it off at the end, and leaves the other machines and the Docker context as they are. The first
-// run makes the machine and its images (`scripts/linux-packages/`); the machine keeps what cargo compiled for the next one.
-// It needs `brew install colima docker`. `scripts/release.mjs` runs it for a release and signs what comes back.
+// run makes the machine and its images (`scripts/linux-packages/`), which stay. What cargo compiled goes once the packages
+// are done. It needs `brew install colima docker`. `scripts/release.mjs` runs it for a release and signs what comes back.
 
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -29,6 +29,8 @@ export const linuxPackage = arch => `Lazy-Worker-linux-${arch}.deb`;
 const machine = "lazy-worker";
 const docker = ["--context", `colima-${machine}`];
 const container = arch => `lazy-worker-package-${arch}`;
+/** Where cargo compiles. It stays while a build fails or gets stuck, so the next try goes on from it. */
+const volume = arch => `lazy-worker-${arch}`;
 const log = arch => `linux-${arch}.log`;
 const recipe = path.join(root, "scripts/linux-packages");
 const dockerfile = path.join(recipe, "Dockerfile");
@@ -93,7 +95,7 @@ async function compile({ arch, docker: platform }, source, part, output) {
     }, look);
     try {
       await run("docker", [...docker, "run", "--rm", "--interactive", "--name", name, "--platform", platform,
-        "--volume", `lazy-worker-${arch}:/work`, image(arch)], { stdio: [input, result, output] });
+        "--volume", `${volume(arch)}:/work`, image(arch)], { stdio: [input, result, output] });
       return;
     } catch (error) {
       if (!stuck) throw error;
@@ -183,6 +185,17 @@ async function build(target, source, out) {
   }
 }
 
+/** Deletes what cargo compiled for `targets`, which is gigabytes, and gives its room back to the Mac. */
+function dropBuild(targets) {
+  try {
+    execFileSync("docker", [...docker, "volume", "rm", "--force", ...targets.map(({ arch }) => volume(arch))], { stdio: "ignore" });
+    execFileSync("colima", ["ssh", "--profile", machine, "--", "sudo", "sh", "-c", "sync; fstrim -a"], { stdio: "ignore" });
+  } catch (error) {
+    // The packages are done, so this does not stop a release.
+    console.error(`What the Ubuntu machine compiled is still there. ${error.message}`);
+  }
+}
+
 /** Builds the package of each target from the commit `ref`, all at the same time, and puts them in `out`. */
 export async function buildLinuxPackages({ out, ref = "HEAD", targets = linuxTargets }) {
   fs.mkdirSync(out, { recursive: true });
@@ -193,6 +206,7 @@ export async function buildLinuxPackages({ out, ref = "HEAD", targets = linuxTar
     const results = await Promise.allSettled(targets.map(target => build(target, source, out)));
     const failed = results.filter(({ status }) => status === "rejected").map(({ reason }) => reason.message);
     if (failed.length) throw new Error(failed.join("\n"));
+    dropBuild(targets);
   } finally {
     fs.rmSync(source, { force: true });
     turnOff();
