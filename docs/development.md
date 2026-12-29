@@ -53,6 +53,14 @@ npm run build:dev -- --preview
 
 Open `Lazy Worker Preview.app` directly from the target's `release/bundle/macos` directory. This command never installs, publishes or replaces an app. The preview disables updates, incoming device control and changes to the system's Remote Login, Screen Sharing and closed-lid sleep settings. To go back, quit Preview and open the installed app. Switching the speech engine in the settings of Meetings is independent of the app build.
 
+### Build cleanup
+
+At the start of `npm run verify`, Lazy Worker removes native build folders with no changes in 14 days. If those folders together occupy more than 15 GB, it also clears Rust's incremental caches. This is a cleanup threshold. The next build can grow beyond it.
+
+Use `npm run clean -- --dry-run` to preview the paths and sizes for a full cleanup. Run `npm run clean` to remove the generated Rust, Swift, Tauri, web and site outputs in this checkout. The next build will take longer and may need to download native dependencies again. Cleanup leaves installed dependencies, private data, models, signed release candidates and global caches alone. It defers when a native build is running or a custom Cargo target is set.
+
+A successful release or rehearsal also removes the helper builds in its dedicated worktree. An interrupted release keeps its builds for a retry. Nothing runs on a schedule.
+
 ### Local model tests
 
 `npm run test:models` runs the ignored `real_tests` suites one test at a time. The default model cache is `~/.cache/lazy-worker-poc/models`. Some tests skip when files are missing. The speaker attribution comparison requires the Whisper, voice and Cohere files and the AMI fixtures.

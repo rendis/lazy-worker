@@ -27,6 +27,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { maintainBuilds } from "./clean.mjs";
 import { linuxPackage, linuxTargets } from "./linux-packages.mjs";
 import { candidate, collectPackages, requireChecks } from "./release-actions.mjs";
 import { publish } from "./release-publish.mjs";
@@ -311,6 +312,7 @@ const stage = path.join(buildTarget, "release-candidate", version);
 /** Deletes what this release compiled, which is gigabytes. The signed apps and the packages of every version stay. */
 function dropBuild() {
   fs.rmSync(path.join(stage, "rehearsal"), { recursive: true, force: true });
+  maintainBuilds(root, "release");
   // An explicitly shared Cargo target may contain builds belonging to other worktrees.
   if (process.env.CARGO_TARGET_DIR) return;
   for (const name of ["debug", "release", "release-verifier", ...targets.map(({ triple }) => triple)]) {
