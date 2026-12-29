@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 12
     outputs:
       native: ${{ steps.scope.outputs.native }}
+      packages: ${{ steps.scope.outputs.packages }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,6 +38,18 @@ jobs:
             native=false
           fi
           echo "native=$native" >> "$GITHUB_OUTPUT"
+
+          # Check the entire merge diff for packaging changes, including large PRs.
+          packages=false
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             ! git diff --quiet --no-renames "$BASE" HEAD -- .github/workflows/packages.yml \
+               .github/actions/desktop-test .github/actions/linux-deps scripts/ci-package.mjs \
+               scripts/desktop-ci.mjs scripts/windows-vm/page.mjs scripts/linux-package.mjs \
+               scripts/linux-packages.mjs scripts/linux-packages/Dockerfile scripts/windows-installers.mjs \
+               src-tauri/windows src-tauri/tauri.windows.conf.json src-tauri/tauri.linux.conf.json; then
+            packages=true
+          fi
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -136,19 +149,26 @@ jobs:
       - run: npm exec -- vite build
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
+  packages:
+    needs: web
+    if: needs.web.outputs.packages == 'true'
+    uses: ./.github/workflows/packages.yml
+
   # A single required check, even when the changed files are only documentation.
   ready:
     if: always()
-    needs: [web, audit, check, check-linux, check-windows]
+    needs: [web, audit, check, check-linux, check-windows, packages]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require each expected result
         env:
+          EXPECTED_PACKAGES: ${{ needs.web.outputs.packages == 'false' && 'skipped' || 'success' }}
           EXPECTED: ${{ needs.web.outputs.native == 'false' && 'skipped' || 'success' }}
         run: |
           test "${{ needs.web.result }}" = success
           test "${{ needs.audit.result }}" = success
+          test "${{ needs.packages.result }}" = "$EXPECTED_PACKAGES"
           test "${{ needs.check.result }}" = "$EXPECTED"
           test "${{ needs.check-linux.result }}" = "$EXPECTED"
           test "${{ needs.check-windows.result }}" = "$EXPECTED"

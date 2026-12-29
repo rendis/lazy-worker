@@ -27,13 +27,14 @@ npm run tauri -- dev
 
 Use `npm run dev` to open the interface in a browser. Browser mode simulates module sessions and saves preferences in browser storage. The installed desktop app runs the native helper and schedule. Add `?onboarding`, `?whatsnew`, `?update=<version>`, `?accessibility=granted` or `required`, or `?lid-external` to the address to see those states.
 
-For a native build follow [Ubuntu](#work-on-the-ubuntu-version) or [Windows](#work-on-the-windows-version). On either system, run `npm run build` and `npm run test:web` before the native tests.
+For a native build follow [Ubuntu](#work-on-the-ubuntu-version) or [Windows](#work-on-the-windows-version). On either system, run `npm run build` and `npm run test:web` before the native tests. The release archive tests require the `zip` and `unzip` commands on your PATH.
 
 ### When to test each system
 
 - Work on one short branch from `main`. Use `npm run dev` for the interface, then test the changed feature with native data invented for the test. Keep private checks on the developer's machine. GitHub cannot see the private folder.
 - For ordinary changes, [Check](../.github/workflows/check.yml) covers the web, documentation, platform rules and dependencies. Code changes also run native tests on macOS, Ubuntu and Windows, Clippy on macOS and the release verifier build check. The `ready` job checks the expected results. Configure it as the required GitHub Actions check on `main` once the workflow is active. Block force pushes and deletion. Allow a fast-forward of an already checked version commit for the release command.
-- Changes to the packaging workflow and desktop tests trigger Packages on pull requests. For other changes to an installer, the native interface or startup, run `gh workflow run packages.yml --ref <branch>` after pushing a reviewed branch. The Windows and Ubuntu x64 jobs install the real packages, choose the dark theme, move through setup, check the saved preference and capture the webview. ARM64 jobs build the other two packages. Artifacts expire after one day.
+- Changes to the packaging workflow and desktop tests also require Packages to pass before `ready` succeeds on pull requests. For other changes to an installer, the native interface or startup, run `gh workflow run packages.yml --ref <branch>` after pushing a reviewed branch. The Windows and Ubuntu x64 jobs install the real packages, choose the dark theme, move through setup, check the saved preference and capture the webview. ARM64 jobs build the other two packages. Artifacts expire after one day.
+- To check the published beta without compiling anything, run `gh workflow run desktop.yml --ref main`. It downloads the two x64 installers from the beta channel, checks their digests and repeats the same desktop tests.
 - Test an affected integration on its desktop when its code, dependencies or OS change or a regression is reported. Examples include GNOME portals, tray behavior, system permissions, global shortcuts and device pairing. Use a physical device for hardware, sleep and real recording. The [Ubuntu](agents/linux-vm.md) and [Windows](agents/windows-vm.md) VM guides are optional for reproducing a problem. Neither machine is needed for a release.
 
 Run the [contributor checks](../CONTRIBUTING.md#workflow) before opening a pull request. For Rust changes, run `npm run check:rust` to check the app with Clippy. `npm run test:stress` runs three suites at once for eight rounds, which takes 10 to 15 minutes. Run it once on the final branch before merging with `gh workflow run stress.yml --ref <branch>` only when the change alters threads, locks, channels, waits, or child processes in the Rust code of the app and a wrong order there could do harm. A change that only touches tests, the interface, text, or docs does not need it. Run it locally if a remote run is unavailable. Wait for the result before merging. For changes to capture window titles or speaker colors, `npm run test:capture` exercises the Swift classification rules.
@@ -211,18 +212,18 @@ The in-process tests need no second device. `cargo test --manifest-path src-taur
 
 Its adapters are in `src-tauri/src/platform/linux/`, one file per intent, and what it shares with macOS is in `src-tauri/src/platform/unix/`. [Lazy Worker on Ubuntu](user-guide.md#lazy-worker-on-ubuntu) says what differs for the person.
 
-You need Ubuntu 26.04 with Rust, Node and the packages that [check.yml](../.github/workflows/check.yml) installs. `.cargo/config.toml` hides the libraries of the system, so set them back in each terminal:
+You need Ubuntu 26.04 with Rust, Node and the packages that [the Ubuntu build action](../.github/actions/linux-deps/action.yml) installs. `.cargo/config.toml` hides the libraries of the system, so set them back in each terminal:
 
 ```bash
 export PKG_CONFIG_LIBDIR=$(pkg-config --variable pc_path pkg-config)
 ```
 
 - Run it: `npm run tauri dev`. The shortcuts, the shared applications and the updates need the installed package.
-- Test it: `cargo test --manifest-path src-tauri/Cargo.toml`.
+- Test it: `cargo test --locked --manifest-path src-tauri/Cargo.toml`.
 - Build the package for this device: `node scripts/linux-package.mjs`. Add `--debug` for a faster one.
 - See its interface from another system: open the browser preview with `?system=linux`.
 
-To run and test on Ubuntu from a Mac, follow [Testing on Ubuntu from a Mac](agents/linux-vm.md).
+From a Mac, use [Packages](#when-to-test-each-system) for the hosted desktop check. For interactive diagnosis, see [Testing on Ubuntu from a Mac](agents/linux-vm.md).
 
 ## Work on the Windows version
 
@@ -231,7 +232,7 @@ What it does and what it leaves out is in [Lazy Worker on Windows](user-guide.md
 You need Windows 11 with the [prerequisites of Tauri](https://v2.tauri.app/start/prerequisites/#windows), Rust and Node. On an ARM device, also add the Clang component of the Visual Studio build tools.
 
 - Run it: `npm run tauri dev`.
-- Test it: `cargo test --manifest-path src-tauri/Cargo.toml`. The tests of what only a controlled device does need macOS.
+- Test it: `cargo test --locked --manifest-path src-tauri/Cargo.toml`. The tests of what only a controlled device does need macOS.
 - Build the installer: `npm run tauri build -- --bundles nsis`. It installs for the current user, with no administrator, and Windows lists it in Settings → Apps to uninstall it.
 - See its interface from another system: open the browser preview with `?system=windows`.
-- Build the x64 and ARM64 installers from a Mac: put `windowsBuilder` in `.release.local.json`, as in [release.local.example.json](../scripts/release.local.example.json), then run `node scripts/windows-installers.mjs`.
+- From a Mac, use [Packages](#when-to-test-each-system) for both installers and the hosted desktop check. For interactive diagnosis with a Windows device over SSH, follow [Testing on Windows from a Mac](agents/windows-vm.md).
