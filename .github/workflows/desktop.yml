@@ -1,0 +1,56 @@
+name: Published desktop
+
+on:
+  push:
+    branches: ['ci/desktop-release']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: windows, runner: windows-2025, file: Lazy-Worker-windows-x64-setup.exe}
+          - {system: linux, runner: ubuntu-26.04, file: Lazy-Worker-linux-x64.deb}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Fetch the published installer and check the digest
+        shell: bash
+        env:
+          FILE: ${{ matrix.file }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download channel-beta --pattern "$FILE"
+          digest=$(gh release view channel-beta --json assets | jq -er --arg name "$FILE" '.assets[] | select(.name == $name) | .digest')
+          echo "${digest#sha256:}  $FILE" | sha256sum -c -
+      - if: matrix.system == 'linux'
+        run: sudo apt-get -o Acquire::Retries=3 update
+      - uses: ./.github/actions/desktop-test
+        with:
+          system: ${{ matrix.system }}
+          package: ${{ matrix.file }}
+      - if: failure() && matrix.system == 'windows'
+        shell: pwsh
+        run: |
+          Get-Process -Name lazy-worker,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object ProcessName,SessionId,MainWindowTitle
+          Get-ChildItem -Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Name -ErrorAction SilentlyContinue
+          Get-WinEvent -LogName Application -MaxEvents 30 | Where-Object Message -Match 'lazy-worker.exe' | Select-Object Id,Message | Format-List
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.system }}
+          path: ${{ runner.temp }}/desktop-ci/screen.png
+          retention-days: 1
+          if-no-files-found: warn

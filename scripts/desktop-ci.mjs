@@ -61,9 +61,15 @@ async function webview2() {
   const app = spawn(join(process.env.LOCALAPPDATA, "Lazy Worker", "lazy-worker.exe"), [], {
     stdio: "inherit", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
   });
+  app.once("exit", code => console.log("Windows app exit", code));
   try {
-    await waitFor("http://127.0.0.1:9222/json", pages => pages.some(page =>
-      page.type === "page" && new URL(page.url).hostname === "tauri.localhost" && new URL(page.url).pathname === "/"));
+    let previous;
+    await waitFor("http://127.0.0.1:9222/json", pages => {
+      const paths = pages.filter(page => page.type === "page").map(page => new URL(page.url).pathname);
+      if (paths.join() !== previous) console.log("WebView2 pages", paths);
+      previous = paths.join();
+      return pages.some(page => page.type === "page" && new URL(page.url).hostname === "tauri.localhost" && new URL(page.url).pathname === "/");
+    });
     execFileSync(process.execPath, ["scripts/windows-vm/page.mjs", "9222", shot, `await (${exercise})();`],
       { stdio: "inherit", timeout: 90000 });
     await saved();
