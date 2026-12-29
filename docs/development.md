@@ -31,7 +31,7 @@ For a native build follow [Ubuntu](#work-on-the-ubuntu-version) or [Windows](#wo
 
 ### When to test each system
 
-Start from `main` on a short branch. Use invented data and run focused tests as you work. Follow the [contributor checks](../CONTRIBUTING.md#workflow) before review. On Mac, run `npm run verify` once on the final code, adding any applicable flags below. This includes the app Clippy check. The GitHub fast path does not change local checks. Only the developer's machine can compare changes with `private/`.
+Start from `main` on a short branch. Use invented data and run focused tests as you work. Follow the [contributor checks](../CONTRIBUTING.md#workflow) before review. On Mac, run `npm run verify` once on the final code, adding any applicable flags below. This includes the app Clippy check. Only [Markdown-only verification](#markdown-only-verification) can replace this command locally. Web text and image changes still need local verification. Only the developer's machine can compare changes with `private/`.
 
 | Change | Where to verify it |
 | --- | --- |
@@ -62,6 +62,16 @@ npm run build:dev -- --preview
 ```
 
 Open `Lazy Worker Preview.app` directly from the target's `release/bundle/macos` directory. This command never installs, publishes or replaces an app. The preview disables updates, incoming device control and changes to the system's Remote Login, Screen Sharing and closed-lid sleep settings. To go back, quit Preview and open the installed app. Switching the speech engine in the settings of Meetings is independent of the app build.
+
+### Markdown-only verification
+
+On Mac, reuse a successful native run only when the entire change is Markdown at the repository root or under `docs/`. Find a commit on the base branch where all three native jobs passed. Compare your final checkout with that commit using `git diff --name-only --no-renames <commit>` and include untracked files from `git ls-files --others --exclude-standard`. Check deletions and both sides of renames too. If the base is uncertain, any other file changed, or a native job was skipped on the chosen commit, run `npm run verify`.
+
+For a qualifying change run the web and platform checks below instead of recompiling Rust. These commands leave native caches alone. Keep the usual hooks and wait for `ready` on the PR.
+
+```sh
+npm run check:platform && npm run build && npm run test:web && npm run site:build
+```
 
 ### Build cleanup
 

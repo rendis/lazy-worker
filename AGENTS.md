@@ -16,7 +16,7 @@ Global project invariants. Detailed subsystem rules live in `docs/agents/` — r
 
 ## Choosing checks
 
-- Start with focused local tests. Before review on Mac, run `npm run verify` once on the final changes. GitHub Actions handles the three native systems for code changes. Check the results for the actual commit and wait for `ready`.
+- Start with focused local tests. Before review on Mac, run `npm run verify` once on the final changes. The only exception is [Markdown-only verification](docs/development.md#markdown-only-verification) with a confirmed native baseline. If uncertain, run the full command. GitHub Actions handles the three native systems for code changes. Check the results for the actual commit and wait for `ready`.
 - Use GitHub for Windows and Ubuntu builds and installed app smoke tests. A green Check alone does not prove desktop behavior. Follow the guide above for Packages, interactive tests and hardware. Use a local VM only to reproduce a specific gap that needs its desktop. Never provision one as routine setup.
 - Let verification and successful releases handle routine cleanup. For space pressure, preview `npm run clean -- --dry-run` in the intended checkout. Run `npm run clean` only when a full rebuild is acceptable and removal is authorized.
 
