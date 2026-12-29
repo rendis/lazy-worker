@@ -31,13 +31,23 @@ For a native build follow [Ubuntu](#work-on-the-ubuntu-version) or [Windows](#wo
 
 ### When to test each system
 
-- Work on one short branch from `main`. Use `npm run dev` for the interface, then test the changed feature with native data invented for the test. Keep private checks on the developer's machine. GitHub cannot see the private folder.
-- For ordinary changes, [Check](../.github/workflows/check.yml) covers the web, documentation, platform rules and dependencies. Code changes also run native tests on macOS, Ubuntu and Windows, Clippy on macOS and the release verifier build check. The `ready` job checks the expected results. Configure it as the required GitHub Actions check on `main` once the workflow is active. Block force pushes and deletion. Allow a fast-forward of an already checked version commit for the release command.
-- Changes to the packaging workflow and desktop tests also require Packages to pass before `ready` succeeds on pull requests. For other changes to an installer, the native interface or startup, run `gh workflow run packages.yml --ref <branch>` after pushing a reviewed branch. The Windows and Ubuntu x64 jobs install the real packages, choose the dark theme, move through setup, check the saved preference and capture the webview. ARM64 jobs build the other two packages. Artifacts expire after one day.
-- To check the published beta without compiling anything, run `gh workflow run desktop.yml --ref main`. It downloads the two x64 installers from the beta channel, checks their digests and repeats the same desktop tests.
-- Test an affected integration on its desktop when its code, dependencies or OS change or a regression is reported. Examples include GNOME portals, tray behavior, system permissions, global shortcuts and device pairing. Use a physical device for hardware, sleep and real recording. The [Ubuntu](agents/linux-vm.md) and [Windows](agents/windows-vm.md) VM guides are optional for reproducing a problem. Neither machine is needed for a release.
+Start from `main` on a short branch. Use invented data and run focused tests as you work. Follow the [contributor checks](../CONTRIBUTING.md#workflow) before review. On Mac, run `npm run verify` once on the final code, adding any applicable flags below. This includes the app Clippy check. Only [Markdown-only verification](#markdown-only-verification) can replace this command locally. Web text and image changes still need local verification. Only the developer's machine can compare changes with `private/`.
 
-Run the [contributor checks](../CONTRIBUTING.md#workflow) before opening a pull request. For Rust changes, run `npm run check:rust` to check the app with Clippy. `npm run test:stress` runs three suites at once for eight rounds, which takes 10 to 15 minutes. Run it once on the final branch before merging with `gh workflow run stress.yml --ref <branch>` only when the change alters threads, locks, channels, waits, or child processes in the Rust code of the app and a wrong order there could do harm. A change that only touches tests, the interface, text, or docs does not need it. Run it locally if a remote run is unavailable. Wait for the result before merging. For changes to capture window titles or speaker colors, `npm run test:capture` exercises the Swift classification rules.
+| Change | Where to verify it |
+| --- | --- |
+| Existing web label, translation, documentation or Help picture | Check the interface with `npm run dev`. For UI changes, update the affected Help and pictures per [AGENTS.md](../AGENTS.md) and use `npm run verify -- --ui` for WebKit. Check the complete diff against the fast path below. |
+| Shared Rust, platform code, new translation key, native label or mixed change | [Check](../.github/workflows/check.yml) runs `check-macos`, `check-windows` and `check-linux` in parallel after web checks. Each compiles and runs native tests. macOS also runs Clippy and checks the release verifier. No local VM is needed for these checks. |
+| Windows or Ubuntu installer, startup or native UI | Check the installed build with [Packages](../.github/workflows/packages.yml). For a Windows tray change, also open the menu and exercise its actions on a Windows desktop. For a GNOME portal change, accept and cancel the request in a graphical Ubuntu session. |
+| macOS integration or permissions | Use `npm run verify -- --macos` for noninteractive contracts or `npm run verify -- --full` to include WebKit too. On a Mac, exercise denial, approval and the affected operation when permissions change. |
+| Hardware, sleep or real recording | Test on an affected physical device. Keep real data out of GitHub and the repository. |
+
+**Automatic checks.** Every PR runs web checks, site build, dependency audit and `ready`. The [scope check](../scripts/ci-scope.mjs) takes the web-only path for Markdown at the root or under `docs/`, `docs/images/`, Help pictures (`src/assets/help/*.webp`) and edits to existing string values in `src/i18n/messages.ts`. These changes also build the frontend on the web runner. Editing a GitHub label alone does not trigger Check. Manual Check runs, release candidates and unreadable diffs always use all three systems. Wait for the required `ready` result on the current commit. Keep `main` protected against force pushes and deletion. The release command can fast-forward it to an already checked version commit.
+
+**Installed app.** Check selects Packages automatically on PRs that touch the packaging or desktop test paths listed in [the workflow](../.github/workflows/check.yml). For other installer, startup or native UI changes, run `gh workflow run packages.yml --ref <branch>` on the reviewed branch if authorized. Verify that run separately. The Windows and Ubuntu x64 jobs install the packages, choose the dark theme, move through setup, check the saved preference and capture the webview. ARM64 jobs build the other two packages. Artifacts expire after one day. To check the already published beta, use `gh workflow run desktop.yml --ref main`. That run cannot verify unpublished changes.
+
+**Interactive checks.** When an integration changes, its dependencies or OS change, or a regression is reported, test the actual behavior the automated checks miss. Use an available desktop first. The [Windows](agents/windows-vm.md) and [Ubuntu](agents/linux-vm.md) VM guides are for reproducing a specific desktop issue if needed. No VM is required for a release. If the right environment is unavailable, state what remains unverified.
+
+**Stress and capture.** Run [Stress](../.github/workflows/stress.yml) once on the final branch before merging with `gh workflow run stress.yml --ref <branch>` only when Rust changes to threads, locks, channels, waits, time limits or child processes risk an ordering bug. Wait for the result. If GitHub is unavailable, run `npm run test:stress` locally before committing instead. Tests, UI, text, docs or a release alone do not need it. For changes to capture window titles or speaker colors, run `npm run test:capture`.
 
 For a change to how Meetings follows calls, `npm run test:calls` drives the real capture helper with a simulated call program (`CallSimulator.swift`): a call that starts, ends, and gives way to another one. It needs no meeting and no account. Before a release, repeat it with the official test calls of Zoom and Teams.
 
@@ -52,6 +62,24 @@ npm run build:dev -- --preview
 ```
 
 Open `Lazy Worker Preview.app` directly from the target's `release/bundle/macos` directory. This command never installs, publishes or replaces an app. The preview disables updates, incoming device control and changes to the system's Remote Login, Screen Sharing and closed-lid sleep settings. To go back, quit Preview and open the installed app. Switching the speech engine in the settings of Meetings is independent of the app build.
+
+### Markdown-only verification
+
+On Mac, reuse a successful native run only when the entire change is Markdown at the repository root or under `docs/`. Find a commit on the base branch where all three native jobs passed. Compare your final checkout with that commit using `git diff --name-only --no-renames <commit>` and include untracked files from `git ls-files --others --exclude-standard`. Check deletions and both sides of renames too. If the base is uncertain, any other file changed, or a native job was skipped on the chosen commit, run `npm run verify`.
+
+For a qualifying change run the web and platform checks below instead of recompiling Rust. These commands leave native caches alone. Keep the usual hooks and wait for `ready` on the PR.
+
+```sh
+npm run check:platform && npm run build && npm run test:web && npm run site:build
+```
+
+### Build cleanup
+
+At the start of `npm run verify`, Lazy Worker measures all managed native build folders in this checkout, including recent ones. It removes folders with no changes in 14 days. If the total before cleanup exceeds 15 GB, it also clears Rust's incremental caches in the remaining folders. The next build can grow beyond that threshold.
+
+Keep recent builds for the next edit. When space is tight or you are finished with a worktree, use `npm run clean -- --dry-run` there to preview the paths and sizes for a full cleanup. After checking the preview and confirming removal is authorized, run `npm run clean` to remove the generated Rust, Swift, Tauri, web and site outputs in this checkout. The next build will take longer and may need to download native dependencies again. Cleanup leaves installed dependencies, private data, models, signed release candidates and global caches alone. It defers when a native build is running or a custom Cargo target is set.
+
+A successful release or rehearsal also removes the helper builds in its dedicated worktree. An interrupted release keeps its builds for a retry. Nothing runs on a schedule.
 
 ### Local model tests
 

@@ -13,6 +13,10 @@ concurrency:
   group: check-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Keep debug assertions and overflow checks. CI does not need a debugger symbol bundle.
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   web:
     runs-on: ubuntu-latest
@@ -25,19 +29,17 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
       # The checkout is the PR merge commit or the push tip. Releases, manual checks
       # and pushes whose base is outside the shallow checkout get every native job.
       - id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          native=true
-          if [[ -n "$BASE" && "$GITHUB_REF" != refs/heads/ci-packages-* ]] &&
-             git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null &&
-             git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' ':(exclude)docs/images'; then
-            native=false
-          fi
-          echo "native=$native" >> "$GITHUB_OUTPUT"
+          node scripts/ci-scope.mjs >> "$GITHUB_OUTPUT"
 
           # Check the entire merge diff for packaging changes, including large PRs.
           packages=false
@@ -50,17 +52,15 @@ jobs:
             packages=true
           fi
           echo "packages=$packages" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
       - run: npm ci
       - run: npm run check:platform
       - run: npm run check
+      - if: steps.scope.outputs.native == 'false'
+        run: npm exec -- vite build
       - run: npm run test:web
       - run: npm run site:build
 
-  check:
+  check-macos:
     needs: web
     if: needs.web.outputs.native == 'true'
     runs-on: macos-latest
@@ -71,7 +71,16 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/macos-build
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      # Tauri observes the helpers it just built. A separate --no-run would compile them twice.
+      - &native-tests
+        name: Compile and run native tests
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/native-tests.log"
+          {
+            echo '### ${{ github.job }}'
+            sed -En 's/^ *Finished .test. profile .* in (.*)$/- Compile in \1/p; s/^test result: .*finished in (.*)$/- Run in \1/p' "$RUNNER_TEMP/native-tests.log"
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: cargo check --locked --manifest-path scripts/release-verifier/Cargo.toml
 
   audit:
@@ -112,7 +121,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci --no-audit --no-fund
       - run: npm exec -- vite build
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - *native-tests
 
   check-linux:
     needs: web
@@ -143,11 +152,20 @@ jobs:
             ~/.cargo/registry/src/*/llama-cpp-sys-2-*
           key: meetings-helpers-linux-${{ steps.tools.outputs.id }}-${{ hashFiles('src-tauri/build.rs', 'src-tauri/src/platform/unix/helpers/*/Cargo.*', 'src-tauri/src/platform/unix/helpers/*/build.rs', 'src-tauri/src/platform/unix/helpers/*/*.patch', 'src-tauri/src/platform/linux/speakers/helper/Cargo.*', 'src-tauri/src/platform/linux/speakers/helper/*.patch') }}
           restore-keys: meetings-helpers-linux-${{ steps.tools.outputs.id }}-
+      # Reuse downloads only. APT still updates its indexes and resolves current versions on every runner.
+      - name: Set the Ubuntu package download directory
+        run: |
+          mkdir -p "$RUNNER_TEMP/apt"
+          echo "Dir::Cache::archives \"$RUNNER_TEMP/apt/\";" | sudo tee /etc/apt/apt.conf.d/99-ci-archives
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/apt/*.deb
+          key: apt-26.04-${{ runner.arch }}-${{ hashFiles('.github/actions/linux-deps/action.yml') }}
       - uses: ./.github/actions/linux-deps
         timeout-minutes: 8
       - run: npm ci --no-audit --no-fund
       - run: npm exec -- vite build
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - *native-tests
 
   packages:
     needs: web
@@ -157,7 +175,7 @@ jobs:
   # A single required check, even when the changed files are only documentation.
   ready:
     if: always()
-    needs: [web, audit, check, check-linux, check-windows, packages]
+    needs: [web, audit, check-macos, check-linux, check-windows, packages]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -169,6 +187,6 @@ jobs:
           test "${{ needs.web.result }}" = success
           test "${{ needs.audit.result }}" = success
           test "${{ needs.packages.result }}" = "$EXPECTED_PACKAGES"
-          test "${{ needs.check.result }}" = "$EXPECTED"
+          test "${{ needs.check-macos.result }}" = "$EXPECTED"
           test "${{ needs.check-linux.result }}" = "$EXPECTED"
           test "${{ needs.check-windows.result }}" = "$EXPECTED"

@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { maintainBuilds } from "./clean.mjs";
 import { remember, sourceKey, workingTree } from "./source-state.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -30,6 +31,7 @@ const steps = [
 if (withUi) steps.push({ name: "webkit ui smoke", cmd: "node", args: ["scripts/test-ui.mjs"] });
 if (withMacos) steps.push({ name: "macos contracts", cmd: "node", args: ["scripts/test-macos.mjs"] });
 
+maintainBuilds(root, "verify");
 const sources = sourceKey(root, workingTree(root));
 const summary = [];
 for (const step of steps) {
