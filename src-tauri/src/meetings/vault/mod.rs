@@ -1104,7 +1104,7 @@ impl Vault {
         let meeting = meeting_of(id).ok()?;
         let inner = self.inner.try_lock().ok()?;
         let meta = inner.as_ref()?.index.get(&meeting)?;
-        Some((meta.title.clone(), meta.title_suggested)).filter(|_| !meta.title_auto)
+        (!meta.title_auto).then(|| (meta.title.clone(), meta.title_suggested))
     }
 
     /// Changes the properties of a meeting with a function, as one record.

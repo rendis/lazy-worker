@@ -242,8 +242,8 @@ fn audio(payload: &[u8]) -> Option<Message> {
     }
     let at_ns = u64::from_le_bytes(head[1..9].try_into().ok()?);
     let samples = body
-        .chunks_exact(4)
-        .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        .as_chunks::<4>().0.iter().copied()
+        .map(f32::from_le_bytes)
         // A sample that is not a number would poison the canceller.
         .map(|sample| if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 })
         .collect();

@@ -332,7 +332,7 @@ impl Audio {
             if body.len() != count * 2 {
                 return Err(NO_AUDIO);
             }
-            let samples = body.chunks_exact(2).map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / f32::from(i16::MAX)).collect();
+            let samples = body.as_chunks::<2>().0.iter().map(|&pair| f32::from(i16::from_le_bytes(pair)) / f32::from(i16::MAX)).collect();
             each(Block { speaker, start_ms, samples });
         }
     }

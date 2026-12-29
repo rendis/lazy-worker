@@ -373,7 +373,7 @@ fn issuer_of(certificate: &[u8]) -> Option<Issuer> {
 /// A directory string as text. A BMP string is UTF-16. The others are read as UTF-8.
 fn decode(kind: u8, text: &[u8]) -> String {
     if kind == 0x1e {
-        let units: Vec<u16> = text.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
+        let units: Vec<u16> = text.as_chunks::<2>().0.iter().copied().map(u16::from_be_bytes).collect();
         return String::from_utf16_lossy(&units);
     }
     String::from_utf8_lossy(text).into_owned()

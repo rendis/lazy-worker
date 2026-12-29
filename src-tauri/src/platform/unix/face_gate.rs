@@ -91,7 +91,7 @@ fn scan(detector: &mut Faces, picture: &Picture) -> Option<Vec<Face>> {
 /// Red, green, blue from a picture of red, green, blue, alpha, when it is inside the limit of the helpers.
 fn rgb(picture: &Picture) -> Option<Vec<u8>> {
     let pixels = u64::from(picture.width) * u64::from(picture.height);
-    (pixels > 0 && pixels <= meetings_wire::MAX_IMAGE_PIXELS as u64).then(|| picture.rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect())
+    (pixels > 0 && pixels <= meetings_wire::MAX_IMAGE_PIXELS as u64).then(|| picture.rgba.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect())
 }
 
 #[cfg(test)]

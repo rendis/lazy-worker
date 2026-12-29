@@ -104,7 +104,7 @@ impl AudioSession for Session {
             let mut script = self.script.lock().unwrap();
             // Held audio waits; the events before it still come.
             let audio = matches!(script.front(), Some(Message::Audio { .. }));
-            let passes = audio && self.pass.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+            let passes = audio && self.pass.try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
             if held && audio && !passes { None } else { script.pop_front().or_else(|| self.later.lock().unwrap().pop_front()) }
         };
         if next.is_none() {
